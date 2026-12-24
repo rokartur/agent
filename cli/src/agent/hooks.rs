@@ -97,7 +97,9 @@ fn run_one(entry: &HookEntry, payload: &Value, cwd: &Path) -> OneResult {
     let Ok(mut cmd) = crate::process::Shell::active().command(&entry.command, true) else {
         return OneResult::Pass { additional_context: None, allow: false };
     };
-    let Ok(mut child) = cmd.current_dir(cwd).env("AGENT_PROJECT_DIR", cwd).env("CLAUDE_PROJECT_DIR", cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else {
+    // The session may work in a subfolder: a hook finds its scripts from the project's root, as in Claude Code.
+    let project = super::prompt::project_root(cwd);
+    let Ok(mut child) = cmd.current_dir(cwd).env("AGENT_PROJECT_DIR", &project).env("CLAUDE_PROJECT_DIR", &project).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else {
         return OneResult::Pass { additional_context: None, allow: false };
     };
     #[cfg(windows)]
@@ -258,6 +260,22 @@ mod tests {
         // Stop hook with decision: block returns reason.
         let stop = cfg.run("Stop", None, &json!({}), Path::new("/tmp"));
         assert_eq!(stop.blocked.as_deref(), Some("run cargo test first"));
+    }
+
+    #[test]
+    fn a_hook_gets_the_projects_root_even_when_the_session_works_in_a_subfolder() {
+        let dir = crate::process::canonicalize(std::env::temp_dir()).unwrap().join(format!("agent-hooks-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sub = dir.join("packages/web");
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::create_dir_all(&sub).unwrap();
+        // Plain output of this event comes back as context, so the test reads what the hook saw.
+        let hook = |name: &str| json!({"UserPromptSubmit":[{"hooks":[{"type":"command","command":format!("echo \"${name}\"")}]}]});
+        for name in ["AGENT_PROJECT_DIR", "CLAUDE_PROJECT_DIR"] {
+            let cfg = HookConfig::load(Path::new("/nonexistent"), &sub, true, &hook(name));
+            assert_eq!(cfg.run("UserPromptSubmit", None, &json!({}), &sub).additional_context, [dir.display().to_string()], "{name}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

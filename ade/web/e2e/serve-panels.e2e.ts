@@ -42,8 +42,12 @@ test("/history restores the selected private prompt to the saved draft across re
   expect(JSON.stringify((await transcriptOf(next.page, id)).records)).not.toContain("Release checklist 1395");
 });
 
-for (const width of [1100, 720] as const)
-  test(`/clone opens a different session and Go back returns to the untouched source (${width}px)`, async ({
+for (const [name, width] of [
+  ["/clone", 1100],
+  ["/clone", 720],
+  ["/branch", 1100],
+] as const)
+  test(`${name} opens a different session and Go back returns to the untouched source (${width}px)`, async ({
     shared,
   }) => {
     const { home, model } = shared;
@@ -58,14 +62,14 @@ for (const width of [1100, 720] as const)
     expect(savedSessions()).toEqual([server.session + ".jsonl"]);
     const panel = dialog(page, "/clone");
     const confirm = panel.getByRole("button", { name: "Clone conversation" });
-    await submit(page, "/clone ");
+    await submit(page, name + " ");
     await expect(confirm).toBeVisible();
     await panel.getByRole("button", { name: "Done" }).click();
     await expect(panel).toHaveCount(0);
     await expect(chat(page)).toHaveAttribute("data-thread", id);
     expect(server.history()).toEqual(before);
     expect(savedSessions()).toEqual([server.session + ".jsonl"]);
-    await submit(page, "/clone ");
+    await submit(page, name + " ");
     await confirm.click();
     await expect(panel).toHaveCount(0);
     await expect(chat(page)).not.toHaveAttribute("data-thread", id);
@@ -102,6 +106,19 @@ for (const width of [1100, 720] as const)
     expect(context).toContain(original);
     expect(context).not.toContain("Only the clone.");
     expect(context).not.toContain("Clone answer.");
+    if (name === "/clone") return;
+    const release = model.pause({ text: "Still answering." });
+    try {
+      await submit(page, "Take your time.");
+      await expect(replies(page).last()).toContainText("Still answering.");
+      await submit(page, name + " ");
+      await expect(chat(page).getByRole("list", { name: "Queued messages" })).toContainText("/clone");
+      await expect(panel).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expect(confirm).toBeVisible();
+    await panel.getByRole("button", { name: "Done" }).click();
   });
 
 test("/reload reattaches to the same session, on Unix with its PID, after a local restart with a new generation", async ({
@@ -378,7 +395,7 @@ test("/memory protects a newer file and keeps private or rejected edits out of s
   await discard();
   writeFileSync(file, synthetic);
   await select();
-  await expect(panel).toContainText("Private memory documents are hidden.");
+  await expect(panel).toContainText("Private documents are hidden.");
   await expect(panel).toContainText("[secret]");
   await expect(editor).toHaveCount(0);
   expect((await panel.innerHTML()).includes("ade-demo-placeholder")).toBe(false);
@@ -406,7 +423,7 @@ test("/memory keeps the draft after a reconnect but requires a fresh selection b
   await expect(reconnect).toHaveCount(0);
   await save.click();
   await expect(editor.getByRole("alert")).toContainText("The connection or document changed.");
-  await expect(editor.getByRole("alert")).toContainText("reopen /memory");
+  await expect(editor.getByRole("alert")).toContainText("reopen the document");
   await expect(field).toHaveValue(draft);
   await expect(save).toBeDisabled();
   expect(read()).toBe(initial);
@@ -1074,13 +1091,13 @@ test("SES-23: losing a /memory save reply keeps the text and cannot overwrite a 
   await save.click();
   await relay.held();
   expect(read()).toBe(saved.replaceAll("\n", "\r\n"));
-  await expect(editor.getByRole("status")).toHaveText("Saving memory document…");
+  await expect(editor.getByRole("status")).toHaveText("Saving the document…");
   await expect(field).not.toBeEditable();
   await page.keyboard.press("Escape");
   await expect(editor).toBeVisible();
   relay.drop();
   await expect.poll(() => relay.greetings).toHaveLength(2);
-  await expect(editor.getByRole("alert")).toContainText("reopen /memory");
+  await expect(editor.getByRole("alert")).toContainText("reopen the document");
   await expect(field).toBeEditable();
   await expect(field).toHaveValue(saved);
   const newer = "Updated after the acknowledgement went missing.";

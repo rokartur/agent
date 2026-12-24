@@ -14,12 +14,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import { ToolExtras } from "./tool-settings-extras";
 import {
   approveMcpServer,
   removeMcpServer,
   saveMcpServer,
   setMcpServerEnabled,
+  setExternalImports,
   setProjectTrust,
   signOutMcpServer,
   toolSettingsView,
@@ -208,7 +210,7 @@ function Loaded({
           </AlertContent>
         </AlertRoot>
       )}
-      {view.project && project && <Trust info={view.project} project={project} act={act} />}
+      {view.project && project && <Trust cli={view.plugins.cli} info={view.project} project={project} act={act} />}
       <AgentDefaults area="tools" />
       {project && <CodexVisualApprovals key={project} project={project} />}
       <McpSections view={view} project={project} act={act} />
@@ -218,7 +220,17 @@ function Loaded({
   );
 }
 
-function Trust({ info, project, act }: { info: NonNullable<ToolSettingsView["project"]>; project: string; act: Act }) {
+function Trust({
+  info,
+  cli,
+  project,
+  act,
+}: {
+  info: NonNullable<ToolSettingsView["project"]>;
+  cli: boolean;
+  project: string;
+  act: Act;
+}) {
   const [asking, setAsking] = useState(false);
   return (
     <ToolSection
@@ -273,6 +285,13 @@ function Trust({ info, project, act }: { info: NonNullable<ToolSettingsView["pro
           </div>
         )}
       </ToolRow>
+      <ExternalImports
+        imports={info.external_imports}
+        // The Plugins section already says that the CLI is missing.
+        error={cli ? info.external_imports.error : null}
+        project={project}
+        act={act}
+      />
       {asking && (
         <ConfirmDialog
           title={`Trust ${folderName(info.trust_root)}?`}
@@ -293,6 +312,73 @@ function Trust({ info, project, act }: { info: NonNullable<ToolSettingsView["pro
         </ConfirmDialog>
       )}
     </ToolSection>
+  );
+}
+
+/** What the CLI asks at start, once per project: may its AGENTS.md or CLAUDE.md import files from outside it. */
+function ExternalImports({
+  imports: { files, allowed },
+  error,
+  project,
+  act,
+}: {
+  imports: NonNullable<ToolSettingsView["project"]>["external_imports"];
+  error: string | null;
+  project: string;
+  act: Act;
+}) {
+  const t = useTranslation();
+  if (!files.length && allowed === null && !error) return null;
+  const answer = (value: boolean) => void act("Saving the answer", () => setExternalImports(project, value));
+  return (
+    <ToolRow
+      title={
+        <>
+          {t("Files from outside the project")}
+          <StateBadge
+            label={allowed ? t("Imported") : allowed === false ? t("Not imported") : t("Not answered")}
+            tone={allowed ? "success" : "warning"}
+          />
+        </>
+      }
+      label={t("Files from outside the project")}
+      description={
+        allowed
+          ? t(
+              "New sessions here read the files that AGENTS.md or CLAUDE.md imports with @path. The model gets their text.",
+            )
+          : t("AGENTS.md or CLAUDE.md imports files with @path. Sessions here leave them out unless you allow it.")
+      }
+      control={
+        <div className="flex gap-2">
+          {allowed !== false && (
+            <Button variant="ghost" size="sm" onClick={() => answer(false)}>
+              {t("Don't import")}
+            </Button>
+          )}
+          {allowed !== true && (
+            <Button variant="secondary" size="sm" onClick={() => answer(true)}>
+              {t("Import files")}
+            </Button>
+          )}
+        </div>
+      }
+    >
+      {error && (
+        <p role="alert" className="pt-3 text-xs text-danger">
+          {error}
+        </p>
+      )}
+      {files.length > 0 && (
+        <ul className="flex flex-col gap-0.5 pt-3 text-xs text-secondary">
+          {files.map((file) => (
+            <li key={file}>
+              <Mono>{file}</Mono>
+            </li>
+          ))}
+        </ul>
+      )}
+    </ToolRow>
   );
 }
 

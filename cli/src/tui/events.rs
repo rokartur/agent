@@ -89,7 +89,8 @@ impl App {
             }
             Msg::WindowPrompt { client, id, blocks } => self.window_prompt(client, id, &blocks),
             Msg::WindowCancel => {
-                if self.working.is_some() {
+                // "Summarize from here" waits for the model in a control, without a turn.
+                if self.working.is_some() || self.pending_control.is_some() {
                     self.abort.store(true, Ordering::Relaxed);
                     // A worker waiting for a form cannot poll abort. A missing selection declines it.
                     if let Some(request) = self.stream.waiting.clone() {

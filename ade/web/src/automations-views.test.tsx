@@ -149,6 +149,8 @@ function tasks(shown: AutomationsView | undefined, patch: Partial<Parameters<typ
       onExpand={noop}
       onEnable={noop}
       onRun={noop}
+      onPostpone={noop}
+      onSkip={noop}
       onWebhooks={noop}
       {...patch}
     />,
@@ -203,6 +205,19 @@ describe("Settings → Scheduled tasks", () => {
     expect(button(markup, "Run now")?.disabled).toBe(false);
     expect(buttons(markup).map((found) => found.text)).not.toContain("Address");
     expect(markup).toMatch(/role="switch"[^>]*aria-checked="true"|aria-checked="true"[^>]*role="switch"/);
+  });
+
+  test("a scheduled task's next run can be moved or left out, and the runs ahead are listed", () => {
+    const next = task({});
+    const markup = tasks(view([next]), {
+      upcoming: Array.from({ length: 12 }, (_, day) => ({ task: next.id, at: NOW + day * 86_400_000 })),
+    });
+    for (const name of ["Postpone…", "Skip next"]) expect(button(markup, name)?.disabled, name).toBe(false);
+    expect(text(markup)).toMatch(new RegExp("Upcoming runs.*" + next.title + ".*More runs follow in the next 7 days."));
+    const paused = tasks(view([task({ enabled: false })]));
+    for (const name of ["Postpone…", "Skip next"]) expect(button(paused, name)?.disabled, name).toBe(true);
+    expect(text(paused)).not.toContain("Upcoming runs");
+    expect(button(tasks(view([task({ trigger: HOOK, next_run_at: null })])), "Skip next")).toBeUndefined();
   });
 
   test("a paused, a spent and a blocked task say why nothing is next", () => {

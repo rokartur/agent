@@ -52,6 +52,7 @@ const METHODS: Record<string, string> = {
   switch_agent: OPERATE,
   warm_session: OPERATE,
   rewind_session: OPERATE,
+  cancel_rewind: OPERATE,
   continue_after_setup: OPERATE,
   rename_session: OPERATE,
   file_sessions: OPERATE,

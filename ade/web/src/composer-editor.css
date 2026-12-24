@@ -267,3 +267,9 @@
 .composer-suggestion > button:hover kbd {
   color: var(--foreground);
 }
+/* The CLI's `/vim`: which mode the keys are in. */
+.composer-vim {
+  padding: 2px 4px 0;
+  font: 500 11px/16px var(--code-font, ui-monospace, monospace);
+  color: var(--text-muted);
+}

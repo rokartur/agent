@@ -106,15 +106,18 @@ impl From<async_channel::Sender<Result<(), String>>> for Answer {
 
 struct Pending {
     sent: Instant,
+    /// The answer comes after the model's own, which has no useful limit. The server always gives one, or the connection ends.
+    waits_for_model: bool,
     reply: async_channel::Sender<Result<Value, String>>,
     command: bool,
-    opens_memory: bool,
+    /// The command may answer with a file to edit: a memory document or a subagent.
+    opens_document: bool,
     panel: Option<Value>,
 }
 
 impl Pending {
     fn command(reply: async_channel::Sender<Result<Value, String>>) -> Self {
-        Self { sent: Instant::now(), reply, command: true, opens_memory: false, panel: None }
+        Self { sent: Instant::now(), waits_for_model: false, reply, command: true, opens_document: false, panel: None }
     }
 }
 
@@ -396,12 +399,12 @@ impl Attach {
                     return Err("A session command is still running. Wait for its result before starting another.".into());
                 }
                 let mut pending = Pending::command(reply);
-                pending.opens_memory = state.panels && text.starts_with("/memory open ");
-                if text == "/memory" || pending.opens_memory {
+                pending.opens_document = state.panels && ["/memory open ", "/agents new ", "/agents edit "].iter().any(|command| text.starts_with(command));
+                if matches!(text, "/memory" | "/agents") || pending.opens_document {
                     state.edit = None;
                     // A late document must never replace a newer editor's single-use ticket.
                     for previous in state.pending.values_mut() {
-                        previous.opens_memory = false;
+                        previous.opens_document = false;
                     }
                 }
                 pending
@@ -409,7 +412,8 @@ impl Attach {
                 if control["method"] == "save_memory" {
                     state.authorize_save(&mut control)?;
                 }
-                Pending { sent: Instant::now(), reply, command: false, opens_memory: false, panel: None }
+                let waits_for_model = control["method"] == "rewind" && control["scope"] == "summary";
+                Pending { waits_for_model, command: false, ..Pending::command(reply) }
             };
             state.pending.insert(id, pending);
             // Reserve this very connection while checking its ticket. A reconnect
@@ -969,7 +973,7 @@ fn apply(state: &mut State, line: &Value) -> Vec<Event> {
         false
     });
     state.pending.retain(|_, pending| {
-        if pending.sent.elapsed() < START_TIMEOUT {
+        if pending.waits_for_model || pending.sent.elapsed() < START_TIMEOUT {
             return true;
         }
         let _ = pending.reply.try_send(Err("Agent did not confirm the action in time. Check the session before trying again.".into()));
@@ -1052,7 +1056,7 @@ fn apply(state: &mut State, line: &Value) -> Vec<Event> {
                 // This field is filled only from the local, ephemeral panel event.
                 body.remove("panel");
                 if let Some(mut document) = body.remove("document")
-                    && pending.opens_memory
+                    && pending.opens_document
                     && state.panels
                     && !state.replaying
                     && !state.offline
@@ -1679,7 +1683,7 @@ mod tests {
     fn memory_handles_are_single_use_and_bound_to_the_original_connection() {
         let open = |state: &mut State| {
             let (reply, result) = async_channel::bounded(1);
-            state.pending.insert(9, Pending { opens_memory: true, ..Pending::command(reply) });
+            state.pending.insert(9, Pending { opens_document: true, ..Pending::command(reply) });
             let doc = json!({"ticket":u64::MAX,"path":"/tmp/doc.md","content":"private"});
             apply(state, &json!({"control":{"id":9,"result":{"document":doc}}}));
             result.try_recv().unwrap().unwrap()["document"]["ticket"].as_u64().unwrap()
@@ -1706,6 +1710,23 @@ mod tests {
         assert!(result.try_recv().unwrap().is_err());
         assert!(state.answers.is_empty());
         assert!(matches!(apply(&mut state, &json!({"seq":3,"resolved":"q"})).as_slice(), [Event::Answered { .. }]));
+    }
+
+    #[test]
+    fn a_control_times_out_unless_it_waits_for_the_model_and_a_lost_connection_ends_both() {
+        let mut state = State::default();
+        let mut replies = Vec::new();
+        for (id, waits_for_model) in [(1, false), (2, true)] {
+            let (reply, result) = async_channel::bounded(1);
+            state.pending.insert(id, Pending { waits_for_model, sent: Instant::now() - START_TIMEOUT, ..Pending::command(reply) });
+            replies.push(result);
+        }
+        apply(&mut state, &json!({"ping":true}));
+        assert!(replies[0].try_recv().unwrap().is_err());
+        assert!(replies[1].try_recv().is_err() && state.pending.contains_key(&2));
+        state.disconnect();
+        assert!(!matches!(replies[1].try_recv(), Err(async_channel::TryRecvError::Empty)));
+        assert!(state.pending.is_empty());
     }
 
     #[test]

@@ -176,7 +176,7 @@
         "mode": { "enum": ["off", "workspace-write", "read-only"], "default": "off" },
         "network": { "type": "boolean", "default": false },
         "allow_write": { "type": "array", "items": { "type": "string" }, "default": [] },
-        "allow_domains": { "type": "array", "items": { "type": "string" }, "default": [] }
+        "allow_domains": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Not enforced yet: network opens or blocks every host." }
       }
     },
     "lsp": {

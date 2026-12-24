@@ -2,7 +2,7 @@
 // 3f4e5a2: Enter by the send key in effect, Markdown as it is typed, the prompt history on the arrows, the stash and
 // the queue on their keys, a predicted prompt as ghost text, and a large paste as a text attachment.
 import { usePromptInput } from "@rokartur/ui/prompt-input";
-import { useRef, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import { CodeLanguagePicker } from "./composer-code-language";
 import { ComposerEditor, applyEdit, caretOnEdge, insertAt } from "./composer-editor";
 import {
@@ -24,6 +24,7 @@ import {
   surround,
 } from "./composer-markdown";
 import type { KnownMentions } from "./composer-mentions";
+import { VIM_START, vimKey, vimNormal } from "./composer-vim";
 import { enterIntent, isEditQueuedKey, isStashKey, type EnterIntent, type SendShortcut } from "./composer-send";
 
 /** The ways Enter sends: as the setting says, the other follow-up, or with what happens to the window after. */
@@ -59,6 +60,8 @@ type Props = {
   onStash: () => void;
   onStop: () => void;
   report: (error: unknown) => void;
+  /** The CLI's `editor_mode` is vim. */
+  vim?: boolean;
   children?: ReactNode;
 };
 
@@ -99,6 +102,7 @@ export function ComposerField({
   onStash,
   onStop,
   report,
+  vim: vimOn = false,
   children,
 }: Props) {
   const prompt = usePromptInput("ComposerField");
@@ -155,6 +159,9 @@ export function ComposerField({
     return true;
   };
 
+  const [vim, setVim] = useState(VIM_START);
+  const normal = vimOn && vim.mode === "normal";
+
   const accept = () => {
     const field = textareaRef.current;
     if (!field || !ghost) return;
@@ -166,11 +173,32 @@ export function ComposerField({
     const native = event.nativeEvent;
     // While an input method composes, every key is its own.
     if (native.isComposing || native.keyCode === 229) return;
-    // An open menu has the keys that steer it.
-    if (prompt.menu?.handleKey(event)) return;
     const field = event.currentTarget;
     const { value, selectionStart: start, selectionEnd: end } = field;
     const take = () => event.preventDefault();
+    if (normal) {
+      const command = event.altKey || event.metaKey || event.ctrlKey;
+      const step = command ? null : vimKey(vim, event.key, value, start);
+      setVim(step?.vim ?? { ...vim, pending: "" });
+      if (step) {
+        take();
+        if (step.undo) document.execCommand("undo");
+        else if (step.edit) applyEdit(field, step.edit);
+        return;
+      }
+    }
+    const vimEnter = normal && event.key === "Enter" && plainKey(event);
+    // An open menu has the keys that steer it. In NORMAL mode the message is no longer being typed.
+    if (!normal && prompt.menu?.handleKey(event)) return;
+    if (vimOn && !normal && event.key === "Escape" && plainKey(event)) {
+      take();
+      // Only the next Escape, from NORMAL mode, is the page's.
+      event.stopPropagation();
+      const step = vimNormal(vim, value, start);
+      setVim(step.vim);
+      if (step.edit) applyEdit(field, step.edit);
+      return;
+    }
 
     const editLine = lineEdit(native, value, start, end);
     if (editLine) {
@@ -221,7 +249,8 @@ export function ComposerField({
     }
 
     const intent = enterIntent(keyOf(native), {
-      shortcut,
+      // As in the CLI, Enter in NORMAL mode sends whatever the send key is.
+      shortcut: vimEnter ? "enter" : shortcut,
       prompt: value,
       working,
       pristine,
@@ -253,8 +282,9 @@ export function ComposerField({
     }
     if (intent !== null) {
       // Enter alone at a code block edits the block: opens it, goes on in it, leaves it. It never sends from there.
-      const edit = intent === "send" && rich && plainKey(event) ? enterAtFence(value, start, end) : null;
+      const edit = intent === "send" && rich && plainKey(event) && !vimEnter ? enterAtFence(value, start, end) : null;
       take();
+      if (vimEnter) setVim({ ...vim, mode: "insert", pending: "" });
       if (edit) applyEdit(field, edit);
       else onSend(intent);
       return;
@@ -351,6 +381,11 @@ export function ComposerField({
             <kbd aria-hidden="true">⇥ Tab</kbd>
           </button>
         </div>
+      )}
+      {vimOn && (
+        <p role="status" aria-label="Vim mode" className="composer-vim">
+          {normal ? "-- NORMAL --" : "-- INSERT --"}
+        </p>
       )}
       {children}
     </ComposerEditor>

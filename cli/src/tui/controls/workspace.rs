@@ -6,6 +6,7 @@ use sessions::Pending;
 pub(in crate::tui) enum Operation {
     List { client: u64, allow_remove: bool },
     Open(String),
+    Cd(String),
     Select(Box<WorktreesPanel>),
     Remove(Box<Removal>),
 }
@@ -229,6 +230,13 @@ impl Operation {
             Operation::Open(name) => {
                 let (trees, _) = worktree::list(cwd)?;
                 worktree::open(cwd, &trees, &name)?
+            }
+            Operation::Cd(path) => {
+                let target = cd_target(cwd, &path)?;
+                if target == *cwd {
+                    return Ok(json!({"text":"This session already works in that directory."}));
+                }
+                target
             }
             Operation::Select(mut listing) => {
                 recheck(cwd, &listing)?;

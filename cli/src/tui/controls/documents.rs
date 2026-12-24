@@ -59,8 +59,12 @@ fn import_versions(app: &App, source: &Source) -> Option<[Version; 2]> {
 }
 
 impl App {
+    fn can_edit_documents(&self, client: u64) -> bool {
+        self.session_path.is_some() && self.stream.accepts_documents(client) && self.can_trust_extensions(client) && *self.plan.lock().unwrap() == Plan::Off
+    }
+
     fn can_edit_memory(&self, client: u64) -> bool {
-        self.session_path.is_some() && self.stream.accepts_documents(client) && self.can_trust_extensions(client) && self.settings.trusts(&self.cwd) && *self.plan.lock().unwrap() == Plan::Off
+        self.can_edit_documents(client) && self.settings.trusts(&self.cwd)
     }
 
     fn memory_choices(&mut self, client: u64, rows: Vec<(String, Entry)>, imports: Vec<Source>) -> Vec<Value> {
@@ -162,7 +166,7 @@ impl App {
             return Err(expired.into());
         }
         let entry = entries.get(index).cloned().ok_or(expired)?;
-        let path = entry.path().to_string_lossy().to_string();
+        let path = entry.path().display().to_string();
         self.window_sessions.documents.remove(&client);
         let back = choice("Back to memory", "/memory");
         match entry.open(self)? {
@@ -171,20 +175,66 @@ impl App {
                 choices.push(back);
                 Ok(panel(path, choices))
             }
-            Opened::File(edit) => {
-                let content = edit.content();
-                if privacy::sensitive(&content) || privacy::mentions_credential(&content) {
-                    return Ok(panel(format!("{path}\n[secret]\nPrivate memory documents are hidden."), vec![back]));
+            Opened::File(edit) => Ok(self.edit_document(client, edit, back)),
+        }
+    }
+
+    /// The editor for a window that may write the file, otherwise its text to read.
+    fn edit_document(&mut self, client: u64, edit: Box<Edit>, back: Value) -> Value {
+        let (path, content) = (edit.path().display().to_string(), edit.content());
+        if privacy::sensitive(&content) || privacy::mentions_credential(&content) {
+            return panel(format!("{path}\n[secret]\nPrivate documents are hidden."), vec![back]);
+        }
+        if self.session_path.is_none() {
+            return panel(format!("{path}\n{UNSAVED}\n{content}"), vec![back]);
+        }
+        if !self.can_edit_documents(client) || !edit.writable(self) {
+            return panel(format!("{path}\n{content}"), vec![back]);
+        }
+        let agent = edit.is_agent();
+        let id = self.window_sessions.remember_document(client, View::Edit(edit));
+        // Older windows know memory documents only, so the title names what else opens in their editor.
+        let title = agent.then_some("Edit subagent");
+        json!({"text":title.unwrap_or("Edit memory document"),"document":{"ticket":id,"path":path,"content":content,"title":title}})
+    }
+
+    /// The terminal opens a definition in the user's editor, a window in its private document dialog.
+    pub(super) fn window_agents(&mut self, client: u64, args: &str) -> Result<Value, String> {
+        let agents = self.custom_agents();
+        let (action, name) = args.split_once(' ').map_or((args, ""), |(action, name)| (action, name.trim()));
+        let entry = match action {
+            "" => {
+                let editable = agents.iter().filter(|agent| !agent.skipped_untrusted && displayable(&agent.name));
+                let mut choices: Vec<_> = editable.map(|agent| choice(format!("Edit {} · {}", agent.name, agent.source), format!("/agents edit {}", agent.name))).collect();
+                if self.can_edit_documents(client) {
+                    choices.push(choice("Create a subagent", "/agents new"));
                 }
-                if self.session_path.is_none() {
-                    return Ok(panel(format!("{path}\n{UNSAVED}\n{content}"), vec![back]));
+                if agents.iter().any(|agent| agent.skipped_untrusted) && self.can_trust_extensions(client) {
+                    choices.push(choice("Review project trust", "/trust"));
                 }
-                if !self.can_edit_memory(client) || !edit.writable(self) {
-                    return Ok(panel(format!("{path}\n{content}"), vec![back]));
-                }
-                let id = self.window_sessions.remember_document(client, View::Edit(edit));
-                Ok(json!({"text":"Edit memory document","document":{"ticket":id,"path":path,"content":content}}))
+                return Ok(panel(privacy::masked(&agents_report(&agents)), choices));
             }
+            "new" if name.is_empty() => return Ok(json!({"text":"Type the subagent's name after /agents new.","draft":"/agents new "})),
+            "new" if self.session_path.is_none() => return Err(UNSAVED.into()),
+            "new" if !self.can_edit_documents(client) => return Err("Creating subagents is unavailable for this window or permission mode.".into()),
+            "new" => {
+                // A name another folder already defines opens that definition: a new file would never load.
+                let clean = crate::agent::agents::clean_name(name);
+                match agents.iter().find(|agent| !agent.skipped_untrusted && agent.name.eq_ignore_ascii_case(&clean)) {
+                    Some(agent) => Entry::agent(&agent.path),
+                    None => Entry::agent(&crate::agent::agents::create_template(&self.home, name)?),
+                }
+            }
+            "edit" => {
+                let agent = agents.iter().filter(|agent| agent.name.eq_ignore_ascii_case(name)).min_by_key(|agent| agent.skipped_untrusted);
+                Entry::agent(&agent.ok_or_else(|| format!("No custom agent named `{}`.", privacy::masked(name)))?.path)
+            }
+            _ => return Err("Usage: /agents [new <name> | edit <name>]".into()),
+        };
+        let back = choice("Back to subagents", "/agents");
+        match entry.open(self)? {
+            Opened::File(edit) => Ok(self.edit_document(client, edit, back)),
+            Opened::Folder(_) => Err("Choose a subagent from /agents.".into()),
         }
     }
 
@@ -197,14 +247,19 @@ impl App {
         let Some((_, View::Edit(edit))) = self.window_sessions.documents.remove(&client) else { return Err(expired.into()) };
         self.check_window_mode(client)?;
         self.ready_for_change()?;
-        if !self.can_edit_memory(client) {
-            return Err("Editing memory is unavailable for this window or permission mode.".into());
+        if !self.can_edit_documents(client) {
+            return Err("Editing documents is unavailable for this window or permission mode.".into());
         }
         let text = control["text"].as_str().ok_or("Expected the document text.")?;
         if privacy::sensitive(text) || privacy::mentions_credential(text) {
             return Err("The document may contain credentials. It was not saved.".into());
         }
+        let agent = edit.is_agent();
         edit.save(self, text)?;
+        if agent {
+            // The Agent tool reads the definitions from disk when it starts a subagent.
+            return Ok(json!({"text":"Saved the subagent."}));
+        }
         self.commands.send(Command::ReloadInstructions(Box::new(self.settings.clone()))).map_err(|_| "Saved, but the session ended before instructions could be reloaded.")?;
         Ok(json!({"text":"Saved the memory document."}))
     }

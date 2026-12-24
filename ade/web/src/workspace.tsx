@@ -1834,6 +1834,9 @@ export function WorkspacePage() {
                           if (source) setMoving(source);
                           else return false;
                           break;
+                        case "/stats":
+                          setPage("usage");
+                          break;
                         case "/voice settings":
                           settings("Voice");
                           break;

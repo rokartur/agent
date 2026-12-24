@@ -668,10 +668,8 @@ fn from_json(own: &Value) -> Settings {
         prompt_suggestions: own["prompt_suggestions"].as_bool().unwrap_or(true),
         editor_mode: level(&own["editor_mode"], &["normal", "vim"], "normal"),
         status_line_command: own["status_line"]["command"].as_str().or_else(|| own["statusLine"]["command"].as_str()).unwrap_or_default().trim().to_string(),
-        status_items: {
-            let items = string_list(&own["status_items"]);
-            if items.is_empty() { ["cwd", "git", "model", "context", "cost"].into_iter().map(String::from).collect() } else { items }
-        },
+        // An empty list is a choice: `/statusline toggle` can hide every item.
+        status_items: if own["status_items"].is_array() { string_list(&own["status_items"]) } else { ["cwd", "git", "model", "context", "cost"].map(String::from).to_vec() },
         footer_cost: own["footer_cost"].as_bool().unwrap_or(true),
         footer_account: own["footer_account"].as_bool().unwrap_or(true),
         glyphs: level(&own["glyphs"], &["auto", "unicode", "ascii"], "auto"),

@@ -152,6 +152,7 @@ impl App {
             "expand_thinking": self.settings.expand_thinking,
             "copy_on_select": self.settings.copy_on_select,
             "inline_diffs": self.settings.inline_diffs,
+            "vim": self.settings.editor_mode == "vim",
         });
         json!({"sessionUpdate":"available_commands_update","availableCommands":available,"_meta":{"agent":{"waitCommands":waiting,"transcript":transcript}}})
     }
@@ -315,9 +316,21 @@ impl App {
                 self.check_window_mode(client)?;
                 self.ready_for_change()?;
                 let nth = control["nth"].as_u64().and_then(|n| n.try_into().ok()).ok_or("Select a prompt to rewind.")?;
-                let files = control["files"].as_bool().ok_or("Specify whether to restore files.")?;
+                // A server without `scope` refuses a request that only carries it, rather than rewind more than was asked.
+                let scope = match (control["scope"].as_str(), control["files"].as_bool()) {
+                    (Some("code"), _) => RewindScope::Code,
+                    (Some("summary"), _) => RewindScope::Summarize,
+                    (None, Some(true)) => RewindScope::Both,
+                    (None, Some(false)) => RewindScope::Conversation,
+                    _ => return Err("Specify whether to restore files.".into()),
+                };
+                if scope == RewindScope::Summarize {
+                    self.ready_for_prompt()?;
+                    // The Stop of an earlier turn must not end this request.
+                    self.abort.store(false, Ordering::Relaxed);
+                }
                 let expected = control.get("expected").map(|text| text.as_str().map(String::from).ok_or("Expected prompt must be text.")).transpose()?;
-                Ok(Worker(Work::Rewind { nth, files, expected }))
+                Ok(Worker(Work::Rewind { nth, scope, expected }))
             }
             Some("recall_follow_ups") => {
                 self.check_window_mode(client)?;

@@ -47,6 +47,7 @@ import type {
   CliSession_Serialize as CliSession,
   SessionReply_Serialize as SessionReply,
   SessionAction,
+  RewindScope,
   Tab_Serialize as Tab,
   Transcript_Serialize as Transcript,
   Update_Serialize,
@@ -301,8 +302,10 @@ export const renameSession = (id: string, title: string, session?: SessionInfo) 
 export const regenerateTitle = (id: string, localGenerator = false) => writeTitle(id, null, false, localGenerator);
 
 /** Retires the `nth` prompt the thread shows and all after it, and puts that prompt back in the session's draft. */
-export const rewindSession = (id: string, nth: number, files: boolean, expected: string) =>
-  invoke<string>("rewind_session", { id, nth, files, expected });
+export const rewindSession = (id: string, nth: number, scope: RewindScope, expected: string) =>
+  invoke<string>("rewind_session", { id, nth, scope, expected });
+/** Ends "Summarize from here" while the model still writes; the conversation stays. */
+export const cancelRewind = (id: string) => invoke("cancel_rewind", { id });
 
 /** Opens a link from session `id`'s thread in the browser, a document's app or its folder. */
 export const openLink = (id: string, url: string) => invoke("open_link", { id, url });

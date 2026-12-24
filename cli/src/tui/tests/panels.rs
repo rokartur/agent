@@ -765,6 +765,16 @@ fn permissions_lists_rules_by_source_and_edits_only_global_ones_and_session_gran
 
     app.submit("/permissions".into(), false);
     assert!(screen(&mut app).contains("✓ ") && screen(&mut app).contains("accept edits"));
+    let tab = |app: &App| matches!(&app.panel, Some(Panel::Permissions(panel)) if panel.tab == 0);
+    for (away, back) in [(KeyCode::Tab, KeyCode::BackTab), (KeyCode::Left, KeyCode::Right)] {
+        app.key(away.into());
+        assert!(!tab(&app));
+        app.key(back.into());
+        assert!(tab(&app));
+    }
+    app.key(KeyCode::Down.into());
+    app.key(KeyCode::Enter.into());
+    assert_eq!(app.settings.permission_mode, crate::agent::permissions::MODES[1]);
     for _ in 0..3 {
         app.key(KeyCode::Right.into());
     }

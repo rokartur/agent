@@ -130,6 +130,7 @@ pub const METHODS: &[Method] = &[
     method("switch_agent", Scope::Operate, Names::Id),
     method("warm_session", Scope::Operate, Names::Id),
     method("rewind_session", Scope::Operate, Names::Id),
+    method("cancel_rewind", Scope::Operate, Names::Id),
     method("continue_after_setup", Scope::Operate, Names::Id),
     method("rename_session", Scope::Operate, Names::Id),
     method("file_sessions", Scope::Operate, Names::Ids),

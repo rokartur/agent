@@ -19,7 +19,7 @@ export function getMemoryEditor() {
 }
 
 export function openMemory(id: string, document: File) {
-  if (editor) throw new Error("A memory document is already open. Finish editing it and reopen /memory.");
+  if (editor) throw new Error("A document is already open. Finish editing it, then open this one again.");
   editor = { id, document };
   for (const listener of listeners) listener();
 }

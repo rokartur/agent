@@ -16,7 +16,7 @@ A session is one JSONL file, `~/.agents/sessions/<id>.jsonl`, appended to as the
 `bad_tool_input` | a tool call whose JSON input did not parse | ignored |
 `tool_checkpoint` | `index`, `before`, `after` snapshot trees around one tool call | `checkpoints` |
 `checkpoints_reset` | a worktree move | clears `checkpoints` |
-`rewind` | `index` | truncates `messages`, drops later checkpoints and compactions |
+`rewind` | `index`; `summary` after "Summarize from here" | truncates `messages`, drops later checkpoints and compactions; the prompt recorded at `index` carries the summary |
 `compaction` | `cut`, `summary` | the provider sees the summary instead of `messages[..cut]` |
 `condense` | refs and summary from sessions before old tool results were cleared | ignored |
 `goal`, `plan`, `todo` | the tools of the same name | restored state |
@@ -37,8 +37,10 @@ Esc Esc on an idle session, or `/rewind`, lists `RewindPoint`s: every user promp
 - Restore code and conversation (`Agent::rewind`): truncates the conversation and, inside a git repo, restores the work tree from the checkpoint snapshots (`agent/snapshots.rs`): a private repo under `~/.agents/snapshots` holds a tree per tool call that edited files. Ignored files are not stored. Files changed since the agent last wrote them are left alone and listed (`RestoredFiles`).
 - Restore conversation, keep the files (`forget_from`): truncates the conversation only.
 - Restore code, keep the conversation (`restore_files_only`): restores the files the same way and keeps every message; the next prompt tells the model which files went back.
-- Summarize from here (`summarize_from`): summarizes the chosen prompt and everything after it with the compaction prompt, drops those messages and sends the summary with the next prompt. Earlier messages stay as they were, and files stay.
+- Summarize from here (`summarize_from`): summarizes the chosen prompt and everything after it with the compaction prompt, drops those messages and sends the summary with the next prompt. Both go into one `rewind` entry, so a resume keeps the summary, and going back to that same place keeps it too. Earlier messages stay as they were, and files stay.
 - Never mind closes the panel. Esc goes back to the list of prompts.
+
+An attached window sends the same choice as the `rewind` control (`tui/controls.rs`): `nth`, `expected` and either `files` (the first two) or `scope`, `code` or `summary` (the last two). `summary` answers after the model did; `{"cancel":true}` ends it and the conversation stays.
 
 ## State transfer guarantees and `/branch` vs `/fork`
 

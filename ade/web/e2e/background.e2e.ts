@@ -2,10 +2,23 @@
 // process that holds the computer awake, and what a start does with the threads a quit cut off. Every home is a
 // synthetic one of the harness and the agent is the fake one; nothing here installs a service or changes the system.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { expect, invoke, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
+import {
+  closeWindow,
+  expect,
+  invoke,
+  launchAgain,
+  newHome,
+  readIndex,
+  readSession,
+  seedIndex,
+  seedSession,
+  seesWindows,
+  test,
+  windowsOf,
+} from "./app";
 
 const FAST = { ADE_FAKE_CHUNKS: "3", ADE_FAKE_RATE: "1000" };
 const fakeAgent = () => [process.env.ADE_APP!, "--fake-agent"];
@@ -531,4 +544,77 @@ test("OPS-03 the Providers page checks installed agents again at the custom inte
   const started = Date.now();
   await expect.poll(checks, { timeout: 42000 }).toBeGreaterThan(initial);
   expect(Date.now() - started).toBeGreaterThan(20000);
+});
+
+/** What starts Agent at login: a launch agent's file on macOS, a value of the user's Run key on Windows. */
+function loginItem(home: string) {
+  const file = join(home, "Library", "LaunchAgents", "com.rokartur.agent.window.plist");
+  if (process.platform !== "win32")
+    return {
+      read: () => (existsSync(file) ? readFileSync(file, "utf8") : ""),
+      write: (text: string) => writeFileSync(file, text),
+      remove: () => rmSync(file),
+    };
+  const run = (command: string, ...args: string[]) =>
+    spawnSync(
+      "reg",
+      [command, String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, "/v", "Agent", ...args],
+      { encoding: "utf8" },
+    );
+  return {
+    read: () => /REG_SZ\s+(.+)/.exec(run("query").stdout)?.[1]?.trim() ?? "",
+    write: (text: string) => expect(run("add", "/t", "REG_SZ", "/d", text, "/f").status).toBe(0),
+    remove: () => expect(run("delete", "/f").status).toBe(0),
+  };
+}
+
+test("CMD-92 the switches decide what closing the window does, and the login item is the file itself", async ({
+  launch,
+}) => {
+  test.skip(!seesWindows, "asks macOS, or Windows in CI, for the windows on the screen");
+  const home = newHome();
+  seedIndex(home, [meta(home, "a", 1, { working: false })]);
+  const item = loginItem(home);
+  const app = await launch(home, FAST);
+  const pid = app.process.pid!;
+  await expect.poll(() => windowsOf(pid)).toBe(1);
+  const settings = await openBackground(app.page);
+  const stay = settings.getByRole("switch", { name: "Keep working after the window closes" });
+  const login = settings.getByRole("switch", { name: "Start Agent at login" });
+  await expect(stay).not.toBeChecked();
+  await expect(login).not.toBeChecked();
+  await login.click();
+  await expect(login).toBeChecked();
+  expect(item.read()).toContain("--background");
+  // Taken away or put back outside Agent: a page opened again shows what the file says, not what was last chosen.
+  const text = item.read();
+  const reopen = async () => {
+    await app.page.keyboard.press("Escape");
+    await expect(settings).toHaveCount(0);
+    await openBackground(app.page);
+  };
+  item.remove();
+  await reopen();
+  await expect(login).not.toBeChecked();
+  item.write(text);
+  await reopen();
+  await expect(login).toBeChecked();
+  await login.click();
+  await expect(login).not.toBeChecked();
+  expect(item.read()).toBe("");
+  expect(JSON.stringify(saved(home))).not.toContain("login");
+
+  await stay.click();
+  await expect.poll(() => saved(home).run_in_background).toBe(true);
+  await closeWindow(app.page, pid);
+  await expect.poll(() => windowsOf(pid)).toBe(0);
+  expect(app.process.exitCode, "hidden, still at work").toBeNull();
+  expect(await launchAgain(home, [])).toBe(0);
+  await expect.poll(() => windowsOf(pid)).toBe(1);
+  await stay.click();
+  await expect.poll(() => saved(home).run_in_background ?? false).toBe(false);
+  const closed = new Promise((resolve) => app.process.once("exit", resolve));
+  await closeWindow(app.page, pid).catch(() => {});
+  expect(await closed, "without it, closing the window ends Agent").toBe(0);
+  await app.quit();
 });

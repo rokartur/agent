@@ -1,5 +1,5 @@
-import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { seedSettings } from "./sidebar-helpers";
@@ -241,6 +241,40 @@ test("CHAT-81 CHAT-82: no usage, plan, limits, lineage or automation means no em
   await expect(details(page)).toBeVisible();
   for (const name of ["Usage limits", "Context window", "Tasks", "Automations", "Lineage", "Side chats", "Servers"]) {
     await expect(details(page).getByRole("region", { name, exact: true })).toHaveCount(0);
+  }
+});
+
+test("CMD-93 a missing folder and one outside Git have no line counts, a repository has them", async ({ launch }) => {
+  const home = newHome();
+  const folder = (name: string) => join(home, name);
+  for (const name of ["plain", "s"]) mkdirSync(folder(name));
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t.invalid", ...args], { cwd: folder("s") });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(folder("s"), "pears.ts"), "one\ntwo\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "pears");
+  writeFileSync(join(folder("s"), "pears.ts"), "one\nthree\nfour\n");
+  const command = [process.env.ADE_APP!, "--fake-agent"];
+  seedIndex(
+    home,
+    ["s", "plain", "gone"].map((id, at) => ({ id, title: "In " + id, cwd: folder(id), updated: 10 - at, command })),
+  );
+  const { page } = await launch(home);
+  await wide(page);
+  const changes = details(page).getByRole("button", { name: /^Changes, / });
+  for (const id of ["s", "plain", "gone"]) {
+    await page.locator(`[data-session="${id}"]`).click();
+    await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", id);
+    await expect(details(page)).toBeVisible();
+    const counts = await invoke(page, "review_line_counts", { id });
+    if (id === "s") {
+      expect(counts).toMatchObject({ files: [{ path: "pears.ts", additions: 2, deletions: 1 }] });
+      await expect(changes).toContainText("+2-1");
+    } else {
+      expect(counts).toBeNull();
+      await expect(changes).toHaveCount(0);
+    }
   }
 });
 

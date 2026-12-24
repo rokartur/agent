@@ -61,7 +61,28 @@ test("CMD-17: fast cycles once per command and leaves unsupported provider reque
     expect(shared.model.requests.at(-1)).not.toHaveProperty("service_tier");
     expect(shared.model.requests.at(-1)).not.toHaveProperty("speed");
   }
-  expect(shared.model.requests).toHaveLength(4);
+  // CMD-87: a named value sets the speed whatever it was, and this provider still gets no speed field.
+  for (const [value, speed] of [
+    ["on", "fast"],
+    ["on", "fast"],
+    ["off", "standard"],
+    ["off", "standard"],
+    ["on", "fast"],
+  ]) {
+    const panel = await open(page, "/fast " + value);
+    await expect(panel).toContainText("Speed: " + speed);
+    expect(readSettings(shared.home).speed ?? "standard").toBe(speed);
+    await page.keyboard.press("Escape");
+  }
+  await submit(page, "/fast maybe ");
+  await expect(chat(page).getByRole("alert")).toContainText("Usage: /fast [on|off|standard|fast|ultrafast]");
+  expect(readSettings(shared.home).speed).toBe("fast");
+  shared.model.replies.push({ text: "Applied on" });
+  await submit(page, "Check on");
+  await expect(replies(page).last()).toContainText("Applied on");
+  expect(shared.model.requests.at(-1)).not.toHaveProperty("service_tier");
+  expect(shared.model.requests.at(-1)).not.toHaveProperty("speed");
+  expect(shared.model.requests).toHaveLength(5);
 });
 
 test("CMD-39, CMD-51 and CMD-52: usage totals follow the running session and empty accounts offer login", async ({

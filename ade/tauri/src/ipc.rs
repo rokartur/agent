@@ -1925,6 +1925,9 @@ impl PluginPanel {
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
 pub struct MemoryDocument {
     pub ticket: u64,
+    /// What the editor calls the document; absent from an older CLI, which opens memory documents only.
+    #[serde(default)]
+    pub title: Option<String>,
     pub path: String,
     pub content: String,
 }
@@ -2108,7 +2111,7 @@ impl SessionReply {
         }
         if self.document.as_ref().is_some_and(|doc| redact(&doc.content) != doc.content || redact(&doc.path) != doc.path) {
             self.document = None;
-            self.text = "This memory document may contain credentials. It was left unchanged. Review it in your local editor.".into();
+            self.text = "This document may contain credentials. It was left unchanged. Review it in your local editor.".into();
         }
         self.cwd = self.cwd.as_deref().map(redact);
         self.copy = self.copy.as_deref().map(redact);
@@ -2582,7 +2585,7 @@ fn cancel_children(sessions: &Sessions, parent: &str) -> Result<(), String> {
     result
 }
 
-fn cancel_one(sessions: &Sessions, id: &str) -> Result<(), String> {
+pub(crate) fn cancel_one(sessions: &Sessions, id: &str) -> Result<(), String> {
     sessions.recovery.cancel(id);
     let Some(live) = sessions.live.lock().unwrap().get(id).cloned() else { return Ok(()) };
     let adapter = live.agent.lock().unwrap().clone();
@@ -3590,7 +3593,7 @@ mod tests {
 
     #[test]
     fn memory_documents_are_either_lossless_or_withheld_completely() {
-        let reply = |path: &str, text: &str| SessionReply { document: Some(MemoryDocument { ticket: 1, path: path.into(), content: text.into() }), ..Default::default() }.redacted();
+        let reply = |path: &str, text: &str| SessionReply { document: Some(MemoryDocument { ticket: 1, title: None, path: path.into(), content: text.into() }), ..Default::default() }.redacted();
         let plain = "\u{feff}# Rules\r\n\r\nKeep this space.  \r\n";
         let private = "ghp_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO";
         assert_eq!(reply("/memo.md", plain).document.unwrap().content, plain);
@@ -3710,6 +3713,7 @@ mod tests {
                 .register::<previous::PreviousRow>()
                 .register::<previous::PreviousRole>()
                 .register::<SessionAction>()
+                .register::<crate::thread::RewindScope>()
                 .register::<HandoffOptions>()
                 .register::<ade_core::event::ThreadTransfer>()
                 .register::<ade_core::event::MoveDestination>()

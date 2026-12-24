@@ -42,19 +42,25 @@ impl Agent {
     }
 
     /// Replaces message `index` and every later one with a summary, which goes to the model with the next prompt. Files stay.
-    // shortcut: the summary waits in memory for the next prompt, so quitting before one loses it; save it as a session entry if that bites.
     pub fn summarize_from(&mut self, index: usize) -> Result<(), String> {
-        let tail = self.history.messages[index..].to_vec();
+        // A session that cannot be written must not pay for a summary it cannot keep.
+        self.session.check_writable()?;
+        let mut tail = self.history.messages[index..].to_vec();
+        // An earlier summary no prompt has carried yet belongs to the tail too.
+        tail.extend(self.history.waiting_summary().map(|text| json!({"role": "user", "content": [{"type": "text", "text": text}]})));
         let summary = self.summarize(&tail, None)?;
-        self.forget_from(index)?;
-        self.shell_context.push(format!("The conversation from here on was replaced by this summary:\n\n<summary>\n{summary}\n</summary>"));
-        Ok(())
+        // One entry for both: quitting before the next prompt must not lose the summary of what was dropped.
+        self.go_back(json!({"type": "rewind", "index": index, "summary": summary}), index)
     }
 
     /// Drops message `index` and every later one from the context, and leaves the files as they are.
     pub fn forget_from(&mut self, index: usize) -> Result<(), String> {
+        self.go_back(json!({"type": "rewind", "index": index}), index)
+    }
+
+    fn go_back(&mut self, entry: Value, index: usize) -> Result<(), String> {
         // Saved first: a rewind only in memory would come back on resume.
-        self.record(json!({"type": "rewind", "index": index}))?;
+        self.record(entry)?;
         self.instructions.lock().unwrap().rewind(self.history.messages.len());
         // The messages that carried them can be gone, so a later read loads them again.
         self.nested_instructions.clear();

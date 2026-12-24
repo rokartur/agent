@@ -98,7 +98,7 @@ pub fn status_report(cfg: &Config, cwd: &Path) -> String {
     let backend = detect_backend();
     let mut lines = vec![format!("mode: {}", cfg.mode.label()), format!("backend: {}", backend.label()), format!("network: {}", if cfg.network { "allowed" } else { "blocked" })];
     if !cfg.allow_domains.is_empty() {
-        lines.push(format!("allow_domains: {}", cfg.allow_domains.join(", ")));
+        lines.push(format!("allow_domains: {} (not enforced: the network is open or blocked as a whole)", cfg.allow_domains.join(", ")));
     }
     if cfg.mode == Mode::WorkspaceWrite {
         let mut writable = vec![cwd.display().to_string(), "/tmp".into(), "~/.agents/cache".into()];
@@ -275,35 +275,49 @@ mod tests {
         assert!(profile.contains("(allow network*)"));
     }
 
-    #[cfg(target_os = "macos")]
+    /// macOS always has Seatbelt; Linux runs this where `bwrap` works.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
-    fn macos_seatbelt_allows_workspace_write_and_blocks_outside_write() {
-        if detect_backend() != Backend::Seatbelt {
+    fn a_sandboxed_command_writes_only_where_its_mode_allows_and_reaches_the_network_only_when_told() {
+        if detect_backend() != Backend::Seatbelt && detect_backend() != Backend::Bubblewrap {
             return;
         }
-        let ws = std::env::temp_dir().join(format!("agent-sb-test-{}", std::process::id()));
-        let outside = std::env::var_os("HOME").map(PathBuf::from).unwrap().join(format!(".agent-sb-should-fail-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&ws);
-        let _ = std::fs::remove_file(&outside);
-
-        let cfg = Config { mode: Mode::WorkspaceWrite, network: false, allow_write: Vec::new(), allow_domains: Vec::new() };
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap();
+        let ws = std::env::temp_dir().join(format!("agent-sb-test-{}", std::process::id()));
+        let outside = home.join(format!(".agent-sb-should-fail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ws);
+        std::fs::create_dir_all(ws.join(".git")).unwrap();
+        let _ = std::fs::remove_file(&outside);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let connect = format!("exec 3<>/dev/tcp/127.0.0.1/{}", listener.local_addr().unwrap().port());
+        let run = |mode: Mode, network: bool, script: &str| {
+            let cfg = Config { mode, network, allow_write: Vec::new(), allow_domains: Vec::new() };
+            wrap_shell(&cfg, &ws, &home, crate::process::Shell::Bash, script).unwrap().current_dir(&ws).output().unwrap()
+        };
+        let touch = |path: &Path| format!("touch '{}'", path.display());
 
-        // Writing inside workspace succeeds.
-        let inside = ws.join("ok.txt");
-        let mut ok_cmd = wrap_shell(&cfg, &ws, &home, crate::process::Shell::Bash, &format!("touch '{}'", inside.display())).unwrap();
-        let ok_out = ok_cmd.current_dir(&ws).output().unwrap();
-        assert!(ok_out.status.success(), "expected workspace write to succeed: {}", String::from_utf8_lossy(&ok_out.stderr));
-        assert!(inside.exists());
-
-        // Writing to HOME fails.
-        let mut fail_cmd = wrap_shell(&cfg, &ws, &home, crate::process::Shell::Bash, &format!("touch '{}'", outside.display())).unwrap();
-        let fail_out = fail_cmd.current_dir(&ws).output().unwrap();
-        assert!(!fail_out.status.success(), "expected HOME write to be blocked by sandbox");
-        assert!(!outside.exists());
-
+        let written = run(Mode::WorkspaceWrite, false, &touch(&ws.join("ok.txt")));
+        assert!(written.status.success() && ws.join("ok.txt").exists(), "{}", String::from_utf8_lossy(&written.stderr));
+        for refused in [outside.clone(), ws.join(".git/config")] {
+            assert!(!run(Mode::WorkspaceWrite, false, &touch(&refused)).status.success() && !refused.exists(), "wrote {}", refused.display());
+        }
+        assert!(!run(Mode::ReadOnly, false, &touch(&ws.join("no.txt"))).status.success() && !ws.join("no.txt").exists());
+        for mode in [Mode::WorkspaceWrite, Mode::ReadOnly] {
+            assert_eq!([false, true].map(|network| run(mode, network, &connect).status.success()), [false, true], "{mode:?}");
+        }
         let _ = std::fs::remove_dir_all(&ws);
         let _ = std::fs::remove_file(&outside);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn without_a_backend_an_enabled_sandbox_refuses_the_command() {
+        let cfg = |mode| Config { mode, network: false, allow_write: Vec::new(), allow_domains: Vec::new() };
+        let wrap = |mode| wrap_shell(&cfg(mode), Path::new("."), Path::new("."), crate::process::Shell::Cmd, "ver");
+        for mode in [Mode::WorkspaceWrite, Mode::ReadOnly] {
+            assert!(wrap(mode).unwrap_err().contains("OS sandboxing is unavailable"));
+        }
+        assert!(wrap(Mode::Off).is_ok());
     }
 
     #[test]
@@ -313,5 +327,9 @@ mod tests {
         assert!(report.contains("mode: workspace-write"));
         assert!(report.contains("network: blocked"));
         assert!(report.contains(".git read-only"));
+        assert!(!report.contains("allow_domains"));
+        // The setting reads like a filter, so the report must not leave that impression.
+        let cfg = Config { allow_domains: vec!["example.com".into()], ..cfg };
+        assert!(status_report(&cfg, Path::new("/tmp/ws")).contains("allow_domains: example.com (not enforced"));
     }
 }

@@ -10,6 +10,23 @@ Use **Ctrl+R** or type `/history` to search previous prompts across sessions. Pr
 
 When you use `/compact`, the shared session shows the summary below the divider. The context meter resets to zero until the next request measures the shorter conversation. The session cost stays visible when pricing is available.
 
+To go back in an Agent CLI session, type `/rewind` or press Escape twice in an empty composer, and pick a prompt. **Revert files too** removes it with everything after it and puts the files back, **Revert and keep changes** removes only the messages, **Revert only files** keeps the conversation, and **Summarize from here** puts a summary in place of the removed messages. The model writes it, so a long conversation can take minutes. **Cancel** stops it and changes nothing. The summary goes out with your next message, also after you restart Agent. Files you edited after the agent stay as you left them. During a turn the command waits for the end.
+
+The composer takes the terminal's other names too: `/new`, `/rename`, `/branch`, `/add-dir`, `/approvals`, `/cost`, `/diff` and `/ps`. `/cd <path>` moves the session to another folder with its conversation, and `/stats` opens **Usage**.
+
+When auto mode denies a call, type `/auto-review` and allow it once or for this session. `/permissions` lists the calls you allowed for this session and takes an approval back.
+
+These commands of the terminal work in the composer too, during a turn as well:
+
+- `/status` shows the version, session, model, account, permissions, MCP servers and context. `/hooks` lists the hooks the session loaded.
+- `/sandbox` limits what the agent's shell commands can write and whether they reach the network. The same choices are in **Settings → Tools**, under **Agent permissions**.
+- `/agents` lists subagents, creates one and opens its file for editing.
+- `/vim` switches the message field to Vim keys. Escape then goes to NORMAL first, and only a second Escape stops the turn. The setting is also in **Settings → Chat → Editing keys**.
+
+`/init` writes or completes `AGENTS.md`. Sent during a turn, it waits for the turn to end. Put your own prompt in `~/.agents/prompts/init.md` to replace the built-in one.
+
+If a project's `AGENTS.md` or `CLAUDE.md` imports files from outside the project with `@path`, sessions leave them out until you answer. Open **Settings → Tools** with the project's conversation open and choose **Import files** or **Don't import** under **This project**. The answer applies to new sessions, in the terminal too.
+
 Expand **Worked for** to see why auto mode allowed or denied a tool call. A completed foreground agent also reports its status, call count, elapsed time and token usage when available.
 
 A finished edit shows its diff under the call. Longer diffs end with **+N lines**, which opens the rest. Set `"inline_diffs": false` in `~/.agents/settings.json` to hide them in the terminal and the window.
@@ -31,6 +48,8 @@ The app never installs an older version. To go back, [choose a version](features
 ## Schedule a task
 
 Open **Settings → Scheduled tasks** and choose **New task**. A one-time task uses the local date and time. Recurring schedules follow the clock on the computer running Agent. If Agent is closed when a task is due, it runs once when Agent next opens, even if several intervals passed.
+
+**Upcoming runs** lists the next ten runs of the coming seven days. **Postpone…** moves the next run of a task once, and **Skip next** leaves it out. The schedule itself stays.
 
 A webhook task runs when a program sends a POST request to its address. Turn on **Receive webhooks on this computer** to start the listener on 127.0.0.1. Keep the address private. **Rotate** invalidates the old address. **Deliveries** shows which requests were accepted, filtered or rejected.
 

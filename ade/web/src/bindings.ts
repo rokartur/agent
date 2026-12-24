@@ -1478,6 +1478,27 @@ export type ExistingWorktree = {
 	modified: number,
 };
 
+/**  The CLI's question about files outside the project that its AGENTS.md or CLAUDE.md imports. */
+export type ExternalImports = ExternalImports_Serialize | ExternalImports_Deserialize;
+
+/**  The CLI's question about files outside the project that its AGENTS.md or CLAUDE.md imports. */
+export type ExternalImports_Deserialize = {
+	files: string[],
+	/**  The answer in `external_imports`; without one the files stay unloaded. */
+	allowed?: boolean | null,
+	/**  Why the CLI could not list the files. */
+	error?: string | null,
+};
+
+/**  The CLI's question about files outside the project that its AGENTS.md or CLAUDE.md imports. */
+export type ExternalImports_Serialize = {
+	files: string[],
+	/**  The answer in `external_imports`; without one the files stay unloaded. */
+	allowed: boolean | null,
+	/**  Why the CLI could not list the files. */
+	error: string | null,
+};
+
 export type FailoverMode = 
 /**  The banner shows the limit; the user picks what to do. */
 "off" | 
@@ -2738,6 +2759,7 @@ export type Health = "unknown" | "ready" | "warning" | "error" | "disabled" | "m
 export type HooksView = HooksView_Serialize | HooksView_Deserialize;
 
 export type HooksView_Deserialize = {
+	lifecycle: LifecycleHook[],
 	before_tool: ToolHookRow_Deserialize[],
 	on_start: string[],
 	/**  The project's own config first, then those above it up to the git root. */
@@ -2747,6 +2769,7 @@ export type HooksView_Deserialize = {
 };
 
 export type HooksView_Serialize = {
+	lifecycle: LifecycleHook[],
 	before_tool: ToolHookRow_Serialize[],
 	on_start: string[],
 	/**  The project's own config first, then those above it up to the git root. */
@@ -2885,6 +2908,18 @@ export type Layout_Serialize = {
 };
 
 export type Level = "info" | "warning" | "danger";
+
+/**  One lifecycle hook, in Claude Code's `hooks` format. */
+export type LifecycleHook = {
+	event: string,
+	/**  The tools it runs for; empty runs for each. */
+	matcher: string,
+	command: string,
+	/**  The file it comes from. */
+	path: string,
+	/**  False for a project's hook until the project is trusted. */
+	runs: boolean,
+};
 
 export type Limit = Limit_Serialize | Limit_Deserialize;
 
@@ -3257,8 +3292,28 @@ export type MediaSources = {
  *  A single-use capability, scoped to the adapter that opened the document.
  *  There is deliberately no command to write to a path supplied by the page.
  */
-export type MemoryDocument = {
+export type MemoryDocument = MemoryDocument_Serialize | MemoryDocument_Deserialize;
+
+/**
+ *  A single-use capability, scoped to the adapter that opened the document.
+ *  There is deliberately no command to write to a path supplied by the page.
+ */
+export type MemoryDocument_Deserialize = {
 	ticket: number,
+	/**  What the editor calls the document; absent from an older CLI, which opens memory documents only. */
+	title?: string | null,
+	path: string,
+	content: string,
+};
+
+/**
+ *  A single-use capability, scoped to the adapter that opened the document.
+ *  There is deliberately no command to write to a path supplied by the page.
+ */
+export type MemoryDocument_Serialize = {
+	ticket: number,
+	/**  What the editor calls the document; absent from an older CLI, which opens memory documents only. */
+	title: string | null,
 	path: string,
 	content: string,
 };
@@ -3873,13 +3928,26 @@ export type ProjectEntry = {
 	pinned: boolean,
 };
 
-export type ProjectInfo = {
+export type ProjectInfo = ProjectInfo_Serialize | ProjectInfo_Deserialize;
+
+export type ProjectInfo_Deserialize = {
 	path: string,
 	/**  The folder `/trust` records for this project. */
 	trust_root: string,
 	trusted: boolean,
 	/**  What trusting the project would load: its settings, skills, prompts and edit hooks. */
 	untrusted_files: string[],
+	external_imports: ExternalImports_Deserialize,
+};
+
+export type ProjectInfo_Serialize = {
+	path: string,
+	/**  The folder `/trust` records for this project. */
+	trust_root: string,
+	trusted: boolean,
+	/**  What trusting the project would load: its settings, skills, prompts and edit hooks. */
+	untrusted_files: string[],
+	external_imports: ExternalImports_Serialize,
 };
 
 export type Provider = "github" | "gitlab" | "forgejo" | "bitbucket" | "azure-devops" | "gitcafe" | "cursor-origin" | "tanstack-source";
@@ -3996,6 +4064,7 @@ export type ProviderEntry_Serialize = {
 export type ProviderRouting = {
 	custom: CliCustomProviders,
 	behavior: SessionBehavior,
+	sandbox: Sandbox,
 	limits: CliSessionLimits,
 	locked: string[],
 	sort: string,
@@ -4447,11 +4516,18 @@ export type ReviewSnapshot_Serialize = {
 	commits: CommitSummary[],
 };
 
+/**  What a rewind changes from the chosen prompt on: the four choices of the CLI's /rewind. */
+export type RewindScope = "both" | "conversation" | 
+/**  The files alone; the conversation stays. */
+"code" | 
+/**  A summary takes the place of the prompt and everything after it. */
+"summary";
+
 export type RoutingEdit = RoutingEdit_Serialize | RoutingEdit_Deserialize;
 
-export type RoutingEdit_Deserialize = { type: "open_custom_providers" } | { type: "limit"; key: string; field: string; value?: string | null } | { type: "behavior"; key: string; value: string } | { type: "exclusion"; key: string; pattern: string; remove: boolean } | { type: "preference"; key: string; value: string } | { type: "message_threads"; enabled: boolean } | { type: "rule"; group: string; rule: string; remove: boolean } | { type: "sort"; value: string } | { type: "move"; search: boolean; provider: string; up: boolean } | { type: "window"; target: string; forward: boolean } | { type: "headroom"; enabled: boolean } | { type: "url"; value: string } | { type: "token"; value: string };
+export type RoutingEdit_Deserialize = { type: "open_custom_providers" } | { type: "limit"; key: string; field: string; value?: string | null } | { type: "behavior"; key: string; value: string } | { type: "exclusion"; key: string; pattern: string; remove: boolean } | { type: "sandbox"; mode?: string | null; network?: boolean | null } | { type: "sandbox_path"; path: string; remove: boolean } | { type: "preference"; key: string; value: string } | { type: "message_threads"; enabled: boolean } | { type: "rule"; group: string; rule: string; remove: boolean } | { type: "sort"; value: string } | { type: "move"; search: boolean; provider: string; up: boolean } | { type: "window"; target: string; forward: boolean } | { type: "headroom"; enabled: boolean } | { type: "url"; value: string } | { type: "token"; value: string };
 
-export type RoutingEdit_Serialize = { type: "open_custom_providers" } | { type: "limit"; key: string; field: string; value: string | null } | { type: "behavior"; key: string; value: string } | { type: "exclusion"; key: string; pattern: string; remove: boolean } | { type: "preference"; key: string; value: string } | { type: "message_threads"; enabled: boolean } | { type: "rule"; group: string; rule: string; remove: boolean } | { type: "sort"; value: string } | { type: "move"; search: boolean; provider: string; up: boolean } | { type: "window"; target: string; forward: boolean } | { type: "headroom"; enabled: boolean } | { type: "url"; value: string } | { type: "token"; value: string };
+export type RoutingEdit_Serialize = { type: "open_custom_providers" } | { type: "limit"; key: string; field: string; value: string | null } | { type: "behavior"; key: string; value: string } | { type: "exclusion"; key: string; pattern: string; remove: boolean } | { type: "sandbox"; mode: string | null; network: boolean | null } | { type: "sandbox_path"; path: string; remove: boolean } | { type: "preference"; key: string; value: string } | { type: "message_threads"; enabled: boolean } | { type: "rule"; group: string; rule: string; remove: boolean } | { type: "sort"; value: string } | { type: "move"; search: boolean; provider: string; up: boolean } | { type: "window"; target: string; forward: boolean } | { type: "headroom"; enabled: boolean } | { type: "url"; value: string } | { type: "token"; value: string };
 
 /**  A row: its project and age, its title, then what the agent does or its status. */
 export type Row = Row_Serialize | Row_Deserialize;
@@ -4536,6 +4612,16 @@ export type RunPath =
 "terminal" | 
 /**  An Agent CLI session server the window attaches to. */
 "agent_serve";
+
+/**  The CLI's `sandbox` setting: what a shell command of the agent may write and whether it reaches the network. */
+export type Sandbox = {
+	mode: string,
+	network: boolean,
+	/**  Folders outside the project that `workspace-write` may also write. */
+	allow_write: string[],
+	/**  The CLI has a sandbox on this system. Without one it refuses every shell command while a mode is on. */
+	supported: boolean,
+};
 
 /**  One action as the form edits it. */
 export type ScriptInput = ScriptInput_Serialize | ScriptInput_Deserialize;
@@ -4690,6 +4776,7 @@ export type SessionBehavior = {
 	shell_snapshot: boolean,
 	rtk: boolean,
 	context_source: string,
+	editor_mode: string,
 	web_search_max_uses: string,
 	instruction_excludes: string[],
 	claude_md_excludes: string[],
@@ -4927,7 +5014,7 @@ export type SessionReply_Deserialize = {
 	started?: boolean,
 	reloading?: boolean,
 	panel?: PluginPanel | null,
-	document?: MemoryDocument | null,
+	document?: MemoryDocument_Deserialize | null,
 	git?: SessionGit_Deserialize | null,
 	workflows?: SessionWorkflow_Deserialize[] | null,
 	tasks?: SessionTask[] | null,
@@ -4951,7 +5038,7 @@ export type SessionReply_Serialize = {
 	started: boolean,
 	reloading: boolean,
 	panel: PluginPanel | null,
-	document: MemoryDocument | null,
+	document: MemoryDocument_Serialize | null,
 	git?: SessionGit_Serialize,
 	workflows?: SessionWorkflow_Serialize[],
 	tasks?: SessionTask[],
@@ -5495,7 +5582,7 @@ export type ToolSettingsView_Deserialize = {
 	agents_dir: string,
 	/**  `~/.agents/settings.json` cannot be read: the page shows why and writes nothing until it is fixed. */
 	settings_error?: string | null,
-	project?: ProjectInfo | null,
+	project?: ProjectInfo_Deserialize | null,
 	mcp: McpView_Deserialize,
 	skills: SkillsView_Deserialize,
 	plugins: PluginsView_Deserialize,
@@ -5511,7 +5598,7 @@ export type ToolSettingsView_Serialize = {
 	agents_dir: string,
 	/**  `~/.agents/settings.json` cannot be read: the page shows why and writes nothing until it is fixed. */
 	settings_error: string | null,
-	project: ProjectInfo | null,
+	project: ProjectInfo_Serialize | null,
 	mcp: McpView_Serialize,
 	skills: SkillsView_Serialize,
 	plugins: PluginsView_Serialize,
@@ -5535,6 +5622,8 @@ export type TranscriptPreferences_Deserialize = {
 	copy_on_select: boolean,
 	/**  Older hosts do not say; their edits stay folded. */
 	inline_diffs?: boolean,
+	/**  The composer edits with Vim's keys (`editor_mode`). Older CLIs do not say. */
+	vim?: boolean,
 };
 
 /**  Only display preferences from Agent's control snapshot. Older hosts omit the entire snapshot. */
@@ -5545,6 +5634,8 @@ export type TranscriptPreferences_Serialize = {
 	copy_on_select: boolean,
 	/**  Older hosts do not say; their edits stay folded. */
 	inline_diffs: boolean,
+	/**  The composer edits with Vim's keys (`editor_mode`). Older CLIs do not say. */
+	vim: boolean,
 };
 
 export type Transcript_Deserialize = {

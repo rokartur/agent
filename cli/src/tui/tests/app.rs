@@ -76,14 +76,15 @@ fn only_commands_that_change_the_conversation_wait_for_the_turn() {
     app.submit("/mcp".into(), false);
     assert!(matches!(app.panel.take(), Some(Panel::Mcp { .. })));
     assert!(app.queued_commands.is_empty());
+    while sent.try_recv().is_ok() {}
 
-    for command in ["/plan a refactor", "/clear", "/compact", "/clone"] {
+    for command in ["/plan a refactor", "/clear", "/new", "/compact", "/clone", "/branch", "/rewind", "/cd /"] {
         app.submit(command.into(), false);
     }
     *app.plan.lock().unwrap() = Plan::Ready("Do it.".into());
     app.submit("/plan".into(), false);
-    assert_eq!(app.queued_commands.len(), 5);
-    assert!(app.panel.is_none());
+    assert_eq!(app.queued_commands.len(), 9);
+    assert!(app.panel.is_none() && sent.try_recv().is_err(), "none of them reaches the agent before the turn ends");
 }
 
 #[test]
@@ -119,6 +120,20 @@ fn claude_and_codex_command_names_reach_the_same_commands() {
     app.working = None;
     app.submit("/cd missing-dir".into(), false);
     assert!(last(&app).starts_with("error: Cannot open missing-dir"));
+    app.submit("/new".into(), false);
+    assert!(sent.try_iter().any(|command| matches!(command, Command::Clear)));
+    app.working = None;
+    app.submit("/branch".into(), false);
+    assert!(matches!(sent.try_recv(), Ok(Command::Clone)));
+    app.working = None;
+    app.submit("/rename Budget".into(), false);
+    assert!(matches!(sent.try_recv(), Ok(Command::Rename(title)) if title == "Budget"));
+    app.submit("/rename".into(), false);
+    assert_eq!(last(&app), "error: Usage: /rename-title <name>");
+    app.submit("/rewind".into(), false);
+    assert!(matches!(sent.try_recv(), Ok(Command::RewindPoints)));
+    app.submit("/release-notes".into(), false);
+    assert!(last(&app).contains(&format!("/releases/tag/v{}", env!("CARGO_PKG_VERSION"))), "{}", last(&app));
     app.submit("/add-dir ../x".into(), false);
     assert!(matches!(sent.try_recv(), Ok(Command::Workspace(args)) if args == "add ../x"));
     app.submit("/pwd".into(), false);
@@ -236,6 +251,11 @@ fn a_denied_call_is_granted_once_or_for_the_session_and_only_that_call() {
     assert!(grants.allows(&bash("npm publish")) && !grants.allows(&bash("rm -rf dist")));
     drop(grants);
     assert_eq!(app.auto_denials, [bash("rm -rf dist")]);
+    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::from(KeyCode::Char('y')));
+    let mut grants = app.grants.lock().unwrap();
+    grants.spend_once(&bash("rm -rf dist"));
+    assert!(grants.allows(&bash("rm -rf dist")), "Ctrl+X Y allows the newest denial for the session");
 }
 
 #[test]
@@ -1787,6 +1807,92 @@ fn transcript_select_mode_scrollback_dump_editor_and_raw_mode() {
     let req: Value = serde_json::from_str(&sent.try_recv().unwrap()).unwrap();
     assert_eq!(req["raw_mouse"], false);
 
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The text of the newest row, a notice or an error.
+fn said(app: &App) -> String {
+    match &app.entries.last().unwrap().item {
+        Item::System { text, .. } | Item::Error(text) => text.clone(),
+        _ => panic!("the newest row is neither a notice nor an error"),
+    }
+}
+
+#[test]
+fn statusline_picks_items_takes_a_command_and_resets() {
+    let home = std::env::temp_dir().join(format!("agent-tui-statusline-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    let saved = || crate::settings::load(&home).unwrap();
+    let corner = |app: &App| app.corner().iter().map(text).collect::<Vec<_>>().join("\n");
+    app.git.branch = Some("orchard".into());
+    app.context_tokens = 1;
+    app.session_usage = vec![crate::agent::usage::ModelTotal { model: app.settings.model.clone(), requests: vec![crate::agent::usage::Request { billed: Some(1.25), ..Default::default() }] }];
+    for item in statusline::DEFAULT_ITEMS {
+        let before = corner(&app);
+        app.submit(format!("/statusline toggle {item}"), false);
+        assert!(!saved().status_items.contains(&item.to_string()));
+        assert_ne!(corner(&app), before, "{item} is still shown");
+    }
+    app.submit("/statusline toggle clock".into(), false);
+    assert_eq!(said(&app), "Unknown status item `clock`. Valid: cwd, git, model, context, cost.");
+    app.submit("/statusline command echo pears".into(), false);
+    assert_eq!(saved().status_line_command, "echo pears");
+    app.submit("/statusline".into(), false);
+    assert!(said(&app).contains("Command: echo pears"), "{}", said(&app));
+    app.submit("/statusline reset".into(), false);
+    assert_eq!((saved().status_items, saved().status_line_command), (statusline::DEFAULT_ITEMS.iter().map(|item| item.to_string()).collect::<Vec<_>>(), String::new()));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn keybindings_opens_the_file_and_reads_it_back_with_warnings_once_the_editor_closes() {
+    let home = std::env::temp_dir().join(format!("agent-tui-keybindings-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    let (client, sent) = server::Client::fake(1);
+    app.add_client(client);
+    app.typing_client = Some(1);
+    app.submit("/keybindings".into(), false);
+    let request: Value = serde_json::from_str(&sent.try_recv().unwrap()).unwrap();
+    let path = home.join(".agents/keybindings.json");
+    assert_eq!(request["edit"]["path"], path.display().to_string());
+    std::fs::write(&path, r#"{"chat:stashDraft": "ctrl+shift+t", "chat:nothing": "ctrl+k"}"#).unwrap();
+    assert!(!app.keymap.is_overridden(keybindings::Action::ChatStashDraft));
+    let start = app.entries.len();
+    app.handle(Msg::Edited { id: 1, text: None, path: Some(path.display().to_string()), unchanged_fast: false, error: None });
+    assert!(app.keymap.is_overridden(keybindings::Action::ChatStashDraft));
+    let notices: Vec<&str> = app.entries[start..].iter().filter_map(|entry| if let Item::System { text, .. } = &entry.item { Some(text.as_str()) } else { None }).collect();
+    assert!(notices.iter().any(|text| text.contains("unknown action `chat:nothing`")) && notices.last().unwrap().starts_with("Reloaded"), "{notices:?}");
+    assert_eq!(notices.iter().any(|text| text.contains("is intercepted by Windows Terminal by default.")), cfg!(windows), "{notices:?}");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn terminal_setup_reads_the_attached_terminal_and_writes_only_after_apply() {
+    let home = std::env::temp_dir().join(format!("agent-tui-setup-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    let mut ask = |env: &[(&str, &str)], command: &str| {
+        app.clients.clear();
+        app.add_client(server::Client::fake_with_env(1, env).0);
+        app.typing_client = Some(1);
+        app.submit(command.into(), false);
+        said(&app)
+    };
+    for (variable, terminal) in [("ALACRITTY_LOG", "Detected Alacritty."), ("ALACRITTY_SOCKET", "Detected Alacritty."), ("VSCODE_IPC_HOOK_CLI", "Detected Code."), ("ZED_TERM", "Detected Zed.")] {
+        let answer = ask(&[(variable, "1")], "/terminal-setup");
+        assert!(answer.starts_with(terminal) && answer.contains("Run `/terminal-setup apply`"), "{variable}: {answer}");
+    }
+    let answer = ask(&[("TERM_PROGRAM", "Apple_Terminal")], "/terminal-setup apply");
+    assert!(answer.contains("Use Option as Meta key"), "{answer}");
+    let keymap = home.join(".config/zed/keymap.json");
+    assert!(!keymap.exists(), "nothing is written before apply");
+    assert!(ask(&[("ZED_TERM", "1")], "/terminal-setup apply").starts_with("Added Shift+Enter binding"));
+    let written = std::fs::read_to_string(&keymap).unwrap();
+    assert!(written.contains("shift-enter") && written.contains("terminal::SendText"), "{written}");
+    assert!(ask(&[("ZED_TERM", "1")], "/terminal-setup apply").contains("already configured"));
+    assert_eq!(std::fs::read_to_string(&keymap).unwrap(), written);
     let _ = std::fs::remove_dir_all(&home);
 }
 

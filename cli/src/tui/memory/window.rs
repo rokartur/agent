@@ -1,18 +1,21 @@
 //! Host-selected entries for the window's private memory editor. A client chooses by ticket, never by
-//! path. Resolve the same roots as the terminal again before each read or write.
+//! path. Resolve the same roots as the terminal again before each read or write. `/agents` opens the user's
+//! subagent definitions through the same checks.
 
 use super::*;
 use crate::agent::permissions::{self, Verdict};
 use std::path::Component;
 
 pub(in crate::tui) const MAX_BYTES: u64 = 1024 * 1024;
-const UNSAFE_PATH: &str = "This memory entry is unavailable. Reopen /memory and choose a regular file.";
+const UNSAFE_PATH: &str = "This file is unavailable. Reopen /memory or /agents and choose a regular file.";
 
 #[derive(Clone)]
 pub(in crate::tui) struct Entry {
     root: PathBuf,
     path: PathBuf,
     folder: bool,
+    /// A subagent definition from `/agents`, not a memory entry.
+    agent: bool,
 }
 
 pub(in crate::tui) struct Edit {
@@ -42,7 +45,7 @@ impl Entry {
                 };
                 path.to_str()?;
                 let root = root.unwrap_or(&path).to_path_buf();
-                Some((name, Self { root, path, folder }))
+                Some((name, Self { root, path, folder, agent: false }))
             })
             .collect()
     }
@@ -52,18 +55,38 @@ impl Entry {
         Self::entries(Page::root(&app.home, &prompt::project_root(&app.cwd), app.settings.context_source, false), None)
     }
 
+    pub(in crate::tui) fn agent(path: &Path) -> Self {
+        let path = crate::process::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        Self { root: path.clone(), path, folder: false, agent: true }
+    }
+
     pub(in crate::tui) fn path(&self) -> &Path {
         &self.path
     }
 
-    fn check(&self, app: &App) -> Result<(), String> {
+    /// Whether `/agents` still lists this file. A project's own definitions need its trust, the global ones do not.
+    fn offered_agent(&self, app: &App) -> Result<(), String> {
+        match app.custom_agents().iter().find(|agent| crate::process::canonicalize(&agent.path).is_ok_and(|path| path == self.path)) {
+            Some(agent) if agent.skipped_untrusted => Err("The project is not trusted. Review /trust first.".into()),
+            Some(_) => Ok(()),
+            None => Err("This subagent is unavailable. Reopen /agents and choose it again.".into()),
+        }
+    }
+
+    fn offered_memory(&self, app: &App) -> Result<(), String> {
         if !app.settings.trusts(&app.cwd) {
             return Err("The project is not trusted. Review /trust first.".into());
         }
         let offered =
             Self::roots(app).into_iter().any(|(_, entry)| entry.path == self.root && (if entry.folder { self.path.starts_with(&entry.path) } else { self.path == entry.path && !self.folder }));
-        if !offered {
-            return Err(UNSAFE_PATH.into());
+        if offered { Ok(()) } else { Err(UNSAFE_PATH.into()) }
+    }
+
+    fn check(&self, app: &App) -> Result<(), String> {
+        if self.agent {
+            self.offered_agent(app)?
+        } else {
+            self.offered_memory(app)?
         }
         let home = crate::process::canonicalize(&app.home).map_err(|_| UNSAFE_PATH)?;
         let project = prompt::project_root(&app.cwd);
@@ -88,7 +111,7 @@ impl Entry {
                 }
             } else {
                 if !meta.is_file() || meta.len() > MAX_BYTES {
-                    return Err("Choose a regular memory file of at most 1 MiB.".into());
+                    return Err("Choose a regular file of at most 1 MiB.".into());
                 }
                 #[cfg(unix)]
                 if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
@@ -122,6 +145,14 @@ impl Edit {
         allows(app, &self.entry.path, "Write") && allows(app, &self.entry.path, "Edit") && !fs::symlink_metadata(&self.entry.path).is_ok_and(|meta| meta.permissions().readonly())
     }
 
+    pub(in crate::tui) fn path(&self) -> &Path {
+        &self.entry.path
+    }
+
+    pub(in crate::tui) fn is_agent(&self) -> bool {
+        self.entry.agent
+    }
+
     pub(in crate::tui) fn content(&self) -> String {
         self.document.input.text()
     }
@@ -130,7 +161,7 @@ impl Edit {
         let text = text.replace("\r\n", "\n");
         let added = if self.document.crlf { text.bytes().filter(|byte| *byte == b'\n').count() } else { 0 };
         if (text.len() + added) as u64 > MAX_BYTES {
-            return Err("Memory documents are limited to 1 MiB.".into());
+            return Err("Documents are limited to 1 MiB.".into());
         }
         self.entry.check(app)?;
         if !self.writable(app) {

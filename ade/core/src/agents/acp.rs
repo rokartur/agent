@@ -928,7 +928,7 @@ mod tests {
         }}}});
         let Some(Event::Commands { transcript: Some(prefs), .. }) = event(&update) else { panic!("no preferences") };
         assert_eq!(prefs.scroll_lines, 7);
-        assert!(prefs.expand_tools && !prefs.expand_thinking && prefs.copy_on_select);
+        assert!(prefs.expand_tools && !prefs.expand_thinking && prefs.copy_on_select && !prefs.vim);
         assert!(!prefs.inline_diffs, "an older host says nothing of inline diffs");
         update["_meta"]["agent"]["transcript"]["inline_diffs"] = json!(true);
         assert!(matches!(event(&update), Some(Event::Commands { transcript: Some(prefs), .. }) if prefs.inline_diffs));

@@ -216,6 +216,8 @@ impl App {
                 self.panel = None;
                 if scope == RewindScope::Summarize {
                     self.system("rewind", "Summarizing...");
+                    // The Esc of an earlier turn must not end this request.
+                    self.abort.store(false, Ordering::Relaxed);
                 }
                 let _ = self.commands.send(Command::Rewind { at: point.at, entry, scope });
                 if matches!(scope, RewindScope::Both | RewindScope::Conversation) {
