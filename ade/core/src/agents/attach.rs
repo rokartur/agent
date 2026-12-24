@@ -627,7 +627,7 @@ fn servers_of(home: &Path, folder: &Path, own: impl Fn(&str, u32) -> bool) -> Re
             return Err(format!("The Agent CLI session \"{name}\" works in this folder. Nothing was removed. Wait for its turn to end."));
         }
         if !own(&session, pid) {
-            return Err(format!("The Agent CLI session \"{name}\" is open in this folder outside this app. Nothing was removed. End it with /exit and try again."));
+            return Err(format!("The Agent CLI session \"{name}\" is open in this folder, and this app does not end it. Nothing was removed. End it with /exit and try again."));
         }
         servers.push((socket(home, pid), json!({"protocol": PROTOCOL, "stop_session": {"session": session, "pid": pid}})));
     }
@@ -2065,7 +2065,7 @@ mod tests {
         card("1.json", mine(false));
         card("4.json", json!({"pid": std::process::id(), "session": "s4", "title": "", "cwd": folder.join("sub"), "busy": false}));
         let refused = servers(&["s1"]).unwrap_err();
-        assert!(refused.contains("\"s4\" is open in this folder outside this app") && refused.contains("Nothing was removed"), "{refused}");
+        assert!(refused.contains("\"s4\" is open in this folder, and this app does not end it") && refused.contains("Nothing was removed"), "{refused}");
     }
 
     /// A session server with a four-line history: `hi`, `hello`. The first window's prompt gets one line, then the
