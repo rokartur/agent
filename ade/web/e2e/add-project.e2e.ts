@@ -161,6 +161,12 @@ function fixtureRepository(path: string, readme: string) {
   git(path, "commit", "--quiet", "--no-gpg-sign", "--message", "Fixture");
 }
 
+/** What git has written so far of the README of the clone at `path`: it creates each file empty. */
+function readme(path: string) {
+  const file = join(path, "README.md");
+  return existsSync(file) && readFileSync(file, "utf8");
+}
+
 const chat = (page: Page) => page.getByTestId("chat");
 const composer = (page: Page) => chat(page).getByRole("textbox", { name: "Message", exact: true });
 const toasts = (page: Page) => page.locator(".add-project-toasts");
@@ -448,8 +454,7 @@ test("Git URL clones a local fixture after the palette closes, and a folder with
   await expect(dialog).toHaveCount(0);
   const clone = join(home, "demo");
   await expect.poll(() => projects(home)).toContain(clone);
-  await expect.poll(() => existsSync(join(clone, "README.md")), { timeout: 30_000 }).toBe(true);
-  expect(readFileSync(join(clone, "README.md"), "utf8")).toBe("# Demo fixture\n");
+  await expect.poll(() => readme(clone), { timeout: 30_000 }).toBe("# Demo fixture\n");
   await expect.poll(() => invoke(app.page, "project_clone_block_reason", { path: clone })).toBeNull();
   await expect(composer(app.page)).toBeVisible();
 
@@ -509,8 +514,7 @@ test("GitHub repository looks the name up with gh and clones it, after saying wh
   await field.press("Enter");
   await expect(dialog).toHaveCount(0);
   const clone = join(home, "demo");
-  await expect.poll(() => existsSync(join(clone, "README.md")), { timeout: 30_000 }).toBe(true);
-  expect(readFileSync(join(clone, "README.md"), "utf8")).toBe("# octo/demo\n");
+  await expect.poll(() => readme(clone), { timeout: 30_000 }).toBe("# octo/demo\n");
   await expect.poll(() => projects(home)).toContain(clone);
   await app.quit();
 });
@@ -697,8 +701,7 @@ test("Add project offers the configured hosts and clones the selected Bitbucket 
   await expect(dialog.locator(".ap-summary")).toContainText("https://bitbucket.org/octo/demo.git");
   await expect(field).toHaveValue("~/demo");
   await field.press("Enter");
-  await expect.poll(() => existsSync(join(home, "demo", "README.md")), { timeout: 30000 }).toBe(true);
-  expect(readFileSync(join(home, "demo", "README.md"), "utf8")).toBe("# Bitbucket demo\n");
+  await expect.poll(() => readme(join(home, "demo")), { timeout: 30_000 }).toBe("# Bitbucket demo\n");
   await app.quit();
 });
 
@@ -808,8 +811,7 @@ test("PRJ-03: clone into the configured ghq hierarchy from a GitHub URL", async 
   await field.press("Enter");
   await expect(dialog).toHaveCount(0);
   const target = join(home, "src", "github.com", "octo", "demo");
-  await expect.poll(() => existsSync(join(target, "README.md")), { timeout: 30000 }).toBe(true);
-  expect(readFileSync(join(target, "README.md"), "utf8")).toBe("# Nested demo\n");
+  await expect.poll(() => readme(target), { timeout: 30_000 }).toBe("# Nested demo\n");
   expect(projects(home)).toContain(target);
   await app.quit();
 });

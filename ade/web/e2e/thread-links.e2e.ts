@@ -305,13 +305,16 @@ test("blocks move by their grips, and the card's menu hides them", async ({ laun
   await wide(page);
   const settings = () => JSON.parse(readFileSync(join(home, ".agents", "app", "settings.json"), "utf8")).sidebar;
   const grip = card(page).getByRole("button", { name: "Move Environment in the card" });
+  // Each move counts from the order the card shows, which it may draw after it was saved.
+  const first = card(page).locator("[data-details-item]").first();
+  await expect(first).toHaveAttribute("data-details-item", "environment");
   await grip.press("ArrowDown");
-  await expect
-    .poll(() => settings()?.threadDetailsOrder?.slice(0, 3))
-    .not.toEqual(["environment", "workspace", "openIn"]);
+  await expect(first).not.toHaveAttribute("data-details-item", "environment");
+  await expect.poll(() => settings()?.threadDetailsOrder?.indexOf("environment") ?? 0).toBeGreaterThan(0);
   await expect(grip).toBeFocused();
   await grip.press("ArrowUp");
   await expect.poll(() => settings()?.threadDetailsOrder?.slice(0, 3)).toEqual(["environment", "workspace", "openIn"]);
+  await expect(first).toHaveAttribute("data-details-item", "environment");
   await card(page)
     .getByRole("button", { name: "Move Changes in the card" })
     .dragTo(card(page).locator('[data-details-item="environment"]'));

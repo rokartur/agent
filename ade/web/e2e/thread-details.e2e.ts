@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { seedSettings } from "./sidebar-helpers";
@@ -343,7 +343,11 @@ test("CHAT-79: the device settings and the thread card share the order when movi
   await settings.getByRole("button", { name: "Customize thread details" }).click({ timeout: 3500 });
   await expect(page.getByRole("button", { name: "Move Environment up" })).toBeDisabled();
   await page.getByRole("button", { name: "Move Environment down" }).press("Enter");
-  await expect.poll(() => prefs(home).sidebar.threadDetailsOrder.slice(0, 2)).toEqual(["workspace", "environment"]);
+  // There is no settings.json before the first change is saved.
+  const file = join(home, ".agents", "app", "settings.json");
+  await expect
+    .poll(() => existsSync(file) && prefs(home).sidebar?.threadDetailsOrder?.slice(0, 2))
+    .toEqual(["workspace", "environment"]);
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-details-option]")).toHaveCount(0, { timeout: 3000 });
   await page.keyboard.press("Escape");
