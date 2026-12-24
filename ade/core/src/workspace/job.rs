@@ -481,10 +481,13 @@ pub fn run(creation: &Creation, root: &Path, layers: &Layers, consent: Option<&s
         let target = path.to_string_lossy();
         let sparse = &project.worktree.sparse;
         let add = |checkout: &[&str]| -> Result<(), (Stage, String)> {
-            // The hooks may be the pull request's own (`workspace::pull_request`).
-            let hooks: &[&str] = if control.pull_request { &["-c", "core.hooksPath=/dev/null"] } else { &[] };
-            git(repo, &[hooks, &["worktree", "add"], checkout, &["-b", &branch, &target, &base]].concat()).map_err(|error| (Stage::Worktree, error))?;
-            if control.pull_request { pull_request::mark(path).map_err(|error| (Stage::Worktree, error)) } else { Ok(()) }
+            let args = [&["worktree", "add"], checkout, &["-b", &branch, &target, &base]].concat();
+            let mut command = git_command(repo, &args);
+            if control.pull_request {
+                pull_request::without_hooks(&mut command, repo);
+            }
+            let added = run_git(command, &args, LOCAL_LIMIT).and_then(|_| if control.pull_request { pull_request::mark(path) } else { Ok(()) });
+            added.map_err(|error| (Stage::Worktree, error))
         };
         if custom_layout.is_some() { /* The project already created and checked out this worktree. */
         } else if sparse.is_empty() && patterns.is_none() {

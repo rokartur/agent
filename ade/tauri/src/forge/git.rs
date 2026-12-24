@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use ade_core::review::git::COMMIT_HOOKS;
+use ade_core::workspace::pull_request;
 use serde::{Deserialize, Serialize};
 
 use super::confirm::{ForgeOutcome, ask};
@@ -270,10 +272,10 @@ pub fn act_for_session(cli: &Cli, dir: &Path, settings: &ForgeSettings, action: 
             }
             let made = git_ok(cli, dir, &["rev-parse", "--short", "HEAD"]).unwrap_or_default();
             if !push {
-                return Ok(ForgeOutcome::done(format!("Committed {made}.")));
+                return Ok(ForgeOutcome::done(with_hooks_note(format!("Committed {made}."), dir, COMMIT_HOOKS)));
             }
             match push_branch(cli, dir, on_push) {
-                Ok(pushed) => Ok(ForgeOutcome::done(format!("Committed {made} and pushed {pushed}."))),
+                Ok(pushed) => Ok(ForgeOutcome::done(with_hooks_note(format!("Committed {made} and pushed {pushed}."), dir, &[COMMIT_HOOKS, PUSH_HOOKS].concat()))),
                 Err(error) if error == CANCELLED => Ok(ForgeOutcome::done(format!("Push cancelled. The commit {made} is kept. A push the remote already accepted is not undone."))),
                 Err(error) => Err(format!("The commit {made} is kept, but the push failed: {error}")),
             }
@@ -290,7 +292,7 @@ pub fn act_for_session(cli: &Cli, dir: &Path, settings: &ForgeSettings, action: 
                 return Ok(asked);
             }
             match push_branch(cli, dir, on_push) {
-                Ok(pushed) => Ok(ForgeOutcome::done(format!("Pushed {pushed}."))),
+                Ok(pushed) => Ok(ForgeOutcome::done(with_hooks_note(format!("Pushed {pushed}."), dir, PUSH_HOOKS))),
                 Err(error) if error == CANCELLED => Ok(ForgeOutcome::done("Push cancelled. Your commits are kept. A push the remote already accepted is not undone.")),
                 Err(error) => Err(format!("The push failed and your commits are kept: {error}")),
             }
@@ -313,6 +315,16 @@ pub fn act_for_session(cli: &Cli, dir: &Path, settings: &ForgeSettings, action: 
         ForgeGitAction::Publish { provider, name, private } => publish(cli, dir, settings, (provider, &name, private), confirm, on_push),
         ForgeGitAction::CreatePr { title, body, draft, base } => create_pr(cli, dir, settings, (&title, &body, draft, &base), confirm, on_push),
         ForgeGitAction::AutoPull => auto_pull(cli, dir, settings),
+    }
+}
+
+const PUSH_HOOKS: &[&str] = &["pre-push"];
+
+/// `done`, and that `hooks` did not run when `dir` is a pull request's worktree.
+fn with_hooks_note(done: String, dir: &Path, hooks: &[&str]) -> String {
+    match pull_request::skipped_hooks(dir, hooks) {
+        Some(note) => format!("{done} {note}"),
+        None => done,
     }
 }
 

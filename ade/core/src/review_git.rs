@@ -158,6 +158,9 @@ pub struct CommitRequest {
     pub allow_detached_head: bool,
 }
 
+/// The hooks Git runs for a commit.
+pub const COMMIT_HOOKS: &[&str] = &["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"];
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CommitOutcome {
@@ -166,6 +169,8 @@ pub struct CommitOutcome {
     pub subject: String,
     pub branch: String,
     pub files_committed: u32,
+    /// What the user should know about it, or empty.
+    pub note: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1073,7 +1078,9 @@ pub fn commit_changes(dir: &Path, req: &CommitRequest) -> Result<CommitOutcome, 
     let short_sha = guarded_git(dir, &["rev-parse", "--short", "HEAD"]).unwrap_or_default().trim().to_string();
     let subject = message.lines().next().unwrap_or_default().trim().to_string();
 
-    Ok(CommitOutcome { sha, short_sha, subject, branch: current_branch, files_committed: files_to_commit })
+    let note = workspace::pull_request::skipped_hooks(dir, COMMIT_HOOKS).unwrap_or_default().to_string();
+
+    Ok(CommitOutcome { sha, short_sha, subject, branch: current_branch, files_committed: files_to_commit, note })
 }
 
 fn classify_git_commit_error(detail: &str, current_branch: String) -> CommitError {
@@ -1449,6 +1456,17 @@ mod tests {
         .unwrap_err();
         assert_eq!(conflict_err.kind, CommitErrorKind::UnresolvedConflicts);
         assert_eq!(conflict_err.conflicted_files, vec!["conflict.txt"]);
+    }
+
+    #[test]
+    fn a_commit_in_a_pull_requests_worktree_says_that_its_hooks_did_not_run() {
+        let pull = test_support::HostilePull::new("pr-commit-note");
+        for (worktree, ran, noted) in [(&pull.open, true, false), (&pull.worktree, false, true)] {
+            std::fs::write(worktree.path.join("README.md"), "changed").unwrap();
+            let request = CommitRequest { message: "Change".into(), mode: CommitMode::All, expected_branch: None, allow_protected_branch: true, allow_detached_head: false };
+            let note = commit_changes(&worktree.path, &request).unwrap().note;
+            assert_eq!((!pull.ran().is_empty(), note.contains("hooks did not run")), (ran, noted), "{note}");
+        }
     }
 
     #[test]

@@ -58,6 +58,9 @@ fn runs(path: &Path) -> bool {
 }
 
 pub(super) fn review(cli: &Cli, dir: &Path, now: &ForgeGitStatus, confirm: Option<&str>) -> Result<Option<ForgeOutcome>, String> {
+    if ade_core::workspace::pull_request::of(dir).is_some() {
+        return Ok(None); // No hook runs there.
+    }
     let mut names = Vec::new();
     let mut versions = Vec::new();
     for event in ["pre-push", "reference-transaction"] {

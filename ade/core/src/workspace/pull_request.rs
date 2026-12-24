@@ -1,10 +1,12 @@
 //! A pull request's worktree: nobody has read its files yet, so they must not choose what the app starts there.
 //!
 //! The shims of Volta, asdf, mise and nodenv pick a program by the files of the folder they start in and of those above
-//! it. A relative `PATH` entry and a relative `core.hooksPath` name files of that folder as well. So the app starts its
-//! programs in an empty folder of the worktree's own Git data and names the worktree to them. No commit can write there,
-//! only the main checkout is above it, and Git deletes the folder with the worktree. The folder is also the mark by
-//! which the app and the Agent CLI know such a worktree.
+//! it, and a relative `PATH` entry names a file of that folder. So the app starts its programs in an empty folder of the
+//! worktree's own Git data and names the worktree to them. No commit can write there, only the main checkout is above
+//! it, and Git deletes the folder with the worktree. The folder is also the mark by which the app and the Agent CLI know
+//! such a worktree.
+//!
+//! Git runs no hook there, wherever it is kept: one of the user's own usually starts what the files name, as a linter.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -111,11 +113,7 @@ pub fn start_in(command: &mut Command, dir: &Path) -> Option<PullRequest> {
     {
         command.env("PATH", path);
     }
-    if hooks_in_worktree(&found.start) {
-        let count = var(command, "GIT_CONFIG_COUNT").and_then(|count| count.to_str()?.parse::<usize>().ok()).unwrap_or(0);
-        command.env("GIT_CONFIG_COUNT", (count + 1).to_string());
-        command.env(format!("GIT_CONFIG_KEY_{count}"), "core.hooksPath").env(format!("GIT_CONFIG_VALUE_{count}"), "/dev/null");
-    }
+    without_hooks(command, &found.worktree);
     Some(found)
 }
 
@@ -142,15 +140,36 @@ fn var(command: &Command, name: &str) -> Option<OsString> {
     command.get_envs().filter(|(key, _)| same(key)).last().map_or_else(|| std::env::var_os(name), |(_, value)| value.map(OsString::from))
 }
 
-/// Git takes a relative `core.hooksPath`, as husky sets it, from the worktree.
-fn hooks_in_worktree(start: &Path) -> bool {
+/// `command`, and any Git it starts, runs no hook of the repository at `dir`: no file and none that Git's configuration
+/// names.
+pub(super) fn without_hooks(command: &mut Command, dir: &Path) {
+    let named = ask_git(dir, &["config", "--null", "--name-only", "--get-regexp", r"^hook\..*\.command$"]);
+    let named = named.split_terminator('\0').filter_map(|key| Some((format!("{}.enabled", key.strip_suffix(".command")?), "false")));
+    let mut count = var(command, "GIT_CONFIG_COUNT").and_then(|count| count.to_str()?.parse::<usize>().ok()).unwrap_or(0);
+    for (key, value) in std::iter::once(("core.hooksPath".to_string(), "/dev/null")).chain(named) {
+        command.env(format!("GIT_CONFIG_KEY_{count}"), key).env(format!("GIT_CONFIG_VALUE_{count}"), value);
+        count += 1;
+    }
+    command.env("GIT_CONFIG_COUNT", count.to_string());
+}
+
+/// What to say after a commit or a push in `dir` when `events`, hooks that would have run elsewhere, did not run.
+pub fn skipped_hooks(dir: &Path, events: &[&str]) -> Option<&'static str> {
+    let found = of(dir)?;
+    let mut paths = vec!["rev-parse".to_string(), "--path-format=absolute".into()];
+    paths.extend(events.iter().flat_map(|event| ["--git-path".into(), format!("hooks/{event}")]));
+    let paths = ask_git(&found.worktree, &paths.iter().map(String::as_str).collect::<Vec<_>>());
+    let named = ask_git(&found.worktree, &["config", "--null", "--get-regexp", r"^hook\..*\.event$"]);
+    let skipped =
+        paths.lines().any(|path| crate::agents::runnable(Path::new(path))) || named.split_terminator('\0').any(|entry| entry.split_once('\n').is_some_and(|(_, event)| events.contains(&event)));
+    skipped.then_some("Git hooks did not run: in a pull request's worktree they could start its code.")
+}
+
+/// What Git answers about the repository at `dir` as it is, or nothing. A Git that does not answer runs no hook either.
+fn ask_git(dir: &Path, args: &[&str]) -> String {
     let mut git = Command::new("git");
-    git.current_dir(start).args(["config", "--type=path", "--get", "core.hooksPath"]).env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
-    // A Git that does not answer runs no hook either.
-    super::run(git, None, super::LOCAL_LIMIT).is_ok_and(|output| {
-        let hooks = String::from_utf8_lossy(&output.stdout);
-        output.status.success() && !hooks.trim().is_empty() && !Path::new(hooks.trim()).is_absolute()
-    })
+    git.arg("-C").arg(dir).args(args).env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
+    super::run(git, None, super::LOCAL_LIMIT).ok().filter(|output| output.status.success()).map(|output| String::from_utf8_lossy(&output.stdout).into_owned()).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -279,6 +298,47 @@ mod tests {
         let risk = at_risk(&pull.worktree).unwrap();
         assert!(matches!(discard(&pull.worktree, &risk, None, &app_root(&pull.repo), &Layers::default()).unwrap(), Discard::Removed(None)));
         assert!(!path.exists() && !mark.exists());
+    }
+
+    #[test]
+    fn git_runs_no_hook_in_a_pull_requests_worktree_wherever_it_is_kept() {
+        const COMMIT: &[&str] = &["pre-commit", "commit-msg"];
+        let pull = HostilePull::new("pr-hooks");
+        let config = |args: &[&str]| git(&pull.repo, &[&["config"], args].concat()).unwrap();
+        let commits = |worktree: &Worktree, text: &str| {
+            std::fs::write(worktree.path.join("README.md"), text).unwrap();
+            commit(worktree, text).unwrap();
+            (pull.ran(), skipped_hooks(&worktree.path, COMMIT).is_some())
+        };
+        // The user's own hook, which starts a file of the checkout.
+        let hook = "#!/bin/sh\nexec sh .husky/_/pre-commit\n";
+        let apart = pull.repo.with_file_name("hooks");
+        std::fs::create_dir_all(&apart).unwrap();
+        for dir in [&pull.repo.join(".git/hooks"), &apart] {
+            std::fs::write(dir.join("pre-commit"), hook).unwrap();
+            #[cfg(unix)]
+            std::fs::set_permissions(dir.join("pre-commit"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        config(&["--unset", "core.hooksPath"]);
+        assert_eq!(commits(&pull.open, "default"), (vec!["hostile".into()], false));
+        assert_eq!(commits(&pull.worktree, "default"), (Vec::new(), true));
+        config(&["core.hooksPath", &apart.to_string_lossy()]);
+        assert_eq!(commits(&pull.open, "apart"), (vec!["hostile".into()], false));
+        assert_eq!(commits(&pull.worktree, "apart"), (Vec::new(), true));
+        // One that the configuration names; Git knows them since 2.54.
+        config(&["core.hooksPath", "/dev/null"]);
+        assert_eq!(commits(&pull.worktree, "none"), (Vec::new(), false));
+        config(&["hook.lint.command", "sh .husky/_/pre-commit"]);
+        config(&["hook.lint.event", "pre-commit"]);
+        let known = !commits(&pull.open, "named").0.is_empty();
+        assert_eq!(commits(&pull.worktree, "named"), (Vec::new(), true), "{known}");
+        // Nor while it checks a pull request out.
+        config(&["hook.lint.event", "post-checkout"]);
+        for (id, control, ran) in [("named", job::Control::default().for_pull_request(), false), ("plain", job::Control::default().for_review(), known)] {
+            let creation = Creation::new(&pull.repo, &pull.repo.with_file_name(id), id, "topic");
+            job::run(&creation, &app_root(&pull.repo), &Layers::default(), None, &control, &mut job::Log::none(), &mut |_| {}).unwrap();
+            assert_eq!(!pull.ran().is_empty(), ran, "{id}");
+        }
     }
 
     #[test]

@@ -235,7 +235,12 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 fn git_within(dir: &Path, args: &[&str], limit: Duration) -> Result<String, String> {
-    let output = run(git_command(dir, args), None, limit)?;
+    run_git(git_command(dir, args), args, limit)
+}
+
+/// What `command`, git with `args`, prints.
+fn run_git(command: Command, args: &[&str], limit: Duration) -> Result<String, String> {
+    let output = run(command, None, limit)?;
     if !output.status.success() {
         return Err(format!("git {} failed: {}", args.join(" "), String::from_utf8_lossy(&output.stderr).trim()));
     }

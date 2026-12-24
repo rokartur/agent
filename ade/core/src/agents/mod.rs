@@ -358,7 +358,7 @@ fn npm_target(shim: &Path) -> Option<(PathBuf, bool)> {
     ((script || before.is_empty() && has_extension(&target, &["exe"])) && target.is_file()).then_some((target, script))
 }
 
-fn runnable(path: &Path) -> bool {
+pub(crate) fn runnable(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

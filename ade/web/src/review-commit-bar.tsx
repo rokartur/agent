@@ -223,6 +223,7 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
           <Icon name="circle-check" className="size-3.5 shrink-0 text-success" />
           <span className="truncate">
             Committed <span className="font-mono font-medium">{lastOutcome.short_sha}</span>: {lastOutcome.subject}
+            {lastOutcome.note && <span className="block whitespace-normal text-secondary">{lastOutcome.note}</span>}
           </span>
           <button
             type="button"

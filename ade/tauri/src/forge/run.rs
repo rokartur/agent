@@ -324,6 +324,29 @@ mod pull_request_tests {
         assert_eq!(pull.ran(), [""; 0]);
         assert_eq!(git.text(Program::Git, &pull.worktree.path, &["diff", "--cached", "--name-only"], READ).unwrap().trim(), "src/lib.rs");
     }
+
+    #[test]
+    fn a_commit_and_a_push_from_a_pull_requests_worktree_say_that_their_hooks_did_not_run() {
+        use crate::forge::git::{ForgeGitAction, act};
+        let pull = ade_core::workspace::test_support::HostilePull::new("pr-forge-note");
+        let (cli, settings) = (Cli::default(), Default::default());
+        let remote = pull.repo.with_file_name("remote.git").to_string_lossy().into_owned();
+        cli.text(Program::Git, &pull.repo, &["init", "--quiet", "--bare", &remote], READ).unwrap();
+        cli.text(Program::Git, &pull.repo, &["remote", "add", "origin", &remote], READ).unwrap();
+        let noted = |dir: &Path, action| {
+            let outcome = act(&cli, dir, &settings, action, None).unwrap();
+            assert!(outcome.done, "{outcome:?}");
+            outcome.message.contains("hooks did not run")
+        };
+        for (dir, hooks) in [(&pull.open.path, true), (&pull.worktree.path, false)] {
+            std::fs::write(dir.join("src/lib.rs"), "changed\n").unwrap();
+            pull.ran();
+            assert_eq!(noted(dir, ForgeGitAction::Commit { message: "Change".into(), paths: Vec::new(), push: true, branch: String::new() }), !hooks);
+            assert_eq!(!pull.ran().is_empty(), hooks);
+            // No pre-push hook is kept, so none was skipped.
+            assert!(!noted(dir, ForgeGitAction::Push));
+        }
+    }
 }
 
 #[cfg(all(test, windows))]

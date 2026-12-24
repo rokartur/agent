@@ -883,6 +883,8 @@ export type CommitOutcome = {
 	subject: string,
 	branch: string,
 	files_committed: number,
+	/**  What the user should know about it, or empty. */
+	note: string,
 };
 
 export type CommitRequest = CommitRequest_Serialize | CommitRequest_Deserialize;
