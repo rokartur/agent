@@ -46,7 +46,14 @@ async function click(page: Page, picture: Locator, at: Spot) {
 const inkAt = (picture: Locator, at: Spot) =>
   picture.evaluate((ink: HTMLCanvasElement, [x, y]) => {
     const context = ink.getContext("2d")!;
-    return Array.from(context.getImageData(Math.floor(ink.width * x), Math.floor(ink.height * y), 1, 1).data);
+    const [red, green, blue, alpha] = context.getImageData(
+      Math.floor(ink.width * x),
+      Math.floor(ink.height * y),
+      1,
+      1,
+    ).data;
+    // A line's edge in a small picture may cover the pixel in part.
+    return [red!, green!, blue!, alpha! > 128 ? 255 : alpha!];
   }, at);
 
 /** How many pixels of the drawing are painted between two heights of the picture. */
