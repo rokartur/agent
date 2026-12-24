@@ -149,8 +149,9 @@ test("PKEY-36: a command taller than the card scrolls and its answers stay on sc
   const answers = ["Allow once", "Allow for this session", "Reject", "Reject with a note"].map((name) =>
     chat(page).getByRole("button", { name, exact: true }),
   );
+  // A button's edge may lie between two pixels, which takes a sliver off the share.
   const onScreen = async () => {
-    for (const answer of answers) await expect(answer).toBeInViewport({ ratio: 1 });
+    for (const answer of answers) await expect(answer).toBeInViewport({ ratio: 0.98 });
   };
   const at = () => text.evaluate((node) => node.scrollTop);
   await expect(text).toContainText("echo step-79.");
