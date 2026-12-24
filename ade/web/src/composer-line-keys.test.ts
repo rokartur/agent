@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { createKillRing, isSpeedKey, isUndoKey, lineEdit, yankEdit } from "./composer-line-keys";
+import { createKillRing, isOptionKey, isUndoKey, lineEdit, yankEdit } from "./composer-line-keys";
 
 const press = (key: string, code: string, mods: { ctrl?: boolean; shift?: boolean; alt?: boolean } = {}) =>
   ({
@@ -58,9 +58,63 @@ test("KEY-42: Ctrl+_ undoes, sent as an underscore or as Shift with the minus", 
   expect(isUndoKey(press("_", "Minus", { ctrl: true, alt: true }))).toBe(false);
 });
 
-test("KEY-40: Option+O changes the speed, but a letter of the language stays text", () => {
-  expect(isSpeedKey(press("ø", "KeyO", { alt: true }), true)).toBe(true);
-  expect(isSpeedKey(press("ó", "KeyO", { alt: true }), true)).toBe(false);
-  expect(isSpeedKey(press("o", "KeyO", { alt: true }), false)).toBe(true);
-  expect(isSpeedKey(press("o", "KeyO", { alt: true, ctrl: true }), false)).toBe(false);
+test("KEY-38 KEY-39 KEY-40: Option with O, T or P is a shortcut, but a character of the language stays text", () => {
+  for (const [letter, symbol, others] of [
+    ["O", "ø", ["ó", "œ"]],
+    ["T", "†", ["₺", "ţ"]],
+    ["P", "π", ["þ"]],
+  ] as const) {
+    const option = (key: string, mods = {}) => press(key, `Key${letter}`, { alt: true, ...mods });
+    for (const key of [symbol, letter, letter.toLowerCase()])
+      expect(isOptionKey(option(key), letter, symbol, true)).toBe(true);
+    for (const key of others) expect(isOptionKey(option(key), letter, symbol, true)).toBe(false);
+    expect(isOptionKey(option(letter.toLowerCase()), letter, symbol, false)).toBe(true);
+    expect(isOptionKey(option(letter.toLowerCase(), { ctrl: true }), letter, symbol, false)).toBe(false);
+  }
+  expect(isOptionKey(press("∏", "KeyP", { alt: true, shift: true }), "Shift+P", "∏", true)).toBe(true);
+  expect(isOptionKey(press("∏", "KeyP", { alt: true, shift: true }), "P", "π", true)).toBe(false);
+});
+
+const TAG = "[Pasted text #1 +4 lines]";
+const LONG = "one\ntwo\nthree\nfour";
+
+test("DYN-15: a key that deletes or passes a word takes a paste tag whole", () => {
+  const pastes = new Map([[TAG, LONG]]);
+  const text = `Look: ${TAG} now`;
+  const end = 6 + TAG.length;
+  const edit = (event: KeyboardEvent, at: number, to = at) => lineEdit(event, text, at, to, pastes);
+  for (const event of [
+    press("Backspace", "Backspace", { alt: true }),
+    press("Backspace", "Backspace", { alt: true, shift: true }),
+    press("Backspace", "Backspace", { ctrl: true }),
+    press("w", "KeyW", { ctrl: true }),
+  ]) {
+    expect(edit(event, end)).toEqual({ text: "Look:  now", start: 6, end: 6, killed: TAG });
+    // From inside the tag, and with half of it selected.
+    expect(edit(event, 12)?.text).toBe("Look:  now");
+    expect(edit(event, 12, end + 2)?.text).toBe("Look: ow");
+  }
+  for (const event of [press("d", "KeyD", { alt: true }), press("Delete", "Delete", { ctrl: true })])
+    expect(edit(event, 5)).toEqual({ text: "Look: now", start: 5, end: 5, killed: ` ${TAG}` });
+  expect(edit(press("ArrowLeft", "ArrowLeft", { alt: true }), end)).toMatchObject({ text, start: 6 });
+  expect(edit(press("ArrowRight", "ArrowRight", { alt: true }), 6)).toMatchObject({ text, start: end });
+  for (const [key, code] of [
+    ["k", "KeyK"],
+    ["u", "KeyU"],
+  ] as const) {
+    const left = edit(press(key, code, { ctrl: true }), 12)!.text;
+    expect(left === `Look: ${TAG}` || left === " now").toBe(true);
+  }
+  // Text that only looks like a tag is words.
+  expect(lineEdit(press("w", "KeyW", { ctrl: true }), text, end, end)?.text).toBe("Look: [Pasted text #1 +4  now");
+});
+
+test("DYN-15 KEY-35: Ctrl+Y gives back the tag while the draft has the paste, and the text once it was sent", () => {
+  const pastes = new Map([[TAG, LONG]]);
+  const ring = createKillRing(pastes);
+  ring.push(`see ${TAG}`);
+  const y = press("y", "KeyY", { ctrl: true });
+  expect(yankEdit(y, ring, `a ${TAG}`, 4, 4)?.text).toBe(`a ${TAG}see ${TAG}`);
+  pastes.clear();
+  expect(yankEdit(y, ring, "", 0, 0)?.text).toBe(`see ${LONG}`);
 });

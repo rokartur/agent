@@ -35,13 +35,32 @@ export function expandPastes(text: string, pastes: Pastes) {
 /** The stored text of a draft as the field showed it: a paste it holds in full is its tag again. */
 export function foldPastes(text: string, pastes: Pastes) {
   let folded = text;
-  for (const [tag, paste] of pastes) folded = folded.replace(paste, () => tag);
+  for (const [tag, paste] of pastes) folded = folded.replaceAll(paste, () => tag);
   return folded;
 }
 
-/** Forgets the pastes of a message that was sent. The ones of stashed prompts stay. */
-export function dropPastes(sent: string, pastes: Pastes) {
-  for (const [tag] of sent.matchAll(TAG)) pastes.delete(tag);
+/** Forgets the pastes of a message that was sent, but the ones a draft still `shown` has. The ones of stashed prompts stay. */
+export function dropPastes(sent: string, pastes: Pastes, shown = "") {
+  for (const [tag] of sent.matchAll(TAG)) if (!shown.includes(tag)) pastes.delete(tag);
+}
+
+/** The text with other characters in the place of each tag: a tag is part of one word, whatever spaces it has. */
+export function maskTags(text: string, pastes: Pastes) {
+  return pastes.size ? text.replace(TAG, (tag) => (pastes.has(tag) ? "x".repeat(tag.length) : tag)) : text;
+}
+
+/** `start..end` where it cuts no tag: a caret inside one is after it, and a selection has all of each tag it reaches. */
+export function wholeTags(text: string, start: number, end: number, pastes: Pastes): Range {
+  const range = { start, end };
+  if (!pastes.size) return range;
+  for (const match of text.matchAll(TAG)) {
+    const last = match.index + match[0].length;
+    if (!pastes.has(match[0]) || match.index >= end || last <= start) continue;
+    if (start === end) return { start: last, end: last };
+    range.start = Math.min(range.start, match.index);
+    range.end = Math.max(range.end, last);
+  }
+  return range;
 }
 
 /** A tag for `paste` that no text of this composer uses, its undo steps included. */
@@ -76,8 +95,9 @@ export function pasteEdit(field: Range & { text: string }, pasted: string, paste
   const at = field.start === field.end ? pasteAt(field.text, field.start, field.end, pastes) : null;
   if (at?.text === text) return { start: at.start, end: at.end, insert: text };
   const tag = newTag(field.text, text, pastes);
+  const over = wholeTags(field.text, field.start, field.end, pastes);
   pastes.set(tag, text);
-  return { start: field.start, end: field.end, insert: tag };
+  return { ...over, insert: tag };
 }
 
 /** The box over the field: the first lines of a paste and how many it leaves out. */
@@ -92,10 +112,20 @@ type Key = Pick<KeyboardEvent, "key" | "ctrlKey" | "altKey" | "metaKey" | "shift
 
 /**
  * A tag is one character to the arrows, Backspace and Delete, as in the CLI, and nothing is typed inside one: half a
- * tag would stand for nothing. `keep` leaves the key to the field once the caret is out of the tag.
+ * tag would stand for nothing. `keep` leaves the key to the field once the caret is out of the tag, or the selection
+ * has all of it. The keys that delete words and lines are in `composer-line-keys.ts`.
  */
 export function pasteKey(event: Key, text: string, start: number, end: number, pastes: Pastes) {
-  if (start !== end || event.ctrlKey || event.altKey || event.metaKey) return null;
+  // Option types letters of many languages on macOS, as AltGr does elsewhere.
+  const letter = event.key.length === 1 && !event.metaKey && (!event.ctrlKey || event.altKey);
+  if (!letter && (event.ctrlKey || event.altKey || event.metaKey)) return null;
+  if (start !== end) {
+    const whole = wholeTags(text, start, end, pastes);
+    const cuts = whole.start !== start || whole.end !== end;
+    return cuts && (letter || event.key === "Backspace" || event.key === "Delete")
+      ? { text, ...whole, keep: true }
+      : null;
+  }
   const at = pasteAt(text, start, end, pastes);
   if (!at) return null;
   const go = (to: number, keep = false) => ({ text, start: to, end: to, keep });
@@ -103,5 +133,5 @@ export function pasteKey(event: Key, text: string, start: number, end: number, p
     return { ...go(at.start), text: text.slice(0, at.start) + text.slice(at.end) };
   if (event.key === "ArrowLeft" && !event.shiftKey && start > at.start) return go(at.start);
   if (event.key === "ArrowRight" && !event.shiftKey && start < at.end) return go(at.end);
-  return event.key.length === 1 && start > at.start && start < at.end ? go(at.end, true) : null;
+  return letter && start > at.start && start < at.end ? go(at.end, true) : null;
 }

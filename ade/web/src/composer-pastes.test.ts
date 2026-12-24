@@ -8,6 +8,7 @@ import {
   pasteKey,
   pastePreview,
   pastesOf,
+  wholeTags,
   type Pastes,
 } from "./composer-pastes";
 
@@ -50,8 +51,42 @@ test("a sent message forgets its pastes and a stored draft shows the ones it sti
   dropPastes(`see ${TAG}`, pastes);
   expect([...pastes.keys()]).toEqual(["[Pasted text #2 +4 lines]"]);
   expect(pasted("", 0, LONG, pastes)).toBe(TAG);
+  dropPastes(`see ${TAG}`, pastes, `again ${TAG}`);
+  expect(pastes.has(TAG)).toBe(true);
   expect(pastesOf("a")).toBe(pastesOf("a"));
   expect(pastesOf("a")).not.toBe(pastesOf("b"));
+});
+
+test("a selection that cuts a tag takes all of it, and nothing is pasted or typed inside one", () => {
+  const pastes: Pastes = new Map([[TAG, LONG]]);
+  const text = `ab${TAG}cd`;
+  const end = 2 + TAG.length;
+  expect(wholeTags(text, 1, 4, pastes)).toEqual({ start: 1, end });
+  expect(wholeTags(text, 6, end + 1, pastes)).toEqual({ start: 2, end: end + 1 });
+  expect(wholeTags(text, 6, 6, pastes)).toEqual({ start: end, end });
+  for (const [from, to] of [
+    [0, 2],
+    [2, 2],
+    [end, end],
+    [2, end],
+  ] as const)
+    expect(wholeTags(text, from, to, pastes)).toEqual({ start: from, end: to });
+  expect(pasteEdit({ text, start: 5, end: end + 1 }, "a\nb\nc\nd", pastes)).toMatchObject({ start: 2, end: end + 1 });
+  const key = (name: string, mods = {}) =>
+    pasteKey(
+      { key: name, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, ...mods },
+      text,
+      1,
+      4,
+      pastes,
+    );
+  for (const name of ["Backspace", "Delete", "x"]) expect(key(name)).toEqual({ text, start: 1, end, keep: true });
+  // Option and AltGr type letters too; a shortcut types nothing.
+  expect(key("ó", { altKey: true })).toMatchObject({ end });
+  expect(key("@", { altKey: true, ctrlKey: true })).toMatchObject({ end });
+  expect(key("c", { metaKey: true })).toBeNull();
+  expect(key("c", { ctrlKey: true })).toBeNull();
+  expect(key("ArrowLeft")).toBeNull();
 });
 
 test("the box shows the first 6 lines and how many are left", () => {

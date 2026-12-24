@@ -35,11 +35,11 @@ In a session of `agent`, these work too:
 | Option+Shift+P (Alt+Shift+P) | The next pinned model |
 | Option+O (Alt+O) | The next speed, as `/fast` |
 | Ctrl+B during a turn | The running command or subagent goes on in the background. |
-| Ctrl+X Ctrl+S during a turn, on macOS also Ctrl+Enter | The draft and every waiting message reach the model at once. A message with files, or a waiting command, ends the turn first. |
+| Ctrl+X Ctrl+S during a turn, on macOS also Ctrl+Enter | The draft and every waiting message reach the model at once. A message with files, or a waiting command, ends the turn first. An older Agent CLI on another computer reads them after its current step. |
 
 On Windows and Linux the window's own shortcuts come first: Ctrl+P opens a file and Ctrl+N starts a session. To use them in the message field, remove those shortcuts in **Settings → Keyboard shortcuts**. Ctrl+B belongs to the field during a turn and toggles the sidebar otherwise.
 
-A paste of more than 3 lines shows as one tag, `[Pasted text #1 +12 lines]`, and the message carries the whole text. With the caret at the tag, a box over the field shows the first lines. Paste the same text again or double-click the tag to put it all in the field. **Paste as Text** never makes a tag.
+A paste of more than 3 lines shows as one tag, `[Pasted text #1 +12 lines]`, and the message carries the whole text. With the caret at the tag, a box over the field shows the first lines. Paste the same text again or double-click the tag to put it all in the field. A key that deletes a word takes the whole tag, and Copy and Cut give the text it stands for. **Paste as Text** never makes a tag.
 
 ## Answer a question or an approval with the keyboard
 

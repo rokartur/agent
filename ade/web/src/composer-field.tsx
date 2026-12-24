@@ -24,7 +24,7 @@ import {
   surround,
 } from "./composer-markdown";
 import type { KnownMentions } from "./composer-mentions";
-import { expandPastes, pasteAt, pasteEdit, pasteKey, type Pastes } from "./composer-pastes";
+import { expandPastes, pasteAt, pasteEdit, pasteKey, wholeTags, type Pastes } from "./composer-pastes";
 import { PastePreview } from "./composer-paste-preview";
 import { enterIntent, isEditQueuedKey, isStashKey, type EnterIntent, type SendShortcut } from "./composer-send";
 
@@ -125,7 +125,7 @@ export function ComposerField({
   const fence = rich ? fenceAt(text, Math.min(caret, text.length)) : null;
 
   const paste = pasteAt(text, Math.min(caret, text.length), Math.min(caret, text.length), pastes);
-  const [kills] = useState(createKillRing);
+  const [kills] = useState(() => createKillRing(pastes));
   // Until when Ctrl+S after Ctrl+X means "send now", as in the CLI.
   const chord = useRef(0);
 
@@ -208,14 +208,7 @@ export function ComposerField({
       return;
     }
 
-    const atTag = pasteKey(native, value, start, end, pastes);
-    if (atTag) {
-      if (!atTag.keep) take();
-      if (atTag.text === value) field.setSelectionRange(atTag.start, atTag.end);
-      else applyEdit(field, atTag);
-      return;
-    }
-    const editLine = lineEdit(native, value, start, end);
+    const editLine = lineEdit(native, value, start, end, pastes);
     if (editLine) {
       take();
       kills.push(editLine.killed ?? "");
@@ -231,6 +224,13 @@ export function ComposerField({
     if (isUndoKey(native)) {
       take();
       document.execCommand("undo");
+      return;
+    }
+    const atTag = pasteKey(native, value, start, end, pastes);
+    if (atTag) {
+      if (!atTag.keep) take();
+      if (atTag.text === value) field.setSelectionRange(atTag.start, atTag.end);
+      else applyEdit(field, atTag);
       return;
     }
 
@@ -368,7 +368,11 @@ export function ComposerField({
     });
     if (disposition === "inline") {
       const edit = pasteEdit({ text: value, start, end }, plain, pastes);
-      if (!edit) return;
+      if (!edit) {
+        const over = wholeTags(value, start, end, pastes);
+        if (over.start !== start || over.end !== end) field.setSelectionRange(over.start, over.end);
+        return;
+      }
       event.preventDefault();
       insertAt(field, edit.insert, edit.start, edit.end);
       return;
@@ -380,6 +384,20 @@ export function ComposerField({
     }
     const name = pastedFileName(files.map((file) => file.name));
     prompt.addFiles([new File([plain], name, { type: "text/plain;charset=utf-8" })], { pasted: plain });
+  };
+
+  // Copy and Cut hand over the pasted text: its tag means nothing in another field.
+  const onCopy = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const field = event.currentTarget;
+    const { value, selectionStart, selectionEnd } = field;
+    if (selectionStart === selectionEnd) return;
+    const { start, end } = wholeTags(value, selectionStart, selectionEnd, pastes);
+    const shown = value.slice(start, end);
+    const full = expandPastes(shown, pastes);
+    if (full === shown) return;
+    event.preventDefault();
+    event.clipboardData.setData("text/plain", full);
+    if (event.type === "cut") insertAt(field, "", start, end);
   };
 
   const onDoubleClick = (event: MouseEvent<HTMLTextAreaElement>) => {
@@ -398,6 +416,8 @@ export function ComposerField({
         data-suggestion={ghost ? "" : undefined}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
+        onCopy={onCopy}
+        onCut={onCopy}
         onDoubleClick={onDoubleClick}
       >
         {fence && (

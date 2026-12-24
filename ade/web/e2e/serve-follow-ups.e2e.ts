@@ -383,3 +383,75 @@ test("KEY-31: Ctrl+B moves the running command to the background and says when n
   await expect(replies(page).last()).toContainText("The count is in.");
   expect(JSON.stringify(shared.model.requests.at(-1)!.messages)).toContain("pears counted");
 });
+
+test("KEY-43: Control+x Control+s sends the messages of the window's own queue too, in order", async ({ shared }) => {
+  const { page, server } = await openSource(shared);
+  const field = input(page);
+  const list = chat(page).getByRole("list", { name: "Queued messages" });
+  const release = shared.model.pause({ text: "Sorting receipts." });
+  shared.model.replies.push({ text: "Read all three." });
+  try {
+    await submit(page, "Sort the receipts.");
+    await expect(replies(page).last()).toContainText("Sorting receipts.");
+    // A waiting command keeps later messages in the window, where they stay when it is removed.
+    await submit(page, "/context ");
+    await submit(page, "List pears.");
+    await submit(page, "List plums.");
+    await expect(list.getByRole("listitem")).toHaveCount(3);
+    await list.getByRole("listitem").first().getByRole("button", { name: "Remove", exact: false }).click();
+    await expect(list.getByRole("listitem")).toHaveCount(2);
+    expect(server.terminal.screen()).not.toContain("List pears.");
+    await field.fill("Use initials.");
+    for (const stroke of ["Control+x", "Control+s"]) await field.press(stroke);
+    await expect(field).toHaveValue("");
+    await expect(list).toHaveCount(0);
+    await expect(replies(page).last()).toContainText("Read all three.");
+  } finally {
+    release();
+  }
+  expect(shared.model.requests).toHaveLength(3);
+  const sent = JSON.stringify(shared.model.requests[2]!.messages);
+  const places = ["List pears.", "List plums.", "Use initials."].map((text) => sent.indexOf(text));
+  expect(places.every((place) => place > 0)).toBe(true);
+  expect(places).toEqual([...places].sort((a, b) => a - b));
+});
+
+test("KEY-31: Ctrl+B moves a running subagent to the background, and its answer still arrives", async ({ shared }) => {
+  const { page } = await openSource(shared);
+  const field = input(page);
+  const notice = chat(page).locator("[data-composer-notice]");
+  const task = "Count the Conference pears.";
+  let release!: () => void;
+  const wait = new Promise<void>((ready) => {
+    release = ready;
+  });
+  shared.model.scriptChild(task, { text: "Conference: 41 pears.", wait });
+  shared.model.replies.push(
+    {
+      text: "Asking a scout.",
+      tool: { id: "scout", name: "Agent", input: { prompt: task, description: "Pear count" } },
+    },
+    { text: "The scout counts on behind us." },
+    { text: "The scout is back." },
+  );
+  try {
+    await submit(page, "Have the pears counted.");
+    await chat(page).getByRole("button", { name: "Allow once", exact: true }).click();
+    await field.fill("Keep this draft");
+    // The subagent has its task, so the turn waits for it.
+    await expect.poll(() => shared.model.received(task)).toBe(true);
+    await expect(async () => {
+      await field.press("Control+b");
+      await expect(notice).toContainText("Moving running job to background", { timeout: 500 });
+    }).toPass();
+    await expect(replies(page).last()).toContainText("The scout counts on behind us.");
+    expect(JSON.stringify(shared.model.requests.at(-1)!.messages)).toContain(
+      "Moved sa-1 (Pear count) to the background",
+    );
+    await expect(field).toHaveValue("Keep this draft");
+  } finally {
+    release();
+  }
+  await expect(replies(page).last()).toContainText("The scout is back.", { timeout: 15000 });
+  expect(JSON.stringify(shared.model.requests.at(-1)!.messages)).toContain("Conference: 41 pears.");
+});

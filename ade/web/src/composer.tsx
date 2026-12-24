@@ -64,13 +64,14 @@ import { applyEdit } from "./composer-editor";
 import { ComposerBackground, backgroundRows, type BackgroundTarget } from "./composer-background";
 import { ComposerField, type SendIntent } from "./composer-field";
 import { historySearch, type PromptHistory } from "./composer-history";
-import { isSpeedKey } from "./composer-line-keys";
+import { isOptionKey } from "./composer-line-keys";
 import { indentLines } from "./composer-markdown";
 import { runModelCommand } from "./model-picker";
 import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
 import { useComposerHotkeys } from "./composer-hotkeys";
 import { dropPastes, expandPastes, foldPastes, pastesOf, type Pastes } from "./composer-pastes";
 import { NARROW_VIEW, collapsesComposer, compactFooter, showsContextRow } from "./composer-layout";
+import { followUpInto, sendAllWaiting } from "./composer-send-now";
 import { MAX_ATTACHMENTS, lengthProblem } from "./composer-limits";
 import { useBotsToAsk } from "./bots-session";
 import { withoutChip, type Chip, type KnownMentions } from "./composer-mentions";
@@ -122,6 +123,7 @@ import {
   switchAgent,
   warmSession,
   type Command,
+  type SessionAction,
   type ConfigOption,
 } from "./ipc";
 import { openMemory } from "./memory-document";
@@ -1066,6 +1068,7 @@ export function Composer({
     if (working) moveOn();
   }, [working]);
 
+  const toSession = (action: SessionAction, text: string) => sessionAction(id, action, text);
   /**
    * Takes a message by the composer's rules, whether the form submitted it or the thread asks for it again: a side
    * question leaves, a fresh start begins, an idle session starts a turn, a running one is steered or the message
@@ -1171,19 +1174,7 @@ export function Composer({
     });
     if (plan.where === "server") {
       const action = followUpOverride ? plan.action : intent === "alternate" ? "alternate_follow_up" : "follow_up";
-      try {
-        await sessionAction(id, action, message);
-      } catch (error) {
-        // Only a definitive refusal before execution is safe to enqueue. Never replay a
-        // network failure, and keep the explicit Steer button strict.
-        const reason = error instanceof Error ? error.message : String(error);
-        if (
-          (action !== "steer" && action !== "follow_up") ||
-          reason !== "A message is already waiting. Queue this one to keep them in order."
-        )
-          throw error;
-        await sessionAction(id, "queue", message);
-      }
+      await followUpInto(toSession, action, message);
       if (after) latest.current.onSendIntent?.(after);
       return;
     }
@@ -1256,7 +1247,8 @@ export function Composer({
         return;
       }
       await route(message, attached, intent);
-      dropPastes(shown, pastes);
+      // A turn may have run meanwhile, and a new draft may hold the same paste, put back from the kill ring.
+      dropPastes(shown, pastes, [messageField()?.value, queueOf(id).editing?.held.text].join("\n"));
     } catch (error) {
       report(error);
       // PromptInput restores rejected messages and their uploads. A completed turn never rejects here.
@@ -1374,12 +1366,13 @@ export function Composer({
 
   // The queue goes one message at a time while the agent is idle and nothing holds it.
   const inFlight = useRef(false);
+  const sendingNow = useRef(false);
   const deferredCommand = useRef<string | null>(null);
   const [tick, kick] = useState(0);
   const pump = useRef({ sendNow, leavesForBot, leavesAsSide, report, shell });
   pump.current = { sendNow, leavesForBot, leavesAsSide, report, shell };
   useEffect(() => {
-    if (offline || preparing || cloneReason || inFlight.current) return;
+    if (offline || preparing || cloneReason || inFlight.current || sendingNow.current) return;
     const entry = nextToSend(queue, !busy);
     if (!entry || (entry.shell && (panel || waiting || request))) return;
     inFlight.current = true;
@@ -1480,7 +1473,6 @@ export function Composer({
     // An agent that cannot be steered ends its turn for this message; the rest of the queue follows it.
     if (busy) void cancelTurn(id, true).catch(report);
   };
-  const sendingNow = useRef(false);
   /**
    * The CLI's Ctrl+Enter: the draft and everything that waits go into the running turn at once; a command or subagent
    * goes on in the background. False for a shell or slash command, which only joins the queue, as in the CLI.
@@ -1494,18 +1486,22 @@ export function Composer({
       // Files and commands need a turn of their own: this one ends for them, and the queue goes on.
       if (message.trim() || attached.length) enqueue(message, attached);
       dispatch({ type: "resume" });
-      await cancelTurn(id, true);
+      // The message waits in the queue now, so a refused stop must not put it back in the field too.
+      await cancelTurn(id, true).catch(report);
       return true;
     }
     sendingNow.current = true;
     try {
-      for (const entry of waiting) {
-        await sessionAction(id, "queue", entry.text);
-        dispatchQueue<PromptFile>(id, { type: "remove", id: entry.id });
-      }
-      await sessionAction(id, "send_now", message);
+      await sendAllWaiting<PromptFile>(
+        id,
+        message,
+        toSession,
+        (entry) => steerable(entry) && !steering.current.has(entry.id),
+      );
     } finally {
       sendingNow.current = false;
+      // Messages written meanwhile waited for this.
+      if (active.current) kick((count) => count + 1);
     }
     return true;
   };
@@ -2057,7 +2053,7 @@ export function Composer({
               .catch((error: unknown) => setNotice(error instanceof Error ? error.message : String(error)));
             return;
           }
-          if (matchesKeyboardEvent(key, "Alt+P")) {
+          if (isOptionKey(key, "P", "π", mac)) {
             event.preventDefault();
             event.stopPropagation();
             if (!key.repeat) runModelCommand("ade::PickModel", id);
@@ -2068,11 +2064,11 @@ export function Composer({
               ? "hotkeys"
               : matchesKeyboardEvent(key, "Mod+Shift+B")
                 ? "worktree"
-                : matchesKeyboardEvent(key, "Alt+Shift+P")
+                : isOptionKey(key, "Shift+P", "∏", mac)
                   ? "model"
-                  : isSpeedKey(key, mac)
+                  : isOptionKey(key, "O", "ø", mac)
                     ? "fast"
-                    : matchesKeyboardEvent(key, "Alt+T") ||
+                    : isOptionKey(key, "T", "†", mac) ||
                         (matchesKeyboardEvent(key, "Shift+Tab") &&
                           !(
                             richText &&

@@ -1594,11 +1594,36 @@ test("DYN-15: a long paste is one tag with a box of its first lines, and the mes
   await expect(field).toHaveValue("Read ");
   await field.press("ControlOrMeta+z");
   await expect(field).toHaveValue(`Read ${tag}`);
+  // The keys that delete a word take the tag whole too.
+  await field.press("End");
+  for (const stroke of ["Alt+Backspace", "Control+w"]) {
+    await field.press(stroke);
+    await expect(field).toHaveValue("Read ");
+    await field.press("Control+y");
+    await expect(field).toHaveValue(`Read ${tag}`);
+  }
+  // Copy and Cut hand over the text, for a field that knows nothing of the tag.
+  const taken = (type: "copy" | "cut") =>
+    field.evaluate((target: HTMLTextAreaElement, type) => {
+      target.select();
+      const data = new DataTransfer();
+      target.dispatchEvent(new ClipboardEvent(type, { clipboardData: data, bubbles: true, cancelable: true }));
+      return data.getData("text/plain");
+    }, type);
+  expect(await taken("copy")).toBe(`Read ${log}`);
+  await expect(field).toHaveValue(`Read ${tag}`);
+  expect(await taken("cut")).toBe(`Read ${log}`);
+  await expect(field).toHaveValue("");
+  await field.press("ControlOrMeta+z");
+  await expect(field).toHaveValue(`Read ${tag}`);
   // The stored draft and the message hold the text, never the tag.
   await expect.poll(() => readIndex(home).findLast((record) => record.id === "t")?.draft).toBe(`Read ${log}`);
   await field.press("Enter");
   await expect(field).toHaveValue("");
   await expect(chat.locator('[data-row="user"]')).toContainText("log line 12");
   await expect(chat.locator('[data-row="user"]')).not.toContainText("Pasted text");
+  // The message is gone and its tag with it: what was removed comes back as the text.
+  await field.press("Control+y");
+  await expect(field).toHaveValue(log);
   await quit();
 });
