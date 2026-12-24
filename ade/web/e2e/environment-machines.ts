@@ -24,8 +24,12 @@ export const PASSPHRASE = `e2e-secret-${process.pid}-${Date.now()}`;
 export const call = <T>(app: Page, command: string, args: Record<string, unknown> = {}) =>
   invoke(app, command, args) as Promise<T>;
 export async function openEnvironments(app: Page) {
-  await app.keyboard.press("ControlOrMeta+Comma");
   const pages = app.getByRole("navigation", { name: "Settings pages" });
+  // A page that was only just loaded may not listen for its keys yet.
+  await expect(async () => {
+    await app.keyboard.press("ControlOrMeta+Comma");
+    await expect(pages).toBeVisible({ timeout: 3000 });
+  }).toPass();
   const button = pages.getByRole("button", { name: "Environments", exact: true });
   await button.click();
   await expect(button).toHaveAttribute("aria-current", "page");

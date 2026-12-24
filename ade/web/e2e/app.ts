@@ -352,7 +352,8 @@ const mainWindow = (pid: number, script: string) =>
 
 /** How many windows of the app `pid` are on the screen, as the system tells it. */
 export function windowsOf(pid: number) {
-  if (process.platform === "win32") return Number(mainWindow(pid, "[int]($app.MainWindowHandle -ne 0)"));
+  // With the window hidden Windows still names one: winit's own, which has no title and nothing drawn in it.
+  if (process.platform === "win32") return Number(mainWindow(pid, "[int]($app.MainWindowTitle -ne '')"));
   const script = `ObjC.import("CoreGraphics");
     const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0)));
     all.filter((one) => one.kCGWindowOwnerPID === ${pid} && one.kCGWindowLayer === 0 && one.kCGWindowBounds.Width > 300).length`;
