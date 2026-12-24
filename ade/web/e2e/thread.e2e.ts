@@ -1669,7 +1669,8 @@ test("DYN-15: a long paste is one tag with a box of its first lines, and the mes
   await expect(field).toHaveValue("");
   await expect(chat.locator('[data-row="user"]')).toContainText("log line 12");
   await expect(chat.locator('[data-row="user"]')).not.toContainText("Pasted text");
-  // The message is gone and its tag with it: what was removed comes back as the text.
+  // The message is gone and, once its turn has ended, its tag with it: what was removed comes back as the text.
+  await expect(chat.getByText("Message sent", { exact: true })).toBeAttached();
   await field.press("Control+y");
   await expect(field).toHaveValue(log);
   await quit();

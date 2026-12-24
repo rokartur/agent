@@ -153,8 +153,11 @@ test("WIN-58/59: Labs gates the thread menu, and both windows can return the las
   const message = (target: Page) => target.getByTestId("chat").getByRole("textbox", { name: "Message", exact: true });
   await message(page).fill("main draft");
   for (const source of ["popup", "main"]) {
-    await title.click();
-    await action.click();
+    // A window that takes the focus back closes the menu while it opens.
+    await expect(async () => {
+      if (!(await action.isVisible())) await title.click({ timeout: 2000 });
+      await action.click({ timeout: 2000 });
+    }).toPass();
     const id = await poppedTab(app.port, "chat", 2);
     await withPopup(
       app.port,
