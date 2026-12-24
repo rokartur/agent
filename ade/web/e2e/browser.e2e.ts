@@ -209,6 +209,57 @@ test("the page stays out of the app: no IPC, no permissions, no popups, no downl
   }
 });
 
+test("an address typed while the last page still closes opens on the start page's place", async ({ launch }) => {
+  const { home, cwd } = worktree();
+  const server = await serve(cwd, { "/one": page("First"), "/two": page("Second") });
+  const origin = `http://127.0.0.1:${server.port}`;
+  try {
+    const app = await launch(home);
+    const pages = await nativePages(app.browser);
+    try {
+      const tab = await openBrowser(app.page);
+      const address = tab.getByRole("textbox", { name: "Address" });
+      await address.fill(`${origin}/one`);
+      await address.press("Enter");
+      await expect.poll(() => pages.title(origin)).toBe("First");
+      await expect(tab.getByRole("button", { name: "Reload" })).toBeEnabled();
+
+      // The page stops answering, and what the tab asked of it holds the end of its view.
+      await pages.evaluate(
+        origin,
+        "void setTimeout(() => { for (const start = Date.now(); Date.now() < start + 4000; ); }, 0)",
+      );
+      await tab.getByRole("button", { name: "Pick an element for the message" }).click();
+      await tab.getByRole("button", { name: "More browser actions" }).click();
+      await app.page.getByRole("menuitem", { name: "Start page", exact: true }).click();
+      await address.fill(`${origin}/two`);
+      await address.press("Enter");
+      expect(await pages.title(`${origin}/one`), "the last page has yet to close").toBe("First");
+      await expect.poll(() => pages.title(`${origin}/two`), { timeout: 15_000 }).toBe("Second");
+      expect(await pages.find(`${origin}/one`)).toBeUndefined();
+      await expect(address).toHaveValue(`${origin}/two`);
+
+      // Not sent yet, it waits in the field.
+      await pages.evaluate(
+        origin,
+        "void setTimeout(() => { for (const start = Date.now(); Date.now() < start + 4000; ); }, 0)",
+      );
+      await tab.getByRole("button", { name: "Pick an element for the message" }).click();
+      await tab.getByRole("button", { name: "More browser actions" }).click();
+      await app.page.getByRole("menuitem", { name: "Start page", exact: true }).click();
+      await address.fill(`${origin}/one`);
+      await expect(tab.getByText("Open a page", { exact: true })).toBeVisible({ timeout: 15_000 });
+      await expect(address).toHaveValue(`${origin}/one`);
+    } finally {
+      await pages.close().catch(() => undefined);
+      await app.quit();
+    }
+  } finally {
+    server.child.kill();
+    removeHome(home);
+  }
+});
+
 test("a picked element and a screenshot reach the message as attachments", async ({ launch }) => {
   const { home, cwd } = worktree();
   const server = await serve(cwd, {

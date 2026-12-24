@@ -219,6 +219,10 @@ export function BrowserTab({
   const [initial] = useState(initialLocation ?? null);
   /** The tab opened a page, or tried to: where it started no longer matters. */
   const [begun, setBegun] = useState(!!agent);
+  /** The page is closing on the way back to the start page. A busy one takes its time, and the user may type meanwhile. */
+  const [leaving, setLeaving] = useState(false);
+  /** The address asked for while the last page was closing. */
+  const [next, setNext] = useState<{ target: Address; remember: boolean } | null>(null);
   /** What an agent that works with the tab made of it, whoever opened it. */
   const shared = agent ?? agents?.find((other) => other.byUser && other.tab === id);
   const [state, setState] = useState<BrowserState | null>(null);
@@ -323,6 +327,13 @@ export function BrowserTab({
     timers.current.notice = setTimeout(() => setAttached(""), NOTICE_MS);
   };
   const go = (target: Address, remember = true) => {
+    // It needs a view of its own: the one that is closing takes no page any more.
+    if (leaving) {
+      setNext({ target, remember });
+      setAddress(shownAddress(target));
+      addressField.current?.blur();
+      return;
+    }
     const fresh = !opened;
     // A new view starts as Settings says by now: at its zoom, and at the size its page is then laid out for.
     const start = browserPreferences.get();
@@ -381,13 +392,27 @@ export function BrowserTab({
       setError(cause instanceof AddressError ? cause.message : message(cause));
     }
   };
-  const home = () =>
+  useEffect(() => {
+    if (!next || leaving) return;
+    setNext(null);
+    go(next.target, next.remember);
+    // `go` is the one of the render that dropped the closed view.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [next, leaving]);
+  const home = () => {
+    const left = address;
+    setLeaving(true);
     enqueue(async () => {
-      await browserAction(id, { kind: "close" });
+      try {
+        await browserAction(id, { kind: "close" });
+      } finally {
+        setLeaving(false);
+      }
       setId(crypto.randomUUID());
       setOpened(false);
       setState(null);
-      setAddress("");
+      // What the user has typed since they left the page is the next address, not the last one's.
+      setAddress((typed) => (document.activeElement === addressField.current && typed !== left ? typed : ""));
       setFinding(false);
       setQuery("");
       setFound(null);
@@ -402,6 +427,7 @@ export function BrowserTab({
       sound.current = null;
       void queryClient.invalidateQueries({ queryKey: ["browser-recent"] });
     });
+  };
 
   const outside = (target: string) => void openLink("", target).catch((cause: unknown) => setError(message(cause)));
   const forget = (page: string | null) =>
