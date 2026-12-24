@@ -209,6 +209,50 @@ fn a_resumed_session_can_rewind_to_a_prompt_the_compaction_summarized() {
 }
 
 #[test]
+fn a_tail_replaced_by_a_summary_survives_a_quit_and_a_refused_prompt() {
+    let home = std::env::temp_dir().join(format!("agent-tail-summary-{}", std::process::id()));
+    std::fs::create_dir_all(home.join(".agents/cache")).unwrap();
+    let ok = anthropic_reply(None);
+    let (client, requests) = crate::api::images::tests::fake_anthropic_client(&home, &[(200, &ok), (400, "{}"), (200, &ok), (200, &ok)]);
+    let listed = Model { provider: "anthropic".into(), id: "claude-x".into(), context_window: 200_000, max_tokens: 8192, ..Default::default() };
+    std::fs::write(home.join(".agents/cache/models.json"), crate::api::models::to_cache(&[listed])).unwrap();
+    assert!(client.load_cached_catalog("claude-x"));
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &home, "claude-x").unwrap();
+    let mut agent = Agent::new(client, &settings, home.clone(), home.clone(), session, home.join("sessions"), None);
+    (agent.model, agent.context_window) = ("claude-x".into(), 200_000);
+    agent.tools = agent.tool_schemas();
+    for message in [user("hi"), assistant("hello"), user("dropped"), assistant("done")] {
+        agent.record(json!({"type": "message", "message": message})).unwrap();
+    }
+    agent.summarize_from(2).unwrap();
+    // What a new process reads once this one quit before the next prompt.
+    let path = agent.session.path.clone().unwrap();
+    agent.history = Session::history(&path).unwrap().history;
+    assert_eq!(agent.history.messages, [user("hi"), assistant("hello")]);
+    let summary = "<summary>\nok\n</summary>";
+    assert!(agent.history.waiting_summary().unwrap().ends_with(summary));
+
+    assert!(agent.prompt("refused", &mut |_| {}).is_err());
+    assert!(agent.history.waiting_summary().is_some(), "a refused prompt leaves the conversation without carrying the summary");
+    agent.prompt("go on", &mut |_| {}).unwrap();
+    assert!(agent.history.waiting_summary().is_none(), "one prompt carries it");
+    let bodies: Vec<_> = requests.try_iter().map(|(_, _, body)| body["messages"].to_string()).collect();
+    assert_eq!(bodies.len(), 3);
+    assert!(bodies[0].contains("dropped") && !bodies[0].contains("hello"));
+    assert!(bodies[2].contains("hello") && bodies[2].contains("go on") && bodies[2].contains(&json!(summary).to_string()[1..]) && !bodies[2].contains("dropped"), "{}", bodies[2]);
+
+    agent.forget_from(2).unwrap();
+    assert!(agent.history.waiting_summary().is_some(), "going back to its place keeps it");
+    agent.summarize_from(1).unwrap();
+    let (_, _, body) = requests.try_iter().next().unwrap();
+    assert!(body["messages"].to_string().contains("was replaced by this summary"), "a new summary covers the one no prompt has carried");
+    agent.forget_from(0).unwrap();
+    assert!(agent.history.waiting_summary().is_none(), "going back past its place drops it");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
 fn resuming_a_compaction_past_the_saved_messages_fails_instead_of_panicking() {
     let dir = std::env::temp_dir().join(format!("agent-bad-compaction-{}", std::process::id()));
     let session = Session::start(&dir, true, Path::new("/w"), "m").unwrap();

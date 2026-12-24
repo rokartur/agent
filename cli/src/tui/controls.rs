@@ -303,6 +303,8 @@ impl App {
                 };
                 if scope == RewindScope::Summarize {
                     self.ready_for_prompt()?;
+                    // The Stop of an earlier turn must not end this request.
+                    self.abort.store(false, Ordering::Relaxed);
                 }
                 let expected = control.get("expected").map(|text| text.as_str().map(String::from).ok_or("Expected prompt must be text.")).transpose()?;
                 Ok(Worker(Work::Rewind { nth, scope, expected }))

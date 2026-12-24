@@ -875,6 +875,12 @@ fn a_window_restores_only_the_code_or_replaces_the_tail_with_a_summary() {
         let summary = json!({"id":43,"method":"rewind","nth":1,"scope":"summary","expected":"two"});
         assert!(reply(app, &inbox, &lines, summary)["error"].is_string());
         assert_eq!(prompts(app), before);
+        // The Stop of an earlier turn does not end the request; one sent while it runs does, though no turn is running.
+        app.abort.store(true, Ordering::Relaxed);
+        send(app, json!({"control":{"id":44,"method":"rewind","nth":1,"scope":"summary","expected":"two"}}));
+        assert!(app.working.is_none() && !app.abort.load(Ordering::Relaxed));
+        send(app, json!({"cancel":true}));
+        assert!(app.abort.load(Ordering::Relaxed));
     });
 }
 

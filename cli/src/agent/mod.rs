@@ -385,6 +385,8 @@ pub struct History {
     pub checkpoints: Vec<Checkpoint>,
     pub file_checkpoints: Vec<FileCheckpoint>,
     pub compactions: Vec<Compaction>,
+    /// The summary that took the place of the messages from this index on; the prompt recorded there carries it.
+    tail_summary: Option<(usize, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -447,6 +449,12 @@ impl History {
         Some(displayed)
     }
 
+    /// What the next prompt must tell the model about a tail replaced by a summary; None once a prompt told it.
+    fn waiting_summary(&self) -> Option<String> {
+        let (_, summary) = self.tail_summary.as_ref().filter(|(at, _)| *at == self.messages.len())?;
+        Some(format!("The conversation from here on was replaced by this summary:\n\n<summary>\n{summary}\n</summary>"))
+    }
+
     pub fn window_prompts(&self) -> Vec<RewindPoint> {
         rewind_points(&self.display_messages()).into_iter().filter(|point| !self.steering.contains_key(&point.at)).collect()
     }
@@ -485,6 +493,11 @@ impl History {
                 self.checkpoints.retain(|checkpoint| checkpoint.at < index);
                 self.file_checkpoints.retain(|checkpoint| checkpoint.at < index);
                 self.compactions.retain(|compaction| compaction.cut <= index);
+                // Going back only to the summary's place keeps it: the messages before it still need it.
+                match entry["summary"].as_str() {
+                    Some(summary) => self.tail_summary = Some((index, summary.into())),
+                    None => _ = self.tail_summary.take_if(|(at, _)| *at > index),
+                }
             }
             "tool_checkpoint" => {
                 let text = |field: &str| entry[field].as_str().map(String::from).ok_or_else(|| missing(field));
@@ -823,6 +836,7 @@ impl Agent {
 
     fn record_prompt(&mut self, text: &str, typed: bool) -> Result<(), String> {
         let mut content = std::mem::take(&mut self.late_results);
+        content.extend(self.history.waiting_summary().map(|text| json!({"type": "text", "text": text})));
         content.extend(self.shell_context.drain(..).map(|text| json!({"type": "text", "text": text})));
         let todos = self.todos.lock().unwrap();
         let changed = (!todos.user_notes.is_empty()).then_some(todos);
