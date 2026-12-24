@@ -29,22 +29,27 @@ pub fn open(cwd: &Path, worktrees: &[Worktree], name: &str) -> Result<PathBuf, S
     let main = worktrees.first().ok_or("No worktrees listed.")?;
     let path = format!("{}-{}", main.path.display(), name.replace('/', "-"));
     let branch_exists = git(cwd, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}")]).is_ok();
+    if prompt::holds_pull_request(&prompt::project_root(cwd)) {
+        let head = git(cwd, &["rev-parse", "HEAD"])?;
+        let checkout = if branch_exists { vec![name] } else { vec!["--no-track", "-b", name, head.trim()] };
+        add_pull_request(cwd, &main.path, &path, &checkout)?;
+        return Ok(PathBuf::from(path));
+    }
     let args: Vec<&str> = if branch_exists { vec!["worktree", "add", &path, name] } else { vec!["worktree", "add", "-b", name, &path] };
     git(cwd, &args)?;
-    let path = PathBuf::from(path);
-    keep_pull_request(cwd, &path)?;
-    Ok(path)
+    Ok(PathBuf::from(path))
 }
 
-/// A worktree made from a pull request's holds the same files nobody has read, so it gets the same mark. Without it
-/// the project's trust would cover them.
-fn keep_pull_request(cwd: &Path, path: &Path) -> Result<(), String> {
-    if !prompt::holds_pull_request(&prompt::project_root(cwd)) {
-        return Ok(());
-    }
-    prompt::mark_pull_request(path).map_err(|error| {
-        _ = git(cwd, &["worktree", "remove", "--force", &path.display().to_string()]);
-        format!("Cannot protect the pull request's worktree, so it was removed: {error}")
+/// A worktree made from a pull request's, at `cwd`, holds the same files nobody has read, so it gets the same mark.
+/// Without it the project's trust would cover them. Until it has the mark it is empty and on the commit of `main`, so
+/// one that an interruption leaves behind holds nothing of the pull request. `checkout` is what gives it its branch.
+fn add_pull_request(cwd: &Path, main: &Path, path: &str, checkout: &[&str]) -> Result<(), String> {
+    let own = git(main, &["rev-parse", "HEAD"])?;
+    git(cwd, &["worktree", "add", "--detach", "--no-checkout", path, own.trim()])?;
+    let args = [&["checkout", "--quiet", "--force", "--no-recurse-submodules"], checkout].concat();
+    prompt::mark_pull_request(Path::new(path)).and_then(|()| git(Path::new(path), &args).map(drop)).map_err(|error| {
+        _ = git(cwd, &["worktree", "remove", "--force", path]);
+        format!("Cannot prepare the pull request's worktree, so it was removed: {error}")
     })
 }
 
@@ -87,9 +92,11 @@ pub fn create(cwd: &Path, name: &str) -> Result<Created, String> {
     let start = if git(cwd, &["rev-parse", "--verify", "--quiet", "origin/HEAD"]).is_ok() { "origin/HEAD" } else { "HEAD" };
     let base = git(cwd, &["rev-parse", start])?.trim().to_string();
     hide_worktrees_dir(main)?;
-    git(cwd, &["worktree", "add", "-b", &branch, &path.display().to_string(), &base])?;
-    if start == "HEAD" {
-        keep_pull_request(cwd, &path)?;
+    let target = path.display().to_string();
+    if start == "HEAD" && prompt::holds_pull_request(&prompt::project_root(cwd)) {
+        add_pull_request(cwd, main, &target, &["--no-track", "-b", &branch, &base])?;
+    } else {
+        git(cwd, &["worktree", "add", "-b", &branch, &target, &base])?;
     }
     Ok(Created { path, branch, base })
 }
@@ -204,18 +211,32 @@ mod tests {
             &["-c", "user.email=a@b.c", "-c", "user.name=a", "commit", "-q", "-m", "a"],
             &["worktree", "add", "-q", "-b", "pull", &pull.display().to_string()],
             &["config", "core.hooksPath", ".husky"],
+            // Git runs it for each file it writes: it tells whether the worktree had the mark by then.
+            &["config", "filter.seen.smudge", "ls \"$(git rev-parse --git-dir)\" | grep -c agent-pull-request; cat > /dev/null"],
         ] {
             git(&main, args).unwrap();
+        }
+        std::fs::write(pull.join(".gitattributes"), "seen filter=seen\n").unwrap();
+        std::fs::write(pull.join("seen"), "").unwrap();
+        for args in [&["add", "."][..], &["-c", "user.email=a@b.c", "-c", "user.name=a", "commit", "-q", "-m", "seen"]] {
+            git(&pull, args).unwrap();
         }
         let ran = || std::fs::remove_file(main.join(".git/ran")).is_ok();
         let made = |name: &str| {
             let opened = open(&pull, &list(&pull).unwrap().0, name).unwrap();
             let created = create(&pull, name).unwrap().path;
+            let first = |path: &PathBuf| std::fs::read_to_string(path.join("seen")).unwrap().trim() == "1";
+            assert_eq!([&opened, &created].map(|path| git(path, &["branch", "--show-current"]).unwrap().trim().to_string()), [name.to_string(), format!("worktree-{name}")]);
+            assert_eq!([&opened, &created].map(first), [&opened, &created].map(|path| prompt::holds_pull_request(path)));
             ([&opened, &created].map(|path| prompt::holds_pull_request(path)), ran())
         };
         assert_eq!(made("before"), ([false; 2], true), "the premise: an ordinary worktree runs the hook");
         prompt::mark_pull_request(&pull).unwrap();
         assert_eq!(made("after"), ([true; 2], false));
+        // Also on a branch that exists.
+        git(&main, &["branch", "kept", "pull"]).unwrap();
+        let kept = open(&pull, &list(&pull).unwrap().0, "kept").unwrap();
+        assert!(prompt::holds_pull_request(&kept) && std::fs::read_to_string(kept.join("seen")).unwrap().trim() == "1");
         // Origin's default branch is the project's own.
         git(&main, &["update-ref", "refs/remotes/origin/main", "main"]).unwrap();
         git(&main, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]).unwrap();

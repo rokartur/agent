@@ -482,14 +482,25 @@ pub fn run(creation: &Creation, root: &Path, layers: &Layers, consent: Option<&s
         let sparse = &project.worktree.sparse;
         let add = |checkout: &[&str]| -> Result<(), (Stage, String)> {
             let args = [&["worktree", "add"], checkout, &["-b", &branch, &target, &base]].concat();
-            let mut command = git_command(repo, &args);
-            if control.pull_request {
-                pull_request::without_hooks(&mut command, repo);
-            }
-            let added = run_git(command, &args, LOCAL_LIMIT).and_then(|_| if control.pull_request { pull_request::mark(path) } else { Ok(()) });
-            added.map_err(|error| (Stage::Worktree, error))
+            git(repo, &args).map(drop).map_err(|error| (Stage::Worktree, error))
+        };
+        let narrow = || {
+            let mut set = vec!["sparse-checkout", "set", "--cone", "--end-of-options"];
+            set.extend(sparse.iter().map(String::as_str));
+            git(path, &set)
         };
         if custom_layout.is_some() { /* The project already created and checked out this worktree. */
+        } else if control.pull_request {
+            // Empty and on the project's own commit until it has the mark: a job cut off before leaves nothing of the
+            // pull request in it.
+            let args = ["worktree", "add", "--detach", "--no-checkout", &target, "HEAD"];
+            let mut command = git_command(repo, &args);
+            pull_request::without_hooks(&mut command, repo);
+            run_git(command, &args, LOCAL_LIMIT)
+                .and_then(|_| pull_request::mark(path))
+                .and_then(|()| if sparse.is_empty() { Ok(String::new()) } else { narrow() })
+                .and_then(|_| git(path, &["checkout", "--quiet", "--force", "--no-recurse-submodules", "--no-track", "-b", &branch, &base]))
+                .map_err(|error| (Stage::Worktree, error))?;
         } else if sparse.is_empty() && patterns.is_none() {
             #[cfg(target_os = "macos")]
             let cloned = !control.review_only && fast::allowed(root, layers) && fast::add(root, &worktree).map_err(|error| (Stage::Worktree, error))?;
@@ -505,9 +516,7 @@ pub fn run(creation: &Creation, root: &Path, layers: &Layers, consent: Option<&s
             if let Some(patterns) = &patterns {
                 apply_patterns(path, patterns).map_err(|error| (Stage::Worktree, error))?;
             } else {
-                let mut set = vec!["sparse-checkout", "set", "--cone", "--end-of-options"];
-                set.extend(sparse.iter().map(String::as_str));
-                git(path, &set).map_err(|error| (Stage::Worktree, error))?;
+                narrow().map_err(|error| (Stage::Worktree, error))?;
             }
             // `set` checks out nothing in a worktree added without its files.
             git(path, &["read-tree", "-mu", "HEAD"]).map_err(|error| (Stage::Worktree, error))?;

@@ -342,6 +342,38 @@ mod tests {
     }
 
     #[test]
+    fn a_pull_requests_worktree_has_its_mark_before_any_of_its_files() {
+        let pull = HostilePull::new("pr-mark-first");
+        // Git runs the filter for each file it writes: it tells what the worktree's Git data held then.
+        let config = |args: &[&str]| git(&pull.repo, &[&["config"], args].concat()).unwrap();
+        config(&["filter.seen.smudge", &format!("ls \"$(git rev-parse --git-dir)\" | grep -c {START}; cat > /dev/null")]);
+        config(&["filter.seen.clean", "cat > /dev/null"]);
+        git(&pull.repo, &["checkout", "--quiet", "topic"]).unwrap();
+        std::fs::write(pull.repo.join(".gitattributes"), "*.seen filter=seen\n").unwrap();
+        for file in ["src/a.seen", "node_modules/b.seen"] {
+            std::fs::write(pull.repo.join(file), "").unwrap();
+        }
+        commit_all(&pull.repo, "seen");
+        git(&pull.repo, &["checkout", "--quiet", "main"]).unwrap();
+        let project = git(&pull.repo, &["rev-parse", "HEAD"]).unwrap();
+        let layers = Layers { project: json!({"worktree": {"sparse": ["src"]}}), ..Layers::default() };
+        for (id, control, layers, seen) in [
+            ("marked", job::Control::default().for_pull_request(), &Layers::default(), "1"),
+            ("narrow", job::Control::default().for_pull_request(), &layers, "1"),
+            ("unmarked", job::Control::default().for_review(), &Layers::default(), "0"),
+        ] {
+            let creation = Creation::new(&pull.repo, &pull.repo.with_file_name(id), id, "topic");
+            let made = job::run(&creation, &app_root(&pull.repo), layers, None, &control, &mut job::Log::none(), &mut |_| {}).unwrap().worktree;
+            assert_eq!(std::fs::read_to_string(made.path.join("src/a.seen")).unwrap().trim(), seen, "{id}");
+            assert_eq!(made.path.join("node_modules/b.seen").exists(), id != "narrow");
+            assert_eq!(git(&made.path, &["status", "--porcelain", "--branch"]).unwrap(), format!("## {}", made.branch));
+            // A job cut off before the mark leaves a worktree of the project's own commit, without a file.
+            let first = git(&made.path, &["log", "--walk-reflogs", "--format=%H", "HEAD"]).unwrap().lines().last().unwrap().to_string();
+            assert_eq!(first == project, seen == "1", "{id}");
+        }
+    }
+
+    #[test]
     fn no_script_of_the_project_runs_on_its_own_in_a_pull_requests_worktree() {
         let pull = HostilePull::new("pr-scripts");
         let root = app_root(&pull.repo);
