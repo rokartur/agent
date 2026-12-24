@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SHARING_VIOLATION, FILETIME, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, LRESULT, SYSTEMTIME, WAIT_TIMEOUT, WPARAM};
-use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_TYPE_DISK, FILE_TYPE_PIPE, GetFileType};
+use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_TYPE_DISK, FILE_TYPE_PIPE, GetFileType, LockFile, UnlockFile};
 use windows_sys::Win32::System::Console::{
     ATTACH_PARENT_PROCESS, AttachConsole, CTRL_BREAK_EVENT, CTRL_C_EVENT, GetConsoleCP, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler, SetStdHandle,
 };
@@ -75,6 +75,22 @@ fn joined(path: &OsStr, more: &OsStr) -> OsString {
         }
     }
     std::env::join_paths(folders).unwrap_or_else(|_| path.into())
+}
+
+/// The byte that stands for the right to write a log, by the halves of its offset. Windows refuses every other handle a
+/// read of a locked byte, so it lies past any content. `File::try_lock` locks it with the rest of the file.
+const WRITERS_BYTE: (u32, u32) = (0, 1 << 30);
+
+/// Keeps other writers out of `file` without waiting, and lets readers in.
+pub(crate) fn lock_writers(file: &File) -> io::Result<()> {
+    // SAFETY: the handle is open for the life of `file`.
+    if unsafe { LockFile(file.as_raw_handle(), WRITERS_BYTE.0, WRITERS_BYTE.1, 1, 0) } == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+
+/// Gives up the lock of `lock_writers`; without one it changes nothing.
+pub(crate) fn unlock_writers(file: &File) {
+    // SAFETY: the handle is open for the life of `file`.
+    unsafe { UnlockFile(file.as_raw_handle(), WRITERS_BYTE.0, WRITERS_BYTE.1, 1, 0) };
 }
 
 /// A job object: the processes assigned to it and every process they start, which a kill of one pid would miss.
