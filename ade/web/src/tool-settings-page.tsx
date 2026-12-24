@@ -14,6 +14,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import { ToolExtras } from "./tool-settings-extras";
 import {
   approveMcpServer,
@@ -326,35 +327,38 @@ function ExternalImports({
   project: string;
   act: Act;
 }) {
+  const t = useTranslation();
   if (!files.length && allowed === null && !error) return null;
   const answer = (value: boolean) => void act("Saving the answer", () => setExternalImports(project, value));
   return (
     <ToolRow
       title={
         <>
-          Files from outside the project
+          {t("Files from outside the project")}
           <StateBadge
-            label={allowed ? "Imported" : allowed === false ? "Not imported" : "Not answered"}
+            label={allowed ? t("Imported") : allowed === false ? t("Not imported") : t("Not answered")}
             tone={allowed ? "success" : "warning"}
           />
         </>
       }
-      label="Files from outside the project"
+      label={t("Files from outside the project")}
       description={
         allowed
-          ? "New sessions here read the files that AGENTS.md or CLAUDE.md imports with @path. The model gets their text."
-          : "AGENTS.md or CLAUDE.md imports files with @path. Sessions here leave them out unless you allow it."
+          ? t(
+              "New sessions here read the files that AGENTS.md or CLAUDE.md imports with @path. The model gets their text.",
+            )
+          : t("AGENTS.md or CLAUDE.md imports files with @path. Sessions here leave them out unless you allow it.")
       }
       control={
         <div className="flex gap-2">
           {allowed !== false && (
             <Button variant="ghost" size="sm" onClick={() => answer(false)}>
-              Don't import
+              {t("Don't import")}
             </Button>
           )}
           {allowed !== true && (
             <Button variant="secondary" size="sm" onClick={() => answer(true)}>
-              Import files
+              {t("Import files")}
             </Button>
           )}
         </div>

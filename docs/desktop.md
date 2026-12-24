@@ -45,7 +45,7 @@ The app never installs an older version. To go back, [choose a version](features
 
 Open **Settings → Scheduled tasks** and choose **New task**. A one-time task uses the local date and time. Recurring schedules follow the clock on the computer running Agent. If Agent is closed when a task is due, it runs once when Agent next opens, even if several intervals passed.
 
-**Upcoming runs** lists the runs of the next seven days. **Postpone…** moves the next run of a task once, and **Skip next** leaves it out. The schedule itself stays.
+**Upcoming runs** lists the next ten runs of the coming seven days. **Postpone…** moves the next run of a task once, and **Skip next** leaves it out. The schedule itself stays.
 
 A webhook task runs when a program sends a POST request to its address. Turn on **Receive webhooks on this computer** to start the listener on 127.0.0.1. Keep the address private. **Rotate** invalidates the old address. **Deliveries** shows which requests were accepted, filtered or rejected.
 

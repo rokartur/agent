@@ -1,5 +1,5 @@
 import { SessionBehavior } from "./settings-session-behavior";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
 import { SelectControl, SelectLabel, SelectPopup, SelectRoot, SelectTrigger } from "@rokartur/ui/select";
@@ -171,10 +171,15 @@ function Rules({ data, save, disabled }: { data: ProviderRouting; save: Save; di
   );
 }
 
-const isolations = { off: "Off", "workspace-write": "Write in the project only", "read-only": "Read only" };
+const isolations = {
+  off: msg("Off"),
+  "workspace-write": msg("Write in the project only"),
+  "read-only": msg("Read only"),
+};
 
 /** The CLI's `/sandbox`: the operating system keeps the agent's shell commands inside. */
 function Sandbox({ data, save, disabled }: { data: ProviderRouting; save: Save; disabled: boolean }) {
+  const t = useTranslation();
   const [draft, edit] = useState("");
   const { mode, network, allow_write: folders, supported } = data.sandbox;
   const on = mode !== "off";
@@ -184,18 +189,20 @@ function Sandbox({ data, save, disabled }: { data: ProviderRouting; save: Save; 
   return (
     <>
       <SettingsRow
-        title="Shell sandbox"
+        title={t("Shell sandbox")}
         description={
           supported
-            ? "macOS Seatbelt or bubblewrap on Linux limits what shell commands can write. The project's .git stays read-only. Without a working sandbox the commands are refused."
-            : "Not available on Windows. While a mode is on, the agent's shell commands are refused."
+            ? t(
+                "macOS Seatbelt or bubblewrap on Linux limits what shell commands can write. The project's .git stays read-only. Without a working sandbox the commands are refused.",
+              )
+            : t("Not available on Windows. While a mode is on, the agent's shell commands are refused.")
         }
         control={
           <SelectRoot
-            label="Shell sandbox"
+            label={t("Shell sandbox")}
             options={Object.entries(isolations).map(([value, label]) => ({
               value,
-              label,
+              label: t(label),
               disabled: !supported && value !== "off",
             }))}
             value={mode}
@@ -210,11 +217,11 @@ function Sandbox({ data, save, disabled }: { data: ProviderRouting; save: Save; 
         }
       />
       <SettingsRow
-        title="Network in the sandbox"
-        description="Opens or blocks every host. Blocked commands cannot download packages or call any server."
+        title={t("Network in the sandbox")}
+        description={t("Opens or blocks every host. Blocked commands cannot download packages or call any server.")}
         control={
           <Switch
-            aria-label="Network in the sandbox"
+            aria-label={t("Network in the sandbox")}
             disabled={disabled || !on}
             checked={network}
             onCheckedChange={(network) => void save({ type: "sandbox", mode: null, network })}
@@ -223,8 +230,8 @@ function Sandbox({ data, save, disabled }: { data: ProviderRouting; save: Save; 
       />
       {mode === "workspace-write" && (
         <SettingsRow
-          title="Other folders the sandbox may write"
-          description="Besides the project, the temporary folder and the Agent CLI's cache."
+          title={t("Other folders the sandbox may write")}
+          description={t("Besides the project, the temporary folder and the Agent CLI's cache.")}
         >
           <div className="flex flex-col gap-2">
             {folders.map((path) => (
@@ -234,10 +241,10 @@ function Sandbox({ data, save, disabled }: { data: ProviderRouting; save: Save; 
                   variant="ghost"
                   size="sm"
                   disabled={disabled}
-                  aria-label={"Remove " + path}
+                  aria-label={t("Remove {path}", { path })}
                   onClick={() => void save({ type: "sandbox_path", path, remove: true })}
                 >
-                  Remove
+                  {t("Remove")}
                 </Button>
               </div>
             ))}
@@ -250,7 +257,7 @@ function Sandbox({ data, save, disabled }: { data: ProviderRouting; save: Save; 
             >
               <Input
                 className="min-w-36 flex-1"
-                label="Folder the sandbox may write"
+                label={t("Folder the sandbox may write")}
                 hideLabel
                 placeholder="~/shared"
                 value={draft}
@@ -258,7 +265,7 @@ function Sandbox({ data, save, disabled }: { data: ProviderRouting; save: Save; 
                 onChange={(event) => edit(event.currentTarget.value)}
               />
               <Button type="submit" size="sm" variant="secondary" disabled={disabled || !draft.trim()}>
-                Add folder
+                {t("Add folder")}
               </Button>
             </form>
           </div>

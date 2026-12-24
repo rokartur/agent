@@ -14,6 +14,7 @@ import { Textarea } from "@rokartur/ui/textarea";
 import { sessionAction, type SessionReply } from "./ipc";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState, type ReactNode } from "react";
+import { useTranslation } from "./internationalization";
 import {
   AUTOMATIONS_KEY,
   automationRuns,
@@ -409,13 +410,14 @@ const AHEAD = 7 * 86_400_000;
 const SHOWN = 10;
 
 function UpcomingRuns({ runs, tasks }: { runs: Upcoming[]; tasks: Task[] }) {
+  const t = useTranslation();
   const titles = new Map(tasks.map((task) => [task.id, task.title]));
   if (!runs.length) return null;
   return (
     <div className="automations-group">
       <div className="automations-row">
-        <h3>Upcoming runs</h3>
-        <ol aria-label="Upcoming runs">
+        <h3>{t("Upcoming runs")}</h3>
+        <ol aria-label={t("Upcoming runs")}>
           {runs.slice(0, SHOWN).map((run) => (
             <li key={run.task + run.at} className="flex gap-2">
               <time dateTime={new Date(run.at).toISOString()}>{formatWhen(run.at)}</time>
@@ -423,7 +425,8 @@ function UpcomingRuns({ runs, tasks }: { runs: Upcoming[]; tasks: Task[] }) {
             </li>
           ))}
         </ol>
-        {runs.length > SHOWN && <p className="automations-quiet">and {runs.length - SHOWN} more in the next 7 days</p>}
+        {/* No count: the computer lists only the first runs of a task that starts every few minutes. */}
+        {runs.length > SHOWN && <p className="automations-quiet">{t("More runs follow in the next 7 days.")}</p>}
       </div>
     </div>
   );
@@ -441,12 +444,16 @@ export function PostponeDialog({
   onClose: () => void;
   error: string;
 }) {
+  const t = useTranslation();
   const [at, setAt] = useState(localInput((task.next_run_at ?? Date.now()) + 3_600_000));
   const chosen = Date.parse(at);
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogPopup className="w-[min(96vw,26rem)]">
-        <DialogHeader title={`Postpone ${task.title}`} description="Only the next run moves." />
+        <DialogHeader
+          title={t("Postpone {title}", { title: task.title })}
+          description={t("Only the next run moves.")}
+        />
         <DialogBody>
           <form
             className="flex flex-col gap-3"
@@ -457,17 +464,17 @@ export function PostponeDialog({
           >
             <Input
               type="datetime-local"
-              label={`New time, on this computer (${HERE})`}
+              label={t("New time, on this computer ({zone})", { zone: HERE })}
               value={at}
               onChange={(event) => setAt(event.target.value)}
-              error={Number.isNaN(chosen) ? "Pick the day and time." : error || undefined}
+              error={Number.isNaN(chosen) ? t("Pick the day and time.") : error || undefined}
             />
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" onClick={onClose}>
-                Cancel
+                {t("Cancel")}
               </Button>
               <Button type="submit" disabled={Number.isNaN(chosen)}>
-                Postpone
+                {t("Postpone")}
               </Button>
             </div>
           </form>
@@ -516,6 +523,7 @@ export function nextRunText(task: Task, now: number): string {
 }
 
 function TaskRow({ task, now, open, ...on }: FaceProps & { task: Task; open: boolean }) {
+  const t = useTranslation();
   const titleId = useId();
   const hook = task.trigger.type === "webhook";
   const due = task.enabled && task.next_run_at != null;
@@ -584,10 +592,10 @@ function TaskRow({ task, now, open, ...on }: FaceProps & { task: Task; open: boo
         {!hook && (
           <>
             <Button variant="ghost" size="sm" onClick={() => on.onPostpone(task)} disabled={!due}>
-              Postpone…
+              {t("Postpone…")}
             </Button>
             <Button variant="ghost" size="sm" onClick={() => on.onSkip(task)} disabled={!due}>
-              Skip next
+              {t("Skip next")}
             </Button>
           </>
         )}

@@ -213,7 +213,7 @@ describe("Settings → Scheduled tasks", () => {
       upcoming: Array.from({ length: 12 }, (_, day) => ({ task: next.id, at: NOW + day * 86_400_000 })),
     });
     for (const name of ["Postpone…", "Skip next"]) expect(button(markup, name)?.disabled, name).toBe(false);
-    expect(text(markup)).toMatch(new RegExp("Upcoming runs.*" + next.title + ".*and 2 more in the next 7 days"));
+    expect(text(markup)).toMatch(new RegExp("Upcoming runs.*" + next.title + ".*More runs follow in the next 7 days."));
     const paused = tasks(view([task({ enabled: false })]));
     for (const name of ["Postpone…", "Skip next"]) expect(button(paused, name)?.disabled, name).toBe(true);
     expect(text(paused)).not.toContain("Upcoming runs");

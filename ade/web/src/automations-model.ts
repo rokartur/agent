@@ -157,10 +157,10 @@ export function splitInterval(ms: number): { every: number; unit: Unit } {
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
-/** A `datetime-local` value for `at`, in the time zone the page runs in. */
 /** This computer's time zone. */
 export const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
+/** A `datetime-local` value for `at`, in the time zone the page runs in. */
 export function localInput(at: number): string {
   const date = new Date(at);
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;

@@ -9,6 +9,7 @@ import { Switch } from "@rokartur/ui/switch";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useEffect, useState } from "react";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import {
   runPluginCommand,
   saveEditHooks,
@@ -329,6 +330,7 @@ type HookDraft = { id: number; match: string; command: string };
 let nextHook = 1;
 
 function Hooks({ view, project, act }: { view: ToolSettingsView["hooks"]; project: string | undefined; act: Act }) {
+  const t = useTranslation();
   const fromView = () => view.before_tool.map((hook) => ({ id: nextHook++, match: hook.match, command: hook.command }));
   const [hooks, setHooks] = useState<HookDraft[]>(fromView);
   const [onStart, setOnStart] = useState(view.on_start.join("\n"));
@@ -464,21 +466,18 @@ function Hooks({ view, project, act }: { view: ToolSettingsView["hooks"]; projec
         </div>
       </ToolRow>
       <ToolRow
-        title="Lifecycle hooks"
-        description={
-          <>
-            Commands under <Mono>hooks</Mono> in the settings files of the Agent CLI and Claude Code, for events like
-            PreToolUse, PostToolUse, UserPromptSubmit and Stop. Edit them in their file.
-          </>
-        }
+        title={t("Lifecycle hooks")}
+        description={t(
+          "Commands under hooks in the settings files of the Agent CLI and Claude Code, for events like PreToolUse, PostToolUse, UserPromptSubmit and Stop. Edit them in their file.",
+        )}
       >
         {view.lifecycle.length > 0 ? (
-          <ul aria-label="Lifecycle hooks" className="flex flex-col gap-2 pt-3 text-xs">
+          <ul aria-label={t("Lifecycle hooks")} className="flex flex-col gap-2 pt-3 text-xs">
             {view.lifecycle.map((hook, index) => (
               <li key={index} className="flex flex-col gap-0.5">
                 <span className="flex flex-wrap items-center gap-2">
                   {hook.event} · {hook.matcher || "*"}
-                  {!hook.runs && <StateBadge label="Skipped until you trust the project" tone="warning" />}
+                  {!hook.runs && <StateBadge label={t("Skipped until you trust the project")} tone="warning" />}
                 </span>
                 <Mono>{hook.command}</Mono>
                 <span className="text-secondary">{hook.path}</span>
@@ -486,7 +485,7 @@ function Hooks({ view, project, act }: { view: ToolSettingsView["hooks"]; projec
             ))}
           </ul>
         ) : (
-          <p className="pt-3 text-xs text-secondary">No lifecycle hooks are configured.</p>
+          <p className="pt-3 text-xs text-secondary">{t("No lifecycle hooks are configured.")}</p>
         )}
       </ToolRow>
       {project &&
