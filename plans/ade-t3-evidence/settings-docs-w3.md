@@ -34,7 +34,7 @@ Test:
 - `cli/src/tui/render.rs`: `ambiguous_wide_and_ascii_glyph_modes`
 - `cli/src/tui/tests/view.rs`: `ascii_glyphs_leave_no_symbol_in_an_animation_a_panel_or_a_cut_row`
 
-Kroki i wynik:
+Wynik: Zaliczone. Kroki:
 
 - Terminal dostaje pytanie, jak szeroki jest znak „•”. Gdy odpowiada, że jedną kolumnę, linia bloku kodu ma 96 znaków „─”, a górna krawędź ramki stanu 17. Gdy odpowiada, że dwie, linia ma 48 znaków, a krawędź 9, więc obie zajmują tyle samo miejsca.
 - `unicode` rysuje 96 i 17 znaków także wtedy, gdy terminal odpowiada „dwie”.
@@ -108,7 +108,7 @@ Test:
 - `cli/src/tui/server.rs`: `a_hello_says_whether_to_reduce_motion_and_an_older_one_asks_for_nothing`
 - `cli/src/tui/motion.rs`: `a_variable_decides_before_the_system_and_ssh_leaves_the_system_out`, `a_system_that_does_not_answer_in_time_asks_for_nothing`, `gtk_and_kde_files_turn_animations_off`
 
-Kroki i wynik:
+Wynik: Zaliczone. Kroki:
 
 | `reduce_motion` | Zmienne terminala | Różne obrazy w 2,5 s | Wynik |
 | --- | --- | --- | --- |
