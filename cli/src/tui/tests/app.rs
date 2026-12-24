@@ -1774,11 +1774,14 @@ fn statusline_picks_items_takes_a_command_and_resets() {
     let mut app = test_app(&home);
     let saved = || crate::settings::load(&home).unwrap();
     let corner = |app: &App| app.corner().iter().map(text).collect::<Vec<_>>().join("\n");
+    app.git.branch = Some("orchard".into());
+    app.context_tokens = 1;
+    app.session_usage = vec![crate::agent::usage::ModelTotal { model: app.settings.model.clone(), requests: vec![crate::agent::usage::Request { billed: Some(1.25), ..Default::default() }] }];
     for item in statusline::DEFAULT_ITEMS {
         let before = corner(&app);
         app.submit(format!("/statusline toggle {item}"), false);
         assert!(!saved().status_items.contains(&item.to_string()));
-        assert!(!matches!(*item, "cwd" | "model") || corner(&app) != before, "{item} is still shown: {before}");
+        assert_ne!(corner(&app), before, "{item} is still shown");
     }
     app.submit("/statusline toggle clock".into(), false);
     assert_eq!(said(&app), "Unknown status item `clock`. Valid: cwd, git, model, context, cost.");
