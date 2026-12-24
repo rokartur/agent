@@ -550,11 +550,11 @@ impl Processes {
     }
 }
 
-/// Ends the app's sessions and terminals in `folder`, a canonical path, so that Windows deletes it. An Agent CLI session
-/// that is in a turn, or that is not the app's to end, is an error, and nothing ends.
+/// The app's sessions and session servers in `folder`, a canonical path, which a removal ends. An Agent CLI session that
+/// is in a turn, or that is not the app's to end, is an error.
 #[cfg(windows)]
-pub fn vacate(app: &AppHandle, folder: &Path) -> Result<(), String> {
-    let (sessions, known) = {
+pub fn vacating(app: &AppHandle, folder: &Path) -> Result<(Vec<SessionMeta>, ade_core::agents::attach::Servers), String> {
+    let (here, known) = {
         let store = app.state::<Mutex<Store>>();
         let store = store.lock().unwrap();
         let local: Vec<_> = store.sessions().into_iter().filter(|meta| meta.remote_host().is_none()).collect();
@@ -569,6 +569,14 @@ pub fn vacate(app: &AppHandle, folder: &Path) -> Result<(), String> {
     terminals.extend(ade_core::terminal::pids_in(folder));
     let processes = std::cell::LazyCell::new(Processes::now);
     let servers = ade_core::agents::attach::servers_in(folder, |session, pid| known.contains(session) || processes.ours(pid, std::process::id(), &terminals))?;
+    Ok((here, servers))
+}
+
+/// Ends the app's sessions and terminals in `folder`, a canonical path, so that Windows deletes it, unless `vacating`
+/// refuses: then nothing ends.
+#[cfg(windows)]
+pub fn vacate(app: &AppHandle, folder: &Path) -> Result<(), String> {
+    let (sessions, servers) = vacating(app, folder)?;
     for meta in sessions {
         app.state::<crate::ipc::Sessions>().end(&meta.id);
     }

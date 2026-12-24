@@ -384,8 +384,10 @@ fn main() {
             linux_window::start(&handle);
             #[cfg(windows)]
             {
-                let handle = handle.clone();
-                let _ = ade_core::workspace::VACATE.set(Box::new(move |folder| worktrees::vacate(&handle, folder)));
+                let (asked, ended) = (handle.clone(), handle.clone());
+                let ask = move |folder: &std::path::Path| worktrees::vacating(&asked, folder).map(drop);
+                let end = move |folder: &std::path::Path| worktrees::vacate(&ended, folder);
+                let _ = ade_core::workspace::VACATE.set(ade_core::workspace::Vacate { ask: Box::new(ask), end: Box::new(end) });
             }
             app.manage(updates::init(&handle, &root, bench.is_none() && debugging_port.is_none()));
             app.manage(diagnostics::init(&handle, &root, bench.is_none()));
