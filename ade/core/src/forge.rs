@@ -303,6 +303,13 @@ pub mod test_support {
         std::fs::write(&gh, script).unwrap();
         #[cfg(unix)]
         std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        // Windows starts no script by its first line.
+        #[cfg(windows)]
+        let gh = {
+            let shim = dir.join("gh.cmd");
+            std::fs::write(&shim, "@sh \"%~dp0gh\" %*\r\n").unwrap();
+            shim
+        };
         gh
     }
 }
