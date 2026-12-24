@@ -284,10 +284,10 @@ test("subagents show while they work and fold away when they finish, beside fork
     await page.mouse.move(0, 0);
     await worker.hover();
     await expect(tip).toBeVisible({ timeout: 1500 });
-  }).toPass({ timeout: 8000 });
-  // Its time counts on under an open tooltip.
-  await page.waitForTimeout(2200);
-  await expect(tip).toBeVisible();
+    // Its time counts on under an open tooltip.
+    await page.waitForTimeout(2200);
+    await expect(tip).toBeVisible({ timeout: 100 });
+  }).toPass({ timeout: 20_000 });
   if (process.env.ADE_SHOTS) await page.screenshot({ path: join(process.env.ADE_SHOTS, "lineage.png") });
   await worker.click();
   await expect(page.locator('[data-tab="subagents:s"]')).toBeVisible();

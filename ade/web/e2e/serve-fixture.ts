@@ -1,5 +1,5 @@
 // Real CLI, real workspace and real permission checks. Only the HTTP model is scripted.
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import {
   copyFileSync,
@@ -301,6 +301,10 @@ function sandbox(home: string, providerUrl: string) {
   const paths = windows
     ? [join(process.env.SystemRoot!, "System32"), join(process.env.ProgramFiles!, "Git", "bin")]
     : ["/usr/bin", "/bin"];
+  // Glob and Grep run rg. Elsewhere it is in /usr/bin or Homebrew's folder, which the agent adds. Its folder
+  // on Windows may hold agents too, so only the program comes along.
+  const rg = windows && spawnSync("where.exe", ["rg.exe"], { encoding: "utf8" }).stdout?.split(/\r?\n/)[0];
+  if (rg) copyFileSync(rg, join(bin, "rg.exe"));
   const env: Record<string, string> = {
     HOME: home,
     USERPROFILE: home,

@@ -468,7 +468,8 @@ test("PKEY-27 PKEY-35: digits, Tab and typing answer several questions, and a re
   for (const [breaks, line] of [
     ["Shift+Enter", "lined"],
     ["Alt+Enter", "with"],
-    ["Control+j", "straw"],
+    // Off macOS Ctrl+J opens the terminal panel, as everywhere in the window.
+    [process.platform === "darwin" ? "Control+j" : "Shift+Enter", "straw"],
   ]) {
     await key(breaks!);
     await page.keyboard.type(line!);
