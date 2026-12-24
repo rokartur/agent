@@ -217,10 +217,12 @@ pub fn settings_layer(repo: &Path) -> Result<Value, String> {
     repo_file(repo)
 }
 
-/// A git command that cannot prompt and ignores the repository of a hook ADE was started from.
+/// A git command that cannot prompt and ignores the repository of a hook ADE was started from. `git status` holds a
+/// lock on the checkout while it looks through it, unless told not to: a `git commit` the user runs meanwhile would fail
+/// with "index.lock: File exists".
 fn git_command(dir: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
-    command.args(args).current_dir(dir).env("GIT_TERMINAL_PROMPT", "0").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
+    command.args(args).current_dir(dir).env("GIT_TERMINAL_PROMPT", "0").env("GIT_OPTIONAL_LOCKS", "0").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
     command
 }
 
@@ -2129,6 +2131,20 @@ mod tests {
         create(&Creation::new(&repo, &repo.parent().unwrap().join("s5"), "s5", "main"), &root, &Layers::default(), Some("touch ran; touch also"), &mut |_| {}).unwrap();
         assert!(ran("s5"));
         assert!(!approved(&root, &repo.parent().unwrap().join("other"), "touch ran").unwrap(), "an approval holds for its repo only");
+    }
+
+    #[test]
+    fn git_status_leaves_the_index_alone() {
+        let repo = repo("optional-locks");
+        // The same text at another time: `git status` alone would write what it learned into the index, under a lock.
+        let file = std::fs::File::options().write(true).open(repo.join("README.md")).unwrap();
+        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600)).unwrap();
+        let index = || std::fs::read(repo.join(".git/index")).unwrap();
+        let before = index();
+        assert_eq!(git(&repo, &["status", "--porcelain"]).unwrap(), "");
+        assert!(before == index(), "the index was written");
+        assert!(Command::new("git").arg("status").current_dir(&repo).output().unwrap().status.success());
+        assert!(before != index(), "git had nothing to write, so this proves nothing");
     }
 
     #[test]

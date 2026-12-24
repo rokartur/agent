@@ -103,7 +103,8 @@ impl Cli {
             command.env("PATH", path);
         }
         command.current_dir(dir).env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
-        command.env("GIT_TERMINAL_PROMPT", "0").env("GH_PROMPT_DISABLED", "1").env("GH_NO_UPDATE_NOTIFIER", "1").env("GLAB_NO_PROMPT", "1");
+        // `git status` takes no lock: the user's own `git commit` would fail on it.
+        command.env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0").env("GH_PROMPT_DISABLED", "1").env("GH_NO_UPDATE_NOTIFIER", "1").env("GLAB_NO_PROMPT", "1");
         // The account chosen for a host applies to gh alone. Git and its
         // transport helpers keep the user's own credential configuration.
         if program == Program::Gh {

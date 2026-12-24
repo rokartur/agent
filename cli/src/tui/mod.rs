@@ -1707,7 +1707,7 @@ fn rewind_note(scope: RewindScope, files: Option<RestoredFiles>) -> String {
 }
 
 fn git_info(cwd: &Path) -> Git {
-    let run = |args: &[&str]| crate::process::command("git").args(args).current_dir(cwd).stderr(std::process::Stdio::null()).output().ok().filter(|o| o.status.success());
+    let run = |args: &[&str]| crate::process::command("git").arg("--no-optional-locks").args(args).current_dir(cwd).stderr(std::process::Stdio::null()).output().ok().filter(|o| o.status.success());
     let branch = run(&["branch", "--show-current"]).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).map(|b| if b.is_empty() { "detached".to_string() } else { b });
     let status = run(&["status", "--porcelain=v2", "--branch", "--untracked-files=all"]).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     let (changed, ahead, behind) = status_counts(&status);

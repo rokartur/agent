@@ -125,7 +125,7 @@ fn parse(porcelain: &str) -> Vec<Worktree> {
 
 fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
     // Runs on the UI thread; a checkout with a slow post-checkout hook must not freeze it for good.
-    let output = crate::process::output_within(crate::process::command("git").args(args).current_dir(cwd), std::time::Duration::from_secs(120))
+    let output = crate::process::output_within(crate::process::command("git").arg("--no-optional-locks").args(args).current_dir(cwd), std::time::Duration::from_secs(120))
         .map_err(|e| format!("Cannot run git: {e}"))?
         .ok_or("git timed out after 120 s.")?;
     if !output.status.success() {
