@@ -318,11 +318,19 @@ impl Editor {
 
     /// Returns the text with `[Pasted text #n ...]` and `[Video #n]` tags expanded, without clearing the editor.
     pub fn expanded_text(&self) -> String {
-        let mut text = self.text();
+        self.expand_tags(self.text())
+    }
+
+    fn expand_tags(&self, mut text: String) -> String {
         for (tag, paste) in &self.pastes {
             text = text.replace(tag, paste);
         }
         text
+    }
+
+    /// `text` with each paste this draft still holds as its tag again.
+    fn fold_tags(&self, text: &str) -> String {
+        self.pastes.iter().fold(text.to_string(), |text, (tag, paste)| text.replace(paste, tag))
     }
 
     /// What a `[Pasted text #n ...]` or `[Video #n]` tag stands for.
@@ -498,10 +506,12 @@ impl Editor {
         self.ghost = None;
     }
 
+    /// The ring holds a paste written out: its tag stands for nothing once the message is sent.
     fn push_kill(&mut self, text: String) {
         if text.is_empty() {
             return;
         }
+        let text = self.expand_tags(text);
         self.kill_ring.push(text);
         if self.kill_ring.len() > 32 {
             self.kill_ring.remove(0);
@@ -509,7 +519,7 @@ impl Editor {
     }
 
     pub fn yank(&mut self) {
-        let Some(text) = self.kill_ring.last().cloned() else { return };
+        let Some(text) = self.kill_ring.last().map(|text| self.fold_tags(text)) else { return };
         let ring_index = self.kill_ring.len() - 1;
         let (start_row, start_col) = (self.row, self.col);
         self.insert(&text);
@@ -523,7 +533,7 @@ impl Editor {
             return;
         }
         let next_index = if ring_index == 0 { self.kill_ring.len() - 1 } else { ring_index - 1 };
-        let replacement = self.kill_ring[next_index].clone();
+        let replacement = self.fold_tags(&self.kill_ring[next_index]);
         self.checkpoint();
         // Replace the just-yanked text (same line or multi-line via flat range).
         let start_offset = self.flat_char_offset(start_row, start_col);
@@ -612,12 +622,7 @@ impl Editor {
 
     /// Chars from the cursor back over one `[Image #n]` or paste tag ending there, else over one step.
     fn step_back(&self) -> usize {
-        let before = &self.lines[self.row][..self.byte_at(self.col)];
-        let tag = before.strip_suffix(']').and_then(|rest| rest.rfind('[')).map(|at| &before[at..]);
-        match tag {
-            Some(tag) if !self.document && is_tag(tag) => tag.chars().count(),
-            _ => self.step_at(self.col - 1).0,
-        }
+        self.tag_behind().unwrap_or_else(|| self.step_at(self.col - 1).0)
     }
 
     /// Chars from the cursor forward over one `[Image #n]` or paste tag starting there, else over one step.
@@ -637,6 +642,13 @@ impl Editor {
             start = end;
         }
         (1, 1)
+    }
+
+    /// Chars of the `[Image #n]` or paste tag ending at the cursor.
+    fn tag_behind(&self) -> Option<usize> {
+        let before = &self.lines[self.row][..self.byte_at(self.col)];
+        let tag = &before[before.strip_suffix(']')?.rfind('[')?..];
+        (!self.document && is_tag(tag)).then(|| tag.chars().count())
     }
 
     /// Chars of the `[Image #n]` or paste tag starting at the cursor.
@@ -703,13 +715,14 @@ impl Editor {
         self.col = self.lines[self.row].chars().count();
     }
 
+    // A tag is one character of the word it touches: its spaces end no word.
     fn word_left(&mut self) {
         let chars: Vec<char> = self.lines[self.row].chars().collect();
         while self.col > 0 && chars[self.col - 1].is_whitespace() {
             self.col -= 1;
         }
         while self.col > 0 && !chars[self.col - 1].is_whitespace() {
-            self.col -= 1;
+            self.col -= if chars[self.col - 1] == ']' { self.tag_behind().unwrap_or(1) } else { 1 };
         }
     }
 
@@ -719,7 +732,7 @@ impl Editor {
             self.col += 1;
         }
         while self.col < chars.len() && !chars[self.col].is_whitespace() {
-            self.col += 1;
+            self.col += if chars[self.col] == '[' { self.tag_ahead().unwrap_or(1) } else { 1 };
         }
     }
 
@@ -766,6 +779,7 @@ impl Editor {
         let cmd = key.modifiers.contains(KeyModifiers::SUPER);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         match key.code {
+            KeyCode::Char(ch) if ctrl && alt && ch.is_ascii_alphabetic() => return false,
             KeyCode::Backspace if cmd => self.kill_to_start(),
             KeyCode::Backspace if alt || ctrl => self.delete_word_back(),
             KeyCode::Backspace => self.backspace(),
@@ -1293,6 +1307,28 @@ mod tests {
         editor.paste("1\r\n2\r\n3\r\n4");
         assert_eq!(editor.text(), "a\nb\nc[Pasted text #1 +4 lines]");
         assert_eq!(editor.take(), "a\nb\nc1\n2\n3\n4");
+    }
+
+    #[test]
+    fn a_word_key_takes_a_paste_tag_whole_and_the_kill_ring_outlives_the_tag() {
+        let press = |editor: &mut Editor, code: KeyCode, modifiers: KeyModifiers| assert!(editor.edit_key(KeyEvent::new(code, modifiers)));
+        let mut editor = Editor::from_text("see ");
+        editor.paste("1\n2\n3\n4");
+        editor.insert(" now");
+        press(&mut editor, KeyCode::Left, KeyModifiers::ALT);
+        press(&mut editor, KeyCode::Left, KeyModifiers::ALT);
+        assert_eq!(editor.before_cursor(), "see ");
+        press(&mut editor, KeyCode::Delete, KeyModifiers::CONTROL);
+        assert_eq!(editor.text(), "see  now");
+        press(&mut editor, KeyCode::Char('y'), KeyModifiers::CONTROL);
+        assert_eq!(editor.text(), "see [Pasted text #1 +4 lines] now");
+        press(&mut editor, KeyCode::Char('w'), KeyModifiers::CONTROL);
+        assert_eq!(editor.text(), "see  now");
+        // The next message counts its tags from 1 again: the ring must not give back another paste.
+        editor.take();
+        editor.paste("5\n6\n7\n8");
+        press(&mut editor, KeyCode::Char('y'), KeyModifiers::CONTROL);
+        assert_eq!(editor.take(), "5\n6\n7\n81\n2\n3\n4");
     }
 
     #[test]
