@@ -90,9 +90,9 @@ Różnice wobec T3 Code: sesje nie idą tunelem SSH, tylko przez tailnet (ADR 00
 
 Wiersz: HOST-07
 
-Data: 2026-12-23
+Data: 2026-12-23, CI dopisane 2026-12-24
 
-Rewizja: `e31f406d`
+Rewizja: `e31f406d`, powtórka `56e47701`; CI `0e5d347d` i `1bd2e805`
 
 Test: e2e `ssh-host.e2e.ts` „HOST-06, HOST-07: a host with nothing on it is signed in to with a password, set up, used and stopped” i „HOST-07: a host that also wants a code asks in the window, once when the user keeps a ControlMaster”; `environments.e2e.ts` „HOST-07: SSH prompts separately for a password and a verification code, cancellation clears the fields”, „HOST-07: the desktop app on a host set up over ssh leaves its listener, session and clients alone, and a newer listener stays with the way to update”; Rust `environments::jobs::tests::*`, `environments::askpass::*`.
 
@@ -117,4 +117,13 @@ Wynik: przeszło.
 - Brzeg „desktop na hoście z serwerem z SSH”: listener i proces sesji mają po starcie i zamknięciu aplikacji te same PID, aplikacja widzi tę sesję i pokazuje działający listener, a laptop dostał odpowiedzi przed, w trakcie i po. Przejęcia nie ma, bo listener nie używa katalogu aplikacji `~/.agents/app`; klienci nie muszą się łączyć ponownie.
 - Brzeg „nowszy serwer zostaje z instrukcją”: wiersz mówi „Update this computer to v9.0.0 with `agent update`.”, a na hoście nic nie zostało uruchomione. Nowszy listener jest atrapą odpowiadającą jedną linią protokołu.
 
-Windows: `ssh` nie ma tam FIFO ani skryptu, więc pytania obsługuje sam plik aplikacji przez połączenie lokalne z kluczem (`environments/askpass/windows.rs`). Jego testy przeszły na macOS, a kod kompiluje się dla Windows (xwin). Z prawdziwym `ssh.exe` tego nie uruchomiono; robi to e2e „HOST-07: on Windows the window answers its ssh, and HOST-06: a system without a release is named by the check” na `windows-latest`.
+Windows: `ssh` nie ma tam FIFO ani skryptu, więc pytania obsługuje sam plik aplikacji przez połączenie lokalne z kluczem (`environments/askpass/windows.rs`). Potwierdziły to:
+
+- E2e „HOST-07: on Windows the window answers its ssh, and HOST-06: a system without a release is named by the check”, zaliczone w przebiegu `tauri.yml` 51427270660 na `0e5d347d` i w przebiegu `win-check` 51465713445 (kod `1bd2e805`, Windows Server 2025). Prawdziwe `ssh.exe` i `sshd.exe` z Windows pytają w oknie o klucz hosta i hasło klucza prywatnego. Odmowa zaufania kończy próbę („Nothing was run there”) bez wpisu w `known_hosts`, a hasła nie ma w żadnym pliku `~/.agents`.
+- `environments::askpass::windows::tests::a_program_without_the_key_asks_nothing_and_after_the_run_nobody_answers` i `…::an_answer_reaches_the_helper_that_asked_once_and_a_decline_gives_it_none` na `windows-latest` w 51427270660. Tam też cztery testy `environments::askpass::unix` i `environments::jobs::tests::*` na macOS i Linuksie.
+
+CI na macOS, 51427270660: przeszły „HOST-07: SSH prompts separately for a password and a verification code, cancellation clears the fields” i „HOST-07: the desktop app on a host set up over ssh leaves its listener, session and clients alone, and a newer listener stays with the way to update”.
+
+`ssh-host.e2e.ts` CI pomija wszędzie, bo wymaga Dockera i `ADE_E2E_LINUX_AGENT`. Dowodem na hasło, kod TOTP i `ControlMaster` są przebiegi na Studio z prawdziwym `sshd` w kontenerze.
+
+Nie sprawdzono: hasła konta i kodu 2FA z okna na Windows (pytanie idzie tą samą drogą co hasło klucza) oraz całego dialogu w oknie na Linuksie, gdzie przeszły tylko testy Rust.
