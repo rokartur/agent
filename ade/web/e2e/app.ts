@@ -485,13 +485,17 @@ export async function poppedTab(
 export async function withPopup(port: number, id: string, run: (page: Page) => Promise<void>, close = true) {
   const second = await chromium.connectOverCDP(ownedBrowser(port).endpoint);
   try {
-    const target = (await pageTargets(port)).find((candidate) => candidate.id === id);
-    const popup = second
-      .contexts()[0]!
-      .pages()
-      .find((page) => page.url() === target?.url);
-    if (!popup) throw new Error("The requested popup closed before Playwright could attach.");
-    await run(popup);
+    // The observer hears of a window's address after the browser does.
+    let popup: Page | undefined;
+    await expect(async () => {
+      const target = (await pageTargets(port)).find((candidate) => candidate.id === id);
+      popup = second
+        .contexts()[0]!
+        .pages()
+        .find((page) => page.url() === target?.url);
+      expect(popup, "The requested popup is open and Playwright sees it").toBeTruthy();
+    }).toPass({ timeout: 10_000 });
+    await run(popup!);
     if (close) await closeTarget(port, id);
   } finally {
     await second.close();
