@@ -225,6 +225,7 @@ pub fn discard_project_layout(root: &Path, project: &Path, layout: &Layout, conf
         return Ok(Discard::Confirm(risk));
     }
     if let Some(text) = custom::checked(root, project, layers, custom::REMOVE)? {
+        check_removal(root, layout, layers)?;
         let first = layout.repos.first().ok_or("No linked worktrees.")?;
         let names = layout.repos.iter().map(|entry| entry.rel.as_str()).collect::<Vec<_>>().join("\n");
         let folder = Path::new(&layout.root);
@@ -356,6 +357,11 @@ pub fn at_risk_of(layout: &Layout) -> Result<Vec<String>, String> {
     Ok(risk)
 }
 
+/// Refuses when a repository's own cleanup script or remove command does, before a removal ends or changes anything.
+fn check_removal(root: &Path, layout: &Layout, layers: &Layers) -> Result<(), String> {
+    layout.repos.iter().try_for_each(|repo| removal_commands(&Worktree::of(Path::new(&repo.worktree.path))?, None, root, layers).map(drop))
+}
+
 /// Removes the layout like `discard` does one worktree: with its risks unconfirmed it removes nothing and returns them.
 /// The links go with the folder, and never what they lead to.
 pub fn discard_layout(root: &Path, layout: &Layout, confirmed: &[String], layers: &Layers) -> Result<Discard, String> {
@@ -363,9 +369,7 @@ pub fn discard_layout(root: &Path, layout: &Layout, confirmed: &[String], layers
     if risk.iter().any(|item| !confirmed.contains(item)) {
         return Ok(Discard::Confirm(risk));
     }
-    for repo in &layout.repos {
-        removal_commands(&Worktree::of(Path::new(&repo.worktree.path))?, None, root, layers)?;
-    }
+    check_removal(root, layout, layers)?;
     let folder = Path::new(&layout.root);
     // A session of several repositories runs in the layout's own folder.
     let removing = Removing::begin(folder)?;
@@ -456,6 +460,25 @@ done"#;
         assert!(folder.join("removed").exists());
         assert!(!Path::new(&layout.root).exists());
     }
+
+    #[test]
+    fn a_project_layout_is_not_removed_while_a_repositorys_own_command_waits_for_approval() {
+        let folder = folder_with_repos("wt-layout-unapproved", &["api", "web"]);
+        let root = folder.join("app");
+        let layout = make(&folder, &["api", "web"], "main", "s1").unwrap();
+        let remove = |command: &str| serde_json::json!({"worktreeLayout": {"remove": command}}).to_string();
+        std::fs::write(folder.join("t3.json"), remove("echo removed> removed")).unwrap();
+        custom::allow(&root, &folder, custom::REMOVE, "echo removed> removed").unwrap();
+        std::fs::write(folder.join("web/t3.json"), remove("echo own")).unwrap();
+        assert!(!vacated(&crate::workspace::canonicalize(&layout.root).unwrap()));
+        let discard = || discard_project_layout(&root, &folder, &layout, &[], &Layers::default());
+        assert!(discard().unwrap_err().contains("Review and approve worktreeLayout.remove"));
+        assert!(!folder.join("removed").exists() && !vacated(&crate::workspace::canonicalize(&layout.root).unwrap()));
+        std::fs::remove_file(folder.join("web/t3.json")).unwrap();
+        assert_eq!(discard().unwrap(), Discard::Removed(None));
+        assert!(folder.join("removed").exists());
+    }
+
     // WT-30
     #[test]
     fn a_layout_has_a_worktree_of_each_chosen_repository_on_the_same_branch_name() {
