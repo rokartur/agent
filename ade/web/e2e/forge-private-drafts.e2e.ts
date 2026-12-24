@@ -46,6 +46,8 @@ test("FORGE-07: a private session's review draft stays its own and off the disk"
   await page.keyboard.press("ControlOrMeta+n");
   await expect(chat).toBeVisible();
   await expect(chat).not.toHaveAttribute("data-thread", hidden);
+  // It has no thread at all until the new one is made.
+  await expect(chat).toHaveAttribute("data-thread", /.+/);
   const ordinary = (await chat.getAttribute("data-thread"))!;
   const own = await draft(page);
   await expect(own).toHaveValue("");
