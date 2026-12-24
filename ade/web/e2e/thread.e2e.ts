@@ -1531,7 +1531,7 @@ test("KEY-33 KEY-34 KEY-35 KEY-36 KEY-42: the CLI's history, stash, kill ring an
   const home = newHome();
   seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent() }]);
   seedSession(home, "t", records(pairs(2)));
-  freeCliKeys(home, "ade::QuickOpen", "ade::NewSession", "ade::CommandPalette");
+  freeCliKeys(home, "ade::QuickOpen", "ade::NewSession", "ade::CommandPalette", "ade::CloseTab");
   const { page, quit } = await launch(home);
   const chat = page.getByTestId("chat");
   const field = chat.getByRole("textbox", { name: "Message" });
@@ -1597,6 +1597,7 @@ test("DYN-15: a long paste is one tag with a box of its first lines, and the mes
 }) => {
   const home = newHome();
   seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent() }]);
+  freeCliKeys(home, "ade::CloseTab");
   const { page, quit } = await launch(home);
   const chat = page.getByTestId("chat");
   const field = chat.getByRole("textbox", { name: "Message" });
