@@ -7,13 +7,14 @@ Wspólne dla sekcji niżej:
 - Podstawione: dostawca modelu (lokalny serwer HTTP ze skryptem odpowiedzi), edytor (skrypt w `$VISUAL`), w `question.e2e.ts` agent ACP. Schowka systemu nie użyto.
 - Nie sprawdzono w tym przebiegu: Windows i Linux. Testy e2e z tego pliku uruchamia tam `tauri.yml`, testy CLI `cli.yml`.
 
-Przebiegi na Studio:
+Przebiegi na Studio, 2026-12-23. Ostatni punkt jest z 2026-12-24, po poprawkach z przeglądu:
 
 - E2E, jeden proces, port 47600: 25 z 25 testów wymienionych wierszy i sąsiednich, 3,3 min.
 - Wcześniejszy przebieg 22 plików e2e, które pokazują pytania, zgody i panele (aplikacja SHA-256 `ed08c37d1064900223188d78f84f8dbdd45d2c04b4bbfab49c7bd1a3c1832a74`): 228 przeszło, 3 pominięte na stałe, 7 zawiodło. „PKEY-32” znalazł błąd: po zmianie nazwy wyszukiwarka traciła fokus. Został usunięty. Cztery testy wykonały kroki, ale aplikacja przekroczyła czas zamykania (`shutdown failed (teardown watchdog)`, znany z `composer-keys-w3.md`). W jednym CEF nie wystartował w 30 s. W „SES-06: popping the chat out…” karta sesji pod kursorem zasłoniła menu, przyczyny nie ustalono. Wszystkie siedem przeszło w ostatnim przebiegu.
 - Terminal: skrypt w tmux i pseudoterminalu przeszedł w całości w jednym przebiegu.
 - CLI: `cargo fmt --check`, clippy i `cargo test --locked` bez błędów (1420 testów, 5 pominiętych na stałe). `cargo xwin clippy --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings` bez uwag, przed ostatnią poprawką `from_event` w `keybindings.rs`. To kompilacja, nie uruchomienie.
 - Okno: `cargo test -p ade-tauri` 1818 testów, clippy i fmt bez błędów; Vitest 3049 testów, lint, format i typy bez błędów.
+- Ponowny przebieg 2026-12-24 (aplikacja SHA-256 `cfc2c930ba463618cbff297f939298da15ab195d08e59bee0ba4900544bc5b60`, CLI `fdd661d7341eb3e37762f3337fefef9bcd62f93254183af8b42539fa5496e1bf`): całe pliki `serve`, `serve-answer`, `serve-question-files`, `question`, `panel-keys`, `serve-picker`, `serve-panels` i `keys`, jeden proces, 143 z 143.
 
 ## Formularz pytań
 
@@ -99,11 +100,12 @@ Wiersz: PKEY-30
 Data: 2026-12-23
 Rewizja: gałąź `ade-w3-composer`, baza `32d7a042`.
 Wynik: Wklejony obraz ma miniaturę i podgląd. W oknie miniatura w szkicu nie dawała się wcześniej otworzyć.
-Test: `serve-model-keys.e2e.ts` „KEY-08 EVT-15…”; CLI `an_image_with_a_hidden_character_in_its_file_name_keeps_its_thumbnail_and_preview`, testy w `thumbnails.rs`; przebieg w pseudoterminalu.
+Test: `serve-model-keys.e2e.ts` „KEY-08 EVT-15…”; CLI `an_image_with_a_hidden_character_in_its_file_name_keeps_its_thumbnail_and_preview`, `everything_above_an_open_dialog_is_dimmed_until_it_closes`, testy w `thumbnails.rs`; przebieg w pseudoterminalu.
 
 - Okno: Enter i kliknięcie miniatury otworzyły obraz 10×10, Esc go zamknął, a szkic został.
 - Terminal: po wklejeniu ścieżki obrazu `agent` wysłał grafikę Kitty. Kliknięcie obrazu w transkrypcie otworzyło podgląd z tą samą grafiką, a Q go zamknął.
 - Z `AGENT_IMAGE_THUMBNAILS=0`, `TMUX` albo `STY` ten sam obraz dał sam tekst `[Image #1]`, bez grafiki.
+- Ruch myszy bez przycisku nie otwiera niczego: nad linkiem w terminalu pokazuje jego adres i zmienia wskaźnik. To pokazał test jednostkowy.
 - Enter, Q i Esc zamykają podgląd, inne klawisze go zostawiają, a O otwiera plik na komputerze terminala. To pokazał test jednostkowy.
 
 ## Nazwy klawiszy w keybindings.json
