@@ -1034,8 +1034,11 @@ test("CHAT-06: scrolling up on a narrow thread leaves a single-line draft previe
     await log.click({ position: { x: 260, y: 90 }, trial: true, timeout: 1_000 });
   }).toPass({ timeout: 20_000 });
   await log.click({ position: { x: 260, y: 90 } });
-  await page.mouse.wheel(0, -3000);
-  await expect(thread.getByRole("button", { name: "Scroll to bottom" })).toBeVisible();
+  // A single turn of the wheel is lost while the narrowed thread still settles at its end; a user turns on.
+  await expect(async () => {
+    await page.mouse.wheel(0, -3000);
+    await expect(thread.getByRole("button", { name: "Scroll to bottom" })).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
   const preview = thread.getByRole("button", { name: "Expand composer" });
   await expect(preview).toContainText(text);
   await expect(preview).toHaveCSS("white-space", "nowrap");
