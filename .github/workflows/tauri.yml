@@ -138,6 +138,10 @@ jobs:
       - name: Native IPC, platform integration and update recovery
         working-directory: ade
         run: cargo test -p ade-tauri --release --locked
+      # On a developer's Mac the firewall holds this one until somebody answers its window.
+      - name: Client access on this computer's own network address
+        working-directory: ade
+        run: cargo test -p ade-tauri --release --locked a_real_private_address_answers -- --ignored --nocapture
       - if: steps.signing.outputs.identity
         name: Keychain with the Developer ID certificate and the notary key
         env:

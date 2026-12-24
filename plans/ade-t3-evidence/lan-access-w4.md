@@ -42,7 +42,7 @@ Każdą z jedenastu poprawianych reguł cofnięto na próbę w kodzie: za każdy
 - Rust: `cargo fmt --check` i `clippy --workspace --all-targets -D warnings` czyste, `cargo test --workspace`: 270, 570 i 1877 testów przeszło, 10 pominiętych.
 - Kod tylko dla Windows (odczyt adresów i routera, oczekiwanie na połączenie) przechodzi `cargo clippy` dla `x86_64-pc-windows-gnu` w małym osobnym crate. Kod tylko dla Linuksa skompilowano tak samo na macOS, po podmianie nazwy systemu.
 
-Wcześniej, na `68cc5274`, test `a_real_private_address_answers_beside_127_0_0_1_and_no_other_does` padł raz, bo zapytanie na prawdziwy adres nie dostało odpowiedzi. Przyczyny nie ustalono. Później nie padł ani razu.
+Wcześniej, na `68cc5274`, test `a_real_private_address_answers_beside_127_0_0_1_and_no_other_does` padł raz, bo zapytanie na prawdziwy adres nie dostało odpowiedzi. Na Studio pada zawsze (2026-12-24): zapora macOS wstrzymuje połączenie z każdym nowo zbudowanym programem testowym, dopóki ktoś nie odpowie w jej oknie. Dziennik `socketfilterfw` pokazuje wtedy „Enqueuing new inbound flow”. Tak samo mogło być za pierwszym razem. Ten test jest teraz `#[ignore]` i biegnie w `tauri.yml` z `--ignored`.
 
 ### Czego nie sprawdzono
 

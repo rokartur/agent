@@ -141,6 +141,7 @@ fn it_opens_on_an_allowed_network_and_closes_the_port_and_the_streams_at_once() 
 }
 
 #[test]
+#[ignore = "macOS's firewall asks about every new build of this test and holds its connections until then; tauri.yml runs it with --ignored"]
 fn a_real_private_address_answers_beside_127_0_0_1_and_no_other_does() {
     let lab = Lab::new();
     let all = interfaces();
