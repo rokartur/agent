@@ -4,6 +4,7 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Page } from "@playwright/test";
 import { expect, seedIndex, seedSession, test } from "./app";
 import { browserHome, nativePages, openBrowser, removeHome, serve } from "./browser-helpers";
 
@@ -17,6 +18,18 @@ function worktree() {
   mkdirSync(cwd);
   seedIndex(home, [{ id: "web", title: "Website", cwd, command: [process.env.ADE_APP!, "--fake-agent"], updated: 1 }]);
   return { home, cwd };
+}
+
+/** Whether the page in the browser tab is shown. Its view comes and goes just after what covers it, and Chromium keeps the
+ *  state of before for good when another DevTools session attaches at that very moment, as each look of a test does. */
+async function expectVisibility(
+  window: Page,
+  pages: Awaited<ReturnType<typeof nativePages>>,
+  url: string,
+  state: "visible" | "hidden",
+) {
+  await window.waitForTimeout(1000);
+  await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe(state);
 }
 
 test("a worktree server opens from the start page, navigates, finds, zooms and takes the page's keys", async ({
@@ -181,12 +194,11 @@ test("the page stays out of the app: no IPC, no permissions, no popups, no downl
       await expect(app.page.getByRole("dialog", { name: "Workspace panel" })).toBeVisible();
 
       // BRW-03: a menu over the page hides it, since a native view draws above every popup.
-      const visibility = () => pages.evaluate(url, "document.visibilityState");
-      await expect.poll(visibility).toBe("visible");
+      await expectVisibility(app.page, pages, url, "visible");
       await tab.getByRole("button", { name: "More browser actions" }).click();
-      await expect.poll(visibility).toBe("hidden");
+      await expectVisibility(app.page, pages, url, "hidden");
       await app.page.keyboard.press("Escape");
-      await expect.poll(visibility).toBe("visible");
+      await expectVisibility(app.page, pages, url, "visible");
     } finally {
       await pages.close().catch(() => undefined);
       await app.quit();
@@ -246,9 +258,7 @@ test("a picked element and a screenshot reach the message as attachments", async
       await tab.getByRole("button", { name: "Draw on a screenshot" }).click();
       const dialog = app.page.getByRole("dialog", { name: /^Draw on browser-\d+\.png$/ });
       await expect(dialog).toBeVisible();
-      // A look at the very moment the view goes would keep the page "visible"; see WEB-09 below.
-      await app.page.waitForTimeout(1000);
-      await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe("hidden");
+      await expectVisibility(app.page, pages, url, "hidden");
       const picture = dialog.getByRole("img", { name: /^Drawing on browser-\d+\.png$/ });
       await expect(picture).toBeVisible();
       const area = (await picture.boundingBox())!;
@@ -258,7 +268,7 @@ test("a picked element and a screenshot reach the message as attachments", async
       await app.page.mouse.up();
       await dialog.getByRole("button", { name: "Done" }).click();
       await expect(app.page.getByRole("button", { name: /^Remove browser-\d+\.png$/ })).toHaveCount(2);
-      await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe("visible");
+      await expectVisibility(app.page, pages, url, "visible");
     } finally {
       await pages.close().catch(() => undefined);
       await app.quit();
@@ -390,15 +400,12 @@ test("WEB-09 comments on an area or an element stay in the draft", async ({ laun
       await expect(dialog).toBeHidden();
       await expect(png).toHaveCount(0);
       await expect(md).toHaveCount(0);
-      await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe("visible");
+      await expectVisibility(app.page, pages, url, "visible");
       await inspect.click();
       await area.click();
       const image = dialog.getByRole("img", { name: "Page preview" });
       await expect(image).toBeVisible();
-      // The view goes just after the dialog comes. Chromium keeps a page "visible" for good when another DevTools session
-      // attaches at that very moment, as each look of this test does.
-      await app.page.waitForTimeout(1000);
-      await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe("hidden");
+      await expectVisibility(app.page, pages, url, "hidden");
       await dialog.getByRole("textbox", { name: "Comment" }).fill("Adjust this region");
       await expect(attach).toBeDisabled();
       const rect = (await image.boundingBox())!;
