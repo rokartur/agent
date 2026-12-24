@@ -291,6 +291,14 @@ test("CHAT-44 SES-06: a wrong answer is named, a secret is neither shown nor sto
   expect(await markup()).not.toContain(TOKEN);
   await token.press("Enter");
 
+  // The review names both secrets without showing them, and sends only when asked to.
+  await expect(form).toHaveAttribute("data-question", "review");
+  await expect(form.locator("dd")).toHaveText(["ada@example.com", "Hidden", "No", "Hidden"]);
+  expect(await markup()).not.toContain(PIN);
+  expect(await markup()).not.toContain(TOKEN);
+  expect(answers(home)).toEqual([]);
+  await page.keyboard.press("Enter");
+
   const content = { email: "ada@example.com", pin: PIN, share: false, token: TOKEN };
   await expect.poll(() => answers(home)).toEqual([{ form: "ask-setup", result: { action: "accept", content } }]);
   await expect(form).toHaveCount(0);

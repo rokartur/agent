@@ -1,4 +1,5 @@
 import type { Edit } from "./composer-markdown";
+import { expandPastes, tagsAsOne, type Pastes } from "./composer-pastes";
 
 export type VimMode = "insert" | "normal";
 export type Vim = { mode: VimMode; pending: string; register: string };
@@ -9,6 +10,31 @@ export const VIM_START: Vim = { mode: "insert", pending: "", register: "" };
 
 const back = (text: string, at: number) => at - ((text.codePointAt(at - 2) ?? 0) > 0xffff ? 2 : 1);
 const next = (text: string, at: number) => at + ((text.codePointAt(at) ?? 0) > 0xffff ? 2 : 1);
+
+/**
+ * `run` on a text whose paste tags are one character each, as they are to every other key: half a tag would stand for
+ * nothing. The register keeps what a tag stands for, so it can be put anywhere, and after the message is sent.
+ */
+export function vimOnTags<Step extends VimStep | null>(
+  pastes: Pastes,
+  vim: Vim,
+  text: string,
+  caret: number,
+  run: (vim: Vim, text: string, caret: number) => Step,
+): Step {
+  const tags = tagsAsOne(text, caret, pastes);
+  if (!tags) return run(vim, text, caret);
+  const step = run(vim, tags.text, tags.caret);
+  if (!step) return step;
+  const register = expandPastes(tags.whole(step.vim.register), pastes);
+  const { edit } = step;
+  const at = (index: number) => tags.whole(edit!.text.slice(0, index)).length;
+  return {
+    ...step,
+    vim: { ...step.vim, register },
+    edit: edit && { text: tags.whole(edit.text), start: at(edit.start), end: at(edit.end) },
+  };
+}
 
 /** Esc in INSERT: the caret stands on the last character, not after it. */
 export function vimNormal(vim: Vim, text: string, caret: number): VimStep {

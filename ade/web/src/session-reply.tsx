@@ -169,6 +169,26 @@ export function SessionReplyDialog({
     }
   }, [reply, pending, command, diff, shell, navigable]);
   const handleKeys = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      /^\/memory(?: open |$)/.test(command) &&
+      !pending &&
+      !composing(event.nativeEvent) &&
+      event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      ["e", "g"].includes(event.key.toLowerCase()) &&
+      event.target instanceof Element &&
+      ref.current?.contains(event.target)
+    ) {
+      // The CLI's keys for its editor. Only a document's row has one: a folder ends in its own name.
+      const row = event.target.closest<HTMLElement>("[data-index]");
+      const file = row && choices[Number(row.dataset.index)];
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat && file?.command.startsWith("/memory open ") && file.label.endsWith(".md")) run(file.command);
+      return;
+    }
     if (pending || composing(event.nativeEvent) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
       return;
     if ((diff || shell) && pre.current && event.target === pre.current) {

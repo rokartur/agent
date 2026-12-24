@@ -68,9 +68,16 @@ type Key = {
   repeat?: boolean;
 };
 
-/** The way an arrow steps through the history, or null for an arrow with a modifier or under an input method. */
+/**
+ * The way an arrow, or the CLI's Ctrl+P and Ctrl+N, steps through the history; null with any other modifier and under
+ * an input method.
+ */
 export function historyDirection(key: Key): "backward" | "forward" | null {
-  if (key.shiftKey || key.altKey || key.metaKey || key.ctrlKey || key.isComposing || key.keyCode === 229) return null;
+  if (key.shiftKey || key.altKey || key.metaKey || key.isComposing || key.keyCode === 229) return null;
+  if (key.ctrlKey) {
+    const letter = /^[a-z]$/iu.test(key.key) ? key.key.toLowerCase() : key.code?.replace("Key", "").toLowerCase();
+    return letter === "p" ? "backward" : letter === "n" ? "forward" : null;
+  }
   return key.key === "ArrowUp" ? "backward" : key.key === "ArrowDown" ? "forward" : null;
 }
 

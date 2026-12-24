@@ -375,7 +375,9 @@ impl Stream {
             Event::Permission { call, request, .. } => {
                 let tool_call = self.turn.permission_tool_call(call.as_deref(), request);
                 let id = self.request_id("permission");
-                let params = crate::acp::permission_params(&self.session, &tool_call);
+                let mut params = crate::acp::permission_params(&self.session, &tool_call);
+                let options = params["options"].as_array_mut().expect("permission_params lists the options");
+                options.push(json!({"optionId": crate::acp::REJECT_WITH_NOTE, "name": "Reject with a note", "kind": "reject_once"}));
                 self.push(json!({"request": {"id": id, "method": "session/request_permission", "params": params}}));
             }
             Event::Ask { questions, files, .. } => {

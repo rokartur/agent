@@ -4623,6 +4623,14 @@ export type Sandbox = {
 	supported: boolean,
 };
 
+/**  What `/resume` adds to a row of `agent connect --sessions`. */
+export type SavedSession = {
+	session: string,
+	branch: string,
+	/**  The newest messages as role and first line, only in a preview. */
+	messages: ([string, string])[],
+};
+
 /**  One action as the form edits it. */
 export type ScriptInput = ScriptInput_Serialize | ScriptInput_Deserialize;
 
@@ -4748,7 +4756,11 @@ export type Selection_Serialize = {
 	appearanceSetAt: number,
 };
 
-export type SessionAction = "workspace_paths" | "command" | "queue" | "steer" | "follow_up" | "alternate_follow_up" | "recall_follow_ups";
+export type SessionAction = "workspace_paths" | "command" | "queue" | "steer" | "follow_up" | "alternate_follow_up" | "recall_follow_ups" | 
+/**  Ctrl+Enter: the message and everything waiting reach the model at once. */
+"send_now" | 
+/**  Ctrl+B: the running foreground command or subagent goes on in the background. */
+"background";
 
 export type SessionBehavior = {
 	footer_cost: boolean,
@@ -4977,8 +4989,21 @@ export type SessionLimits_Serialize = {
 	suggestion: Suggestion,
 };
 
-export type SessionModel = {
+export type SessionModel = SessionModel_Serialize | SessionModel_Deserialize;
+
+export type SessionModel_Deserialize = {
 	id: string,
+	/**  Empty from an older agent. */
+	provider?: string,
+	levels: string[],
+	current: string,
+	pinned: boolean,
+};
+
+export type SessionModel_Serialize = {
+	id: string,
+	/**  Empty from an older agent. */
+	provider: string,
 	levels: string[],
 	current: string,
 	pinned: boolean,
@@ -5008,7 +5033,7 @@ export type SessionReply = SessionReply_Serialize | SessionReply_Deserialize;
 export type SessionReply_Deserialize = {
 	text?: string,
 	choices?: SessionChoice_Deserialize[],
-	model_options?: SessionModel[] | null,
+	model_options?: SessionModel_Deserialize[] | null,
 	copy?: string | null,
 	draft?: string | null,
 	started?: boolean,
@@ -5027,12 +5052,13 @@ export type SessionReply_Deserialize = {
 	maxMode?: string | null,
 	detached?: boolean | null,
 	branches?: string[] | null,
+	saved_sessions?: SavedSession[] | null,
 };
 
 export type SessionReply_Serialize = {
 	text: string,
 	choices: SessionChoice_Serialize[],
-	model_options?: SessionModel[],
+	model_options?: SessionModel_Serialize[],
 	copy: string | null,
 	draft: string | null,
 	started: boolean,
@@ -5053,6 +5079,7 @@ export type SessionReply_Serialize = {
 	maxMode?: string,
 	detached?: boolean,
 	branches?: string[],
+	saved_sessions?: SavedSession[],
 };
 
 export type SessionTask = {

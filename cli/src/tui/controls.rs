@@ -332,6 +332,26 @@ impl App {
                 let expected = control.get("expected").map(|text| text.as_str().map(String::from).ok_or("Expected prompt must be text.")).transpose()?;
                 Ok(Worker(Work::Rewind { nth, scope, expected }))
             }
+            // Ctrl+B and Ctrl+Enter of a terminal.
+            Some("background") => {
+                self.check_window_mode(client)?;
+                if !self.move_to_background() {
+                    return Err(format!("{NOTHING_TO_MOVE}."));
+                }
+                Ok(Reply(json!({"text":MOVING_TO_BACKGROUND})))
+            }
+            Some("send_now") => {
+                self.check_window_mode(client)?;
+                self.check_turn()?;
+                if !text.trim().is_empty() {
+                    self.mid_turn_message(client, "queue", text)?;
+                    self.cancel_move_proposal();
+                    self.save_history(text);
+                }
+                self.limit_turn(client);
+                self.send_waiting_now();
+                Ok(Reply(json!({"text":"Sent to the running turn."})))
+            }
             Some("recall_follow_ups") => {
                 self.check_window_mode(client)?;
                 // Hold the worker lock while reading and removing: a tool may have consumed
@@ -432,14 +452,20 @@ impl App {
         self.refresh_controls(None);
     }
 
-    fn mid_turn_message(&mut self, client: u64, method: &str, text: &str) -> Result<Value, String> {
+    /// Whether a turn runs that a message can join.
+    fn check_turn(&self) -> Result<(), String> {
         if self.working.is_none() {
-            return Err("The turn already ended. Send the message as a new prompt.".into());
+            return Err(TURN_ENDED.into());
         }
         // Agent's `afterRefusal` (ade/web/src/composer-send.ts) knows both texts.
         if !self.accepts_follow_ups {
             return Err("A command is running, not a turn. Send the message when it ends.".into());
         }
+        Ok(())
+    }
+
+    fn mid_turn_message(&mut self, client: u64, method: &str, text: &str) -> Result<Value, String> {
+        self.check_turn()?;
         check_message(text)?;
         if method == "queue" {
             self.queued_commands.push_back((text.to_string(), Vec::new(), Some(client)));
@@ -585,6 +611,8 @@ fn choice(label: impl Into<String>, command: impl Into<String>) -> Value {
 fn panel(text: impl Into<String>, choices: Vec<Value>) -> Value {
     json!({"text":text.into(),"choices":choices})
 }
+
+const TURN_ENDED: &str = "The turn already ended. Send the message as a new prompt.";
 
 fn check_message(text: &str) -> Result<(), String> {
     let text = text.trim();

@@ -293,6 +293,44 @@ impl App {
         Ok(panel(format!("{scope} · {} matching prompts. Use /history {} <search> to filter.", matches.len(), scope.to_ascii_lowercase()), rows))
     }
 
+    /// What `/resume` offers beside the list `agent connect` gives a window: the branches, the newest messages, a new
+    /// name and deleting. The window names a session by its whole id, and never the one it is attached to.
+    pub(super) fn window_saved(&mut self, client: u64, args: &str) -> Result<Action, String> {
+        let dir = self.sessions_dir.clone();
+        let row = |id: &str, branch: &str, messages: Vec<Value>| json!({"session":id,"branch":branch,"messages":messages});
+        if args == "--sessions" {
+            // The first row is this session, on the branch the terminal's Ctrl+B compares with.
+            let own = row(&self.session_id, self.git.branch.as_deref().unwrap_or_default(), Vec::new());
+            return Ok(Action::Background(Box::new(move || {
+                let saved = Session::list(&dir).into_iter().filter(|saved| own["session"] != saved.id.as_str()).map(|saved| row(&saved.id, &saved.branch, Vec::new())).collect::<Vec<_>>();
+                Ok(json!({"text":"","saved_sessions":std::iter::once(own).chain(saved).collect::<Vec<_>>()}))
+            })));
+        }
+        let (action, rest) = args.split_once(' ').ok_or("Choose a session from /resume.")?;
+        let (id, name) = rest.split_once(' ').map_or((rest, ""), |(id, name)| (id, name.trim()));
+        let path = dir.join(format!("{id}.jsonl"));
+        if id == self.session_id || !Session::saved(&dir, id) || Session::info(&path).is_none() {
+            return Err("This session is no longer in the list. Refresh it.".into());
+        }
+        if action == "--preview" {
+            let id = id.to_string();
+            return Ok(Action::Background(Box::new(move || {
+                let messages = Session::preview(&dir, &id, 4).into_iter().map(|(role, text)| json!([role, privacy::masked(&text)])).collect();
+                Ok(json!({"text":"","saved_sessions":[row(&id, "", messages)]}))
+            })));
+        }
+        if self.stream.thread_limit().is_some() || self.stream.mode_limit(client).is_some_and(|limit| limit != Limit::FullAccess) {
+            return Err("Manage saved sessions on the trusted device.".into());
+        }
+        match action {
+            "--rename" if name.is_empty() => return Err("Enter a name.".into()),
+            "--rename" => Session::rename_at(path, name)?,
+            "--delete" => Session::delete(&dir, id)?,
+            _ => return Err("Choose a session from /resume.".into()),
+        }
+        Ok(Reply(json!({"text":if action == "--delete" { "Session deleted." } else { "Session renamed." }})))
+    }
+
     pub(super) fn window_session_action(&mut self, client: u64, name: &str, args: &str) -> Result<Action, String> {
         self.ready_for_change()?;
         if self.session_path.is_none() {

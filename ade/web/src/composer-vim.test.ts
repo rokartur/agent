@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { VIM_START, vimKey, vimNormal, type Vim } from "./composer-vim";
+import { VIM_START, vimKey, vimNormal, vimOnTags, type Vim } from "./composer-vim";
 
 /** Types `keys` in NORMAL mode; `|` marks the caret in the text given and returned. */
 function type(marked: string, keys: string, from: Partial<Vim> = {}) {
@@ -84,5 +84,25 @@ describe("the composer's Vim keys", () => {
     for (const key of ["Enter", "Escape", "ArrowUp", "Backspace"]) expect(vimKey(vim, key, "a", 0)).toBeNull();
     // A key NORMAL mode does not know must not type itself.
     expect(vimKey(vim, "Z", "a", 0)).toEqual({ vim });
+  });
+
+  it("takes a paste tag as one character and keeps what it stands for in the register", () => {
+    const tag = "[Pasted text #1 +4 lines]";
+    const pastes = new Map([[tag, "a\nb\nc\nd"]]);
+    const text = `see ${tag} now`;
+    const press = (key: string, caret: number, vim: Vim = { ...VIM_START, mode: "normal" }) =>
+      vimOnTags(pastes, vim, text, caret, (vim, text, caret) => vimKey(vim, key, text, caret))!;
+    expect(press("l", 4).edit!.start).toBe(4 + tag.length);
+    expect(press("h", 4 + tag.length).edit!.start).toBe(4);
+    const cut = press("x", 4);
+    expect(cut.edit).toEqual({ text: "see  now", start: 4, end: 4 });
+    expect(cut.vim.register).toBe("a\nb\nc\nd");
+    expect(press("p", 0, { ...VIM_START, mode: "normal", register: "+" }).edit!.text).toContain(tag);
+    // Esc after a tag at the end stands on the tag, not in it.
+    expect(vimOnTags(pastes, VIM_START, `see ${tag}`, 4 + tag.length, vimNormal).edit!.start).toBe(4);
+    // A tag nobody pasted is text like any other.
+    expect(vimOnTags(new Map(), VIM_START, tag, 0, (vim, text, caret) => vimKey(vim, "x", text, caret))!.edit!.text).toBe(
+      tag.slice(1),
+    );
   });
 });

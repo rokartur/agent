@@ -244,7 +244,7 @@ fn layout_character(vk: u16) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
     unsafe extern "system" {
         fn WriteConsoleInputW(console: Handle, records: *const Record, length: u32, written: *mut u32) -> i32;
@@ -266,7 +266,8 @@ mod tests {
         let input = console_input().unwrap();
         let record = |vk, unit, state| Record { kind: KEY_EVENT, down: 1, repeat: 1, vk, scan: 0, unit, state };
         let mut records = vec![record(0x41, 97, 0)];
-        records.extend("\x1b[200~\x1b[201~\x1b[13;28;13;1;16;1_".encode_utf16().map(|unit| record(0, unit, 0)));
+        // The report at the end stays cut short.
+        records.extend("\x1b[200~\x1b[201~\x1b[13;28;13;1;16;1_\x1b[<0;3;2M\x1b[<0;3".encode_utf16().map(|unit| record(0, unit, 0)));
         let mut written = 0;
         // SAFETY: `input` is this process's console, and the records and `written` outlive the call.
         assert_ne!(unsafe { WriteConsoleInputW(input.as_raw_handle().cast(), records.as_ptr(), records.len() as u32, &mut written) }, 0, "{}", Error::last_os_error());
@@ -276,6 +277,8 @@ mod tests {
             events.push(read().unwrap());
         }
         stop();
-        assert_eq!(events, [Event::Key(KeyCode::Char('a').into()), Event::Paste(String::new()), Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT))]);
+        let press = MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: 2, row: 1, modifiers: KeyModifiers::NONE };
+        let expected = [Event::Key(KeyCode::Char('a').into()), Event::Paste(String::new()), Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT)), Event::Mouse(press)];
+        assert_eq!(events, expected);
     }
 }

@@ -40,6 +40,7 @@ impl App {
             "model" if args == "--cycle" || args.starts_with("--pin ") || args.starts_with("--choose ") => self.window_models(client, args),
             "model" | "effort" | "thinking" => self.option_panel(client, name, args),
             "history" => self.window_history(client, args).map(Reply),
+            "resume" if args.starts_with("--") => self.window_saved(client, args),
             "worktree" => self.window_worktree(client, args),
             "pwd" => Ok(Reply(json!({"text":privacy::masked(&self.cwd.display().to_string())}))),
             "release-notes" => Ok(Reply(json!({"text":release_notes()}))),
@@ -329,7 +330,7 @@ impl App {
                 }
             }
             if ids.is_empty() {
-                return Ok(Reply(json!({"text":"Pin models with Tab in /model to switch between them with Ctrl+P."})));
+                return Ok(Reply(json!({"text":format!("{PIN_MODELS_HINT}.")})));
             }
             return self.set_window_option(client, "model", &step(&ids, &self.settings.model, true));
         }
@@ -381,7 +382,7 @@ impl App {
         if option == "model"
             && let Some(id) = args.strip_prefix("set ")
         {
-            // The generic set_option and Ctrl+P are session-local. A confirmed /model pick also
+            // The generic set_option and Option+Shift+P are session-local. A confirmed /model pick also
             // sets the next session's model, subject to the same limits as the effort picker.
             let mut action = self.set_window_option(client, option, id)?;
             if self.settings.default_model.is_empty()
@@ -431,7 +432,7 @@ impl App {
                 .filter(|model| usable(model))
                 .map(|model| {
                     let efforts = Efforts::new(Some(model), &self.settings.thinking);
-                    json!({"id":model.id,"levels":efforts.levels,"current":efforts.current,"pinned":self.settings.pinned_models.contains(&model_key(model))})
+                    json!({"id":model.id,"provider":model.provider,"levels":efforts.levels,"current":efforts.current,"pinned":self.settings.pinned_models.contains(&model_key(model))})
                 })
                 .collect::<Vec<_>>();
             reply["model_options"] = json!(options);

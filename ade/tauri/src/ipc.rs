@@ -2042,6 +2042,9 @@ pub struct SessionTask {
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
 pub struct SessionModel {
     id: String,
+    /// Empty from an older agent.
+    #[serde(default)]
+    provider: String,
     levels: Vec<String>,
     current: String,
     pinned: bool,
@@ -2084,6 +2087,17 @@ pub struct SessionReply {
     pub detached: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branches: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_sessions: Option<Vec<SavedSession>>,
+}
+
+/// What `/resume` adds to a row of `agent connect --sessions`.
+#[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
+pub struct SavedSession {
+    session: String,
+    branch: String,
+    /// The newest messages as role and first line, only in a preview.
+    messages: Vec<(String, String)>,
 }
 
 impl SessionReply {
@@ -2095,6 +2109,9 @@ impl SessionReply {
         }
         if let Some(git) = self.git.as_mut() {
             git.redact();
+        }
+        for saved in self.saved_sessions.iter_mut().flatten() {
+            saved.messages.iter_mut().for_each(|(_, text)| *text = redact(text));
         }
         if let Some(runs) = self.workflows.as_mut() {
             runs.iter_mut().for_each(SessionWorkflow::redact);
@@ -2146,6 +2163,10 @@ pub enum SessionAction {
     FollowUp,
     AlternateFollowUp,
     RecallFollowUps,
+    /// Ctrl+Enter: the message and everything waiting reach the model at once.
+    SendNow,
+    /// Ctrl+B: the running foreground command or subagent goes on in the background.
+    Background,
 }
 
 /// Only an attached, writable session on an upgraded host can authorize a move.
@@ -2191,6 +2212,8 @@ pub async fn session_action(app: AppHandle, id: String, action: SessionAction, t
         // An older host ignores followUp and still understands steer/queue.
         SessionAction::FollowUp => return control(&app, &id, json!({"method":"steer","followUp":"default","text":text})).await,
         SessionAction::AlternateFollowUp => return control(&app, &id, json!({"method":"queue","followUp":"alternate","text":text})).await,
+        SessionAction::SendNow => "send_now",
+        SessionAction::Background => return control(&app, &id, json!({"method":"background"})).await,
         SessionAction::RecallFollowUps => return control(&app, &id, json!({"method":"recall_follow_ups"})).await,
         SessionAction::WorkspacePaths if text.starts_with('@') || text.starts_with("/workspace add ") || text.starts_with("/workspace remove ") => "workspace_paths",
         SessionAction::WorkspacePaths => return Err("Choose a directory after /workspace add or /workspace remove.".into()),

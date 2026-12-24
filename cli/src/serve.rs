@@ -763,7 +763,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn esc_ends_the_wait_for_a_session_that_does_not_exit() {
-        let home = std::env::temp_dir().join(format!("agent-serve-stop-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("agent-serve-stop-esc-{}", std::process::id()));
         std::fs::create_dir_all(dir(&home)).unwrap();
         let ready = home.join("ready");
         let mut server = crate::process::command("sh").args(["-c", "trap '' TERM; : > \"$0\"; while :; do sleep 0.1; done"]).arg(&ready).spawn().unwrap();

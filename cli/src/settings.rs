@@ -87,7 +87,7 @@ pub struct Settings {
     pub provider_sort: String,
     /// Providers listed first when `provider_sort` is "manual"; unlisted ones keep their default order after them.
     pub provider_order: Vec<String>,
-    /// `model_key`s the model picker lists first and Ctrl+P steps through.
+    /// `model_key`s the model picker lists first and Option+Shift+P (Alt+Shift+P) steps through.
     pub pinned_models: Vec<String>,
     /// Skill names left out of the prompt and /skill: completion.
     pub disabled_skills: Vec<String>,

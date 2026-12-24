@@ -690,5 +690,8 @@
   "New sessions here read the files that AGENTS.md or CLAUDE.md imports with @path. The model gets their text.": "이곳의 새 세션은 AGENTS.md 또는 CLAUDE.md가 @path로 가져오는 파일을 읽습니다. 모델이 그 내용을 받습니다.",
   "AGENTS.md or CLAUDE.md imports files with @path. Sessions here leave them out unless you allow it.": "AGENTS.md 또는 CLAUDE.md가 @path로 파일을 가져옵니다. 허용하지 않으면 이곳의 세션은 해당 파일을 제외합니다.",
   "Don't import": "가져오지 않기",
-  "Import files": "파일 가져오기"
+  "Import files": "파일 가져오기",
+  "Pasted text": "붙여넣은 텍스트",
+  "… {count} more lines": "… {count}줄 더 있음",
+  "Paste again or double-click the tag to expand": "다시 붙여넣거나 태그를 두 번 클릭하면 펼쳐집니다"
 }

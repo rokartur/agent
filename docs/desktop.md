@@ -35,6 +35,61 @@ After a turn, an empty composer can suggest the next prompt in gray. Press Tab t
 
 For work on another computer, see [Remote sessions](remote-sessions.md).
 
+## Edit a message with the terminal's keys
+
+The message field knows the keys of `agent` in a terminal:
+
+| Keys | What they do |
+| --- | --- |
+| Ctrl+P, Ctrl+N | The previous and the next prompt of this conversation. In a longer draft they move between its lines. |
+| Ctrl+S | Sets the draft aside. In an empty field it brings the draft back. |
+| Ctrl+Y, then Option+Y (Alt+Y) | Puts back the text you removed last with Ctrl+W, Ctrl+U, Ctrl+K or a word deletion, then the ones before it. |
+| Option+D (Alt+D), Ctrl+Delete | Removes the next word. |
+| Ctrl+_ | Undoes the last edit. |
+
+In a session of `agent`, these work too:
+
+| Keys | What they do |
+| --- | --- |
+| Option+T (Alt+T) | The next effort level |
+| Option+P (Alt+P) | The model picker |
+| Option+Shift+P (Alt+Shift+P) | The next pinned model |
+| Option+O (Alt+O) | The next speed, as `/fast` |
+| Ctrl+B during a turn | The running command or subagent goes on in the background. |
+| Ctrl+X Ctrl+S during a turn, on macOS also Ctrl+Enter | The draft and every waiting message reach the model at once. A message with files, or a waiting command, ends the turn first. An older Agent CLI on another computer reads them after its current step. |
+
+On Windows and Linux the window's own shortcuts come first: Ctrl+P opens a file and Ctrl+N starts a session. To use them in the message field, remove those shortcuts in **Settings → Keyboard shortcuts**. Ctrl+B belongs to the field during a turn and toggles the sidebar otherwise.
+
+A paste of more than 3 lines shows as one tag, `[Pasted text #1 +12 lines]`, and the message carries the whole text. With the caret at the tag, a box over the field shows the first lines. Paste the same text again or double-click the tag to put it all in the field. A key that deletes a word takes the whole tag, and Copy and Cut give the text it stands for. **Paste as Text** never makes a tag.
+
+## Answer a question or an approval with the keyboard
+
+When the agent asks a question, pick an answer with its number or with the arrow keys and Enter. The number after the last option, or typing anything while an option has the focus, starts an answer of your own. In that field, Enter confirms and Shift+Enter, Option+Enter (Alt+Enter) or Ctrl+J starts a new line. On macOS, Ctrl+P and Ctrl+N move through the options too.
+
+With more than one question, Tab, Shift+Tab and the left and right arrows change the question. After the last one, **Review your answers** lists what you picked and which questions you skipped. Choose **Submit answers** to send them, or **Cancel** to give none. Escape, or **Cancel**, ends the turn: tell the agent what you want in your next message.
+
+When the agent asks before it runs a tool:
+
+| Keys | What they do |
+| --- | --- |
+| 1 or Y | Allows it once. |
+| 2 or A | Allows it for this session. |
+| 3 or N | Rejects it and ends the turn. |
+| 4 | Rejects it with a note that says what to do instead. The agent goes on from your note. |
+| Tab | Adds a note to the answer that has the focus. |
+
+Page Up, Page Down and the mouse wheel scroll a question or a command that is taller than its box. The answers stay on screen.
+
+## Use the panels of a CLI session
+
+These commands of `agent` open a panel in a session's message field:
+
+- **`/resume`** lists the saved sessions. For the selected one, Space or Ctrl+P shows its last messages, Ctrl+R renames it and Ctrl+D deletes it after you confirm. Ctrl+A changes between this folder and all of them, and Ctrl+B shows only the sessions of the branch you are on. A session that is open somewhere can't be deleted.
+- **`/model`** has a tab for each provider. Shift+Tab goes to the next one.
+- **`/memory`** opens the selected document in the editor with Enter, Ctrl+E or Ctrl+G.
+
+A pasted picture shows a thumbnail above the message. Choose it to see the whole picture, and press Escape to close it.
+
 ## Update everything at once
 
 Open **Settings → About** and choose **Update everything…**. The update button in the sidebar offers it too: when an app update waits, and when a check of the last day found an update for another computer or a provider CLI. Agent asks each part whether it has a newer version: the app, the Agent CLI, your provider CLIs, and Agent on the computers in **Settings → Environments** that you can reach. A computer that is only found on your tailnet is asked once you add it or its listener answers. The list shows what would change on each computer, and what it leaves out and why. It also says what else happens: npm packages of provider CLIs may run installation scripts, and updating the Agent CLI restarts its listener. Nothing changes until you choose **Update**.

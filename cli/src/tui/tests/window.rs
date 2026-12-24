@@ -1416,6 +1416,92 @@ fn only_the_first_answer_wins_and_a_late_allow_cannot_approve_the_next_tool() {
 }
 
 #[test]
+fn a_window_previews_renames_and_deletes_saved_sessions_like_the_resume_panel() {
+    with_app("saved-sessions", |app| {
+        let inbox = start_worker(app, vec![]);
+        let lines = watch(app, 1);
+        app.git.branch = Some("feat".into());
+        let saved = |text: &str, branch: &str| {
+            let session = Session::start(&app.sessions_dir, true, &app.cwd, "anthropic/claude").unwrap();
+            session.append(&json!({"type": "session", "cwd": app.cwd, "branch": branch})).unwrap();
+            for (role, text) in [("user", text), ("assistant", "Done.\nMore."), ("user", "token=ghp_0123456789abcdefghijABCDEFGHIJ012345")] {
+                session.append(&json!({"type": "message", "message": {"role": role, "content": [{"type": "text", "text": text}]}})).unwrap();
+            }
+            session
+        };
+        let (open, closed) = (saved("Prune the pears", "main"), saved("Water the plums", "feat"));
+        let (open_id, id) = (open.id.clone(), closed.id.clone());
+        drop(closed);
+        let run = |app: &mut App, text: String| reply(app, &inbox, &lines, json!({"id":8,"method":"command","text":text}));
+
+        let listed = run(app, "/resume --sessions".into());
+        let rows = listed["result"]["saved_sessions"].as_array().unwrap();
+        assert_eq!((rows[0]["session"].as_str(), rows[0]["branch"].as_str()), (Some(app.session_id.as_str()), Some("feat")));
+        assert_eq!(rows.len(), 3);
+        for (id, branch) in [(&open_id, "main"), (&id, "feat")] {
+            assert!(rows[1..].iter().any(|row| row["session"] == **id && row["branch"] == branch), "{rows:?}");
+        }
+
+        let shown = run(app, format!("/resume --preview {id}"));
+        let messages = &shown["result"]["saved_sessions"][0]["messages"];
+        assert_eq!((&messages[0], &messages[1]), (&json!(["user", "Water the plums"]), &json!(["assistant", "Done."])));
+        assert!(!messages.to_string().contains("ghp_0123456789"), "{messages}");
+
+        assert_eq!(run(app, format!("/resume --rename {id}  Plum trees "))["result"]["text"], "Session renamed.");
+        let name = |app: &App| Session::list(&app.sessions_dir).into_iter().find(|saved| saved.id == id).and_then(|saved| saved.name);
+        assert_eq!(name(app).as_deref(), Some("Plum trees"));
+        assert_eq!(run(app, format!("/resume --rename {id}"))["error"], "Enter a name.");
+
+        let own = app.session_id.clone();
+        for command in
+            [format!("/resume --delete {own}"), "/resume --delete ../other".into(), format!("/resume --preview {}", &id[..6]), format!("/resume --burn {id}"), format!("/resume --delete {open_id}")]
+        {
+            assert!(run(app, command.clone())["error"].is_string(), "{command}");
+        }
+        assert_eq!(run(app, format!("/resume --delete {id}"))["result"]["text"], "Session deleted.");
+        assert!(name(app).is_none() && Session::saved(&app.sessions_dir, &open_id));
+
+        let (mut watcher, limited) = server::Watcher::fake(2);
+        watcher.limit = controls::Limit::parse("ask");
+        watcher.controls = true;
+        app.handle(Msg::Watching(watcher, None));
+        limited.try_iter().for_each(drop);
+        app.handle(server::from_window(2, true, &json!({"control":{"id":3,"method":"command","text":format!("/resume --delete {open_id}")}})).unwrap());
+        assert!(receive(&limited).iter().any(|line| line["control"]["error"].as_str().is_some_and(|error| error.contains("trusted device"))));
+        assert!(Session::saved(&app.sessions_dir, &open_id));
+    });
+}
+
+#[test]
+fn a_window_answers_a_permission_with_a_note_for_the_agent() {
+    with_app("answer-note", |app| {
+        let lines = watch(app, 1);
+        let mut ask = |option: &str, note: Value| {
+            let (reply, decision) = mpsc::channel();
+            let request = crate::agent::permissions::request_for("Bash", &json!({"command": "ls"}), &[]).unwrap();
+            app.handle(Msg::Agent(Event::Permission { call: None, request, reply }));
+            let id = app.stream.waiting.clone().unwrap();
+            let result = json!({"outcome": {"outcome": "selected", "optionId": option}, "_meta": {"agent": {"note": note}}});
+            app.handle(server::from_window(1, true, &json!({"answer": {"id": id, "result": result}})).unwrap());
+            (decision.try_recv().unwrap(), app.steering.lock().unwrap().drain(..).map(|(text, ..)| text).collect::<Vec<_>>())
+        };
+        let redirected = |decision: Decision| if let Decision::Redirect(text) = decision { text } else { String::new() };
+        assert_eq!(redirected(ask("reject_with_note", json!(" run the tests first ")).0), "The user denied this tool call and said what to do instead: run the tests first");
+        assert_eq!(redirected(ask("reject_with_note", json!("")).0), "The user denied this tool call. Do something else instead.");
+        assert_eq!(redirected(ask("reject_once", json!("not now")).0), "The user denied this tool call and said what to do instead: not now");
+        assert!(matches!(ask("reject_once", Value::Null), (Decision::Deny, notes) if notes.is_empty()));
+        assert!(matches!(ask("allow_once", json!("keep logs")), (Decision::Allow, notes) if notes == ["Note on the tool call I approved: keep logs"]));
+        assert!(matches!(ask("allow_always", json!("  ")), (Decision::AllowAlways, notes) if notes.is_empty()));
+        assert!(matches!(ask("made_up", json!("yes")), (Decision::Deny, notes) if notes.is_empty()));
+        // Only a window is offered the note; an editor that speaks ACP keeps the three options it can show.
+        let request = receive(&lines).into_iter().find(|line| line["request"].is_object()).unwrap();
+        let options = |params: &Value| params["options"].as_array().unwrap().iter().map(|option| option["optionId"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(options(&request["request"]["params"]), ["allow_once", "allow_always", "reject_once", "reject_with_note"]);
+        assert_eq!(options(&crate::acp::permission_params("s", &json!({}))), ["allow_once", "allow_always", "reject_once"]);
+    });
+}
+
+#[test]
 fn extension_changes_need_a_fresh_confirmation_and_expose_no_private_settings() {
     with_app("extensions", |app| {
         let inbox = start_worker(app, vec![]);
@@ -1759,6 +1845,41 @@ fn automatic_follow_ups_respect_the_session_and_only_the_sender_can_recall_them(
         send(app, json!({"control":{"method":"recall_follow_ups","id":4}}));
         assert!(receive(&lines)[0]["control"]["result"]["draft"].is_null());
         assert_eq!(app.queued_commands.len(), 2);
+    });
+}
+
+#[test]
+fn a_window_sends_everything_waiting_now_and_moves_only_a_running_job_to_the_background() {
+    with_app("send-now-window", |app| {
+        let lines = watch(app, 1);
+        let (commands, _sent) = mpsc::channel();
+        app.commands = commands;
+        let run = |app: &mut App, method: &str, text: &str| {
+            send(app, json!({"control":{"method":method,"id":2,"text":text}}));
+            receive(&lines).into_iter().find(|line| line["control"].is_object()).expect("a reply")["control"].clone()
+        };
+        for method in ["send_now", "background"] {
+            assert!(run(app, method, "")["error"].is_string(), "{method} needs a turn");
+        }
+        app.start(Command::Handoff(None));
+        app.handle(Msg::FreshPrompt("new session".into()));
+        let _ = receive(&lines);
+        assert_eq!(run(app, "background", "")["error"], format!("{NOTHING_TO_MOVE}."));
+        assert!(!app.background_request.load(Ordering::Relaxed), "the next command would go to the background");
+
+        app.queued_commands.push_back(("from the terminal".into(), vec![], None));
+        assert!(run(app, "queue", "first")["result"]["text"].is_string());
+        app.agent_event(Event::ToolStart { id: "1".into(), name: "Bash".into(), input: json!({}) });
+        assert!(run(app, "send_now", "/login private")["error"].is_string());
+        assert_eq!(app.queued_commands.len(), 2, "a refused command sends nothing");
+        assert!(run(app, "send_now", "draft")["result"]["text"].is_string());
+        let steered = app.steering.lock().unwrap().iter().map(|(text, _, _)| text.clone()).collect::<Vec<_>>();
+        assert_eq!(steered, ["from the terminal", "first", "draft"]);
+        assert!(app.queued_commands.is_empty() && !app.abort.load(Ordering::Relaxed));
+        assert!(app.background_request.swap(false, Ordering::Relaxed), "the command goes on behind the message");
+
+        assert_eq!(run(app, "background", "")["result"]["text"], MOVING_TO_BACKGROUND);
+        assert!(app.background_request.load(Ordering::Relaxed));
     });
 }
 

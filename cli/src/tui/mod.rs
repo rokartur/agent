@@ -397,6 +397,11 @@ const EDITOR_ROWS: usize = 10;
 const SCROLL_LINES: [usize; 5] = [1, 2, 3, 5, 10];
 const ALT: &str = if cfg!(target_os = "macos") { "Option" } else { "Alt" };
 
+const PIN_MODELS_HINT: &str =
+    if cfg!(target_os = "macos") { "Pin models with Tab in /model to switch between them with Option+Shift+P" } else { "Pin models with Tab in /model to switch between them with Alt+Shift+P" };
+const MOVING_TO_BACKGROUND: &str = "Moving running job to background...";
+const NOTHING_TO_MOVE: &str = "No command or subagent runs in the foreground";
+
 const HOTKEYS: [(&str, &[(&str, &str)]); 5] = [
     (
         "Send & Prompts",

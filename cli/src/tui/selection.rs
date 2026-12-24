@@ -61,6 +61,11 @@ impl Selection {
         *self = Selection { last_click, pressed: Some(point), ..Selection::default() };
     }
 
+    /// Selects from `anchor` to `cursor`, both included, as the keys of transcript mode do.
+    pub fn set(&mut self, anchor: Point, cursor: Point) {
+        *self = Selection { anchor: Some(anchor), cursor: Some(cursor), ..Selection::default() };
+    }
+
     pub fn double_clicked(&self) -> bool {
         matches!(self.last_click, Some((_, _, 2)))
     }

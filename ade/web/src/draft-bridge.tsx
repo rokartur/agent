@@ -2,6 +2,7 @@ import { type UploadOptions, UploadError, usePromptInput } from "@rokartur/ui/pr
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { devicePreferences } from "./settings-store";
 import { prepareForPrompt } from "./composer-image";
+import { expandPastes, pastesOf } from "./composer-pastes";
 import { DraftWriter, type Draft } from "./drafts";
 import { draftAttachment, saveAttachment, saveDraft } from "./ipc";
 
@@ -109,8 +110,11 @@ export function DraftBridge({ id, initial, onError, fresh, held }: Props) {
     // PromptInput clears the field optimistically. Keep the unsubmitted text and
     // uploads until the new session acknowledges them, even on navigation or quit.
     const detached = window.location.hash.startsWith("#/pop-out?");
-    writer.update(held ?? { text, paths, fresh }, detached ? "immediate" : "deferred");
-  }, [text, files, loading, start, writer, fresh, held]);
+    writer.update(
+      held ?? { text: expandPastes(text, pastesOf(id)), paths, fresh },
+      detached ? "immediate" : "deferred",
+    );
+  }, [id, text, files, loading, start, writer, fresh, held]);
   useLayoutEffect(
     () => () => {
       void writer.flush().catch((error: unknown) => onError(String(error)));

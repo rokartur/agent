@@ -1478,5 +1478,8 @@
   "New sessions here read the files that AGENTS.md or CLAUDE.md imports with @path. The model gets their text.": "Nowe sesje tutaj czytają pliki, które AGENTS.md lub CLAUDE.md importuje przez @path. Model dostaje ich treść.",
   "AGENTS.md or CLAUDE.md imports files with @path. Sessions here leave them out unless you allow it.": "AGENTS.md lub CLAUDE.md importuje pliki przez @path. Sesje tutaj pomijają je, dopóki na to nie pozwolisz.",
   "Don't import": "Nie importuj",
-  "Import files": "Importuj pliki"
+  "Import files": "Importuj pliki",
+  "Pasted text": "Wklejony tekst",
+  "… {count} more lines": "… jeszcze {count} wierszy",
+  "Paste again or double-click the tag to expand": "Wklej ponownie lub kliknij dwukrotnie znacznik, aby rozwinąć"
 }

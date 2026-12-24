@@ -712,6 +712,10 @@ pub(crate) fn decision(result: &Value) -> Decision {
     }
 }
 
+/// The option only a window attached to the session is offered: its answer carries the note in `_meta.agent.note`, and
+/// so may the others. An editor has nowhere to write one.
+pub(crate) const REJECT_WITH_NOTE: &str = "reject_with_note";
+
 pub(crate) fn permission_params(session_id: &str, tool_call: &Value) -> Value {
     json!({
         "sessionId": session_id,

@@ -690,5 +690,8 @@
   "New sessions here read the files that AGENTS.md or CLAUDE.md imports with @path. The model gets their text.": "ここでの新しいセッションは、AGENTS.md または CLAUDE.md が @path でインポートするファイルを読み込みます。モデルにその内容が渡されます。",
   "AGENTS.md or CLAUDE.md imports files with @path. Sessions here leave them out unless you allow it.": "AGENTS.md または CLAUDE.md が @path でファイルをインポートしています。許可しない限り、ここのセッションは読み込みません。",
   "Don't import": "インポートしない",
-  "Import files": "ファイルをインポート"
+  "Import files": "ファイルをインポート",
+  "Pasted text": "貼り付けたテキスト",
+  "… {count} more lines": "… 残り {count} 行",
+  "Paste again or double-click the tag to expand": "もう一度貼り付けるか、タグをダブルクリックすると展開します"
 }

@@ -194,14 +194,26 @@ impl App {
         if !commands_wait && self.steering.lock().unwrap().is_empty() {
             return;
         }
-        // Only a call this process started has `started`; a replayed one without a result is not running.
-        let detachable = self.entries.iter().any(|entry| matches!(&entry.item, Item::Tool { name, result: None, started: Some(_), .. } if name == "Bash" || name == "Agent"));
-        if detachable && !commands_wait && !self.abort.load(Ordering::Relaxed) {
-            self.background_request.store(true, Ordering::Relaxed);
-            self.hint = Some(("Moving running job to background...".into(), Instant::now()));
-        } else if !self.abort.swap(true, Ordering::Relaxed) {
+        if (commands_wait || self.abort.load(Ordering::Relaxed) || !self.move_to_background()) && !self.abort.swap(true, Ordering::Relaxed) {
+            self.hint = None;
             self.system("agent", "Interrupting to send now...");
         }
+    }
+
+    /// Ctrl+B: the running foreground command or subagent goes on in the background; false when none runs. A request
+    /// left without one would send the next command there.
+    pub(super) fn move_to_background(&mut self) -> bool {
+        // Only a call this process started has `started`; a replayed one without a result is not running. The user's own
+        // `!cmd` has nowhere to go on: only the model's calls have terminals.
+        let running = self
+            .entries
+            .iter()
+            .any(|entry| matches!(&entry.item, Item::Tool { id, name, result: None, started: Some(_), .. } if name == "Agent" || (name == "Bash" && !id.starts_with(crate::agent::USER_BASH))));
+        if running {
+            self.background_request.store(true, Ordering::Relaxed);
+        }
+        self.hint = Some((if running { MOVING_TO_BACKGROUND } else { NOTHING_TO_MOVE }.into(), Instant::now()));
+        running
     }
 
     /// `flip` sends a mid-turn message the other way than `mid_turn` says.

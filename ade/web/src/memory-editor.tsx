@@ -86,7 +86,7 @@ function Editor({ edit }: { edit: MemoryEdit }) {
         if (!shown) requestClose();
       }}
     >
-      <DialogPopup className="w-[44rem] max-w-[94vw]">
+      <DialogPopup className="w-[44rem] max-w-[94vw]" initialFocus={() => input.current}>
         <DialogHeader title={file.title ?? "Edit memory document"} description={file.path} />
         <DialogBody>
           <div className="flex flex-col gap-3 text-sm" ref={region}>

@@ -690,5 +690,8 @@
   "New sessions here read the files that AGENTS.md or CLAUDE.md imports with @path. The model gets their text.": "Новые сеансы здесь читают файлы, которые AGENTS.md или CLAUDE.md импортирует через @path. Модель получает их текст.",
   "AGENTS.md or CLAUDE.md imports files with @path. Sessions here leave them out unless you allow it.": "AGENTS.md или CLAUDE.md импортирует файлы через @path. Сеансы здесь пропускают их, пока вы не разрешите.",
   "Don't import": "Не импортировать",
-  "Import files": "Импортировать файлы"
+  "Import files": "Импортировать файлы",
+  "Pasted text": "Вставленный текст",
+  "… {count} more lines": "… ещё строк: {count}",
+  "Paste again or double-click the tag to expand": "Вставьте ещё раз или дважды щёлкните метку, чтобы развернуть"
 }

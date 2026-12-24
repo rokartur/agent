@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { invoke, readIndex } from "./app";
 import { capture, chat, dialog, input, openSource, original, prompts, replies, submit } from "./serve-command-fixture";
@@ -392,6 +393,106 @@ test("/resume lists saved conversations by workspace, age and turns and Enter re
   await expect(active.panel).toHaveCount(0);
   await expect(chat(page)).toHaveAttribute("data-thread", id);
   await expect(prompts(page)).toHaveText([/Keep the original conversation/]);
+});
+
+test("PKEY-32: /resume previews, renames, deletes and filters saved sessions by branch", async ({ shared }) => {
+  const { model, cwd, home } = shared;
+  const branch = (name: string) => writeFileSync(join(cwd, ".git", "HEAD"), "ref: refs/heads/" + name + "\n");
+  execFileSync("git", ["init", "-q"], { cwd });
+  const saved: string[] = [];
+  for (const [on, title] of [
+    ["harvest", "Orchid ledger"],
+    ["winter", "Pear cellar"],
+    ["winter", "Plum cellar"],
+  ] as const) {
+    branch(on);
+    shared.startCLI({ title });
+    const archived = await shared.attach();
+    saved.push(archived.session);
+    model.replies.push({ text: "Counted the " + title + "." });
+    archived.terminal.prompt("Count the " + title + ".");
+    await expect.poll(() => archived.observer.lines.filter((line) => line.turn === "end")).toHaveLength(1);
+    await shared.stopServer();
+  }
+  const [ledger, pears, plums] = saved as [string, string, string];
+  const { page, server } = await openSource(shared);
+  const { panel, search, row } = await picker(page, "/resume");
+  const key = (value: string) => page.keyboard.press(value);
+  const preview = panel.getByRole("region", { name: "Session preview" });
+  await expect(row(ledger)).toContainText("harvest");
+  await expect(row(pears)).toContainText("winter");
+  const only = panel.getByRole("checkbox", { name: "Only winter" });
+  await expect(only).not.toBeChecked();
+  await expect(search).toBeFocused();
+  await key("Control+b");
+  await expect(only).toBeChecked();
+  await expect(row(ledger)).toHaveCount(0);
+  await expect(row(pears)).toBeVisible();
+  await only.click();
+  await expect(row(ledger)).toBeVisible();
+  await search.focus();
+  const scope = (name: string) => panel.getByRole("tab", { name });
+  await key("Control+a");
+  await expect(scope("All workspaces")).toHaveAttribute("aria-selected", "true");
+  await key("Control+a");
+  await expect(scope("Current workspace")).toHaveAttribute("aria-selected", "true");
+
+  // The newest session is the first row.
+  await key("Space");
+  await expect(search).toHaveValue("");
+  await expect(preview).toContainText("You: Count the Plum cellar.");
+  await expect(preview).toContainText("Agent: Counted the Plum cellar.");
+  await key("ArrowDown");
+  await expect(preview).toContainText("Count the Pear cellar.");
+  await capture(page, "resume-preview");
+  await key("Escape");
+  await expect(preview).toHaveCount(0);
+  await key("Control+p");
+  await expect(preview).toBeVisible();
+  await key("Control+p");
+  await expect(preview).toHaveCount(0);
+
+  await key("Control+r");
+  const name = panel.getByRole("textbox", { name: "Session name" });
+  await expect(name).toHaveValue("Pear cellar");
+  await key("Escape");
+  await expect(name).toHaveCount(0);
+  await expect(search).toBeFocused();
+  await key("Control+r");
+  await name.fill("Winter pears");
+  await name.press("Enter");
+  await expect(row(pears)).toContainText("Winter pears");
+  await expect(search).toBeFocused();
+  server.terminal.prompt("/resume ");
+  await expect.poll(server.terminal.screen).toContain("Winter pears");
+  server.terminal.key("Esc");
+
+  const file = (session: string) => join(home, ".agents", "sessions", session + ".jsonl");
+  await search.fill("pears");
+  await expect(panel.getByRole("listitem")).toHaveCount(1);
+  await key("Control+d");
+  await expect(panel.getByRole("status")).toContainText("Any other key keeps it");
+  await key("x");
+  await expect(search).toHaveValue("pears");
+  await key("d");
+  await expect(search).toHaveValue("pearsd");
+  expect(existsSync(file(pears))).toBe(true);
+  await search.fill("pears");
+  await key("Control+d");
+  await key("d");
+  await expect(row(pears)).toHaveCount(0);
+  await expect.poll(() => existsSync(file(pears))).toBe(false);
+  await search.fill("");
+  await row(plums).hover();
+  await panel.getByRole("button", { name: "Delete Plum cellar", exact: true }).click();
+  await panel.getByRole("button", { name: "Confirm delete Plum cellar", exact: true }).click();
+  await expect(row(plums)).toHaveCount(0);
+  expect(saved.map((session) => existsSync(file(session)))).toEqual([true, false, false]);
+  const { violations } = await new AxeBuilder({ page }).include('[role="dialog"]').setLegacyMode().analyze();
+  expect(violations).toEqual([]);
+  await search.press("Enter");
+  await expect(panel).toHaveCount(0);
+  await expect(prompts(page)).toHaveText([/Count the Orchid ledger/]);
 });
 
 test("PKEY-17: /env edits the typing terminal's saved names and returns its selected destination", async ({

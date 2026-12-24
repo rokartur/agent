@@ -1,6 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { isMac } from "./browser-keys";
 import { sessionAction, type SessionReply } from "./ipc";
 import { composing } from "./keys";
 
@@ -25,6 +26,11 @@ export function SessionModels({
   const [error, setError] = useState("");
   const list = useId();
   const scroll = useRef<HTMLDivElement>(null);
+  const [provider, setProvider] = useState("");
+  // The panel lists pinned models first. The rest are in the order of /settings, and so are the tabs.
+  const providers = [
+    ...new Set([...(pins ?? [])].sort((a, b) => Number(a.pinned) - Number(b.pinned)).map((m) => m.provider || "")),
+  ].filter(Boolean);
   const byCommand = new Map(pins?.map((model) => ["/model set " + model.id, model]));
   // The initial search uses the terminal's fuzzy matches. Editing it must allow a wider search too.
   const catalog = useQuery({
@@ -35,12 +41,13 @@ export function SessionModels({
     retry: false,
     refetchOnWindowFocus: false,
   });
-  const rows =
+  const found =
     query === initialQuery
       ? reply.choices
       : (initialQuery ? (catalog.data?.choices ?? []) : reply.choices).filter((row) =>
           row.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
         );
+  const rows = provider ? found.filter((row) => byCommand.get(row.command)?.provider === provider) : found;
   const choice = rows[index];
   const model = choice && byCommand.get(choice.command);
   const virtual = useVirtualizer({
@@ -52,6 +59,11 @@ export function SessionModels({
   useLayoutEffect(() => {
     if (choice) virtual.scrollToIndex(index, { align: "auto" });
   }, [index, choice, virtual]);
+  const show = (name: string) => {
+    setProvider(name);
+    select(0);
+    stage(undefined);
+  };
   const pick = (at: number) => {
     const row = rows[at];
     if (!row || saving || pending) return;
@@ -73,6 +85,24 @@ export function SessionModels({
   };
   return (
     <>
+      {providers.length > 0 && (
+        <div role="toolbar" aria-label="Model providers" className="flex flex-wrap gap-1">
+          {["", ...providers].map((name) => (
+            <button
+              key={name}
+              type="button"
+              // The filter keeps the focus and steps through these with Shift+Tab, as the CLI does.
+              tabIndex={-1}
+              aria-pressed={name === provider}
+              className="min-h-7 rounded-md px-2 text-xs hover:bg-surface-muted aria-pressed:bg-surface-muted aria-pressed:font-medium"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => show(name)}
+            >
+              {name || "All"}
+            </button>
+          ))}
+        </div>
+      )}
       <input
         role="combobox"
         aria-controls={list}
@@ -90,7 +120,15 @@ export function SessionModels({
           stage(undefined);
         }}
         onKeyDown={(event) => {
-          if (composing(event.nativeEvent) || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+          if (composing(event.nativeEvent) || event.altKey || event.metaKey || event.ctrlKey) return;
+          if (event.key === "Tab" && event.shiftKey && providers.length) {
+            event.preventDefault();
+            event.stopPropagation();
+            const tabs = ["", ...providers];
+            show(tabs[(tabs.indexOf(provider) + 1) % tabs.length]);
+            return;
+          }
+          if (event.shiftKey) return;
           if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "Tab"].includes(event.key)) return;
           if (event.key === "Tab" && !model) return;
           event.preventDefault();
@@ -159,7 +197,11 @@ export function SessionModels({
           ))}
       </div>
       <p className="text-secondary" role="status">
-        {saving ? "Saving…" : "Tab pins or unpins for Ctrl+P. ← and → change effort. Enter selects. Esc cancels."}
+        {saving
+          ? "Saving…"
+          : "Tab pins or unpins for " +
+            (isMac() ? "Option" : "Alt") +
+            "+Shift+P. Shift+Tab changes the provider. ← and → change effort. Enter selects. Esc cancels."}
       </p>
       {error && <p role="alert">{error}</p>}
     </>

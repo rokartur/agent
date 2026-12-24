@@ -327,16 +327,14 @@ fn resolve_editor_command() -> Option<(String, Vec<String>)> {
     }
     #[cfg(not(windows))]
     {
-        if command_in_path("code") {
-            return Some(("code".into(), vec!["--wait".into()]));
-        }
-        for candidate in ["nano", "vi"] {
-            if command_in_path(candidate) {
-                return Some((candidate.into(), Vec::new()));
-            }
-        }
-        Some(("vi".into(), Vec::new()))
+        default_editor(command_in_path)
     }
+}
+
+#[cfg(not(windows))]
+fn default_editor(installed: impl Fn(&str) -> bool) -> Option<(String, Vec<String>)> {
+    let program = ["code", "nano", "vi"].into_iter().find(|name| installed(name))?;
+    Some((program.into(), if program == "code" { vec!["--wait".into()] } else { Vec::new() }))
 }
 
 #[cfg(not(windows))]
@@ -898,6 +896,16 @@ mod tests {
     fn ambiguous_probe_queries_the_cursor_only_where_the_answer_is_read() {
         assert!(ambiguous_probe(false).ends_with(b"\x1b[6n"));
         assert!(!ambiguous_probe(true).windows(4).any(|bytes| bytes == b"\x1b[6n"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn without_visual_and_editor_the_first_installed_one_opens_and_none_is_an_error() {
+        let with = |installed: &[&str]| default_editor(|name| installed.contains(&name));
+        assert_eq!(with(&["vi", "nano", "code"]), Some(("code".into(), vec!["--wait".into()])));
+        assert_eq!(with(&["vi", "nano"]), Some(("nano".into(), Vec::new())));
+        assert_eq!(with(&["vi"]), Some(("vi".into(), Vec::new())));
+        assert_eq!(with(&[]), None);
     }
 
     #[test]

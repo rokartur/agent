@@ -110,6 +110,8 @@ impl Agent {
         if let Some(file) = targets.first() {
             shown["file_path"] = file.strip_prefix(&self.cwd).unwrap_or(file).display().to_string().into();
         }
+        // Ctrl+B pressed as the call before this one ended was for that one.
+        self.background_request.store(false, Ordering::Relaxed);
         emit(Event::ToolStart { id: id.into(), name: name.into(), input: shown });
         self.plugins.event(json!({"type": "tool_call", "name": name, "input": input, "context": self.plugin_context()}));
         Instant::now()

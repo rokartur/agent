@@ -690,5 +690,8 @@
   "New sessions here read the files that AGENTS.md or CLAUDE.md imports with @path. The model gets their text.": "此处的新会话会读取 AGENTS.md 或 CLAUDE.md 通过 @path 导入的文件。模型会收到其内容。",
   "AGENTS.md or CLAUDE.md imports files with @path. Sessions here leave them out unless you allow it.": "AGENTS.md 或 CLAUDE.md 通过 @path 导入文件。除非你允许，此处的会话不会读取它们。",
   "Don't import": "不导入",
-  "Import files": "导入文件"
+  "Import files": "导入文件",
+  "Pasted text": "粘贴的文本",
+  "… {count} more lines": "… 还有 {count} 行",
+  "Paste again or double-click the tag to expand": "再次粘贴或双击标签即可展开"
 }

@@ -49,6 +49,16 @@ describe("requiresModifier", () => {
 });
 
 describe("enterIntent", () => {
+  test("KEY-43: Ctrl+Enter on macOS sends everything now during a served turn, elsewhere it keeps its own use", () => {
+    const live = { working: true, live: true, queued: 2 };
+    expect(enterIntent(key("ctrl"), state(live))).toBe("now");
+    expect(enterIntent(key("ctrl"), state({ ...live, queued: 0, prompt: "" }))).toBe("now");
+    expect(enterIntent(key("ctrl"), state({ ...live, live: false }))).toBe("steer-queued");
+    expect(enterIntent(key("meta"), state(live))).toBe("alternate");
+    expect(enterIntent(key("ctrl"), state({ ...live, mac: false }))).toBe("alternate");
+    expect(enterIntent(key("ctrl", { repeat: true }), state(live))).toBe("swallow");
+  });
+
   test("Enter sends, Shift+Enter is a new line, another key is not ours", () => {
     expect(enterIntent(key(), state())).toBe("send");
     expect(enterIntent(key("shift"), state())).toBe("newline");
@@ -223,12 +233,14 @@ describe("other composer keys", () => {
     expect(isEditQueuedKey({ ...up, isComposing: true })).toBe(false);
   });
 
-  test("mod+S stashes, by the physical key on another layout", () => {
+  test("mod+S stashes, and Ctrl+S on macOS too, by the physical key on another layout", () => {
     const s = { key: "s", code: "KeyS", altKey: false, shiftKey: false, metaKey: true, ctrlKey: false };
     expect(isStashKey(s, true)).toBe(true);
     expect(isStashKey({ ...s, key: "ы" }, true)).toBe(true);
     expect(isStashKey({ ...s, metaKey: false, ctrlKey: true }, false)).toBe(true);
-    expect(isStashKey({ ...s, metaKey: false, ctrlKey: true }, true)).toBe(false);
+    expect(isStashKey({ ...s, metaKey: false, ctrlKey: true }, true)).toBe(true);
+    expect(isStashKey({ ...s, ctrlKey: true }, true)).toBe(false);
+    expect(isStashKey(s, false)).toBe(false);
     expect(isStashKey({ ...s, shiftKey: true }, true)).toBe(false);
     expect(isStashKey({ ...s, repeat: true }, true)).toBe(false);
   });

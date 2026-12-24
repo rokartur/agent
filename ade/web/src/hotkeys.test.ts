@@ -180,3 +180,41 @@ test("mod+z undoes a thread action only while the sidebar offers it, and first o
   down(z());
   expect(live(undo!, composer, z())).toBe(false);
 });
+
+test("PKEY-32: Ctrl+B in the list of saved sessions is the list's, elsewhere the sidebar's", () => {
+  class Target {
+    constructor(readonly inside: boolean) {}
+    closest = (selector: string) => (this.inside && selector === "[data-saved-sessions]" ? this : null);
+  }
+  vi.stubGlobal("Element", Target);
+  const { rules } = keyState("[]", RULE_CONTEXT);
+  const [toggle] = of(
+    definitions(rules, () => {}),
+    "ade::ToggleSidebar",
+  );
+  const takes = (inside: boolean) => {
+    const target = new Target(inside);
+    return live(toggle!, target, { ...press("KeyB", "b", { ctrl: true }), target });
+  };
+  expect(takes(true)).toBe(false);
+  expect(takes(false)).toBe(true);
+});
+
+test("KEY-31: Ctrl+B in the message field of a running CLI turn is the field's, elsewhere the sidebar's", () => {
+  class Field {
+    constructor(readonly marks: string) {}
+    closest = (selector: string) => (this.marks.includes(selector) ? this : null);
+  }
+  vi.stubGlobal("HTMLTextAreaElement", Field);
+  const { rules } = keyState("[]", RULE_CONTEXT);
+  const [toggle] = of(
+    definitions(rules, () => {}),
+    "ade::ToggleSidebar",
+  );
+  const takes = (marks: string) => {
+    const field = new Field(marks);
+    return live(toggle!, field, { ...press("KeyB", "b", { ctrl: true }), target: field });
+  };
+  expect(takes("[data-cli-turn]")).toBe(false);
+  expect(takes("")).toBe(true);
+});

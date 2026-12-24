@@ -3,10 +3,24 @@ import { panelCancel } from "./panel-keys";
 
 type Option = { kind: string; id: string };
 const order = ["allow_once", "allow_always", "reject_once"];
+/** The CLI's keys for its first three options. */
+const letters: Record<string, string> = { y: "1", a: "2", n: "3" };
+
+/** The option `agent` adds for a window: its answer says what to do instead. While it is offered, the agent also reads
+ * a note with any other option. */
+export const REJECT_WITH_NOTE = "reject_with_note";
+
+/** The options for a place with no field for a note. */
+export const withoutNote = <T extends Option>(options: T[]) => options.filter((o) => o.id !== REJECT_WITH_NOTE);
 
 /** Only the pending request for the active composer owns these keys. A typed
- * digit in another field must never authorize the request. */
-export function usePermissionKeys(options: Option[] | null, busy: boolean, choose: (id: string) => void) {
+ * digit in another field must never authorize the request. `openNote` opens the note for an option. */
+export function usePermissionKeys(
+  options: Option[],
+  busy: boolean,
+  choose: (id: string) => void,
+  openNote: (id: string) => void,
+) {
   const panel = useRef<HTMLDivElement>(null);
   const opened = useRef(0);
   useLayoutEffect(() => {
@@ -25,8 +39,7 @@ export function usePermissionKeys(options: Option[] | null, busy: boolean, choos
   }, []);
   useLayoutEffect(() => {
     const root = panel.current;
-    if (!root || !options || busy) return;
-    const buttons = () => Array.from(root.querySelectorAll("button"));
+    if (!root || busy) return;
     const down = (event: KeyboardEvent) => {
       if (
         event.isComposing ||
@@ -37,20 +50,41 @@ export function usePermissionKeys(options: Option[] | null, busy: boolean, choos
         event.shiftKey
       )
         return;
+      // With the note open the options are gone, and so are their keys.
+      const rows = Array.from(root.querySelectorAll<HTMLElement>("[data-permission-option]"));
+      if (!rows.length) return;
       const cancel = panelCancel(event);
       if (event.ctrlKey && !cancel) return;
-      const key = cancel ? "Escape" : event.key;
+      const pressed = cancel ? "Escape" : event.key;
+      const key = letters[pressed.toLowerCase()] ?? pressed;
+      const settling = performance.now() - opened.current < 400;
+      // Words typed for the message as the request opened are not an answer, so each letter starts the pause again.
+      if (settling && !cancel && pressed.length === 1) opened.current = performance.now();
+      if (key === "PageUp" || key === "PageDown") {
+        const text = root.querySelector("[data-permission-text]");
+        if (!text || text.scrollHeight <= text.clientHeight) return;
+        event.preventDefault();
+        event.stopPropagation();
+        text.scrollBy({ top: (key === "PageDown" ? 1 : -1) * text.clientHeight * 0.875 });
+        return;
+      }
+      const noted = options.some((option) => option.id === REJECT_WITH_NOTE);
+      const focused = rows.indexOf(document.activeElement as HTMLElement);
+      if (noted && (key === "4" || key === "Tab")) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) openNote(key === "4" ? REJECT_WITH_NOTE : options[Math.max(0, focused)].id);
+        return;
+      }
       if (!["Escape", "1", "2", "3", "ArrowDown", "ArrowUp", "Enter"].includes(key)) return;
       event.preventDefault();
       event.stopPropagation();
-      const rows = buttons();
-      const focused = rows.indexOf(document.activeElement as HTMLButtonElement);
       const at = Math.max(0, focused);
       if (key === "ArrowDown" || key === "ArrowUp") {
         rows[Math.min(rows.length - 1, Math.max(0, at + (key === "ArrowDown" ? 1 : -1)))]?.focus();
         return;
       }
-      if (event.repeat || (performance.now() - opened.current < 400 && key !== "3" && key !== "Escape")) return;
+      if (event.repeat || (settling && key !== "3" && key !== "Escape")) return;
       const option =
         key === "Enter"
           ? focused < 0
@@ -61,6 +95,6 @@ export function usePermissionKeys(options: Option[] | null, busy: boolean, choos
     };
     root.addEventListener("keydown", down, true);
     return () => root.removeEventListener("keydown", down, true);
-  }, [options, busy, choose]);
+  }, [options, busy, choose, openNote]);
   return panel;
 }
