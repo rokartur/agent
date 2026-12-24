@@ -563,6 +563,8 @@ export async function findExisting(page: Page, session: string, state: "Running"
   await expect(search).toBeVisible();
   await search.fill(session);
   const row = dialog.getByRole("button", { name: new RegExp(session) });
+  // The list comes from a CLI started for it, which a busy Windows computer takes seconds to start.
+  await expect(dialog.getByText("Reading sessions…")).toHaveCount(0, { timeout: 20_000 });
   // Surface a native error in Playwright's failure output instead of just reporting a missing row.
   await expect(row.or(dialog.getByRole("alert"))).toContainText(state);
   return { dialog, row };

@@ -87,6 +87,18 @@ async function runOverLayer(page: Page, title: string) {
   await run(page, title);
 }
 
+/**
+ * Trusts what the picker holds, over a frontend that is in use. Chromium sends a click to the frame that was under the
+ * pointer until it has drawn the picker above it, and then the picker still waits for one.
+ */
+async function trustOverLayer(page: Page) {
+  const trust = picker(page).getByRole("button", { name: "Trust and Use" });
+  await expect(async () => {
+    if (await trust.isVisible()) await trust.click({ timeout: 1_000 });
+    await expect(picker(page)).toHaveCount(0, { timeout: 2_000 });
+  }).toPass({ timeout: 15_000 });
+}
+
 test("WIN-12: Use Custom Frontend… takes a build folder with index.html after Trust and Use, refuses what is none, and loads it at the next launch", async ({
   launch,
 }) => {
@@ -381,7 +393,7 @@ test("WIN-14: a stopped development server leaves its page, the same server's re
     // Choosing the address again shows whose it is now, and nothing changes until the person trusts it.
     await runOverLayer(page, "Custom frontend: Configure…");
     await expect(source(page)).toHaveValue(origin);
-    await picker(page).getByRole("button", { name: "Trust and Use" }).click();
+    await trustOverLayer(page);
     const changed = picker(page, "The frontend server identity has changed");
     await expect(changed).toBeVisible();
     // Enter must not trust: the question starts at Cancel, as T3 Code's message box does.
@@ -400,7 +412,7 @@ test("WIN-14: a stopped development server leaves its page, the same server's re
       public_key: publicKey,
     });
 
-    await picker(page).getByRole("button", { name: "Trust and Use" }).click();
+    await trustOverLayer(page);
     await changed.getByRole("button", { name: "Trust and Use" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect.poll(() => shows(page), SOON).toBe("a stranger's page");

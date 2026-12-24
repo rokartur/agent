@@ -64,7 +64,8 @@ export const test = base.extend<{ launch: Launch }, { app: Page; home: string }>
       pages.push(app.page);
       return app;
     });
-    for (const page of pages) await explain(page);
+    if (base.info().status !== base.info().expectedStatus)
+      for (const page of pages) explain(lastLooks.get(page) ?? (await look(page)));
     // CEF shuts down on SIGTERM and can hang there, leaving the port and profile held for the next run.
     for (const child of launched) child.kill("SIGKILL");
   },
@@ -103,13 +104,11 @@ export const test = base.extend<{ launch: Launch }, { app: Page; home: string }>
   ],
 });
 
-/**
- * After a failed test, leaves what the window shows where CI collects reports from: Playwright describes the pages of
- * its own fixtures alone.
- */
-async function explain(page: Page) {
-  const info = base.info();
-  if (info.status === info.expectedStatus || page.isClosed()) return;
+/** What each window showed as its app quit. A test quits its app on the way out, before Playwright counts it as failed. */
+const lastLooks = new WeakMap<Page, string>();
+
+async function look(page: Page, patience = 5_000) {
+  if (page.isClosed()) return "The window had closed.";
   const seen = page.evaluate(() => {
     const { tagName, ariaLabel } = document.activeElement ?? document.body;
     return `${innerWidth}×${innerHeight}, ${document.visibilityState}, focus on ${tagName} ${ariaLabel ?? ""}`;
@@ -119,12 +118,22 @@ async function explain(page: Page) {
     () => new Promise<string>((resolve) => requestAnimationFrame(() => resolve("It draws frames."))),
   );
   // A window that hangs is a finding too, and must not hold up the next test.
-  const parts = [seen, drawn, page.locator("body").ariaSnapshot({ timeout: 5_000 })].map((part) =>
-    Promise.race([part, delay(5_000, "No answer from the window.")]).catch(String),
+  const parts = [seen, drawn, page.locator("body").ariaSnapshot({ timeout: patience })].map((part) =>
+    Promise.race([part, delay(patience, "No answer from the window.")]).catch(String),
   );
-  const folder = info.outputPath(`window-${Date.now()}`);
+  return (await Promise.all(parts)).join("\n\n");
+}
+
+/**
+ * After a failed test, leaves what the window shows where CI collects reports from: Playwright describes the pages of
+ * its own fixtures alone.
+ */
+function explain(shown: string) {
+  const info = base.info();
+  let folder: string;
+  for (let count = 1; existsSync((folder = info.outputPath(`window-${count}`))); count++);
   mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, "error-context.md"), `# ${info.title}\n\n${(await Promise.all(parts)).join("\n\n")}\n`);
+  writeFileSync(join(folder, "error-context.md"), `# ${info.title}\n\n${shown}\n`);
 }
 
 // A CEF helper can recreate Library after the fixture's own cleanup. Only revisit paths made by this worker.
@@ -307,7 +316,7 @@ async function launchOnPort(home: string, port: number, env: Record<string, stri
     process: child,
     /** Quits the way cmd-q does, so the app closes CEF and its helpers before the next launch takes its profile. */
     async quit() {
-      await explain(page);
+      lastLooks.set(page, await look(page, 1_000));
       // Started first and naming the step: a quit stuck in its first two ran into the test's own timeout without a word.
       let step = "answering the command";
       const stuck = setTimeout(() => {
