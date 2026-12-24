@@ -413,10 +413,11 @@ async function setup(home: string, launch: Launch, model: Awaited<ReturnType<typ
       };
       return app;
     },
-    startCLI({ trustProject = false, noSession = false, title = "", directory = cwd } = {}) {
+    startCLI({ trustProject = false, noSession = false, title = "", directory = cwd, startedBy = "" } = {}) {
       const options = trustProject ? ["serve", "--ask", "--trust"] : ["serve"];
       if (noSession) options.push("--no-session");
       if (title) options.push("--title", title);
+      if (startedBy) options.push("--started-by", startedBy);
       server = spawn(agent, options, { cwd: directory, env, stdio: "ignore" });
     },
     stopServer,
