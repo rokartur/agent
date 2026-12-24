@@ -268,7 +268,7 @@ impl App {
             self.pending_chord = Some((key, Instant::now()));
             return;
         }
-        if ctrl && key.code == KeyCode::Char('x') && self.panel.is_none() {
+        if ctrl && !alt && key.code == KeyCode::Char('x') && self.panel.is_none() {
             self.ctrl_x = true;
             return;
         }
@@ -433,6 +433,8 @@ impl App {
                     self.editor.newline();
                 }
             }
+            // Windows reports AltGr as ctrl-alt, so a letter with both runs nothing. A key the user bound ran above.
+            KeyCode::Char(ch) if ctrl && alt && ch.is_ascii_alphabetic() => {}
             KeyCode::Enter if ctrl && !self.keymap.is_overridden(keybindings::Action::ChatSendNow) => self.send_now(),
             KeyCode::Enter => {
                 if !self.keymap.is_overridden(keybindings::Action::ChatSubmit) {

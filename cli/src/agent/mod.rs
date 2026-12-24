@@ -61,6 +61,8 @@ use subagent::{Launch, Runs};
 
 /// The result of a tool call or wait that Esc stopped.
 pub const ABORTED: &str = "Operation aborted";
+/// How the ids of the user's own `!cmd` calls start.
+pub const USER_BASH: &str = "user-bash-";
 /// The refused input stays in the context, so "continue" or any retry is refused again.
 const REFUSED: &str = "Stopped: the model refused this request, and every retry will refuse too while it stays in the context. Rewind (Esc Esc) to before the message that caused it, or start a new session. A screenshot of the model's own reasoning is a known cause.";
 /// What the agent reports while it works; the TUI renders these, print mode writes them to stdout.
@@ -702,7 +704,7 @@ impl Agent {
     /// Runs a `!cmd` the user typed, without asking; with `keep`, pi's "Ran `cmd`" block goes into the next prompt.
     /// shortcut: output kept before a /new, /resume or quit without a prompt is dropped; save it to the session if that matters.
     pub fn run_bash(&mut self, command: &str, keep: bool, emit: &mut dyn FnMut(Event)) {
-        let id = format!("user-bash-{}", now_ms());
+        let id = format!("{USER_BASH}{}", now_ms());
         let input = json!({"command": command});
         emit(Event::ToolStart { id: id.clone(), name: "Bash".into(), input: input.clone() });
         let (output, is_error) = match tools::cd_target(command) {

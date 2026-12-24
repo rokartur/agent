@@ -492,8 +492,10 @@ fn everything_above_an_open_dialog_is_dimmed_until_it_closes() {
     assert!(count > 0 && count <= app.layout.panel_top, "{count}");
     assert!(rows[..app.layout.panel_top].iter().flatten().all(|s| s.style.dimmed));
     let link = rows.iter().position(|row| text(row).contains("https://a.dev")).unwrap();
-    app.hover = Some((link, text(&rows[link]).find("https").unwrap()));
+    let column = text(&rows[link]).find("https").unwrap() as u16;
+    app.mouse(MouseEvent { kind: MouseEventKind::Moved, column, row: link as u16, modifiers: KeyModifiers::NONE });
     let hovered = dimmed(&mut app).1;
+    assert!(app.pointer_hover, "the pointer over a link is a hand");
     assert_ne!(text(&hovered[link - 1]), text(&rows[link - 1]), "the link's tooltip, dimmed as well");
     app.hover = None;
     app.settings.dim_behind_dialogs = false;

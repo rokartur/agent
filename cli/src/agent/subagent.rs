@@ -828,6 +828,25 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_b_leaves_the_runs_going_and_their_answers_arrive_as_follow_ups() {
+        let run = Arc::new(scan_run());
+        run.background.store(false, Ordering::Relaxed);
+        let (abort, request, follow_ups) = (AtomicBool::new(false), AtomicBool::new(false), Mutex::new(Vec::new()));
+        let moved = std::thread::scope(|scope| {
+            let wait = scope.spawn(|| wait_or_background(std::slice::from_ref(&run), &abort, &request));
+            std::thread::sleep(Duration::from_millis(150));
+            assert!(!wait.is_finished(), "the call waits for its run");
+            request.store(true, Ordering::Relaxed);
+            wait.join().unwrap()
+        });
+        assert!(moved && run.is_running() && run.background.load(Ordering::Relaxed));
+        assert!(!request.load(Ordering::Relaxed), "the request is used up");
+        finish(&run, Ok("found 3".into()), &follow_ups);
+        assert_eq!(follow_ups.lock().unwrap().iter().map(|f| f.source.as_str()).collect::<Vec<_>>(), ["sa-1"]);
+        assert!(!wait_or_background(&[run], &abort, &AtomicBool::new(true)), "a finished run has nothing to move");
+    }
+
+    #[test]
     fn the_childs_usage_record_shows_in_the_run_summary() {
         let run = scan_run();
         let usage = Usage { input: 1200, output: 300, cache_read: 40_000, cache_write: 0 };

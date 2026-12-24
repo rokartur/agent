@@ -1254,16 +1254,16 @@ fn send_now_delivers_everything_waiting() {
 fn ctrl_b_asks_for_the_background_only_while_a_command_or_subagent_runs() {
     let home = std::env::temp_dir().join(format!("agent-tui-ctrl-b-{}", std::process::id()));
     let ctrl_b = KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL);
-    for (tool, moves) in [(None, false), (Some("Read"), false), (Some("Bash"), true), (Some("Agent"), true)] {
+    for (tool, id, moves) in [(None, "", false), (Some("Read"), "1", false), (Some("Bash"), "user-bash-1", false), (Some("Bash"), "1", true), (Some("Agent"), "1", true)] {
         let mut app = test_app(&home);
         std::fs::remove_dir_all(&home).ok();
         app.working = Some(Instant::now());
         app.editor.set("draft");
         if let Some(name) = tool {
-            app.agent_event(Event::ToolStart { id: "1".into(), name: name.into(), input: json!({}) });
+            app.agent_event(Event::ToolStart { id: id.into(), name: name.into(), input: json!({}) });
         }
         app.key(ctrl_b);
-        assert_eq!(app.background_request.load(Ordering::Relaxed), moves, "{tool:?}");
+        assert_eq!(app.background_request.load(Ordering::Relaxed), moves, "{tool:?} {id}");
         assert_eq!(app.hint.as_ref().unwrap().0, if moves { MOVING_TO_BACKGROUND } else { NOTHING_TO_MOVE });
         assert_eq!(app.editor.text(), "draft");
     }
@@ -1274,16 +1274,30 @@ fn ctrl_alt_letters_run_no_shortcut_because_windows_reports_altgr_so() {
     let home = std::env::temp_dir().join(format!("agent-tui-ctrl-alt-{}", std::process::id()));
     let mut app = test_app(&home);
     std::fs::remove_dir_all(&home).ok();
-    app.working = Some(Instant::now());
-    app.editor.set("draft");
-    let state = |app: &App| (app.settings.thinking.clone(), app.settings.speed.clone(), format!("{:?}", *app.permission_mode.lock().unwrap()));
+    // Something for every shortcut to act on: a killed word, a history entry, a tool row.
+    app.editor.remember("earlier");
+    app.editor.set("draft two");
+    app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+    app.agent_event(Event::ToolStart { id: "1".into(), name: "Bash".into(), input: json!({}) });
+    let state = |app: &App| {
+        (
+            (app.settings.thinking.clone(), app.settings.speed.clone(), format!("{:?}", *app.permission_mode.lock().unwrap())),
+            (app.expanded, app.quit, app.ctrl_x, app.background_request.load(Ordering::Relaxed), app.abort.load(Ordering::Relaxed)),
+            (app.panel.is_some(), app.transcript_nav.active, app.pending_chord.is_some(), app.hint.is_some(), app.stashed_draft.is_some()),
+        )
+    };
     let before = state(&app);
-    for letter in "tmgsbdy".chars() {
-        app.key(KeyEvent::new(KeyCode::Char(letter), KeyModifiers::CONTROL | KeyModifiers::ALT));
-        assert_eq!(app.editor.text(), "draft", "Ctrl+Alt+{letter}");
-        assert!(app.hint.is_none() && app.panel.is_none() && !app.transcript_nav.active, "Ctrl+Alt+{letter}");
+    for (working, text) in [(true, "draft "), (true, ""), (false, "draft "), (false, "")] {
+        app.working = working.then(Instant::now);
+        app.editor.set(text);
+        let cursor = app.editor.text_with_cursor();
+        // Ctrl+J is a line break, which some terminals send with Alt.
+        for letter in ('a'..='z').filter(|letter| *letter != 'j') {
+            app.key(KeyEvent::new(KeyCode::Char(letter), KeyModifiers::CONTROL | KeyModifiers::ALT));
+            assert_eq!(app.editor.text_with_cursor(), cursor, "Ctrl+Alt+{letter}");
+            assert_eq!(state(&app), before, "Ctrl+Alt+{letter}");
+        }
     }
-    assert_eq!(state(&app), before);
 }
 
 #[test]

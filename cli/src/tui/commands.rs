@@ -155,8 +155,12 @@ impl App {
     /// Ctrl+B: the running foreground command or subagent goes on in the background; false when none runs. A request
     /// left without one would send the next command there.
     pub(super) fn move_to_background(&mut self) -> bool {
-        // Only a call this process started has `started`; a replayed one without a result is not running.
-        let running = self.entries.iter().any(|entry| matches!(&entry.item, Item::Tool { name, result: None, started: Some(_), .. } if name == "Bash" || name == "Agent"));
+        // Only a call this process started has `started`; a replayed one without a result is not running. The user's own
+        // `!cmd` has nowhere to go on: only the model's calls have terminals.
+        let running = self
+            .entries
+            .iter()
+            .any(|entry| matches!(&entry.item, Item::Tool { id, name, result: None, started: Some(_), .. } if name == "Agent" || (name == "Bash" && !id.starts_with(crate::agent::USER_BASH))));
         if running {
             self.background_request.store(true, Ordering::Relaxed);
         }

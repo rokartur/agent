@@ -1939,6 +1939,33 @@ fn a_background_bash_call_runs_async_and_its_exit_is_the_late_result_a_wait_rece
 }
 
 #[test]
+fn ctrl_b_as_a_call_ended_does_not_send_the_next_command_to_the_background() {
+    let home = std::env::temp_dir().join(format!("agent-late-ctrl-b-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let bash = anthropic_reply(Some(("toolu_bash", "Bash", json!({"command": "sleep 0.5; echo pears counted"}))));
+    let (client, requests) = crate::api::images::tests::fake_anthropic_client(&home, &[(200, &bash), (200, &anthropic_reply(None))]);
+    let listed = Model { provider: "anthropic".into(), id: "claude-x".into(), context_window: 200_000, max_tokens: 8192, ..Default::default() };
+    std::fs::create_dir_all(home.join(".agents/cache")).unwrap();
+    std::fs::write(home.join(".agents/cache/models.json"), crate::api::models::to_cache(&[listed])).unwrap();
+    assert!(client.load_cached_catalog("claude-x"));
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &home, "m").unwrap();
+    let mut agent = Agent::new(client, &settings, home.clone(), home.clone(), session, home.join("sessions"), None);
+    agent.model = "claude-x".into();
+    agent.auto_compact = false;
+    agent.tools = agent.tool_schemas();
+    *agent.permission_mode.lock().unwrap() = Mode::FullAccess;
+    // What a press leaves behind when the subagent it was for has just finished.
+    agent.background_request.store(true, Ordering::Relaxed);
+
+    assert_eq!(agent.prompt("count", &mut |_| {}), Ok("ok".into()));
+    let (_, _, last) = requests.try_iter().last().unwrap();
+    let last = last["messages"].as_array().unwrap().last().unwrap().to_string();
+    assert!(last.contains("pears counted") && !last.contains("background"), "{last}");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
 fn a_wait_that_times_out_sends_the_output_so_far_as_a_progress_update() {
     // Not `sleep 30`, which the Bash guard refuses as a blind sleep.
     let (last, answer, agent) = run_async_bash("async-progress", "claude-async", "echo compiling; tail -f /dev/null", json!({"timeout_seconds": 1}));
