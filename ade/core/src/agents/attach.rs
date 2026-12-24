@@ -638,7 +638,13 @@ fn servers_of(home: &Path, folder: &Path, own: impl Fn(&str, u32) -> bool) -> Re
             return Err(format!("The Agent CLI session \"{name}\" works in this folder. Nothing was removed. Wait for its turn to end."));
         }
         if !own(&session, pid) {
-            return Err(format!("The Agent CLI session \"{name}\" is open in this folder, and this app does not end it. Nothing was removed. End it with /exit and try again."));
+            // A session that another one started has no terminal. Once the app has it open, a removal ends it.
+            let end = if text(&card["started_by"]).is_empty() {
+                "End it with /exit"
+            } else {
+                "Another session started it. Open it with \"Open Agent CLI session\" in the command palette, which lets this app end it,"
+            };
+            return Err(format!("The Agent CLI session \"{name}\" is open in this folder, and this app does not end it. Nothing was removed. {end} and try again."));
         }
         servers.push((socket(home, pid), json!({"protocol": PROTOCOL, "stop_session": {"session": session, "pid": pid}})));
     }
@@ -2189,6 +2195,12 @@ mod tests {
         card("4.json", json!({"pid": std::process::id(), "session": "s4", "title": "", "cwd": folder.join("sub"), "busy": false}));
         let refused = servers(&["s1"]).unwrap_err();
         assert!(refused.contains("\"s4\" is open in this folder, and this app does not end it") && refused.contains("Nothing was removed"), "{refused}");
+        assert!(refused.contains("End it with /exit"), "{refused}");
+        card("4.json", json!({"pid": std::process::id(), "session": "s4", "title": "", "cwd": folder.join("sub"), "busy": false, "started_by": "s9"}));
+        let refused = servers(&["s1"]).unwrap_err();
+        assert!(refused.contains("\"Open Agent CLI session\" in the command palette") && !refused.contains("/exit"), "{refused}");
+        // What the text says to do: the app has the session now.
+        assert_eq!(servers(&["s1", "s4"]), Ok(2));
     }
 
     /// A session server with a four-line history: `hi`, `hello`. The first window's prompt gets one line, then the

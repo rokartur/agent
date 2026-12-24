@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSyn
 import { delimiter, join } from "node:path";
 import { invoke, readIndex, seedIndex } from "./app";
 import { capture, chat, dialog, input, openSource, original, prompts, replies, submit } from "./serve-command-fixture";
-import { expect, test, transcriptOf, type Shared } from "./serve-fixture";
+import { expect, openExisting, test, transcriptOf, type Shared } from "./serve-fixture";
 import { paintedTheme } from "./theme";
 
 type Source = Awaited<ReturnType<typeof openSource>>;
@@ -826,6 +826,13 @@ test("DIFF-15: a session started outside the app keeps its worktree and everythi
   await expect(replies(page).last()).toContainText("Still here.");
   outside.terminal.prompt("/exit");
   await expect.poll(() => shared.serving(outside.pid)).toBe(false);
+  // One that another session started has no terminal. Open in the app, it ends with the folder.
+  shared.startCLI({ title: "Theirs", directory: tree, startedBy: "orchard" });
+  const theirs = await shared.attach(own);
+  await expect(finish(await finish(null))).rejects.toThrow(/Another session started it.*Open Agent CLI session/);
+  // Ctrl+K belongs to the terminal while it has the focus.
+  await page.getByRole("textbox", { name: "Message" }).click();
+  await openExisting(page, theirs.session, "Running");
   expect(await finish(await finish(null))).toMatchObject({ removed: true });
   expect(existsSync(tree)).toBe(false);
 });
