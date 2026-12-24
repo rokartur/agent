@@ -49,6 +49,11 @@ export function vimKey(vim: Vim, key: string, text: string, caret: number): VimS
   const cut = (from: number, to: number, state: Partial<Vim> = {}, at = from) =>
     step(at, text.slice(0, from) + text.slice(to), { register: text.slice(from, to) || vim.register, ...state });
   const paste = (at: number) => step(at + vim.register.length, text.slice(0, at) + vim.register + text.slice(at));
+  /** Backspace: a character, or at a line start the line break before it. */
+  const backspace = () => {
+    const at = caret > 0 ? back(text, caret) : 0;
+    return step(at, text.slice(0, at) + text.slice(caret));
+  };
   const line = (row: number) => {
     // The column stays, as far as the other line has it.
     const from = row < start ? text.lastIndexOf("\n", row - 1) + 1 : row;
@@ -84,7 +89,8 @@ export function vimKey(vim: Vim, key: string, text: string, caret: number): VimS
     case "c$":
       return cut(caret, end, insert);
     case "d0":
-      return cut(start, caret);
+      // As in the terminal, a line start joins the line to the one before it.
+      return caret > start ? cut(start, caret) : backspace();
   }
   if (vim.pending) return { vim: { ...vim, pending: "" } };
 
@@ -127,12 +133,12 @@ export function vimKey(vim: Vim, key: string, text: string, caret: number): VimS
       return step(end + 1, text.slice(0, end) + "\n" + text.slice(end), insert);
     case "O":
       return step(start, text.slice(0, start) + "\n" + text.slice(start), insert);
-    case "x":
-      return step(caret, text.slice(0, caret) + text.slice(after));
+    case "x": {
+      const to = caret < text.length ? next(text, caret) : caret;
+      return step(caret, text.slice(0, caret) + text.slice(to));
+    }
     case "X":
-      return caret > start
-        ? step(back(text, caret), text.slice(0, back(text, caret)) + text.slice(caret))
-        : step(caret);
+      return backspace();
     case "D":
       return cut(caret, end);
     case "C":
