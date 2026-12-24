@@ -43,7 +43,7 @@ public class W {
     );
   list("start");
   await invoke(app.page, "background_set_stay", { enabled: true }).catch((error: unknown) => console.log("DIAG", error));
-  console.log("DIAG stay", JSON.stringify(await invoke(app.page, "background_stay").catch((error: unknown) => String(error))));
+  console.log("DIAG stay", JSON.stringify(await invoke(app.page, "background_state").catch((error: unknown) => String(error))));
   await closeWindow(app.page, pid);
   await app.page.waitForTimeout(3000);
   list("3 s after close");
