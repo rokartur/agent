@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { chat, openSource, replies, submit } from "./serve-command-fixture";
+import { capture, chat, openSource, replies, submit } from "./serve-command-fixture";
 import { expect, test } from "./serve-fixture";
 
 for (const mode of ["respond", "missing", "disabled", "silent", "denied"]) {
@@ -57,6 +57,55 @@ for (const mode of ["respond", "missing", "disabled", "silent", "denied"]) {
     }
   });
 }
+
+test("TOOL-34: LSP queries show the server's answers and a file without a server is an error", async ({ shared }) => {
+  test.skip(process.platform === "win32" || /\s/.test(process.execPath), "POSIX executable path without spaces");
+  const file = "fruit list.fruit";
+  writeFileSync(join(shared.cwd, file), "orchard\n    pear\n");
+  writeFileSync(join(shared.cwd, "notes.unknown"), "orchard");
+  copyFileSync("e2e/fixtures/serve-lsp.cjs", join(shared.cwd, "server.cjs"));
+  const path = join(shared.home, ".agents", "settings.json");
+  writeFileSync(
+    path,
+    JSON.stringify({
+      ...JSON.parse(readFileSync(path, "utf8")),
+      expand_tools: true,
+      lsp: { orchard: { command: process.execPath + " server.cjs", extensions: ["fruit"], roots: [".git"] } },
+    }),
+  );
+  const { page } = await openSource(shared, { trustProject: true });
+  const at = { line: 2, character: 5 };
+  const queries: [string, object, string][] = [
+    ["goToDefinition", at, `${file}:2:5`],
+    ["goToImplementation", at, `${file}:7:1`],
+    ["findReferences", at, `${file}:2:1\n${file}:5:1`],
+    ["hover", at, "pear: Fruit 512\n\nSweet and green."],
+    ["documentSymbol", {}, "Orchard (line 1)\n  Pear (line 2)"],
+    ["workspaceSymbol", { query: "Pear" }, `PearTree (${file}:3)`],
+    ["documentSymbol", { filePath: "notes.unknown" }, "No LSP server configured for .unknown files."],
+  ];
+  shared.model.replies.push(
+    ...queries.map(([operation, more], ix) => ({
+      tool: { id: "query-" + ix, name: "LSP", input: { operation, filePath: file, ...more } },
+    })),
+    { text: "Looked around." },
+  );
+  await submit(page, "Look around the orchard.");
+  await expect(replies(page).last()).toContainText("Looked around.");
+  const results = shared.model.requests
+    .at(-1)!
+    .messages.flatMap((message) => (Array.isArray(message.content) ? message.content : []))
+    .filter((block) => block.type === "tool_result");
+  expect(results.map((block) => [String(block.content), block.is_error === true])).toEqual(
+    queries.map(([, , answer], ix) => [answer, ix === 6]),
+  );
+  const answers = chat(page).locator('[data-row="tools"] pre');
+  for (const [, , answer] of queries) await expect(answers.filter({ hasText: answer }).first()).toBeVisible();
+  await expect(
+    chat(page).locator('[data-row="tools"] button.text-danger').filter({ hasText: "notes.unknown" }),
+  ).toHaveCount(2);
+  await capture(page, "lsp-queries");
+});
 
 test("DOC-04: repair a language error and a failing edit hook in the original turn", async ({ shared }) => {
   test.skip(process.platform === "win32" || /\s/.test(process.execPath), "POSIX hook and LSP executable");

@@ -29,6 +29,7 @@ mod pr;
 mod race;
 mod requests;
 pub(crate) mod secret;
+mod settings;
 mod tools;
 mod wire;
 
@@ -52,6 +53,7 @@ pub use peer::Forgotten;
 pub(crate) use peer::said;
 pub use place::Placement;
 pub use requests::{Answer, RequestView};
+pub use settings::{Change, HostSettings};
 
 /// The window event that says the settings' view changed.
 pub const CHANGED: &str = "linked-hosts";
@@ -59,6 +61,8 @@ pub const CHANGED: &str = "linked-hosts";
 pub const SESSION: &str = "linked-hosts-session";
 /// An agent asked to link a computer, or its request was answered: `RequestView`.
 pub const REQUEST: &str = "linked-hosts-request";
+/// This computer's settings were changed through linked environments: `()`.
+pub const SETTINGS: &str = "settings-changed";
 /// The key of the managed policy that keeps linked environments off.
 pub const KEY: &str = "linked_environments";
 /// How often each linked computer is looked at while linked environments are on.
@@ -350,6 +354,26 @@ impl hosts::App for Adapter {
         Ok(())
     }
 
+    fn settings(&self, project: Option<&str>) -> Result<HostSettings, String> {
+        settings::read(&self.store(), project)
+    }
+
+    fn change_settings(&self, change: &Change, still: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
+        {
+            let mut store = self.store();
+            still()?;
+            settings::apply(&mut store, change)?;
+            if let settings::Edit::Set { path, .. } = &change.edit {
+                crate::settings::stop_unused_forwards(&self.app.state(), &store, path);
+            }
+        }
+        // What follows a change made in this computer's own window, whose open pages read the settings again.
+        self.app.state::<crate::providers::Probes>().forget();
+        crate::background::follow_settings(&self.app);
+        let _ = self.app.emit(SETTINGS, ());
+        Ok(())
+    }
+
     fn emit(&self, what: &str, payload: Value) {
         let _ = self.app.emit(what, payload);
     }
@@ -491,10 +515,29 @@ pub async fn linked_hosts_check(state: State<'_, LinkedHosts>) -> Result<LinkedH
     .await
 }
 
-/// A code another computer links to this one with, for the access and pull request sharing given, shown once.
+/// A code another computer links to this one with, for the access, pull request sharing and right to change this
+/// computer's settings given, shown once.
 #[tauri::command]
-pub async fn linked_hosts_invite(state: State<'_, LinkedHosts>, label: String, access: Access, pr: Pr) -> Result<InvitationTicket, String> {
-    blocking(state.hosts.clone(), move |hosts| hosts.invite(&label, access, pr)).await
+pub async fn linked_hosts_invite(state: State<'_, LinkedHosts>, label: String, access: Access, pr: Pr, settings: Option<bool>) -> Result<InvitationTicket, String> {
+    blocking(state.hosts.clone(), move |hosts| hosts.invite(&label, access, pr, settings.unwrap_or(false))).await
+}
+
+/// Takes back a linked computer's right to change this one's settings.
+#[tauri::command]
+pub async fn linked_hosts_withdraw_settings(state: State<'_, LinkedHosts>, id: String) -> Result<LinkedHostsView, String> {
+    changed(state, move |hosts| hosts.withdraw_settings(&id)).await
+}
+
+/// The settings of a linked computer, or of this one without an `id`, that can be changed from another computer.
+#[tauri::command]
+pub async fn linked_hosts_settings(state: State<'_, LinkedHosts>, id: Option<String>, project: Option<String>) -> Result<HostSettings, String> {
+    blocking(state.hosts.clone(), move |hosts| hosts.settings_of(id.as_deref(), project.as_deref())).await
+}
+
+/// Changes one of them. Nothing is retried: what the computer refused, or that it did not answer, is the error.
+#[tauri::command]
+pub async fn linked_hosts_change_settings(state: State<'_, LinkedHosts>, id: Option<String>, change: Change) -> Result<(), String> {
+    blocking(state.hosts.clone(), move |hosts| hosts.change_settings(id.as_deref(), &change)).await
 }
 
 #[tauri::command]

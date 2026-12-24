@@ -91,7 +91,7 @@ fn private() -> std::fs::OpenOptions {
 /// A temp file beside the target, private before anything is written, then renamed over it: a reader sees the old
 /// file or the new one. A symlinked settings file, as in a dotfiles checkout, keeps its link.
 pub fn write_private(path: &Path, text: &str) -> Result<(), String> {
-    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let path = ade_core::workspace::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let temp = path.with_extension(format!("json.{}.tmp", std::process::id()));
     let failed = |error: std::io::Error| format!("Cannot write {}: {error}. The file is unchanged.", path.display());
     let mut out = private().write(true).create(true).truncate(true).open(&temp).map_err(failed)?;

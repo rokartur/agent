@@ -64,10 +64,14 @@ import { applyEdit } from "./composer-editor";
 import { ComposerBackground, backgroundRows, type BackgroundTarget } from "./composer-background";
 import { ComposerField, type SendIntent } from "./composer-field";
 import { historySearch, type PromptHistory } from "./composer-history";
+import { isOptionKey } from "./composer-line-keys";
 import { indentLines } from "./composer-markdown";
+import { runModelCommand } from "./model-picker";
 import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
 import { useComposerHotkeys } from "./composer-hotkeys";
+import { dropPastes, expandPastes, foldPastes, pastesOf, type Pastes } from "./composer-pastes";
 import { NARROW_VIEW, collapsesComposer, compactFooter, showsContextRow } from "./composer-layout";
+import { sendAllWaiting } from "./composer-send-now";
 import { MAX_ATTACHMENTS, lengthProblem } from "./composer-limits";
 import { useBotsToAsk } from "./bots-session";
 import { withoutChip, type Chip, type KnownMentions } from "./composer-mentions";
@@ -88,6 +92,7 @@ import {
   isLostAttachment,
   primaryAction,
   requiresModifier,
+  sendFollowUp,
   sendShortcutOf,
   type FollowUp,
   type SendShortcut,
@@ -120,21 +125,20 @@ import {
   switchAgent,
   warmSession,
   type Command,
+  type SessionAction,
   type ConfigOption,
 } from "./ipc";
 import { openMemory } from "./memory-document";
 import { recordPromptSent } from "./onboarding-star";
-import { isCommand, requiresConfirmation, waitsForTurn } from "./prompt-routing";
+import { canonicalCommand, isCommand, requiresConfirmation, waitsForTurn } from "./prompt-routing";
 import { providerAgents } from "./providers";
 import { providersView } from "./providers-ipc";
 import { ReadAloudBar } from "./read-aloud-bar";
 import { useServeSideQuestion } from "./serve-side-question";
-import { usePermissionKeys } from "./permission-keys";
-import { pushHooks } from "./push-hooks";
-import { PushHooks } from "./push-hooks-view";
+import { ImagePreviews } from "./composer-image-preview";
+import { PermissionCard } from "./permission-card";
 import { secretRequest } from "./secret-request";
 import { SecretRequestCard } from "./secret-request-card";
-import { notify } from "./add-project-toasts";
 import { pluginField } from "./session-plugin-setting";
 import { SessionReplyDialog } from "./session-reply";
 import { RELATIONS_KEY } from "./side-chat-actions";
@@ -505,8 +509,9 @@ export function Composer({
     // The new agent starts now, so its pickers show before the next prompt.
     await warmSession(id);
   };
-  const [text, setText] = useState(draft);
-  const prediction = usePromptSuggestion(id, text);
+  const pastes = pastesOf(id);
+  const [text, setText] = useState(() => foldPastes(draft, pastes));
+  const prediction = usePromptSuggestion(id, text, working);
   const sideQuestion = useServeSideQuestion(id, setText, report);
   const dictation = useRef<DictationHandle>(null);
   // A question answered in writing lends a place in its footer to the pickers and voice input. The form calls this
@@ -920,7 +925,7 @@ export function Composer({
   const explicitShell = useRef<string | null>(null);
   const armShell = () => {
     if (!served || !text.startsWith("!")) return;
-    explicitShell.current = text;
+    explicitShell.current = expandPastes(text, pastes);
     window.setTimeout(() => {
       explicitShell.current = null;
     });
@@ -1021,7 +1026,7 @@ export function Composer({
           message,
           attached.map((file) => file.result as string),
         );
-        if (!served && !privateSession && reason === "end_turn" && active.current) predict(message);
+        if (!privateSession && reason === "end_turn" && active.current) predict(message);
         // Only a prompt the user sent counts, and a private session (`--no-session`) leaves no trace of it.
         if (!agent.includes("--no-session")) void recordPromptSent().catch(() => undefined);
       }
@@ -1065,6 +1070,7 @@ export function Composer({
     if (working) moveOn();
   }, [working]);
 
+  const toSession = (action: SessionAction, text: string) => sessionAction(id, action, text);
   /**
    * Takes a message by the composer's rules, whether the form submitted it or the thread asks for it again: a side
    * question leaves, a fresh start begins, an idle session starts a turn, a running one is steered or the message
@@ -1143,6 +1149,7 @@ export function Composer({
       moveOn();
       return;
     }
+    if (intent === "now" && (await sendAllNow(message, attached))) return;
     // A slash command is a private control: it waits for the turn and is never steered into it.
     if (command || (served && (message.trimStart().startsWith("!") || queueOf<PromptFile>(id).entries.length > 0))) {
       enqueue(message, attached);
@@ -1169,20 +1176,11 @@ export function Composer({
     });
     if (plan.where === "server") {
       const action = followUpOverride ? plan.action : intent === "alternate" ? "alternate_follow_up" : "follow_up";
-      try {
-        await sessionAction(id, action, message);
-      } catch (error) {
-        // Only a definitive refusal before execution is safe to enqueue. Never replay a
-        // network failure, and keep the explicit Steer button strict.
-        const reason = error instanceof Error ? error.message : String(error);
-        if (
-          (action !== "steer" && action !== "follow_up") ||
-          reason !== "A message is already waiting. Queue this one to keep them in order."
-        )
-          throw error;
-        await sessionAction(id, "queue", message);
-      }
-      if (after) latest.current.onSendIntent?.(after);
+      await sendFollowUp(action, {
+        server: (action) => toSession(action, message),
+        wait: () => enqueue(message, attached),
+        taken: () => after && latest.current.onSendIntent?.(after),
+      });
       return;
     }
     enqueue(message, attached);
@@ -1200,7 +1198,9 @@ export function Composer({
     setNotice,
   );
   /** What the form does with a submitted message. A rejection puts the message and its uploads back in the field. */
-  const deliver = async ({ text: message, files: attached }: PromptMessage) => {
+  const deliver = async ({ text: shown, files: attached }: PromptMessage) => {
+    const full = expandPastes(shown, pastes);
+    const message = served && !attached.length ? canonicalCommand(full) : full;
     const intent = sendIntent.current;
     sendIntent.current = null;
     setProblem("");
@@ -1237,6 +1237,14 @@ export function Composer({
         setFeedback(message.trimStart().slice("/feedback".length).trim());
         return;
       }
+      if (!served && agent.includes("app-server") && message.trim() === "/clear") {
+        if (privateSession || busy || attached.length || preparing || cloneReason || queueOf(id).entries.length)
+          throw new Error("Use /clear in an idle, non-private Codex thread without attachments or queued messages.");
+        await restartProvider(id, true);
+        await onAgentSwitched();
+        await warmSession(id);
+        return;
+      }
       if (served && message.startsWith("!")) {
         if (!message.replace(/^!+/, "").trim() && !attached.length) return;
         if (attached.length || explicitShell.current?.trim() !== message.trim())
@@ -1253,6 +1261,8 @@ export function Composer({
         return;
       }
       await route(message, attached, intent);
+      // A turn may have run meanwhile, and a new draft may hold the same paste, put back from the kill ring.
+      dropPastes(shown, pastes, [messageField()?.value, queueOf(id).editing?.held.text].join("\n"));
     } catch (error) {
       report(error);
       // PromptInput restores rejected messages and their uploads. A completed turn never rejects here.
@@ -1370,12 +1380,13 @@ export function Composer({
 
   // The queue goes one message at a time while the agent is idle and nothing holds it.
   const inFlight = useRef(false);
+  const sendingNow = useRef(false);
   const deferredCommand = useRef<string | null>(null);
   const [tick, kick] = useState(0);
   const pump = useRef({ sendNow, leavesForBot, leavesAsSide, report, shell });
   pump.current = { sendNow, leavesForBot, leavesAsSide, report, shell };
   useEffect(() => {
-    if (offline || preparing || cloneReason || inFlight.current) return;
+    if (offline || preparing || cloneReason || inFlight.current || sendingNow.current) return;
     const entry = nextToSend(queue, !busy);
     if (!entry || (entry.shell && (panel || waiting || request))) return;
     inFlight.current = true;
@@ -1476,6 +1487,38 @@ export function Composer({
     // An agent that cannot be steered ends its turn for this message; the rest of the queue follows it.
     if (busy) void cancelTurn(id, true).catch(report);
   };
+  /**
+   * The CLI's Ctrl+Enter: the draft and everything that waits go into the running turn at once; a command or subagent
+   * goes on in the background. False for a shell or slash command, which only joins the queue, as in the CLI.
+   */
+  const sendAllNow = async (message: string, attached: PromptFile[]) => {
+    const waiting = queueOf<PromptFile>(id).entries;
+    const command = message.trimStart().startsWith("!") || (isCommand(message) && !attached.length);
+    if (command) return false;
+    if (sendingNow.current) throw new Error("The waiting messages are already on their way.");
+    if (attached.length || !waiting.every(steerable)) {
+      // Files and commands need a turn of their own: this one ends for them, and the queue goes on.
+      if (message.trim() || attached.length) enqueue(message, attached);
+      dispatch({ type: "resume" });
+      // The message waits in the queue now, so a refused stop must not put it back in the field too.
+      await cancelTurn(id, true).catch(report);
+      return true;
+    }
+    sendingNow.current = true;
+    try {
+      await sendAllWaiting<PromptFile>(
+        id,
+        message,
+        toSession,
+        (entry) => steerable(entry) && !steering.current.has(entry.id),
+      );
+    } finally {
+      sendingNow.current = false;
+      // Messages written meanwhile waited for this.
+      if (active.current) kick((count) => count + 1);
+    }
+    return true;
+  };
   const steerQueued = () => {
     const first = queue.entries[0];
     if (first) sendEntryNow(first);
@@ -1545,7 +1588,7 @@ export function Composer({
   const saveEdit = () => {
     const editing = queue.editing;
     if (!editing) return;
-    const value = (messageField()?.value ?? text).trim();
+    const value = expandPastes(messageField()?.value ?? text, pastes).trim();
     const over = lengthProblem(value);
     if (over) {
       report(over);
@@ -1576,7 +1619,12 @@ export function Composer({
       saveEdit();
       return;
     }
-    const over = lengthProblem(input.text);
+    if (intent === "now" && !input.text.trim() && !input.files.length) {
+      setProblem("");
+      void sendAllNow("", []).catch(report);
+      return;
+    }
+    const over = lengthProblem(expandPastes(input.text, pastes));
     if (over) {
       input.announce(over);
       return;
@@ -1620,7 +1668,7 @@ export function Composer({
     if (!taken) return;
     setStashOpen(false);
     setNotice("");
-    const next = restoreInto(input.text, taken.entry.text);
+    const next = restoreInto(input.text, foldPastes(taken.entry.text, pastes));
     flushSync(() => setText(next));
     withField((field) => {
       field.focus();
@@ -1655,7 +1703,7 @@ export function Composer({
       return;
     }
     const refused = stash.add({
-      text: input.text,
+      text: expandPastes(input.text, pastes),
       files: input.files.map((file) => file.file),
       session: id,
       environment: stashEnvironment,
@@ -1707,6 +1755,8 @@ export function Composer({
       });
   };
 
+  // The CLI's keys for a running turn: it is this session's, it takes messages and asks for nothing.
+  const live = served && busy && !request && !queue.editing && !offline;
   useComposerHotkeys({
     root,
     working: busy,
@@ -1714,6 +1764,7 @@ export function Composer({
     mac,
     onStop: stopTurn,
     onSteerQueued: steerQueued,
+    onSendNow: live ? () => send("now") : undefined,
   });
 
   // The pickers fold into one menu in a narrow composer. It measures itself: a narrow pane of a wide window folds too.
@@ -1741,7 +1792,7 @@ export function Composer({
   // why it did not go out.
   const hidden = offline && request?.kind !== "question";
   const shortcut = sendShortcutOf(sendShortcut, enterSends);
-  const over = lengthProblem(text);
+  const over = lengthProblem(expandPastes(text, pastes));
 
   return (
     <div
@@ -1940,7 +1991,7 @@ export function Composer({
       <QueueList
         state={queue}
         sendNowTitle={sendNowTitle}
-        shortcut={mac ? "ctrl+enter" : "ctrl+shift+enter"}
+        shortcut={mac ? (live ? "mod+shift+enter" : "ctrl+enter") : "ctrl+shift+enter"}
         onSendNow={sendEntryNow}
         onEdit={editEntry}
         onCancelEdit={cancelEdit}
@@ -1958,6 +2009,7 @@ export function Composer({
       <PromptInput
         aria-label="Composer"
         data-cli-worktree={served && commands.some((c) => c.name === "worktree") ? "" : undefined}
+        data-cli-turn={live ? "" : undefined}
         disabled={!!fresh.held}
         value={text}
         onValueChange={(value) => {
@@ -2006,20 +2058,44 @@ export function Composer({
             if (!event.repeat) void recallFollowUps();
             return;
           }
+          if (live && matchesKeyboardEvent(key, "Control+B")) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (key.repeat) return;
+            setProblem("");
+            void sessionAction(id, "background", "")
+              .then((reply) => setNotice(reply.text))
+              .catch((error: unknown) => setNotice(error instanceof Error ? error.message : String(error)));
+            return;
+          }
+          if (isOptionKey(key, "P", "π", mac)) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!key.repeat) runModelCommand("ade::PickModel", id);
+            return;
+          }
           const action =
             key.key === "?" && !key.ctrlKey && !key.metaKey && !key.altKey && !event.target.value
               ? "hotkeys"
               : matchesKeyboardEvent(key, "Mod+Shift+B")
                 ? "worktree"
-                : matchesKeyboardEvent(key, "Control+P")
+                : isOptionKey(key, "Shift+P", "∏", mac)
                   ? "model"
-                  : matchesKeyboardEvent(key, "Shift+Tab") &&
-                      !(
-                        richText &&
-                        indentLines(event.target.value, event.target.selectionStart, event.target.selectionEnd, true)
-                      )
-                    ? "effort"
-                    : null;
+                  : isOptionKey(key, "O", "ø", mac)
+                    ? "fast"
+                    : isOptionKey(key, "T", "†", mac) ||
+                        (matchesKeyboardEvent(key, "Shift+Tab") &&
+                          !(
+                            richText &&
+                            indentLines(
+                              event.target.value,
+                              event.target.selectionStart,
+                              event.target.selectionEnd,
+                              true,
+                            )
+                          ))
+                      ? "effort"
+                      : null;
           if (!action || !commands.some((c) => c.name === action)) return;
           event.preventDefault();
           event.stopPropagation();
@@ -2028,7 +2104,7 @@ export function Composer({
             void runCommand("/" + action).catch(report);
             return;
           }
-          void sessionAction(id, "command", "/" + action + " --cycle")
+          void sessionAction(id, "command", "/" + action + (action === "fast" ? "" : " --cycle"))
             .then((reply) => {
               if (reply.text) prompt.current?.announce(reply.text);
             })
@@ -2076,8 +2152,8 @@ export function Composer({
             sending={sending}
             commands={commands}
             busy={waiting}
-            run={runCommand}
-            wait={waitForTurn}
+            run={(command) => runCommand(canonicalCommand(expandPastes(command, pastes)))}
+            wait={(command) => waitForTurn(expandPastes(command, pastes))}
             report={report}
             working={working}
             occupied={busy}
@@ -2112,6 +2188,7 @@ export function Composer({
           }
           id={id}
           served={served}
+          pastes={pastes}
           working={working}
           busy={busy}
           cloneReason={cloneReason}
@@ -2161,6 +2238,7 @@ export function Composer({
           onSend={send}
           onArm={armIntent}
           onStop={stopTurn}
+          vim={served && hostPreferences?.vim}
           onResume={() => dispatch({ type: "resume" })}
           onUpdate={saveEdit}
           onSteerQueued={steerQueued}
@@ -2219,6 +2297,7 @@ type SurfaceProps = {
   acceptsAudio: boolean;
   id: string;
   served: boolean;
+  pastes: Pastes;
   /** A turn runs. */
   working: boolean;
   /** A turn runs, or a message is on its way. */
@@ -2263,6 +2342,7 @@ type SurfaceProps = {
   onSend: (intent: SendIntent) => void;
   onArm: (alternate: boolean) => void;
   onStop: () => void;
+  vim?: boolean;
   onResume: () => void;
   onUpdate: () => void;
   onSteerQueued: () => void;
@@ -2283,6 +2363,7 @@ function Surface({
   acceptsAudio,
   id,
   served,
+  pastes,
   working,
   busy,
   cloneReason,
@@ -2323,6 +2404,7 @@ function Surface({
   onSend,
   onArm,
   onStop,
+  vim,
   onResume,
   onUpdate,
   onSteerQueued,
@@ -2477,6 +2559,7 @@ function Surface({
         />
       )}
       <PromptInputAttachments />
+      <ImagePreviews />
       <PromptInputBody hidden={collapsed}>
         <TerminalContextInlineChip text={text} remove={removeCitation} />
         <CitationsRow
@@ -2498,6 +2581,7 @@ function Surface({
           working={busy}
           pristine={pristine}
           queued={queued}
+          pastes={pastes}
           editing={editing}
           request={request}
           suggestion={suggestion}
@@ -2510,6 +2594,7 @@ function Surface({
           onStash={onStash}
           onStop={onStop}
           report={report}
+          vim={vim}
         />
       </PromptInputBody>
       {over && (
@@ -2618,14 +2703,7 @@ function Request({
   /** Told where a question answered in writing shows the composer's controls, and which field the answer is. */
   controlsSlot: (host: AnswerSlot["host"], field: AnswerSlot["field"]) => void;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const reply = (value: unknown) => answer(id, request.request, value);
-  const panel = usePermissionKeys(
-    request.kind === "permission" ? request.options : null,
-    busy,
-    (choice) => void choose(choice),
-  );
   const secret = request.kind === "question" ? secretRequest(request.schema) : null;
   if (secret && request.kind === "question")
     return <SecretRequestCard session={id} reason={request.message} request={secret} onReply={reply} />;
@@ -2644,61 +2722,7 @@ function Request({
         />
       </Suspense>
     );
-  const choose = async (optionId: string) => {
-    if (busy) return;
-    setError("");
-    setBusy(true);
-    try {
-      await reply({ outcome: { outcome: "selected", optionId } });
-      if (request.options.some((option) => option.id === optionId && option.kind === "reject_once"))
-        notify({ type: "warning", title: "Denied " + request.title });
-    } catch (error) {
-      setError(String(error));
-      setBusy(false);
-    }
-  };
-  const hooks = pushHooks(request.tool);
-  return (
-    // Composite the approval separately while it is visible. Repainting the transcript behind it
-    // must not change the antialiased edges of the permission buttons.
-    <div
-      role="group"
-      ref={panel}
-      tabIndex={-1}
-      aria-label={request.subagent ? request.subagent + " · " + request.title : request.title}
-      className="flex shrink-0 flex-wrap items-center gap-2 text-sm will-change-transform"
-    >
-      <span className="min-w-0 flex-1 break-words">
-        {request.subagent && (
-          <strong>
-            <bdi>{request.subagent}</bdi> ·{" "}
-          </strong>
-        )}
-        {request.title}
-      </span>
-      {hooks && (
-        <div className="order-first max-h-40 w-full overflow-y-auto">
-          <PushHooks hooks={hooks} />
-        </div>
-      )}
-      {request.options.map((option) => (
-        <Button
-          key={option.id}
-          size="sm"
-          disabled={busy}
-          variant={option.kind.startsWith("allow") ? "primary" : "secondary"}
-          onClick={() => void choose(option.id)}
-        >
-          {option.name || option.id}
-        </Button>
-      ))}
-      {error && (
-        <p role="alert" className="w-full text-danger">
-          {error}
-        </p>
-      )}
-    </div>
-  );
+  return <PermissionCard request={request} onReply={reply} />;
 }
 
 // A slash command is a private control, even when a model is streaming. Do not put

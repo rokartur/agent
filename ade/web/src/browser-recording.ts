@@ -86,6 +86,9 @@ export async function saveVideo(chunks: Blob[], frames: number, save = saveDownl
   return save(new Uint8Array(await blob.arrayBuffer()));
 }
 
+/** How long a stopped recording waits for its first encoded picture. */
+const FIRST_DATA_MS = 5000;
+
 // One request at a time. Never queue screenshots behind a busy or navigating tab.
 export function recordTab(
   id: string,
@@ -119,15 +122,27 @@ export function recordTab(
     finish = resolve;
   });
   const trackPointer = opts.cursor || opts.clicks;
+  let close = () => {};
   const halt = (error?: unknown) => {
     if (stop) return;
     stop = true;
     failure = error;
     clearTimeout(timer);
     if (trackPointer) void pointer(id, false).catch(() => {});
-    if (recorder?.state === "recording") recorder.stop();
-    else finish();
-    stream?.getTracks().forEach((track) => track.stop());
+    let repaint: number | undefined;
+    let giveUp: number | undefined;
+    close = () => {
+      clearInterval(repaint);
+      clearTimeout(giveUp);
+      if (recorder?.state === "recording") recorder.stop();
+      else finish();
+      stream?.getTracks().forEach((track) => track.stop());
+    };
+    if (bytes || error || recorder?.state !== "recording") return close();
+    // On a slow computer the first picture is drawn but not encoded yet. The stream takes a picture only when the
+    // canvas is painted, so it is painted again until the encoder has one.
+    repaint = window.setInterval(() => ctx.drawImage(canvas, 0, 0), 100);
+    giveUp = window.setTimeout(() => close(), FIRST_DATA_MS);
   };
   const tick = async () => {
     const before = performance.now();
@@ -149,7 +164,8 @@ export function recordTab(
             chunks.push(event.data);
             bytes += event.data.size;
           }
-          if (bytes >= limit) halt();
+          if (stop && event.data.size) close();
+          else if (bytes >= limit) halt();
         };
         recorder.onerror = () => halt(new Error("Video encoding failed."));
         recorder.onstop = finish;

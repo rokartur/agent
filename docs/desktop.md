@@ -10,9 +10,85 @@ Use **Ctrl+R** or type `/history` to search previous prompts across sessions. Pr
 
 When you use `/compact`, the shared session shows the summary below the divider. The context meter resets to zero until the next request measures the shorter conversation. The session cost stays visible when pricing is available.
 
+To go back in an Agent CLI session, type `/rewind` or press Escape twice in an empty composer, and pick a prompt. **Revert files too** removes it with everything after it and puts the files back, **Revert and keep changes** removes only the messages, **Revert only files** keeps the conversation, and **Summarize from here** puts a summary in place of the removed messages. The model writes it, so a long conversation can take minutes. **Cancel** stops it and changes nothing. The summary goes out with your next message, also after you restart Agent. Files you edited after the agent stay as you left them. During a turn the command waits for the end.
+
+The composer takes the terminal's other names too: `/new`, `/rename`, `/branch`, `/add-dir`, `/approvals`, `/cost`, `/diff` and `/ps`. `/cd <path>` moves the session to another folder with its conversation, and `/stats` opens **Usage**.
+
+When auto mode denies a call, type `/auto-review` and allow it once or for this session. `/permissions` lists the calls you allowed for this session and takes an approval back.
+
+These commands of the terminal work in the composer too, during a turn as well:
+
+- `/status` shows the version, session, model, account, permissions, MCP servers and context. `/hooks` lists the hooks the session loaded.
+- `/sandbox` limits what the agent's shell commands can write and whether they reach the network. The same choices are in **Settings → Tools**, under **Agent permissions**.
+- `/agents` lists subagents, creates one and opens its file for editing.
+- `/vim` switches the message field to Vim keys. Escape then goes to NORMAL first, and only a second Escape stops the turn. The setting is also in **Settings → Chat → Editing keys**.
+
+`/init` writes or completes `AGENTS.md`. Sent during a turn, it waits for the turn to end. Put your own prompt in `~/.agents/prompts/init.md` to replace the built-in one.
+
+If a project's `AGENTS.md` or `CLAUDE.md` imports files from outside the project with `@path`, sessions leave them out until you answer. Open **Settings → Tools** with the project's conversation open and choose **Import files** or **Don't import** under **This project**. The answer applies to new sessions, in the terminal too.
+
 Expand **Worked for** to see why auto mode allowed or denied a tool call. A completed foreground agent also reports its status, call count, elapsed time and token usage when available.
 
+A finished edit shows its diff under the call. Longer diffs end with **+N lines**, which opens the rest. Set `"inline_diffs": false` in `~/.agents/settings.json` to hide them in the terminal and the window.
+
+After a turn, an empty composer can suggest the next prompt in gray. Press Tab to take it, or type your own. The suggestion comes from the session's small model as a short request of its own. Set `"prompt_suggestions": false` in the same file to stop it.
+
 For work on another computer, see [Remote sessions](remote-sessions.md).
+
+## Edit a message with the terminal's keys
+
+The message field knows the keys of `agent` in a terminal:
+
+| Keys | What they do |
+| --- | --- |
+| Ctrl+P, Ctrl+N | The previous and the next prompt of this conversation. In a longer draft they move between its lines. |
+| Ctrl+S | Sets the draft aside. In an empty field it brings the draft back. |
+| Ctrl+Y, then Option+Y (Alt+Y) | Puts back the text you removed last with Ctrl+W, Ctrl+U, Ctrl+K or a word deletion, then the ones before it. |
+| Option+D (Alt+D), Ctrl+Delete | Removes the next word. |
+| Ctrl+_ | Undoes the last edit. |
+
+In a session of `agent`, these work too:
+
+| Keys | What they do |
+| --- | --- |
+| Option+T (Alt+T) | The next effort level |
+| Option+P (Alt+P) | The model picker |
+| Option+Shift+P (Alt+Shift+P) | The next pinned model |
+| Option+O (Alt+O) | The next speed, as `/fast` |
+| Ctrl+B during a turn | The running command or subagent goes on in the background. |
+| Ctrl+X Ctrl+S during a turn, on macOS also Ctrl+Enter | The draft and every waiting message reach the model at once. A message with files, or a waiting command, ends the turn first. An older Agent CLI on another computer reads them after its current step. |
+
+On Windows and Linux the window's own shortcuts come first: Ctrl+P opens a file and Ctrl+N starts a session. To use them in the message field, remove those shortcuts in **Settings → Keyboard shortcuts**. Ctrl+B belongs to the field during a turn and toggles the sidebar otherwise.
+
+A paste of more than 3 lines shows as one tag, `[Pasted text #1 +12 lines]`, and the message carries the whole text. With the caret at the tag, a box over the field shows the first lines. Paste the same text again or double-click the tag to put it all in the field. A key that deletes a word takes the whole tag, and Copy and Cut give the text it stands for. **Paste as Text** never makes a tag.
+
+## Answer a question or an approval with the keyboard
+
+When the agent asks a question, pick an answer with its number or with the arrow keys and Enter. The number after the last option, or typing anything while an option has the focus, starts an answer of your own. In that field, Enter confirms and Shift+Enter, Option+Enter (Alt+Enter) or Ctrl+J starts a new line. On macOS, Ctrl+P and Ctrl+N move through the options too.
+
+With more than one question, Tab, Shift+Tab and the left and right arrows change the question. After the last one, **Review your answers** lists what you picked and which questions you skipped. Choose **Submit answers** to send them, or **Cancel** to give none. Escape, or **Cancel**, ends the turn: tell the agent what you want in your next message.
+
+When the agent asks before it runs a tool:
+
+| Keys | What they do |
+| --- | --- |
+| 1 or Y | Allows it once. |
+| 2 or A | Allows it for this session. |
+| 3 or N | Rejects it and ends the turn. |
+| 4 | Rejects it with a note that says what to do instead. The agent goes on from your note. |
+| Tab | Adds a note to the answer that has the focus. |
+
+Page Up, Page Down and the mouse wheel scroll a question or a command that is taller than its box. The answers stay on screen.
+
+## Use the panels of a CLI session
+
+These commands of `agent` open a panel in a session's message field:
+
+- **`/resume`** lists the saved sessions. For the selected one, Space or Ctrl+P shows its last messages, Ctrl+R renames it and Ctrl+D deletes it after you confirm. Ctrl+A changes between this folder and all of them, and Ctrl+B shows only the sessions of the branch you are on. A session that is open somewhere can't be deleted.
+- **`/model`** has a tab for each provider. Shift+Tab goes to the next one.
+- **`/memory`** opens the selected document in the editor with Enter, Ctrl+E or Ctrl+G.
+
+A pasted picture shows a thumbnail above the message. Choose it to see the whole picture, and press Escape to close it.
 
 ## Update everything at once
 
@@ -27,6 +103,8 @@ The app never installs an older version. To go back, [choose a version](features
 ## Schedule a task
 
 Open **Settings → Scheduled tasks** and choose **New task**. A one-time task uses the local date and time. Recurring schedules follow the clock on the computer running Agent. If Agent is closed when a task is due, it runs once when Agent next opens, even if several intervals passed.
+
+**Upcoming runs** lists the next ten runs of the coming seven days. **Postpone…** moves the next run of a task once, and **Skip next** leaves it out. The schedule itself stays.
 
 A webhook task runs when a program sends a POST request to its address. Turn on **Receive webhooks on this computer** to start the listener on 127.0.0.1. Keep the address private. **Rotate** invalidates the old address. **Deliveries** shows which requests were accepted, filtered or rejected.
 
@@ -133,7 +211,7 @@ For GitHub, Agent checks merge queue membership separately from auto-merge. It i
 
 New threads run on Agent or Antigravity. A thread started earlier with another agent still opens. To offer every agent again, set `"providers": {"showAll": true}` in `~/.agents/app/settings.json`.
 
-In **Settings → Providers → Agent**, sign in to several subscriptions or save several API keys, and order them. When one account hits its limit, Agent moves to the next. Antigravity keeps its own list of accounts and does the same.
+In **Settings → Providers → Agent**, sign in to several subscriptions or save several API keys, and order them. A new thread starts on the first account of its provider, or on the one you choose in **Default account for** below the list; that account shows **Used first**. When one account hits its limit, Agent moves to the next. An OpenAI key goes under **OpenAI (Codex models)** to use it for the models of a ChatGPT subscription. Antigravity keeps its own list of accounts and does the same.
 
 The welcome page signs you in to Antigravity after installing it: open the Google link, paste the code from the page, and Agent starts a test session before it shows **Ready**.
 
@@ -208,6 +286,10 @@ Agent renders a closed `ui` code block as a report. A row of values stacks when 
 ```
 
 A report can also contain Markdown, a timeline, a sparkline or a chart. The first row of a chart names its series. While the block is arriving, you can read the source. If a node is invalid, you can copy the source and read the error below it.
+
+## Use the app of an MCP server in a reply
+
+A tool of a Codex session's MCP server can show an app under its call. The app asks before it runs a tool that changes something, sends a message, opens a link or saves a file. What it tells the agent goes with your next messages, also after the agent or Agent itself restarts. `/clear` in a Codex session ends that: the messages stay above a **New session** line, and Codex starts anew without them and without what the apps said. An app above the line stays usable but can no longer tell the agent anything. To go on with the earlier conversation, fork it from a reply above the line.
 
 ## Check usage
 
@@ -373,11 +455,25 @@ A forwarded port cannot ask for a password or a code. For such a host it works w
 
 ## Pair another device
 
-Client access starts off. Open **Settings → Sharing & access** and review the address before turning it on. The listener binds to this computer's loopback interface. To use it from another device, you need a route to the listener such as an SSH forward or an HTTPS proxy you control. Adding an address in Settings tells Agent which name to accept. You still need to set up the route.
+Client access starts off. Open **Settings → Sharing & access** and review the address before turning it on. The listener binds to this computer's loopback interface. To use it from another device, you need a route to the listener such as an SSH forward or an HTTPS proxy you control. Adding an address in Settings tells Agent which name to accept. You still need to set up the route. On a network you trust you can turn on network access instead.
 
 Choose **Create link**. Review the permissions, select the address the device will use, then scan the QR code on the device. Keep the link and code private. Each link works once and expires in five minutes. Under **Authorized clients**, revoke a device if it is lost or you want to change its permissions.
 
 **Change pull requests and issues** lets the device file, edit, comment on, close and merge on the repository's host, as you. Without it the device only reads them. A device you paired before this permission existed does not have it, so pair it again to add it.
+
+### Reach this computer over your local network
+
+With client access on, turn on **Network access** and read what it opens. Agent then listens on this computer's address on your network as well, for example `http://192.168.1.20:41234`. Choose that address in **Create link** and scan the QR code with a device on the same network.
+
+The connection is plain HTTP. Others on the network can read your sessions and copy the key that keeps the device paired, so use this only on a network you trust. Elsewhere, use Tailscale HTTPS or an SSH forward.
+
+- Turning it on or off restarts the listener and disconnects the devices that are connected. Turning client access off turns network access off too.
+- If this computer is on several networks, choose the ones to open. Public addresses, your tailnet and most VPNs are not listed. Some VPNs look like a network adapter, so check the name beside each address.
+- Agent opens the port only on the networks you allowed. It knows a network by its address range and its router. When this computer joins another one, or you replace the router, the port stays closed until you choose **Allow this network**. A network without a router is known by its range alone.
+- A device paired this way connects on that network only. If your router gives this computer another address, pair the device again, or reserve an address for this computer in the router.
+- Terminals, other apps (MCP) and linked computers do not work over it. They need HTTPS or this computer itself.
+
+If the page does not open, check that this computer's firewall lets Agent accept connections.
 
 ### Organize sessions from the device
 
@@ -390,7 +486,7 @@ Without a connection, pin, settle and archive wait on the device. The row shows 
 A terminal can run programs and change files with your operating system privileges, including files outside the project. Only grant this to a browser you control.
 
 1. With client access on, choose **Allow terminal pairing** and confirm.
-2. Choose **Create terminal link**. Review the separate grant for reading sessions and running shell commands. Confirm and use the link over HTTPS or loopback.
+2. Choose **Create terminal link**. Review the separate grant for reading sessions and running shell commands. Confirm and use the link over HTTPS or loopback, not over the local network.
 3. On the device, open a session in a trusted project and choose its terminal. Private sessions and sessions with a permission limit cannot open a device terminal.
 
 Under **Device terminals**, end one shell or all of them. Ending a shell can lose unsaved work. **Turn off terminal access** also cancels unused terminal links and revokes devices paired for terminal access. Ordinary device pairings stay in place.
@@ -434,6 +530,24 @@ Before a download Agent looks for the same file in the Hugging Face cache. **Use
 Both computers need Agent. On the one to link to, turn on client access and add an address the other can reach. Then open **Settings → Environments → Linked environments**, turn it on and choose **Invite…** and **Create code**. **Copy pairing link** beside the address gives you an `agent://pair` link. Open it on the other computer within five minutes and choose **Link computer**. The code in the link works once, so keep the link private. If linked environments are off there, the question says so and your answer turns them on. Agents then start sessions on the linked computer that ask before commands and file changes. You can change this access in the same settings.
 
 You can also enter the address and the code by hand under **Link…**.
+
+## Change settings on linked computers
+
+Turn on **May change this computer's settings** when you create the code, on the computer to be changed. It is off by default, and links made before this version do not have it. **Stop** beside the linked computer takes the right back. To give it again, make a new code.
+
+On the other computer, open Settings and choose a scope beside **Applying settings for**:
+
+- **All computers** changes a setting on each of them. **Mixed** marks one that they hold differently, with the value of each under it.
+- One computer changes that one alone.
+- A project changes it on every computer that has it, and a checkout on one. The value is kept for that project and wins over the computer's own `settings.json`. **Reset** takes it away again.
+
+The page names each computer that a change did not reach, and why. A computer that is offline keeps its values, and Agent does not try again later. A computer with an older version of Agent says that it cannot be changed from here.
+
+The level of the link holds for settings too. A read-only link changes none. Environment variables, setup and cleanup scripts, project scripts, files shared with worktrees and MCP servers need full access, as does letting agents use the browser or opening the preview tunnel. An agent cannot be set to start in a looser permission mode than the link has. The computer that is changed checks all of this, and its organization's policy wins.
+
+Program paths, launch arguments, an agent's own environment and folders are changed only on the computer itself. The value of an environment variable is not shown: you see that it is set, and can name where that computer keeps it with `keychain:<service>` or `op://vault/item/field`. An MCP server shows its name, and with full access its host or program, but not the rest of its address or its arguments. Scripts show only with full access; a lower one shows that a script is set. Agent masks what looks like a secret in a script and does not send it, but it cannot recognize every secret, so keep them out of scripts.
+
+The language and whether the thread details card shows belong to the window, so no other computer changes them. Agent moves your earlier choices there once, out of `settings.json`.
 
 ## Open Agent from a link
 
@@ -516,10 +630,12 @@ A setting with `"locked": true` cannot be changed. Settings shows **Managed by O
 | Limit | Effect |
 | --- | --- |
 | `maxRuntimeMode` | The loosest permission mode: `plan`, `approval-required`, `auto-accept-edits`, `auto` or `full-access`. A session set to start in a looser mode ends in an error and sends no prompt. Program paths, folders, launch arguments and environment variables of providers become read-only, and agents that run in their own terminal do not start. |
-| `clients` | Who may use Agent: `desktop` for the window, `local-browser` for clients on this computer's own address, `remote` for clients on an added address. An SSH forward arrives on the computer's own address. A client that is no longer allowed is unpaired. |
+| `clients` | Who may use Agent: `desktop` for the window, `local-browser` for clients on this computer's own address, `remote` for clients on an added address or on the local network. An SSH forward arrives on the computer's own address. A client that is no longer allowed is unpaired. |
 | `webhookTasks`, `previewTunnel`, `worktreeLayoutCommands`, `linkedEnvironments`, `telemetry` | `false` turns the feature off, whatever the user or a project sets. |
 | `providers.allowedDrivers` | The provider IDs people may use, such as `["codex", "claudeAgent"]`. |
 | `updates.mode`, `updates.allowNightly`, `updates.feedUrl` | `"off"` stops updates and `"auto"` keeps the user from turning them off. `false` removes the Pre-release channel. An HTTPS folder of yours replaces the public release feed. |
 | `browserCookieImport` | `false` forbids importing cookies from another browser. |
+
+On Windows any managed policy turns WSL off in Agent: distributions are not listed, added, checked or set up. The policy of Windows does not hold for the agent inside a distribution.
 
 The app's executable checks a policy without opening a window: `policy check <file>` reports what is wrong with it, `policy show` prints the installed one, `policy settings` lists the settings it can hold, and `policy templates <dir> --policy <file>` writes an MDM profile and the Group Policy templates. Restart Agent after changing a policy.

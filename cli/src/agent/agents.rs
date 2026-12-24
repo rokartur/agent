@@ -150,9 +150,14 @@ pub fn resolve_model_alias(spec: &str, catalog: &[Model], default_model: &str) -
     None
 }
 
+/// The file name a new definition gets.
+pub fn clean_name(name: &str) -> String {
+    name.trim().chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect()
+}
+
 /// Creates a starter `~/.agents/agents/<name>.md` definition file.
 pub fn create_template(home: &Path, name: &str) -> Result<PathBuf, String> {
-    let clean: String = name.trim().chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
+    let clean = clean_name(name);
     if clean.is_empty() {
         return Err("Agent name must contain letters, digits, '-' or '_'.".into());
     }

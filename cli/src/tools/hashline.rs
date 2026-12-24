@@ -1004,6 +1004,13 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "foo(foo)\n");
         anchors.replace_match(Path::new("/"), &json!({"file_path": path, "old_string": "foo", "new_string": "bar", "replace_all": true})).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "bar(bar)\n");
+        // In a batch each edit says for itself, and one ambiguous edit leaves the file alone.
+        let batch = |all: bool| json!({"file_path": path, "edits": [{"old_string": "bar", "new_string": "fig", "replace_all": true}, {"old_string": "fig", "new_string": "pear", "replace_all": all}]});
+        let error = anchors.replace_match(Path::new("/"), &batch(false)).unwrap_err();
+        assert!(error.contains("[E_AMBIGUOUS] old_string occurs 2 times"), "{error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "bar(bar)\n");
+        anchors.replace_match(Path::new("/"), &batch(true)).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "pear(pear)\n");
     }
 
     #[test]

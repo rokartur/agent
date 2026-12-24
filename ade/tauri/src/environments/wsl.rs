@@ -6,6 +6,7 @@
 use std::process::Command;
 
 use ade_core::agents::attach;
+use ade_core::policy::Policy;
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
@@ -16,6 +17,12 @@ pub struct Distro {
     /// 1 or 2.
     pub version: String,
     pub default: bool,
+}
+
+/// This computer's policy does not hold for the agent inside a distribution, so a managed computer uses none, as in
+/// T3 Code.
+pub fn allowed(policy: &Policy) -> Result<(), String> {
+    if *policy == Policy::default() { Ok(()) } else { Err(format!("{} turned WSL off on this computer. Nothing was changed.", policy.owner())) }
 }
 
 /// A distribution's name, passed after `-d`: it must not be read as another option of `wsl.exe`.
@@ -54,6 +61,8 @@ pub fn distros() -> Result<Vec<Distro>, String> {
     }
     let output = attach::isolated("wsl.exe")
         .args(["--list", "--verbose"])
+        // With it wsl.exe writes UTF-8, which `decode` does not read.
+        .env_remove("WSL_UTF8")
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|error| format!("Cannot run wsl.exe: {error}. Install WSL with `wsl --install`, then refresh."))?;
@@ -92,6 +101,14 @@ mod tests {
             [distro("Ubuntu-24.04", "Running", "2", true), distro("Debian", "Stopped", "2", false), distro("docker-desktop", "Stopped", "2", false), distro("legacy", "Stopped", "1", false)]
         );
         assert!(parse(&decode(&utf16("Windows Subsystem for Linux has no installed distributions.\r\n"))).is_empty());
+    }
+
+    #[test]
+    fn a_managed_computer_uses_no_distribution() {
+        assert_eq!(allowed(&Policy::default()), Ok(()));
+        // Whatever the policy is about: none of it would hold inside the distribution.
+        let policy = ade_core::policy::parse(serde_json::json!({"schemaVersion": 1, "organization": "Orchard", "supportUrl": "https://example.org/help"})).unwrap();
+        assert_eq!(allowed(&policy).unwrap_err(), "Orchard (https://example.org/help) turned WSL off on this computer. Nothing was changed.");
     }
 
     #[test]

@@ -219,6 +219,10 @@ export function BrowserTab({
   const [initial] = useState(initialLocation ?? null);
   /** The tab opened a page, or tried to: where it started no longer matters. */
   const [begun, setBegun] = useState(!!agent);
+  /** The page is closing on the way back to the start page. A busy one takes its time, and the user may type meanwhile. */
+  const [leaving, setLeaving] = useState(false);
+  /** The address asked for while the last page was closing. */
+  const [next, setNext] = useState<{ target: Address; remember: boolean } | null>(null);
   /** What an agent that works with the tab made of it, whoever opened it. */
   const shared = agent ?? agents?.find((other) => other.byUser && other.tab === id);
   const [state, setState] = useState<BrowserState | null>(null);
@@ -323,6 +327,13 @@ export function BrowserTab({
     timers.current.notice = setTimeout(() => setAttached(""), NOTICE_MS);
   };
   const go = (target: Address, remember = true) => {
+    // It needs a view of its own: the one that is closing takes no page any more.
+    if (leaving) {
+      setNext({ target, remember });
+      setAddress(shownAddress(target));
+      addressField.current?.blur();
+      return;
+    }
     const fresh = !opened;
     // A new view starts as Settings says by now: at its zoom, and at the size its page is then laid out for.
     const start = browserPreferences.get();
@@ -346,6 +357,7 @@ export function BrowserTab({
     // The profile asked for, or this device's default when none is or the one asked for is gone.
     const inProfile = (profile !== undefined && findProfile(start, profile)?.id) || start.defaultProfileId;
     const beside = sessionRef.current ?? null;
+    if (fresh) setViewProfile(inProfile);
     enqueue(async () => {
       try {
         // A new view is silent before its page can play; an open one is made to agree with the panel again.
@@ -366,7 +378,6 @@ export function BrowserTab({
             : { remember, muted: quiet, session: beside },
         );
         sound.current = quiet;
-        if (fresh) setViewProfile(inProfile);
         setOpened(true);
       } finally {
         setArriving(false);
@@ -381,13 +392,27 @@ export function BrowserTab({
       setError(cause instanceof AddressError ? cause.message : message(cause));
     }
   };
-  const home = () =>
+  useEffect(() => {
+    if (!next || leaving) return;
+    setNext(null);
+    go(next.target, next.remember);
+    // `go` is the one of the render that dropped the closed view.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [next, leaving]);
+  const home = () => {
+    const left = address;
+    setLeaving(true);
     enqueue(async () => {
-      await browserAction(id, { kind: "close" });
+      try {
+        await browserAction(id, { kind: "close" });
+      } finally {
+        setLeaving(false);
+      }
       setId(crypto.randomUUID());
       setOpened(false);
       setState(null);
-      setAddress("");
+      // What the user has typed since they left the page is the next address, not the last one's.
+      setAddress((typed) => (document.activeElement === addressField.current && typed !== left ? typed : ""));
       setFinding(false);
       setQuery("");
       setFound(null);
@@ -402,6 +427,7 @@ export function BrowserTab({
       sound.current = null;
       void queryClient.invalidateQueries({ queryKey: ["browser-recent"] });
     });
+  };
 
   const outside = (target: string) => void openLink("", target).catch((cause: unknown) => setError(message(cause)));
   const forget = (page: string | null) =>
@@ -869,11 +895,13 @@ export function BrowserTab({
     opened && shownDevice && area && !replacesPage(problem)
       ? deviceViewportLayout(area, shownDevice, currentZoom)
       : null;
+  // The entries are the same while a page opens and once it is there: one that came in between would move the others
+  // under the pointer, and a click on Start page would clear the history.
   const more = browserMenuEntries({
     opened,
-    devTools: state?.devTools ?? false,
+    devTools: state?.devTools ?? true,
     deviceToolbar: device !== null,
-    profile: opened ? findProfile(preferences, viewProfile)?.name : undefined,
+    profile: opened || arriving ? findProfile(preferences, viewProfile)?.name : undefined,
     agent: !!agent,
     mac: isMac(),
   });

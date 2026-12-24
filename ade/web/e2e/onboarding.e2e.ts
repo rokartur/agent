@@ -8,12 +8,13 @@ import {
   truncateSync,
   utimesSync,
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import type { Page } from "@playwright/test";
 import {
   enableThreadWindows,
@@ -33,7 +34,7 @@ const SIGN_IN_PAGE = "https://claude.ai/oauth/authorize?code=true&state=e2e";
 
 // Logs each call; fails like a registry that refuses, or, with `npm-hang`, runs until stopped.
 const NPM = `echo "$*" >> "$ADE_TEST_DIR/npm.log"
-if [ -f "$ADE_TEST_DIR/npm-hang" ]; then echo $$ > "$ADE_TEST_DIR/npm.pid"; echo "fetching packages"; exec sleep 60; fi
+if [ -f "$ADE_TEST_DIR/npm-hang" ]; then cat /proc/$$/winpid > "$ADE_TEST_DIR/npm.pid" 2>/dev/null || echo $$ > "$ADE_TEST_DIR/npm.pid"; echo "fetching packages"; exec sleep 60; fi
 echo "npm ERR! code E403" >&2
 echo "npm ERR! 403 Forbidden: the test registry refuses installs" >&2
 exit 1`;
@@ -54,6 +55,35 @@ case "$*" in
 esac
 exit 2`;
 
+// npm puts a `.cmd` beside each script for a Unix shell, and Windows runs that one. The others install a program.
+const NPM_MAKES = new Set<string>(["npm", "claude", "claude-agent-acp", "codex"] satisfies Fake[]);
+let shell = "";
+let program = "";
+
+/** Lets Windows run `file`, a script for a Unix shell, by its name: with the shell that comes with Git. */
+function runOnWindows(file: string, name: string) {
+  shell ||= join(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "..", "..", "..", "bin", "sh.exe");
+  if (NPM_MAKES.has(name)) return writeFileSync(`${file}.cmd`, `@"${shell}" "%~dp0${name}" %*\r\n`);
+  if (!program) {
+    program = join(newHome(), "run.exe");
+    const source = `fn main() {
+    let script = std::env::current_exe().unwrap().with_extension("");
+    let ran = std::process::Command::new(r"${shell}").arg(script).args(std::env::args_os().skip(1)).status().unwrap();
+    std::process::exit(ran.code().unwrap());
+}`;
+    execFileSync("rustc", ["--crate-name", "run", "-o", program, "-"], { input: source });
+  }
+  copyFileSync(program, `${file}.exe`);
+}
+
+/** The folders of the system's own programs, git among them. */
+function systemFolders() {
+  if (process.platform !== "win32") return ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+  const root = process.env.SystemRoot!;
+  const git = execFileSync("where", ["git.exe"], { encoding: "utf8" }).split(/\r?\n/)[0]!;
+  return [join(root, "System32"), root, join(root, "System32", "WindowsPowerShell", "v1.0"), dirname(git)];
+}
+
 type Fake = "agent" | "agy" | "codex" | "npm" | "claude" | "claude-agent-acp" | "gh";
 
 /** A home with `fakes` first on PATH, and the launch environment for it. */
@@ -66,10 +96,11 @@ function setUp(fakes: Partial<Record<Fake, string>>, home = newHome()) {
     const file = join(bin, name);
     writeFileSync(file, `#!/bin/sh\n${body}\n`);
     chmodSync(file, 0o755);
+    if (process.platform === "win32") runOnWindows(file, name);
   }
   const env = {
     ADE_ONBOARDING: "on",
-    PATH: [bin, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(":"),
+    PATH: [bin, ...systemFolders()].join(delimiter),
     ADE_FAKE_BROWSER: join(home, "browser.log"),
     ADE_TEST_DIR: dir,
   };
@@ -210,6 +241,49 @@ test("WIN-34: Cancel stops an install that is still running", async ({ launch })
   await expect(agents(app.page).getByRole("button", { name: "Set up Claude Code" })).toBeVisible();
   expect(fake.lines("npm.log")).toHaveLength(1);
   await app.quit();
+});
+
+test("DOC-01: on Windows a folder the installer adds to the saved PATH counts without a restart", async ({
+  launch,
+}) => {
+  test.skip(process.platform !== "win32" || !process.env.CI, "Changes the user's saved PATH: only for a CI runner.");
+  const key = "[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)";
+  const read = `${key}.GetValue('Path', '', 'DoNotExpandEnvironmentNames')`;
+  const powershell = (script: string, value = "") =>
+    execFileSync("powershell.exe", ["-NoProfile", "-Command", script], {
+      encoding: "utf8",
+      env: { ...process.env, ADE_TEST_PATH: value },
+    });
+  // As install.ps1 does: the folder goes to the end of the saved PATH, not to that of any running program.
+  const fake = setUp({
+    npm: `echo "$*" >> "$ADE_TEST_DIR/npm.log"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$ADE_TEST_DIR/add.ps1"`,
+  });
+  const added = join(fake.home, "added");
+  mkdirSync(added);
+  for (const [name, body] of [
+    ["claude", CLAUDE],
+    ["claude-agent-acp", `echo "claude-agent-acp 0.5.0"`],
+  ] as const) {
+    writeFileSync(join(added, name), `#!/bin/sh\n${body}\n`);
+    runOnWindows(join(added, name), name);
+  }
+  writeFileSync(join(fake.dir, "add.ps1"), `${key}.SetValue('Path', "$(${read});${added}", 'ExpandString')\n`);
+  const saved = powershell(`[Console]::Out.Write(${read})`);
+  try {
+    const app = await launch(fake.home, fake.env);
+    await expect.poll(() => route(app.page), { timeout: 20_000 }).toBe("#/welcome");
+    const setUpClaude = agents(app.page).getByRole("button", { name: "Set up Claude Code" });
+    await expect(setUpClaude).toHaveAttribute("title", `Runs ${CLAUDE_INSTALL}`);
+    await setUpClaude.click();
+    // The programs are there only through the new folder. The row goes on to the sign-in in the same window.
+    const steps = agents(app.page).getByRole("list", { name: "Set up Claude Code" });
+    await expect(steps.getByRole("button", { name: "Open claude.ai" })).toBeVisible({ timeout: 30_000 });
+    expect(fake.lines("npm.log")).toHaveLength(1);
+    await app.quit();
+  } finally {
+    powershell(`${key}.SetValue('Path', $env:ADE_TEST_PATH, 'ExpandString')`, saved);
+  }
 });
 
 test("WIN-33: the sign-in page opens only on a click, and the pasted code signs Claude Code in", async ({ launch }) => {

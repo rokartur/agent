@@ -98,7 +98,7 @@ jobs:
         run: rm -rf target/release/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}
 
   # The window on Windows (#480): a release build, its size, and a first frame on the runner's desktop. The tests are
-  # the ones that check Windows' own code: the rest drive sh scripts as fake agents and fake gh.
+  # all of ade-core's and the window's that check Windows' own code: the window's other tests drive sh scripts as fake agents.
   windows:
     timeout-minutes: 60
     strategy:
@@ -149,13 +149,10 @@ jobs:
       # --bench-start prints the milliseconds to the first presented frame and quits, so a window that never draws fails here.
       - if: matrix.task == 'window'
         run: timeout 120 target/release/ade --bench-start
+      # Two targets of one build: the core's own tests, then the window's that check Windows' code.
       - if: matrix.task == 'test'
-        run: >-
-          cargo test --locked --
-          windows::tests local_socket::tests policy:: keychain::tests accent::tests a_command_past_its_limit_is_stopped_with_its_children a_hooked_stop_is_one_working_to_idle_transition a_path_with_two_agent_programs
-          starting_an_open_name_again_reuses_its_terminal_until_it_exits a_peer_message_to_a_thread_arrives_there_as_a_prompt_not_from_the_user
-          only_plain_documents_open_from_a_link skipping_by_hour_and_day_finds_the_minute_a_scan_finds the_triage_prompt_names_the_log stderr_lands_in_the_log
-          a_signed_newer_build_takes_the_place_of_the_running_one a_changed_an_older_or_another_keys_build_is_refused
-          only_a_higher_release_with_the_app_counts windows_starts_the_app_with_the_link_and_follows_it_when_it_moves
+        run: |
+          cargo test --locked --lib
+          cargo test --locked --bins -- a_peer_message_to_a_thread_arrives_there_as_a_prompt_not_from_the_user a_signed_newer_build_takes_the_place_of_the_running_one a_changed_an_older_or_another_keys_build_is_refused only_a_higher_release_with_the_app_counts
       - if: steps.cache.outputs.cache-hit != 'true'
         run: rm -rf target/*/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}

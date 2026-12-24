@@ -124,6 +124,10 @@ export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
               })
             }
             windowAction={(command) => {
+              if (command === "/stats") {
+                go({ name: "usage" });
+                return true;
+              }
               if (!DESKTOP_COMMANDS.has(command)) return false;
               toast({ type: "info", title: `${command} runs in Agent on the computer` });
               return true;

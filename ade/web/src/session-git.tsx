@@ -40,15 +40,25 @@ export function SessionGitPanel({ session, initial, close }: Props) {
   const [selection, select] = useState({ key: "", index: 0 });
   const [opened, open] = useState<FileChange | null>(null);
   const [copy, setCopy] = useState<"working" | "done" | "failed">();
+  // The CLI answers one panel command of a window at a time and refuses the next. The list is read again every few
+  // seconds, so a file clicked meanwhile waits for it, and the other way round.
+  const last = useRef<Promise<unknown>>(Promise.resolve());
+  const ask = (command: string) => {
+    const reply = last.current.then(async () => {
+      const start = performance.now();
+      return { ...(await sessionAction(session, "command", command)), took: performance.now() - start };
+    });
+    last.current = reply.catch(() => {});
+    return reply;
+  };
   const listing = useQuery({
     queryKey: ["session-git", session, instance],
     initialData: { git: initial.git, text: initial.text, interval: 3000 },
     queryFn: async () => {
-      const start = performance.now();
-      const { git, text } = await sessionAction(session, "command", "/git");
+      const { git, text, took } = await ask("/git");
       if (!git) throw new Error("Close this panel and run /git again.");
       // Match the CLI sidebar: wait at least three seconds, and longer for slow repositories.
-      return { git, text, interval: Math.max(3000, Math.ceil((performance.now() - start) * 20)) };
+      return { git, text, interval: Math.max(3000, Math.ceil(took * 20)) };
     },
     refetchInterval: (query) => (query.state.error ? false : (query.state.data?.interval ?? false)),
     staleTime: 3000,
@@ -68,7 +78,7 @@ export function SessionGitPanel({ session, initial, close }: Props) {
     enabled: present,
     queryFn: async () => {
       if (!command?.startsWith("/git diff ")) throw new Error("Select an available file.");
-      return (await sessionAction(session, "command", command)).text;
+      return (await ask(command)).text;
     },
     retry: false,
     gcTime: 0,

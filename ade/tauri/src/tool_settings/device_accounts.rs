@@ -60,10 +60,12 @@ pub enum DeviceAccountEdit {
     },
 }
 
-/// The providers Agent CLI takes a saved API key for: Anthropic, OpenRouter and its `PRESETS` that need a key.
-const KEYS: [&str; 42] = [
+/// The providers Agent CLI takes a saved API key for: Anthropic, OpenRouter, OpenAI beside a ChatGPT subscription (the
+/// CLI's "OpenAI API key", at `OPENAI_BASE_URL`), and its `PRESETS` that need a key.
+const KEYS: [&str; 43] = [
     "anthropic",
     "openrouter",
+    "openai-codex",
     "openai",
     "groq",
     "cerebras",
@@ -283,7 +285,7 @@ mod tests {
         let source = std::fs::read_to_string(models).unwrap();
         let presets: Vec<&str> =
             source.lines().filter_map(|line| line.trim().strip_prefix("Preset { name: \"")).filter(|line| !line.contains("api_key_env: \"\"")).map(|line| line.split('"').next().unwrap()).collect();
-        assert_eq!(KEYS[2..], presets);
+        assert_eq!(KEYS[3..], presets);
     }
     #[test]
     fn pool_credentials_never_return_with_the_account_list() {

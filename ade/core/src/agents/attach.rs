@@ -106,15 +106,18 @@ impl From<async_channel::Sender<Result<(), String>>> for Answer {
 
 struct Pending {
     sent: Instant,
+    /// The answer comes after the model's own, which has no useful limit. The server always gives one, or the connection ends.
+    waits_for_model: bool,
     reply: async_channel::Sender<Result<Value, String>>,
     command: bool,
-    opens_memory: bool,
+    /// The command may answer with a file to edit: a memory document or a subagent.
+    opens_document: bool,
     panel: Option<Value>,
 }
 
 impl Pending {
     fn command(reply: async_channel::Sender<Result<Value, String>>) -> Self {
-        Self { sent: Instant::now(), reply, command: true, opens_memory: false, panel: None }
+        Self { sent: Instant::now(), waits_for_model: false, reply, command: true, opens_document: false, panel: None }
     }
 }
 
@@ -376,6 +379,12 @@ impl Attach {
         result.recv().await.map_err(|_| "Connection lost before confirmation. Check the session before trying again.".to_string())?
     }
 
+    /// The next prompt the session's own small model guesses. None while its `prompt_suggestions` setting is off and from
+    /// an older server.
+    pub async fn prompt_suggestion(&self) -> Option<String> {
+        self.control(json!({"method": "prompt_suggestion"})).await.ok()?["suggestion"].as_str().map(String::from)
+    }
+
     fn dispatch(&self, mut control: Value, reply: async_channel::Sender<Result<Value, String>>) -> Result<(), String> {
         let (id, mut writer) = {
             let mut state = self.state.lock().unwrap();
@@ -390,12 +399,12 @@ impl Attach {
                     return Err("A session command is still running. Wait for its result before starting another.".into());
                 }
                 let mut pending = Pending::command(reply);
-                pending.opens_memory = state.panels && text.starts_with("/memory open ");
-                if text == "/memory" || pending.opens_memory {
+                pending.opens_document = state.panels && ["/memory open ", "/agents new ", "/agents edit "].iter().any(|command| text.starts_with(command));
+                if matches!(text, "/memory" | "/agents") || pending.opens_document {
                     state.edit = None;
                     // A late document must never replace a newer editor's single-use ticket.
                     for previous in state.pending.values_mut() {
-                        previous.opens_memory = false;
+                        previous.opens_document = false;
                     }
                 }
                 pending
@@ -403,7 +412,8 @@ impl Attach {
                 if control["method"] == "save_memory" {
                     state.authorize_save(&mut control)?;
                 }
-                Pending { sent: Instant::now(), reply, command: false, opens_memory: false, panel: None }
+                let waits_for_model = control["method"] == "rewind" && control["scope"] == "summary";
+                Pending { waits_for_model, command: false, ..Pending::command(reply) }
             };
             state.pending.insert(id, pending);
             // Reserve this very connection while checking its ticket. A reconnect
@@ -601,6 +611,52 @@ fn running(home: &Path, session: &str) -> Option<u32> {
     })
 }
 
+/// Idle session servers of the app: the socket of each and what asks it to end.
+#[cfg(any(windows, test))]
+pub struct Servers(Vec<(PathBuf, Value)>);
+
+/// The app's session servers that run in `folder` or below it: `own` knows them by agent session and process id. One in
+/// a turn is an error, and so is a session the user started elsewhere: nothing here said that it would end.
+#[cfg(windows)]
+pub fn servers_in(folder: &Path, own: impl Fn(&str, u32) -> bool) -> Result<Servers, String> {
+    servers_of(&std::env::home_dir().ok_or("No home directory.")?, folder, own)
+}
+
+#[cfg(any(windows, test))]
+fn servers_of(home: &Path, folder: &Path, own: impl Fn(&str, u32) -> bool) -> Result<Servers, String> {
+    let mut servers = Vec::new();
+    for card in std::fs::read_dir(home.join(".agents/peers")).into_iter().flatten().flatten() {
+        let Some(card) = std::fs::read_to_string(card.path()).ok().and_then(|card| serde_json::from_str::<Value>(&card).ok()) else { continue };
+        let Some(pid) = card["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()).filter(|pid| alive(*pid)) else { continue };
+        if !card["cwd"].as_str().is_some_and(|cwd| crate::workspace::inside(cwd, folder)) {
+            continue;
+        }
+        let (session, title) = (text(&card["session"]), text(&card["title"]));
+        let name = if title.is_empty() { &session } else { &title };
+        if card["busy"] == true {
+            return Err(format!("The Agent CLI session \"{name}\" works in this folder. Nothing was removed. Wait for its turn to end."));
+        }
+        if !own(&session, pid) {
+            return Err(format!("The Agent CLI session \"{name}\" is open in this folder, and this app does not end it. Nothing was removed. End it with /exit and try again."));
+        }
+        servers.push((socket(home, pid), json!({"protocol": PROTOCOL, "stop_session": {"session": session, "pid": pid}})));
+    }
+    Ok(Servers(servers))
+}
+
+#[cfg(windows)]
+impl Servers {
+    /// Asks each server to end.
+    pub fn stop(self) {
+        for (socket, request) in self.0 {
+            let Ok(stream) = local_socket::connect(&socket) else { continue };
+            // The server answers right before it ends. Whoever deletes the folder waits for that.
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let _ = writeln!(&stream, "{request}").and_then(|()| BufReader::new(&stream).read_line(&mut String::new()));
+        }
+    }
+}
+
 #[cfg(unix)]
 fn alive(pid: u32) -> bool {
     unsafe { libc::kill(pid as i32, 0) == 0 }
@@ -659,7 +715,7 @@ pub fn isolated(program: &str) -> Command {
         command
     }
     #[cfg(windows)]
-    super::onepassword::child_command(program)
+    super::command(program)
 }
 
 /// sh starts the server in the background and exits, so the server is no child of the window and outlives it.
@@ -685,10 +741,13 @@ fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(String, Strin
 
 /// A child outlives the window on Windows; on a hidden console of its own, as `agent serve` starts its own servers.
 #[cfg(windows)]
-fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(String, String)>) -> Result<u32, String> {
+pub(super) fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(String, String)>) -> Result<u32, String> {
     use std::os::windows::process::CommandExt as _;
     use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
-    let child = super::onepassword::child_command(program)
+    let start = super::how_to_start(program, &env);
+    let child = super::onepassword::child_command(&start.program)
+        .args(start.args)
+        .envs(start.env.iter().copied())
         .envs(env)
         .arg("serve")
         .args(args)
@@ -848,14 +907,28 @@ fn read(server: &Server, mut reader: Reader, writer: &Mutex<Connection>, state: 
     state.finish_prompt(Err(failure.unwrap_or_else(|| "The session server stopped.".into())));
 }
 
-/// The server again while its process runs, for at most `START_TIMEOUT`.
-fn reconnect(server: &Server, pid: u32, seq: Option<Cursor>, state: &Mutex<State>) -> Option<(Connection, Reader)> {
+/// The server that took over from `pid`: Windows has no exec, so /reload starts one under a pid of its own, which the
+/// old one names here before it exits.
+fn successor(home: &Path, pid: u32) -> Option<u32> {
+    std::fs::read_to_string(socket(home, pid).with_extension("reloaded")).ok()?.trim().parse().ok()
+}
+
+/// The server again while its process or the one that took over runs, for at most `START_TIMEOUT`.
+fn reconnect(server: &Server, mut pid: u32, seq: Option<Cursor>, state: &Mutex<State>) -> Option<(Connection, Reader)> {
     let deadline = Instant::now() + START_TIMEOUT;
     let link = &server.link;
     while Instant::now() < deadline && !state.lock().unwrap().closed {
         let connected = match link {
-            Link::Here(home) if alive(pid) => connect(home, pid, seq, &server.max_mode, server.panels, &server.tools),
-            Link::Here(_) => return None,
+            Link::Here(home) => {
+                // Looked at before the file, which a server that has exited had already written.
+                let running = alive(pid);
+                match successor(home, pid) {
+                    Some(next) => pid = next,
+                    None if running => {}
+                    None => return None,
+                }
+                connect(home, pid, seq, &server.max_mode, server.panels, &server.tools)
+            }
             // shortcut: a host whose server has stopped is retried until the deadline, as the relay's exit does not
             // tell a refusal from a dropped network; give `agent connect` an exit code for refusals if that wait bites.
             Link::On { .. } => relay(link, &["--server", &pid.to_string()], seq.map(|seq| (pid, seq)), &server.max_mode),
@@ -903,7 +976,7 @@ fn apply(state: &mut State, line: &Value) -> Vec<Event> {
         false
     });
     state.pending.retain(|_, pending| {
-        if pending.sent.elapsed() < START_TIMEOUT {
+        if pending.waits_for_model || pending.sent.elapsed() < START_TIMEOUT {
             return true;
         }
         let _ = pending.reply.try_send(Err("Agent did not confirm the action in time. Check the session before trying again.".into()));
@@ -986,7 +1059,7 @@ fn apply(state: &mut State, line: &Value) -> Vec<Event> {
                 // This field is filled only from the local, ephemeral panel event.
                 body.remove("panel");
                 if let Some(mut document) = body.remove("document")
-                    && pending.opens_memory
+                    && pending.opens_document
                     && state.panels
                     && !state.replaying
                     && !state.offline
@@ -1613,7 +1686,7 @@ mod tests {
     fn memory_handles_are_single_use_and_bound_to_the_original_connection() {
         let open = |state: &mut State| {
             let (reply, result) = async_channel::bounded(1);
-            state.pending.insert(9, Pending { opens_memory: true, ..Pending::command(reply) });
+            state.pending.insert(9, Pending { opens_document: true, ..Pending::command(reply) });
             let doc = json!({"ticket":u64::MAX,"path":"/tmp/doc.md","content":"private"});
             apply(state, &json!({"control":{"id":9,"result":{"document":doc}}}));
             result.try_recv().unwrap().unwrap()["document"]["ticket"].as_u64().unwrap()
@@ -1643,6 +1716,23 @@ mod tests {
     }
 
     #[test]
+    fn a_control_times_out_unless_it_waits_for_the_model_and_a_lost_connection_ends_both() {
+        let mut state = State::default();
+        let mut replies = Vec::new();
+        for (id, waits_for_model) in [(1, false), (2, true)] {
+            let (reply, result) = async_channel::bounded(1);
+            state.pending.insert(id, Pending { waits_for_model, sent: Instant::now() - START_TIMEOUT, ..Pending::command(reply) });
+            replies.push(result);
+        }
+        apply(&mut state, &json!({"ping":true}));
+        assert!(replies[0].try_recv().unwrap().is_err());
+        assert!(replies[1].try_recv().is_err() && state.pending.contains_key(&2));
+        state.disconnect();
+        assert!(!matches!(replies[1].try_recv(), Err(async_channel::TryRecvError::Empty)));
+        assert!(state.pending.is_empty());
+    }
+
+    #[test]
     fn only_a_resolution_confirms_the_answer_and_a_lost_connection_releases_waiters() {
         let mut state = State { mirror: true, ..Default::default() };
         let (ack, result) = async_channel::bounded(1);
@@ -1665,6 +1755,22 @@ mod tests {
         let entry = json!({"seq":7,"steered":"check tests"});
         let output = lines(&mut state, &[entry.clone(), entry]);
         assert!(matches!(output.as_slice(), [Event::Notice { text }] if text.contains("check tests")));
+    }
+
+    #[test]
+    fn a_window_follows_a_windows_reload_to_the_new_pid() {
+        let home = PathBuf::from(format!("/tmp/ade-t3-successor-{}", std::process::id()));
+        let (old, new) = (999_999_999, std::process::id());
+        let address = socket(&home, new);
+        std::fs::create_dir_all(address.parent().unwrap()).unwrap();
+        let _listener = std::os::unix::net::UnixListener::bind(&address).unwrap();
+        let server = Server { link: Link::Here(home.clone()), panels: false, max_mode: String::new(), tools: Vec::new() };
+        let state = Mutex::new(State::default());
+        assert!(reconnect(&server, old, None, &state).is_none(), "a server that stopped has no successor");
+        std::fs::write(socket(&home, old).with_extension("reloaded"), new.to_string()).unwrap();
+        let connected = reconnect(&server, old, None, &state);
+        std::fs::remove_dir_all(home).unwrap();
+        assert!(connected.is_some());
     }
 
     #[test]
@@ -1967,6 +2073,29 @@ mod tests {
         assert!(matches!(&shown[..], [Event::AgentText { text }] if text == "ok"), "{shown:?}");
         assert_eq!(end.try_recv(), Ok(Ok("end_turn".to_string())));
         assert_eq!(state.seq, Some(7));
+    }
+
+    #[test]
+    fn a_folder_in_which_others_run_a_session_is_not_vacated() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("tree");
+        std::fs::create_dir_all(folder.join("sub")).unwrap();
+        std::fs::create_dir_all(home.path().join(".agents/peers")).unwrap();
+        let folder = crate::workspace::canonicalize(folder).unwrap();
+        let card = |name: &str, card: Value| std::fs::write(home.path().join(".agents/peers").join(name), card.to_string()).unwrap();
+        let servers = |own: &[&str]| servers_of(home.path(), &folder, |session, _| own.contains(&session)).map(|servers| servers.0.len());
+        let mine = |busy: bool| json!({"pid": std::process::id(), "session": "s1", "title": "Mine", "cwd": folder, "busy": busy});
+        card("1.json", mine(false));
+        // One elsewhere and one whose process is gone ask nothing.
+        card("2.json", json!({"pid": std::process::id(), "session": "s2", "cwd": home.path(), "busy": true}));
+        card("3.json", json!({"pid": u32::MAX / 2, "session": "s3", "cwd": folder, "busy": true}));
+        assert_eq!(servers(&["s1"]), Ok(1));
+        card("1.json", mine(true));
+        assert!(servers(&["s1"]).unwrap_err().contains("\"Mine\" works in this folder"));
+        card("1.json", mine(false));
+        card("4.json", json!({"pid": std::process::id(), "session": "s4", "title": "", "cwd": folder.join("sub"), "busy": false}));
+        let refused = servers(&["s1"]).unwrap_err();
+        assert!(refused.contains("\"s4\" is open in this folder, and this app does not end it") && refused.contains("Nothing was removed"), "{refused}");
     }
 
     /// A session server with a four-line history: `hi`, `hello`. The first window's prompt gets one line, then the

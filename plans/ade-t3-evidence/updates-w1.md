@@ -19,13 +19,13 @@ Co było symulowane:
 
 Wiersz: OPS-14
 
-Data: 2026-12-23
+Data: 2026-12-23, CI dopisane 2026-12-24
 
-Rewizja: `1b16620f` (kod aplikacji i testy okna), `5d5bdaa2` (CLI)
+Rewizja: CI `0e5d347d` i `1bd2e805`; próby na Studio `1b16620f` (kod aplikacji i testy okna), `5d5bdaa2` (CLI)
 
 Test: `updates.e2e.ts` w spakowanej aplikacji (`ADE_E2E_PORT=46400 bunx playwright test updates.e2e.ts`); `cargo test -p ade-tauri --locked`; `updates/tests.rs` w kontenerze Linux ARM64 `rscode-linux:45fc5ae43a91`; `environments.e2e.ts`; `provider-maintenance.e2e.ts`; `update-everything.test.ts`.
 
-Wynik: częściowo potwierdzone. updates.e2e.ts 16/16, environments.e2e.ts 7/7, provider-maintenance.e2e.ts 1/1, ade-tauri 1630/1630, vitest 2932 zaliczone i 2 pominięte. Brakuje przebiegu z prawdziwym podpisem Developer ID i przebiegu na Windows.
+Wynik: częściowo potwierdzone. updates.e2e.ts 16/16, environments.e2e.ts 7/7, provider-maintenance.e2e.ts 1/1, ade-tauri 1630/1630, vitest 2932 zaliczone i 2 pominięte. Przebieg na Windows i Linuksie przeszedł w CI. Brakuje przebiegu z prawdziwym podpisem Developer ID.
 
 Restart na Windows, 2026-12-23: test `updates::tests::folder::a_signed_release_replaces_the_folder_and_the_restart_starts_it` nie przeszedł na windows-latest i pokazał błąd programu, obecny też na `main`. Skrypt restartu startował z flagą `DETACHED_PROCESS`, a Windows PowerShell bez konsoli kończy się wtedy kodem 0 i niczego nie wykonuje: stara wersja zostawała, a Agent się nie uruchamiał. Sprawdzone tym samym skryptem na windows-latest (przebieg 51356255150): z `DETACHED_PROCESS` 0 podmian w 6 uruchomieniach, z `CREATE_NO_WINDOW` albo bez flag podmiana po około 3 s w 4 z 4. Program używa teraz `CREATE_NO_WINDOW`. Wersje na Windows z tym błędem nie zaktualizują się same do wersji z poprawką.
 
@@ -57,6 +57,13 @@ Pozostałe przypadki:
 - Linux: `a_signed_release_replaces_the_folder_and_the_restart_starts_it` i `a_changed_foreign_older_or_escaping_package_is_refused_and_removed` przeszły w kontenerze. Skompilowano tam moduł `updates` bez reszty `ade-tauri`, z atrapami `ade_core::policy` i `ade_core::log`. 45 z 46 testów przeszło; nie przeszedł `output_lines_lose_escapes_redraws_and_secrets`, bo atrapa nie usuwa sekretów. Na macOS w pełnym buildzie ten test przechodzi.
 - Windows: ten sam wycięty moduł i całe CLI przechodzą `cargo xwin clippy --target x86_64-pc-windows-msvc -- -D warnings`. To kompilacja, nie uruchomienie.
 
+CI:
+
+- Przebieg `tauri.yml` 51427270660 na `0e5d347d`, `cargo test -p ade-tauri --release`: na `windows-latest` i `ubuntu-24.04` `ok` mają `updates::tests::folder::a_signed_release_replaces_the_folder_and_the_restart_starts_it` i `updates::tests::folder::a_changed_foreign_older_or_escaping_package_is_refused_and_removed`. Podpis Ed25519 jest prawdziwy, a klucz testowy. Drugi test odrzuca pakiet zmieniony po podpisie, z obcym kluczem, starszy i z `../outside.txt`. Pierwszy potwierdza na Windows poprawkę z `CREATE_NO_WINDOW`: nowa wersja jest na miejscu, a poprzednia obok.
+- Okno na Windows, przebieg `win-check` 51465713445 (kod `1bd2e805`, Windows Server 2025): „a download cut short or a release signed by another key is removed, and the installed copy stays as it was”, „after an update the window confirms the start…”, „a version put back after failed starts…”, „a version that never opens its window is put back on its fourth start…”. Te same cztery przeszły na macOS i Linuksie w 51427270660.
+- „Update everything starts nothing once closed, returns for a question while hidden, and is offered in the sidebar” przeszedł w 51427270660 na macOS.
+- CI pomija wszędzie „a signed release waits behind Later…”, „a signed package that is older, changed after signing…” i „Update everything shows each computer…”, bo pakiet CI jest zbudowany jako wydanie i nie przyjmuje testowego podpisu. Ich dowodem jest przebieg na Studio z góry sekcji.
+
 Znalezione i poprawione:
 
 - Okno nie miało uprawnienia do `update_cli_check`, więc CLI tego komputera trafiało na listę pominiętych.
@@ -71,20 +78,26 @@ Różnice wobec T3 Code:
 
 Pozostaje:
 
-- Instalacja wydania podpisanego Developer ID `N529W98U62` na macOS. Żadne opublikowane wydanie nie ma jeszcze pakietu ADE dla macOS, a użycie tożsamości z pęku kluczy wymaga zgody właściciela.
-- Uruchomienie testów `updates::` na windows-latest.
+- Instalacja wydania podpisanego Developer ID `N529W98U62` na macOS. Żadne opublikowane wydanie nie ma jeszcze pakietu ADE dla macOS (sprawdzone 2026-12-24 na v0.1.161, gdzie są tylko pliki CLI). `tauri.yml` pomija ten pakiet bez sekretu `DEVELOPER_ID_P12`, a użycie tożsamości z pęku kluczy wymaga zgody właściciela.
+- „Update everything” w oknie na Windows i Linuksie. Test innych komputerów używa zastępczego `launchctl`, więc działa tylko na macOS.
 
 ## OPS-15
 
 Wiersz: OPS-15
 
-Data: 2026-12-23
+Data: 2026-12-23, CI dopisane 2026-12-24
 
-Rewizja: `5d5bdaa2` (CLI), `1b16620f` (okno i testy okna)
+Rewizja: CI `0e5d347d` i `1bd2e805`; próby na Studio `5d5bdaa2` (CLI), `1b16620f` (okno i testy okna)
 
 Test: `cli/tests/update.rs` (`cargo test --locked --test update`), pełne `cargo test --locked` w `cli/`; `updates.e2e.ts`: `Update agent brings another computer…`, `About shows the version…`, `Update CLI…`, `Stop ends agent update…`.
 
-Wynik: potwierdzone na macOS. cli/tests/update.rs 7/7, całe CLI 1159 testów jednostkowych i 149 integracyjnych, updates.e2e.ts 16/16. Sześć z siedmiu testów update.rs ma jeszcze przejść na windows-latest; siódmy używa terminala i `launchctl`, więc działa tylko na macOS.
+Wynik: potwierdzone na macOS, a CLI i wybór kanału w oknie także na Linuksie i Windows. Na Studio: cli/tests/update.rs 7/7, całe CLI 1159 testów jednostkowych i 149 integracyjnych, updates.e2e.ts 16/16. 
+
+CI:
+
+- Przebieg `cli.yml` 51427270678 na `0e5d347d` (`main`), `cli/tests/update.rs`: 7/7 na macOS, 6/6 na Linuksie i 6/6 na Windows. Wspólne są `a_named_version_or_channel_is_installed_and_an_older_one_only_with_the_flag`, `a_downgrade_that_cannot_read_the_saved_sessions_is_blocked`, `a_release_from_before_the_check_is_no_downgrade_target`, `a_download_that_is_not_what_was_published_leaves_the_binary`, `a_large_store_that_needs_converting_is_left_for_a_terminal_on_that_computer` i `a_large_store_in_the_format_the_release_reads_updates_unattended`. `a_terminal_is_asked_before_the_listener_restarts` używa terminala i `launchctl`, więc działa tylko na macOS.
+- „About shows the version, a failed check with what to do, and a channel switch saved for the CLI” przeszedł na macOS i Linuksie (przebieg `tauri.yml` 51427270660 na `0e5d347d`) i na Windows (przebieg `win-check` 51465713445 (kod `1bd2e805`, Windows Server 2025)).
+- „Update agent brings another computer to the new release, and leaves large sessions for a terminal there” przeszedł na macOS w 51427270660. Na Linuksie i Windows jest pomijany, bo test używa zastępczego `launchctl`.
 
 CLI, prawdziwe procesy i podmiana pliku:
 

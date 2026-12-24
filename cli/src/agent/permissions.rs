@@ -187,6 +187,20 @@ fn edit_diff_preview(tool: &str, input: &Value, file: Option<&Path>) -> Option<S
                 }
             }
         }
+        "NotebookEdit" => {
+            let id = input["cell_id"].as_str().filter(|id| !id.is_empty());
+            let cell = id.map(String::from).or_else(|| input["cell_number"].as_u64().map(|n| format!("number {n}")));
+            let mode = input["edit_mode"].as_str().unwrap_or("replace");
+            lines.push(match (mode, cell) {
+                ("insert", None) => "insert a cell at the start".into(),
+                ("insert", Some(cell)) if id.is_some() => format!("insert a cell after cell {cell}"),
+                ("insert", Some(cell)) => format!("insert a cell as cell {cell}"),
+                (mode, cell) => format!("{mode} cell {}", cell.unwrap_or_default()),
+            });
+            if mode != "delete" {
+                lines.extend(input["new_source"].as_str().unwrap_or_default().lines().map(|line| format!("+ {line}")));
+            }
+        }
         _ => return None,
     }
     if lines.is_empty() {
@@ -215,6 +229,17 @@ fn edit_request_includes_compact_diff_and_ignores_crlf_noise() {
 
 #[cfg(test)]
 #[test]
+fn a_notebook_request_names_the_cell_and_shows_its_new_source() {
+    let detail = |input: Value| request_for("NotebookEdit", &input, &[PathBuf::from("/p/a.ipynb")]).unwrap().detail;
+    assert_eq!(detail(serde_json::json!({"cell_id": "c1", "new_source": "x = 1\ny = 2"})), "NotebookEdit in /p/a.ipynb\nreplace cell c1\n+ x = 1\n+ y = 2");
+    assert_eq!(detail(serde_json::json!({"cell_id": "c1", "edit_mode": "insert", "new_source": "z"})), "NotebookEdit in /p/a.ipynb\ninsert a cell after cell c1\n+ z");
+    assert_eq!(detail(serde_json::json!({"cell_number": 2, "edit_mode": "insert", "new_source": "z"})), "NotebookEdit in /p/a.ipynb\ninsert a cell as cell number 2\n+ z");
+    assert_eq!(detail(serde_json::json!({"edit_mode": "insert", "new_source": "z"})), "NotebookEdit in /p/a.ipynb\ninsert a cell at the start\n+ z");
+    assert_eq!(detail(serde_json::json!({"cell_number": 0, "edit_mode": "delete"})), "NotebookEdit in /p/a.ipynb\ndelete cell number 0");
+}
+
+#[cfg(test)]
+#[test]
 fn an_edit_request_holds_the_whole_diff_and_its_brief_the_first_24_lines() {
     let lines: Vec<String> = (1..=40).map(|n| format!("line {n}")).collect();
     let write = serde_json::json!({"file_path": "/nowhere/a.rs", "content": lines.join("\n")});
@@ -237,7 +262,7 @@ pub fn request_for(tool: &str, input: &Value, files: &[PathBuf]) -> Option<Reque
             // Unresolved anchors get a grant for this exact call, so one "don't ask again" cannot cover every later bad anchor.
             let files = if files.is_empty() { format!("unresolved {input}") } else { files };
             let (mut detail, mut grant) = (format!("{tool} in {files}"), format!("edit:{files}"));
-            if matches!(tool, "Edit" | "Write" | "ReplaceLines" | "InsertLines")
+            if matches!(tool, "Edit" | "Write" | "ReplaceLines" | "InsertLines" | "NotebookEdit")
                 && let Some(preview) = edit_diff_preview(tool, input, first_real_file(&files))
             {
                 detail.push('\n');

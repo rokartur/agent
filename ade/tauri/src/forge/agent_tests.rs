@@ -269,6 +269,28 @@ fn below_full_access_a_push_with_hooks_waits_for_a_yes() {
     assert_eq!(std::fs::read_to_string(lab.repo.join("ran.txt")).unwrap(), "first\n");
 }
 
+/// Git runs this one for every ref it moves, the remote's as well, so declining has to come before any of them.
+#[test]
+fn a_reference_transaction_hook_is_named_too_and_runs_only_after_a_yes() {
+    for (reply, runs) in [(Reply::Unavailable, false), (Reply::Allowed, true)] {
+        let lab = Lab::new();
+        branch(&lab);
+        let (hook, ran) = (lab.repo.join(".git/hooks/reference-transaction"), lab.root.join("moved.txt"));
+        std::fs::write(&hook, format!("#!/bin/sh\necho moved >> '{}'\n", ran.display())).unwrap();
+        std::fs::set_permissions(hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let shown = RefCell::new(Value::Null);
+        let declined = create(&lab, false, |hooks| {
+            *shown.borrow_mut() = hooks["files"].clone();
+            Reply::Declined
+        });
+        assert_eq!(declined.unwrap_err(), HOOKS_DECLINED);
+        assert_eq!(*shown.borrow(), json!([".git/hooks/pre-push", ".git/hooks/reference-transaction"]));
+        assert!(!ran.exists() && lab.calls("gh").is_empty());
+        assert_eq!(create(&lab, false, |_| reply).unwrap()["created"], json!(true));
+        assert_eq!(ran.exists(), runs);
+    }
+}
+
 #[test]
 fn where_nobody_can_be_asked_the_push_runs_no_hook_and_says_so() {
     let lab = Lab::new();

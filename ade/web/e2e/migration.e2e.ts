@@ -556,6 +556,48 @@ test("choosing disk in one editor keeps the newer draft made by another editor",
   expect(await last.quit()).toBe(0);
 });
 
+test("an edit given up for the disk's version stays given up when the disk changes in the same moment", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const folder = join(home, "work");
+  const path = join(folder, "notes.txt");
+  mkdirSync(folder);
+  execFileSync("git", ["init", "-q"], { cwd: folder });
+  writeFileSync(path, "initial\n");
+  seedIndex(home, [
+    { id: "edit", cwd: folder, title: "Changes", updated: 1, command: [process.env.ADE_APP!, "--fake-agent"] },
+  ]);
+  const first = await openNotes(launch, home);
+  await first.editor.click();
+  await first.page.keyboard.press("ControlOrMeta+End");
+  await first.page.keyboard.insertText("given up");
+  writeFileSync(path, "external\n");
+  await expect(first.files.getByRole("alert")).toContainText("changed on disk");
+  // While the copy of the edit is being removed, the window reads the file again, as after another change on disk.
+  await first.page.evaluate(() => {
+    const real = window.fetch;
+    window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const body = typeof init?.body === "string" ? init.body : new TextDecoder().decode(init?.body as ArrayBuffer);
+      if (url.endsWith("/save_editor_draft") && (JSON.parse(body) as { text: string | null }).text === null) {
+        window.dispatchEvent(new Event("focus"));
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        document.body.dataset.testRemoved = "";
+      }
+      return real(input, init);
+    }) as typeof fetch;
+  });
+  await first.files.getByRole("button", { name: "Use the disk's version" }).click();
+  await expect(first.editor).toHaveText("external");
+  await expect(first.page.locator("body")).toHaveAttribute("data-test-removed", "");
+  expect(await first.quit()).toBe(0);
+  const last = await openNotes(launch, home);
+  await expect(last.editor).toHaveText("external");
+  await expect(last.files.getByRole("alert")).toHaveCount(0);
+  expect(await last.quit()).toBe(0);
+});
+
 test("a deleted file with an unsaved draft remains reachable after restart until it is restored or discarded", async ({
   launch,
 }) => {
@@ -581,6 +623,8 @@ test("a deleted file with an unsaved draft remains reachable after restart until
   const next = await openNotes(launch, home);
   await expect(next.editor).toContainText("uncommitted");
   await expect(next.files.getByRole("alert")).toContainText("deleted on disk");
+  const shown = next.files.locator("[data-editor]");
+  await shown.evaluate((element: HTMLElement) => (element.dataset.first = ""));
   await next.files.getByRole("button", { name: "Restore my version" }).click();
   await expect(next.files.getByText("Saved", { exact: true })).toBeVisible();
   expect(readFileSync(path, "utf8")).toBe("initial\r\nuncommitted");
@@ -589,6 +633,8 @@ test("a deleted file with an unsaved draft remains reachable after restart until
   await next.page.keyboard.press("ControlOrMeta+End");
   await next.page.keyboard.insertText(" to discard");
   writeFileSync(path, "external\n");
+  await expect(next.files.getByRole("alert")).toContainText("changed on disk");
+  await expect(shown, "the editor stayed through the restore").toHaveAttribute("data-first");
   await next.files.getByRole("button", { name: "Use the disk's version" }).click();
   await expect(next.editor).toHaveText("external");
   expect(await next.quit()).toBe(0);
@@ -749,7 +795,8 @@ for (const version of readdirSync(fixtures)) {
     });
     expect(readFileSync(transcript)).toEqual(bytes);
     for (const [file, text] of kept) expect(readFileSync(file, "utf8")).toBe(text);
-    expect(git("worktree", "list", "--porcelain").toString()).toContain(worktree);
+    // Git writes forward slashes on Windows too.
+    expect(git("worktree", "list", "--porcelain").toString()).toContain(worktree.replaceAll("\\", "/"));
   });
 
   test(`a gpui ${version} store opens with its transcript and keeps device data`, async ({ launch }) => {

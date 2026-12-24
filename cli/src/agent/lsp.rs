@@ -237,9 +237,28 @@ fn collect_symbols(value: &Value, cwd: &Path, depth: usize, out: &mut Vec<String
 }
 
 fn display_uri(uri: &str, cwd: &Path) -> String {
-    let path = uri.strip_prefix("file://").unwrap_or(uri);
-    let p = Path::new(path);
-    p.strip_prefix(cwd).unwrap_or(p).display().to_string()
+    let Some(path) = uri_path(uri) else { return uri.into() };
+    path.strip_prefix(cwd).unwrap_or(&path).display().to_string()
+}
+
+/// The file a `file:` URI names, the reverse of `file_uri`. None for another scheme, such as a server's own `jdt:`.
+fn uri_path(uri: &str) -> Option<PathBuf> {
+    let encoded = uri.strip_prefix("file://")?.as_bytes();
+    let mut bytes = Vec::with_capacity(encoded.len());
+    let mut rest = encoded;
+    while let [byte, after @ ..] = rest {
+        let hex = after.get(..2).filter(|_| *byte == b'%').and_then(|hex| std::str::from_utf8(hex).ok());
+        let decoded = hex.and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        bytes.push(decoded.unwrap_or(*byte));
+        rest = if decoded.is_some() { &after[2..] } else { after };
+    }
+    let path = String::from_utf8_lossy(&bytes).into_owned();
+    // `/c:/dir/file`, with the drive in either case: a session's directory has it in upper case.
+    #[cfg(windows)]
+    if let [b'/', drive, b':', ..] = path.as_bytes() {
+        return Some(PathBuf::from(format!("{}{}", drive.to_ascii_uppercase() as char, &path[2..]).replace('/', "\\")));
+    }
+    Some(PathBuf::from(path))
 }
 
 /// The nearest directory above `file` with one of `markers` or `.git`, else the file's own directory.
@@ -535,8 +554,19 @@ mod tests {
     }
 
     #[test]
+    fn results_show_the_files_own_name_and_keep_other_schemes() {
+        let cwd = std::env::temp_dir().join("a b");
+        let file = cwd.join("zażółć 100%.ts");
+        assert_eq!(display_uri(&file_uri(&file), &cwd), "zażółć 100%.ts");
+        assert_eq!(display_uri(&file_uri(&file), Path::new("/elsewhere")), file.display().to_string());
+        assert_eq!(display_uri("jdt://contents/rt.jar", &cwd), "jdt://contents/rt.jar");
+        assert_eq!(uri_path("file:///100%zz"), Some(PathBuf::from("/100%zz")));
+    }
+
+    #[test]
     #[cfg(windows)]
     fn windows_uris_put_the_drive_in_the_path() {
+        assert_eq!(display_uri("file:///c%3A/proj/a%20b.rs", Path::new(r"C:\proj")), "a b.rs");
         let uri = file_uri(Path::new(r"C:\proj\a b.rs"));
         assert_eq!(uri, "file:///C:/proj/a%20b.rs");
         assert!(same_document("file:///c%3A/proj/a%20b.rs", &uri));

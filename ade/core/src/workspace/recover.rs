@@ -39,7 +39,7 @@ pub struct Entry {
 }
 
 fn canonical(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    crate::workspace::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn modified(path: &Path) -> u64 {
@@ -193,7 +193,8 @@ pub fn remove(root: &Path, repo: &Path, path: &Path, confirmed: &[String], conse
             if entry.risk.iter().any(|item| !confirmed.contains(item)) {
                 return Ok(Discard::Confirm(entry.risk.clone()));
             }
-            let _removing = super::Removing::begin(path)?;
+            let removing = super::Removing::begin(path)?;
+            removing.vacate()?;
             let _writing = writing();
             git(repo, &["worktree", "remove", "--force", &path.to_string_lossy()])?;
             git(repo, &["branch", "-D", &entry.branch])?;

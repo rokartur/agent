@@ -228,6 +228,71 @@ fn reduced_motion_rests_every_working_animation_beside_a_steady_label() {
 }
 
 #[test]
+fn ascii_glyphs_leave_no_symbol_in_an_animation_a_panel_or_a_cut_row() {
+    let home = std::env::temp_dir().join(format!("agent-tui-ascii-{}", std::process::id()));
+    let mut app = test_app(&home);
+    app.settings.glyphs = "ascii".into();
+    let pinned = Model { provider: "openai-codex".into(), id: "gpt-pear".into(), accounts: vec!["work".into()], context_window: 200_000, max_tokens: 8192, ..Model::default() };
+    std::fs::create_dir_all(home.join(".agents/cache")).unwrap();
+    std::fs::write(home.join(".agents/cache/models.json"), crate::api::models::to_cache(std::slice::from_ref(&pinned))).unwrap();
+    assert!(app.client.load_cached_catalog(&pinned.id));
+    app.settings.pinned_models = vec![model_key(&pinned)];
+    let screen = |app: &mut App, what: &str| {
+        for width in [120, 48] {
+            for row in app.frame(width, 60).0 {
+                assert!(text(&row).is_ascii(), "{what}: {}", text(&row));
+                assert!(line_width(&row) <= width, "{what}: {}", text(&row));
+            }
+        }
+        app.frame(120, 60).0.iter().map(text).collect::<Vec<_>>().join("\n")
+    };
+    let first = screen(&mut app, "start");
+    assert!(!first.is_empty());
+    for animation in WORKING_ANIMATIONS {
+        for tick in 0..40 {
+            let row = text(&shimmer_line(WORKING, tick, animation));
+            assert!(row.is_ascii(), "{animation}: {row}");
+        }
+        assert!([Duration::ZERO, DONE_FLASH].iter().all(|at| done_mark(animation, *at).text.is_ascii()), "{animation}");
+    }
+    for command in [
+        "/settings",
+        "/model",
+        "/theme",
+        "/permissions",
+        "/memory",
+        "/plugins",
+        "/skills",
+        "/mcp",
+        "/usage",
+        "/stats",
+        "/history",
+        "/help",
+        "/hotkeys",
+        "/status",
+        "/context",
+        "/thinking",
+        "/voice settings",
+    ] {
+        app.submit(command.into(), false);
+        let shown = screen(&mut app, command);
+        match command {
+            "/settings" => assert!(shown.contains(" >"), "{shown}"),
+            "/model" => assert!(shown.contains(&format!("* {}", pinned.id)), "{shown}"),
+            _ => {}
+        }
+        app.panel = None;
+    }
+    // A value loses its arrow in this mode too, or no typed value would match one.
+    app.submit("/config unload_idle_sessions_after=off".into(), false);
+    std::fs::remove_dir_all(&home).ok();
+    assert_eq!(app.settings.unload_idle_sessions_after_minutes, 0);
+    assert!(text(&render::link_tooltip_line("https://a.dev/long/path", 12)).ends_with("..."));
+    assert!(render::truncate(&vec![span("pears", PLAIN)], 2).iter().all(|part| part.text.is_ascii()));
+    render::set_glyph_mode(false, false);
+}
+
+#[test]
 fn reduced_motion_holds_the_frame_still_between_seconds_and_snaps_the_token_count() {
     let home = std::env::temp_dir().join(format!("agent-tui-still-{}", std::process::id()));
     let mut app = test_app(&home);
@@ -492,8 +557,10 @@ fn everything_above_an_open_dialog_is_dimmed_until_it_closes() {
     assert!(count > 0 && count <= app.layout.panel_top, "{count}");
     assert!(rows[..app.layout.panel_top].iter().flatten().all(|s| s.style.dimmed));
     let link = rows.iter().position(|row| text(row).contains("https://a.dev")).unwrap();
-    app.hover = Some((link, text(&rows[link]).find("https").unwrap()));
+    let column = text(&rows[link]).find("https").unwrap() as u16;
+    app.mouse(MouseEvent { kind: MouseEventKind::Moved, column, row: link as u16, modifiers: KeyModifiers::NONE });
     let hovered = dimmed(&mut app).1;
+    assert!(app.pointer_hover, "the pointer over a link is a hand");
     assert_ne!(text(&hovered[link - 1]), text(&rows[link - 1]), "the link's tooltip, dimmed as well");
     app.hover = None;
     app.settings.dim_behind_dialogs = false;

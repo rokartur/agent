@@ -1,4 +1,4 @@
-import { HoverCardContent, HoverCardRoot, HoverCardTrigger } from "@rokartur/ui/hover-card";
+import { HoverCardContent, HoverCardRoot, HoverCardTrigger } from "./hover-card";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { sessionCard, sessionReply, type SessionInfo, type Status } from "./ipc";

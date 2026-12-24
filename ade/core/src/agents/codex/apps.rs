@@ -25,6 +25,16 @@ pub struct Tool {
     pub definition: Value,
 }
 
+/// What the MCP Apps in a thread tell the agent, by app. None until one does: Codex keeps the last set it was sent, so
+/// one that was taken back goes out as an empty set.
+pub type AppNotes = Option<Map<String, Value>>;
+
+/// Adds what the app of call `call` says to `notes`; empty text takes it back. Whether that changed them.
+pub fn note_app(notes: &mut AppNotes, call: &str, note: &str) -> bool {
+    let key = format!("mcp_app_{}", call.replace(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '-' | '.'), "_"));
+    if !note.trim().is_empty() { notes.get_or_insert_default().insert(key, note.into()).is_none_or(|before| before != note) } else { notes.as_mut().is_some_and(|notes| notes.remove(&key).is_some()) }
+}
+
 fn resource_uri(item: &Value) -> Option<&str> {
     let uri = [&item["mcpAppUi"]["resourceUri"], &item["mcpAppResourceUri"], &item["appContext"]["resourceUri"]].into_iter().find_map(Value::as_str)?;
     uri.starts_with("ui://").then_some(uri)
@@ -131,19 +141,24 @@ impl Codex {
         rpc::result(self.rpc.request("mcpServer/resource/read", json!({"threadId": self.thread, "server": server, "uri": uri}))).await
     }
 
-    /// Replaces what the app of call `call` tells the agent from its next turn on; empty text takes it back.
+    /// Replaces what the app of call `call` tells the agent from its next turn on; empty text takes it back. It goes to
+    /// the thread's log too, whose notes a later agent of the thread starts with. What the agent already has is not
+    /// written again: an app may repeat itself at every move of the pointer.
     pub fn app_context(&self, call: &str, note: &str) -> Result<(), String> {
         if note.len() > MAX_CONTEXT {
             return Err("Model context is too large.".into());
         }
-        let key = format!("mcp_app_{}", call.replace(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '-' | '.'), "_"));
+        // Under the lock, so the log ends with the note the agent has.
         let mut notes = self.state.app_notes.lock().unwrap();
-        if !note.trim().is_empty() {
-            notes.get_or_insert_default().insert(key, note.into());
-        } else if let Some(notes) = notes.as_mut() {
-            notes.remove(&key);
+        if note_app(&mut notes, call, note) {
+            self.events.try_send(Event::AppContext { call: call.into(), text: note.into() }).map_err(|_| "The session closed.")?;
         }
         Ok(())
+    }
+
+    /// Gives an agent that just started what the thread's apps told the one before it.
+    pub fn restore_app_context(&self, notes: AppNotes) {
+        *self.state.app_notes.lock().unwrap() = notes;
     }
 }
 
@@ -164,6 +179,14 @@ mod tests {
         assert_eq!(resource_uri(&finished(json!({"mcpAppUi": null, "mcpAppResourceUri": "ui://demo/b"}))), Some("ui://demo/b"));
         assert_eq!(resource_uri(&finished(json!({"mcpAppResourceUri": "https://example.com"}))), None);
         assert_eq!(resource_uri(&finished(json!({}))), None);
+    }
+
+    #[test]
+    fn a_note_an_app_repeats_changes_nothing() {
+        let mut notes = None;
+        let told: Vec<bool> = ["", "row 1", "row 1", "row 2", " ", ""].iter().map(|note| note_app(&mut notes, "c1", note)).collect();
+        assert_eq!(told, [false, true, false, true, true, false]);
+        assert_eq!(notes, Some(Map::new()));
     }
 
     #[test]

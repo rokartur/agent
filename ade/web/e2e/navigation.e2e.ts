@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { session, lastRecord, rowMenu } from "./sidebar-helpers";
-import { expect, invoke, newHome, readIndex, seedIndex, seedSession, test } from "./app";
+import { expect, invoke, newHome, readIndex, seedIndex, seedSession, test, workspaceViewport } from "./app";
 
 test("the sidebar header uses the sidebar theme without a decorative banner", async ({ launch }) => {
   const app = await launch(newHome());
@@ -160,13 +160,8 @@ test("choosing a history entry in the narrow drawer returns to the composer", as
   await page.getByRole("button", { name: "New thread", exact: true }).click();
   await expect(message).toHaveValue("");
   await message.fill("next draft");
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Emulation.setDeviceMetricsOverride", {
-    width: 720,
-    height: 620,
-    deviceScaleFactor: 2,
-    mobile: false,
-  });
+  // It waits for the narrow layout: until then the sidebar's own toggle has the same name, and it stays in the hidden sidebar.
+  await workspaceViewport(page, 720);
   const drawer = page.getByRole("dialog", { name: "Threads" });
   for (const [name, draft] of [
     ["Go back", "previous draft"],
@@ -414,7 +409,8 @@ test("WIN-68 rechecks the branch, missing folder and setup when starting a sessi
   git("-C", cwd, "switch", "-qc", "changed");
   await action.click();
   await expect(page.getByRole("alert").filter({ hasText: "branch or workspace changed" })).toBeVisible();
-  renameSync(cwd, cwd + "-gone");
+  // The app's git commands run in the folder, for up to 100 ms after the click. Windows renames no folder a program runs in.
+  await expect(() => renameSync(cwd, cwd + "-gone")).toPass({ timeout: 5000 });
   await expect(invoke(page, "start_session_on_branch", { source: "a", branch: "changed" })).rejects.toThrow(
     /missing|changed/,
   );
@@ -509,5 +505,43 @@ echo '{"number":'$n',"url":"https://example.invalid/pr","statusCheckRollup":[{"c
   await expect.poll(running, { timeout: 19000 }).toBe(false);
   expect(Date.now() - started).toBeGreaterThan(13000);
   expect(branches()).toEqual(["topic", "review-again", "broken", "slow"]);
+  await app.quit();
+});
+
+test("a card waiting to open stays away from the menu of a right-click", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(home, "a", 1)]);
+  const app = await launch(home);
+  const { page } = app;
+  const card = page.locator('[data-card="a"]');
+  const covered = () => page.evaluate(() => document.documentElement.dataset.covered);
+  await page.evaluate(() => {
+    // A slow computer draws the menu later than half a second after the pointer came, when the card is due.
+    addEventListener(
+      "contextmenu",
+      () => {
+        for (const start = Date.now(); Date.now() < start + 700;);
+      },
+      true,
+    );
+    new MutationObserver(() => {
+      if (document.querySelector('[role="menu"]') && document.querySelector("[data-card]"))
+        document.documentElement.dataset.covered = "true";
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  for (const trigger of [page.locator('[data-session="a"] .sb-title'), page.locator(".thread-title-button h2")]) {
+    await trigger.click({ button: "right" });
+    const item = page.getByRole("menuitem", { name: /^Rename/ });
+    await item.hover();
+    expect(await covered()).toBeUndefined();
+    await expect(card).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(item).toHaveCount(0);
+    await page.mouse.move(1, 1);
+    await trigger.hover();
+    await expect(card).toBeVisible();
+    await page.mouse.move(1, 1);
+    await expect(card).toHaveCount(0);
+  }
   await app.quit();
 });

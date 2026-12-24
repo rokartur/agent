@@ -121,7 +121,7 @@ pub(super) fn reference(value: &str) -> Option<&'static str> {
 
 /// A variable whose name says it holds a secret: its value is taken only as a reference, so the secret stays in the
 /// Keychain or 1Password and never lands in `settings.json`.
-pub(super) fn sensitive(name: &str) -> bool {
+pub(crate) fn sensitive(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
     ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "AUTH", "COOKIE"].iter().any(|word| upper.contains(word))
 }

@@ -196,13 +196,16 @@ test("an MCP App runs sandboxed on 127.0.0.1 with its call's data, and asks befo
       await expect(inside.locator("#state")).toHaveText("sent");
 
       // MCP-05: full screen follows the user's click in the app, and the user ends it.
-      await inside.locator("#full").click();
-      await expect(inside.locator("#state")).toHaveText("mode fullscreen");
       const full = app.page.getByRole("dialog", { name: "demo · show" });
-      await expect(full).toBeVisible();
+      // The question has just closed and the thread moves: a click sent before the frame repaints can miss the button.
+      await expect(async () => {
+        await inside.locator("#full").click();
+        await expect(full).toBeVisible({ timeout: 1000 });
+      }).toPass({ timeout: 10_000 });
+      await expect(inside.locator("#state")).toHaveText("mode fullscreen");
       await app.page.keyboard.press("Escape");
       await expect(full).toHaveCount(0);
-      // The frame has just shrunk back into the thread, and a click sent before it repaints can miss the button.
+      // The same again: it has just shrunk back into the thread.
       await expect(async () => {
         await inside.locator("#full").click();
         await expect(full).toBeVisible({ timeout: 1000 });

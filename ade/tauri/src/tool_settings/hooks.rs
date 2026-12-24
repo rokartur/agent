@@ -37,8 +37,22 @@ pub struct EditHookRule {
     pub commands: Vec<String>,
 }
 
+/// One lifecycle hook, in Claude Code's `hooks` format.
+#[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
+pub struct LifecycleHook {
+    pub event: String,
+    /// The tools it runs for; empty runs for each.
+    pub matcher: String,
+    pub command: String,
+    /// The file it comes from.
+    pub path: String,
+    /// False for a project's hook until the project is trusted.
+    pub runs: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
 pub struct HooksView {
+    pub lifecycle: Vec<LifecycleHook>,
     pub before_tool: Vec<ToolHookRow>,
     pub on_start: Vec<String>,
     /// The project's own config first, then those above it up to the git root.
@@ -115,7 +129,36 @@ pub(super) fn rule_error(matches: &str) -> Option<String> {
     None
 }
 
-pub fn view(settings: &Value, project: Option<&Path>, trusted: bool) -> HooksView {
+/// The CLI's `hooks::EVENTS`; it ignores any other name.
+const EVENTS: [&str; 9] = ["PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "SubagentStop", "SessionStart", "SessionEnd", "PreCompact", "Notification"];
+
+/// The CLI's `HookConfig::load`: the device's hooks, then the project's, which run only with its trust.
+fn lifecycle(home: &Path, settings: &Value, project: Option<&Path>, trusted: bool) -> Vec<LifecycleHook> {
+    let mut sources = vec![(super::settings_path(home), true), (home.join(".claude/settings.json"), true)];
+    if let Some(dir) = project {
+        let root = super::skills::project_root(dir);
+        sources.extend([(root.join(".agents/settings.json"), trusted), (root.join(".claude/settings.json"), trusted)]);
+    }
+    let mut out = Vec::new();
+    for (index, (path, runs)) in sources.into_iter().enumerate() {
+        let file = if index == 0 { settings.clone() } else { files::read(&path).unwrap_or_default() };
+        for (event, groups) in file["hooks"].as_object().into_iter().flatten().filter(|(event, _)| EVENTS.contains(&event.as_str())) {
+            for group in groups.as_array().into_iter().flatten() {
+                for hook in group["hooks"].as_array().into_iter().flatten() {
+                    let command = hook["command"].as_str().unwrap_or_default().trim();
+                    if command.is_empty() || hook["type"].as_str().is_some_and(|kind| kind != "command") {
+                        continue;
+                    }
+                    let matcher = group["matcher"].as_str().unwrap_or_default().to_owned();
+                    out.push(LifecycleHook { event: event.clone(), matcher, command: ade_core::log::redact(command), path: path.display().to_string(), runs });
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn view(home: &Path, settings: &Value, project: Option<&Path>, trusted: bool) -> HooksView {
     let before_tool = settings["before_tool"]
         .as_array()
         .into_iter()
@@ -127,7 +170,13 @@ pub fn view(settings: &Value, project: Option<&Path>, trusted: bool) -> HooksVie
         })
         .collect();
     let edit_hooks = project.map(|dir| edit_hook_files(dir, trusted)).unwrap_or_default();
-    HooksView { before_tool, on_start: files::strings(&settings["on_start"]), edit_hooks, pattern_tools: SUBJECT_TOOLS.iter().map(|tool| tool.to_string()).collect() }
+    HooksView {
+        lifecycle: lifecycle(home, settings, project, trusted),
+        before_tool,
+        on_start: files::strings(&settings["on_start"]),
+        edit_hooks,
+        pattern_tools: SUBJECT_TOOLS.iter().map(|tool| tool.to_string()).collect(),
+    }
 }
 
 /// The project's `.agents/edit-hooks.json`, then each one above it up to the git root, where the CLI looks.

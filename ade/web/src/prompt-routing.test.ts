@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "vitest";
-import { isCommand, requiresConfirmation, waitsForTurn } from "./prompt-routing";
+import { canonicalCommand, isCommand, requiresConfirmation, waitsForTurn } from "./prompt-routing";
 test("skip absolute paths and empty command names just as the CLI does", () => {
   for (const sample of ["/", "//host/foo", "/usr/bin/ls --version", "/Users/test/app/a.rs why", "/ text", " /help"])
     expect(isCommand(sample), sample).toBe(false);
@@ -12,6 +14,16 @@ test("confirmation applies only to actual permission modes, including the CLI al
     expect(requiresConfirmation("model", sample)).toBe(false);
   }
   expect(requiresConfirmation("mode", "ask")).toBe(false);
+});
+
+test("every alias of the CLI becomes the command it stands for and keeps its arguments", () => {
+  const source = readFileSync(join(import.meta.dirname, "../../../cli/src/tui/commands.rs"), "utf8");
+  const aliases = [...source.matchAll(/\("([a-z-]+)", MidTurn::\w+, "(?:<path>: )?Alias of (\/[a-z -]*[a-z])/g)];
+  expect(aliases.map((alias) => alias[1])).toHaveLength(8);
+  for (const [, name, command] of aliases) expect(canonicalCommand("/" + name)).toBe(command);
+  expect(canonicalCommand("/add-dir ../other folder")).toBe("/workspace add ../other folder");
+  expect(canonicalCommand("/approvals accept edits")).toBe("/permissions accept edits");
+  for (const other of ["/newer", "/new/file", "/clear", "new", " /new"]) expect(canonicalCommand(other)).toBe(other);
 });
 
 test("mid-turn dispatch uses the command policy from this session, including skills and older snapshots", () => {

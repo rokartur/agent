@@ -110,6 +110,8 @@ impl Agent {
         if let Some(file) = targets.first() {
             shown["file_path"] = file.strip_prefix(&self.cwd).unwrap_or(file).display().to_string().into();
         }
+        // Ctrl+B pressed as the call before this one ended was for that one.
+        self.background_request.store(false, Ordering::Relaxed);
         emit(Event::ToolStart { id: id.into(), name: name.into(), input: shown });
         self.plugins.event(json!({"type": "tool_call", "name": name, "input": input, "context": self.plugin_context()}));
         Instant::now()
@@ -119,7 +121,7 @@ impl Agent {
         self.tool_calls += 1;
         // Includes the LSP check after an edit: the whole wait before the next tool.
         let mut timing = json!({"type": "tool_time", "timestamp": crate::process::now_ms(), "id": id, "name": name, "ms": started.elapsed().as_millis() as u64});
-        let wrote = self.anchors.wrote.take().filter(|_| !is_error && matches!(name, "Write" | "Edit" | "ReplaceLines" | "InsertLines"));
+        let wrote = self.anchors.wrote.take().filter(|_| !is_error && matches!(name, "Write" | "Edit" | "ReplaceLines" | "InsertLines" | "NotebookEdit"));
         if let Some(mark) = &wrote {
             timing["wrote"] = mark.clone();
         }

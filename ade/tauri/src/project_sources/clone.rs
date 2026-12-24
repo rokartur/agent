@@ -723,6 +723,8 @@ fn attempt(key: &str, generation: u64, git: &Tool, url: &str, destination: &Path
     if ssh_fallback {
         command.envs(SSH_FALLBACK_ENV);
     }
+    #[cfg(windows)]
+    ade_core::windows::ask_on_no_console(&mut command);
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     let mut child = match command.spawn() {
         Ok(child) => child,

@@ -1,5 +1,5 @@
-import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { seedSettings } from "./sidebar-helpers";
@@ -60,6 +60,11 @@ test("inline details follow the available chat area without stealing focus, the 
   await app.quit();
 });
 
+/** Whether the card shows, as this window keeps it (ADR 0010). */
+const shownHere = (page: Page) =>
+  page.evaluate(
+    () => JSON.parse(localStorage.getItem("agent.settings.device.v1") ?? "{}").threadDetails as boolean | undefined,
+  );
 const details = (page: Page) => page.getByRole("region", { name: "Thread details", exact: true });
 const toggleDetails = (page: Page) => page.getByRole("button", { name: "Toggle thread details panel", exact: true });
 async function wide(page: Page) {
@@ -137,14 +142,14 @@ test("CHAT-78 CHAT-79: all seventeen items, drag order, restore defaults and ret
     .toEqual(["scripts", "newer", "environment"]);
   await page.keyboard.press("Escape");
   await details(page).getByRole("button", { name: "Close thread details" }).click({ timeout: 3000 });
-  await expect.poll(() => prefs(home).thread_details).toBe(false);
+  await expect.poll(() => shownHere(page)).toBe(false);
   await app.quit();
   const next = await launch(home);
   await wide(next.page);
   await expect(toggleDetails(next.page)).toHaveAttribute("aria-pressed", "false");
   await expect(details(next.page)).toBeHidden();
   await toggleDetails(next.page).click();
-  await expect.poll(() => prefs(home).thread_details).toBe(true);
+  await expect.poll(() => shownHere(next.page)).toBe(true);
   await expect(details(next.page).getByRole("button", { name: "Open folder" })).toHaveCount(0);
   await details(next.page).getByRole("button", { name: "Customize thread details" }).click();
   await expect(next.page.locator("[data-details-option]").first()).toHaveAttribute("data-details-option", "scripts");
@@ -239,6 +244,40 @@ test("CHAT-81 CHAT-82: no usage, plan, limits, lineage or automation means no em
   }
 });
 
+test("CMD-93 a missing folder and one outside Git have no line counts, a repository has them", async ({ launch }) => {
+  const home = newHome();
+  const folder = (name: string) => join(home, name);
+  for (const name of ["plain", "s"]) mkdirSync(folder(name));
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t.invalid", ...args], { cwd: folder("s") });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(folder("s"), "pears.ts"), "one\ntwo\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "pears");
+  writeFileSync(join(folder("s"), "pears.ts"), "one\nthree\nfour\n");
+  const command = [process.env.ADE_APP!, "--fake-agent"];
+  seedIndex(
+    home,
+    ["s", "plain", "gone"].map((id, at) => ({ id, title: "In " + id, cwd: folder(id), updated: 10 - at, command })),
+  );
+  const { page } = await launch(home);
+  await wide(page);
+  const changes = details(page).getByRole("button", { name: /^Changes, / });
+  for (const id of ["s", "plain", "gone"]) {
+    await page.locator(`[data-session="${id}"]`).click();
+    await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", id);
+    await expect(details(page)).toBeVisible();
+    const counts = await invoke(page, "review_line_counts", { id });
+    if (id === "s") {
+      expect(counts).toMatchObject({ files: [{ path: "pears.ts", additions: 2, deletions: 1 }] });
+      await expect(changes).toContainText("+2-1");
+    } else {
+      expect(counts).toBeNull();
+      await expect(changes).toHaveCount(0);
+    }
+  }
+});
+
 test("CHAT-80: open a loopback server and stop only the confirmed process while the agent is busy", async ({
   launch,
 }) => {
@@ -304,7 +343,11 @@ test("CHAT-79: the device settings and the thread card share the order when movi
   await settings.getByRole("button", { name: "Customize thread details" }).click({ timeout: 3500 });
   await expect(page.getByRole("button", { name: "Move Environment up" })).toBeDisabled();
   await page.getByRole("button", { name: "Move Environment down" }).press("Enter");
-  await expect.poll(() => prefs(home).sidebar.threadDetailsOrder.slice(0, 2)).toEqual(["workspace", "environment"]);
+  // There is no settings.json before the first change is saved.
+  const file = join(home, ".agents", "app", "settings.json");
+  await expect
+    .poll(() => existsSync(file) && prefs(home).sidebar?.threadDetailsOrder?.slice(0, 2))
+    .toEqual(["workspace", "environment"]);
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-details-option]")).toHaveCount(0, { timeout: 3000 });
   await page.keyboard.press("Escape");

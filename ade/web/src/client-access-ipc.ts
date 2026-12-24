@@ -1,6 +1,6 @@
 // Client access, `ade/tauri/src/client_access.rs`: the owner's other devices reach this computer's sessions. It is
-// off until `clientAccessEnable(true)`, and then listens on this computer alone. A pairing's code leaves the app only
-// in the `PairingTicket` these calls return to the owner's own window: nothing here logs or stores one.
+// off until `clientAccessEnable(true)`, and then listens on this computer alone until `clientAccessSetNetworks` lets
+// local networks in. A pairing's code leaves the app only in the `PairingTicket` these calls return to the owner's own window: nothing here logs or stores one.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,6 +11,7 @@ export type {
   AddressView,
   ClientAccessView,
   ClientView,
+  NetworkAddressView,
   PairingView,
   QrCode,
   Scope,
@@ -28,6 +29,9 @@ export const clientAccessView = () => invoke<ClientAccessView>("client_access_vi
 export const clientAccessEnable = (enabled: boolean) => invoke<ClientAccessView>("client_access_enable", { enabled });
 /** Moves the listener to `port`. A running one restarts there, which ends every live connection. */
 export const clientAccessSetPort = (port: number) => invoke<ClientAccessView>("client_access_set_port", { port });
+/** Lets the devices of these local networks reach the listener too, named as `NetworkAddressView.network`, or none. */
+export const clientAccessSetNetworks = (networks: string[]) =>
+  invoke<ClientAccessView>("client_access_set_networks", { networks });
 /** Declares an address devices use to reach this computer. Requests under any other name are refused. */
 export const clientAccessAddAddress = (url: string) => invoke<ClientAccessView>("client_access_add_address", { url });
 export const clientAccessRemoveAddress = (url: string) =>

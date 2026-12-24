@@ -209,6 +209,50 @@ fn a_resumed_session_can_rewind_to_a_prompt_the_compaction_summarized() {
 }
 
 #[test]
+fn a_tail_replaced_by_a_summary_survives_a_quit_and_a_refused_prompt() {
+    let home = std::env::temp_dir().join(format!("agent-tail-summary-{}", std::process::id()));
+    std::fs::create_dir_all(home.join(".agents/cache")).unwrap();
+    let ok = anthropic_reply(None);
+    let (client, requests) = crate::api::images::tests::fake_anthropic_client(&home, &[(200, &ok), (400, "{}"), (200, &ok), (200, &ok)]);
+    let listed = Model { provider: "anthropic".into(), id: "claude-x".into(), context_window: 200_000, max_tokens: 8192, ..Default::default() };
+    std::fs::write(home.join(".agents/cache/models.json"), crate::api::models::to_cache(&[listed])).unwrap();
+    assert!(client.load_cached_catalog("claude-x"));
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &home, "claude-x").unwrap();
+    let mut agent = Agent::new(client, &settings, home.clone(), home.clone(), session, home.join("sessions"), None);
+    (agent.model, agent.context_window) = ("claude-x".into(), 200_000);
+    agent.tools = agent.tool_schemas();
+    for message in [user("hi"), assistant("hello"), user("dropped"), assistant("done")] {
+        agent.record(json!({"type": "message", "message": message})).unwrap();
+    }
+    agent.summarize_from(2).unwrap();
+    // What a new process reads once this one quit before the next prompt.
+    let path = agent.session.path.clone().unwrap();
+    agent.history = Session::history(&path).unwrap().history;
+    assert_eq!(agent.history.messages, [user("hi"), assistant("hello")]);
+    let summary = "<summary>\nok\n</summary>";
+    assert!(agent.history.waiting_summary().unwrap().ends_with(summary));
+
+    assert!(agent.prompt("refused", &mut |_| {}).is_err());
+    assert!(agent.history.waiting_summary().is_some(), "a refused prompt leaves the conversation without carrying the summary");
+    agent.prompt("go on", &mut |_| {}).unwrap();
+    assert!(agent.history.waiting_summary().is_none(), "one prompt carries it");
+    let bodies: Vec<_> = requests.try_iter().map(|(_, _, body)| body["messages"].to_string()).collect();
+    assert_eq!(bodies.len(), 3);
+    assert!(bodies[0].contains("dropped") && !bodies[0].contains("hello"));
+    assert!(bodies[2].contains("hello") && bodies[2].contains("go on") && bodies[2].contains(&json!(summary).to_string()[1..]) && !bodies[2].contains("dropped"), "{}", bodies[2]);
+
+    agent.forget_from(2).unwrap();
+    assert!(agent.history.waiting_summary().is_some(), "going back to its place keeps it");
+    agent.summarize_from(1).unwrap();
+    let (_, _, body) = requests.try_iter().next().unwrap();
+    assert!(body["messages"].to_string().contains("was replaced by this summary"), "a new summary covers the one no prompt has carried");
+    agent.forget_from(0).unwrap();
+    assert!(agent.history.waiting_summary().is_none(), "going back past its place drops it");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
 fn resuming_a_compaction_past_the_saved_messages_fails_instead_of_panicking() {
     let dir = std::env::temp_dir().join(format!("agent-bad-compaction-{}", std::process::id()));
     let session = Session::start(&dir, true, Path::new("/w"), "m").unwrap();
@@ -488,6 +532,38 @@ fn a_summary_written_before_the_limit_is_the_one_compaction_swaps_in() {
     assert!(outgrown && after_outgrown.contains("[Assistant]: second"), "a context grown far past the summary gets a new one: {after_outgrown}");
     assert!(unfocused && focused.contains("<focus>"), "{focused}");
     assert_eq!([before_rewind, after_rewind], [true, false]);
+}
+
+#[test]
+fn the_small_model_summarizes_only_a_session_that_fits_its_window() {
+    let home = std::env::temp_dir().join(format!("agent-summary-model-{}", std::process::id()));
+    let cwd = home.join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let (client, requests) = crate::api::images::tests::fake_anthropic_client(&home, &[(200, &anthropic_reply(None))]);
+    let listed = [("claude-large", 1_000_000), ("claude-small", 200_000)].map(|(id, context_window)| Model {
+        provider: "anthropic".into(),
+        id: id.into(),
+        context_window,
+        max_tokens: 8192,
+        ..Default::default()
+    });
+    std::fs::create_dir_all(home.join(".agents/cache")).unwrap();
+    std::fs::write(home.join(".agents/cache/models.json"), crate::api::models::to_cache(&listed)).unwrap();
+    assert!(client.load_cached_catalog("claude-large"));
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(client, &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    (agent.model, agent.cheap_model) = ("claude-large".into(), "claude-small".into());
+    agent.push(user("one")).unwrap();
+    agent.push(assistant("first")).unwrap();
+    let mut asked = |context_window| {
+        agent.context_window = context_window;
+        agent.handoff_prompt(None).unwrap();
+        requests.recv_timeout(Duration::from_secs(10)).unwrap().2["model"].as_str().unwrap().to_string()
+    };
+    let models = [asked(1_000_000), asked(200_000)];
+    std::fs::remove_dir_all(&home).ok();
+    assert_eq!(models, ["claude-large", "claude-small"]);
 }
 
 #[test]
@@ -1994,6 +2070,33 @@ fn a_background_bash_call_runs_async_and_its_exit_is_the_late_result_a_wait_rece
 }
 
 #[test]
+fn ctrl_b_as_a_call_ended_does_not_send_the_next_command_to_the_background() {
+    let home = std::env::temp_dir().join(format!("agent-late-ctrl-b-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let bash = anthropic_reply(Some(("toolu_bash", "Bash", json!({"command": "sleep 0.5; echo pears counted"}))));
+    let (client, requests) = crate::api::images::tests::fake_anthropic_client(&home, &[(200, &bash), (200, &anthropic_reply(None))]);
+    let listed = Model { provider: "anthropic".into(), id: "claude-x".into(), context_window: 200_000, max_tokens: 8192, ..Default::default() };
+    std::fs::create_dir_all(home.join(".agents/cache")).unwrap();
+    std::fs::write(home.join(".agents/cache/models.json"), crate::api::models::to_cache(&[listed])).unwrap();
+    assert!(client.load_cached_catalog("claude-x"));
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &home, "m").unwrap();
+    let mut agent = Agent::new(client, &settings, home.clone(), home.clone(), session, home.join("sessions"), None);
+    agent.model = "claude-x".into();
+    agent.auto_compact = false;
+    agent.tools = agent.tool_schemas();
+    *agent.permission_mode.lock().unwrap() = Mode::FullAccess;
+    // What a press leaves behind when the subagent it was for has just finished.
+    agent.background_request.store(true, Ordering::Relaxed);
+
+    assert_eq!(agent.prompt("count", &mut |_| {}), Ok("ok".into()));
+    let (_, _, last) = requests.try_iter().last().unwrap();
+    let last = last["messages"].as_array().unwrap().last().unwrap().to_string();
+    assert!(last.contains("pears counted") && !last.contains("background"), "{last}");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
 fn a_wait_that_times_out_sends_the_output_so_far_as_a_progress_update() {
     // Not `sleep 30`, which the Bash guard refuses as a blind sleep.
     let (last, answer, agent) = run_async_bash("async-progress", "claude-async", "echo compiling; tail -f /dev/null", json!({"timeout_seconds": 1}));
@@ -2566,7 +2669,14 @@ fn skill_tool_only_expands_listed_scoped_and_enabled_plugin_skills() {
     std::os::unix::fs::symlink(dir.join("skills"), dir.join("skills/billing/loop")).unwrap();
     let settings = crate::settings::load(&home).unwrap();
     let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
-    let agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    let project_skill = cwd.join(".agents/skills/pears");
+    std::fs::create_dir_all(&project_skill).unwrap();
+    std::fs::write(project_skill.join("SKILL.md"), "---\ndescription: Count pears\n---\nCount the pears.").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd.clone(), session, home.join("sessions"), None);
+    assert_eq!(agent.skill(&json!({"skill": "pears"})).unwrap_err(), "Unknown skill: pears");
+    // What `--trust` does: the run trusts the project, the settings file does not.
+    agent.trusted_projects = vec![prompt::trust_root(&cwd).display().to_string()];
+    assert!(agent.skill(&json!({"skill": "pears"})).unwrap().contains("Count the pears."));
     let load = |name| agent.skill(&json!({"skill":name, "args":"March"}));
     assert!(load("billing:check").unwrap().contains("skills/billing/check March"));
     assert!(load("ledger:check").unwrap().contains("plugins/ledger/skills/check March"));

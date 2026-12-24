@@ -2548,7 +2548,7 @@ fn main() {
         unsafe { std::env::set_var("HOME", home.path()) };
     }
     let home = std::env::home_dir().expect("a home directory");
-    let mut cwd = match dir.clone().map(PathBuf::from).unwrap_or_else(|| std::env::current_dir().expect("a current directory")).canonicalize() {
+    let mut cwd = match workspace::canonicalize(dir.clone().map(PathBuf::from).unwrap_or_else(|| std::env::current_dir().expect("a current directory"))) {
         Ok(cwd) => cwd.to_string_lossy().into_owned(),
         Err(error) => {
             eprintln!("ade: {error}");
@@ -3640,7 +3640,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let cwd = root.join("worktree");
         std::fs::create_dir_all(&cwd).unwrap();
-        let cwd = cwd.canonicalize().unwrap();
+        let cwd = ade_core::workspace::canonicalize(cwd).unwrap();
         let (mut server, port) = crate::ports::test_support::serve_in(&cwd);
         let store = Rc::new(RefCell::new(Store::open(&root.join("store")).unwrap()));
         let meta = Session::new_meta(&cwd.to_string_lossy(), vec!["/nonexistent/agent".into()]);
@@ -3882,7 +3882,7 @@ mod tests {
     #[gpui_kit::test]
     fn the_first_run_pane_starts_a_session_in_the_picked_folder(cx: &mut TestAppContext) {
         let (store, ade, window) = open_ade("welcome", cx);
-        let picked = std::env::temp_dir().canonicalize().unwrap();
+        let picked = ade_core::workspace::canonicalize(std::env::temp_dir()).unwrap();
         cx.update_window(window, |_, window, cx| {
             ade.update(cx, |ade, _| ade.welcome = Some(vec![("agent", vec!["/nonexistent/agent".into()])]));
             window.render_frame(cx);

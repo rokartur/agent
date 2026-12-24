@@ -181,6 +181,15 @@ pub(crate) fn home() -> Result<PathBuf, String> {
     std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| "HOME is not set.".into())
 }
 
+/// Prints the files outside the project at `dir` that its instruction files import, as the start-up question lists
+/// them. ADE asks the same question in its settings.
+fn external_imports_command(dir: &str) -> Result<(), String> {
+    let (home, cwd) = (home()?, process::canonicalize(dir).map_err(|error| format!("Cannot read {dir}: {error}"))?);
+    let settings = settings::load_in(&home, &cwd, false)?;
+    println!("{}", serde_json::json!(agent::prompt::external_imports(&home.join(".agents"), &cwd, &settings)));
+    Ok(())
+}
+
 fn doctor_command(args: &[String]) -> Result<(), String> {
     let provider = match args {
         [] => None,
@@ -410,6 +419,7 @@ fn main() {
         Some("status") => Some(status::command(&args[1..])),
         Some("message") => Some(message::command(&args[1..])),
         Some("crew") => Some(crew::command(&args[1..])),
+        Some("--external-imports") if args.len() == 2 => Some(external_imports_command(&args[1])),
         Some("--workflow-evaluate") if args.len() == 1 => Some(agent::workflow::durable::command()),
         Some("eval-reviewer") => Some(eval_reviewer::command(&args[1..])),
         Some("connect") => Some(tailnet::connect_command(&args[1..])),
@@ -714,7 +724,8 @@ fn run(options: Options) -> Result<(), String> {
     if let Some(root) = &trust_for_run {
         settings.trusted_projects.push(root.display().to_string());
     }
-    let sessions_dir = home.join(".agents/sessions");
+    // Joined by part: the model and the user read paths under it, and Windows keeps a `/` as it was given.
+    let sessions_dir = home.join(".agents").join("sessions");
     let (session, mut saved) = match &options.resume {
         Some(Resume::Id(id)) => Session::resume(&sessions_dir, id)?,
         Some(Resume::Latest) => Session::resume(&sessions_dir, &Session::latest(&sessions_dir, &cwd)?)?,

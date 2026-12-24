@@ -937,7 +937,7 @@ pub(super) mod tests {
         let roles: Vec<Role> = [5, 6, 14].map(|n: usize| conversation.messages[n - 1].role).into();
         assert_eq!(roles, [Role::User, Role::Bot, Role::Tool], "the bot is known by its name");
         assert_eq!(conversation.messages[9].reply_to, "9");
-        assert!(conversation.messages[8].attachments[0].path.ends_with("attachments/outline.txt"));
+        assert!(Path::new(&conversation.messages[8].attachments[0].path).ends_with("attachments/outline.txt"));
         assert_eq!((package.name.as_str(), package.memories.len(), package.skills.len(), package.routines.len()), ("Scribe", 1, 1, 3));
     }
 

@@ -6,7 +6,6 @@ import {
   nativeLanguageName,
   resolveLanguage,
   resolveLocaleSelection,
-  settingsLanguageFromLocale,
   SUPPORTED_LOCALES,
   SYSTEM_LANGUAGE,
   trackSystemLanguage,
@@ -72,15 +71,10 @@ describe("languages", () => {
     expect(resolveLanguage("ja", "polish", ["pl-PL"])).toMatchObject({ language: "ja", catalogLocale: "ja" });
   });
 
-  test("only English and Polish have a value in settings.json, so no other code is ever written there", () => {
+  test("only English and Polish have a value in settings.json", () => {
     expect(localeFromSettingsLanguage("polish")).toBe("pl");
     expect(localeFromSettingsLanguage("english")).toBe("en");
     expect(localeFromSettingsLanguage("klingon")).toBeNull();
-    expect(settingsLanguageFromLocale("pl")).toBe("polish");
-    expect(settingsLanguageFromLocale("en")).toBe("english");
-    for (const locale of SUPPORTED_LOCALES.filter((code) => code !== "en" && code !== "pl"))
-      expect(settingsLanguageFromLocale(locale), locale).toBeNull();
-    expect(settingsLanguageFromLocale(SYSTEM_LANGUAGE)).toBeNull();
   });
 
   test("system mode hears the system language change and stops when asked", () => {

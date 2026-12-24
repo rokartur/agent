@@ -148,7 +148,7 @@ pub(crate) fn session(command: &[String], vars: &[(String, String)], cwd: &Path)
 }
 
 fn updater(path: &Path) -> Result<Vec<String>, String> {
-    let real = path.canonicalize().map_err(|_| "Choose the installed fx executable.")?;
+    let real = ade_core::workspace::canonicalize(path).map_err(|_| "Choose the installed fx executable.")?;
     // The owners below are named with `/`, also where the system separates folders with `\`.
     let slashed = |path: &Path| if cfg!(windows) { path.to_string_lossy().replace('\\', "/") } else { path.to_string_lossy().into_owned() };
     let (text, original) = (slashed(&real), slashed(path));
@@ -210,7 +210,7 @@ mod tests {
         assert_eq!(updater(&standalone).unwrap()[1], "upgrade");
         let brew = touch("bin/brew");
         let pkg = touch("Cellar/fx-agent/1/bin/fx");
-        assert_eq!(updater(&pkg).unwrap(), [brew.canonicalize().unwrap().to_string_lossy().to_string(), "upgrade".into(), "fx-agent".into()]);
+        assert_eq!(updater(&pkg).unwrap(), [ade_core::workspace::canonicalize(&brew).unwrap().to_string_lossy().to_string(), "upgrade".into(), "fx-agent".into()]);
         for name in ["Cellar/fx/1/bin/fx", "mise/installs/fx", "nix/store/fx", "bin/fx-dev"] {
             assert!(updater(&touch(name)).is_err())
         }

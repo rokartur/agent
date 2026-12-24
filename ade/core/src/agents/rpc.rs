@@ -66,7 +66,9 @@ impl Rpc {
         let env = super::secrets(env)?;
         #[cfg(target_os = "macos")]
         crate::prepare_spawn();
-        let mut command_line = super::onepassword::child_command(program);
+        let start = super::how_to_start(program, &env);
+        let mut command_line = super::onepassword::child_command(&start.program);
+        command_line.args(start.args).envs(start.env.iter().copied());
         if args.first().is_some_and(|s| std::path::Path::new(s).file_name() == Some(std::ffi::OsStr::new("ade-muse.mjs"))) {
             command_line.env_remove("NODE_OPTIONS").env_remove("NODE_PATH").env_remove("META_API_KEY");
         }
@@ -93,6 +95,9 @@ impl Rpc {
         }
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command_line, 0);
+        // A hidden console of its own: an interrupt its tools send to their whole console then ends no other agent.
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command_line, windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
         let mut child = command_line
             .args(args)
             .envs(env)

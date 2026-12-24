@@ -82,7 +82,7 @@ test("AGT-27 ACP checkpoint refuses later edits and starts fresh with only the k
     expect(await send("discard this")).toBe("end_turn");
     expect(readFileSync(file, "utf8")).toBe("after");
     const rewind = () =>
-      invoke(app.page, "rewind_session", { id: "owner", nth: 1, expected: "discard this", files: true });
+      invoke(app.page, "rewind_session", { id: "owner", nth: 1, expected: "discard this", scope: "both" });
     writeFileSync(file, "external change");
     await expect(rewind()).rejects.toThrow("A file changed");
     expect(readFileSync(file, "utf8")).toBe("external change");

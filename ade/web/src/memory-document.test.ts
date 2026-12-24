@@ -10,7 +10,7 @@ describe("private memory documents", () => {
     expect(memoryText("a\nb", "a\nb\n")).toBe("a\nb\n");
   });
   it("does not replace the first editor with a late reply from another session", () => {
-    const doc = { ticket: 1, path: "/first", content: "notes" };
+    const doc = { ticket: 1, path: "/first", content: "notes", title: null };
     openMemory("one", doc);
     const first = getMemoryEditor()!;
     expect(() => openMemory("two", { ...doc, ticket: 2, path: "/second" })).toThrow(/already open/);

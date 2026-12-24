@@ -1,11 +1,13 @@
 import { describe, expect, test } from "vitest";
-import { DAY, MINUTE, NOW, SCOPES, access, device } from "./client-access-fixtures";
+import { DAY, MINUTE, NOW, SCOPES, access, device, lan } from "./client-access-fixtures";
 import {
   clientName,
   clientStatus,
   connectedDevices,
   disconnectNote,
   linkAddresses,
+  networkNote,
+  networkOffNote,
   parsePort,
   portNote,
   presetScopes,
@@ -15,6 +17,7 @@ import {
   since,
   span,
   sshForward,
+  suggestedNetworks,
   switchNote,
   toggleScope,
   until,
@@ -137,6 +140,47 @@ describe("what a change that ends live connections says first", () => {
     expect(note).toContain("stay paired");
   });
 
+  test("network access says who reaches the port, that the network can read it, and that the server restarts", () => {
+    const [who, read, known, restart] = networkNote(busy, [
+      lan(),
+      lan({ address: "10.0.0.7", interface: "en5" }),
+    ]).split("\n\n");
+    expect(who).toContain("Agent opens port 41234 on 192.168.1.20 (en0) and 10.0.0.7 (en5).");
+    expect(who).toContain("Every device on the same network can then reach the port");
+    expect(who).toContain("Only a device you pair gets further.");
+    expect(read).toContain("plain HTTP. Others on the network can read what passes");
+    expect(read).toContain("the key that keeps the device paired");
+    expect(known).toContain("by its address range and its router. On any other the port stays closed");
+    expect(restart).toBe("The server restarts. 2 connected devices disconnect now.");
+    expect(networkNote(busy, [lan({ software: true })])).toContain("the other devices of a VPN");
+    expect(networkNote(busy, [lan(), lan({ address: "10.0.0.7", interface: "en5", router: false })])).toContain(
+      "Agent sees no router on 10.0.0.7 (en5), so it knows that network by its address range alone.",
+    );
+    expect(networkNote(busy, [])).toContain("Choose the networks on which Agent opens port 41234.");
+  });
+
+  test("turning network access off says the port closes, who disconnects and what the paired devices lose", () => {
+    const note = networkOffNote(busy);
+    expect(note).toContain("The port closes on the network and what devices have open there ends at once.");
+    expect(note).toContain("The server restarts on this computer only. 2 connected devices disconnect now.");
+    expect(note).toContain("cannot connect while this is off");
+    const on = { ...busy, network: { enabled: true, problem: "", addresses: [lan()] } };
+    expect(switchNote(on, false)).toContain("Network access is turned off with it.");
+    expect(portNote(on, 50000)).toContain("Devices on your network open the new port too.");
+  });
+
+  test("the question suggests a network only when there is no choice to make", () => {
+    const wifi = lan({ interface: "en1", address: "192.168.1.21" });
+    const office = lan({ address: "10.0.0.7", network: "10.0.0.0/24", interface: "en5", router: false });
+    const vpn = lan({ address: "10.8.3.4", network: "10.8.0.0/16", interface: "Corporate VPN", software: true });
+    expect(suggestedNetworks([lan(), vpn])).toEqual([lan().network]);
+    expect(suggestedNetworks([lan(), wifi]), "two addresses on one network").toEqual([lan().network]);
+    expect(suggestedNetworks([vpn])).toEqual([vpn.network]);
+    expect(suggestedNetworks([lan(), office]), "the owner chooses").toEqual([]);
+    expect(suggestedNetworks([vpn, lan({ ...vpn, network: "192.168.64.0/24" })])).toEqual([]);
+    expect(suggestedNetworks([])).toEqual([]);
+  });
+
   test("a new port restarts a running server and moves what the owner pointed at it", () => {
     const note = portNote(busy, 50000);
     expect(note).toContain("The server restarts on port 50000.");
@@ -173,6 +217,12 @@ describe("what the page offers to copy", () => {
       { value: "", label: "This computer only (http://127.0.0.1:41234)" },
       { value: "https://studio.example.ts.net", label: "https://studio.example.ts.net" },
     ]);
+    const addresses = [lan({ allowed: true, listening: true }), lan({ origin: "http://10.0.0.7:41234" })];
+    expect(linkAddresses(access({ network: { enabled: true, problem: "", addresses } }))[1]).toEqual({
+      value: "http://192.168.1.20:41234",
+      label: "http://192.168.1.20:41234 (local network, not encrypted)",
+    });
+    expect(linkAddresses(access({ network: { enabled: true, problem: "", addresses } }))).toHaveLength(2);
   });
 
   test("a QR code is drawn in its own square", () => {

@@ -3,13 +3,23 @@
 // engine, the agent's session, the tools' MCP server, and back. gh is a recorded one that keeps its calls.
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { avatarOf } from "../src/bots-figures";
-import { expect, invoke, launchAgain, newHome, readIndex, seedIndex, test } from "./app";
+import {
+  closeWindow,
+  expect,
+  invoke,
+  launchAgain,
+  newHome,
+  readIndex,
+  seedIndex,
+  seesWindows,
+  test,
+  windowsOf,
+} from "./app";
 import { add, answer, botsHome, forge, FORGE, HOUR, NOW, panelOf, PR, repo, shot, showBots, view } from "./bots";
 import { paintedTheme } from "./theme";
 
@@ -1265,18 +1275,10 @@ test("a session of a bot without a project opens from the bot alone, and the bot
   await quit();
 });
 
-/** How many windows of process `pid` are on the screen. */
-function windowsOf(pid: number) {
-  const script = `ObjC.import("CoreGraphics");
-    const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0)));
-    all.filter((one) => one.kCGWindowOwnerPID === ${pid} && one.kCGWindowLayer === 0 && one.kCGWindowBounds.Width > 300).length`;
-  return Number(execFileSync("osascript", ["-l", "JavaScript", "-e", script], { encoding: "utf8" }));
-}
-
 test("bots go on once the window is closed, a second launch brings it back, and login can start it", async ({
   launch,
 }) => {
-  test.skip(process.platform !== "darwin", "asks macOS for the windows on the screen");
+  test.skip(!seesWindows, "asks macOS, or Windows in CI, for the windows on the screen");
   const { home, env } = botsHome({ bots: [{ id: "one", name: "Clerk" }] });
   const { page, process: app, quit } = await launch(home, env);
   await showBots(page);
@@ -1294,7 +1296,7 @@ test("bots go on once the window is closed, a second launch brings it back, and 
   await invoke(page, "bots_change", {
     change: { type: "start", job: { bot: "one", title: "Long", prompt: "%%wait 3000\n%%say It went on." } },
   });
-  await invoke(page, "desktop_menu_action", { action: "close-window" });
+  await closeWindow(page, app.pid!);
   await expect.poll(shown).toBe(0);
   await expect
     .poll(async () => (await view(page)).jobs[0], { timeout: 30_000 })

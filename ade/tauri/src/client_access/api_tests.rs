@@ -164,6 +164,21 @@ impl Read for Unread {
     }
 }
 
+/// A body whose sender holds it back: `meanwhile` happens once the computer asks for it, and then it comes.
+struct HeldBack<'a> {
+    meanwhile: Option<Box<dyn FnOnce() + 'a>>,
+    body: &'a [u8],
+}
+
+impl Read for HeldBack<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(meanwhile) = self.meanwhile.take() {
+            meanwhile();
+        }
+        self.body.read(buffer)
+    }
+}
+
 /// What a stream wrote so far, shared with the thread that writes it.
 #[derive(Clone, Default)]
 struct Wire(Arc<Mutex<Vec<u8>>>);
@@ -288,9 +303,13 @@ impl Lab {
 
     /// What a request gets: an answer, or a stream to write.
     pub(crate) fn outcome(&self, request: Request) -> Outcome {
+        self.outcome_at(&Door::Loopback, request)
+    }
+
+    pub(crate) fn outcome_at(&self, door: &Door, request: Request) -> Outcome {
         let mut wire = std::io::Cursor::new(request.wire());
         match http::read_head(&mut wire) {
-            Ok(mut head) => handle(&self.context, &mut head, &mut wire),
+            Ok(mut head) => handle(&self.context, door, &mut head, &mut wire),
             Err(refused) => Outcome::Answer(refused),
         }
     }
@@ -307,7 +326,16 @@ impl Lab {
     fn unread(&self, request: Request) -> (u16, Value) {
         let head = request.length(64).head();
         let mut head = http::read_head(&mut &head[..]).unwrap();
-        match handle(&self.context, &mut head, &mut Unread) {
+        match handle(&self.context, &Door::Loopback, &mut head, &mut Unread) {
+            Outcome::Answer(response) => (response.status, serde_json::from_slice(&response.body).unwrap_or(Value::Null)),
+            _ => panic!("the request opened a stream"),
+        }
+    }
+
+    /// Sends a request whose body comes only after `meanwhile`, when its head was already let in.
+    pub(crate) fn held_back(&self, request: Request, meanwhile: impl FnOnce()) -> (u16, Value) {
+        let mut head = http::read_head(&mut &request.head()[..]).unwrap();
+        match handle(&self.context, &Door::Loopback, &mut head, &mut HeldBack { meanwhile: Some(Box::new(meanwhile)), body: &request.body }) {
             Outcome::Answer(response) => (response.status, serde_json::from_slice(&response.body).unwrap_or(Value::Null)),
             _ => panic!("the request opened a stream"),
         }
@@ -1042,7 +1070,7 @@ fn before_the_app_is_attached_and_after_access_is_turned_off_nothing_is_answered
     let send = |context: &Arc<Context>, request: Request| {
         let mut wire = std::io::Cursor::new(request.wire());
         let mut head = http::read_head(&mut wire).unwrap();
-        match handle(context, &mut head, &mut wire) {
+        match handle(context, &Door::Loopback, &mut head, &mut wire) {
             Outcome::Answer(response) => (response.status, serde_json::from_slice::<Value>(&response.body).unwrap_or(Value::Null)),
             _ => panic!("a stream"),
         }

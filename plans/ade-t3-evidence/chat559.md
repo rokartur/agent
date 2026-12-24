@@ -94,7 +94,7 @@ Wynik: 3/3 na Ubuntu ARM64 (SHA-256 `1885405838bc0f4c90d7b2848a4c898560f6fa3aa61
 Pozostałe różnice względem T3 Code:
 
 - T3 Code obsługuje te żądania także w Claude Code od wersji 2.1.301. W ADE Claude działa przez ACP, więc aplikacja dostaje komunikat, że agent wątku nie obsługuje jej żądań.
-- Kontekst przekazany przez aplikację znika razem z procesem agenta.
+- Kontekst przekazany przez aplikację znikał wtedy razem z procesem agenta. Od 2026-12-23 zostaje w wątku: [mcp-app-w3.md](mcp-app-w3.md#chat-76).
 
 ## Linki w rozmowie
 

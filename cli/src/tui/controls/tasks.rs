@@ -270,7 +270,7 @@ impl App {
                 }
                 "save" | "personal" => {
                     let personal = action == "personal";
-                    let dir = if personal { self.home.join(".agents/workflows") } else { workflow::project_save_dir(&self.cwd) };
+                    let dir = if personal { self.home.join(".agents").join("workflows") } else { workflow::project_save_dir(&self.cwd) };
                     let path = workflow::save(&run.script, &run.name, &dir, !personal)?;
                     self.load_skills_and_prompts();
                     return Ok(Reply(json!({"text":privacy::masked(&format!("Saved {}.",path.display()))})));
@@ -284,8 +284,8 @@ impl App {
     pub(super) fn goal_panel(&self) -> Value {
         let slot = self.goal.lock().unwrap();
         let Some(goal) = slot.as_ref() else { return json!({"text":"No goal. Set one with /goal <objective>."}) };
-        let choices = ["pause", "resume", "done", "stop"].into_iter().map(|action| choice(action, format!("/goal {action}"))).collect();
-        panel(privacy::masked(&goal.summary()), choices)
+        let choices = ["pause", "resume", "done", "stop"].into_iter().filter(|action| *action != "pause" || !goal.finished()).map(|action| choice(action, format!("/goal {action}"))).collect();
+        panel(privacy::masked_prose(&goal.summary()), choices)
     }
 }
 

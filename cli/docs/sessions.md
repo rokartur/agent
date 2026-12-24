@@ -16,7 +16,7 @@ A session is one JSONL file, `~/.agents/sessions/<id>.jsonl`, appended to as the
 `bad_tool_input` | a tool call whose JSON input did not parse | ignored |
 `tool_checkpoint` | `index`, `before`, `after` snapshot trees around one tool call | `checkpoints` |
 `checkpoints_reset` | a worktree move | clears `checkpoints` |
-`rewind` | `index` | truncates `messages`, drops later checkpoints and compactions |
+`rewind` | `index`; `summary` after "Summarize from here" | truncates `messages`, drops later checkpoints and compactions; the prompt recorded at `index` carries the summary |
 `compaction` | `cut`, `summary` | the provider sees the summary instead of `messages[..cut]` |
 `condense` | refs and summary from sessions before old tool results were cleared | ignored |
 `goal`, `plan`, `todo` | the tools of the same name | restored state |
@@ -37,19 +37,22 @@ Esc Esc on an idle session, or `/rewind`, lists `RewindPoint`s: every user promp
 - Restore code and conversation (`Agent::rewind`): truncates the conversation and, inside a git repo, restores the work tree from the checkpoint snapshots (`agent/snapshots.rs`): a private repo under `~/.agents/snapshots` holds a tree per tool call that edited files. Ignored files are not stored. Files changed since the agent last wrote them are left alone and listed (`RestoredFiles`).
 - Restore conversation, keep the files (`forget_from`): truncates the conversation only.
 - Restore code, keep the conversation (`restore_files_only`): restores the files the same way and keeps every message; the next prompt tells the model which files went back.
-- Summarize from here (`summarize_from`): summarizes the chosen prompt and everything after it with the compaction prompt, drops those messages and sends the summary with the next prompt. Earlier messages stay as they were, and files stay.
+- Summarize from here (`summarize_from`): summarizes the chosen prompt and everything after it with the compaction prompt, drops those messages and sends the summary with the next prompt. Both go into one `rewind` entry, so a resume keeps the summary, and going back to that same place keeps it too. Earlier messages stay as they were, and files stay.
 - Never mind closes the panel. Esc goes back to the list of prompts.
+
+An attached window sends the same choice as the `rewind` control (`tui/controls.rs`): `nth`, `expected` and either `files` (the first two) or `scope`, `code` or `summary` (the last two). `summary` answers after the model did; `{"cancel":true}` ends it and the conversation stays.
 
 ## State transfer guarantees and `/branch` vs `/fork`
 
 | Operation | Messages | Working-tree files & index | Untracked files | Session permissions & grants | Running jobs (shells/subagents) | Session ID |
 |---|---|---|---|---|---|---|
-| `/clone` (alias `/branch`) | Copied up to current position | Unchanged (same checkout) | Unchanged | Same session settings; new session starts clean grants | Not transferred | New ID; original journal stays intact |
+| `/clone` (alias `/branch`) | Copied up to current position | Unchanged (same checkout) | Unchanged | Same session settings; "don't ask again" answers are not copied | In a terminal the copy takes the session's place, so they keep running and report to it. In the window the copy is a thread of its own, and they stay with the original | New ID; original journal stays intact |
 | `agent attach` / `/attach` | Same live server state | Same checkout | Same | Shared live session grants | Shared live jobs on the server | Same ID |
 | Rewind (code + conversation) | Truncated to chosen prompt | Restored from private snapshots for agent-edited files; concurrently user-edited files are left alone and listed in `RestoredFiles.kept`; git index is not rewritten | Non-ignored untracked files edited by tools are removed/restored; gitignored files are not snapshotted | Unchanged | Unchanged | Same ID |
 | `/env <host>` | Fresh session on target host | Target host's checkout | Target host's files | Target host's settings | None (old local server exits if unused) | New ID on target host |
-| `/move <host>` | Journal copied to target host | Git bundle of `HEAD` + branch + staged & unstaged patches applied on target (refused if target checkout is dirty or source has merge/rebase/cherry-pick in progress) | Tarred and unpacked on target | Target host's settings | Not transferred (source server exits after handoff) | Same ID resumed on target |
-| `/handoff` | Fresh session seeded with handoff summary | Same checkout | Same | Same settings; fresh grants | Not transferred | New ID |
+| `/move <host>` | What the transcript shows of the prompts and replies, newest first up to the size limit. Tool calls, hidden context, thinking and usage records stay in the journal here | Git bundle of `HEAD` + branch + staged & unstaged patches applied on target (refused if target checkout is dirty or source has merge/rebase/cherry-pick in progress) | Part of the unstaged patch. Ignored files, `.env*`, private keys, `.npmrc`, `node_modules` and the like stay. Over 50 MB or something that looks like a credential in the conversation or a file refuses the move | Target host's settings; no grants | Not transferred (source server exits after handoff) | Same ID resumed on target |
+| "Continue on another machine" in the window | As `/move`, with what the subagents reported | The same `HEAD`, index and changes in a worktree of its own under `~/.agents/app/worktrees`, on the branch when no other checkout there has it; subagents' branches arrive as `t3code/moved/…`. The target's own checkout is left as it is | As `/move` | As `/move`, and never more than the mode the window had | Must end before the move | New ID on target; the thread here stays, read-only |
+| `/handoff` | Fresh session seeded with handoff summary | Same checkout | Same | Same settings; fresh grants | Keep running in the same server and report to the new session | New ID |
 
 **`/branch` vs `/fork` distinction:** In Claude Code, `/branch` switches the active conversation into a branched copy while `/fork` can refer to a background fork. In `agent`, `/branch` is an alias for `/clone` (continues in a new copy while leaving the original untouched). `/fork` is intentionally not aliased to `/clone` until a separate background-fork semantics exists.
 

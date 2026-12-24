@@ -76,14 +76,15 @@ fn only_commands_that_change_the_conversation_wait_for_the_turn() {
     app.submit("/mcp".into(), false);
     assert!(matches!(app.panel.take(), Some(Panel::Mcp { .. })));
     assert!(app.queued_commands.is_empty());
+    while sent.try_recv().is_ok() {}
 
-    for command in ["/plan a refactor", "/clear", "/compact", "/clone"] {
+    for command in ["/plan a refactor", "/clear", "/new", "/compact", "/clone", "/branch", "/rewind", "/cd /"] {
         app.submit(command.into(), false);
     }
     *app.plan.lock().unwrap() = Plan::Ready("Do it.".into());
     app.submit("/plan".into(), false);
-    assert_eq!(app.queued_commands.len(), 5);
-    assert!(app.panel.is_none());
+    assert_eq!(app.queued_commands.len(), 9);
+    assert!(app.panel.is_none() && sent.try_recv().is_err(), "none of them reaches the agent before the turn ends");
 }
 
 #[test]
@@ -119,6 +120,20 @@ fn claude_and_codex_command_names_reach_the_same_commands() {
     app.working = None;
     app.submit("/cd missing-dir".into(), false);
     assert!(last(&app).starts_with("error: Cannot open missing-dir"));
+    app.submit("/new".into(), false);
+    assert!(sent.try_iter().any(|command| matches!(command, Command::Clear)));
+    app.working = None;
+    app.submit("/branch".into(), false);
+    assert!(matches!(sent.try_recv(), Ok(Command::Clone)));
+    app.working = None;
+    app.submit("/rename Budget".into(), false);
+    assert!(matches!(sent.try_recv(), Ok(Command::Rename(title)) if title == "Budget"));
+    app.submit("/rename".into(), false);
+    assert_eq!(last(&app), "error: Usage: /rename-title <name>");
+    app.submit("/rewind".into(), false);
+    assert!(matches!(sent.try_recv(), Ok(Command::RewindPoints)));
+    app.submit("/release-notes".into(), false);
+    assert!(last(&app).contains(&format!("/releases/tag/v{}", env!("CARGO_PKG_VERSION"))), "{}", last(&app));
     app.submit("/add-dir ../x".into(), false);
     assert!(matches!(sent.try_recv(), Ok(Command::Workspace(args)) if args == "add ../x"));
     app.submit("/pwd".into(), false);
@@ -236,6 +251,11 @@ fn a_denied_call_is_granted_once_or_for_the_session_and_only_that_call() {
     assert!(grants.allows(&bash("npm publish")) && !grants.allows(&bash("rm -rf dist")));
     drop(grants);
     assert_eq!(app.auto_denials, [bash("rm -rf dist")]);
+    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::from(KeyCode::Char('y')));
+    let mut grants = app.grants.lock().unwrap();
+    grants.spend_once(&bash("rm -rf dist"));
+    assert!(grants.allows(&bash("rm -rf dist")), "Ctrl+X Y allows the newest denial for the session");
 }
 
 #[test]
@@ -329,6 +349,30 @@ fn a_command_run_from_the_slash_menu_goes_to_history() {
     assert!(app.settings.code_mode);
     assert_eq!(saved, ["/code-mode"]);
     assert_eq!(app.editor.text(), "/code-mode");
+}
+
+#[test]
+fn enter_on_goal_shows_a_finished_goal_and_pause_leaves_it_finished() {
+    let home = std::env::temp_dir().join(format!("agent-tui-goal-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let mut goal = Goal::new("Deploy", None);
+    goal.mark_impossible_by_model(Some("No server.")).unwrap();
+    *app.goal.lock().unwrap() = Some(goal.clone());
+    app.editor.set("/goal");
+    app.key(KeyCode::Enter.into());
+    assert!(matches!(&app.entries.last().unwrap().item, Item::System { text, .. } if *text == goal.summary()));
+    app.submit("/goal pause".into(), false);
+    assert!(matches!(&app.entries.last().unwrap().item, Item::Error(text) if text == "The goal is already impossible."));
+    assert_eq!(app.goal.lock().unwrap().as_ref(), Some(&goal));
+    // Completing the name still leaves room for an objective.
+    for (typed, key) in [("/go", KeyCode::Enter), ("/goal", KeyCode::Tab)] {
+        app.editor.set(typed);
+        app.key(key.into());
+        assert_eq!(app.editor.text(), "/goal ");
+    }
+    app.submit("/goal resume".into(), false);
+    std::fs::remove_dir_all(&home).ok();
+    assert_eq!(app.goal.lock().unwrap().as_ref(), Some(&Goal::new("Deploy", None)));
 }
 
 #[test]
@@ -494,6 +538,16 @@ fn a_permission_answer_carries_a_note_and_option_four_says_what_to_do_instead() 
         decision.try_recv()
     };
     let enter = KeyEvent::from(KeyCode::Enter);
+    let pick = |app: &mut App, key| ask(app, &[KeyEvent::from(key)], "").unwrap();
+    for (digit, letter) in [('1', 'y'), ('2', 'a'), ('3', 'n')] {
+        let answers = [digit, letter].map(|key| match pick(&mut app, KeyCode::Char(key)) {
+            Decision::Allow => 'y',
+            Decision::AllowAlways => 'a',
+            Decision::Deny => 'n',
+            Decision::Redirect(_) => 'r',
+        });
+        assert_eq!(answers, [letter; 2]);
+    }
     let redirected = ask(&mut app, &[KeyEvent::from(KeyCode::Char('4')), KeyEvent::from(KeyCode::Char('x')), enter], "");
     assert!(matches!(redirected, Ok(Decision::Redirect(text)) if text == "The user denied this tool call and said what to do instead: x"));
     let esc_closes_the_note = ask(&mut app, &[KeyEvent::from(KeyCode::Tab), KeyEvent::from(KeyCode::Esc)], "");
@@ -657,6 +711,27 @@ fn an_image_with_a_hidden_character_in_its_file_name_keeps_its_thumbnail_and_pre
         app.mouse(MouseEvent { kind, column: 6, row: row as u16, modifiers: KeyModifiers::NONE });
     }
     assert!(matches!(&app.panel, Some(Panel::ImagePreview { tag: shown }) if *shown == tag));
+    let screen = app.frame(80, 30).0.iter().map(|row| text_in(row, 0, usize::MAX)).collect::<Vec<_>>().join("\n");
+    assert!(screen.contains("Image preview · [Image #1] /tmp/U+200EWhatsApp.png (8×8)"), "{screen}");
+    for key in [KeyCode::Enter, KeyCode::Char('q'), KeyCode::Esc] {
+        app.panel = Some(Panel::ImagePreview { tag: tag.clone() });
+        app.key(KeyCode::Char('x').into());
+        assert!(app.panel.is_some(), "another key keeps the preview");
+        app.key(key.into());
+        assert!(app.panel.is_none(), "{key:?} closes it");
+    }
+    // O hands the file to the computer the terminal is on.
+    let (client, sent) = server::Client::fake(1);
+    app.add_client(client);
+    app.typing_client = Some(1);
+    std::fs::create_dir_all(&home).unwrap();
+    let file = home.join("picture.png");
+    std::fs::write(&file, "png").unwrap();
+    app.attached_images.get_mut(&tag).unwrap().path = Some(file);
+    app.panel = Some(Panel::ImagePreview { tag: tag.clone() });
+    app.key(KeyCode::Char('o').into());
+    let opened = sent.try_iter().filter_map(|line| serde_json::from_str::<Value>(&line).unwrap()["open_file"].as_str().map(String::from)).collect::<Vec<_>>();
+    assert!(matches!(&opened[..], [url] if url.starts_with("file://") && url.ends_with("picture.png")), "{opened:?}");
     std::fs::remove_dir_all(&home).ok();
 }
 
@@ -1220,6 +1295,56 @@ fn send_now_delivers_everything_waiting() {
 }
 
 #[test]
+fn ctrl_b_asks_for_the_background_only_while_a_command_or_subagent_runs() {
+    let home = std::env::temp_dir().join(format!("agent-tui-ctrl-b-{}", std::process::id()));
+    let ctrl_b = KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL);
+    for (tool, id, moves) in [(None, "", false), (Some("Read"), "1", false), (Some("Bash"), "user-bash-1", false), (Some("Bash"), "1", true), (Some("Agent"), "1", true)] {
+        let mut app = test_app(&home);
+        std::fs::remove_dir_all(&home).ok();
+        app.working = Some(Instant::now());
+        app.editor.set("draft");
+        if let Some(name) = tool {
+            app.agent_event(Event::ToolStart { id: id.into(), name: name.into(), input: json!({}) });
+        }
+        app.key(ctrl_b);
+        assert_eq!(app.background_request.load(Ordering::Relaxed), moves, "{tool:?} {id}");
+        assert_eq!(app.hint.as_ref().unwrap().0, if moves { MOVING_TO_BACKGROUND } else { NOTHING_TO_MOVE });
+        assert_eq!(app.editor.text(), "draft");
+    }
+}
+
+#[test]
+fn ctrl_alt_letters_run_no_shortcut_because_windows_reports_altgr_so() {
+    let home = std::env::temp_dir().join(format!("agent-tui-ctrl-alt-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    // Something for every shortcut to act on: a killed word, a history entry, a tool row.
+    app.editor.remember("earlier");
+    app.editor.set("draft two");
+    app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+    app.agent_event(Event::ToolStart { id: "1".into(), name: "Bash".into(), input: json!({}) });
+    let state = |app: &App| {
+        (
+            (app.settings.thinking.clone(), app.settings.speed.clone(), format!("{:?}", *app.permission_mode.lock().unwrap())),
+            (app.expanded, app.quit, app.ctrl_x, app.background_request.load(Ordering::Relaxed), app.abort.load(Ordering::Relaxed)),
+            (app.panel.is_some(), app.transcript_nav.active, app.pending_chord.is_some(), app.hint.is_some(), app.stashed_draft.is_some()),
+        )
+    };
+    let before = state(&app);
+    for (working, text) in [(true, "draft "), (true, ""), (false, "draft "), (false, "")] {
+        app.working = working.then(Instant::now);
+        app.editor.set(text);
+        let cursor = app.editor.text_with_cursor();
+        // Ctrl+J is a line break, which some terminals send with Alt.
+        for letter in ('a'..='z').filter(|letter| *letter != 'j') {
+            app.key(KeyEvent::new(KeyCode::Char(letter), KeyModifiers::CONTROL | KeyModifiers::ALT));
+            assert_eq!(app.editor.text_with_cursor(), cursor, "Ctrl+Alt+{letter}");
+            assert_eq!(state(&app), before, "Ctrl+Alt+{letter}");
+        }
+    }
+}
+
+#[test]
 fn ctrl_x_ctrl_s_sends_now_even_after_an_auto_mode_denial() {
     let home = std::env::temp_dir().join(format!("agent-tui-send-now-chord-{}", std::process::id()));
     let ctrl = |letter| KeyEvent::new(KeyCode::Char(letter), KeyModifiers::CONTROL);
@@ -1294,6 +1419,14 @@ fn an_idle_session_unloads_unless_start_session_started_it_or_the_setting_is_off
     assert_eq!(app.unload_after(), half_hour);
     app.settings.unload_idle_sessions_after_minutes = 0;
     assert_eq!(app.unload_after(), None);
+
+    // The wait does not start while an agent works, also after the turn that started it.
+    assert!(!app.background_running());
+    let agent = Arc::new(crate::agent::subagent::scan_run());
+    app.subagents.lock().unwrap().list.push(agent.clone());
+    assert!(app.working.is_none() && app.background_running());
+    agent.state.lock().unwrap().result = Some(Ok("done".into()));
+    assert!(!app.background_running());
 }
 
 #[test]
@@ -1610,6 +1743,29 @@ fn a_paste_tag_previews_its_text_and_a_double_click_expands_it() {
     assert!(preview[8].contains("╰─ paste again or double-click the tag to expand ─╯"), "{preview:#?}");
     assert!(preview.iter().all(|row| render::width(row) == render::width(&preview[0])), "{preview:#?}");
     assert!(screen(&mut app, 30).iter().all(|row| render::width(row) <= 30));
+    // A lower screen shows fewer lines, and one under 4 rows no box.
+    let low = |app: &mut App, height| app.frame(80, height).0.iter().map(text).collect::<String>();
+    assert!(low(&mut app, 7).contains("… 8 more lines"));
+    assert!(!low(&mut app, 3).contains("line 1"));
+
+    // A terminal that draws "│", "─" and "╭" two columns wide.
+    let (mut wide, _lines) = server::Client::fake(1);
+    wide.ambiguous_wide = true;
+    app.add_client(wide);
+    let rows = screen(&mut app, 80);
+    let boxed: Vec<_> = rows.iter().filter(|row| ["╭─", "│ ", "╰─"].iter().any(|start| row.trim_start().starts_with(start))).collect();
+    assert!(boxed.len() >= 9 && boxed.iter().any(|row| row.contains("paste again")), "{rows:#?}");
+    let preview = &boxed[boxed.len() - 9..];
+    assert!(preview.iter().all(|row| render::width(row.trim()) == render::width(preview[0].trim())), "{preview:#?}");
+    assert!(rows.iter().all(|row| render::width(row) <= 80), "{rows:#?}");
+    app.settings.glyphs = "unicode".into();
+    assert!(screen(&mut app, 80)[app.layout.input_top - 1].contains("╰─ paste again or double-click the tag to expand ─╯"));
+    app.settings.glyphs = "ascii".into();
+    let rows = screen(&mut app, 80);
+    assert!(rows[app.layout.input_top - 1].contains("+- paste again or double-click the tag to expand -+"), "{rows:#?}");
+    assert!(rows.iter().all(|row| row.is_ascii()), "{rows:#?}");
+    app.settings.glyphs = "auto".into();
+    app.clients.clear();
 
     app.editor.insert(" then");
     assert!(!screen(&mut app, 80).iter().any(|row| row.contains("paste again")), "the preview goes once typing moves on");
@@ -1736,6 +1892,189 @@ fn transcript_select_mode_scrollback_dump_editor_and_raw_mode() {
     let req: Value = serde_json::from_str(&sent.try_recv().unwrap()).unwrap();
     assert_eq!(req["raw_mouse"], false);
 
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The text of the newest row, a notice or an error.
+fn said(app: &App) -> String {
+    match &app.entries.last().unwrap().item {
+        Item::System { text, .. } | Item::Error(text) => text.clone(),
+        _ => panic!("the newest row is neither a notice nor an error"),
+    }
+}
+
+#[test]
+fn statusline_picks_items_takes_a_command_and_resets() {
+    let home = std::env::temp_dir().join(format!("agent-tui-statusline-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    let saved = || crate::settings::load(&home).unwrap();
+    let corner = |app: &App| app.corner().iter().map(text).collect::<Vec<_>>().join("\n");
+    app.git.branch = Some("orchard".into());
+    app.context_tokens = 1;
+    app.session_usage = vec![crate::agent::usage::ModelTotal { model: app.settings.model.clone(), requests: vec![crate::agent::usage::Request { billed: Some(1.25), ..Default::default() }] }];
+    for item in statusline::DEFAULT_ITEMS {
+        let before = corner(&app);
+        app.submit(format!("/statusline toggle {item}"), false);
+        assert!(!saved().status_items.contains(&item.to_string()));
+        assert_ne!(corner(&app), before, "{item} is still shown");
+    }
+    app.submit("/statusline toggle clock".into(), false);
+    assert_eq!(said(&app), "Unknown status item `clock`. Valid: cwd, git, model, context, cost.");
+    app.submit("/statusline command echo pears".into(), false);
+    assert_eq!(saved().status_line_command, "echo pears");
+    app.submit("/statusline".into(), false);
+    assert!(said(&app).contains("Command: echo pears"), "{}", said(&app));
+    app.submit("/statusline reset".into(), false);
+    assert_eq!((saved().status_items, saved().status_line_command), (statusline::DEFAULT_ITEMS.iter().map(|item| item.to_string()).collect::<Vec<_>>(), String::new()));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn keybindings_opens_the_file_and_reads_it_back_with_warnings_once_the_editor_closes() {
+    let home = std::env::temp_dir().join(format!("agent-tui-keybindings-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    let (client, sent) = server::Client::fake(1);
+    app.add_client(client);
+    app.typing_client = Some(1);
+    app.submit("/keybindings".into(), false);
+    let request: Value = serde_json::from_str(&sent.try_recv().unwrap()).unwrap();
+    let path = home.join(".agents/keybindings.json");
+    assert_eq!(request["edit"]["path"], path.display().to_string());
+    std::fs::write(&path, r#"{"chat:stashDraft": "ctrl+shift+t", "chat:nothing": "ctrl+k"}"#).unwrap();
+    assert!(!app.keymap.is_overridden(keybindings::Action::ChatStashDraft));
+    let start = app.entries.len();
+    app.handle(Msg::Edited { id: 1, text: None, path: Some(path.display().to_string()), unchanged_fast: false, error: None });
+    assert!(app.keymap.is_overridden(keybindings::Action::ChatStashDraft));
+    let notices: Vec<&str> = app.entries[start..].iter().filter_map(|entry| if let Item::System { text, .. } = &entry.item { Some(text.as_str()) } else { None }).collect();
+    assert!(notices.iter().any(|text| text.contains("unknown action `chat:nothing`")) && notices.last().unwrap().starts_with("Reloaded"), "{notices:?}");
+    assert_eq!(notices.iter().any(|text| text.contains("is intercepted by Windows Terminal by default.")), cfg!(windows), "{notices:?}");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn terminal_setup_reads_the_attached_terminal_and_writes_only_after_apply() {
+    let home = std::env::temp_dir().join(format!("agent-tui-setup-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    let mut ask = |env: &[(&str, &str)], command: &str| {
+        app.clients.clear();
+        app.add_client(server::Client::fake_with_env(1, env).0);
+        app.typing_client = Some(1);
+        app.submit(command.into(), false);
+        said(&app)
+    };
+    for (variable, terminal) in [("ALACRITTY_LOG", "Detected Alacritty."), ("ALACRITTY_SOCKET", "Detected Alacritty."), ("VSCODE_IPC_HOOK_CLI", "Detected Code."), ("ZED_TERM", "Detected Zed.")] {
+        let answer = ask(&[(variable, "1")], "/terminal-setup");
+        assert!(answer.starts_with(terminal) && answer.contains("Run `/terminal-setup apply`"), "{variable}: {answer}");
+    }
+    let answer = ask(&[("TERM_PROGRAM", "Apple_Terminal")], "/terminal-setup apply");
+    assert!(answer.contains("Use Option as Meta key"), "{answer}");
+    let keymap = home.join(".config/zed/keymap.json");
+    assert!(!keymap.exists(), "nothing is written before apply");
+    assert!(ask(&[("ZED_TERM", "1")], "/terminal-setup apply").starts_with("Added Shift+Enter binding"));
+    let written = std::fs::read_to_string(&keymap).unwrap();
+    assert!(written.contains("shift-enter") && written.contains("terminal::SendText"), "{written}");
+    assert!(ask(&[("ZED_TERM", "1")], "/terminal-setup apply").contains("already configured"));
+    assert_eq!(std::fs::read_to_string(&keymap).unwrap(), written);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn transcript_mode_moves_and_selects_with_vim_keys() {
+    let home = std::env::temp_dir().join(format!("agent-tui-nav-keys-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    let (client, sent) = server::Client::fake(1);
+    app.add_client(client);
+    app.typing_client = Some(1);
+    for text in ["first prompt", "second prompt"] {
+        app.push(Item::User(text.into()));
+        app.push(Item::Assistant { text: "one two three".into(), thinking: String::new() });
+    }
+    let _ = app.frame(80, 24);
+    let press = |app: &mut App, keys: &str| {
+        for ch in keys.chars() {
+            app.key(KeyEvent::new(KeyCode::Char(ch), if ch.is_uppercase() { KeyModifiers::SHIFT } else { KeyModifiers::NONE }));
+        }
+    };
+    let copied = |app: &mut App| {
+        press(app, "y");
+        serde_json::from_str::<Value>(&sent.try_recv().unwrap()).unwrap()["copy"].as_str().unwrap().to_string()
+    };
+    let line = |app: &mut App| {
+        let at = app.layout.transcript_total - 1 - app.transcript_nav.line;
+        app.transcript_line(at).iter().map(|span| span.text.as_str()).collect::<String>()
+    };
+
+    // Shift+Up in an empty prompt opens it as Ctrl+T does. { and } step between the prompts, j and k between lines.
+    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+    assert!(app.transcript_nav.active);
+    press(&mut app, "{");
+    assert!(line(&mut app).contains("second prompt"));
+    press(&mut app, "{");
+    assert!(line(&mut app).contains("first prompt"));
+    press(&mut app, "}");
+    assert!(line(&mut app).contains("second prompt"));
+    let prompt = app.transcript_nav.line;
+    press(&mut app, "jk");
+    assert_eq!(app.transcript_nav.line, prompt);
+    // y without a selection takes the line; V selects whole lines.
+    assert!(copied(&mut app).contains("second prompt"));
+    while !line(&mut app).contains("one two three") {
+        press(&mut app, "j");
+    }
+    press(&mut app, "V");
+    assert_eq!(copied(&mut app), format!("{CIRCLE} one two three"));
+    // V and k take whole lines, however fast the keys come.
+    press(&mut app, "Vkkk");
+    let rows = copied(&mut app);
+    assert!(rows.contains("second prompt") && rows.contains("one two three") && !rows.contains("first prompt"), "{rows}");
+    press(&mut app, "jjj");
+    // w and b move by word, h and l by column; s and Space start a selection there.
+    press(&mut app, &"h".repeat(80));
+    let row = line(&mut app);
+    let word = |text: &str| row[..row.find(text).unwrap()].chars().count();
+    while app.transcript_nav.col < word("two") {
+        press(&mut app, "w");
+    }
+    assert_eq!(app.transcript_nav.col, word("two"));
+    for start in ["s", " "] {
+        press(&mut app, start);
+        press(&mut app, "wh");
+        assert_eq!(copied(&mut app).trim(), "two");
+        press(&mut app, "lb");
+        if app.transcript_nav.col != word("two") {
+            press(&mut app, "b");
+        }
+        assert_eq!(app.transcript_nav.col, word("two"));
+    }
+    app.key(KeyCode::Esc.into());
+    assert!(!app.transcript_nav.active);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn ctrl_z_suspends_the_terminal_and_on_windows_undoes() {
+    let home = std::env::temp_dir().join(format!("agent-tui-ctrl-z-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    let (client, sent) = server::Client::fake(1);
+    app.add_client(client);
+    app.typing_client = Some(1);
+    app.editor.insert("draft");
+    let ctrl_z = |more: KeyModifiers| KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL | more);
+    app.key(ctrl_z(KeyModifiers::NONE));
+    if cfg!(windows) {
+        assert_eq!(app.editor.text(), "");
+        assert!(sent.try_recv().is_err());
+    } else {
+        assert_eq!(serde_json::from_str::<Value>(&sent.try_recv().unwrap()).unwrap(), json!({"suspend": true}));
+        assert_eq!(app.editor.text(), "draft");
+        app.key(ctrl_z(KeyModifiers::ALT));
+        assert!(sent.try_recv().is_err(), "Ctrl+Alt+Z is another key");
+    }
     let _ = std::fs::remove_dir_all(&home);
 }
 

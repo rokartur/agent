@@ -232,6 +232,13 @@ export function reply(questions: Question[], drafts: Record<string, Draft>) {
   return { action: "accept" as const, content: Object.fromEntries(entries) as Record<string, unknown> };
 }
 
+/** The answer in the words the review shows; "" for a question left empty. A secret is only shown to be there. */
+export function summary(question: Question, draft: Draft): string {
+  const typed = typedValue(question, draft);
+  const picked = question.choices.filter((choice) => draft.picked.includes(choice.value)).map((choice) => choice.label);
+  return [...picked, question.secret && typed ? "Hidden" : typed].filter(Boolean).join(", ");
+}
+
 /** The typed answer as it is sent: a secret exactly as typed, anything else without the spaces around it. */
 function typedValue(question: Question, draft: Draft) {
   if (question.typed === null) return "";

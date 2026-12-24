@@ -83,11 +83,11 @@ pub fn grep(cwd: &Path, query: &str) -> Result<Vec<Found>, String> {
     }
     // Git skips the contents of gitlinks. Search only tracked, checked-out repositories inside the project.
     let entries = workspace::git(cwd, &["ls-files", "--stage", "-z"])?;
-    let root = cwd.canonicalize().map_err(|error| error.to_string())?;
+    let root = crate::workspace::canonicalize(cwd).map_err(|error| error.to_string())?;
     for entry in entries.split('\0').filter(|entry| entry.starts_with("160000 ")) {
         let Some((_, relative)) = entry.split_once('\t') else { continue };
         let path = root.join(relative);
-        if path.canonicalize().ok().as_ref() != Some(&path) || !path.starts_with(&root) || !path.join(".git").exists() {
+        if crate::workspace::canonicalize(&path).ok().as_ref() != Some(&path) || !path.starts_with(&root) || !path.join(".git").exists() {
             continue;
         }
         for mut hit in grep_repository(&path, query)? {
@@ -203,7 +203,7 @@ const WALK_LIMIT: usize = 10_000;
 /// which directory roots it did not enumerate, then visit only those roots.
 /// The watcher and file picker still use only regular file paths.
 pub fn extra_folders(cwd: &Path, listing: &Listing) -> Vec<String> {
-    let Ok(root) = cwd.canonicalize() else { return Vec::new() };
+    let Ok(root) = crate::workspace::canonicalize(cwd) else { return Vec::new() };
     let mut pending = match workspace::git(&root, &["ls-files", "-z", "--others", "--directory", "--exclude-standard"]) {
         Ok(paths) => paths.split('\0').filter(|path| path.ends_with('/')).map(|path| if path == "./" { String::new() } else { path.to_string() }).collect(),
         Err(_) if workspace::repo_of(&root).is_err() => vec![String::new()],
@@ -221,7 +221,7 @@ pub fn extra_folders(cwd: &Path, listing: &Listing) -> Vec<String> {
             continue;
         }
         let path = root.join(folder.trim_end_matches('/'));
-        if !path.symlink_metadata().is_ok_and(|m| m.is_dir()) || !path.canonicalize().is_ok_and(|path| path.starts_with(&root)) {
+        if !path.symlink_metadata().is_ok_and(|m| m.is_dir()) || !crate::workspace::canonicalize(&path).is_ok_and(|path| path.starts_with(&root)) {
             continue;
         }
         if !folder.is_empty() && !known.contains(folder.as_str()) {

@@ -4,14 +4,14 @@
 
 Wiersz: VOX-10
 
-Data: 2026-12-23
+Data: 2026-12-24
 
-Rewizja: gałąź `ade-w2-voice`, commity `beb2da3b`, `28e8af4a` i `6ee8c623` (ostatni zmienia tylko CI), sprawdzone razem z VOX-11 (`3fb9c511`, `84cb9d5e`). Aplikacja 0.1.138.
+Rewizja: gałąź `ade-w2-voice`, commity `beb2da3b`, `28e8af4a` i `6ee8c623` (ostatni zmienia tylko CI), sprawdzone razem z VOX-11 (`3fb9c511`, `84cb9d5e`). Aplikacja 0.1.138. Późniejsze przebiegi: 0e5d347d i 1bd2e805 w CI, 5c428a19 na Studio.
 
 - macOS arm64 (Mac Studio), podpisana paczka debug, program `ade-tauri` SHA-256 `c79ad89f90dab81354a24d2c6d29947df22101d41aa3566f781eca76d0cb003c`.
 - Linux arm64 (Docker, bez sieci w fazie testu), paczka release `ADE-linux-aarch64.tar.gz` SHA-256 `ea5f322173de55a41bcd6cad65accfb510c768ba95545c52b160a37065ccead5`, program `ade-tauri` SHA-256 `e8137cd849cd92cdf30f5221935409c87eb739226c3fee383ac684fe52217a18`, zbudowana z tych samych źródeł przed commitem.
 
-Wynik: częściowe. Głosy systemowe (macOS), modele lokalne i przypadek brzegowy działają na prawdziwych danych. Grok TTS, OpenRouter i ElevenLabs sprawdzono tylko z lokalnym serwerem zastępczym, bo prawdziwe wywołania wymagają płatnych kluczy właściciela. Windows czeka na CI.
+Wynik: częściowe. Głosy systemowe (macOS), modele lokalne i przypadek brzegowy działają na prawdziwych danych. Grok TTS, OpenRouter i ElevenLabs sprawdzono tylko z lokalnym serwerem zastępczym, bo prawdziwe wywołania wymagają płatnych kluczy właściciela.
 
 Test: [`read-aloud-voices.e2e.ts`](../../ade/web/e2e/read-aloud-voices.e2e.ts), test `VOX-10/11` w [`voice.e2e.ts`](../../ade/web/e2e/voice.e2e.ts), [`read-aloud-sound.test.ts`](../../ade/web/src/read-aloud-sound.test.ts), [`voice-settings-reading.test.tsx`](../../ade/web/src/voice-settings-reading.test.tsx), testy Rust `speech::engine`, `speech::reading`, `speech::speaker` i `speech::voices` w `ade-tauri`.
 
@@ -77,17 +77,41 @@ Kokoro, Qwen3-TTS i Kitten TTS Mini: Apache-2.0. Pocket TTS i jego głosy: CC BY
 - Rust przed przeglądem: ade-tauri 1680 (3 pominięte, wymagają paczki i modeli), `ade` 270, ade-core 549 z 550. Nie przeszedł `the_installed_codex_prints_the_committed_schema`: na Studio jest nowszy Codex 0.180.0 niż schemat w repozytorium. Ta gałąź tego kodu nie zmienia. `cargo fmt --check` i `clippy -D warnings` czyste.
 - Web: vitest 2956 (2 pominięte), `tsc`, oxlint i oxfmt czyste.
 
+### Przebiegi z 2026-12-24
+
+Testy `read-aloud-voices.e2e.ts` bez prawdziwych modeli: „a cloud voice reads replies once it has a key, and without one the settings say so, not the reading”, „the local voices are listed with their license, and none on this device leads to them”, „a sound output that hangs ends the reading with the reason, and the reply can be read again” i „the word timing is fetched and deleted in the settings, and one that does not work leaves the estimate”.
+
+| System | Przebieg | Wynik |
+|---|---|---|
+| macOS 27.3 arm64, Studio | gałąź `ade-w5-proof`, kod aplikacji 5c428a19, podpisana paczka debug, `ade-tauri` SHA-256 `30a686679ba394fd4d811f5066e5b454bb28a96cf49284043337aeaef2969948` | 4/4 |
+| Windows Server 2025 | 51465713445, kod 1bd2e805 | 4/4 |
+| Ubuntu 24.04 x86-64 | 51427270660, rewizja 0e5d347d | 3/3; testu zawieszonego wyjścia jeszcze nie było |
+| macOS 26 arm64 | 51427270660, rewizja 0e5d347d | 1/3 |
+
+Dwa niepowodzenia na macOS w CI to test chmury i test Word timing: dźwięk się nie kończył, bo runner nie ma działającego wyjścia dźwięku. Od `d64558a9` test ma własne ciche wyjście, a aplikacja kończy czytanie powodem po 10 s bez ruchu dźwięku. Od `812acb2e` test czeka na koniec dźwięku do 60 s. Po tych zmianach macOS w CI jeszcze nie działał, a na Studio testy przeszły.
+
+„VOX-10/11: local system voice selection and non-Latin words without native boundaries” z `voice.e2e.ts` przeszedł na trzech systemach: macOS i Ubuntu w 51427270660, Windows w 51465713445. Głos systemowy jest w nim zastępczy.
+
+Ta sama paczka na Studio przeszła też trzy testy z prawdziwymi modelami, więc cały plik dał 7/7:
+
+- „real local voices: one from a file the user has, one downloaded, read a reply”: Kokoro z „Use existing” przeczytał odpowiedź (2,25 s i 8,58 s dźwięku), a Pocket TTS Small, pobrany przez aplikację, dał 1,76 s i 6,80 s. Uszkodzony silnik został usunięty i pobrany od nowa.
+- „the real word timing marks each word as it is heard, and estimates the ones not in Latin letters”: opis w [VOX-11](word-timing-w2.md#vox-11).
+- „a real voice of the system, silent, reads a reply and tells its words”: Samantha z głośnością 0 zgłosiła każde słowo i koniec.
+
+Windows x86-64, krok „Voices of the packaged app” przebiegu 51427270660: `a_built_app_reads_with_real_voices` pobrał audio.cpp i prawdziwe głosy, a spakowana aplikacja przeczytała nimi zdanie. Piper Lessac dał 2,77 s dźwięku, Pocket TTS Small 2,96 s i 2,80 s (dwa głosy), po 0,54–1,47 s, na Vulkan.
+
 ### Co było symulowane
 
 - Grok TTS, OpenRouter i ElevenLabs: lokalny serwer zgodny z ich dokumentacją, podstawiony przez `ADE_VOICE_CLOUD`. Zwracał ton zamiast mowy.
 - Systemowe okno wyboru pliku: ścieżkę podaje `ADE_FAKE_PICKED_VOICE_MODEL`.
-- Strona była wyciszona. Testy sprawdzają długość i poziom dźwięku, nie to, czy brzmi dobrze.
+- Dźwięk szedł do cichego wyjścia bez urządzenia, które samo odmierza czas, bo runner macOS w CI nie ma działającego wyjścia dźwięku. Testy sprawdzają długość i poziom dźwięku, nie to, czy brzmi dobrze. Zatrzymane wyjście udaje urządzenie, które się zawiesiło: po 10 s bez ruchu dźwięku czytanie kończy się powodem w pasku.
 - Na Linuksie prawdziwe modele dostał sam silnik paczki, bez okna aplikacji.
 
 ### Czego nie sprawdzono
 
-- Prawdziwych wywołań xAI, OpenRouter i ElevenLabs.
+- Czytania głosami prawdziwego xAI (Grok TTS), OpenRouter i ElevenLabs. Potrzebuje płatnych kluczy właściciela.
 - Paczki podpisanej certyfikatem i notaryzowanej. Hardened runtime sprawdzono na samym `ade-voice` z podpisem ad hoc.
-- Windows: testy są przygotowane, ale nie zostały uruchomione. Potwierdzono tylko, że `ade-voice.rs`, `engine.rs` i `pcm.rs` przechodzą `clippy -D warnings` dla `x86_64-pc-windows-msvc` w małym osobnym crate z zaślepką `ring`. Krok „Voices of the packaged app” w `tauri.yml` czyta prawdziwym Piperem i Pocket TTS, a `read-aloud-voices.e2e.ts` sprawdza stronę.
 - Głosu systemowego na Linuksie: kontener go nie ma.
-- Procesorów x86-64 i karty graficznej na Linuksie.
+- Głosu systemowego przy wyjściu dźwięku, które się zawiesiło: dla niego aplikacja nie ma tego limitu 10 s.
+- Prawdziwych głosów systemowych na Windows i prawdziwych modeli lokalnych w oknie aplikacji na Windows i Linuksie.
+- Prawdziwych modeli na Linuksie x86-64 i z kartą graficzną. Kokoro, Kitten TTS i Qwen3-TTS na Windows.

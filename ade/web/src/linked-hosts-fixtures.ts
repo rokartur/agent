@@ -45,6 +45,7 @@ export const inbound = (over: Partial<InboundView> = {}): InboundView => ({
   label: "Laptop",
   access: "ask",
   pr: "off",
+  settings: false,
   created: NOW - DAY,
   used: NOW - DAY,
   expires: NOW + 29 * DAY,
@@ -58,6 +59,7 @@ export const invitation = (over: Partial<InvitationView> = {}): InvitationView =
   label: "Laptop",
   access: "ask",
   pr: "off",
+  settings: false,
   expires: NOW + 4 * MINUTE,
   ...over,
 });
@@ -69,6 +71,7 @@ export const ticket = (over: Partial<InvitationTicket> = {}): InvitationTicket =
   label: "Laptop",
   access: "ask",
   pr: "off",
+  settings: false,
   addresses: ["https://desk.example.ts.net"],
   expires: NOW + 5 * MINUTE,
   ...over,

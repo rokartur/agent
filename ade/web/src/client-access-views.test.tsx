@@ -2,12 +2,14 @@
 // it offers or withholds. The container that calls the app is exercised by e2e/client-access.e2e.ts.
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
-import { DAY, MINUTE, NOW, access, device, ticket, waiting } from "./client-access-fixtures";
+import { DAY, MINUTE, NOW, access, device, lan, ticket, waiting } from "./client-access-fixtures";
 import {
   AccessSwitch,
   Addresses,
   ClientRow,
   Confirm,
+  NetworkAccess,
+  NetworkChoice,
   PairingForm,
   PairingRow,
   PortField,
@@ -242,6 +244,91 @@ describe("a pairing link that waits", () => {
   });
 });
 
+describe("network access", () => {
+  const drawn = (
+    network: Partial<ReturnType<typeof access>["network"]> = {},
+    over: Parameters<typeof access>[0] = {},
+  ) =>
+    html(
+      <NetworkAccess
+        view={access({ ...over, network: { enabled: false, problem: "", addresses: [lan()], ...network } })}
+        busy={false}
+        onToggle={noop}
+        onAllow={noop}
+        onCopy={noop}
+      />,
+    );
+
+  test("off, it says what it opens and lists no address", () => {
+    const shown = text(drawn());
+    expect(shown).toContain("over plain HTTP that others on the network can read");
+    expect(shown).toContain("Off, the port is closed to the network.");
+    expect(shown).not.toContain("192.168.1.20");
+    expect(disabledCount(drawn())).toBe(0);
+  });
+
+  test("it waits for client access and for an address on a private network", () => {
+    expect(disabledCount(drawn({}, { running: false, enabled: false }))).toBeGreaterThan(0);
+    expect(disabledCount(drawn({ addresses: [] }))).toBeGreaterThan(0);
+    expect(text(drawn({ addresses: [] }))).toContain("Public addresses, your tailnet and most VPNs are left out.");
+  });
+
+  test("on, it shows where devices open it and what stays closed until the owner allows it", () => {
+    const other = lan({
+      address: "10.0.0.7",
+      origin: "http://10.0.0.7:41234",
+      network: "10.0.0.0/24",
+      interface: "en5",
+    });
+    const markup = drawn({ enabled: true, addresses: [lan({ allowed: true, listening: true }), other] });
+    const shown = text(markup);
+    expect(shown).toContain("http://192.168.1.20:41234 en0 Not encrypted Copy");
+    expect(shown).toContain("10.0.0.7 en5 Closed Allow this network");
+    expect(shown).not.toContain("http://10.0.0.7");
+    expect(markup).toContain('aria-label="Allow the network of 10.0.0.7"');
+    expect(shown).not.toContain("not on a network you allowed");
+  });
+
+  test("away from the allowed networks it says the port is closed, and it can always be turned off", () => {
+    const away = drawn({ enabled: true, addresses: [lan()] });
+    expect(text(away)).toContain("This computer is not on a network you allowed, so the port is closed");
+    expect(disabledCount(drawn({ enabled: true, addresses: [] }, { running: false }))).toBe(0);
+    expect(text(drawn({ enabled: true, problem: "Port 41234 is in use." }))).toContain("Port 41234 is in use.");
+  });
+});
+
+describe("the question about network access", () => {
+  const vpn = lan({ address: "10.8.3.4", network: "10.8.0.0/16", interface: "Corporate VPN", software: true });
+  const drawn = (chosen: string[]) =>
+    html(
+      <Confirm
+        note="It is plain HTTP."
+        action="Turn on"
+        danger
+        busy={false}
+        error=""
+        ready={chosen.length > 0}
+        onConfirm={noop}
+        onCancel={noop}
+      >
+        <NetworkChoice addresses={[lan(), vpn]} chosen={chosen} busy={false} onChoose={noop} />
+      </Confirm>,
+    );
+
+  test("lists every network with what made its adapter, and opens only the chosen ones", () => {
+    const shown = text(drawn([lan().network]));
+    expect(shown).toContain("192.168.1.20 (en0)");
+    expect(shown).toContain("10.8.3.4 (Corporate VPN)");
+    expect(shown).toContain("A program made this adapter: for virtual machines, containers or a VPN.");
+    expect(drawn([lan().network]).match(/aria-checked="true"/g)).toHaveLength(1);
+    expect(disabledCount(drawn([lan().network]))).toBe(0);
+  });
+
+  test("cannot be confirmed with none chosen", () => {
+    expect(disabledCount(drawn([]))).toBeGreaterThan(0);
+  });
+});
+
 describe("the pairing dialog", () => {
   const drawn = (over: Partial<Parameters<typeof PairingForm>[0]> = {}) =>
     html(
@@ -278,6 +365,14 @@ describe("the pairing dialog", () => {
     expect(drawn({ terminal: true, confirmed: true, view: access({ terminals: true }) })).not.toMatch(disabledSubmit);
     expect(drawn({ terminal: true, confirmed: true, view: access({ terminals: false }) })).toMatch(disabledSubmit);
     expect(text(drawn())).not.toContain("run shell commands as your user");
+  });
+
+  test("a terminal link never offers the local network", () => {
+    const network = { enabled: true, problem: "", addresses: [lan({ allowed: true, listening: true })] };
+    expect(text(drawn({ view: access({ network }) }))).toContain(
+      "http://192.168.1.20:41234 (local network, not encrypted)",
+    );
+    expect(text(drawn({ view: access({ network, terminals: true }), terminal: true }))).not.toContain("192.168.1.20");
   });
 
   test("asks for a name, the permissions and the address, in T3 Code's words", () => {

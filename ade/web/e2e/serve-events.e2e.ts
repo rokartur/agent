@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Page } from "@playwright/test";
 import { freeCliKeys } from "./app";
 import { browserSettings, nativePages } from "./browser-helpers";
 import { png } from "./media-fixtures";
@@ -252,6 +253,257 @@ test("TOOL-25 WebSearch filters, lists its linked results and keeps the full rep
   }
 });
 
+/** Allows every call the turn asks for until its last reply shows. */
+async function allowUntil(page: Page, answer: string) {
+  const allow = chat(page).getByRole("button", { name: "Allow once", exact: true });
+  await expect(async () => {
+    if (await allow.isVisible()) await allow.click();
+    await expect(replies(page).last()).toContainText(answer, { timeout: 500 });
+  }).toPass({ timeout: 30000 });
+}
+
+/** Adds to the settings the CLI starts with. */
+function configure(home: string, more: object) {
+  const path = join(home, ".agents", "settings.json");
+  writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), ...more }));
+}
+
+test("TOOL-33 TOOL-35 TOOL-36 Glob, replace_all and NotebookEdit show in their cards what they found and changed", async ({
+  shared,
+}) => {
+  configure(shared.home, { expand_tools: true });
+  const { cwd, model } = shared;
+  mkdirSync(join(cwd, "orchard", "pears"), { recursive: true });
+  for (const name of ["ripe.txt", "green.txt", "notes.md"]) writeFileSync(join(cwd, "orchard", "pears", name), "pear");
+  writeFileSync(join(cwd, "order.txt"), "pear, pear\npear\n");
+  const cell = (id: string, source: string) => ({
+    cell_type: "code",
+    execution_count: null,
+    id,
+    metadata: {},
+    outputs: [],
+    source: [source],
+  });
+  const notebook = join(cwd, "count.ipynb");
+  const jupyter = (cells: object[]) => JSON.stringify({ cells, metadata: {}, nbformat: 4, nbformat_minor: 5 }, null, 1);
+  writeFileSync(notebook, jupyter([cell("sum", "total = 1"), cell("old", "unused = 0")]) + "\n");
+  const { page, server } = await openSource(shared, { trustProject: true });
+  let step = 0;
+  /** Has the agent make one call, and returns what the model got and what the approval showed. */
+  const run = async (name: string, input: object, asks = true) => {
+    const id = "step-" + ++step;
+    model.replies.push({ tool: { id, name, input } }, { text: `Finished ${id}.` });
+    await submit(page, `Perform ${id}.`);
+    const allow = chat(page).getByRole("button", { name: "Allow once", exact: true });
+    const question = chat(page).getByRole("group", { name: /Would you like to make the following edit/ });
+    let asked = "";
+    if (asks) {
+      await expect(allow).toBeVisible();
+      asked = (await question.textContent()) ?? "";
+      await allow.click();
+    }
+    await expect(replies(page).last()).toContainText(`Finished ${id}.`);
+    const blocks = model.requests.at(-1)!.messages.at(-1)!.content;
+    const result = Array.isArray(blocks) && blocks.find((block) => block.tool_use_id === id);
+    if (!result) throw new Error(JSON.stringify(blocks));
+    return { text: String(result.content), failed: result.is_error === true, asked };
+  };
+  const shown = chat(page).locator('[data-row="tools"] pre');
+
+  const found = await run("Glob", { pattern: "pears/*.txt", path: "orchard" }, false);
+  expect(found.text.split("\n").sort()).toEqual(
+    ["green.txt", "ripe.txt"].map((name) => join("orchard", "pears", name)),
+  );
+  await expect(shown.last()).toHaveText(found.text);
+  expect((await run("Glob", { pattern: "*.plum" }, false)).text).toBe("No files found.");
+
+  const order = () => readFileSync(join(cwd, "order.txt"), "utf8");
+  const edit = { file_path: "order.txt", old_string: "pear", new_string: "fig" };
+  const ambiguous = await run("Edit", edit);
+  expect(ambiguous).toMatchObject({ failed: true, text: expect.stringContaining("[E_AMBIGUOUS] old_string occurs 3") });
+  await expect(shown.last()).toContainText("set replace_all: true");
+  expect(order()).toBe("pear, pear\npear\n");
+  expect((await run("Edit", { ...edit, replace_all: true })).failed).toBe(false);
+  await expect(shown.last()).toContainText("fig, fig");
+  expect(order()).toBe("fig, fig\nfig\n");
+  const batch = [
+    { old_string: "fig", new_string: "plum", replace_all: true },
+    { old_string: "plum, plum", new_string: "two plums" },
+  ];
+  expect((await run("Edit", { file_path: "order.txt", edits: batch })).failed).toBe(false);
+  expect(order()).toBe("two plums\nplum\n");
+
+  const file = { notebook_path: "count.ipynb" };
+  const replaced = await run("NotebookEdit", { ...file, cell_id: "sum", new_source: "total = 42" });
+  expect(replaced.asked).toContain("replace cell sum");
+  expect(replaced.asked).toContain("+ total = 42");
+  await expect(shown.nth(-2)).toHaveText("total = 42");
+  await expect(shown.last()).toContainText("Replaced cell 0 in");
+  const markdown = { cell_type: "markdown", new_source: "# Harvest" };
+  const inserted = await run("NotebookEdit", { ...file, ...markdown, edit_mode: "insert", cell_number: 0 });
+  expect(inserted.asked).toContain("insert a cell as cell number 0");
+  await capture(page, "notebook-edit");
+  expect((await run("NotebookEdit", { ...file, edit_mode: "delete", cell_id: "old" })).asked).toContain(
+    "delete cell old",
+  );
+  await expect(shown.last()).toContainText("Deleted cell 2 from");
+  const saved = readFileSync(notebook, "utf8");
+  const heading = { cell_type: "markdown", id: JSON.parse(saved).cells[0].id, metadata: {}, source: ["# Harvest"] };
+  // The untouched parts keep the file's own layout.
+  expect(saved).toBe(jupyter([heading, cell("sum", "total = 42")]) + "\n");
+  // The window marks the lines each call wrote as the agent's.
+  const wrote = server.observer.lines.flatMap((line) => {
+    const mark = (line.update as { _meta?: { agent?: { wrote?: { path: string; added: number } } } })?._meta?.agent;
+    return mark?.wrote?.path.endsWith("count.ipynb") ? [mark.wrote.added] : [];
+  });
+  expect(wrote).toEqual([1, 8, 0]);
+});
+
+test("TOOL-37 a named agent type takes the prompt and tools of its Markdown file", async ({ shared }) => {
+  configure(shared.home, { expand_tools: true });
+  const { cwd, model } = shared;
+  mkdirSync(join(cwd, ".agents", "agents"), { recursive: true });
+  writeFileSync(
+    join(cwd, ".agents", "agents", "counter.md"),
+    "---\nname: counter\ndescription: Counts trees\ntools: Read, Grep\nmodel: fixture/second\n---\nYou count trees in pairs.\n",
+  );
+  const { page } = await openSource(shared, { trustProject: true });
+  const agent = (id: string, input: object) => ({ tool: { id, name: "Agent", input } });
+  model.scriptChild("Count the pears by the gate.", { text: "Six pairs of pears." });
+  model.scriptChild("Count the plums by the gate.", { text: "Two pairs of plums." });
+  model.replies.push(
+    agent("single", {
+      description: "Pears",
+      prompt: "Count the pears by the gate.",
+      subagent_type: "counter",
+    }),
+    agent("batch", {
+      tasks: [{ description: "Plums", prompt: "Count the plums by the gate.", subagent_type: "counter" }],
+    }),
+    agent("unknown", { description: "Roses", prompt: "Count the roses.", subagent_type: "florist" }),
+    { text: "Counted both." },
+  );
+  await submit(page, "Count the trees by the gate.");
+  await allowUntil(page, "Counted both.");
+  for (const fruit of ["pears", "plums"]) {
+    const child = model.requests.find((request) =>
+      JSON.stringify(request.messages[0]?.content).includes(`Count the ${fruit} by the gate.`),
+    )!;
+    expect(JSON.stringify(child.messages[0])).toContain("You count trees in pairs.");
+    expect(child.model).toBe("second");
+    expect((child.tools as { name: string }[]).map((tool) => tool.name).sort()).toEqual(["Grep", "Read"]);
+  }
+  const cards = chat(page).locator('[data-row="tools"] pre');
+  await expect(cards.filter({ hasText: '"subagent_type": "counter"' })).toHaveCount(2);
+  for (const answer of ["Six pairs of pears.", "Two pairs of plums."])
+    await expect(cards.filter({ hasText: answer })).toHaveCount(1);
+  await expect(cards.last()).toContainText("Unknown subagent_type `florist`. Use /agents to list available");
+  await capture(page, "agent-type");
+  await submit(page, "/tasks ");
+  const tasks = dialog(page, "/tasks");
+  await expect(tasks).toContainText("Pears");
+  await expect(tasks).toContainText("Plums");
+});
+
+test("TOOL-39 the session and its workflow agents share one search limit that comes back by the hour", async ({
+  shared,
+}) => {
+  const asked: string[] = [];
+  const searxng = createServer((req, res) => {
+    const query = new URL(req.url!, "http://searxng").searchParams.get("q")!;
+    asked.push(query);
+    const results = [{ title: `About ${query}`, url: `https://example.org/${query}`, content: "" }];
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ results }));
+  });
+  searxng.listen(0, "127.0.0.1");
+  await once(searxng, "listening");
+  const url = `http://127.0.0.1:${(searxng.address() as AddressInfo).port}`;
+  writeFileSync(join(shared.home, ".agents", "web-search.json"), JSON.stringify({ searxngUrl: url }));
+  configure(shared.home, { expand_tools: true });
+  shared.env.CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION = "2";
+  shared.env.CLAUDE_CODE_WEB_SEARCH_REFILLS_PER_HOUR = "1";
+  const { model } = shared;
+  const search = (query: string) => ({
+    tool: { id: "search-" + query, name: "WebSearch", input: { query, provider: "searxng" } },
+  });
+  const script = `export const meta = { name: 'plum-search', description: 'Find plums.' }\nreturn await agent('Search for the plums.', {label: 'Plums'})`;
+  const limit = "WebSearch limit reached (2 calls, +1/hour). No search ran.";
+  try {
+    const { page, server } = await openSource(shared, { trustProject: true });
+    const left = async (text: string) => {
+      await submit(page, "/usage ");
+      const usage = dialog(page, "/usage");
+      await expect(usage).toContainText("WebSearch · " + text);
+      await page.keyboard.press("Escape");
+      await expect(usage).toHaveCount(0);
+    };
+    model.replies.push(search("pears"), { text: "Searching." }, { text: "Pears found." });
+    await submit(page, "Search for pears.");
+    await allowUntil(page, "Pears found.");
+    model.scriptChild("Search for the plums.", search("plums"), { text: "Searching." }, { text: "Plums found." });
+    model.replies.push(
+      { tool: { id: "flow", name: "Workflow", input: { script } } },
+      { text: "The workflow runs." },
+      { text: "The workflow reported." },
+    );
+    await submit(page, "Have a workflow search for plums.");
+    await allowUntil(page, "The workflow reported.");
+    expect(asked).toEqual(["pears", "plums"]);
+    await left("0/2 left · +1/h");
+
+    model.replies.push(search("figs"), { text: "Out of searches." });
+    await submit(page, "Search for figs.");
+    await allowUntil(page, "Out of searches.");
+    await expect(chat(page).locator('[data-row="tools"] pre').last()).toContainText(limit);
+    expect(JSON.stringify(model.requests.at(-1)?.messages.at(-1))).toContain(limit);
+    await capture(page, "search-limit");
+
+    // An hour passes: the record of the last search moves back by one.
+    const record = join(shared.home, ".agents", "search-usage", server.session + ".txt");
+    const [last, debt] = readFileSync(record, "utf8").split(" ");
+    writeFileSync(record, `${Number(last) - 3_600_000} ${debt}`);
+    await left("1/2 left · +1/h");
+    model.replies.push(search("quinces"), { text: "Searching." }, { text: "Quinces found." });
+    await submit(page, "Search for quinces.");
+    await allowUntil(page, "Quinces found.");
+    model.replies.push(search("medlars"), { text: "Out of searches again." });
+    await submit(page, "Search for medlars.");
+    await allowUntil(page, "Out of searches again.");
+    expect(asked).toEqual(["pears", "plums", "quinces"]);
+  } finally {
+    searxng.close();
+    searxng.closeAllConnections();
+  }
+});
+
+for (const allowed of [false, true])
+  test(`TOOL-40 deleting the home folder or the root ${allowed ? "asks with AGENT_ALLOW_DANGEROUS_RM" : "is refused without asking"}`, async ({
+    shared,
+  }) => {
+    configure(shared.home, { expand_tools: true });
+    if (allowed) shared.env.AGENT_ALLOW_DANGEROUS_RM = "1";
+    const { page } = await openSource(shared, { trustProject: true });
+    const allow = chat(page).getByRole("button", { name: "Allow once", exact: true });
+    // rmdir passes the same guard as rm and leaves a directory with something in it alone.
+    for (const [name, target] of Object.entries({ home: "~", root: "/" })) {
+      const command = "rmdir " + target;
+      shared.model.replies.push({ tool: { id: name, name: "Bash", input: { command } } }, { text: `Tried ${name}.` });
+      await submit(page, `Remove the ${name}.`);
+      if (allowed) await allow.click();
+      await expect(replies(page).last()).toContainText(`Tried ${name}.`);
+      const output = chat(page).locator('[data-row="tools"] pre').last();
+      if (allowed) {
+        await expect(output).toContainText("rmdir: ");
+        await expect(output).not.toContainText("Refused");
+      } else {
+        await expect(output).toContainText(`Refused: deleting \`${target}\` would remove the disk root, home folder`);
+        await expect(chat(page).locator('[data-row="permission"]')).toHaveCount(0);
+      }
+    }
+    if (!allowed) await capture(page, "dangerous-rm");
+    expect(readFileSync(join(shared.home, ".agents", "settings.json"), "utf8")).toContain("expand_tools");
+  });
+
 test("EVT-07 a Bash result is folded by sender and returns to the model", async ({ shared }) => {
   freeCliKeys(shared.home, "ade::OpenFavoriteEditor");
   const { page } = await openSource(shared);
@@ -332,6 +584,80 @@ test("EVT-07 a background agent sends a message and a final result under separat
   await expect(sender.last()).toContainText("Four trees 975.");
   await expect.poll(() => JSON.stringify(shared.model.requests.at(-1)?.messages)).toContain("Four trees 975.");
   expect(JSON.stringify(shared.model.requests.at(-1)?.messages)).toContain("Green fruit 837");
+});
+
+test("AUTO-17 the Subagents panel follows agents that outlive their call, and a workflow with its phases", async ({
+  shared,
+}) => {
+  const { page } = await openSource(shared);
+  const gate = () => {
+    let release!: () => void;
+    const wait = new Promise<void>((ready) => (release = ready));
+    return { wait, release };
+  };
+  const scout = gate();
+  const sorter = gate();
+  shared.model.scriptChild("Search orchard 332", { text: "Four trees 975.", wait: scout.wait });
+  shared.model.scriptChild("Sort the Bartlett pears", { text: "Sorted pears.", wait: sorter.wait });
+  shared.model.scriptChild("Inspect the sorted pears", { text: "Two pears are bruised." });
+  shared.model.replies.push(
+    {
+      tool: {
+        id: "agent",
+        name: "Agent",
+        input: { prompt: "Search orchard 332", description: "Harvest report", run_in_background: true },
+      },
+    },
+    {
+      tool: {
+        id: "workflow",
+        name: "Workflow",
+        input: {
+          script: `export const meta = { name: 'pear-harvest', description: 'Count pears.', phases: ['Sort', 'Inspect'] }
+phase('Sort')
+await agent('Sort the Bartlett pears', {label: 'Sort pears'})
+phase('Inspect')
+return await agent('Inspect the sorted pears', {label: 'Inspect pears'})`,
+        },
+      },
+    },
+    { text: "Both work now." },
+    { text: "Noted the first." },
+    { text: "Noted the second." },
+  );
+  try {
+    await submit(page, "Send a scout and start the harvest.");
+    const allow = chat(page).getByRole("button", { name: "Allow once", exact: true });
+    await allow.click();
+    await expect(
+      chat(page)
+        .getByText(/pear-harvest/)
+        .first(),
+    ).toBeVisible();
+    await allow.click();
+    await expect(replies(page).last()).toContainText("Both work now.");
+    await page.keyboard.press("ControlOrMeta+t");
+    await page.getByRole("menuitem", { name: "Subagents", exact: true }).click();
+    const panel = page.getByRole("region", { name: "Subagents", exact: true });
+    const report = panel.locator("details", { hasText: "Harvest report" });
+    const harvest = panel.locator("details", { hasText: "pear-harvest" }).first();
+    // The turn and both calls are over; what they started still runs.
+    await expect(report.locator("summary")).toContainText("running");
+    await expect(harvest.locator("summary").first()).toContainText("running · 0/1 agents");
+    await harvest.locator("summary").first().click();
+    await expect(harvest.getByRole("region", { name: "Sort", exact: true })).toContainText("Sort pears");
+    await capture(page, "subagents-running");
+    scout.release();
+    await expect(report.locator("summary")).toContainText("completed", { timeout: 15_000 });
+    sorter.release();
+    await expect(harvest.locator("summary").first()).toContainText("completed · 2/2 agents", { timeout: 15_000 });
+    await expect(harvest.getByRole("region", { name: "Inspect", exact: true })).toContainText("Inspect pears");
+    await expect(harvest.getByRole("heading", { name: "Inspect · 1/1" })).toBeVisible();
+    await capture(page, "subagents-done");
+  } finally {
+    scout.release();
+    sorter.release();
+  }
 });
 
 test("TOOL-30: a background Code script returns its value once as a message", async ({ shared }) => {

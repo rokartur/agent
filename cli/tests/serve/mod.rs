@@ -749,6 +749,81 @@ fn session_actions_create_independent_threads_and_confirmations_belong_to_one_co
     assert!(!std::fs::read_to_string(session).unwrap().contains("Separate question"));
 }
 
+#[test]
+fn a_terminals_clone_asks_again_and_hears_from_the_jobs_the_original_started() {
+    let home = temporary_repository("clone");
+    let api = fake_api(vec![
+        reply(&[tool_use("toolu_job", "Bash", json!({"command":"while [ ! -e ready ]; do sleep 0.1; done; echo pears-sorted","run_in_background":true}))], "tool_use"),
+        reply(&[tool_use("toolu_touch", "Bash", json!({"command":"touch one"}))], "tool_use"),
+        reply(&[tool_use("toolu_again", "Bash", json!({"command":"touch one"}))], "tool_use"),
+        reply(&[text("The job runs.")], "end_turn"),
+        reply(&[tool_use("toolu_cloned", "Bash", json!({"command":"touch one"}))], "tool_use"),
+        reply(&[text("The job ended.")], "end_turn"),
+    ]);
+    let server = start(&home, &api, &["--ask", "--model", "claude-sonnet-9"]);
+    let (mut owner, opening) = Window::managed(&server.socket, None);
+    let original = opening[1]["session"].as_str().unwrap().to_owned();
+    let mut terminal = Window::terminal(&server.socket);
+    let answer = |window: &mut Window, option: &str| {
+        let line = window.until(|line| line["request"].is_object()).pop().unwrap();
+        window.send(&json!({"answer":{"id":line["request"]["id"],"result":{"outcome":{"outcome":"selected","optionId":option}}}}));
+        line.to_string()
+    };
+    owner.send(&json!({"id":2,"prompt":[text("Sort the pears.")]}));
+    answer(&mut owner, "allow_once");
+    assert!(answer(&mut owner, "allow_always").contains("touch one"));
+    let turn = owner.until(|line| line["turn"] == "end" || line["request"].is_object());
+    assert_eq!(turn.last().unwrap()["turn"], "end", "the session remembers the answer: {turn:?}");
+
+    terminal.type_command("/clone");
+    let cloned = owner.until(|line| line["session"].is_string()).pop().unwrap()["session"].as_str().unwrap().to_owned();
+    assert_ne!(cloned, original);
+    let read = |id: &str| std::fs::read_to_string(home.dir.join(format!(".agents/sessions/{id}.jsonl"))).unwrap();
+    let before = read(&original);
+    std::fs::write(home.project().join("ready"), "").unwrap();
+    assert!(answer(&mut owner, "allow_once").contains("touch one"), "the copy asks again");
+    owner.until(|line| line["turn"] == "end");
+    assert!(read(&cloned).contains("pears-sorted"));
+    assert_eq!(read(&original), before);
+}
+
+#[test]
+fn a_window_asks_for_the_next_prompt_after_its_turn_and_nobody_else_sees_it() {
+    for on in [true, false] {
+        let home = temporary_repository("suggest");
+        std::fs::write(home.dir.join(".agents/settings.json"), json!({"prompt_suggestions": on, "small_model": "claude-haiku-9"}).to_string()).unwrap();
+        let api = fake_api(vec![reply(&[text("Sorted the pears.")], "end_turn")]);
+        let server = start(&home, &api, &["--ask", "--model", "claude-sonnet-9"]);
+        let (mut owner, _) = Window::managed(&server.socket, None);
+        let (mut observer, _) = Window::managed(&server.socket, None);
+        let ask = |window: &mut Window, id: u64| window.control(json!({"id":id,"method":"prompt_suggestion"})).pop().unwrap()["control"]["result"].clone();
+        assert_eq!(ask(&mut owner, 1), json!({}), "no answer to follow yet");
+        owner.send(&json!({"id":2,"prompt":[text("Sort the pears.")]}));
+        owner.until(|line| line["turn"] == "end");
+        // The fake API answers every request without tools with this text.
+        assert_eq!(ask(&mut owner, 3), if on { json!({"suggestion": "Fake title"}) } else { json!({}) });
+        let seen = observer.control(json!({"id":4,"method":"command","text":"/session"}));
+        assert!(seen.iter().any(|line| line["turn"] == "end") && !seen.iter().any(|line| line.to_string().contains("suggestion")), "{seen:?}");
+    }
+}
+
+#[test]
+fn a_window_gets_the_new_model_list_once_an_account_changed_on_the_device() {
+    let home = temporary_repository("models");
+    let api = fake_api(vec![]);
+    let server = start(&home, &api, &["--ask", "--model", "claude-sonnet-9"]);
+    let (mut window, opening) = Window::extended(&server.socket, "memory_documents");
+    assert!(option(opening.last().unwrap(), "model").unwrap().to_string().contains("claude-sonnet-9"));
+    // The app writes the account file and tells the session to read it again.
+    std::fs::write(home.dir.join(".agents/accounts.json"), "{}").unwrap();
+    let changed = |line: &Value| option(line, "mode").is_some() && !option(line, "model").is_some_and(|model| model.to_string().contains("claude-sonnet-9"));
+    let reply = window.control(json!({"id":1,"method":"command","text":"/account --sync"}));
+    assert!(reply.last().unwrap()["control"]["result"].is_object(), "{reply:?}");
+    if !reply.iter().any(changed) {
+        window.until(changed);
+    }
+}
+
 impl Window {
     fn terminal(socket: &Path) -> Window {
         let writer = UnixStream::connect(socket).unwrap();

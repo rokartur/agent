@@ -252,7 +252,7 @@ fn sources(agents_dir: &Path) -> HashMap<String, String> {
 }
 
 fn collect(dir: &Path, root: bool, out: &mut Vec<PathBuf>, visited: &mut HashSet<PathBuf>) {
-    let Ok(real) = dir.canonicalize() else { return };
+    let Ok(real) = ade_core::workspace::canonicalize(dir) else { return };
     if !visited.insert(real) {
         return;
     }

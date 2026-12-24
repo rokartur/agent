@@ -38,6 +38,11 @@ async function showWork(page: Page) {
     .getByRole("button", { name: /^Worked for / })
     .first();
   await expect(head).toHaveAttribute("aria-expanded", "false");
+  // The thread holds its end or its newest prompt in view until the user scrolls. A head above it that only the script
+  // scrolled to is taken away again a frame later, at times between the press and its release.
+  await chat(page).getByRole("log", { name: "Thread" }).hover();
+  await page.mouse.wheel(0, -10_000);
+  await expect(head).toBeInViewport();
   await head.click();
   await expect(head).toHaveAttribute("aria-expanded", "true");
 }
@@ -346,7 +351,7 @@ test("the CLI picker rejects a stale row and drops a stopped server without any 
   const { page } = await shared.open();
   const { dialog, row } = await findExisting(page, session, "Running");
   await shared.stopServer();
-  expect(existsSync(join(shared.home, ".agents", "serve", pid + ".sock"))).toBe(false);
+  expect(shared.serving(pid)).toBe(false);
   const path = join(shared.home, ".agents", "sessions", session + ".jsonl");
   if (existsSync(path)) expect(history()).toEqual([]);
   await row.click();
@@ -705,7 +710,7 @@ for (const stage of ["streaming", "asking for permission"]) {
       release();
     }
     expect(existsSync(join(shared.cwd, "receipt.txt"))).toBe(false);
-    expect(existsSync(join(shared.home, ".agents", "serve", pid + ".sock"))).toBe(false);
+    expect(shared.serving(pid)).toBe(false);
   });
 }
 
@@ -789,13 +794,45 @@ test("SES-01: the CLI receives several GUI choices in schema order and a typed a
     pending[0]!.request!.id,
   ]);
   expect(model.requests).toHaveLength(2);
-  const result = '"Which colours?"="Red, Blue, Violet".';
+  const result = '"Which colours?"="Red, Blue, Violet"';
   for (const messages of [model.requests[1]!.messages, history()]) {
     const blocks = messages.flatMap(({ content }) => (Array.isArray(content) ? content : []));
     expect(blocks.filter((item) => item.type === "tool_result")).toEqual([
       expect.objectContaining({ tool_use_id: tool.id, content: expect.stringContaining(result) }),
     ]);
   }
+});
+
+test("TOOL-20 PKEY-05: Decline ends the turn, and a question with option previews is refused before it is shown", async ({
+  shared,
+}) => {
+  const { model } = shared;
+  const [asked] = question.input.questions;
+  const preview = { ...asked!, options: asked!.options.map((option) => ({ ...option, preview: "a sample" })) };
+  model.replies.push({ tool: { ...question, id: "previewed", input: { questions: [preview] } } }, { tool: question });
+  const { page } = await shared.open();
+  await startProject(page, shared.cwd);
+  const { observer } = await shared.attach();
+  await prompt(page, "Pick a colour.");
+  const form = chat(page).getByRole("region", { name: "Question from the agent" });
+  await expect(form).toBeVisible();
+  const result = (id: string) =>
+    model.requests
+      .at(-1)!
+      .messages.flatMap(({ content }) => (Array.isArray(content) ? content : []))
+      .find((part) => part.type === "tool_result" && part.tool_use_id === id);
+  // Only the question without previews was asked; the model reads why the first one was not.
+  expect(observer.lines.filter((line) => line.request)).toHaveLength(1);
+  expect(JSON.stringify(result("previewed"))).toContain("preview");
+  await form.getByRole("button", { name: "Decline", exact: true }).click();
+  await expect(form).toHaveCount(0);
+  await expect.poll(() => observer.lines.find((line) => line.turn === "end")?.stopReason).toBe("cancelled");
+  expect(model.requests).toHaveLength(2);
+  await expect(chat(page).getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+  model.replies.push({ text: "Nothing was picked." });
+  await prompt(page, "Go on without it.");
+  await expect(replies(page).last()).toContainText("Nothing was picked.");
+  expect(JSON.stringify(result(question.id))).toContain("STOP what you are doing");
 });
 
 test("WIN-59: an active CLI turn follows the detached chat and returns with one pending approval", async ({
@@ -1481,6 +1518,51 @@ for (const thinking of [true, false]) {
     await expect(thought).toHaveAttribute("aria-expanded", String(thinking));
     await expect(field).toHaveValue("Draft");
     expect(shared.model.requests).toHaveLength(2);
+  });
+}
+
+for (const inline of [true, false]) {
+  test("SET-55: an edit's diff shows under its closed call with inline_diffs=" + inline, async ({ shared }) => {
+    const file = join(shared.home, ".agents", "settings.json");
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), inline_diffs: inline }));
+    const pears = Array.from({ length: 20 }, (_, ix) => `pear ${ix}`).join("\n");
+    writeFileSync(join(shared.cwd, "pears.txt"), "none yet\n");
+    const { page } = await shared.open();
+    await startProject(page, shared.cwd);
+    await shared.attach();
+    shared.model.replies.push(
+      { tool: { id: "read", name: "Read", input: { file_path: "pears.txt" } } },
+      {
+        tool: {
+          id: "edit",
+          name: "Edit",
+          input: { file_path: "pears.txt", old_string: "none yet", new_string: pears },
+        },
+      },
+      { text: "Done." },
+    );
+    await prompt(page, "List the pears.");
+    await chat(page).getByRole("button", { name: "Allow once" }).click();
+    await expect(replies(page)).toHaveText([/Done/]);
+    await chat(page)
+      .getByRole("button", { name: /^Worked for/ })
+      .click();
+    const tools = chat(page).getByRole("button", { name: /^2 tool calls:/ });
+    await expect(tools).toHaveAttribute("aria-expanded", "false");
+    const diff = chat(page).locator("[data-inline-diff]");
+    if (!inline) {
+      await expect(diff).toHaveCount(0);
+      return;
+    }
+    await expect(diff).toContainText("pears.txt");
+    await expect(diff).toContainText("- none yet");
+    await expect(diff).toContainText("+ pear 12");
+    await expect(diff).not.toContainText("+ pear 13");
+    // The rest is in the open call, which shows the diff once.
+    await diff.getByRole("button", { name: /^\+\d+ lines$/ }).click();
+    await expect(diff).toHaveCount(0);
+    await expect(tools).toHaveAttribute("aria-expanded", "true");
+    await expect(chat(page).getByText(/│pear 19/)).toHaveCount(1);
   });
 }
 

@@ -51,6 +51,8 @@ fn read_store(path: &Path) -> Result<Map<String, Value>, String> {
     serde_json::from_reader(file.take(LIMIT)).map_err(|_| ERROR.into())
 }
 
+/// Keeps Windows' `\\?\` spelling of the project: secrets already saved are bound to it, and nobody reads it.
+#[allow(clippy::disallowed_methods)]
 fn binding(project: Option<&Path>, name: &str, url: &str, field: &str) -> Result<Value, String> {
     let path = project.map(std::fs::canonicalize).transpose().map_err(|_| AGAIN)?;
     Ok(json!([path, name, url, field]))

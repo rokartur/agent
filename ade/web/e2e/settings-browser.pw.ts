@@ -47,7 +47,8 @@ const seed = (over: Partial<AppSeed> = {}): AppSeed => ({
   keybindings: null,
   sidebar: {},
   access: access(),
-  linked: linked(),
+  // With a computer linked the scope is a menu over several computers (settings-scope.e2e.ts).
+  linked: linked({ links: [] }),
   ...over,
 });
 
@@ -638,7 +639,7 @@ test.describe("the settings page in a browser", () => {
     await expect(settings).not.toContainText("made-up");
   });
 
-  test("the language changes the page at once and reaches settings.json; the clock's example follows the format", async ({
+  test("the language changes the page at once and stays out of settings.json; the clock's example follows the format", async ({
     page,
   }) => {
     const settings = await open(page);
@@ -675,7 +676,7 @@ test.describe("the settings page in a browser", () => {
     await expect(polish).toBeVisible();
     await expect(entry(polish, "Ogólne")).toHaveAttribute("aria-current", "page");
     await expect(polish.locator("#time-format")).toContainText("Przykład:");
-    expect(await calls(page, "set_setting")).toEqual([{ project: null, path: ["language"], value: "polish" }]);
+    expect(await calls(page, "set_setting")).toEqual([]);
     expect(await stored(page)).toMatchObject({ language: "pl" });
 
     // The search answers to the language on screen, and to English still.
@@ -1220,7 +1221,10 @@ test.describe("the settings page in a browser", () => {
   test("Environments holds the linked environments under the remote ones, and the search lands on them by T3 Code's words", async ({
     page,
   }) => {
-    const settings = await open(page, { target: "/settings/connections#linked-environments" });
+    const settings = await open(page, {
+      target: "/settings/connections#linked-environments",
+      seed: { linked: linked() },
+    });
     await expect(breadcrumb(settings)).toHaveText("Environments");
     await expect(entry(settings, "Environments")).toHaveAttribute("aria-current", "page");
     // The section is the linked hosts' own, drawn from what the app sends: T3 Code's anchor is its id.

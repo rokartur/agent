@@ -20,19 +20,33 @@ import {
   clientAccessRename,
   clientAccessRevoke,
   clientAccessRevokeAll,
+  clientAccessSetNetworks,
   clientAccessSetPort,
   clientAccessTicket,
   useClientAccess,
   type ClientAccessView,
+  type NetworkAddressView,
   type PairingTicket,
   type Scope,
 } from "./client-access-ipc";
-import { parsePort, portNote, presetScopes, removeAddressNote, switchNote, toggleScope } from "./client-access-model";
+import {
+  networkNote,
+  networkOffNote,
+  parsePort,
+  portNote,
+  presetScopes,
+  removeAddressNote,
+  suggestedNetworks,
+  switchNote,
+  toggleScope,
+} from "./client-access-model";
 import {
   AccessSwitch,
   Addresses,
   ClientRow,
   Confirm,
+  NetworkAccess,
+  NetworkChoice,
   PairingForm,
   PairingRow,
   PortField,
@@ -44,6 +58,9 @@ type Asked =
   | { kind: "terminals"; enabled: boolean }
   | { kind: "on" }
   | { kind: "off" }
+  /** The addresses the question offers and the networks chosen among them; only those are let in. */
+  | { kind: "network"; offered: NetworkAddressView[]; chosen: string[] }
+  | { kind: "network-off" }
   | { kind: "port"; port: number }
   | { kind: "remove"; origin: string }
   | { kind: "revoke-all" };
@@ -83,6 +100,18 @@ function asked(
       return { title: "Turn on client access?", note: switchNote(view, true), action: "Turn on", danger: false };
     case "off":
       return { title: "Turn off client access?", note: switchNote(view, false), action: "Turn off", danger: true };
+    case "network":
+      return {
+        title: view.network.enabled ? "Allow this network?" : "Turn on network access?",
+        note: networkNote(
+          view,
+          change.offered.filter((address) => change.chosen.includes(address.network)),
+        ),
+        action: view.network.enabled ? "Allow this network" : "Turn on",
+        danger: true,
+      };
+    case "network-off":
+      return { title: "Turn off network access?", note: networkOffNote(view), action: "Turn off", danger: true };
     case "port":
       return {
         title: "Change the port?",
@@ -209,6 +238,10 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
           return clientAccessEnable(true);
         case "off":
           return clientAccessEnable(false);
+        case "network":
+          return clientAccessSetNetworks(asking.chosen);
+        case "network-off":
+          return clientAccessSetNetworks([]);
         case "port":
           return clientAccessSetPort(asking.port);
         case "remove":
@@ -350,6 +383,22 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
         }}
         onCopy={(text) => void copy(text)}
       />
+      <NetworkAccess
+        view={view}
+        busy={busy}
+        onToggle={(enabled) => {
+          setChangeError("");
+          const offered = view.network.addresses;
+          setChange(
+            enabled ? { kind: "network", offered, chosen: suggestedNetworks(offered) } : { kind: "network-off" },
+          );
+        }}
+        onAllow={(address) => {
+          setChangeError("");
+          setChange({ kind: "network", offered: [address], chosen: [address.network] });
+        }}
+        onCopy={(text) => void copy(text)}
+      />
       <section aria-label="Terminal access" className="flex flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1">
           <h3 className="text-sm font-medium">Terminal access</h3>
@@ -482,9 +531,26 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
                 danger={question.danger}
                 busy={busy}
                 error={changeError}
+                ready={change.kind !== "network" || change.chosen.length > 0}
                 onConfirm={() => void confirm(change)}
                 onCancel={() => setChange(null)}
-              />
+              >
+                {change.kind === "network" && change.offered.length > 1 && (
+                  <NetworkChoice
+                    addresses={change.offered}
+                    chosen={change.chosen}
+                    busy={busy}
+                    onChoose={(network, checked) =>
+                      setChange({
+                        ...change,
+                        chosen: checked
+                          ? [...change.chosen, network]
+                          : change.chosen.filter((name) => name !== network),
+                      })
+                    }
+                  />
+                )}
+              </Confirm>
             </DialogBody>
           </DialogPopup>
         </Dialog>

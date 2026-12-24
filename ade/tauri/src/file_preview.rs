@@ -293,7 +293,7 @@ fn plan(root: &Path, detected: &Detected, env: &editors::Env, target: &OpenTarge
         launch
     } else {
         let program = detected.programs.get(editor.id).ok_or_else(|| format!("command-not-found: {}", editor.commands.and_then(|commands| commands.first()).unwrap_or(&editor.id)))?;
-        let project = root.canonicalize().map(|root| root.to_string_lossy().into_owned()).ok();
+        let project = ade_core::workspace::canonicalize(root).map(|root| root.to_string_lossy().into_owned()).ok();
         let args = editors::editor_args(editor, &text, is_dir, project.as_deref(), target.line, target.column);
         if editors::shim_unsafe(program, &args) {
             return Err(format!("unsupported-target: {} cannot open a path containing line breaks or double quotes", editor.label));
@@ -320,6 +320,7 @@ fn run(launch: &editors::Launch) -> Result<(), String> {
         use std::os::unix::process::CommandExt;
         // The editor outlives a closed window; its own group keeps our signals away from it.
         command.process_group(0);
+        ade_core::prepare_spawn();
     }
     let shown = launch.command.display().to_string();
     if launch.wait {
@@ -364,6 +365,9 @@ pub async fn open_in_editor(app: tauri::AppHandle, store: State<'_, Mutex<Store>
             if editors::Env::current().fake.is_some() {
                 return run(&editors::Launch { command: program, args: vec![url], raw: false, wait: true });
             }
+            // Not detached: the launcher's own exit says that no editor takes the link.
+            #[cfg(unix)]
+            ade_core::prepare_spawn();
             open::that(url).map_err(|_| "spawn-failed: Could not open a remote editor link. Check the editor's SSH integration.".to_string())
         })
         .await
@@ -441,7 +445,7 @@ mod tests {
         std::fs::write(dir.join("src/a.rs"), "fn main() {}\n").unwrap();
         std::fs::write(dir.join("run.command"), "echo hi").unwrap();
         std::fs::write(dir.join("blob.bin"), [0u8, 1, 2, 3]).unwrap();
-        dir.canonicalize().unwrap()
+        ade_core::workspace::canonicalize(&dir).unwrap()
     }
 
     fn fake(root: &Path) -> (editors::Env, Detected) {
@@ -505,11 +509,12 @@ mod tests {
         let root = scratch();
         let (env, detected) = fake(&root);
         let plan = |t: OpenTarget| plan(&root, &detected, &env, &t);
+        let file = root.join("src").join("a.rs");
         let code = plan(target("src/a.rs", "vscode", Some(4), false)).unwrap();
         assert!(code.launch.command.ends_with(".fake-editors/code"));
-        assert_eq!(code.launch.args, ["--goto".to_string(), format!("{}:4", root.join("src/a.rs").display())]);
+        assert_eq!(code.launch.args, ["--goto".to_string(), format!("{}:4", file.display())]);
         let reveal = plan(target("src/a.rs", "file-manager", None, true)).unwrap();
-        assert_eq!(reveal.launch.args, ["--reveal".to_string(), root.join("src/a.rs").display().to_string()]);
+        assert_eq!(reveal.launch.args, ["--reveal".to_string(), file.display().to_string()]);
         assert!(plan(target("", "vscode", None, false)).unwrap().launch.args.contains(&"--new-window".to_string()));
         assert!(plan(target("src/a.rs", "zed", None, false)).unwrap_err().starts_with("command-not-found: zed"));
         assert!(plan(target("src/a.rs", "sh", None, false)).unwrap_err().starts_with("unknown-editor"));

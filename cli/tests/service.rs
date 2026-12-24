@@ -396,8 +396,22 @@ echo '{"BackendState":"Running","Self":{"UserID":7,"TailscaleIPs":["127.0.0.1"]}
         }
     };
     let pid = || out(&run("status")).strip_prefix("Running, pid ").and_then(|rest| rest.split('.').next()?.parse::<u32>().ok());
+    // Each problem `status` names, in its order.
+    let problems = || out(&run("status")).lines().filter_map(|line| line.strip_prefix('[')?.split_once(']').map(|(name, _)| name.to_string())).filter(|name| name != "service-env").collect::<Vec<_>>();
     let not_installed = "The service is not installed; run agent service install.";
     assert!(err(&run("restart")).contains(not_installed));
+    // Where sudo asks nothing, as on the runners, root itself is refused, with this user's home and before any change.
+    if Command::new("sudo").args(["-n", "true"]).output().is_ok_and(|asked| asked.status.success()) {
+        for action in ["install", "restart", "uninstall"] {
+            let refused = Command::new("sudo")
+                .args(["-n", "env", &format!("HOME={}", home.display()), &format!("PATH={}", path.to_str().unwrap()), env!("CARGO_BIN_EXE_agent"), "service", action])
+                .output()
+                .unwrap();
+            assert!(!refused.status.success() && err(&refused).contains("runs as your own user, never as root"), "{action}: {}{}", out(&refused), err(&refused));
+        }
+        assert_eq!(out(&run("status")), "Not installed. agent service install starts the listener at login.\n");
+        assert!(!fs::read_to_string(agents.join("settings.json")).unwrap().contains("serve_tailnet"));
+    }
 
     let installed = run("install");
     let service = Service(&run);
@@ -418,6 +432,16 @@ echo '{"BackendState":"Running","Self":{"UserID":7,"TailscaleIPs":["127.0.0.1"]}
     let restarted = run("restart");
     assert_eq!(out(&restarted), "Restarted the listener.\n", "{}", err(&restarted));
     until("listener after a restart", &|| pid().is_some_and(|pid| pid != second) && answers());
+
+    assert_eq!(problems(), Vec::<String>::new(), "{}", out(&run("status")));
+
+    // What an update whose restart failed leaves behind; the restart that works takes it away.
+    let pending = agents.join("service-restart-pending");
+    fs::write(&pending, "").unwrap();
+    assert_eq!(problems(), ["restart-pending"]);
+    assert!(run("restart").status.success());
+    assert!(!pending.exists());
+    until("healthy listener", &|| answers() && problems().is_empty());
 
     drop(service);
     until("end of the listener", &|| !answers());

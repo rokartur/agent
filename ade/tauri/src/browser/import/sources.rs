@@ -632,7 +632,7 @@ mod tests {
     #[test]
     fn safari_asks_for_full_disk_access_when_the_system_refuses_its_file() {
         let home = folder();
-        let root = home.path().canonicalize().unwrap();
+        let root = ade_core::workspace::canonicalize(home.path()).unwrap();
         let library = places(&root, Os::Mac).roots(Id::Safari)[0].clone();
         write(&library.join("Cookies/Cookies.binarycookies"), "");
         // With and without a look at the file's name, which macOS allows or not by version.

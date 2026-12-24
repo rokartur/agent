@@ -172,7 +172,7 @@ fn ensure_home(path: &Path) -> Result<PathBuf, String> {
     if !path.is_dir() {
         return Err("The provider home must be a directory.".into());
     }
-    path.canonicalize().map_err(|e| e.to_string())
+    ade_core::workspace::canonicalize(path).map_err(|e| e.to_string())
 }
 
 /// Share only conversation data and its locks. Never merge existing files or replace a target.
@@ -191,7 +191,7 @@ fn shadow(shared: &Path, private: &Path) -> Result<(), String> {
         }
         ensure_home(&source)?;
         if let Ok(metadata) = link.symlink_metadata() {
-            if !metadata.file_type().is_symlink() || link.canonicalize().ok().as_ref() != Some(&source) {
+            if !metadata.file_type().is_symlink() || ade_core::workspace::canonicalize(&link).ok().as_ref() != Some(&source) {
                 return Err(format!("The shadow home already contains a different {name} folder. Nothing was replaced."));
             }
         } else {
@@ -223,7 +223,7 @@ pub(super) fn same_history(store: &Store, name: &str, from: &str, to: &str) -> R
     };
     let home = |account: &str| -> Result<Option<PathBuf>, String> {
         let path = directory(store, name, account, &get(store, id, account)?);
-        Ok(path.map(|p| p.canonicalize().unwrap_or(p)))
+        Ok(path.map(|p| ade_core::workspace::canonicalize(&p).unwrap_or(p)))
     };
     Ok(home(from)? == home(to)?)
 }
@@ -401,13 +401,13 @@ mod tests {
         for home in [&red, &green, &red] {
             shadow(&shared, home).unwrap();
             for dir in ["sessions", "archived_sessions", "thread-writer-locks"] {
-                assert_eq!(home.join(dir).canonicalize().unwrap(), shared.join(dir).canonicalize().unwrap());
+                assert_eq!(ade_core::workspace::canonicalize(home.join(dir)).unwrap(), ade_core::workspace::canonicalize(shared.join(dir)).unwrap());
             }
         }
         std::fs::write(red.join("private"), "red").unwrap();
         assert!(!green.join("private").exists());
         assert!(!shared.join("private").exists());
         assert!(shadow(&root.path().join("other"), &red).is_err());
-        assert_eq!(red.join("sessions").canonicalize().unwrap(), shared.join("sessions").canonicalize().unwrap());
+        assert_eq!(ade_core::workspace::canonicalize(red.join("sessions")).unwrap(), ade_core::workspace::canonicalize(shared.join("sessions")).unwrap());
     }
 }

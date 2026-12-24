@@ -80,6 +80,7 @@ export const REMOTE: Record<string, Remote> = {
   warm_session: { scope: OPERATE },
   start_session: { scope: OPERATE },
   rewind_session: { scope: OPERATE },
+  cancel_rewind: { scope: OPERATE },
   continue_after_setup: { scope: OPERATE },
   rename_session: { scope: OPERATE },
   file_sessions: { scope: OPERATE },
@@ -915,6 +916,13 @@ export function createMobileIpc(options: MobileIpcOptions) {
         if (!isOfflinePath(path)) return transport.call(command, args);
         const blob = await offline.blob(path);
         return blob && blob.type.startsWith("image/") ? dataUrl(blob) : null;
+      }
+      case "rewind_session": {
+        // Earlier hosts read `files` and refuse `scope`. Both read it for these two; the other two are new.
+        const { scope, ...target } = args;
+        if (scope === "both" || scope === "conversation") args = { ...target, files: scope === "both" };
+        else if (!offers(me(), "cancel_rewind")) throw notOffered(command);
+        break;
       }
       case "forge_ci": {
         // Logs are a read; a rerun is a write the computer's own window makes.

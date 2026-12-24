@@ -208,7 +208,7 @@ pub fn extract_turns(records: &[Record], root: &Path) -> Vec<TurnSummary> {
 
 fn extract_turn_buckets(records: &[Record], root: &Path) -> Vec<TurnBucket> {
     let active = event::retire(records.to_vec());
-    let canonical_root = root.canonicalize().ok();
+    let canonical_root = crate::workspace::canonicalize(root).ok();
     let mut buckets: Vec<TurnBucket> = Vec::new();
     let mut pending_prompt = String::new();
 
@@ -266,7 +266,7 @@ fn relative_to_root(path: &str, raw_root: &Path, canonical_root: Option<&Path>) 
         if let Ok(rel) = candidate.strip_prefix(canon) {
             return normalize_rel_path(rel);
         }
-        if let Ok(canon_candidate) = candidate.canonicalize()
+        if let Ok(canon_candidate) = crate::workspace::canonicalize(candidate)
             && let Ok(rel) = canon_candidate.strip_prefix(canon)
         {
             return normalize_rel_path(rel);
@@ -322,12 +322,12 @@ pub fn discover_checkouts(cwd: &Path) -> Vec<CheckoutInfo> {
         let trimmed = top.trim();
         if !trimmed.is_empty() {
             let p = PathBuf::from(trimmed);
-            roots.push(p.canonicalize().unwrap_or(p));
+            roots.push(crate::workspace::canonicalize(&p).unwrap_or(p));
         }
     }
     nested_repos(cwd, 2, &mut roots);
 
-    let current_canon = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    let current_canon = crate::workspace::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut checkouts: Vec<CheckoutInfo> = Vec::new();
 
@@ -343,7 +343,7 @@ pub fn discover_checkouts(cwd: &Path) -> Vec<CheckoutInfo> {
             if !wt_path.is_dir() {
                 continue;
             }
-            let canon = wt_path.canonicalize().unwrap_or_else(|_| wt_path.clone());
+            let canon = crate::workspace::canonicalize(&wt_path).unwrap_or_else(|_| wt_path.clone());
             if !seen.insert(canon.clone()) {
                 continue;
             }
@@ -389,7 +389,7 @@ fn nested_repos(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
             continue;
         }
         if path.join(".git").exists() {
-            found.push(path.canonicalize().unwrap_or(path));
+            found.push(crate::workspace::canonicalize(&path).unwrap_or(path));
         } else if depth > 1 {
             nested_repos(&path, depth - 1, found);
         }
@@ -422,7 +422,7 @@ fn parse_worktree_list(repo: &Path) -> Vec<(PathBuf, String, bool)> {
             flush(&mut results, &mut path, &mut branch, &mut detached, &mut bare);
         } else if let Some(rest) = line.strip_prefix("worktree ") {
             flush(&mut results, &mut path, &mut branch, &mut detached, &mut bare);
-            path = Some(PathBuf::from(rest));
+            path = Some(crate::workspace::git_path(rest));
         } else if let Some(rest) = line.strip_prefix("branch ") {
             branch = rest.strip_prefix("refs/heads/").unwrap_or(rest).to_string();
         } else if line == "detached" {
@@ -685,7 +685,7 @@ fn working_image(dir: &Path, rel: &Path) -> Result<Option<Vec<u8>>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.to_string()),
     };
-    if !meta.is_file() || path.canonicalize().map_err(|e| e.to_string())? != path {
+    if !meta.is_file() || crate::workspace::canonicalize(&path).map_err(|e| e.to_string())? != path {
         return Err("The image must be a regular file in this checkout.".into());
     }
     let mut bytes = Vec::new();
@@ -704,7 +704,7 @@ pub fn review_image(dir: &Path, scope: &DiffScope, path: &str, before_path: &str
             return Err("Select a supported raster image.".into());
         }
     }
-    let dir = PathBuf::from(git(dir, &["rev-parse", "--show-toplevel"])?).canonicalize().map_err(|e| e.to_string())?;
+    let dir = crate::workspace::canonicalize(PathBuf::from(git(dir, &["rev-parse", "--show-toplevel"])?)).map_err(|e| e.to_string())?;
     let blob = |revision: &str| image_blob(&dir, &format!("{revision}:{path}"));
     let old = |revision: &str| image_blob(&dir, &format!("{revision}:{before_path}"));
     let (before, after) = match scope {
@@ -764,7 +764,7 @@ fn review_image_distinguishes_the_index_disk_and_commits() {
 /// Builds a complete `ReviewSnapshot` for `dir` under `scope`, respecting `/changes` vs `/git`.
 pub fn snapshot(dir: &Path, scope: &DiffScope, records: &[Record], ignore_whitespace: bool) -> Result<ReviewSnapshot, String> {
     let repo_root_path = workspace::repo_of(dir)?;
-    let checkout_canon = dir.canonicalize().map_err(|error| format!("Cannot resolve {}: {error}", dir.display()))?;
+    let checkout_canon = crate::workspace::canonicalize(dir).map_err(|error| format!("Cannot resolve {}: {error}", dir.display()))?;
     let unborn_head = !has_head(&checkout_canon);
     let (branch, detached, start_from, default_base) = if unborn_head {
         (current_branch_name(&checkout_canon).unwrap_or_default(), false, String::new(), String::new())
@@ -891,7 +891,7 @@ pub fn snapshot(dir: &Path, scope: &DiffScope, records: &[Record], ignore_whites
         mode: scope.mode(),
         scope: scope.clone(),
         repo_root: repo_root_path.to_string_lossy().into_owned(),
-        checkout_path: checkout_canon.to_string_lossy().into_owned(),
+        checkout_path: workspace::plain_path(checkout_canon).to_string_lossy().into_owned(),
         branch,
         detached,
         protected_branch,
@@ -1250,7 +1250,7 @@ mod tests {
     fn turn_diff_excludes_unrelated_files_and_rewound_turns() {
         let repo = test_support::repo("ade-review-turn-scope");
         let worktree = test_support::new_worktree(&repo, "turn-scope");
-        let root = worktree.path.canonicalize().unwrap();
+        let root = crate::workspace::canonicalize(&worktree.path).unwrap();
 
         let file_a = root.join("a.txt");
         let file_b = root.join("b.txt");
@@ -1464,8 +1464,8 @@ mod tests {
 
         let found = discover_checkouts(&repo);
         let paths: Vec<String> = found.iter().map(|c| c.path.clone()).collect();
-        let wt_canon = wt.path.canonicalize().unwrap().to_string_lossy().into_owned();
-        let nested_canon = nested.canonicalize().unwrap().to_string_lossy().into_owned();
+        let wt_canon = crate::workspace::canonicalize(&wt.path).unwrap().to_string_lossy().into_owned();
+        let nested_canon = crate::workspace::canonicalize(&nested).unwrap().to_string_lossy().into_owned();
         assert!(paths.contains(&wt_canon), "linked worktree missing: {paths:?}");
         assert!(paths.contains(&nested_canon), "nested repo missing: {paths:?}");
         assert!(found.iter().any(|c| c.path == nested_canon && c.changed_count == 1));

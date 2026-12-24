@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -57,11 +57,15 @@ export const test = base.extend<{ launch: Launch }, { app: Page; home: string }>
   // oxlint-disable-next-line no-empty-pattern
   launch: async ({}, use) => {
     const launched: ChildProcess[] = [];
+    const pages: Page[] = [];
     await use(async (home, env, options) => {
       const app = await launch(home, options?.preferredPort, env, options);
       launched.push(app.process);
+      pages.push(app.page);
       return app;
     });
+    if (base.info().status !== base.info().expectedStatus)
+      for (const page of pages) explain(lastLooks.get(page) ?? (await look(page)));
     // CEF shuts down on SIGTERM and can hang there, leaving the port and profile held for the next run.
     for (const child of launched) child.kill("SIGKILL");
   },
@@ -99,6 +103,38 @@ export const test = base.extend<{ launch: Launch }, { app: Page; home: string }>
     { scope: "worker" },
   ],
 });
+
+/** What each window showed as its app quit. A test quits its app on the way out, before Playwright counts it as failed. */
+const lastLooks = new WeakMap<Page, string>();
+
+async function look(page: Page, patience = 5_000) {
+  if (page.isClosed()) return "The window had closed.";
+  const seen = page.evaluate(() => {
+    const { tagName, ariaLabel } = document.activeElement ?? document.body;
+    return `${innerWidth}×${innerHeight}, ${document.visibilityState}, focus on ${tagName} ${ariaLabel ?? ""}`;
+  });
+  // A window that answers but draws nothing gets no media query changes, no observers and no animation frames.
+  const drawn = page.evaluate(
+    () => new Promise<string>((resolve) => requestAnimationFrame(() => resolve("It draws frames."))),
+  );
+  // A window that hangs is a finding too, and must not hold up the next test.
+  const parts = [seen, drawn, page.locator("body").ariaSnapshot({ timeout: patience })].map((part) =>
+    Promise.race([part, delay(patience, "No answer from the window.")]).catch(String),
+  );
+  return (await Promise.all(parts)).join("\n\n");
+}
+
+/**
+ * After a failed test, leaves what the window shows where CI collects reports from: Playwright describes the pages of
+ * its own fixtures alone.
+ */
+function explain(shown: string) {
+  const info = base.info();
+  let folder: string;
+  for (let count = 1; existsSync((folder = info.outputPath(`window-${count}`))); count++);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "error-context.md"), `# ${info.title}\n\n${shown}\n`);
+}
 
 // A CEF helper can recreate Library after the fixture's own cleanup. Only revisit paths made by this worker.
 const homes = new Set<string>();
@@ -280,12 +316,17 @@ async function launchOnPort(home: string, port: number, env: Record<string, stri
     process: child,
     /** Quits the way cmd-q does, so the app closes CEF and its helpers before the next launch takes its profile. */
     async quit() {
-      await invoke(page, "quit").catch(() => {});
-      await browser.close();
+      lastLooks.set(page, await look(page, 1_000));
+      // Started first and naming the step: a quit stuck in its first two ran into the test's own timeout without a word.
+      let step = "answering the command";
       const stuck = setTimeout(() => {
-        console.error(`ADE ${child.pid} did not exit within 30 seconds of its quit`);
+        console.error(`ADE ${child.pid} did not exit within 30 seconds of its quit, stuck at ${step}`);
         child.kill("SIGKILL");
       }, 30_000);
+      await invoke(page, "quit").catch(() => {});
+      step = "closing the DevTools connection";
+      await browser.close();
+      step = "ending the process";
       const code = await exited;
       clearTimeout(stuck);
       if (watchdog || code !== 0)
@@ -308,6 +349,34 @@ export function launchAgain(home: string, args: string[]) {
     env: sandboxEnv(home, {}),
   });
   return new Promise<number | null>((resolve) => launch.on("exit", resolve));
+}
+
+/** Whether `windowsOf` can ask here. On Windows only in CI: the tests that use it change the user's own Run key. */
+export const seesWindows = process.platform === "darwin" || (process.platform === "win32" && !!process.env.CI);
+
+const mainWindow = (pid: number, script: string) =>
+  execFileSync(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", `$app = Get-Process -Id ${pid}; ${script}`],
+    {
+      encoding: "utf8",
+    },
+  ).trim();
+
+/** How many windows of the app `pid` are on the screen, as the system tells it. */
+export function windowsOf(pid: number) {
+  // With the window hidden Windows still names one: winit's own, which has no title and nothing drawn in it.
+  if (process.platform === "win32") return Number(mainWindow(pid, "[int]($app.MainWindowTitle -ne '')"));
+  const script = `ObjC.import("CoreGraphics");
+    const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0)));
+    all.filter((one) => one.kCGWindowOwnerPID === ${pid} && one.kCGWindowLayer === 0 && one.kCGWindowBounds.Width > 300).length`;
+  return Number(execFileSync("osascript", ["-l", "JavaScript", "-e", script], { encoding: "utf8" }));
+}
+
+/** Closes the main window: the title bar's button on Windows, the menu's Close Window elsewhere. */
+export async function closeWindow(page: Page, pid: number) {
+  if (process.platform === "win32") expect(mainWindow(pid, "$app.CloseMainWindow()")).toBe("True");
+  else await invoke(page, "desktop_menu_action", { action: "close-window" });
 }
 
 /** Calls an app command from the page, as `ade/web/src/ipc.ts` does. */
@@ -370,7 +439,7 @@ export function readSession(home: string, id: string) {
 }
 
 /** Reads a file the app may hold: a lock on Windows, unlike one elsewhere, also refuses other readers for its moment. */
-function readShared(path: string) {
+export function readShared(path: string) {
   for (let attempt = 0; ; attempt++) {
     try {
       return readFileSync(path);
@@ -429,13 +498,17 @@ export async function poppedTab(
 export async function withPopup(port: number, id: string, run: (page: Page) => Promise<void>, close = true) {
   const second = await chromium.connectOverCDP(ownedBrowser(port).endpoint);
   try {
-    const target = (await pageTargets(port)).find((candidate) => candidate.id === id);
-    const popup = second
-      .contexts()[0]!
-      .pages()
-      .find((page) => page.url() === target?.url);
-    if (!popup) throw new Error("The requested popup closed before Playwright could attach.");
-    await run(popup);
+    // The observer hears of a window's address after the browser does.
+    let popup: Page | undefined;
+    await expect(async () => {
+      const target = (await pageTargets(port)).find((candidate) => candidate.id === id);
+      popup = second
+        .contexts()[0]!
+        .pages()
+        .find((page) => page.url() === target?.url);
+      expect(popup, "The requested popup is open and Playwright sees it").toBeTruthy();
+    }).toPass({ timeout: 10_000 });
+    await run(popup!);
     if (close) await closeTarget(port, id);
   } finally {
     await second.close();

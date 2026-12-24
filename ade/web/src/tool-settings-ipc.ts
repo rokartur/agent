@@ -125,3 +125,8 @@ export function setNativeWebSearch(on: boolean): Promise<void> {
 export function setProjectTrust(project: string, trusted: boolean): Promise<void> {
   return invoke("tool_settings_set_trust", { project, trusted });
 }
+
+/** The CLI's question about files the project's instruction files import from outside it. */
+export function setExternalImports(project: string, allowed: boolean): Promise<void> {
+  return invoke("tool_settings_set_external_imports", { project, allowed });
+}

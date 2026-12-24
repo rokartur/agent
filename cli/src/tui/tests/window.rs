@@ -348,6 +348,10 @@ fn commands_return_actionable_panels_without_opening_a_terminal_or_exposing_secr
             "workflows",
             "memory",
             "account",
+            "status",
+            "hooks",
+            "sandbox",
+            "agents",
         ] {
             let result = run(app, &format!("/{name}"));
             assert!(result["result"]["text"].as_str().is_some_and(|text| !text.is_empty()), "/{name} returned {result}");
@@ -835,7 +839,9 @@ fn a_rewind_validates_its_target_and_replays_before_returning_the_private_draft(
         let lines = watch(app, 1);
         let other = watch(app, 2);
         let rewind = |nth: u64, files: bool, expected: &str| json!({"id":42,"method":"rewind","nth":nth,"files":files,"expected":expected});
-        for bad in [rewind(2, false, "three"), rewind(0, true, "wrong"), json!({"id":42,"method":"rewind","nth":0,"files":"false"})] {
+        for bad in
+            [rewind(2, false, "three"), rewind(0, true, "wrong"), json!({"id":42,"method":"rewind","nth":0,"files":"false"}), json!({"id":42,"method":"rewind","nth":0,"files":true,"scope":"all"})]
+        {
             assert!(reply(app, &inbox, &lines, bad)["error"].is_string());
         }
         assert!(receive(&other).is_empty());
@@ -850,6 +856,240 @@ fn a_rewind_validates_its_target_and_replays_before_returning_the_private_draft(
             assert_eq!(replay.last().unwrap()["update"]["sessionUpdate"], "config_option_update");
             assert!(replay.iter().all(|line| line.get("control").is_none()));
         }
+    });
+}
+
+#[test]
+fn a_window_restores_only_the_code_or_replaces_the_tail_with_a_summary() {
+    with_app("rewind-scope", |app| {
+        let messages = ["one", "two"].map(|text| json!({"role":"user","content":[{"type":"text","text":text}]}));
+        // A refusal at once: Windows tries a server that is gone for longer than `reply` waits.
+        app.client = crate::api::images::tests::fake_codex_client(&app.home, &[(400, "{}")]).0;
+        let inbox = start_worker(app, messages.to_vec());
+        let lines = watch(app, 1);
+        let code = json!({"id":42,"method":"rewind","nth":1,"scope":"code","expected":"two"});
+        let result = reply(app, &inbox, &lines, code);
+        assert_eq!(result["result"], json!({"text":"Kept the conversation. Files are not tracked outside a git repo.","draft":null}));
+        let prompts = |app: &App| app.entries.iter().filter(|entry| matches!(entry.item, Item::User(_))).count();
+        app.push(Item::User("one".into()));
+        let before = prompts(app);
+        // The model of this test refuses, so the conversation must survive a summary that never came.
+        let summary = json!({"id":43,"method":"rewind","nth":1,"scope":"summary","expected":"two"});
+        assert!(reply(app, &inbox, &lines, summary)["error"].is_string());
+        assert_eq!(prompts(app), before);
+        // The Stop of an earlier turn does not end the request; one sent while it runs does, though no turn is running.
+        app.abort.store(true, Ordering::Relaxed);
+        send(app, json!({"control":{"id":44,"method":"rewind","nth":1,"scope":"summary","expected":"two"}}));
+        assert!(app.working.is_none() && !app.abort.load(Ordering::Relaxed));
+        send(app, json!({"cancel":true}));
+        assert!(app.abort.load(Ordering::Relaxed));
+    });
+}
+
+#[test]
+fn a_window_reads_the_place_and_the_release_and_moves_only_to_a_folder() {
+    with_app("cd", |app| {
+        let inbox = start_worker(app, vec![]);
+        let lines = watch(app, 1);
+        let run = |app: &mut App, command: &str| reply(app, &inbox, &lines, json!({"id":8,"method":"command","text":command}));
+        assert_eq!(run(app, "/pwd")["result"]["text"], app.cwd.display().to_string());
+        assert!(run(app, "/release-notes")["result"]["text"].as_str().unwrap().contains(&format!("/releases/tag/v{}", env!("CARGO_PKG_VERSION"))));
+        std::fs::write(app.cwd.join("file.txt"), "").unwrap();
+        std::fs::create_dir(app.cwd.join("other")).unwrap();
+        for (command, error) in [("/cd", "Usage: /cd <path>"), ("/cd missing", "Cannot open missing"), ("/cd file.txt", "is not a directory.")] {
+            assert!(run(app, command)["error"].as_str().unwrap().contains(error), "{command}");
+        }
+        let start = app.cwd.clone();
+        app.working = Some(Instant::now());
+        assert!(run(app, "/cd other")["error"].is_string(), "a move waits for the turn");
+        app.working = None;
+        let moved = run(app, "/cd other");
+        assert_eq!(moved["result"]["cwd"], crate::process::canonicalize(start.join("other")).unwrap().display().to_string(), "{moved}");
+        while let Ok(event) = inbox.recv_timeout(Duration::from_millis(100)) {
+            app.handle(event);
+        }
+        assert_eq!(app.cwd, crate::process::canonicalize(start.join("other")).unwrap());
+    });
+}
+
+#[test]
+fn a_window_starts_init_with_the_users_own_prompt_once_the_turn_ends() {
+    with_app("init", |app| {
+        load_models(app);
+        let (commands, sent) = mpsc::channel();
+        app.commands = commands;
+        let lines = watch(app, 1);
+        let run = |app: &mut App| {
+            send(app, json!({"control":{"id":8,"method":"command","text":"/init the API folder"}}));
+            receive(&lines).into_iter().find(|line| line["control"]["id"] == 8).unwrap()["control"].clone()
+        };
+        app.working = Some(Instant::now());
+        assert!(run(app)["error"].as_str().unwrap().contains("busy"));
+        app.working = None;
+        assert_eq!(run(app)["result"]["started"], true);
+        let prompt = |sent: &Receiver<Command>| sent.try_iter().find_map(|command| if let Command::Prompt(text, ..) = command { Some(text) } else { None }).unwrap();
+        let built_in = prompt(&sent);
+        assert!(built_in.contains("AGENTS.md") && built_in.contains("the API folder"), "{built_in}");
+        app.working = None;
+        std::fs::create_dir_all(app.home.join(".agents/prompts")).unwrap();
+        std::fs::write(app.home.join(".agents/prompts/init.md"), "Write AGENTS.md my way: $ARGUMENTS").unwrap();
+        app.load_skills_and_prompts();
+        assert_eq!(run(app)["result"]["started"], true);
+        assert_eq!(prompt(&sent), "Write AGENTS.md my way: the API folder");
+    });
+}
+
+#[test]
+fn a_window_reads_status_and_hooks_and_switches_vim_and_the_sandbox_during_a_turn() {
+    with_app("shell-settings", |app| {
+        let inbox = start_worker(app, vec![]);
+        let lines = watch(app, 1);
+        let run = |app: &mut App, command: &str| reply(app, &inbox, &lines, json!({"id":8,"method":"command","text":command}));
+        app.working = Some(Instant::now());
+        app.editor.insert("typing");
+        let status = run(app, "/status")["result"]["text"].as_str().unwrap().to_string();
+        for row in ["Version", "Session ID", "Model", "Account", "Permissions", "MCP servers", "Context"] {
+            assert!(status.contains(row), "{row} is missing from {status}");
+        }
+        assert!(status.contains(env!("CARGO_PKG_VERSION")));
+
+        assert!(run(app, "/hooks")["result"]["text"].as_str().unwrap().contains("No lifecycle hooks"));
+        app.settings.hooks =
+            json!({"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"./check.sh"}]}],"Stop":[{"hooks":[{"type":"command","command":"curl -H token=example-private"}]}]});
+        app.settings.before_tool = vec![crate::settings::ToolHook { matches: "Edit".into(), command: "./lint.sh".into() }];
+        let hooks = run(app, "/hooks")["result"]["text"].as_str().unwrap().to_string();
+        assert!(hooks.contains("- PreToolUse [Bash] (settings): ./check.sh") && hooks.contains("- before_tool [Edit]: ./lint.sh"), "{hooks}");
+        assert!(!hooks.contains("example-private"), "{hooks}");
+
+        let saved = |app: &App| crate::settings::load(&app.home).unwrap();
+        for (mode, on) in [("vim", true), ("normal", false)] {
+            let _ = receive(&lines);
+            send(app, json!({"control":{"id":9,"method":"command","text":"/vim"}}));
+            let sent = receive(&lines);
+            assert!(sent.iter().any(|line| line["control"]["result"]["text"].as_str().is_some_and(|text| text.starts_with("Vim mode"))), "{sent:?}");
+            assert!(sent.iter().any(|line| line["update"]["_meta"]["agent"]["transcript"]["vim"] == on), "the window's composer follows: {sent:?}");
+            assert_eq!(saved(app).editor_mode, mode);
+        }
+
+        let report = run(app, "/sandbox");
+        assert!(report["result"]["text"].as_str().unwrap().starts_with("mode: off"));
+        let choices = report["result"]["choices"].as_array().unwrap().iter().map(|row| row["command"].as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(choices, ["/sandbox workspace-write", "/sandbox read-only", "/sandbox network on"]);
+        assert!(run(app, "/sandbox read-only")["result"]["text"].as_str().unwrap().starts_with("mode: read-only"));
+        assert!(run(app, "/sandbox network on")["result"]["text"].as_str().unwrap().contains("network: allowed"));
+        assert!(run(app, "/sandbox everything")["error"].as_str().unwrap().contains("Unknown sandbox mode"));
+        assert_eq!((saved(app).sandbox.mode, saved(app).sandbox.network), (crate::tools::sandbox::Mode::ReadOnly, true));
+        assert_eq!(app.editor.text(), "typing");
+
+        let (mut limited, limited_lines) = server::Watcher::fake(2);
+        limited.controls = true;
+        limited.limit = controls::Limit::parse("ask");
+        app.handle(Msg::Watching(limited, None));
+        let _ = receive(&limited_lines);
+        app.settings.permission_mode = Mode::Ask;
+        app.handle(server::from_window(2, true, &json!({"control":{"id":9,"method":"command","text":"/sandbox off"}})).unwrap());
+        let refused = receive(&limited_lines);
+        assert!(refused.iter().any(|line| line["control"]["error"].as_str().is_some_and(|error| error.contains("unmanaged terminal"))), "{refused:?}");
+        assert_eq!(saved(app).sandbox.mode, crate::tools::sandbox::Mode::ReadOnly);
+    });
+}
+
+#[test]
+fn a_window_lists_creates_and_edits_subagents_but_only_reads_an_untrusted_projects() {
+    with_app("agents", |app| {
+        let inbox = start_worker(app, vec![]);
+        let (mut viewer, lines) = server::Watcher::fake(1);
+        viewer.controls = true;
+        viewer.documents = true;
+        app.handle(Msg::Watching(viewer, None));
+        let run = |app: &mut App, command: &str| reply(app, &inbox, &lines, json!({"id":8,"method":"command","text":command}));
+        let save = |app: &mut App, ticket: &Value, text: &str| reply(app, &inbox, &lines, json!({"method":"save_memory","id":11,"ticket":ticket,"text":text}));
+        assert!(run(app, "/agents")["result"]["text"].as_str().unwrap().starts_with("No custom subagents found"));
+        assert_eq!(run(app, "/agents new")["result"]["draft"], "/agents new ");
+        assert!(run(app, "/agents new ../..")["error"].is_string());
+
+        let created = run(app, "/agents new reviewer");
+        let file = app.home.join(".agents/agents/reviewer.md");
+        let document = &created["result"]["document"];
+        assert_eq!(document["title"], "Edit subagent", "{created}");
+        assert_eq!(document["content"], std::fs::read_to_string(&file).unwrap());
+        let edited = "---\nname: reviewer\ndescription: Reads diffs\ntools: Read\n---\nReview.\n";
+        assert_eq!(save(app, &document["ticket"], edited)["result"]["text"], "Saved the subagent.");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+        assert!(save(app, &document["ticket"], "again")["error"].is_string(), "a ticket saves once");
+
+        // A definition under a name in use opens that one, and a file changed meanwhile is never overwritten.
+        let again = run(app, "/agents new Reviewer")["result"]["document"].clone();
+        assert_eq!(again["content"], edited);
+        std::fs::write(&file, "changed elsewhere").unwrap();
+        assert!(save(app, &again["ticket"], "mine")["error"].as_str().unwrap().contains("changed on disk"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "changed elsewhere");
+
+        let project = app.cwd.join(".claude/agents");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("tester.md"), "---\nname: tester\ndescription: Runs tests\n---\nTest.\n").unwrap();
+        let list = run(app, "/agents");
+        assert!(list["result"]["text"].as_str().unwrap().contains("tester (claude-project) [skipped: untrusted project]"), "{list}");
+        let labels = list["result"]["choices"].as_array().unwrap().iter().map(|row| row["label"].as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(labels, ["Edit reviewer · global", "Create a subagent", "Review project trust"]);
+        assert!(run(app, "/agents edit tester")["error"].as_str().unwrap().contains("not trusted"));
+        app.settings.trusted_projects.push(crate::agent::prompt::trust_root(&app.cwd).display().to_string());
+        assert!(run(app, "/agents edit tester")["result"]["document"]["ticket"].is_u64());
+        assert!(run(app, "/agents edit nobody")["error"].as_str().unwrap().contains("nobody"));
+        *app.plan.lock().unwrap() = Plan::Drafting;
+        assert!(run(app, "/agents edit tester")["result"].get("document").is_none(), "plan mode only reads");
+        assert!(run(app, "/agents new other")["error"].is_string());
+        assert!(!app.home.join(".agents/agents/other.md").exists());
+    });
+}
+
+#[test]
+fn a_window_allows_a_denied_call_by_number_or_choice_and_removes_a_session_approval() {
+    with_app("auto-review", |app| {
+        load_models(app);
+        let (commands, sent) = mpsc::channel();
+        app.commands = commands;
+        let lines = watch(app, 1);
+        let run = |app: &mut App, command: &str| {
+            send(app, json!({"control":{"id":8,"method":"command","text":command}}));
+            receive(&lines).into_iter().find(|line| line["control"]["id"] == 8).unwrap()["control"].clone()
+        };
+        let bash = |command: &str| crate::agent::permissions::request_for("Bash", &json!({"command": command}), &[]).unwrap();
+        let deny = |app: &mut App, command: &str| app.agent_event(Event::Reviewed { allowed: false, reason: "no".into(), request: bash(command) });
+        assert!(run(app, "/auto-review")["result"]["text"].as_str().unwrap().contains("denied no calls"));
+        deny(app, "npm publish");
+        deny(app, "rm -rf dist");
+        let list = run(app, "/auto-review");
+        let rows = list["result"]["choices"].as_array().unwrap().clone();
+        assert_eq!(rows.len(), 4, "{list}");
+        assert_eq!(rows[0]["label"], "Allow once · Command: rm -rf dist");
+        for command in ["/auto-review 0", "/auto-review 3", "/auto-review 1 always", "/auto-review call-0"] {
+            assert_eq!(run(app, command)["error"], "Usage: /auto-review <1-2> [once|session]", "{command}");
+        }
+        // A newer denial renumbers the list. The choice still names the call it was drawn for.
+        deny(app, "git push --force");
+        app.working = Some(Instant::now());
+        app.accepts_follow_ups = true;
+        assert_eq!(run(app, rows[3]["command"].as_str().unwrap())["result"]["text"], "Allowed. The agent was asked to retry the call.");
+        assert!(app.steering.lock().unwrap().iter().any(|(text, _, _)| text.contains("for this session")));
+        assert!(app.grants.lock().unwrap().allows(&bash("npm publish")) && !app.grants.lock().unwrap().allows(&bash("rm -rf dist")));
+        app.steering.lock().unwrap().clear();
+        app.working = None;
+        assert_eq!(run(app, "/auto-review 1")["result"]["started"], true);
+        assert!(matches!(sent.try_iter().last(), Some(Command::Prompt(text, ..)) if text.contains("once") && !text.contains("git push")));
+        app.working = None;
+        let mut grants = app.grants.lock().unwrap();
+        assert!(grants.allows(&bash("git push --force")));
+        grants.spend_once(&bash("git push --force"));
+        assert!(!grants.allows(&bash("git push --force")), "a number allows the call once");
+        drop(grants);
+        let modes = run(app, "/permissions");
+        let approval = modes["result"]["choices"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!(approval["label"], "Remove session approval · bash:npm publish", "{modes}");
+        let revoke = approval["command"].as_str().unwrap();
+        assert!(run(app, revoke)["result"]["text"].as_str().unwrap().contains("removed"));
+        assert!(!app.grants.lock().unwrap().allows(&bash("npm publish")));
+        assert!(run(app, revoke)["error"].as_str().unwrap().contains("no longer active"));
     });
 }
 
@@ -951,7 +1191,7 @@ fn steering_and_queue_are_explicit_and_never_start_a_turn() {
         app.commands = commands;
         app.start(Command::Handoff(None));
         send(app, json!({"control":{"method":"queue","id":2,"text":"wrong session"}}));
-        assert!(receive(&lines).last().unwrap()["control"]["error"].is_string());
+        assert_eq!(receive(&lines).last().unwrap()["control"]["error"], "A command is running, not a turn. Send the message when it ends.");
         app.handle(Msg::FreshPrompt("new session".into()));
         let _ = receive(&lines);
         for (method, text) in [("steer", "first"), ("queue", "next")] {
@@ -966,7 +1206,7 @@ fn steering_and_queue_are_explicit_and_never_start_a_turn() {
         }
         app.working = None;
         send(app, json!({"control":{"method":"queue","id":5,"text":"after"}}));
-        assert!(receive(&lines)[0]["control"]["error"].is_string());
+        assert_eq!(receive(&lines)[0]["control"]["error"], "The turn already ended. Send the message as a new prompt.");
         assert_eq!(app.queued_commands.len(), 1);
     });
 }
@@ -1174,6 +1414,92 @@ fn only_the_first_answer_wins_and_a_late_allow_cannot_approve_the_next_tool() {
         let events = receive(&lines);
         assert_eq!(events, receive(&other));
         assert_eq!(events.iter().filter_map(|line| line["resolved"].as_str()).collect::<Vec<_>>(), [first, second]);
+    });
+}
+
+#[test]
+fn a_window_previews_renames_and_deletes_saved_sessions_like_the_resume_panel() {
+    with_app("saved-sessions", |app| {
+        let inbox = start_worker(app, vec![]);
+        let lines = watch(app, 1);
+        app.git.branch = Some("feat".into());
+        let saved = |text: &str, branch: &str| {
+            let session = Session::start(&app.sessions_dir, true, &app.cwd, "anthropic/claude").unwrap();
+            session.append(&json!({"type": "session", "cwd": app.cwd, "branch": branch})).unwrap();
+            for (role, text) in [("user", text), ("assistant", "Done.\nMore."), ("user", "token=ghp_0123456789abcdefghijABCDEFGHIJ012345")] {
+                session.append(&json!({"type": "message", "message": {"role": role, "content": [{"type": "text", "text": text}]}})).unwrap();
+            }
+            session
+        };
+        let (open, closed) = (saved("Prune the pears", "main"), saved("Water the plums", "feat"));
+        let (open_id, id) = (open.id.clone(), closed.id.clone());
+        drop(closed);
+        let run = |app: &mut App, text: String| reply(app, &inbox, &lines, json!({"id":8,"method":"command","text":text}));
+
+        let listed = run(app, "/resume --sessions".into());
+        let rows = listed["result"]["saved_sessions"].as_array().unwrap();
+        assert_eq!((rows[0]["session"].as_str(), rows[0]["branch"].as_str()), (Some(app.session_id.as_str()), Some("feat")));
+        assert_eq!(rows.len(), 3);
+        for (id, branch) in [(&open_id, "main"), (&id, "feat")] {
+            assert!(rows[1..].iter().any(|row| row["session"] == **id && row["branch"] == branch), "{rows:?}");
+        }
+
+        let shown = run(app, format!("/resume --preview {id}"));
+        let messages = &shown["result"]["saved_sessions"][0]["messages"];
+        assert_eq!((&messages[0], &messages[1]), (&json!(["user", "Water the plums"]), &json!(["assistant", "Done."])));
+        assert!(!messages.to_string().contains("ghp_0123456789"), "{messages}");
+
+        assert_eq!(run(app, format!("/resume --rename {id}  Plum trees "))["result"]["text"], "Session renamed.");
+        let name = |app: &App| Session::list(&app.sessions_dir).into_iter().find(|saved| saved.id == id).and_then(|saved| saved.name);
+        assert_eq!(name(app).as_deref(), Some("Plum trees"));
+        assert_eq!(run(app, format!("/resume --rename {id}"))["error"], "Enter a name.");
+
+        let own = app.session_id.clone();
+        for command in
+            [format!("/resume --delete {own}"), "/resume --delete ../other".into(), format!("/resume --preview {}", &id[..6]), format!("/resume --burn {id}"), format!("/resume --delete {open_id}")]
+        {
+            assert!(run(app, command.clone())["error"].is_string(), "{command}");
+        }
+        assert_eq!(run(app, format!("/resume --delete {id}"))["result"]["text"], "Session deleted.");
+        assert!(name(app).is_none() && Session::saved(&app.sessions_dir, &open_id));
+
+        let (mut watcher, limited) = server::Watcher::fake(2);
+        watcher.limit = controls::Limit::parse("ask");
+        watcher.controls = true;
+        app.handle(Msg::Watching(watcher, None));
+        limited.try_iter().for_each(drop);
+        app.handle(server::from_window(2, true, &json!({"control":{"id":3,"method":"command","text":format!("/resume --delete {open_id}")}})).unwrap());
+        assert!(receive(&limited).iter().any(|line| line["control"]["error"].as_str().is_some_and(|error| error.contains("trusted device"))));
+        assert!(Session::saved(&app.sessions_dir, &open_id));
+    });
+}
+
+#[test]
+fn a_window_answers_a_permission_with_a_note_for_the_agent() {
+    with_app("answer-note", |app| {
+        let lines = watch(app, 1);
+        let mut ask = |option: &str, note: Value| {
+            let (reply, decision) = mpsc::channel();
+            let request = crate::agent::permissions::request_for("Bash", &json!({"command": "ls"}), &[]).unwrap();
+            app.handle(Msg::Agent(Event::Permission { call: None, request, reply }));
+            let id = app.stream.waiting.clone().unwrap();
+            let result = json!({"outcome": {"outcome": "selected", "optionId": option}, "_meta": {"agent": {"note": note}}});
+            app.handle(server::from_window(1, true, &json!({"answer": {"id": id, "result": result}})).unwrap());
+            (decision.try_recv().unwrap(), app.steering.lock().unwrap().drain(..).map(|(text, ..)| text).collect::<Vec<_>>())
+        };
+        let redirected = |decision: Decision| if let Decision::Redirect(text) = decision { text } else { String::new() };
+        assert_eq!(redirected(ask("reject_with_note", json!(" run the tests first ")).0), "The user denied this tool call and said what to do instead: run the tests first");
+        assert_eq!(redirected(ask("reject_with_note", json!("")).0), "The user denied this tool call. Do something else instead.");
+        assert_eq!(redirected(ask("reject_once", json!("not now")).0), "The user denied this tool call and said what to do instead: not now");
+        assert!(matches!(ask("reject_once", Value::Null), (Decision::Deny, notes) if notes.is_empty()));
+        assert!(matches!(ask("allow_once", json!("keep logs")), (Decision::Allow, notes) if notes == ["Note on the tool call I approved: keep logs"]));
+        assert!(matches!(ask("allow_always", json!("  ")), (Decision::AllowAlways, notes) if notes.is_empty()));
+        assert!(matches!(ask("made_up", json!("yes")), (Decision::Deny, notes) if notes.is_empty()));
+        // Only a window is offered the note; an editor that speaks ACP keeps the three options it can show.
+        let request = receive(&lines).into_iter().find(|line| line["request"].is_object()).unwrap();
+        let options = |params: &Value| params["options"].as_array().unwrap().iter().map(|option| option["optionId"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(options(&request["request"]["params"]), ["allow_once", "allow_always", "reject_once", "reject_with_note"]);
+        assert_eq!(options(&crate::acp::permission_params("s", &json!({}))), ["allow_once", "allow_always", "reject_once"]);
     });
 }
 
@@ -1521,6 +1847,41 @@ fn automatic_follow_ups_respect_the_session_and_only_the_sender_can_recall_them(
         send(app, json!({"control":{"method":"recall_follow_ups","id":4}}));
         assert!(receive(&lines)[0]["control"]["result"]["draft"].is_null());
         assert_eq!(app.queued_commands.len(), 2);
+    });
+}
+
+#[test]
+fn a_window_sends_everything_waiting_now_and_moves_only_a_running_job_to_the_background() {
+    with_app("send-now-window", |app| {
+        let lines = watch(app, 1);
+        let (commands, _sent) = mpsc::channel();
+        app.commands = commands;
+        let run = |app: &mut App, method: &str, text: &str| {
+            send(app, json!({"control":{"method":method,"id":2,"text":text}}));
+            receive(&lines).into_iter().find(|line| line["control"].is_object()).expect("a reply")["control"].clone()
+        };
+        for method in ["send_now", "background"] {
+            assert!(run(app, method, "")["error"].is_string(), "{method} needs a turn");
+        }
+        app.start(Command::Handoff(None));
+        app.handle(Msg::FreshPrompt("new session".into()));
+        let _ = receive(&lines);
+        assert_eq!(run(app, "background", "")["error"], format!("{NOTHING_TO_MOVE}."));
+        assert!(!app.background_request.load(Ordering::Relaxed), "the next command would go to the background");
+
+        app.queued_commands.push_back(("from the terminal".into(), vec![], None));
+        assert!(run(app, "queue", "first")["result"]["text"].is_string());
+        app.agent_event(Event::ToolStart { id: "1".into(), name: "Bash".into(), input: json!({}) });
+        assert!(run(app, "send_now", "/login private")["error"].is_string());
+        assert_eq!(app.queued_commands.len(), 2, "a refused command sends nothing");
+        assert!(run(app, "send_now", "draft")["result"]["text"].is_string());
+        let steered = app.steering.lock().unwrap().iter().map(|(text, _, _)| text.clone()).collect::<Vec<_>>();
+        assert_eq!(steered, ["from the terminal", "first", "draft"]);
+        assert!(app.queued_commands.is_empty() && !app.abort.load(Ordering::Relaxed));
+        assert!(app.background_request.swap(false, Ordering::Relaxed), "the command goes on behind the message");
+
+        assert_eq!(run(app, "background", "")["result"]["text"], MOVING_TO_BACKGROUND);
+        assert!(app.background_request.load(Ordering::Relaxed));
     });
 }
 

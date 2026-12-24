@@ -232,7 +232,7 @@ mod tests {
             let (mut log, _) = store.open_session(id).unwrap();
             log.append(&[record(0, Event::AgentText { text: "local".into() }), record(1, end())]).unwrap();
             if id == "handoff" {
-                log.append(&[record(2, Event::Handoff { from: "acp".into(), to: "serve".into() })]).unwrap();
+                log.append(&[record(2, Event::Handoff { from: "acp".into(), to: "serve".into(), fresh: false })]).unwrap();
             }
         }
         let feed = Feed::capture(&store, &HashMap::new(), |id| (id == "live").then(|| summary(&[record(3, Event::AgentText { text: "from the server".into() }), record(4, end())])));

@@ -97,8 +97,8 @@ pub async fn session_files(store: State<'_, Mutex<Store>>, id: String) -> Result
 pub async fn attachment_preview(store: State<'_, Mutex<Store>>, path: String) -> Result<Option<String>, String> {
     let blobs = store.lock().unwrap().blobs();
     // Only the store's own attachments: a stored prompt must not read any file the page names.
-    let path = Path::new(&path).canonicalize().map_err(|error| error.to_string())?;
-    if !path.starts_with(blobs.canonicalize().map_err(|error| error.to_string())?) {
+    let path = ade_core::workspace::canonicalize(&path).map_err(|error| error.to_string())?;
+    if !path.starts_with(ade_core::workspace::canonicalize(&blobs).map_err(|error| error.to_string())?) {
         return Ok(None);
     }
     let Some(mime) = ade_core::prompt::image_mime(&path.to_string_lossy()) else { return Ok(None) };
@@ -219,10 +219,23 @@ pub fn save_draft(
     store.save_session(meta)
 }
 
+/// What a rewind changes from the chosen prompt on: the four choices of the CLI's /rewind.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RewindScope {
+    Both,
+    Conversation,
+    /// The files alone; the conversation stays.
+    Code,
+    /// A summary takes the place of the prompt and everything after it.
+    Summary,
+}
+
 /// A server owns its rewind points and file snapshots. For adapters with a local log the next
 /// prompt hands the remaining context to a new agent session.
 #[tauri::command]
-pub async fn rewind_session(app: AppHandle, id: String, nth: usize, files: bool, expected: String) -> Result<String, String> {
+pub async fn rewind_session(app: AppHandle, id: String, nth: usize, scope: RewindScope, expected: String) -> Result<String, String> {
+    let files = matches!(scope, RewindScope::Both | RewindScope::Code);
     let store = app.state::<Mutex<Store>>();
     let sessions = app.state::<crate::ipc::Sessions>();
     let (served, prior, check) = {
@@ -233,13 +246,16 @@ pub async fn rewind_session(app: AppHandle, id: String, nth: usize, files: bool,
         }
         let served = agents::attaches(&crate::ipc::launch_of(&store, &meta).0);
         if !served {
+            if matches!(scope, RewindScope::Code | RewindScope::Summary) {
+                return Err("Only an Agent CLI session can keep the conversation or summarize it.".into());
+            }
             if files {
                 if meta.remote_host().is_some() {
                     return Err("Rewind files only in a local ACP workspace.".into());
                 }
-                let root = std::fs::canonicalize(&meta.cwd).map_err(|error| error.to_string())?;
+                let root = ade_core::workspace::canonicalize(&meta.cwd).map_err(|error| error.to_string())?;
                 for other in store.sessions().into_iter().filter(|s| s.id != id && s.remote_host().is_none() && (store.running().contains(&s.id) || sessions.has_live_agent(&s.id))) {
-                    if std::fs::canonicalize(&other.cwd).is_ok_and(|peer| peer.starts_with(&root) || root.starts_with(peer)) || shared_checkout(&meta.cwd, &[other.cwd]) {
+                    if ade_core::workspace::canonicalize(&other.cwd).is_ok_and(|peer| peer.starts_with(&root) || root.starts_with(peer)) || shared_checkout(&meta.cwd, &[other.cwd]) {
                         return Err("Another active session uses this worktree. Revert and keep changes instead.".into());
                     }
                 }
@@ -264,7 +280,16 @@ pub async fn rewind_session(app: AppHandle, id: String, nth: usize, files: bool,
     {
         return Err("Another active session uses this worktree. Revert and keep changes instead.".into());
     }
-    let reply = crate::ipc::control(&app, &id, serde_json::json!({"method":"rewind","nth":nth,"files":files,"expected":expected})).await?;
+    // An older server knows only `files`, and refuses the two scopes it cannot do.
+    let request = match scope {
+        RewindScope::Both | RewindScope::Conversation => serde_json::json!({"method":"rewind","nth":nth,"files":files,"expected":expected}),
+        RewindScope::Code => serde_json::json!({"method":"rewind","nth":nth,"scope":"code","expected":expected}),
+        RewindScope::Summary => serde_json::json!({"method":"rewind","nth":nth,"scope":"summary","expected":expected}),
+    };
+    let reply = crate::ipc::control(&app, &id, request).await?;
+    if matches!(scope, RewindScope::Code | RewindScope::Summary) {
+        return Ok(reply.text);
+    }
     let draft = reply.draft.ok_or("The server did not return the prompt. Check the conversation before trying again.")?;
     let mut store = store.lock().unwrap();
     let mut meta = store.session(&id).ok_or("The original session was closed.")?;
@@ -280,9 +305,16 @@ pub async fn rewind_session(app: AppHandle, id: String, nth: usize, files: bool,
     Ok(reply.text)
 }
 
+/// Ends "Summarize from here" while the model still writes. The conversation stays as it is, and so do the session's
+/// children and pull request watches, which a Stop of its turn would end.
+#[tauri::command]
+pub fn cancel_rewind(app: AppHandle, id: String) -> Result<(), String> {
+    crate::ipc::cancel_one(&app.state::<crate::ipc::Sessions>(), &id)
+}
+
 fn shared_checkout(cwd: &str, peers: &[String]) -> bool {
     let root = |path: &str| {
-        let path = std::fs::canonicalize(path).ok()?;
+        let path = ade_core::workspace::canonicalize(path).ok()?;
         path.ancestors().find(|dir| dir.join(".git").exists()).map(Path::to_owned)
     };
     root(cwd).is_some_and(|tree| peers.iter().any(|peer| root(peer).as_ref() == Some(&tree)))

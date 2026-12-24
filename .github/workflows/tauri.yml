@@ -138,6 +138,10 @@ jobs:
       - name: Native IPC, platform integration and update recovery
         working-directory: ade
         run: cargo test -p ade-tauri --release --locked
+      # On a developer's Mac the firewall holds this one until somebody answers its window.
+      - name: Client access on this computer's own network address
+        working-directory: ade
+        run: cargo test -p ade-tauri --release --locked a_real_private_address_answers -- --ignored --nocapture
       - if: steps.signing.outputs.identity
         name: Keychain with the Developer ID certificate and the notary key
         env:
@@ -305,8 +309,23 @@ jobs:
         run: |
           sudo apt-get update
           # For the tests: xclip fills the primary selection, gsettings turns its paste off, xdg-utils opens links, dunst
-          # shows the notifications xdotool clicks.
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev libxdo-dev xvfb xclip dunst ffmpeg poppler-utils pulseaudio pulseaudio-utils xdotool gsettings-desktop-schemas libglib2.0-bin xdg-utils desktop-file-utils libnss3 libgbm1 libasound2t64 libxss1 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64
+          # shows the notifications xdotool clicks, rg answers the agent's Glob and Grep.
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libxdo-dev xvfb xclip dunst ripgrep ffmpeg poppler-utils pulseaudio pulseaudio-utils xdotool gsettings-desktop-schemas libglib2.0-bin xdg-utils desktop-file-utils libnss3 libgbm1 libasound2t64 libxss1 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64
+      # The agent's Glob and Grep run rg, which the macOS and Windows images do not promise. Pinned as in cli.yml.
+      - if: runner.os == 'macOS'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSLO --retry 3 https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-aarch64-apple-darwin.tar.gz
+          echo "3750b2e93f37e0c692657da574d7019a101c0084da05a790c83fd335bad973e4  ripgrep-15.2.0-aarch64-apple-darwin.tar.gz" | shasum -a 256 -c
+          # The tests' agent has its own PATH, and looks in Homebrew's folder too.
+          tar xzf ripgrep-15.2.0-aarch64-apple-darwin.tar.gz -C /opt/homebrew/bin --strip-components=1 ripgrep-15.2.0-aarch64-apple-darwin/rg
+      - if: runner.os == 'Windows'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSLO --retry 3 https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-pc-windows-msvc.zip
+          echo "71b2fef860abe467217a538ff31de02f5258807c0129f771846f87bd029aafc5  ripgrep-15.2.0-x86_64-pc-windows-msvc.zip" | sha256sum -c
+          7z e -y -org-bin ripgrep-15.2.0-x86_64-pc-windows-msvc.zip ripgrep-15.2.0-x86_64-pc-windows-msvc/rg.exe > /dev/null
+          cygpath -w "$PWD/rg-bin" >> "$GITHUB_PATH"
       - run: echo "//npm.pkg.github.com/:_authToken=$PACKAGES_TOKEN" > ~/.npmrc
         env:
           PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
@@ -315,8 +334,9 @@ jobs:
       - run: |
           echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/ms-playwright" >> "$GITHUB_ENV"
           PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ms-playwright" bunx playwright install chromium --only-shell
-      # folder-chooser.e2e.ts picks a folder of a WSL distribution. WSL 1 needs no virtual machine, which a runner may
-      # not start. Without the distribution only that test is skipped, which the run's page then says.
+      # folder-chooser.e2e.ts picks a folder of a WSL distribution and environments.e2e.ts sets one up. WSL 1 needs no
+      # virtual machine, which a runner may not start. Without the distribution those tests are skipped, which the run's
+      # page then says.
       - name: WSL distribution for the end to end tests
         id: wsl
         if: runner.os == 'Windows'
@@ -337,7 +357,27 @@ jobs:
           wsl.exe --distribution ade-e2e --exec uname -a
           echo ADE_TEST_WSL=ade-e2e >> "$GITHUB_ENV"
       - if: steps.wsl.outcome == 'failure'
-        run: echo "::warning title=No WSL distribution::folder-chooser.e2e.ts skips Open WSL folder, so this run does not prove it."
+        run: echo "::warning title=No WSL distribution::folder-chooser.e2e.ts skips Open WSL folder (PRJ-01) and environments.e2e.ts skips the WSL distribution (HOST-08), so this run proves neither."
+      # The window adds only a WSL 2 distribution by its button. It needs a virtual machine, which may hang where it
+      # cannot start.
+      - name: WSL 2 distribution for the end to end tests
+        id: wsl2
+        if: runner.os == 'Windows' && steps.wsl.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 6
+        working-directory: .
+        env:
+          ROOTFS: alpine-minirootfs-3.22.8-x86_64.tar.gz
+        run: |
+          set -e
+          cd "$RUNNER_TEMP"
+          export WSL_UTF8=1
+          timeout 150 wsl.exe --import ade-e2e-two "$(cygpath -w "$RUNNER_TEMP/ade-e2e-two")" "$(cygpath -w "$RUNNER_TEMP/$ROOTFS")" --version 2
+          timeout 150 wsl.exe --distribution ade-e2e-two --exec uname -a
+          wsl.exe --list --verbose
+          echo ADE_TEST_WSL2=ade-e2e-two >> "$GITHUB_ENV"
+      - if: steps.wsl2.outcome == 'failure'
+        run: echo "::warning title=No WSL 2 distribution::environments.e2e.ts skips Add and check in the WSL tab (HOST-08), so this run does not prove that button."
       - name: End to end tests
         working-directory: ade
         run: |

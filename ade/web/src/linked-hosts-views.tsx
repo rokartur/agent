@@ -403,12 +403,14 @@ export function InboundRow({
   view,
   busy,
   onPr,
+  onWithdraw,
   onRevoke,
 }: {
   inbound: InboundView;
   view: LinkedHostsView;
   busy: boolean;
   onPr: (pr: Pr) => void;
+  onWithdraw: () => void;
   onRevoke: () => void;
 }) {
   const locked = busy || !!view.locked;
@@ -434,6 +436,21 @@ export function InboundRow({
           onChange={onPr}
         />
       </div>
+      {inbound.settings && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-secondary">
+          <span>May change this computer's settings</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={locked}
+            aria-label={`Stop ${inbound.label} from changing settings`}
+            title="It is allowed again only with a new pairing code."
+            onClick={onWithdraw}
+          >
+            Stop
+          </Button>
+        </div>
+      )}
     </li>
   );
 }
@@ -586,8 +603,9 @@ export function LinkForm({
   );
 }
 
-/** What an invitation asks: who it is for, what agents there may do here, and pull request sharing. */
-export type InviteDraft = { label: string; access: Access; pr: Pr };
+/** What an invitation asks: who it is for, what agents there may do here, pull request sharing, and whether this
+ * computer's settings may be changed from there. */
+export type InviteDraft = { label: string; access: Access; pr: Pr; settings: boolean };
 
 export function InviteForm({
   view,
@@ -639,6 +657,13 @@ export function InviteForm({
           onChange={(pr) => onDraft({ ...draft, pr })}
         />
       </label>
+      <Checkbox
+        label="May change this computer's settings"
+        description="From its own Settings, no further than the access above. Only full access may see or change scripts, and change environment variables and MCP servers. What looks like a secret is masked, but keep secrets out of scripts."
+        checked={draft.settings}
+        disabled={busy}
+        onCheckedChange={(settings) => onDraft({ ...draft, settings })}
+      />
       <p className="text-sm text-secondary">
         The code links one computer, once, within five minutes. The link appears under Authorized clients in Client
         access, where you can revoke it too.
@@ -736,6 +761,9 @@ export function InvitationCode({
       <p className="flex flex-wrap gap-2 text-xs text-secondary">
         <span>At most {accessTitle(ticket.access)}</span>
         <span>· Pull requests: {PR_OPTIONS.find((option) => option.value === ticket.pr)?.label ?? "Off"}</span>
+        <span>
+          · {ticket.settings ? "May change this computer's settings" : "May not change this computer's settings"}
+        </span>
       </p>
       <div className="flex justify-end">
         <Button variant="primary" onClick={onDone}>

@@ -168,20 +168,23 @@ export function openRequest(rows: Row[]) {
   );
 }
 
-/** A shown session: its thread, the last record's seq in it, and whether its turn runs. */
-export type LiveThread = { thread: Thread; seq: number; working: boolean };
+/** A shown session: its thread, the last record's seq in it, whether its turn runs, and how many turns ended while it
+ * was shown. A replay brings back turns that ended before, so none counts from there on. */
+export type LiveThread = { thread: Thread; seq: number; working: boolean; ended?: number; replayed?: boolean };
 
 /** `live` with the records it has not seen yet: a refetch of the stored records may already hold some of them. */
 export function foldLive(live: LiveThread, records: SessionRecord[]): LiveThread {
   const fresh = records.filter((record) => record.seq > live.seq);
   if (fresh.length === 0) return live;
-  let { seq, working } = live;
+  let { seq, working, ended = 0, replayed } = live;
   for (const record of fresh) {
     seq = record.seq;
     if (record.event.type === "turn_start") working = true;
+    if (record.event.type === "replay") replayed = true;
+    if (record.event.type === "turn_end" && !replayed) ended++;
     if (record.event.type === "turn_end" || record.event.type === "replay") working = false;
   }
-  return { thread: applyRecords(live.thread, fresh), seq, working };
+  return { thread: applyRecords(live.thread, fresh), seq, working, ended, replayed };
 }
 
 /** `thread` with `records` applied. Rows a record changes are new objects; the others are the same ones. */
@@ -497,6 +500,8 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
     }
     case "turn_end": {
       thread.failed = event.stop_reason === "error";
+      // An answer may lift a limit without a word of it, and a whole turn may come at once, so that nobody saw it work.
+      thread.limitsRevision++;
       thread.prompted = false;
       const ix = openFooter(rows);
       const footer = rows[ix];
@@ -514,6 +519,7 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
     case "rewind":
       return push({ kind: "divider", text: "Rewound the conversation" });
     case "handoff":
+      if (event.fresh) return push({ kind: "divider", text: "New session" });
       return push({ kind: "divider", text: `Handed off from ${event.from} to ${event.to}` });
     case "task":
       return push({
@@ -557,6 +563,7 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
     }
     case "title":
     case "wrote":
+    case "app_context":
       return;
   }
 }
@@ -744,6 +751,14 @@ export function diffLines(old: string, next: string): [string, string][] {
   for (const line of a.slice(a.length - suffix, a.length - suffix + Math.min(suffix, DIFF_CONTEXT)))
     result.push([" ", line]);
   return result.slice(0, DIFF_LINES);
+}
+
+/** The diff Agent's CLI answers an edit with, ahead of its notes: rows of a mark, the line's anchor and "│", and " ..."
+ * where unchanged lines are left out. Empty for any other text. */
+export function outputDiff(output: string): [string, string][] {
+  const rows = lines(output.split("\n\n")[0]!).map((row) => /^([-+ ])(?:[A-Za-z]{4}│|(?=\.\.\.$))(.*)$/s.exec(row));
+  if (!rows.some((row) => row?.[1] === "+" || row?.[1] === "-")) return [];
+  return rows.every((row) => row !== null) ? rows.map((row) => [row[1]!, row[2]!]) : [];
 }
 
 /** Rust's `str::lines`: no last empty line after a final newline. */

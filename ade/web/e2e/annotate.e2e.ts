@@ -42,11 +42,19 @@ async function click(page: Page, picture: Locator, at: Spot) {
   await page.mouse.click(box.x + box.width * at[0], box.y + box.height * at[1]);
 }
 
-/** The colour of the drawing alone at a point of the picture; transparent where nothing is drawn. */
+/**
+ * The colour of the drawing alone at a point of the picture; transparent where nothing is drawn. The pointer lands on
+ * whole pixels of the window, so the line may miss the point's own pixel by one: the most covered of its neighbours
+ * counts.
+ */
 const inkAt = (picture: Locator, at: Spot) =>
   picture.evaluate((ink: HTMLCanvasElement, [x, y]) => {
     const context = ink.getContext("2d")!;
-    return Array.from(context.getImageData(Math.floor(ink.width * x), Math.floor(ink.height * y), 1, 1).data);
+    const { data } = context.getImageData(Math.floor(ink.width * x) - 1, Math.floor(ink.height * y) - 1, 3, 3);
+    const pixels = Array.from({ length: 9 }, (_, index) => data.slice(index * 4, index * 4 + 4));
+    const [red, green, blue, alpha] = pixels.reduce((most, pixel) => (pixel[3]! > most[3]! ? pixel : most));
+    // A line's edge in a small picture may cover the pixel in part.
+    return [red!, green!, blue!, alpha! > 128 ? 255 : alpha!];
   }, at);
 
 /** How many pixels of the drawing are painted between two heights of the picture. */

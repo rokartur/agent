@@ -119,6 +119,8 @@ pub struct Terminal {
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    #[cfg(windows)]
+    pid: Option<u32>,
     exit: Mutex<Option<ExitStatus>>,
     command_wake: Mutex<Option<CommandWake>>,
     /// Signals the exit and every chunk of output.
@@ -289,6 +291,8 @@ pub fn spawn(cwd: &str, name: &str, command: Option<&[String]>, env: &[(String, 
         writer,
         killer: Mutex::new(child.clone_killer()),
         master: Mutex::new(pair.master),
+        #[cfg(windows)]
+        pid: child.process_id(),
         exit: Mutex::new(None),
         command_wake: Mutex::default(),
         exited: Condvar::new(),
@@ -367,6 +371,25 @@ pub fn drop_hidden(limit: Duration) {
 /// The terminals of the worktree `cwd`, oldest first.
 pub fn in_dir(cwd: &str) -> Vec<Arc<Terminal>> {
     TERMINALS.lock().unwrap().iter().filter(|terminal| terminal.cwd == cwd).cloned().collect()
+}
+
+#[cfg(windows)]
+fn below(folder: &Path) -> Vec<Arc<Terminal>> {
+    TERMINALS.lock().unwrap().iter().filter(|terminal| crate::workspace::inside(&terminal.cwd, folder)).cloned().collect()
+}
+
+/// The programs of the terminals that `close_in` ends.
+#[cfg(windows)]
+pub fn pids_in(folder: &Path) -> Vec<u32> {
+    below(folder).iter().filter_map(|terminal| terminal.pid).collect()
+}
+
+/// Ends the terminals that run in `folder` or below it.
+#[cfg(windows)]
+pub fn close_in(folder: &Path) {
+    for terminal in below(folder) {
+        terminal.remove(false);
+    }
 }
 
 pub fn find(id: &str) -> Option<Arc<Terminal>> {
@@ -1336,7 +1359,8 @@ mod tests {
         let cwd = std::env::temp_dir().join("echo-wait").to_string_lossy().into_owned();
         let echoing = spawn(&cwd, "echoing", Some(&["cat".to_string()]), &[], false).unwrap();
         let quiet = spawn(&cwd, "quiet", Some(&["sh".into(), "-c".into(), "stty -echo; echo ready; exec cat > /dev/null".into()]), &[], false).unwrap();
-        until("the shell to turn echo off", || quiet.ingested() > 0);
+        // Not the first output: a Windows console sends its own before the shell has started.
+        until("the shell to turn echo off", || quiet.text().contains("ready"));
         std::thread::sleep(Duration::from_millis(100));
         let limit = Duration::from_millis(200);
 

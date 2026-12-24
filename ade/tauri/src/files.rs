@@ -325,10 +325,10 @@ pub(crate) fn inside(cwd: &Path, path: &str) -> Result<PathBuf, String> {
     if path.is_empty() || !Path::new(path).components().all(|part| matches!(part, std::path::Component::Normal(_))) {
         return Err(format!("{path} must be a relative file path inside the session's folder."));
     }
-    let root = cwd.canonicalize().map_err(|error| format!("Cannot read {}: {error}", cwd.display()))?;
+    let root = ade_core::workspace::canonicalize(cwd).map_err(|error| format!("Cannot read {}: {error}", cwd.display()))?;
     let file = root.join(path);
-    let parent = file.parent().and_then(|parent| parent.canonicalize().ok()).ok_or_else(|| format!("No folder for {path}"))?;
-    let resolved = match file.canonicalize() {
+    let parent = file.parent().and_then(|parent| ade_core::workspace::canonicalize(parent).ok()).ok_or_else(|| format!("No folder for {path}"))?;
+    let resolved = match ade_core::workspace::canonicalize(&file) {
         Ok(resolved) => resolved,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound && !file.is_symlink() => parent.join(file.file_name().ok_or_else(|| format!("No file name in {path}"))?),
         Err(error) => return Err(format!("Cannot resolve {path}: {error}")),
@@ -356,7 +356,7 @@ pub fn watch_files(window: tauri::Window, store: State<Mutex<Store>>, watches: S
 
 impl Watches {
     fn listen(&self, path: &Path, window: &str, token: u32, changed: tauri::ipc::Channel<()>) -> Result<(), String> {
-        let path = path.canonicalize().map_err(|error| error.to_string())?;
+        let path = ade_core::workspace::canonicalize(path).map_err(|error| error.to_string())?;
         let mut folders = self.0.lock().unwrap();
         let folder = folders.entry(path.clone()).or_insert_with(|| {
             let listeners = Listeners::default();

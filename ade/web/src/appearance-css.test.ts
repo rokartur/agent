@@ -741,7 +741,10 @@ describe("the form the document adopts", () => {
     const request = composer.filter((tag) => tag.name === "Request");
     expect(request).toHaveLength(1);
     expect(request[0]!.around.find(element), "nothing is drawn between them").toBe(wrapper[0]!.node);
-    const group = composer.filter((tag) => tag.attributes.role === "group");
+    expect(composer.filter((tag) => tag.attributes.role === "group")).toHaveLength(0);
+    const card = composer.filter((tag) => tag.name === "PermissionCard");
+    expect(card).toHaveLength(1);
+    const group = tags("permission-card.tsx").filter((tag) => tag.attributes.role === "group");
     expect(group).toHaveLength(1);
     expect(group[0]!.attributes["aria-label"]).toBe(
       '{request.subagent?request.subagent+"·"+request.title:request.title}',
@@ -750,12 +753,17 @@ describe("the form the document adopts", () => {
     expect(child).toHaveLength(1);
     expect(child[0]!.attributes).toHaveProperty("data-consent");
     expect(child[0]!.attributes["aria-label"]).toBe('{name+"·"+title}');
-    // The group is what `Request` returns, with nothing around it.
-    const [returned] = group[0]!.around.filter((node) => node.type !== "ParenthesizedExpression");
-    expect(returned?.type).toBe("ReturnStatement");
-    const component = group[0]!.around.find((node) => /Function/.test(node.type));
-    expect(component?.type).toBe("FunctionDeclaration");
-    expect((component?.id as { name?: string } | null)?.name).toBe("Request");
+    // The card is what `Request` returns and the group is what the card returns, with nothing around either.
+    for (const [tag, name] of [
+      [card[0]!, "Request"],
+      [group[0]!, "PermissionCard"],
+    ] as const) {
+      const [returned] = tag.around.filter((node) => node.type !== "ParenthesizedExpression");
+      expect(returned?.type).toBe("ReturnStatement");
+      const component = tag.around.find((node) => /Function/.test(node.type));
+      expect(component?.type).toBe("FunctionDeclaration");
+      expect((component?.id as { name?: string } | null)?.name).toBe(name);
+    }
 
     // A question, with its secret fields, is the form that carries the mark.
     const question = tags("question-form.tsx");

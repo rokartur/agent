@@ -22,6 +22,7 @@ use super::inbound::Links;
 use super::model::{self, Pr};
 use super::peer::{Failure, There};
 use super::requests::{self, RequestState};
+use super::settings::{self, Change, Edit, HostSettings};
 use super::wire::{self, Answer, Call, Fault, Transport};
 use super::{batch, tools};
 
@@ -46,6 +47,8 @@ struct Fake {
     forged: Mutex<Vec<(String, Value)>>,
     /// What it was asked to transcribe: the recording, the language and whether to translate.
     heard: Mutex<Vec<(Vec<u8>, String, bool)>>,
+    /// Its settings, for the tests that read or change them.
+    settings: Mutex<Option<ade_core::store::Store>>,
 }
 
 impl App for Fake {
@@ -122,6 +125,16 @@ impl App for Fake {
         Ok(())
     }
 
+    fn settings(&self, project: Option<&str>) -> Result<HostSettings, String> {
+        settings::read(self.settings.lock().unwrap().as_ref().expect("a computer with settings"), project)
+    }
+
+    fn change_settings(&self, change: &Change, still: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
+        let mut store = self.settings.lock().unwrap();
+        still()?;
+        settings::apply(store.as_mut().expect("a computer with settings"), change)
+    }
+
     fn emit(&self, _: &str, _: Value) {}
 }
 
@@ -132,6 +145,8 @@ struct Switchboard {
     down: Mutex<HashSet<String>>,
     /// Every request: the address it went to, its path, and whether it carried a token.
     heard: Mutex<Vec<(String, String, bool)>>,
+    /// How long a computer takes to use a pairing code.
+    redeeming: Mutex<Duration>,
 }
 
 impl Switchboard {
@@ -162,9 +177,13 @@ impl Switchboard {
 }
 
 impl Transport for Switchboard {
-    fn send(&self, origin: &Origin, call: &Call, _: Duration) -> Result<Answer, Fault> {
+    fn send(&self, origin: &Origin, call: &Call, timeout: Duration) -> Result<Answer, Fault> {
         let lab = self.lab(origin, call)?;
-        match Switchboard::outcome(&lab, origin, call) {
+        let outcome = Switchboard::outcome(&lab, origin, call);
+        if call.path.ends_with("/redeem") && timeout < *self.redeeming.lock().unwrap() {
+            return Err(Fault::Unreachable(format!("{} did not answer (timed out).", origin.origin())));
+        }
+        match outcome {
             Outcome::Answer(response) => Ok(Answer { status: response.status, body: response.body }),
             _ => Err(Fault::Unreachable("A stream came where an answer was asked for.".into())),
         }
@@ -250,7 +269,7 @@ impl World {
 
 /// `a` links to `b`, at `B`, with a code `b`'s owner made for `most` and pull requests `pr`: the link's id at `a`.
 fn link(a: &Computer, b: &Computer, most: Access, pr: Pr) -> String {
-    let ticket = b.hosts.invite("Laptop", most, pr).unwrap();
+    let ticket = b.hosts.invite("Laptop", most, pr, false).unwrap();
     a.hosts.link(B, &ticket.code, Access::Full, Pr::Act, None).unwrap().id
 }
 
@@ -270,7 +289,7 @@ fn started_there(b: &Computer, session: &str, limit: &str) {
 fn a_code_made_there_links_once_and_shows_under_its_authorized_clients_reading_only() {
     let world = World::new();
     let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
-    let ticket = b.hosts.invite("Laptop", Access::Ask, Pr::Off).unwrap();
+    let ticket = b.hosts.invite("Laptop", Access::Ask, Pr::Off, false).unwrap();
     assert_eq!(ticket.addresses, [B]);
     let linked = a.hosts.link(B, &ticket.code, Access::Full, Pr::Off, None).unwrap();
     assert_eq!((linked.label.as_str(), linked.access, linked.renewed), ("Studio", Access::Ask, false), "no more than the code allows");
@@ -319,7 +338,7 @@ fn only_a_code_made_for_a_link_links_and_guessing_is_slowed() {
         other => panic!("a device's code linked: {other:?}"),
     }
     assert!(b.lab().context.access.lock().unwrap().clients().is_empty(), "and it paired nothing");
-    let ticket = b.hosts.invite("Laptop", Access::Ask, Pr::Off).unwrap();
+    let ticket = b.hosts.invite("Laptop", Access::Ask, Pr::Off, false).unwrap();
     for _ in 0..9 {
         assert!(matches!(a.hosts.link(B, WRONG, Access::Ask, Pr::Off, None), Err(Failure::Code(_))));
     }
@@ -337,7 +356,7 @@ fn it_is_off_until_turned_on_and_off_there_answers_nothing() {
     let fresh = Hosts::open(root.path(), Arc::new(Switchboard::default()), Arc::new(|| NOW), None);
     assert!(!fresh.view().enabled);
     assert!(fresh.link(B, WRONG, Access::Ask, Pr::Off, None).unwrap_err().message().contains("off"));
-    assert!(fresh.invite("x", Access::Ask, Pr::Off).is_err());
+    assert!(fresh.invite("x", Access::Ask, Pr::Off, false).is_err());
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0, "nothing is written while it is off");
     let world = World::new();
     let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
@@ -590,12 +609,21 @@ fn forgetting_a_link_that_ended_there_or_while_off_here_sends_nothing_and_says_w
 }
 
 #[test]
+fn a_computer_slow_to_use_a_code_is_still_linked() {
+    let world = World::new();
+    let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
+    *world.net.redeeming.lock().unwrap() = Duration::from_secs(8);
+    link(&a, &b, Access::Ask, Pr::Off);
+    assert_eq!((a.hosts.view().links.len(), b.hosts.view().inbound.len()), (1, 1));
+}
+
+#[test]
 fn linking_the_same_computer_again_renews_it_and_the_old_key_stops_working() {
     let world = World::new();
     let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
     let id = link(&a, &b, Access::Ask, Pr::Off);
     let old = a.token(&id);
-    let ticket = b.hosts.invite("Laptop", Access::Auto, Pr::Off).unwrap();
+    let ticket = b.hosts.invite("Laptop", Access::Auto, Pr::Off, false).unwrap();
     let renewed = a.hosts.link(B, &ticket.code, Access::Auto, Pr::Off, None).unwrap();
     assert_eq!((renewed.id.as_str(), renewed.renewed, renewed.access), (id.as_str(), true, Access::Auto));
     assert_ne!(a.token(&id), old);
@@ -658,7 +686,7 @@ fn an_agent_asks_for_a_link_and_the_owner_answers_without_the_agent_seeing_a_cod
     assert_eq!(pending["status"], "pending");
     let request = &a.hosts.view().requests[0];
     assert_eq!((request.name.as_str(), request.address.as_str(), request.access, request.state), ("Studio", "", Access::Full, RequestState::Pending), "an address with a password is not kept");
-    let ticket = b.hosts.invite("Laptop", Access::Ask, Pr::Off).unwrap();
+    let ticket = b.hosts.invite("Laptop", Access::Ask, Pr::Off, false).unwrap();
     let answered = a.hosts.answer_request(&request.id, requests::Answer::Link { address: B.into(), code: ticket.code.clone(), access: Access::Full, pr: Pr::Off, back: None }).unwrap();
     assert_eq!(answered.state, RequestState::Linked);
     let told = a.app.told.lock().unwrap().clone();
@@ -683,7 +711,7 @@ fn an_answer_links_with_the_pull_request_sharing_and_the_link_back_the_owner_pic
     let world = World::new();
     let (a, b) = (world.computer("Laptop", Some(A)), world.computer("Studio", Some(B)));
     let pending = tools::call(&a.hosts, "asking", "environment_link", &json!({"name": "Studio", "access": "auto", "reason": "Build there."})).unwrap();
-    let ticket = b.hosts.invite("Laptop", Access::Auto, Pr::Read).unwrap();
+    let ticket = b.hosts.invite("Laptop", Access::Auto, Pr::Read, false).unwrap();
     let answer = requests::Answer::Link { address: B.into(), code: ticket.code.clone(), access: Access::Auto, pr: Pr::Read, back: Some(Access::ReadOnly) };
     let answered = a.hosts.answer_request(pending["request"].as_str().unwrap(), answer).unwrap();
     assert_eq!(answered.state, RequestState::Linked);
@@ -701,7 +729,7 @@ fn an_answer_links_with_the_pull_request_sharing_and_the_link_back_the_owner_pic
 fn pull_requests_are_shared_only_when_both_computers_allow_it() {
     let world = World::new();
     let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
-    let ticket = b.hosts.invite("Laptop", Access::Ask, Pr::Off).unwrap();
+    let ticket = b.hosts.invite("Laptop", Access::Ask, Pr::Off, false).unwrap();
     let id = a.hosts.link(B, &ticket.code, Access::Ask, Pr::Off, None).unwrap().id;
     let list = || a.hosts.pr_call(&id, "forge_list", json!({"id": "open"}));
     assert!(list().unwrap_err().contains("is off on Laptop"));
@@ -814,7 +842,7 @@ fn link_several_reports_each_line_and_leaves_a_computer_already_linked_as_it_is(
     let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
     let other = world.computer("Desk", Some(A));
     link(&a, &b, Access::Ask, Pr::Off);
-    let ticket = other.hosts.invite("Laptop", Access::Ask, Pr::Off).unwrap();
+    let ticket = other.hosts.invite("Laptop", Access::Ask, Pr::Off, false).unwrap();
     let text = format!("# the lab\n{B} {WRONG}\n{A} {}\nhttp://100.100.1.9:4000 {WRONG}\nnot an address\n", ticket.code);
     let report = a.hosts.link_batch(&text, Access::Ask, Pr::Off);
     let outcomes: Vec<batch::Outcome> = report.reports.iter().map(|report| report.outcome.clone()).collect();
@@ -863,6 +891,211 @@ fn connecting_a_window_is_for_full_access_alone() {
     assert!(full.hosts.connect(&id).unwrap()["link"].as_str().unwrap().starts_with("http://127.0.0.1:4000/pair"));
 }
 
+/// Gives `computer` settings of its own, in its folder.
+fn with_settings(computer: &Computer) {
+    *computer.app.settings.lock().unwrap() = Some(ade_core::store::Store::open(computer.root.path()).unwrap());
+}
+
+fn set(path: &[&str], value: Value) -> Change {
+    Change { project: None, edit: Edit::Set { path: path.iter().map(|key| key.to_string()).collect(), value } }
+}
+
+/// `a` links to `b` with the right to change its settings.
+fn link_for_settings(a: &Computer, b: &Computer, most: Access) -> String {
+    let ticket = b.hosts.invite("Laptop", most, Pr::Off, true).unwrap();
+    a.hosts.link(B, &ticket.code, Access::Full, Pr::Off, None).unwrap().id
+}
+
+#[test]
+fn a_computers_settings_are_changed_only_by_a_link_its_owner_made_for_that() {
+    let world = World::new();
+    let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
+    with_settings(&b);
+    let id = link(&a, &b, Access::Full, Pr::Act);
+    let change = set(&["keep_awake"], json!(false));
+    // A link kept by a version before this right has no field for it.
+    let kept: Value = serde_json::from_str(&b.file(model::FILE)).unwrap();
+    let mut old = kept["inbound"][0].clone();
+    old.as_object_mut().unwrap().remove("settings");
+    assert!(!serde_json::from_value::<model::Inbound>(old).unwrap().settings);
+    for refused in [a.hosts.settings_of(Some(&id), None).map(drop), a.hosts.change_settings(Some(&id), &change)] {
+        assert!(refused.unwrap_err().contains("Studio does not let this computer change its settings"), "full access alone is not enough");
+    }
+    assert_eq!(a.hosts.view().links[0].status, Status::Reachable, "the link itself works");
+    assert!(b.app.settings.lock().unwrap().as_ref().unwrap().settings(None).keep_awake);
+
+    let id = link_for_settings(&a, &b, Access::Ask);
+    assert!(b.hosts.view().inbound[0].settings);
+    assert!(a.hosts.settings_of(Some(&id), None).unwrap().pages.iter().any(|page| page.title == "General"));
+    a.hosts.change_settings(Some(&id), &change).unwrap();
+    assert!(!b.app.settings.lock().unwrap().as_ref().unwrap().settings(None).keep_awake);
+    assert_eq!(b.file("settings.json").matches("keep_awake").count(), 1);
+
+    b.hosts.withdraw_settings(&inbound_of(&b).id).unwrap();
+    assert!(a.hosts.change_settings(Some(&id), &change).unwrap_err().contains("new pairing code"));
+    assert!(a.hosts.call(&id, "sessions", json!({})).is_ok(), "and the link goes on without the right");
+}
+
+#[test]
+fn the_computer_that_is_changed_refuses_what_is_over_the_links_level() {
+    let world = World::new();
+    let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
+    with_settings(&b);
+    let id = link_for_settings(&a, &b, Access::AcceptEdits);
+    let token = a.token(&id);
+    // Asked for directly, as a window that hides nothing would.
+    let ask = |change: Value| {
+        let (status, answer, _) = b.lab().send(request("POST", "/client/v1/x/links/settings-set").bearer(&token).json(change));
+        (status, answer["error"]["code"].as_str().unwrap_or_default().to_string())
+    };
+    let edit = |edit: Value| json!({"project": null, "edit": edit});
+    for (change, code) in [
+        (json!({"kind": "set", "path": ["agents", "Codex", "mode"], "value": "auto"}), "settings_level"),
+        (json!({"kind": "type", "path": ["env"], "typed": "MODE=x"}), "settings_level"),
+        (json!({"kind": "type", "path": ["scripts", "setup"], "typed": "make"}), "settings_level"),
+        (json!({"kind": "add_server", "name": "docs", "target": "npx docs"}), "settings_level"),
+        (json!({"kind": "set", "path": ["agents", "Codex", "command"], "value": ["sh"]}), "settings_key"),
+        (json!({"kind": "set", "path": ["agents", "Codex", "args"], "value": ["--yolo"]}), "settings_key"),
+        (json!({"kind": "set", "path": ["linked_environments"], "value": true}), "settings_key"),
+    ] {
+        assert_eq!(ask(edit(change.clone())), (403, code.to_string()), "{change}");
+    }
+    assert_eq!(ask(json!({"edit": {"kind": "set", "path": ["keep_awake"]}})).0, 400);
+    assert_eq!(ask(edit(json!({"kind": "set", "path": ["hibernate_minutes"], "value": "soon"}))), (409, "conflict".into()));
+    assert!(b.file("settings.json").is_empty(), "nothing was written");
+    assert_eq!(ask(edit(json!({"kind": "set", "path": ["agents", "Codex", "mode"], "value": "accept-edits"}))).0, 200);
+    let read = link_for_settings(&a, &b, Access::ReadOnly);
+    assert!(a.hosts.settings_of(Some(&read), None).unwrap().pages.iter().flat_map(|page| &page.fields).all(|field| field.locked));
+    assert!(a.hosts.change_settings(Some(&read), &set(&["keep_awake"], json!(false))).unwrap_err().contains("reads only"));
+}
+
+#[test]
+fn a_change_whose_body_comes_after_the_right_is_gone_is_not_made() {
+    type Meanwhile = (&'static str, fn(&Computer), &'static str);
+    let ways: [Meanwhile; 5] = [
+        ("the right is taken back", |b| b.hosts.withdraw_settings(&inbound_of(b).id).unwrap(), "settings_off"),
+        ("the link is revoked", |b| b.hosts.revoke_inbound(&inbound_of(b).id).unwrap(), "revoked"),
+        ("its client is revoked", |b| b.lab().revoke(&inbound_of(b).client), "unpaired"),
+        ("linked environments go off", |b| b.hosts.enable(false).unwrap(), "links_off"),
+        (
+            "client access goes off",
+            |b| {
+                b.lab().context.access.lock().unwrap().set_enabled(false, None).unwrap();
+                b.lab().context.reconfigured();
+            },
+            "unpaired",
+        ),
+    ];
+    let server = json!({"project": null, "edit": {"kind": "add_server", "name": "docs", "target": "npx docs"}});
+    for (route, body) in [("settings-set", server), ("settings", json!({"project": null}))] {
+        for (what, meanwhile, code) in ways {
+            let world = World::new();
+            let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
+            with_settings(&b);
+            let token = a.token(&link_for_settings(&a, &b, Access::Full));
+            let ask = || request("POST", &format!("/client/v1/x/links/{route}")).bearer(&token).json(body.clone());
+            let (status, answer) = b.lab().held_back(ask(), || meanwhile(&b));
+            assert_eq!(answer["error"]["code"], code, "{route}, {what}: {status} {answer}");
+            assert!(b.file("settings.json").is_empty(), "{route}, {what}: nothing was written");
+            assert!(answer["result"].is_null(), "{route}, {what}: nothing was shown");
+        }
+        let world = World::new();
+        let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
+        with_settings(&b);
+        let token = a.token(&link_for_settings(&a, &b, Access::Full));
+        let (status, _) = b.lab().held_back(request("POST", &format!("/client/v1/x/links/{route}")).bearer(&token).json(body.clone()), || ());
+        assert_eq!(status, 200, "{route}: a slow body alone changes nothing");
+    }
+}
+
+#[test]
+fn nothing_a_link_asks_is_done_once_the_link_ended_while_its_body_came() {
+    type Meanwhile = (&'static str, fn(&Computer), &'static str);
+    let ways: [Meanwhile; 3] = [
+        ("the link is revoked", |b| b.hosts.revoke_inbound(&inbound_of(b).id).unwrap(), "revoked"),
+        ("its client is revoked", |b| b.lab().revoke(&inbound_of(b).client), "unpaired"),
+        ("linked environments go off", |b| b.hosts.enable(false).unwrap(), "links_off"),
+    ];
+    let routes = [
+        ("connect", json!({})),
+        ("start", json!({"command": ["codex"], "cwd": "", "ceiling": "full-access", "prompt": "Look."})),
+        ("send", json!({"id": "one", "text": "Look.", "ceiling": "full-access"})),
+        ("stop", json!({"id": "one"})),
+        ("pr", json!({"method": "forge_act", "params": {"id": "one"}})),
+        ("transcribe", json!({"audio": ""})),
+        ("back", json!({"code": "x", "routes": [], "access": "full"})),
+        ("sessions", json!({})),
+        ("load", json!({"any": 1})),
+    ];
+    for (route, body) in routes {
+        for (what, meanwhile, code) in ways {
+            let world = World::new();
+            let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
+            let token = a.token(&link(&a, &b, Access::Full, Pr::Act));
+            let ask = request("POST", &format!("/client/v1/x/links/{route}")).bearer(&token).json(body.clone());
+            let (status, answer) = b.lab().held_back(ask, || meanwhile(&b));
+            assert_eq!(answer["error"]["code"], code, "{route}, {what}: {status} {answer}");
+        }
+    }
+}
+
+#[test]
+fn a_computer_that_does_not_answer_keeps_its_values_and_nothing_is_sent_to_it_later() {
+    let world = World::new();
+    let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
+    with_settings(&b);
+    let id = link_for_settings(&a, &b, Access::Full);
+    a.hosts.settings_of(Some(&id), None).unwrap();
+    world.net.down.lock().unwrap().insert(B.into());
+    let change = set(&["keep_awake"], json!(false));
+    assert!(a.hosts.change_settings(Some(&id), &change).unwrap_err().contains("Studio did not answer"));
+    let sent = |world: &World| world.net.heard.lock().unwrap().iter().filter(|(_, path, _)| path.ends_with("/settings-set")).count();
+    assert_eq!(sent(&world), 1, "a change is sent once");
+    world.net.down.lock().unwrap().clear();
+    a.hosts.refresh();
+    assert_eq!(sent(&world), 1, "and not again behind the owner's back");
+    assert!(b.app.settings.lock().unwrap().as_ref().unwrap().settings(None).keep_awake);
+    // A secret stays on this computer.
+    let secret = Change { project: None, edit: Edit::Type { path: vec!["env".into()], typed: "API_TOKEN=clear-text".into() } };
+    assert!(a.hosts.change_settings(Some(&id), &secret).unwrap_err().contains("not sent"));
+    assert_eq!(sent(&world), 1);
+}
+
+#[test]
+fn a_version_without_this_says_so_and_keeps_its_link() {
+    let world = World::new();
+    let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
+    let id = link(&a, &b, Access::Full, Pr::Off);
+    // What such a version answers to a route it does not have.
+    assert_eq!(b.lab().send(request("POST", "/client/v1/x/links/settings-of-later").bearer(&a.token(&id)).json(json!({}))).1["error"]["code"], "not_found");
+    let older = Arc::new(Older { labs: world.net.clone() });
+    let clock = world.clock.clone();
+    let old = Hosts::open(a.root.path(), older, Arc::new(move || clock.load(Ordering::Relaxed)), None);
+    old.attach(a.app.clone());
+    for refused in [old.settings_of(Some(&id), None).map(drop), old.change_settings(Some(&id), &set(&["keep_awake"], json!(false)))] {
+        assert!(refused.unwrap_err().contains("Studio runs a version of Agent whose settings cannot be changed from here"));
+    }
+    assert_eq!(old.view().links[0].status, Status::Reachable);
+    assert!(old.call(&id, "sessions", json!({})).is_ok());
+}
+
+/// The network to a computer whose version has no settings routes.
+struct Older {
+    labs: Arc<Switchboard>,
+}
+
+impl Transport for Older {
+    fn send(&self, origin: &Origin, call: &Call, limit: Duration) -> Result<Answer, Fault> {
+        let mut call = call.clone();
+        call.path = call.path.replace("/links/settings", "/links/unknown");
+        self.labs.send(origin, &call, limit)
+    }
+
+    fn events(&self, origin: &Origin, call: &Call, event: &mut dyn FnMut(&str, &str) -> bool) -> Result<u16, Fault> {
+        self.labs.events(origin, call, event)
+    }
+}
+
 /// The web's types for this module follow the Rust ones: `UPDATE_BINDINGS=1 cargo test -p ade-tauri` rewrites them.
 #[test]
 fn linked_hosts_bindings_match_the_rust_types() {
@@ -872,6 +1105,8 @@ fn linked_hosts_bindings_match_the_rust_types() {
             .register::<super::hosts::LinkedHostsView>()
             .register::<super::hosts::InvitationTicket>()
             .register::<LinkResult>()
+            .register::<HostSettings>()
+            .register::<Change>()
             .register::<super::peer::Forgotten>()
             .register::<batch::BatchReport>()
             .register::<super::place::Placement>()

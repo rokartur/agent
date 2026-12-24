@@ -34,9 +34,18 @@ pub fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     imp::start(app)
 }
 
+/// What a notice says of its session.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum About {
+    /// How it stands: finished, failed or waiting for the user.
+    State,
+    /// What its agent wrote to the user.
+    Message,
+}
+
 /// Posts a notice whose click opens `target`.
-pub fn show(app: &AppHandle, target: &Opened, title: &str, body: &str) -> Result<(), String> {
-    imp::show(app, key(target).ok_or("Only a session has notifications.")?, title, body)
+pub fn show(app: &AppHandle, target: &Opened, about: About, title: &str, body: &str) -> Result<(), String> {
+    imp::show(app, key(target).ok_or("Only a session has notifications.")?, about, title, body)
 }
 
 #[cfg(windows)]
@@ -58,7 +67,7 @@ mod imp {
         Ok(())
     }
 
-    pub fn show(app: &AppHandle, key: String, title: &str, body: &str) -> Result<(), String> {
+    pub fn show(app: &AppHandle, key: String, _: super::About, title: &str, body: &str) -> Result<(), String> {
         app.notification().builder().title(title).body(body).extra("open", key).show().map_err(|error| error.to_string())
     }
 }
@@ -66,22 +75,28 @@ mod imp {
 /// Toasts of our own: the plugin's leave the screen after a few seconds, and Windows drops a click on one that did. One
 /// posted while the user is away stays until it is answered or the user comes back to a window of Agent, as in T3 Code's
 /// `ThreadNotificationCoordinator` at 3f4e5a2. T3 Code posts none while its window is in front; ours, which people who turned
-/// the in-app notices off rely on, then leaves on its own. A session has one at a time, and reading it takes that away.
+/// the in-app notices off rely on, then leaves on its own. A session has one of each `About` at a time: its turn
+/// that ends right after a message must not take the message away. Reading the session takes both away.
 #[cfg(windows)]
 mod imp {
     use std::collections::BTreeMap;
-    use std::sync::Mutex;
+    use std::sync::{LazyLock, Mutex, mpsc};
+    use std::time::Duration;
 
-    use tauri::AppHandle;
+    use tauri::{AppHandle, Manager as _};
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::Foundation::TypedEventHandler;
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager, ToastNotifier};
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
-    use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT};
-    use windows::core::HSTRING;
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Accessibility::{CUIAutomation, HWINEVENTHOOK, IUIAutomation, SetWinEventHook, TreeScope_Descendants, UIA_AutomationIdPropertyId, UIA_NamePropertyId};
+    use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, FindWindowExW, SPI_GETMESSAGEDURATION, SystemParametersInfoW, WINEVENT_OUTOFCONTEXT};
+    use windows::core::{HSTRING, w};
 
-    static SHOWN: Mutex<BTreeMap<String, (ToastNotifier, ToastNotification)>> = Mutex::new(BTreeMap::new());
+    use super::About;
+
+    static SHOWN: Mutex<BTreeMap<(String, About), (ToastNotifier, ToastNotification)>> = Mutex::new(BTreeMap::new());
 
     pub fn start(_app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         unsafe extern "system" fn came_back(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
@@ -97,7 +112,7 @@ mod imp {
         Ok(())
     }
 
-    pub fn show(app: &AppHandle, key: String, title: &str, body: &str) -> Result<(), String> {
+    pub fn show(app: &AppHandle, key: String, about: About, title: &str, body: &str) -> Result<(), String> {
         let config = app.config();
         let id = &config.identifier;
         // Windows shows no toast of a program without a shortcut in the Start menu until this names it.
@@ -109,7 +124,10 @@ mod imp {
         let xml = super::toast_xml(title, body, away.then(|| crate::desktop::translated(app, "Open session")).as_deref());
         let (handle, target) = (app.clone(), key.clone());
         let toast = post(id, &xml, move || super::clicked(&handle, &target)).map_err(|error| error.to_string())?;
-        let old = SHOWN.lock().unwrap().insert(key, toast);
+        if !away {
+            leave(app, title, toast.clone());
+        }
+        let old = SHOWN.lock().unwrap().insert((key, about), toast);
         hide(old);
         // The user came back before `clear` could know this toast.
         if away && crate::os::in_front(app) {
@@ -131,6 +149,75 @@ mod imp {
         Ok((notifier, toast))
     }
 
+    /// A toast that needs no answer, its title, and what hears that it left the screen.
+    struct Leaving {
+        app: AppHandle,
+        title: String,
+        toast: (ToastNotifier, ToastNotification),
+        left: mpsc::Receiver<()>,
+    }
+
+    /// Windows shows one toast at a time and the others after it, so each has its time once those before it have left. One it
+    /// holds back for Do not disturb or a full-screen app counts as left at once and stays in the notification center.
+    static LEAVING: LazyLock<mpsc::Sender<Leaving>> = LazyLock::new(|| {
+        let (sender, toasts) = mpsc::channel::<Leaving>();
+        let later = sender.clone();
+        std::thread::spawn(move || {
+            // SAFETY: this thread's first call to COM, which `on_screen` needs.
+            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            for leaving in toasts {
+                // The user can ask Windows for longer than its five seconds. Twice that lets it do so itself.
+                let mut seconds = 5u32;
+                // SAFETY: SPI_GETMESSAGEDURATION writes one u32 to the pointer.
+                let _ = unsafe { SystemParametersInfoW(SPI_GETMESSAGEDURATION, 0, Some((&raw mut seconds).cast()), Default::default()) };
+                if leaving.left.recv_timeout(Duration::from_secs(2 * u64::from(seconds))) != Err(mpsc::RecvTimeoutError::Timeout) {
+                    continue;
+                }
+                if on_screen(&leaving.title).unwrap_or(false) {
+                    let Leaving { app, toast, .. } = leaving;
+                    // Windows refuses a call from this thread about a toast the main one made.
+                    let _ = app.run_on_main_thread(|| hide([toast]));
+                } else {
+                    let _ = later.send(leaving);
+                }
+            }
+        });
+        sender
+    });
+
+    /// Takes a toast that needs no answer off the screen when Windows does not. After one click on the text of a toast that
+    /// stays, Windows 24H2 leaves those of every program there, and `ExpirationTime` does not help.
+    fn leave(app: &AppHandle, title: &str, toast: (ToastNotifier, ToastNotification)) {
+        let (sender, left) = mpsc::channel();
+        let _ = toast.1.Dismissed(&TypedEventHandler::new(move |_, _| {
+            let _ = sender.send(());
+            Ok(())
+        }));
+        let _ = LEAVING.send(Leaving { app: app.clone(), title: super::shown(title), toast, left });
+    }
+
+    /// Whether a toast with this title is on the screen. One can still wait behind another program's, and to hide it then
+    /// loses it: that takes it out of the notification center too. The parts of the shell's window have the same ids in
+    /// every language.
+    fn on_screen(title: &str) -> windows::core::Result<bool> {
+        // SAFETY: the thread has joined COM, and every argument is a live local.
+        unsafe {
+            let ui: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+            let toast = ui.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from("NormalToastView"))?;
+            let title = ui.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(title))?;
+            let mut window = None;
+            // The desktop's own list leaves this window out.
+            while let Ok(next) = FindWindowExW(None, window, w!("Windows.UI.Core.CoreWindow"), None) {
+                window = Some(next);
+                let on_it = ui.ElementFromHandle(next).and_then(|shell| shell.FindFirst(TreeScope_Descendants, &toast)).and_then(|toast| toast.FindFirst(TreeScope_Descendants, &title));
+                if on_it.is_ok() {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+    }
+
     /// Takes toasts off the screen. Not under the lock of `SHOWN`: a call to the system can let `came_back` in meanwhile.
     fn hide(toasts: impl IntoIterator<Item = (ToastNotifier, ToastNotification)>) {
         for (notifier, toast) in toasts {
@@ -140,8 +227,9 @@ mod imp {
 
     /// A window shows session `id`.
     pub fn close(id: &str) {
-        let toasts = ["session", "thread"].map(|kind| SHOWN.lock().unwrap().remove(&format!("{kind}:{id}")));
-        hide(toasts.into_iter().flatten());
+        let keys = ["session", "thread"].map(|kind| format!("{kind}:{id}"));
+        let toasts: Vec<_> = SHOWN.lock().unwrap().extract_if(.., |(key, _), _| keys.contains(key)).collect();
+        hide(toasts.into_iter().map(|(_, toast)| toast));
     }
 
     /// The user came back to Agent, or it quits: a click counts only while it runs.
@@ -151,12 +239,18 @@ mod imp {
     }
 }
 
+/// `text` as a toast shows it: XML takes no control character.
+#[cfg(any(windows, test))]
+fn shown(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control() && !matches!(c, '\u{fffe}' | '\u{ffff}')).collect()
+}
+
 /// A silent toast. With a `button` it stays on screen until it is answered, which Windows allows only one that has some.
 #[cfg(any(windows, test))]
 fn toast_xml(title: &str, body: &str, button: Option<&str>) -> String {
     let text = |raw: &str| -> String {
-        raw.chars()
-            .filter(|c| !c.is_control() && !matches!(c, '\u{fffe}' | '\u{ffff}'))
+        shown(raw)
+            .chars()
             .map(|c| match c {
                 '"' => "&quot;".into(),
                 '&' => "&amp;".into(),

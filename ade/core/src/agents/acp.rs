@@ -766,8 +766,8 @@ fn tokens(usage: &Value) -> Option<Tokens> {
 /// The path of a file request, refused outside the session's directory: a link or `..` that leaves it counts as outside.
 fn inside(root: &Path, params: &Value) -> Result<PathBuf, (i64, String)> {
     let path = PathBuf::from(params["path"].as_str().unwrap_or_default());
-    let dir = path.parent().and_then(|dir| dir.canonicalize().ok());
-    let root = root.canonicalize().map_err(|error| (INVALID_PARAMS, format!("Cannot resolve {}: {error}", root.display())))?;
+    let dir = path.parent().and_then(|dir| crate::workspace::canonicalize(dir).ok());
+    let root = crate::workspace::canonicalize(root).map_err(|error| (INVALID_PARAMS, format!("Cannot resolve {}: {error}", root.display())))?;
     match dir {
         Some(dir) if path.is_absolute() && dir.starts_with(&root) => Ok(dir.join(path.file_name().unwrap_or_default())),
         _ => Err((INVALID_PARAMS, format!("{} is outside {}.", path.display(), root.display()))),
@@ -928,7 +928,10 @@ mod tests {
         }}}});
         let Some(Event::Commands { transcript: Some(prefs), .. }) = event(&update) else { panic!("no preferences") };
         assert_eq!(prefs.scroll_lines, 7);
-        assert!(prefs.expand_tools && !prefs.expand_thinking && prefs.copy_on_select);
+        assert!(prefs.expand_tools && !prefs.expand_thinking && prefs.copy_on_select && !prefs.vim);
+        assert!(!prefs.inline_diffs, "an older host says nothing of inline diffs");
+        update["_meta"]["agent"]["transcript"]["inline_diffs"] = json!(true);
+        assert!(matches!(event(&update), Some(Event::Commands { transcript: Some(prefs), .. }) if prefs.inline_diffs));
         update["_meta"]["agent"]["transcript"]["scroll_lines"] = json!(-1);
         assert!(matches!(event(&update), Some(Event::Commands { transcript: None, .. })));
         assert!(matches!(serde_json::from_value::<Event>(json!({"type":"commands"})), Ok(Event::Commands { transcript: None, .. })));

@@ -13,7 +13,16 @@ import { forgeLinks } from "./forge-ipc";
 import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import type { ToolbarIcon } from "../icons";
 import { KeepAwakeToggle } from "./background-awake";
 import { platformContext } from "./keys-context";
@@ -462,7 +471,8 @@ export function Sidebar(props: Props) {
     ]);
   }, [client]);
   const dismissUndo = useCallback((key: number) => setUndo((entry) => (entry?.key === key ? null : entry)), []);
-  useEffect(() => {
+  // With the notice itself: a key pressed as soon as it shows must not reach the message field.
+  useLayoutEffect(() => {
     offerThreadUndo(!!undo?.undo);
     return () => offerThreadUndo(false);
   }, [undo]);

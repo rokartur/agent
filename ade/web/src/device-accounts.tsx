@@ -2,7 +2,7 @@ import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogHeader, DialogPopup, DialogBody } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
 import { invoke } from "@tauri-apps/api/core";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DeviceAccounts, DeviceAccountEdit, DeviceLogin, DeviceAccount } from "./bindings";
 import { sessionAction } from "./ipc";
 import { providerAuthCommand } from "./providers-ipc";
@@ -49,11 +49,12 @@ export default function DeviceAccountDialog({
       live = false;
     };
   }, []);
-  useEffect(() => {
-    if (terminal) return;
-    const frame = requestAnimationFrame(() => root.current?.querySelector<HTMLElement>("input,button")?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, [view, terminal, choice, account, result]);
+  const first = () => root.current?.querySelector<HTMLElement>("input,button") ?? null;
+  // Before the step is painted, never a frame later: a token typed on a slow computer would land in the server's field.
+  useLayoutEffect(() => {
+    if (!terminal) first()?.focus();
+    // "Done" takes the focus only once the session has the accounts.
+  }, [view, terminal, choice, account, result, result !== "" && busy]);
   const sync = async () => {
     if (!session) return;
     try {
@@ -105,7 +106,7 @@ export default function DeviceAccountDialog({
         if (!shown && !busy) close();
       }}
     >
-      <DialogPopup className="w-[36rem] max-w-[94vw]">
+      <DialogPopup initialFocus={first} className="w-[36rem] max-w-[94vw]">
         <DialogHeader title={mode} description="Agent CLI accounts on this device" />
         <DialogBody>
           <div

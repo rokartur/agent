@@ -117,6 +117,7 @@ import {
 } from "./layout";
 import { useBackgroundSpeech, type ReaderState } from "./turn-announcements";
 import { useSessionNotifications } from "./session-notifications";
+import { refreshOwnSettings } from "./linked-hosts-ipc";
 import { onEveryRecord } from "./live";
 import { label, matches, useKeys, type CommandId, type Stroke } from "./keys";
 import { platformContext, useKeyContextValues } from "./keys-context";
@@ -374,6 +375,11 @@ export function WorkspacePage() {
     const unlisten = listen("projects-changed", () => {
       for (const queryKey of [CLONES_KEY, ["projects"], ["sidebar"]]) void client.invalidateQueries({ queryKey });
     });
+    return () => void unlisten.then((stop) => stop());
+  }, [client]);
+  // A linked computer changed this one's settings (`linked_hosts::SETTINGS`).
+  useEffect(() => {
+    const unlisten = listen("settings-changed", () => void refreshOwnSettings(client));
     return () => void unlisten.then((stop) => stop());
   }, [client]);
   const feed = useQuery({ queryKey: ["activity"], queryFn: activity });
@@ -1827,6 +1833,9 @@ export function WorkspacePage() {
                         case "/move":
                           if (source) setMoving(source);
                           else return false;
+                          break;
+                        case "/stats":
+                          setPage("usage");
                           break;
                         case "/voice settings":
                           settings("Voice");

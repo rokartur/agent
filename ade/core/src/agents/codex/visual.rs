@@ -19,7 +19,7 @@ impl Policy {
         if !path.is_absolute() || !path.is_dir() {
             return None;
         }
-        Some(Self { root: root.into(), project: path.canonicalize().ok()?.to_str()?.into(), account: account.into() })
+        Some(Self { root: root.into(), project: crate::workspace::canonicalize(path).ok()?.to_str()?.into(), account: account.into() })
     }
 
     fn approvals(&self, edit: Option<bool>) -> Result<Vec<String>, String> {

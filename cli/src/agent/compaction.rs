@@ -209,6 +209,9 @@ impl Agent {
 
     fn read_summary(&mut self, reply: api::Reply) -> Result<String, String> {
         self.usage.add(reply.usage);
+        if reply.stop_reason == "aborted" {
+            return Err(ABORTED.into());
+        }
         if reply.stop_reason != "end_turn" {
             return Err(format!("Summary stopped with {}.", reply.stop_reason));
         }

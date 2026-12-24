@@ -43,6 +43,9 @@ type Center = {
   /** Windows: leaves the app's window on screen without the user in it, or clicks it. */
   leave?: (pid: number) => void;
   comeBack?: (pid: number) => void;
+  /** Windows: Do not disturb, and the texts of the notification center. */
+  quiet?: (on: boolean) => void;
+  center?: () => string[];
   stop: () => void;
 };
 
@@ -89,12 +92,15 @@ function linuxCenter(home: string): Center {
 function windowsCenter(): Center {
   const run = (...args: string[]) =>
     execFileSync("powershell.exe", [...POWERSHELL, ...args], { encoding: "utf8", timeout: 60_000 });
+  run("allow-toasts");
   return {
     env: {},
     shown: () => JSON.parse(run("toasts")) as string[],
     click: (title) => void run("click-toast", title),
     leave: (pid) => void run("step-back", String(pid)),
     comeBack: (pid) => void run("come-back", String(pid)),
+    quiet: (on) => void run("quiet", on ? "On" : "Off"),
+    center: () => JSON.parse(run("center")) as string[],
     stop: () => {
       spawnSync("reg", ["delete", String.raw`HKCU\Software\Classes\AppUserModelId\com.rokartur.ade`, "/f"]);
     },
@@ -232,12 +238,9 @@ for (const change of ["move", "lane", "popup", "delete"] as const) {
 
 test("NTF-05: Windows keeps a toast on screen until the user is back in Agent", async ({ launch }) => {
   test.skip(process.platform !== "win32", "macOS and Linux decide how long a notification stays");
-  const [away, here] = [`Away ${process.pid}`, `Here ${process.pid}`];
-  const home = desktopHome([
-    { id: "away", title: away },
-    { id: "here", title: here },
-    { id: "active", title: "Active" },
-  ]);
+  const away = `Away ${process.pid}`;
+  const here = ["one", "two", "three"].map((id) => ({ id, title: `Here ${id} ${process.pid}` }));
+  const home = desktopHome([{ id: "away", title: away }, ...here, { id: "active", title: "Active" }]);
   const notices = center(home);
   try {
     const app = await launch(home, { ...FAST, ...notices.env });
@@ -253,12 +256,59 @@ test("NTF-05: Windows keeps a toast on screen until the user is back in Agent", 
     notices.comeBack!(app.process.pid!);
     await expect.poll(notices.shown, SOON).not.toContain(away);
     await front(page, "active");
-    // One that comes while the user is here leaves without an answer.
-    await finish("here");
-    await expect.poll(notices.shown, SOON).toContain(here);
-    await expect.poll(notices.shown, SOON).not.toContain(here);
+    // Those that come while the user is here show one after another and leave without an answer, also after a click on the
+    // text of one that stays: Windows then takes none away by itself.
+    for (const clicked of [false, true]) {
+      if (clicked) {
+        notices.leave!(app.process.pid!);
+        await finish("away");
+        await expect.poll(notices.shown, SOON).toContain(away);
+        notices.click(away);
+        await front(page, "away");
+      }
+      for (const { id } of here) await finish(id);
+      const onScreen = () => {
+        const texts = notices.shown();
+        return here.map(({ title }) => title).filter((title) => texts.includes(title));
+      };
+      const seen = new Set<string>();
+      const all = () => {
+        for (const title of onScreen()) seen.add(title);
+        return seen.size;
+      };
+      // Each stays for ten seconds at most.
+      await expect.poll(all, { timeout: 45_000 }).toBe(here.length);
+      await expect.poll(onScreen, SOON).toEqual([]);
+    }
     await app.quit();
   } finally {
+    notices.stop();
+  }
+});
+
+test("NTF-05: a toast Windows holds back waits in its notification center", async ({ launch }) => {
+  test.skip(process.platform !== "win32", "macOS and Linux keep what they hold back themselves");
+  const held = `Held ${process.pid}`;
+  const home = desktopHome([
+    { id: "held", title: held },
+    { id: "active", title: "Active" },
+  ]);
+  const notices = center(home);
+  try {
+    const app = await launch(home, { ...FAST, ...notices.env });
+    const { page } = app;
+    await front(page, "active");
+    const finish = await postTo(page);
+    notices.quiet!(true);
+    notices.comeBack!(app.process.pid!);
+    await finish("held");
+    // Longer than Agent leaves one on screen.
+    await page.waitForTimeout(15_000);
+    expect(notices.shown()).not.toContain(held);
+    expect(notices.center!()).toContain(held);
+    await app.quit();
+  } finally {
+    notices.quiet!(false);
     notices.stop();
   }
 });

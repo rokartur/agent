@@ -70,7 +70,7 @@
     },
     "provider_sort": { "enum": ["default", "alphabetical", "manual"], "default": "default", "description": "Order of the provider lists in /account, the context windows panel and web search." },
     "provider_order": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Providers listed first when provider_sort is manual; the rest keep their default order after them." },
-    "pinned_models": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Models, as provider/id, the model picker lists first and Ctrl+P switches between, in order." },
+    "pinned_models": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Models, as provider/id, the model picker lists first and Option+Shift+P (Alt+Shift+P) switches between, in order." },
     "disabled_skills": { "type": "array", "items": { "type": "string" }, "default": [] },
     "skill_profiles": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } }, "default": {}, "description": "Profile name to skill names and owner/repo sources. A skill a profile holds loads only while one of its profiles is active; /profile:<name> turns one on or off." },
     "active_profiles": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Profiles from skill_profiles that are on." },
@@ -176,7 +176,7 @@
         "mode": { "enum": ["off", "workspace-write", "read-only"], "default": "off" },
         "network": { "type": "boolean", "default": false },
         "allow_write": { "type": "array", "items": { "type": "string" }, "default": [] },
-        "allow_domains": { "type": "array", "items": { "type": "string" }, "default": [] }
+        "allow_domains": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Not enforced yet: network opens or blocks every host." }
       }
     },
     "lsp": {

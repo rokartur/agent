@@ -39,7 +39,28 @@ pub mod workspace;
 /// CEF can open inheritable file descriptors after startup. ADE passes child I/O explicitly
 /// as stdio, so no socket above stderr should survive exec. Do not close anything here:
 /// the live application and other threads still own these descriptors.
-#[cfg(target_os = "macos")]
-pub(crate) fn prepare_spawn() {
+/// Call it before starting an app that outlives Agent, such as the system's browser: with an inherited
+/// socket it keeps the port and the profile's files after Agent quits.
+#[cfg(unix)]
+pub fn prepare_spawn() {
     close_fds::set_fds_cloexec(3, &[]);
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::fd::AsRawFd as _;
+
+    #[test]
+    fn an_app_started_outside_gets_no_inherited_socket() {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        // SAFETY: dup returns a new descriptor with CLOEXEC clear, like a socket opened by CEF.
+        let inherited = unsafe { libc::dup(socket.as_raw_fd()) };
+        assert!(inherited > 2);
+        super::prepare_spawn();
+        // Only the state after it: other tests of this process call it too, at any moment.
+        // SAFETY: the descriptor dup returned above; F_GETFD takes no third argument.
+        assert_ne!(unsafe { libc::fcntl(inherited, libc::F_GETFD) } & libc::FD_CLOEXEC, 0);
+        // SAFETY: the same descriptor, closed once.
+        unsafe { libc::close(inherited) };
+    }
 }

@@ -33,6 +33,7 @@ mod mobile_terminal;
 mod notice;
 mod onboarding;
 mod os;
+mod outside;
 mod pasted_keys;
 #[cfg(test)]
 mod permissions;
@@ -221,6 +222,8 @@ fn main() {
     let mut context = tauri::generate_context!();
     for window in &mut context.config_mut().app.windows {
         window.devtools = Some(desktop::DEVTOOLS);
+        #[cfg(windows)]
+        window::open_empty(window);
     }
     // The login item starts Agent for its work alone; the Dock or a second launch shows the window.
     if arg(background::stay::FLAG) {
@@ -253,6 +256,10 @@ fn main() {
     // Before CEF starts: a second CEF on the same profile stops, but hands the running one only its links.
     if bench.is_none() && ade_core::instance::hand_off(&socket, &instance) {
         return;
+    }
+    #[cfg(windows)]
+    if let Err(error) = ade_core::windows::share_console() {
+        eprintln!("ade: no console for the programs it starts: {error}");
     }
     // Finder, the Dock and `open` start an app in / with launchd's environment, which lacks the login shell's: the PATH
     // where agent CLIs, git and gh install, and the variables they read. Children inherit what is set here.
@@ -310,9 +317,9 @@ fn main() {
             std::process::exit(1);
         }
     };
-    // On Linux Chromium can start repopulating a removed profile while setup is
-    // deleting it. Sweep before starting CEF, after hand-off and store recovery.
-    #[cfg(target_os = "linux")]
+    // On Linux and Windows Chromium opens the last profile used as it starts, even a removed one, and holds or fills it
+    // while setup is deleting it. Sweep before starting CEF, after hand-off and store recovery.
+    #[cfg(any(target_os = "linux", windows))]
     if bench.is_none() {
         // Match tauri-runtime-cef's default and pass the same root explicitly to both consumers.
         let cache = debug_cache.unwrap_or_else(|| dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join(&context.config().identifier).join("cef"));
@@ -340,7 +347,11 @@ fn main() {
     let app = builder
         .enable_macos_default_menu(false)
         .on_menu_event(desktop::menu_event)
-        .on_page_load(loopback_frames::on_page_load)
+        .on_page_load(|webview, payload| {
+            #[cfg(windows)]
+            window::show_app(webview);
+            loopback_frames::on_page_load(webview, payload);
+        })
         .on_permission_request(|webview, kind| window::permission(webview.label(), kind))
         .manage(desktop)
         .manage(linked_hosts)
@@ -371,6 +382,13 @@ fn main() {
             let handle = app.handle().clone();
             #[cfg(target_os = "linux")]
             linux_window::start(&handle);
+            #[cfg(windows)]
+            {
+                let (asked, ended) = (handle.clone(), handle.clone());
+                let ask = move |folder: &std::path::Path| worktrees::vacating(&asked, folder).map(drop);
+                let end = move |folder: &std::path::Path| worktrees::vacate(&ended, folder);
+                let _ = ade_core::workspace::VACATE.set(ade_core::workspace::Vacate { ask: Box::new(ask), end: Box::new(end) });
+            }
             app.manage(updates::init(&handle, &root, bench.is_none() && debugging_port.is_none()));
             app.manage(diagnostics::init(&handle, &root, bench.is_none()));
             notice::start(&handle)?;
@@ -411,6 +429,11 @@ fn main() {
                 keybindings::start(&handle);
                 themes::start(&handle);
                 ade_core::instance::listen(&socket, move |launch| desktop::deliver(&handle, &launch.args, &launch.cwd))?;
+            }
+            // The empty page can have loaded before Tauri knew its web view.
+            #[cfg(windows)]
+            if let Some(page) = app.get_webview("main") {
+                window::show_app(&page);
             }
             Ok(())
         })
@@ -456,6 +479,7 @@ fn main() {
             tauri::RunEvent::Exit => {
                 #[cfg(windows)]
                 notice::clear();
+                app.state::<browser::Browsers>().release_profiles();
                 desktop::stop(app);
                 linked_hosts::stop(app);
                 external_mcp::stop(app);

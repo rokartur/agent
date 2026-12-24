@@ -49,6 +49,9 @@ pub struct Client {
     /// The address it paired through, for its row.
     #[serde(default)]
     pub via: String,
+    /// The local network it paired over, where others can read its token: it is let in there and nowhere else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
     /// What the device called itself when it paired.
     #[serde(default)]
     pub device: String,
@@ -127,6 +130,10 @@ struct Stored {
     environment: String,
     #[serde(default)]
     addresses: Vec<String>,
+    /// The local networks the owner lets devices in from, as `Interface::network` names them. Empty while network
+    /// access is off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    networks: Vec<String>,
     #[serde(default)]
     clients: Vec<Client>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -207,6 +214,34 @@ struct Denied {
     reason: String,
 }
 
+/// The wrong codes still allowed at one listener.
+struct Attempts {
+    left: u32,
+    at: u64,
+}
+
+impl Attempts {
+    fn new(now: u64) -> Attempts {
+        Attempts { left: ATTEMPTS, at: now }
+    }
+
+    /// Whether another wrong code may be tried now; else the seconds until one may.
+    fn check(&mut self, now: u64) -> Result<(), u64> {
+        let earned = (now.saturating_sub(self.at) / ATTEMPT_EVERY_MS) as u32;
+        if earned > 0 {
+            self.left = self.left.saturating_add(earned).min(ATTEMPTS);
+            self.at += u64::from(earned) * ATTEMPT_EVERY_MS;
+        }
+        if self.left == ATTEMPTS {
+            self.at = now;
+        }
+        if self.left == 0 {
+            return Err((self.at + ATTEMPT_EVERY_MS).saturating_sub(now).div_ceil(1000).max(1));
+        }
+        Ok(())
+    }
+}
+
 pub struct Access {
     path: PathBuf,
     stored: Stored,
@@ -217,16 +252,29 @@ pub struct Access {
     pairings: Vec<Pairing>,
     /// Each client's `last_seen` as the file has it.
     saved_seen: Vec<(String, u64)>,
-    attempts: u32,
-    attempts_at: u64,
+    /// Those at 127.0.0.1. Guesses from a network never keep a code out there.
+    attempts: Attempts,
+    /// Those at each listener on a local network, by its origin, from the first code typed there.
+    network_attempts: Vec<(String, Attempts)>,
+    /// The origins the listeners on local networks answer under now.
+    open_at: Vec<String>,
 }
 
 impl Access {
     /// Reads the file under `root`. Nothing is written and nothing listens yet.
     pub fn open(root: &Path, now: u64) -> Access {
         let path = root.join(FILE);
-        let mut access =
-            Access { path, stored: Stored { version: VERSION, ..Stored::default() }, locked: None, denied: None, pairings: Vec::new(), saved_seen: Vec::new(), attempts: ATTEMPTS, attempts_at: now };
+        let mut access = Access {
+            path,
+            stored: Stored { version: VERSION, ..Stored::default() },
+            locked: None,
+            denied: None,
+            pairings: Vec::new(),
+            saved_seen: Vec::new(),
+            attempts: Attempts::new(now),
+            network_attempts: Vec::new(),
+            open_at: Vec::new(),
+        };
         match read_json::<Value>(&access.path) {
             Ok(None) => {}
             Ok(Some(value)) => match value.get("version").and_then(Value::as_u64) {
@@ -242,8 +290,9 @@ impl Access {
         access
     }
 
-    /// Applies the policy at the start: `local` lets this computer's own address in, `remote` the declared ones. A
-    /// client that came the way now refused is revoked, so a later policy does not let it back in.
+    /// Applies the policy at the start: `local` lets this computer's own address in, `remote` the declared ones and
+    /// those of local networks. A client that came the way now refused is revoked and network access is turned off, so
+    /// a later policy does not let them back in.
     pub(super) fn restrict(&mut self, now: u64, local: bool, remote: bool, owner: &str) -> Result<(), String> {
         if self.locked.is_some() || (local && remote) {
             return Ok(());
@@ -251,9 +300,12 @@ impl Access {
         if local || remote {
             let own = Via::Loopback.shown();
             let ids: Vec<_> = self.stored.clients.iter().filter(|client| (client.via == own) == remote).map(|client| client.id.clone()).collect();
-            if !ids.is_empty() {
+            if !ids.is_empty() || !(remote || self.stored.networks.is_empty()) {
                 self.save(|stored| {
                     stored.end(&ids, false, now);
+                    if !remote {
+                        stored.networks.clear();
+                    }
                     Ok(())
                 })?;
             }
@@ -267,6 +319,7 @@ impl Access {
                 stored.end(&ids, false, now);
                 stored.enabled = false;
                 stored.terminals = false;
+                stored.networks.clear();
                 Ok(())
             })?;
         }
@@ -360,6 +413,10 @@ impl Access {
             if let Some(port) = port {
                 stored.port = port;
             }
+            if !enabled {
+                // Turning client access on again opens 127.0.0.1 alone, as its question says.
+                stored.networks.clear();
+            }
             Ok(())
         })?;
         if !enabled {
@@ -374,6 +431,45 @@ impl Access {
             stored.port = port;
             Ok(())
         })
+    }
+
+    /// The local networks the owner lets devices in from; empty while network access is off.
+    pub fn networks(&self) -> &[String] {
+        &self.stored.networks
+    }
+
+    /// Lets devices in from `networks` and from no other local network.
+    pub fn set_networks(&mut self, networks: Vec<String>) -> Result<(), String> {
+        if !networks.is_empty() {
+            self.permit(false)?;
+            if !self.enabled() {
+                return Err("Turn client access on first. Nothing was changed.".into());
+            }
+            if networks.len() > MAX_ADDRESSES {
+                return Err(format!("Agent keeps up to {MAX_ADDRESSES} local networks. Turn network access off and on again to start over."));
+            }
+        }
+        self.save(|stored| {
+            stored.networks = networks;
+            Ok(())
+        })
+    }
+
+    /// Whether a listener on a local network answers under `origin`.
+    pub fn open_at(&self, origin: &str) -> bool {
+        self.open_at.iter().any(|open| open == origin)
+    }
+
+    /// Takes the origins the listeners on local networks answer under from now on. A pairing whose link opens one that
+    /// is gone is cancelled. Whether anything changed.
+    pub fn set_open_at(&mut self, origins: Vec<String>) -> bool {
+        if origins == self.open_at {
+            return false;
+        }
+        let before = std::mem::replace(&mut self.open_at, origins);
+        self.pairings.retain(|pairing| !before.contains(&pairing.address) || self.open_at.contains(&pairing.address));
+        self.network_attempts.retain(|(origin, _)| self.open_at.contains(origin));
+        true
     }
 
     pub fn add_address(&mut self, text: &str) -> Result<String, String> {
@@ -460,11 +556,15 @@ impl Access {
         let own = super::address::loopback(self.stored.port);
         let address = match address {
             Some(origin) if origin == own => own,
+            Some(origin) if self.open_at(origin) => origin.to_string(),
             Some(origin) => self.addresses().iter().map(Address::origin).find(|declared| declared == origin).ok_or("That address is no longer in the list. Choose another. Nothing was created.")?,
             None => own,
         };
         self.permit(address == super::address::loopback(self.stored.port))?;
-        if (kind == "agent" || scopes.contains(&Scope::Terminal)) && address != super::address::loopback(self.stored.port) && !address.starts_with("https://") {
+        if (kind == "agent" || scopes.contains(&Scope::Terminal) || (!kind.is_empty() && self.open_at(&address)))
+            && address != super::address::loopback(self.stored.port)
+            && !address.starts_with("https://")
+        {
             return Err("Choose an HTTPS address or this computer's local address. Nothing was created.".into());
         }
         let pairing = Pairing {
@@ -495,20 +595,13 @@ impl Access {
         self.pairings.retain(|pairing| now < pairing.expires);
     }
 
-    /// Whether another wrong code may be tried now; else the seconds until one may.
-    fn attempt(&mut self, now: u64) -> Result<(), u64> {
-        let earned = (now.saturating_sub(self.attempts_at) / ATTEMPT_EVERY_MS) as u32;
-        if earned > 0 {
-            self.attempts = self.attempts.saturating_add(earned).min(ATTEMPTS);
-            self.attempts_at += u64::from(earned) * ATTEMPT_EVERY_MS;
-        }
-        if self.attempts == ATTEMPTS {
-            self.attempts_at = now;
-        }
-        if self.attempts == 0 {
-            return Err((self.attempts_at + ATTEMPT_EVERY_MS).saturating_sub(now).div_ceil(1000).max(1));
-        }
-        Ok(())
+    fn attempts(&mut self, via: &Via, now: u64) -> &mut Attempts {
+        let Via::Network { origin, .. } = via else { return &mut self.attempts };
+        let at = self.network_attempts.iter().position(|(at, _)| at == origin).unwrap_or_else(|| {
+            self.network_attempts.push((origin.clone(), Attempts::new(now)));
+            self.network_attempts.len() - 1
+        });
+        &mut self.network_attempts[at].1
     }
 
     /// Trades the code a device typed for a client and its token. The code works once; the token is returned here and
@@ -527,7 +620,7 @@ impl Access {
         }
         self.drop_expired_pairings(now);
         // Checked before the code: with none left, a guess learns nothing.
-        self.attempt(now).map_err(PairRefusal::Slow)?;
+        self.attempts(via, now).check(now).map_err(PairRefusal::Slow)?;
         let digest = secret::typed_code(typed).map(|code| code.digest());
         // Every waiting code is compared, so the time taken does not say which one came close.
         let mut found = None;
@@ -539,9 +632,15 @@ impl Access {
         let Some(at) = found.filter(|&at| {
             let pairing = &self.pairings[at];
             let terminal = pairing.scopes.contains(&Scope::Terminal);
-            pairing.kind == kind && (!terminal || (browser && self.terminals())) && (!(terminal || kind == "agent") || via.sealed())
+            // A pairing made for a local network's address works there alone, and no other works there: its code and
+            // its link cross that network in the clear, so whoever reads them must not get in another way.
+            let route = match via {
+                Via::Network { origin, .. } => kind.is_empty() && pairing.address == *origin,
+                _ => !self.open_at(&pairing.address),
+            };
+            pairing.kind == kind && route && (!terminal || (browser && self.terminals())) && (!(terminal || kind == "agent") || via.sealed())
         }) else {
-            self.attempts -= 1;
+            self.attempts(via, now).left -= 1;
             return Err(PairRefusal::Invalid);
         };
         if self.stored.clients.len() >= MAX_CLIENTS {
@@ -559,6 +658,7 @@ impl Access {
             created: now,
             last_seen: now,
             via: via.shown(),
+            network: via.network().map(str::to_string),
             device,
             kind: pairing.kind,
             terminal_grant: pairing.scopes.contains(&Scope::Terminal),

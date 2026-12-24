@@ -955,9 +955,9 @@ pub struct ForgeIssueTemplate {
 
 pub fn issue_templates(root: &Path) -> Vec<ForgeIssueTemplate> {
     let mut templates = Vec::new();
-    let Ok(root) = root.canonicalize() else { return templates };
+    let Ok(root) = ade_core::workspace::canonicalize(root) else { return templates };
     for folder in [".github/ISSUE_TEMPLATE", ".gitlab/issue_templates", ".forgejo/ISSUE_TEMPLATE", ".gitea/ISSUE_TEMPLATE"] {
-        let Ok(directory) = root.join(folder).canonicalize() else { continue };
+        let Ok(directory) = ade_core::workspace::canonicalize(root.join(folder)) else { continue };
         if !directory.starts_with(&root) {
             continue;
         }

@@ -47,6 +47,7 @@ import type {
   CliSession_Serialize as CliSession,
   SessionReply_Serialize as SessionReply,
   SessionAction,
+  RewindScope,
   Tab_Serialize as Tab,
   Transcript_Serialize as Transcript,
   Update_Serialize,
@@ -134,8 +135,9 @@ export const sendPrompt = (id: string, text: string, attachments: string[] = [])
 /** The known agents on `PATH`, for the agent picker. */
 export const agentsOnPath = () => invoke<AgentChoice[]>("agents_on_path");
 
+/** Restarts session `id`'s agent with the conversation so far, or with nothing of it when `fresh`, as /clear does. */
+export const restartProvider = (id: string, fresh = false) => invoke("restart_provider", { id, fresh });
 /** Runs session `id` on `command` from its next start; after a prompt the next one carries the history. */
-export const restartProvider = (id: string) => invoke("restart_provider", { id });
 export const switchAgent = (id: string, command: string[]) => invoke("switch_agent", { id, command });
 
 /** An image attachment of the store as a data URL; null for any other file. */
@@ -300,8 +302,10 @@ export const renameSession = (id: string, title: string, session?: SessionInfo) 
 export const regenerateTitle = (id: string, localGenerator = false) => writeTitle(id, null, false, localGenerator);
 
 /** Retires the `nth` prompt the thread shows and all after it, and puts that prompt back in the session's draft. */
-export const rewindSession = (id: string, nth: number, files: boolean, expected: string) =>
-  invoke<string>("rewind_session", { id, nth, files, expected });
+export const rewindSession = (id: string, nth: number, scope: RewindScope, expected: string) =>
+  invoke<string>("rewind_session", { id, nth, scope, expected });
+/** Ends "Summarize from here" while the model still writes; the conversation stays. */
+export const cancelRewind = (id: string) => invoke("cancel_rewind", { id });
 
 /** Opens a link from session `id`'s thread in the browser, a document's app or its folder. */
 export const openLink = (id: string, url: string) => invoke("open_link", { id, url });

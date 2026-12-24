@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { settingsView } from "./ipc";
 
 /** An offer belongs only to the uninterrupted draft following a successful user turn. Never enqueue it. */
-export function usePromptSuggestion(id: string, text: string) {
+export function usePromptSuggestion(id: string, text: string, working: boolean) {
   const [offer, setOffer] = useState<string | null>(null);
   const revision = useRef(0);
   // Observe edits to an open settings page without loading the complete schema in each composer.
@@ -29,6 +29,10 @@ export function usePromptSuggestion(id: string, text: string) {
     },
     [id],
   );
+  // A turn someone else starts, such as a terminal of the same session, leaves the offer without its answer.
+  useEffect(() => {
+    if (working) setOffer(null);
+  }, [working]);
   const start = () => {
     clear();
     const turn = revision.current;

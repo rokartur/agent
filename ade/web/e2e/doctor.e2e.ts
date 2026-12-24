@@ -13,7 +13,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, join, sep } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, invoke, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
 import { onTestVolume } from "./migration-volume";
@@ -97,7 +97,7 @@ test("the window brings back a session Agent's start cut out of a torn index, an
   const database = settings.getByRole("region", { name: "Database" });
   await expect(database).toContainText("Store: ");
   await expect(database.getByRole("list", { name: "Findings" })).toContainText(
-    "sessions/b.log has no entry in index.log. index.log.corrupt still holds it: Restore sessions adds it back.",
+    `sessions${sep}b.log has no entry in index.log. index.log.corrupt still holds it: Restore sessions adds it back.`,
   );
   const repairs = settings.getByRole("region", { name: "Repairs" });
   // The superseded title is index.log's to drop, and only with Agent closed: the window gives the command.

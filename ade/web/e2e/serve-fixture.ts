@@ -1,5 +1,5 @@
 // Real CLI, real workspace and real permission checks. Only the HTTP model is scripted.
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import {
   copyFileSync,
@@ -8,7 +8,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
-  rmSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
@@ -117,6 +117,8 @@ export async function provider() {
   const summaryRequests: ModelRequest[] = [];
   const sideReplies: Reply[] = [];
   const sideRequests: ModelRequest[] = [];
+  const suggestionReplies: Reply[] = [];
+  const suggestionRequests: ModelRequest[] = [];
   // A background agent and its caller may reach the local HTTP server in either order.
   const children = new Map<string, Reply[]>();
   // Check all fields sent to the model, including background title requests. Never retain HTTP headers.
@@ -147,6 +149,10 @@ export async function provider() {
     }
     if (!request.tools?.length && JSON.stringify(request.system ?? "").includes("You review tool calls")) {
       return stream(res, reviewReplies.shift() ?? { error: "Unexpected review request." });
+    }
+    if (!request.tools?.length && JSON.stringify(request.system ?? "").includes("Suggest one short")) {
+      suggestionRequests.push(request);
+      return stream(res, suggestionReplies.shift() ?? { error: "No suggestion scripted." });
     }
     // The title generator does not consume any of the user's scripted turns.
     if (!request.tools?.length) {
@@ -187,6 +193,8 @@ export async function provider() {
     summaryReplies,
     sideRequests,
     sideReplies,
+    suggestionRequests,
+    suggestionReplies,
     pause(reply: Reply) {
       let release!: () => void;
       const wait = new Promise<void>((ready) => (release = ready));
@@ -241,8 +249,12 @@ function socketClient(bridge: string, socket: string, hello: object, env: NodeJS
   let title = "";
   const send = (value: object) => child.stdin.write(`${JSON.stringify(value)}\n`);
   const key = (code: string) => send({ input: { type: "key", mods: 0, state: 0, kind: "press", code } });
+  // A bridge stopped in the middle of a line leaves its first part, which the reader hands over after the end.
+  let ended = false;
+  child.stdout.once("end", () => (ended = true));
   const source = createInterface({ input: child.stdout });
   source.on("line", (text) => {
+    if (ended) return;
     const line: Line = JSON.parse(text);
     if (line.output !== undefined) {
       // oxlint-disable-next-line no-control-regex -- OSC progress frames use ESC and BEL delimiters.
@@ -293,6 +305,10 @@ function sandbox(home: string, providerUrl: string) {
   const paths = windows
     ? [join(process.env.SystemRoot!, "System32"), join(process.env.ProgramFiles!, "Git", "bin")]
     : ["/usr/bin", "/bin"];
+  // Glob and Grep run rg. Elsewhere it is in /usr/bin or Homebrew's folder, which the agent adds. Its folder
+  // on Windows may hold agents too, so only the program comes along.
+  const rg = windows && spawnSync("where.exe", ["rg.exe"], { encoding: "utf8" }).stdout?.split(/\r?\n/)[0];
+  if (rg) copyFileSync(rg, join(bin, "rg.exe"));
   const env: Record<string, string> = {
     HOME: home,
     USERPROFILE: home,
@@ -360,6 +376,7 @@ async function setup(home: string, launch: Launch, model: Awaited<ReturnType<typ
   let removeRelay: (() => Promise<void>) | undefined;
   const clients: ReturnType<typeof socketClient>[] = [];
   const serveDir = join(home, ".agents", "serve");
+  // Listed, not looked up: on Windows Node cannot stat a socket file, so `existsSync` is false and `rmSync` fails.
   const sockets = () => (existsSync(serveDir) ? readdirSync(serveDir).filter((file) => /^\d+\.sock$/.test(file)) : []);
   const connect = (path: string, hello: object) => {
     const client = socketClient(bridge, path, hello, env);
@@ -411,6 +428,8 @@ async function setup(home: string, launch: Launch, model: Awaited<ReturnType<typ
       server = spawn(agent, options, { cwd: directory, env, stdio: "ignore" });
     },
     stopServer,
+    /** Whether session server `pid` still has its socket. */
+    serving: (pid: number) => sockets().includes(`${pid}.sock`),
     async attach(except?: number) {
       const candidates = () => sockets().filter((file) => file !== `${except}.sock`);
       await expect.poll(candidates, { message: "one matching agent serve in the test home" }).toHaveLength(1);
@@ -457,7 +476,7 @@ async function setup(home: string, launch: Launch, model: Awaited<ReturnType<typ
           removeRelay = async () => {
             relay.kill();
             await closed;
-            rmSync(path, { force: true });
+            if (sockets().includes(file)) unlinkSync(path);
             renameSync(target, path);
             direct = path;
           };
@@ -472,7 +491,7 @@ async function setup(home: string, launch: Launch, model: Awaited<ReturnType<typ
             else if (event.heartbeat) heartbeats++;
             else greetings.push(event);
           });
-          await expect.poll(() => existsSync(path), { message: "window relay listening" }).toBe(true);
+          await expect.poll(sockets, { message: "window relay listening" }).toContain(file);
           return {
             greetings,
             answers: () => answers,
@@ -544,6 +563,8 @@ export async function findExisting(page: Page, session: string, state: "Running"
   await expect(search).toBeVisible();
   await search.fill(session);
   const row = dialog.getByRole("button", { name: new RegExp(session) });
+  // The list comes from a CLI started for it, which a busy Windows computer takes seconds to start.
+  await expect(dialog.getByText("Reading sessions…")).toHaveCount(0, { timeout: 20_000 });
   // Surface a native error in Playwright's failure output instead of just reporting a missing row.
   await expect(row.or(dialog.getByRole("alert"))).toContainText(state);
   return { dialog, row };

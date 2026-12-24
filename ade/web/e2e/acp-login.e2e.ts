@@ -124,7 +124,8 @@ test("AGT-26 terminal method runs inside the app and keys require references", a
     await section.getByRole("button", { name: "Continue sign-in" }).click();
     await page.getByTestId("provider-auth-terminal").waitFor();
     await expect.poll(calls).toContainEqual({ terminal: [...command.slice(1), "login"] });
-    await page.getByRole("button", { name: "Done", exact: true }).last().click();
+    // The settings page has a "Done" of its own, and the dialog's says "Close" until the command has ended.
+    await page.getByRole("dialog", { name: "ACP sign-in" }).getByRole("button", { name: "Done", exact: true }).click();
     await page.getByTestId("provider-auth-terminal").waitFor({ state: "detached" });
   } finally {
     await app.quit();

@@ -507,6 +507,86 @@ fn close_removed(app: &AppHandle, folder: &Path) {
     }
 }
 
+/// A running process, for `Processes::ours`.
+#[cfg(any(windows, test))]
+struct Process {
+    parent: Option<u32>,
+    /// Seconds since the epoch.
+    started: u64,
+    /// It made a console for others, as the terminal of an editor does.
+    hosts_console: bool,
+}
+
+#[cfg(any(windows, test))]
+struct Processes(std::collections::HashMap<u32, Process>);
+
+#[cfg(any(windows, test))]
+impl Processes {
+    fn now() -> Self {
+        let mut system = sysinfo::System::new();
+        system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, sysinfo::ProcessRefreshKind::new());
+        let of = |process: &sysinfo::Process| Process { parent: process.parent().map(sysinfo::Pid::as_u32), started: process.start_time(), hosts_console: false };
+        let mut all: std::collections::HashMap<_, _> = system.processes().iter().map(|(pid, process)| (pid.as_u32(), of(process))).collect();
+        for host in system.processes().values().filter(|process| ["conhost.exe", "openconsole.exe"].iter().any(|name| process.name().eq_ignore_ascii_case(name))) {
+            if let Some(parent) = host.parent().and_then(|pid| all.get_mut(&pid.as_u32())) {
+                parent.hosts_console = true;
+            }
+        }
+        Processes(all)
+    }
+
+    /// Windows gives the id of a process that ended to a new one, which is nobody's parent yet.
+    fn parent(&self, pid: u32) -> Option<u32> {
+        let child = self.0.get(&pid)?;
+        child.parent.filter(|parent| self.0.get(parent).is_some_and(|parent| parent.started <= child.started))
+    }
+
+    /// Whether the app may end session server `pid`: `app` started it itself, for a thread that may be gone since, or an
+    /// agent did that runs in one of `terminals`, by the ids of their programs. An agent in a terminal of an editor does
+    /// not end with the terminal the editor was opened from: between the two is the process that hosts its console.
+    fn ours(&self, pid: u32, app: u32, terminals: &[u32]) -> bool {
+        let starter = self.parent(pid);
+        starter == Some(app) || std::iter::successors(starter, |pid| if self.0[pid].hosts_console { None } else { self.parent(*pid) }).take(64).any(|pid| terminals.contains(&pid))
+    }
+}
+
+/// The app's sessions and session servers in `folder`, a canonical path, which a removal ends. An Agent CLI session that
+/// is in a turn, or that is not the app's to end, is an error.
+#[cfg(windows)]
+pub fn vacating(app: &AppHandle, folder: &Path) -> Result<(Vec<SessionMeta>, ade_core::agents::attach::Servers), String> {
+    let (here, known) = {
+        let store = app.state::<Mutex<Store>>();
+        let store = store.lock().unwrap();
+        let local: Vec<_> = store.sessions().into_iter().filter(|meta| meta.remote_host().is_none()).collect();
+        let known: std::collections::HashSet<_> = local.iter().map(|meta| meta.agent_session.clone()).filter(|session| !session.is_empty()).collect();
+        let here: Vec<_> = local.into_iter().filter(|meta| workspace::inside(&meta.cwd, folder)).collect();
+        if here.iter().any(|meta| store.running().contains(&meta.id)) {
+            return Err("A turn runs in this folder. Nothing was removed. Wait for it to end.".into());
+        }
+        (here, known)
+    };
+    let mut terminals = app.state::<crate::term::Terminals>().pids_in(folder);
+    terminals.extend(ade_core::terminal::pids_in(folder));
+    let processes = std::cell::LazyCell::new(Processes::now);
+    let servers = ade_core::agents::attach::servers_in(folder, |session, pid| known.contains(session) || processes.ours(pid, std::process::id(), &terminals))?;
+    Ok((here, servers))
+}
+
+/// Ends the app's sessions and terminals in `folder`, a canonical path, so that Windows deletes it, unless `vacating`
+/// refuses: then nothing ends.
+#[cfg(windows)]
+pub fn vacate(app: &AppHandle, folder: &Path) -> Result<(), String> {
+    let (sessions, servers) = vacating(app, folder)?;
+    for meta in sessions {
+        app.state::<crate::ipc::Sessions>().end(&meta.id);
+    }
+    app.state::<crate::term::Terminals>().close_in(folder);
+    ade_core::terminal::close_in(folder);
+    // Last: a session whose server ends under it would start another one.
+    servers.stop();
+    Ok(())
+}
+
 /// Removes an orphan or half-made worktree. Without `confirmed` covering everything it would lose it removes nothing
 /// and returns the list.
 #[tauri::command]
@@ -533,9 +613,7 @@ pub async fn worktree_layout_discard(app: AppHandle, project: String, folder: St
     let removed = PathBuf::from(&folder);
     let result = blocking(move || {
         let layout: Layout = layout::load_with_layers(&context.root, &dir, Path::new(&folder), &context.layers)?;
-        if layout.repos.iter().any(|repo| context.busy.iter().any(|busy| busy.starts_with(&repo.worktree.path))) {
-            return Err("A turn runs in this layout; wait until it ends.".to_string());
-        }
+        workspace::check_occupancy(&[PathBuf::from(&layout.root)], &context.busy)?;
         layout::discard_project_layout(&context.root, &dir, &layout, &confirmed, &context.layers).map(Removal::from)
     })
     .await??;
@@ -641,7 +719,8 @@ pub async fn worktree_sweep(app: AppHandle, project: String, rules: Rules, apply
                         None
                     };
                     let ctx = context(&app, &project);
-                    let mut owners = ctx.sessions.iter().filter(|s| Path::new(&s.cwd).canonicalize().is_ok_and(|p| p.starts_with(&tree.path)));
+                    let checkout = ade_core::workspace::canonicalize(&tree.path).map_err(|error| error.to_string())?;
+                    let mut owners = ctx.sessions.iter().filter(|s| ade_core::workspace::canonicalize(&s.cwd).is_ok_and(|p| p.starts_with(&checkout)));
                     if cleanup::effective(&ctx.layers) != config {
                         return Err("Cleanup rules changed. Review the list again.".into());
                     }
@@ -738,6 +817,46 @@ pub async fn worktree_settle(app: AppHandle, project: String, cwd: String) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_server_of_the_app_or_of_a_terminal_it_closes_is_its_own_to_end() {
+        const APP: u32 = 10;
+        const SHELL: u32 = 20;
+        let process = |parent, started, hosts_console| Process { parent: Some(parent), started, hosts_console };
+        let processes = Processes(std::collections::HashMap::from([
+            (APP, process(1, 100, true)),
+            // A thread's server, which has a hidden console of its own.
+            (11, process(APP, 200, true)),
+            // A shell in a terminal, the agent somebody runs there, and its server.
+            (SHELL, process(APP, 200, false)),
+            (21, process(SHELL, 300, false)),
+            (22, process(21, 301, true)),
+            // An editor opened from that shell, the shell in its own terminal, the agent there, and its server.
+            (30, process(SHELL, 300, true)),
+            (31, process(30, 310, false)),
+            (32, process(31, 320, false)),
+            (33, process(32, 321, true)),
+            // A server whose agent ended, and whose id the shell of a terminal took later.
+            (40, process(SHELL, 150, true)),
+        ]));
+        let ours = |terminals: &[u32]| [11, 22, 33, 40].map(|pid| processes.ours(pid, APP, terminals));
+        assert_eq!(ours(&[SHELL]), [true, true, false, false]);
+        // The same shell in a terminal of another folder, which stays open.
+        assert_eq!(ours(&[]), [true, false, false, false]);
+        assert!(!processes.ours(99, APP, &[SHELL]), "a process that ended");
+    }
+
+    #[test]
+    fn a_process_this_one_starts_is_its_own() {
+        let (program, args) = if cfg!(windows) { ("ping", &["-n", "120", "127.0.0.1"][..]) } else { ("sleep", &["120"][..]) };
+        let mut child = std::process::Command::new(program).args(args).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let processes = Processes::now();
+        let ours = |app, terminals: &[u32]| processes.ours(child.id(), app, terminals);
+        let answers = [ours(std::process::id(), &[]), ours(0, &[std::process::id()]), ours(0, &[])];
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(answers, [true, true, false]);
+    }
 
     fn job(id: &str) -> Job {
         Job { id: id.into(), project: "/p".into(), started: 0, control: Control::default(), recorded: Mutex::default() }

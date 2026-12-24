@@ -11,6 +11,7 @@ import {
   poppedTab,
   readIndex,
   readSession,
+  readShared,
   seedIndex,
   seedSession,
   test,
@@ -152,8 +153,11 @@ test("WIN-58/59: Labs gates the thread menu, and both windows can return the las
   const message = (target: Page) => target.getByTestId("chat").getByRole("textbox", { name: "Message", exact: true });
   await message(page).fill("main draft");
   for (const source of ["popup", "main"]) {
-    await title.click();
-    await action.click();
+    // A window that takes the focus back closes the menu while it opens.
+    await expect(async () => {
+      if (!(await action.isVisible())) await title.click({ timeout: 2000 });
+      await action.click({ timeout: 2000 });
+    }).toPass();
     const id = await poppedTab(app.port, "chat", 2);
     await withPopup(
       app.port,
@@ -532,7 +536,10 @@ test("closing the terminal never submits an unfinished shell command", async ({ 
   await app.page.getByRole("button", { name: "New terminal" }).click();
   const terminal = app.page.locator("[data-terminal]");
   await terminal.click();
-  await app.page.keyboard.type("echo $$ > child.pid\necho unfinished > unintended.txt");
+  await app.page.keyboard.type("echo $$ > child.pid\n");
+  // Typed ahead of the prompt, the line would be echoed twice and broken where the search cannot join it.
+  await expect.poll(() => existsSync(join(cwd, "child.pid"))).toBe(true);
+  await app.page.keyboard.type("echo unfinished > unintended.txt");
   await app.page.keyboard.press(process.platform === "darwin" ? "Meta+f" : "Control+Shift+f");
   const field = app.page.getByRole("textbox", { name: "Find in terminal" });
   await field.fill("unintended.txt");
@@ -790,7 +797,8 @@ test("The files tab opens a file in the editor, saves an edit, and takes an outs
   git("init", "-q");
   git("add", "src/a.txt");
   git("commit", "-qm", "Initial text");
-  seedIndex(home, [{ id: "t", title: "T", cwd: folder, updated: 1, command: [process.env.ADE_APP!, "--fake-agent"] }]);
+  // No agent of its own: Windows keeps the folder a program runs in, and this test deletes it.
+  seedIndex(home, [{ id: "t", title: "T", cwd: folder, updated: 1, command: [] }]);
   const app = await launch(home);
   await app.page.locator('[data-tab="files"]').click();
   const files = app.page.getByTestId("files");
@@ -803,7 +811,7 @@ test("The files tab opens a file in the editor, saves an edit, and takes an outs
   await editor.click();
   await app.page.keyboard.press("ControlOrMeta+End");
   await app.page.keyboard.type("mine");
-  await expect.poll(() => readFileSync(join(folder, "src", "a.txt"), "utf8")).toBe("first\nmine");
+  await expect.poll(() => readShared(join(folder, "src", "a.txt")).toString()).toBe("first\nmine");
   await expect(files.getByText("Saved", { exact: true })).toBeVisible();
 
   // An outside write shows while the window stays focused.
@@ -817,7 +825,7 @@ test("The files tab opens a file in the editor, saves an edit, and takes an outs
   await expect(files.getByRole("alert")).toBeVisible();
   await expect(editor).toHaveText("agentdraft");
   await files.getByRole("button", { name: "Keep mine" }).click();
-  await expect.poll(() => readFileSync(join(folder, "src", "a.txt"), "utf8")).toBe("agent\ndraft");
+  await expect.poll(() => readShared(join(folder, "src", "a.txt")).toString()).toBe("agent\ndraft");
 
   const path = join(folder, "src", "a.txt");
   const beforeDeletion = await editor.elementHandle();
@@ -833,7 +841,7 @@ test("The files tab opens a file in the editor, saves an edit, and takes an outs
   expect(await beforeDeletion.evaluate((element) => element.isConnected)).toBe(true);
   expect(existsSync(path)).toBe(false);
   await conflict.getByRole("button", { name: "Restore my version" }).click();
-  await expect.poll(() => (existsSync(path) ? readFileSync(path, "utf8") : null)).toBe("agent\ndraft kept");
+  await expect.poll(() => (existsSync(path) ? readShared(path).toString() : null)).toBe("agent\ndraft kept");
   unlinkSync(path);
   await expect(conflict).toContainText("deleted on disk");
   await conflict.getByRole("button", { name: "Discard and close" }).click();

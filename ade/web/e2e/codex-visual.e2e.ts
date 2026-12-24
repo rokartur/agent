@@ -79,7 +79,8 @@ send({id,result:{}});
     await expect.poll(() => decided("call-2")).toMatchObject({ success: true });
     await expect.poll(() => decided("call-external")).toMatchObject({ success: false });
     const frames = page.locator('iframe[title="Agent frame"]');
-    await expect(frames).toHaveCount(2);
+    // One for each call that was allowed. A frame out of sight holds no page, so a low window may show the last alone.
+    await expect(page.locator("[data-visual-reply]:not([data-visual-reply=mini])")).toHaveCount(2);
     await expect(frames.last()).toHaveAttribute("sandbox", "");
     await expect(frames.last().contentFrame().locator("p")).toHaveText("Visual 2");
     await page.keyboard.press("ControlOrMeta+Comma");

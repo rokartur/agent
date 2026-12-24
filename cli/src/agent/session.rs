@@ -244,6 +244,8 @@ impl Agent {
         let session = self.copy_session(&self.cwd)?;
         answer_files::relocate(&mut self.history.messages, self.session.path.as_deref(), session.path.as_deref());
         self.session = session;
+        // An answer of "don't ask again" was for the session it was given in.
+        *self.grants.lock().unwrap() = Grants::default();
         self.announce_session();
         Ok(())
     }

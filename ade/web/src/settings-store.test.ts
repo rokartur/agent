@@ -28,6 +28,7 @@ describe("device preferences", () => {
       screenReaderAnnouncements: "status",
       screenReaderWindowTitle: false,
       language: null,
+      threadDetails: null,
       sendShortcut: null,
       effortDisplay: "label",
       showSkillsInSlashMenu: true,

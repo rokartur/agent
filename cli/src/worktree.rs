@@ -12,7 +12,7 @@ pub fn list(cwd: &Path) -> Result<(Vec<Worktree>, PathBuf), String> {
     // -z: a path holding a newline would split a block in the plain porcelain.
     let porcelain = git(cwd, &["worktree", "list", "--porcelain", "-z"])?;
     // Both come from git as real paths, so they compare even when cwd went through a symlink.
-    let current = PathBuf::from(git(cwd, &["rev-parse", "--show-toplevel"])?.trim());
+    let current = git_path(git(cwd, &["rev-parse", "--show-toplevel"])?.trim());
     Ok((parse(&porcelain), current))
 }
 
@@ -66,7 +66,7 @@ pub fn create(cwd: &Path, name: &str) -> Result<Created, String> {
     }
     let (worktrees, _) = list(cwd)?;
     let main = &worktrees.first().ok_or("No worktrees listed.")?.path;
-    let path = main.join(".agents/worktrees").join(name);
+    let path = main.join(".agents").join("worktrees").join(name);
     let branch = format!("worktree-{name}");
     let start = if git(cwd, &["rev-parse", "--verify", "--quiet", "origin/HEAD"]).is_ok() { "origin/HEAD" } else { "HEAD" };
     let base = git(cwd, &["rev-parse", start])?.trim().to_string();
@@ -106,6 +106,11 @@ pub fn discard(main: &Path, created: &Created) -> Result<(), String> {
     git(main, &["branch", "-D", &created.branch]).map(|_| ())
 }
 
+/// A path git printed, as this system spells it: git writes `C:/repo` on Windows, and a session keeps its directory's text.
+fn git_path(printed: &str) -> PathBuf {
+    PathBuf::from(if cfg!(windows) { printed.replace('/', "\\") } else { printed.to_string() })
+}
+
 fn parse(porcelain: &str) -> Vec<Worktree> {
     porcelain
         .trim_end_matches('\0')
@@ -113,14 +118,14 @@ fn parse(porcelain: &str) -> Vec<Worktree> {
         .map(|block| {
             let path = block.split('\0').next().unwrap_or_default().trim_start_matches("worktree ");
             let branch = block.split('\0').find_map(|l| l.strip_prefix("branch refs/heads/")).unwrap_or("detached");
-            Worktree { path: PathBuf::from(path), branch: branch.to_string() }
+            Worktree { path: git_path(path), branch: branch.to_string() }
         })
         .collect()
 }
 
 fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
     // Runs on the UI thread; a checkout with a slow post-checkout hook must not freeze it for good.
-    let output = crate::process::output_within(crate::process::command("git").args(args).current_dir(cwd), std::time::Duration::from_secs(120))
+    let output = crate::process::output_within(crate::process::command("git").arg("--no-optional-locks").args(args).current_dir(cwd), std::time::Duration::from_secs(120))
         .map_err(|e| format!("Cannot run git: {e}"))?
         .ok_or("git timed out after 120 s.")?;
     if !output.status.success() {

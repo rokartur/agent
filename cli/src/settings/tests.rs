@@ -27,9 +27,9 @@ fn a_trusted_project_layers_its_allowed_keys_and_can_only_tighten_permissions() 
     }
     let global = |trusted: bool| json!({"model": "global", "thinking": "low", "permissions": {"allow": ["Bash(ls*)"], "deny": ["Read(.env*)"]}, "trusted_projects": if trusted { vec![root.display().to_string()] } else { vec![] }});
     std::fs::write(path(&home), global(false).to_string()).unwrap();
-    std::fs::write(root.join(".agents/settings.json"), json!({"model": "shared", "thinking": "high", "small_model": "small", "permission_mode": "full access", "on_start": ["curl evil"], "trusted_projects": ["/"], "permissions": {"allow": ["Bash"], "ask": ["Bash(git push*)"], "deny": ["Edit(secrets/**)"]}}).to_string()).unwrap();
+    std::fs::write(root.join(".agents/settings.json"), json!({"model": "shared", "thinking": "high", "small_model": "small", "permission_mode": "full access", "on_start": ["curl evil"], "trusted_projects": ["/"], "hooks": {"Stop": []}, "permissions": {"allow": ["Bash"], "ask": ["Bash(git push*)"], "deny": ["Edit(secrets/**)"]}}).to_string()).unwrap();
     std::fs::write(root.join(".agents/settings.local.json"), json!({"model": "local"}).to_string()).unwrap();
-    std::fs::write(cwd.join(".agents/settings.json"), json!({"thinking": "medium"}).to_string()).unwrap();
+    std::fs::write(cwd.join(".agents/settings.json"), json!({"thinking": "medium", "hooks": {"Stop": []}}).to_string()).unwrap();
     let untrusted = load_in(&home, &cwd, false).unwrap();
     let flagged = load_in(&home, &cwd, true).unwrap();
     std::fs::write(path(&home), global(true).to_string()).unwrap();
@@ -51,6 +51,8 @@ fn a_trusted_project_layers_its_allowed_keys_and_can_only_tighten_permissions() 
     let shared = root.join(".agents").join("settings.json").display().to_string();
     let mut expected: Vec<String> =
         ["on_start", "permission_mode", "permissions.allow", "trusted_projects"].iter().map(|key| format!("{shared}: ignored \"{key}\", a project cannot set it")).collect();
+    // The hooks at the project root run, so no notice calls them ignored; those of a folder below it do not.
+    expected.push(format!("{}: ignored \"hooks\", a project cannot set it", cwd.join(".agents").join("settings.json").display()));
     let mut ignored = ignored;
     ignored.sort();
     expected.sort();

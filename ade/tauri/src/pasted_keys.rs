@@ -12,7 +12,7 @@ const TTL: Duration = Duration::from_secs(24 * 3600);
 const FAILED: &str = "Could not save this key privately on this computer.";
 
 fn directory(root: &Path, create: bool) -> Result<PathBuf, &'static str> {
-    let mut path = plain(root.canonicalize().map_err(|_| FAILED)?);
+    let mut path = ade_core::workspace::canonicalize(root).map_err(|_| FAILED)?;
     for segment in ["secrets", "files"] {
         path.push(segment);
         if create {
@@ -35,14 +35,6 @@ fn directory(root: &Path, create: bool) -> Result<PathBuf, &'static str> {
         }
     }
     Ok(path)
-}
-
-/// Windows resolves a path to its `\\?\` form, which PowerShell's and Git Bash's commands do not all read.
-fn plain(path: PathBuf) -> PathBuf {
-    match path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
-        Some(text) if text.as_bytes().get(1) == Some(&b':') => PathBuf::from(text),
-        _ => path,
-    }
 }
 
 /// A new file that only this user may open.
@@ -185,12 +177,6 @@ mod tests {
         let entries: Vec<_> = access.lines().filter(|line| line.contains(":(")).collect();
         assert!(entries.len() == 1 && entries[0].contains(":(F)") && !access.contains("(I)"), "{access}");
         assert_eq!(create_private(Path::new(&path)).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
-    }
-    #[test]
-    fn a_resolved_windows_path_loses_its_prefix_and_a_share_keeps_it() {
-        for (given, plain_one) in [(r"\\?\C:\Users\ann", r"C:\Users\ann"), (r"\\?\UNC\nas\ann", r"\\?\UNC\nas\ann"), ("/home/ann", "/home/ann")] {
-            assert_eq!(plain(given.into()), Path::new(plain_one));
-        }
     }
     #[test]
     #[cfg(unix)]

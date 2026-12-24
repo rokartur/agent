@@ -61,7 +61,7 @@ pub fn tool(name: &'static str) -> Result<Tool, String> {
 #[cfg(unix)]
 fn system_owned(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt as _;
-    let real = std::fs::canonicalize(path).map_err(|error| format!("Cannot read {}: {error}.", path.display()))?;
+    let real = ade_core::workspace::canonicalize(path).map_err(|error| format!("Cannot read {}: {error}.", path.display()))?;
     for part in path.ancestors().chain(real.ancestors()) {
         let meta = std::fs::metadata(part).map_err(|error| format!("Cannot read {}: {error}.", part.display()))?;
         if meta.uid() != 0 || meta.mode() & 0o022 != 0 {

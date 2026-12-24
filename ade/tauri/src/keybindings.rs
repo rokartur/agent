@@ -35,7 +35,7 @@ pub fn write_keybinding_file(store: State<Mutex<Store>>, expected: Option<String
 pub fn open_keybinding_file(store: State<Mutex<Store>>) -> Result<(), String> {
     let path = path(&store);
     file::create_if_missing(&path)?;
-    open::that_detached(&path).map_err(|error| format!("Cannot open {}: {error}. Open it in your editor instead.", path.display()))
+    crate::outside::open(&path).map_err(|error| format!("Cannot open {}: {error}. Open it in your editor instead.", path.display()))
 }
 
 /// Tells every window `keybindings-changed` whenever keybindings.json changes on disk, as long as the app runs.

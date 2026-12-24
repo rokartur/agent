@@ -2,6 +2,7 @@
 //! choice list, raise the policy limit, approve an expired request, or authorize a different request.
 use std::collections::{HashMap, HashSet};
 
+use ade_core::agents::codex::apps::{AppNotes, note_app};
 use ade_core::event::{self, ConfigOption, Event, Record};
 use ade_core::turn::{Effect, Turn};
 use serde_json::Value;
@@ -68,6 +69,10 @@ pub(super) struct SessionState {
     pub link_requests: HashMap<(String, u64), u64>,
     /// The calls whose agents still run, past the end of the turn too. They end with the agent's process.
     pub agent_calls: HashSet<String>,
+    /// What the thread's MCP Apps tell the agent. It outlives the agent's process and ends with `/clear`.
+    pub app_notes: AppNotes,
+    /// The calls since the last `/clear` that show an app. One from before it has nothing more to tell the agent.
+    app_calls: HashSet<String>,
 }
 
 impl SessionState {
@@ -88,6 +93,10 @@ impl SessionState {
         self.latest.observe(event);
         match event {
             Event::Replay | Event::Handoff { .. } => {
+                if matches!(event, Event::Handoff { fresh: true, .. }) {
+                    self.app_notes = None;
+                    self.app_calls.clear();
+                }
                 self.link_requests.clear();
                 self.agent_calls.clear();
                 self.options.clear();
@@ -105,6 +114,12 @@ impl SessionState {
             }
             Event::Agents { id, .. } => {
                 self.agent_calls.remove(id);
+            }
+            Event::ToolUpdate { id, content: Some(content), .. } if content.iter().any(|block| block["app"].is_object()) => {
+                self.app_calls.insert(id.clone());
+            }
+            Event::AppContext { call, text } => {
+                note_app(&mut self.app_notes, call, text);
             }
             Event::User { .. } => self.has_prompt = true,
             Event::Usage { size, .. } if *size > 0 => self.window_size = *size,
@@ -197,6 +212,14 @@ impl SessionState {
         Ok(schema)
     }
 
+    /// Whether the app of call `call` may still tell the agent something: its page stays in the thread after `/clear`.
+    pub fn app_heard(&self, call: &str) -> Result<(), String> {
+        if !self.app_calls.contains(call) {
+            return Err("The agent started anew after this app was shown and no longer hears it.".into());
+        }
+        Ok(())
+    }
+
     pub fn retry(&mut self, request: &Value) {
         self.answering.remove(&request.to_string());
     }
@@ -258,6 +281,30 @@ mod tests {
         assert_eq!(state.agent_calls, HashSet::from(["a".to_string()]));
         state.apply(&mut records(vec![Event::Started { private: false, agent_session: String::new(), resumed: true, version: String::new() }]), false);
         assert!(state.agent_calls.is_empty());
+    }
+
+    #[test]
+    fn what_an_app_told_the_agent_outlives_a_restart_and_a_handoff_and_ends_with_a_clear() {
+        let note = |call: &str, text: &str| Event::AppContext { call: call.into(), text: text.into() };
+        let handoff = |fresh| Event::Handoff { from: "Codex".into(), to: "Codex".into(), fresh };
+        let started = Event::Started { private: false, agent_session: "t".into(), resumed: true, version: String::new() };
+        let notes = |events| SessionState::new(records(events), false, String::new()).app_notes.map(Value::Object);
+        assert_eq!(notes(vec![started.clone()]), None);
+        let told = vec![note("c/1", "first"), note("c2", "gone"), note("c/1", "second"), note("c2", " "), started, handoff(false)];
+        assert_eq!(notes(told.clone()), Some(json!({"mcp_app_c_1": "second"})));
+        // Taken back, it is an empty set, which replaces the one the agent still has.
+        assert_eq!(notes(vec![note("c1", "a"), note("c1", "")]), Some(json!({})));
+        assert_eq!(notes([told, vec![handoff(true)]].concat()), None);
+    }
+
+    #[test]
+    fn an_app_from_before_a_clear_tells_the_new_agent_nothing() {
+        let shown = |id: &str, block: Value| Event::ToolUpdate { id: id.into(), status: None, title: None, content: Some(vec![block]), output: None, input: None };
+        let app = || json!({"type": "content", "app": {"server": "demo", "tool": "show", "document": "d"}});
+        let clear = Event::Handoff { from: "Codex".into(), to: "Codex".into(), fresh: true };
+        let restart = Event::Handoff { from: "Codex".into(), to: "Codex".into(), fresh: false };
+        let state = SessionState::new(records(vec![shown("old", app()), clear, shown("new", app()), shown("plain", json!({"type": "content"})), restart]), false, String::new());
+        assert_eq!(["old", "new", "plain", "unknown"].map(|call| state.app_heard(call).is_ok()), [false, true, false, false]);
     }
 
     #[test]

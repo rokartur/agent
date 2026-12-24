@@ -87,7 +87,7 @@ pub struct Settings {
     pub provider_sort: String,
     /// Providers listed first when `provider_sort` is "manual"; unlisted ones keep their default order after them.
     pub provider_order: Vec<String>,
-    /// `model_key`s the model picker lists first and Ctrl+P steps through.
+    /// `model_key`s the model picker lists first and Option+Shift+P (Alt+Shift+P) steps through.
     pub pinned_models: Vec<String>,
     /// Skill names left out of the prompt and /skill: completion.
     pub disabled_skills: Vec<String>,
@@ -513,7 +513,7 @@ fn apply_changes(saved: &mut Value, before: &Value, after: &Value) {
 }
 
 pub fn path(home: &Path) -> PathBuf {
-    home.join(".agents/settings.json")
+    home.join(".agents").join("settings.json")
 }
 
 /// `match` is a permission rule, `Tool` or `Tool(pattern)`; `{call}` in `command` is a file holding the call as JSON.
@@ -577,6 +577,10 @@ fn layered(home: &Path, cwd: &Path, trust: bool) -> Result<(Value, Vec<String>),
             for (key, value) in layer {
                 if PROJECT_KEYS.contains(&key.as_str()) {
                     merged[key] = value;
+                    continue;
+                }
+                // The hooks of the file at the project root run: `HookConfig::load` reads them there.
+                if key == "hooks" && name == "settings.json" && dir.parent() == Some(crate::agent::prompt::project_root(cwd).as_path()) {
                     continue;
                 }
                 if key != "permissions" {
@@ -664,10 +668,8 @@ fn from_json(own: &Value) -> Settings {
         prompt_suggestions: own["prompt_suggestions"].as_bool().unwrap_or(true),
         editor_mode: level(&own["editor_mode"], &["normal", "vim"], "normal"),
         status_line_command: own["status_line"]["command"].as_str().or_else(|| own["statusLine"]["command"].as_str()).unwrap_or_default().trim().to_string(),
-        status_items: {
-            let items = string_list(&own["status_items"]);
-            if items.is_empty() { ["cwd", "git", "model", "context", "cost"].into_iter().map(String::from).collect() } else { items }
-        },
+        // An empty list is a choice: `/statusline toggle` can hide every item.
+        status_items: if own["status_items"].is_array() { string_list(&own["status_items"]) } else { ["cwd", "git", "model", "context", "cost"].map(String::from).to_vec() },
         footer_cost: own["footer_cost"].as_bool().unwrap_or(true),
         footer_account: own["footer_account"].as_bool().unwrap_or(true),
         glyphs: level(&own["glyphs"], &["auto", "unicode", "ascii"], "auto"),

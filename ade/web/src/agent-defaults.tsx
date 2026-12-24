@@ -1,5 +1,5 @@
 import { SessionBehavior } from "./settings-session-behavior";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
 import { SelectControl, SelectLabel, SelectPopup, SelectRoot, SelectTrigger } from "@rokartur/ui/select";
@@ -166,6 +166,110 @@ function Rules({ data, save, disabled }: { data: ProviderRouting; save: Save; di
           onClose={() => confirm(undefined)}
           onConfirm={() => save({ type: "rule", ...remove, remove: true })}
         />
+      )}
+    </>
+  );
+}
+
+const isolations = {
+  off: msg("Off"),
+  "workspace-write": msg("Write in the project only"),
+  "read-only": msg("Read only"),
+};
+
+/** The CLI's `/sandbox`: the operating system keeps the agent's shell commands inside. */
+function Sandbox({ data, save, disabled }: { data: ProviderRouting; save: Save; disabled: boolean }) {
+  const t = useTranslation();
+  const [draft, edit] = useState("");
+  const { mode, network, allow_write: folders, supported } = data.sandbox;
+  const on = mode !== "off";
+  const add = async () => {
+    if (await save({ type: "sandbox_path", path: draft.trim(), remove: false })) edit("");
+  };
+  return (
+    <>
+      <SettingsRow
+        title={t("Shell sandbox")}
+        description={
+          supported
+            ? t(
+                "macOS Seatbelt or bubblewrap on Linux limits what shell commands can write. The project's .git stays read-only. Without a working sandbox the commands are refused.",
+              )
+            : t("Not available on Windows. While a mode is on, the agent's shell commands are refused.")
+        }
+        control={
+          <SelectRoot
+            label={t("Shell sandbox")}
+            options={Object.entries(isolations).map(([value, label]) => ({
+              value,
+              label: t(label),
+              disabled: !supported && value !== "off",
+            }))}
+            value={mode}
+            onValueChange={(mode) => void save({ type: "sandbox", mode, network: null })}
+          >
+            <SelectLabel className="sr-only" />
+            <SelectControl disabled={disabled || (!supported && !on)}>
+              <SelectTrigger />
+              <SelectPopup />
+            </SelectControl>
+          </SelectRoot>
+        }
+      />
+      <SettingsRow
+        title={t("Network in the sandbox")}
+        description={t("Opens or blocks every host. Blocked commands cannot download packages or call any server.")}
+        control={
+          <Switch
+            aria-label={t("Network in the sandbox")}
+            disabled={disabled || !on}
+            checked={network}
+            onCheckedChange={(network) => void save({ type: "sandbox", mode: null, network })}
+          />
+        }
+      />
+      {mode === "workspace-write" && (
+        <SettingsRow
+          title={t("Other folders the sandbox may write")}
+          description={t("Besides the project, the temporary folder and the Agent CLI's cache.")}
+        >
+          <div className="flex flex-col gap-2">
+            {folders.map((path) => (
+              <div className="flex items-center gap-2" key={path}>
+                <code className="min-w-0 flex-1 break-all">{path}</code>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={disabled}
+                  aria-label={t("Remove {path}", { path })}
+                  onClick={() => void save({ type: "sandbox_path", path, remove: true })}
+                >
+                  {t("Remove")}
+                </Button>
+              </div>
+            ))}
+            <form
+              className="flex items-center gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!disabled && draft.trim()) void add();
+              }}
+            >
+              <Input
+                className="min-w-36 flex-1"
+                label={t("Folder the sandbox may write")}
+                hideLabel
+                placeholder="~/shared"
+                value={draft}
+                disabled={disabled}
+                onChange={(event) => edit(event.currentTarget.value)}
+              />
+              <Button type="submit" size="sm" variant="secondary" disabled={disabled || !draft.trim()}>
+                {t("Add folder")}
+              </Button>
+            </form>
+          </div>
+        </SettingsRow>
       )}
     </>
   );
@@ -360,6 +464,7 @@ export function AgentDefaults({
                 )}
                 {model("reviewer_model", "Reviewer model", "Auto mode uses the small model when this is empty.")}
                 <Rules save={save} disabled={disabled} data={data} />
+                <Sandbox save={save} disabled={disabled} data={data} />
               </>
             )}
           </SettingsGroup>

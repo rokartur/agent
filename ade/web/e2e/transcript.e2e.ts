@@ -3,8 +3,8 @@
 // the top while its reply streams, the last turn's error, and what the window does with a reply: Cite, Reply, Retry
 // and Open diff. Fork, side chat and the settings have their unit tests.
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { memoryClipboard } from "./desktop-fixtures";
 import { fakeTools, removeFakeTools } from "./media-fixtures";
@@ -154,7 +154,8 @@ test("a web link's menu copies it; a script link opens nothing (CHAT-49, CHAT-50
   seedIndex(home, [session(home, "t", 1)]);
   const text = "Read [docs](https://example.com/docs) or [this](javascript:alert(1)).";
   seedSession(home, "t", records([prompt("Links"), ...turn({ type: "agent_text", text })]));
-  const app = await launch(home);
+  const tools = fakeTools();
+  const app = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
   await app.browser.contexts()[0]!.grantPermissions(["clipboard-read", "clipboard-write"]);
   const reply = app.page.getByTestId("chat").locator('[data-row="text"]');
 
@@ -168,6 +169,30 @@ test("a web link's menu copies it; a script link opens nothing (CHAT-49, CHAT-50
   await reply.getByText("this", { exact: true }).click();
   expect(app.page.url()).toBe(before);
   await expect(app.page.getByRole("menuitem")).toHaveCount(0);
+  // The right click only opened the menu. The middle button opens the link, and the log would hold both.
+  await reply.getByRole("link", { name: "docs" }).click({ button: "middle" });
+  await expect.poll(tools.opened).toEqual(["https://example.com/docs"]);
+  await app.quit();
+  removeFakeTools();
+});
+
+test("the browser that shows a link keeps no socket or file of Agent's (CHAT-49)", async ({ launch }) => {
+  test.skip(process.platform !== "linux", "macOS and Windows start the browser through a system service");
+  const home = newHome();
+  const bin = join(home, "bin");
+  const inherited = join(home, "inherited");
+  mkdirSync(bin);
+  // Stands in for a browser that was not running yet: it is Agent's child, and stays open after Agent quits.
+  writeFileSync(join(bin, "xdg-open"), `#!/bin/sh\nls -l /proc/$$/fd > '${inherited}'\necho end >> '${inherited}'\n`, {
+    mode: 0o755,
+  });
+  seedIndex(home, [session(home, "t", 1)]);
+  const text = "Read [docs](https://example.com/docs).";
+  seedSession(home, "t", records([prompt("Links"), ...turn({ type: "agent_text", text })]));
+  const app = await launch(home, { PATH: [bin, process.env.PATH].join(delimiter) });
+  await app.page.getByTestId("chat").getByRole("link", { name: "docs" }).click();
+  await expect.poll(() => (existsSync(inherited) ? readFileSync(inherited, "utf8") : "")).toMatch(/end\n$/);
+  expect(readFileSync(inherited, "utf8")).not.toMatch(/socket:|cef-profile|ade-remote-debugging/);
   await app.quit();
 });
 
@@ -717,7 +742,9 @@ test("a quote and its comment come back as their chip from a cut and paste, and 
   await composer.press("ControlOrMeta+X");
   await expect(composer).toHaveValue("");
   await expect(chat.locator('[data-chip="citation"]')).toHaveCount(0);
-  await expect.poll(() => app.page.evaluate(() => navigator.clipboard.readText())).toBe(draft);
+  // Windows keeps text on the clipboard with its own line ends.
+  const copied = process.platform === "win32" ? draft.replaceAll("\n", "\r\n") : draft;
+  await expect.poll(() => app.page.evaluate(() => navigator.clipboard.readText())).toBe(copied);
   await composer.press("ControlOrMeta+V");
   await expect(composer).toHaveValue(draft);
   await expect(commented).toBeVisible();
@@ -1364,7 +1391,7 @@ test("CHAT-35: protect a paste, rename a key, confirm explicit plain text and by
   await expect(field).toHaveValue(/MY_TOKEN \(saved in .*OPENAI_API_KEY \(saved in /s);
   const value = await field.inputValue();
   expect(value.split(sample)).toHaveLength(2);
-  expect(value.match(/secrets\/files\/[0-9a-f]{32}/g)).toHaveLength(2);
+  expect(value.match(/secrets[\\/]files[\\/][0-9a-f]{32}/g)).toHaveLength(2);
   await field.fill("");
   await paste(sample);
   await dialog.getByRole("button", { name: "Secure key", exact: true }).click();

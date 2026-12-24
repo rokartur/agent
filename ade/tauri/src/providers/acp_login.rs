@@ -76,7 +76,7 @@ fn browser(webview: &Webview, provider: &str, request: &Value) -> bool {
     let sent = webview.emit("acp-login-consent", json!({"origin":url.origin().ascii_serialization(),"provider":provider,"token":token})).is_ok();
     let accepted = sent && rx.recv_timeout(Duration::from_secs(60)).unwrap_or(false);
     CONSENTS.lock().unwrap().remove(&token);
-    accepted && open::that_detached(url.as_str()).is_ok()
+    accepted && crate::outside::open(url.as_str()).is_ok()
 }
 fn target(store: &Store, id: &str) -> Result<(Custom, Vec<String>, Launch), String> {
     let cfg = config::read(store);

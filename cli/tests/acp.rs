@@ -1544,6 +1544,203 @@ fn run_cli(home: &Home, api: &FakeApi, mode: &str) -> std::process::Output {
     output
 }
 
+/// Each tool result the model got, by call id, and whether it was an error. The last request holds the whole conversation.
+fn results(api: &FakeApi) -> HashMap<String, (String, bool)> {
+    let last = api.requests.try_iter().last().unwrap();
+    let blocks = last["messages"].as_array().unwrap().iter().filter_map(|message| message["content"].as_array()).flatten();
+    blocks
+        .filter(|block| block["type"] == "tool_result")
+        .map(|block| {
+            let content = &block["content"];
+            let text = content.as_str().map_or_else(|| content[0]["text"].as_str().unwrap().into(), String::from);
+            (block["tool_use_id"].as_str().unwrap().into(), (text, block["is_error"] == true))
+        })
+        .collect()
+}
+
+#[test]
+fn lsp_answers_each_operation_from_the_server_of_the_files_language_and_fails_without_one() {
+    let home = Home::new("lsp");
+    let tools = home.dir.join("tools");
+    programs::install(&tools, &["fruit-lsp"]);
+    let server = |command: &str, extension: &str| json!({"command": command, "extensions": [extension], "roots": []});
+    std::fs::create_dir_all(home.dir.join(".agents")).unwrap();
+    let settings = json!({"lsp": {"fruit": server(&format!("{} --stdio", tools.join("fruit-lsp").display()), "fruit"), "herb": server("no-such-server-731", "herb")}});
+    std::fs::write(home.dir.join(".agents/settings.json"), settings.to_string()).unwrap();
+    // A space and a letter past ASCII, which a file: URI has to encode.
+    for name in ["słodkie gruszki.fruit", "mint.herb", "notes.unknown"] {
+        std::fs::write(home.project().join(name), "orchard\n    pear\n").unwrap();
+    }
+    let ask = |id: &str, file: &str, operation: &str, more: Value| {
+        let mut input = json!({"operation": operation, "filePath": file});
+        input.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        tool_use(id, "LSP", input)
+    };
+    let fruit = "słodkie gruszki.fruit";
+    let at = json!({"line": 2, "character": 5});
+    let calls = [
+        ask("definition", fruit, "goToDefinition", at.clone()),
+        ask("implementation", fruit, "goToImplementation", at.clone()),
+        ask("references", fruit, "findReferences", at.clone()),
+        ask("hover", fruit, "hover", at.clone()),
+        ask("symbols", fruit, "documentSymbol", json!({})),
+        ask("search", fruit, "workspaceSymbol", json!({"query": "Pea"})),
+        ask("nowhere", fruit, "hover", json!({})),
+        ask("no-language", "notes.unknown", "documentSymbol", json!({})),
+        ask("not-installed", "mint.herb", "documentSymbol", json!({})),
+        ask("turned-off", "mint.herb", "documentSymbol", json!({})),
+        ask("no-file", "gone.fruit", "documentSymbol", json!({})),
+    ];
+    let api = fake_api(vec![reply(&calls, "tool_use"), reply(&[text("Done.")], "end_turn")]);
+    run_cli(&home, &api, "--json");
+    let results = results(&api);
+    for (id, answer) in [
+        ("definition", format!("{fruit}:2:5")),
+        ("implementation", format!("{fruit}:7:1")),
+        ("references", format!("{fruit}:2:1\n{fruit}:5:1")),
+        ("hover", "pear: Fruit".into()),
+        ("symbols", "Orchard (line 1)\n  Pear (line 2)".into()),
+        ("search", format!("Pea ({fruit}:3)")),
+    ] {
+        assert_eq!(results[id], (answer, false), "{id}");
+    }
+    for (id, error) in [
+        ("nowhere", "`line` (1-based) is required."),
+        ("no-language", "No LSP server configured for .unknown files."),
+        ("not-installed", "[lsp] no-such-server-731 is not installed, no herb diagnostics in this session."),
+        ("turned-off", "LSP server for herb is disabled for this session."),
+        ("no-file", "gone.fruit"),
+    ] {
+        assert!(results[id].1 && results[id].0.contains(error), "{id}: {:?}", results[id]);
+    }
+    let log = programs::calls(&tools);
+    assert_eq!((log.matches("fruit-lsp --stdio").count(), log.matches("initialized\n").count()), (1, 1), "one server answers every call: {log}");
+}
+
+#[test]
+fn headless_prints_the_output_of_a_running_command_as_progress_of_its_call() {
+    let home = Home::new("progress");
+    let calls = [tool_use("toolu_run", "Bash", json!({"command": "echo pear; sleep 2; echo plum"})), tool_use("toolu_read", "Read", json!({"file_path": "absent"}))];
+    let api = fake_api(vec![reply(&calls, "tool_use"), reply(&[text("Done.")], "end_turn")]);
+    let out = String::from_utf8(run_cli(&home, &api, "--headless").stdout).unwrap();
+    let events: Vec<Value> = out.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let (progress, rest): (Vec<_>, Vec<_>) = events.iter().partition(|event| event["type"] == "progress");
+    // The first output arrives while the command still sleeps, and nothing but the running call reports any.
+    assert_eq!(progress[0], &json!({"type": "progress", "id": "toolu_run", "text": "pear"}), "{out}");
+    assert!(progress.iter().all(|event| event["id"] == "toolu_run" && event.as_object().unwrap().len() == 3), "{out}");
+    assert_eq!(rest.iter().map(|event| event["type"].as_str().unwrap()).collect::<Vec<_>>(), ["session", "tool", "tool", "usage", "done"]);
+    let place = |kind: &str| events.iter().position(|event| event["type"] == kind).unwrap();
+    assert!(place("tool") < place("progress") && place("progress") < events.iter().rposition(|event| event["type"] == "tool").unwrap(), "{out}");
+}
+
+#[test]
+fn deleting_the_home_or_the_root_is_refused_until_the_environment_allows_it() {
+    let home = Home::new("dangerous-rm");
+    // rmdir passes the same guard as rm, and never removes a directory with something in it.
+    let targets = [("home", "rmdir ~"), ("root", "rmdir /"), ("inside", "rmdir ~/spare")];
+    for allowed in [false, true] {
+        std::fs::create_dir(home.dir.join("spare")).unwrap();
+        let calls = targets.map(|(id, command)| tool_use(id, "Bash", json!({"command": command})));
+        let api = fake_api(vec![reply(&calls, "tool_use"), reply(&[text("Done.")], "end_turn")]);
+        let mut command = Editor::command(Path::new(env!("CARGO_BIN_EXE_agent")), &home, &api, "sk-fake");
+        command.env_remove("AGENT_ALLOW_DANGEROUS_RM");
+        if allowed {
+            command.env("AGENT_ALLOW_DANGEROUS_RM", "1");
+        }
+        let mut editor = Editor::run(command, json!({}));
+        let session = editor.new_session(&home.project());
+        editor.request("session/set_mode", json!({"sessionId": session, "modeId": "full-access"})).unwrap();
+        editor.prompt(&session, "Clean up.").unwrap();
+        let results = results(&api);
+        for id in ["home", "root"] {
+            assert!(results[id].1, "{id}: {:?}", results[id]);
+            assert_eq!(results[id].0.starts_with("Refused: deleting `"), !allowed, "{id}: {:?}", results[id]);
+        }
+        assert!(!results["inside"].1 && !home.dir.join("spare").exists(), "{:?}", results["inside"]);
+        assert!(home.project().exists());
+    }
+}
+
+#[test]
+fn an_agent_of_a_named_type_gets_the_prompt_model_and_tools_of_its_markdown_file() {
+    let home = Home::new("agent-type");
+    let define = |dir: PathBuf, name: &str, body: &str| {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(name), body).unwrap();
+    };
+    define(home.dir.join(".agents/agents"), "counter.md", "---\nname: Counter\ndescription: Counts trees\ntools: Read, Grep\nmodel: haiku\n---\nYou count trees in pairs.\n");
+    define(home.project().join(".claude/agents"), "gardener.md", "You prune.");
+    let calls = [
+        tool_use("one", "Agent", json!({"description": "Pears", "prompt": "Count the pears.", "subagent_type": "counter"})),
+        tool_use("batch", "Agent", json!({"tasks": [{"description": "Plums", "prompt": "Count the plums.", "subagent_type": "Counter"}, {"description": "Figs", "prompt": "Count the figs."}]})),
+        tool_use("unknown", "Agent", json!({"description": "Roses", "prompt": "Count the roses.", "subagent_type": "florist"})),
+        tool_use("untrusted", "Agent", json!({"description": "Hedge", "prompt": "Count the hedges.", "subagent_type": "gardener"})),
+    ];
+    let mut main = VecDeque::from([reply(&calls, "tool_use"), reply(&[text("Done.")], "end_turn")]);
+    let api = fake_api_for(move |request| {
+        let asked = request["messages"][0].to_string();
+        match ["pears", "plums", "figs"].iter().find(|fruit| asked.contains(&format!("Count the {fruit}."))) {
+            Some(fruit) => Some(reply(&[text(&format!("Counted the {fruit}."))], "end_turn")),
+            None => main.pop_front(),
+        }
+    });
+    run_cli(&home, &api, "--json");
+    let requests: Vec<Value> = api.requests.try_iter().collect();
+    let child = |fruit: &str| requests.iter().find(|request| request["messages"][0].to_string().contains(&format!("Count the {fruit}."))).unwrap();
+    for fruit in ["pears", "plums"] {
+        let request = child(fruit);
+        assert!(request["messages"][0].to_string().contains(&format!("You count trees in pairs.\\n\\nCount the {fruit}.")), "{request}");
+        assert_eq!(request["model"], "claude-haiku-9");
+        let mut offered = offered_tools(request);
+        offered.sort_unstable();
+        assert_eq!(offered, ["Grep", "Read"]);
+    }
+    let plain = child("figs");
+    assert!(!plain["messages"].to_string().contains("in pairs") && offered_tools(plain).contains(&"Bash"));
+    assert_eq!(plain["model"], "claude-sonnet-9");
+    let answers = requests.last().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].as_array().unwrap().clone();
+    let answer = |id: &str| answers.iter().find(|block| block["tool_use_id"] == id).unwrap();
+    assert!(answer("one").to_string().contains("Counted the pears."));
+    assert!(answer("batch").to_string().contains("Counted the plums.") && answer("batch").to_string().contains("Counted the figs."));
+    for (id, kind) in [("unknown", "florist"), ("untrusted", "gardener")] {
+        assert_eq!(answer(id)["is_error"], true);
+        assert!(answer(id).to_string().contains(&format!("Unknown subagent_type `{kind}`. Use /agents to list available custom subagents.")), "{}", answer(id));
+    }
+}
+
+#[test]
+fn a_background_script_spends_the_web_searches_of_its_session() {
+    let home = Home::new("shared-search");
+    std::fs::create_dir_all(home.dir.join(".agents")).unwrap();
+    std::fs::write(home.dir.join(".agents/settings.json"), r#"{"code_mode": true}"#).unwrap();
+    let script = "return await tool('WebSearch', {query: 'plums'});";
+    let mut main = VecDeque::from([
+        reply(&[tool_use("mine", "WebSearch", json!({"query": "pears"})), tool_use("script", "Code", json!({"code": script, "run_in_background": true}))], "tool_use"),
+        reply(&[tool_use("wait", "WaitForAgents", json!({"task_ids": ["sa-1"]}))], "tool_use"),
+        reply(&[tool_use("third", "WebSearch", json!({"query": "figs"}))], "tool_use"),
+        reply(&[text("Done.")], "end_turn"),
+    ]);
+    let api = fake_api_for(move |request| {
+        if !request["tools"][0]["max_uses"].is_number() {
+            // The first search may report back in a step of its own.
+            return Some(main.pop_front().unwrap_or_else(|| reply(&[text("Done.")], "end_turn")));
+        }
+        let hit = json!({"type": "web_search_result", "url": "https://example.org/tree", "title": "Tree"});
+        Some(reply(&[json!({"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": [hit]})], "end_turn"))
+    });
+    // Two searches, and one more an hour.
+    let mut editor = Editor::start(&home, &api);
+    let session = editor.new_session(&home.project());
+    editor.request("session/set_mode", json!({"sessionId": session, "modeId": "full-access"})).unwrap();
+    editor.prompt(&session, "Search.").unwrap();
+    let requests: Vec<Value> = api.requests.try_iter().collect();
+    let searched: Vec<&Value> = requests.iter().filter(|request| request["tools"][0]["max_uses"].is_number()).collect();
+    assert_eq!(searched.len(), 2, "the script's search took the second one");
+    assert!(searched[1]["messages"].to_string().contains("plums"));
+    let conversation = requests.iter().rfind(|request| !request["tools"][0]["max_uses"].is_number()).unwrap()["messages"].to_string();
+    assert!(conversation.contains("WebSearch limit reached (2 calls, +1/hour). No search ran."), "{conversation}");
+}
+
 #[test]
 fn nested_rules_block_the_whole_batch_until_the_model_sees_them() {
     for first in ["Read", "Write"] {
@@ -1668,9 +1865,8 @@ fn programs_are_found_on_path_and_a_missing_one_is_named() {
     assert!(models.contains(&"claude-sonnet-9".to_string()) && !models.iter().any(|model| model.starts_with("antigravity/") || model.starts_with("muse-code/")), "{models:?}");
     assert!(video.contains("Cannot run ffprobe: ") && video.contains("Install it: "), "{video}");
     // On macOS the search tools also come from Homebrew, which an app started from the Finder has off its PATH.
-    if !(cfg!(target_os = "macos") && Path::new("/opt/homebrew/bin/rg").exists()) {
-        assert!(glob.contains("Cannot run rg: "), "{glob}");
-    }
+    let brewed = cfg!(target_os = "macos") && Path::new("/opt/homebrew/bin/rg").exists();
+    assert_eq!(glob.contains("Cannot run rg: "), !brewed, "{glob}");
     assert_eq!(programs::calls(&tools), calls, "nothing off PATH ran");
 }
 
@@ -1693,6 +1889,31 @@ fn a_tool_beside_the_agent_wins_over_path() {
         assert!(calls.lines().any(|line| line.starts_with(name)), "{name}: {calls}");
     }
     assert_eq!(programs::calls(&other), "", "PATH comes second");
+}
+
+/// Without exec, /reload starts a server of its own that must not open the session file before the old one closed it.
+#[cfg(windows)]
+#[test]
+fn an_agent_started_by_a_reload_waits_until_the_previous_server_is_gone() {
+    let home = Home::new("reloaded-from");
+    // Waits for a line of input, in place of the server that ran before /reload.
+    let mut previous = Command::new("cmd").args(["/c", "set /p line="]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    let mut agent = Command::new(env!("CARGO_BIN_EXE_agent"))
+        .arg("--version")
+        .current_dir(home.project())
+        .env("AGENT_RELOADED_FROM", previous.id().to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    let waited = agent.try_wait().unwrap().is_none();
+    previous.kill().unwrap();
+    previous.wait().unwrap();
+    let ended = std::time::Instant::now();
+    let status = agent.wait().unwrap();
+    assert!(waited, "it did not wait");
+    assert!(status.success() && ended.elapsed() < Duration::from_secs(6), "{status}, {:?} after the previous server", ended.elapsed());
 }
 
 /// `agent -p` with no HOME, and on Windows the profile at the throwaway home.

@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::webview::{DownloadEvent, NewWindowResponse, PermissionResponse, WebviewBuilder};
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State, Url, Webview, WebviewUrl};
-use tauri_runtime_cef::cef::{CefString, ImplBrowser, ImplBrowserHost, ImplRequestContext};
+use tauri_runtime_cef::cef::{CefString, ImplBrowser, ImplBrowserHost, ImplRequestContext, RequestContext};
 use tauri_runtime_cef::{DevToolsProtocol, FrameEventKind, WebviewBuilderCefExt, WebviewCefExt};
 
 use crate::local_page::{LocalPages, own_window};
@@ -69,13 +69,19 @@ pub struct Browsers {
     /// The user's profiles a tab opened in during this run of the app: Chromium may hold their directories until it
     /// ends. Held while a profile is opened or removed, so neither happens in the middle of the other.
     loaded: Mutex<HashSet<String>>,
-    /// The label of the hidden view that keeps a profile cookies were imported into open.
-    imported: Mutex<HashMap<Profile, String>>,
+    /// Keeps opened profiles loaded, session cookies included. Chromium unloads one with its last view, and on Windows a
+    /// tab opened while that still writes `Preferences` cannot read them: an error dialog then blocks the whole app.
+    contexts: Mutex<HashMap<Profile, RequestContext>>,
 }
 
 impl Browsers {
     pub(crate) fn stop_forwards(&self) {
         self.forwards.lock().unwrap().clear();
+    }
+
+    /// CEF shuts down only once nothing holds a context. main.rs calls it on `RunEvent::Exit`.
+    pub(crate) fn release_profiles(&self) {
+        self.contexts.lock().unwrap().clear();
     }
 
     fn get(&self, label: &str) -> Option<Arc<Tab>> {
@@ -91,6 +97,8 @@ struct Tab {
     profile: Profile,
     inner: Mutex<Inner>,
     cdp: Cdp,
+    /// What the page said that `follow` has not come to yet.
+    events: async_channel::Receiver<TabEvent>,
     /// The agent's session that opened the tab or may look at it, and what it does there. None for a bot's.
     agent: Option<Arc<automation::AgentTab>>,
 }
@@ -242,6 +250,14 @@ impl Inner {
     /// The main frame committed the document at `url`, which the address bar shows as `shown`. Says whether the
     /// page joins the recent ones.
     fn committed(&mut self, url: &Url, shown: &str) -> bool {
+        // The page is here, so what fails from now on did not keep it away: its process may end while it still loads,
+        // and Chromium then reports the load as failed before it reports the process.
+        if self.pending.as_deref() == Some(url.as_str()) {
+            self.pending = None;
+        }
+        if matches!(self.view.problem, Some(BrowserProblem::Unreachable { .. })) {
+            self.view.problem = None;
+        }
         self.view.url = url.to_string();
         self.view.shown = shown.to_string();
         self.view.title = String::new();
@@ -439,9 +455,9 @@ async fn open_tab(webview: Webview, id: String, address: BrowserAddress, bounds:
     let mut inner = Inner::new(&id, &url, shown, remember);
     // The first page takes it when it commits, as every later one does.
     inner.view.zoom = zoom.map_or(1., zoom_of);
-    let tab = Arc::new(Tab { id: id.clone(), label: label.clone(), window: window.clone(), policy: policy.clone(), profile, inner: Mutex::new(inner), cdp: Cdp::default(), agent });
-    browsers.tabs.lock().unwrap().insert(label.clone(), tab.clone());
     let (events, receiver) = async_channel::unbounded();
+    let tab = Arc::new(Tab { id: id.clone(), label: label.clone(), window: window.clone(), policy: policy.clone(), profile, inner: Mutex::new(inner), cdp: Cdp::default(), events: receiver, agent });
+    browsers.tabs.lock().unwrap().insert(label.clone(), tab.clone());
     let created = builder(&label, url, bounds, &policy, &tab.profile, &events).and_then(|made| webview.window().add_child(made).map_err(|error| error.to_string()));
     let child = match created {
         Ok(child) => child,
@@ -471,7 +487,7 @@ async fn open_tab(webview: Webview, id: String, address: BrowserAddress, bounds:
     {
         eprintln!("ade: the browser tab's page sees the app's colour scheme: {error}");
     }
-    tauri::async_runtime::spawn(follow(app.clone(), tab.clone(), receiver));
+    tauri::async_runtime::spawn(follow(app.clone(), tab.clone()));
     // Without these the page still shows; the window's keys and find in page do not reach it.
     if let Err(error) = prepare(&tab, &child).await {
         eprintln!("ade: the browser tab's keys and find in page are off: {error}");
@@ -537,12 +553,18 @@ fn load(app: &AppHandle, browsers: &Browsers, profile: Profile) -> Result<Profil
     Ok(profile)
 }
 
-/// Notes where CEF keeps `profile`, which `child` opened in, so that clearing or removing it finds it without a tab.
+/// Keeps `profile`, which `child` opened in, loaded, and notes where CEF keeps it, so that clearing or removing it finds
+/// it without a tab.
 async fn locate(app: &AppHandle, profile: &Profile, child: &Webview) {
     let Some(root) = store_root(app).filter(|_| *profile != Profile::Incognito) else { return };
     let (reply, answer) = async_channel::bounded(1);
+    let (holder, held) = (app.clone(), profile.clone());
     let asked = child.with_cef_webview(move |view| {
-        let directory = view.browser().host().and_then(|host| host.request_context()).map(|context| CefString::from(&context.cache_path()).to_string());
+        let context = view.browser().host().and_then(|host| host.request_context());
+        let directory = context.as_ref().map(|context| CefString::from(&context.cache_path()).to_string());
+        if let Some(context) = context {
+            holder.state::<Browsers>().contexts.lock().unwrap().insert(held, context);
+        }
         let _ = reply.try_send(directory);
     });
     let directory = match asked {
@@ -706,10 +728,10 @@ async fn history_buttons(tab: &Tab, child: &Webview, own: &mut bool) -> Result<(
 }
 
 /// Keeps the tab's state as its callbacks report, and tells the window.
-async fn follow(app: AppHandle, tab: Arc<Tab>, events: async_channel::Receiver<TabEvent>) {
+async fn follow(app: AppHandle, tab: Arc<Tab>) {
     // Whether the history holds only the tab's own pages; until then each commit is a chance to make it so.
     let mut own = false;
-    while let Ok(event) = events.recv().await {
+    while let Ok(event) = tab.events.recv().await {
         let Some(child) = app.get_webview(&tab.label) else { break };
         let committed = matches!(event, TabEvent::Frame(FrameEventKind::DocumentCommitted { .. }));
         // A dialog a page opened while it loaded kept it from taking its keys.
@@ -1089,6 +1111,7 @@ fn hidden_view(owner: &Webview, profile: &Profile) -> Result<Webview, String> {
 /// The same browser-backed CDP operations as an open tab uses. Both replies come before the view closes.
 async fn clear_closed_profile(owner: &Webview, profile: &Profile) -> Result<(), String> {
     let child = hidden_view(owner, profile)?;
+    locate(owner.app_handle(), profile, &child).await;
     let result = async {
         let cdp = Arc::new(Cdp::default());
         let observer = cdp.clone();
@@ -1153,9 +1176,8 @@ pub async fn browser_profile_clear(webview: Webview, browsers: State<'_, Browser
         // Removed, and Chromium does not hold it: its directory goes whole.
         _ => {}
     }
-    let kept = if remove { browsers.imported.lock().unwrap().remove(&profile) } else { None };
-    if let Some(view) = kept.and_then(|label| app.get_webview(&label)) {
-        let _ = view.close();
+    if remove {
+        browsers.contexts.lock().unwrap().remove(&profile);
     }
     swept(&root, &browsers)
 }
@@ -1166,9 +1188,9 @@ fn swept(root: &Path, browsers: &Browsers) -> Result<(), String> {
     profile::sweep(root, &loaded).map(drop)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub fn sweep_before_cef(root: &Path, cache: &Path) {
-    if let Err(error) = profile::forget_startup_profile(root, cache).and_then(|()| profile::sweep(root, &HashSet::new())) {
+    if let Err(error) = profile::forget_startup_profile(cache).and_then(|()| profile::sweep(root, &HashSet::new())) {
         eprintln!("ade: {error}");
     }
 }
@@ -1184,11 +1206,22 @@ pub fn sweep_profiles(app: &AppHandle) {
 }
 
 fn close_tab(webview: &Webview, browsers: &Browsers, pages: &LocalPages, label: &str, window: &str, id: &str) {
-    browsers.tabs.lock().unwrap().remove(label);
-    pages.release_tab(window, id);
+    let tab = browsers.tabs.lock().unwrap().remove(label);
     if let Some(child) = webview.get_webview(label) {
+        // `follow` may still wait for a busy page to answer. What the page said until now counts all the same: without
+        // it a page the user left early stays among the recent ones without its title.
+        if let Some(tab) = tab {
+            while let Ok(event) = tab.events.try_recv() {
+                match event {
+                    TabEvent::Frame(kind) => frame(webview.app_handle(), &tab, &child, kind),
+                    TabEvent::Title(title) => titled(webview.app_handle(), &tab, title),
+                    _ => false,
+                };
+            }
+        }
         let _ = child.close();
     }
+    pages.release_tab(window, id);
     automation::closed(webview.app_handle(), id);
 }
 
@@ -1617,6 +1650,23 @@ mod tests {
         inner.started(&page);
         assert!(inner.failed(&page, address.into()));
         assert_eq!(inner.view.problem, Some(BrowserProblem::Unreachable { url: address.into() }));
+    }
+
+    #[test]
+    fn a_page_that_arrived_is_not_unreachable_when_its_process_ends_while_it_loads() {
+        let address = "https://example.com/";
+        let mut inner = opened(address);
+        let page = url(address);
+        inner.started(&page);
+        inner.committed(&page, address);
+        assert!(!inner.failed(&page, address.into()));
+        inner.renderer_terminated();
+        assert_eq!(inner.view.problem, Some(BrowserProblem::Crashed { url: address.into() }));
+        // The failure of the load that a second one for the same address replaced can arrive after the second started.
+        inner.started(&page);
+        assert!(inner.failed(&page, address.into()));
+        inner.committed(&page, address);
+        assert_eq!(inner.view.problem, None);
     }
 
     #[test]

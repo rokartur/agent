@@ -76,6 +76,102 @@ test("PKEY-02: no early approval, immediate refusal, keyboard permits once and f
   }
 });
 
+test("PKEY-31: letters answer a permission, and Tab or 4 gives the agent a note with the answer", async ({
+  shared,
+}) => {
+  const { page, server } = await openSource(shared);
+  const file = join(shared.cwd, "receipt.txt");
+  const card = chat(page).getByRole("group").filter({ hasText: "receipt.txt" });
+  const option = (name: string) => card.getByRole("button", { name, exact: true });
+  const ends = () => server.observer.lines.filter((row) => row.turn === "end").length;
+  const last = () => JSON.stringify(shared.model.requests.at(-1)?.messages);
+  const key = (value: string) => page.keyboard.press(value);
+  const request = async (id: string, text?: string) => {
+    shared.model.replies.push({ tool: { id, name: "Bash", input: { command: "echo approved >> receipt.txt" } } });
+    if (text) shared.model.replies.push({ text });
+    await submit(page, "Request " + id);
+    await expect(option("Reject")).toBeVisible();
+    await page.waitForTimeout(425);
+  };
+  await request("instead", "I will use another file.");
+  await key("4");
+  const instead = card.getByRole("textbox", { name: "What should the agent do instead?" });
+  await expect(instead).toBeFocused();
+  // Letters and digits are the note's now.
+  await page.keyboard.type("Use ledger 12, not any");
+  await key("Shift+Enter");
+  await page.keyboard.type("receipt.");
+  await key("Escape");
+  await expect(option("Reject with a note")).toBeFocused();
+  expect(ends()).toBe(1);
+  await key("Enter");
+  await expect(instead).toHaveValue("Use ledger 12, not any\nreceipt.");
+  await key("Enter");
+  await expect(replies(page).last()).toContainText("I will use another file.");
+  expect(last()).toContain("said what to do instead: Use ledger 12, not any\\nreceipt.");
+  expect(existsSync(file)).toBe(false);
+
+  await request("noted", "The log stays.");
+  await key("Tab");
+  await expect(card.getByRole("textbox", { name: "Allow once: note for the agent" })).toBeFocused();
+  await page.keyboard.type("Keep the log.");
+  await card.getByRole("button", { name: "Send" }).click();
+  await expect(replies(page).last()).toContainText("The log stays.");
+  expect(last()).toContain("Note on the tool call I approved: Keep the log.");
+  expect(readFileSync(file, "utf8")).toBe("approved\n");
+
+  await request("no");
+  await key("n");
+  await expect.poll(ends).toBe(4);
+  expect(readFileSync(file, "utf8")).toBe("approved\n");
+  await request("yes", "Once more.");
+  await key("y");
+  await expect(replies(page).last()).toContainText("Once more.");
+  expect(readFileSync(file, "utf8")).toBe("approved\n".repeat(2));
+  await request("always", "For the session.");
+  await key("a");
+  await expect(replies(page).last()).toContainText("For the session.");
+  shared.model.replies.push(
+    { tool: { id: "again", name: "Bash", input: { command: "echo approved >> receipt.txt" } } },
+    { text: "Without asking." },
+  );
+  await submit(page, "Request again");
+  await expect(replies(page).last()).toContainText("Without asking.");
+  expect(readFileSync(file, "utf8")).toBe("approved\n".repeat(4));
+});
+
+test("PKEY-36: a command taller than the card scrolls and its answers stay on screen", async ({ shared }) => {
+  const { page } = await openSource(shared);
+  const command = Array.from({ length: 80 }, (_, n) => "echo step-" + n + ".").join("\n");
+  shared.model.replies.push({ tool: { id: "tall", name: "Bash", input: { command } } });
+  await submit(page, "Run the long one.");
+  const text = chat(page).locator("[data-permission-text]");
+  const answers = ["Allow once", "Allow for this session", "Reject", "Reject with a note"].map((name) =>
+    chat(page).getByRole("button", { name, exact: true }),
+  );
+  // A button's edge may lie between two pixels, which takes a sliver off the share.
+  const onScreen = async () => {
+    for (const answer of answers) await expect(answer).toBeInViewport({ ratio: 0.98 });
+  };
+  const at = () => text.evaluate((node) => node.scrollTop);
+  await expect(text).toContainText("echo step-79.");
+  await onScreen();
+  expect(await at()).toBe(0);
+  await page.keyboard.press("PageDown");
+  await expect.poll(at).toBeGreaterThan(50);
+  await onScreen();
+  await page.keyboard.press("PageUp");
+  await expect.poll(at).toBe(0);
+  await text.hover();
+  await page.mouse.wheel(0, 20_000);
+  await expect
+    .poll(() => text.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
+    .toBeLessThan(2);
+  await onScreen();
+  await page.keyboard.press("3");
+  await expect(text).toHaveCount(0);
+});
+
 test("PKEY-06: scrolling, blank follow-up, insert, cancel while streaming and close", async ({ shared }) => {
   const { page } = await openSource(shared);
   const answer = "Answer line\n".repeat(90);

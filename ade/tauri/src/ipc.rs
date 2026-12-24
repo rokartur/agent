@@ -307,6 +307,16 @@ impl Sessions {
         }
     }
 
+    /// `forget`, and waits until the agent's process is gone.
+    #[cfg(windows)]
+    pub fn end(&self, id: &str) {
+        let agent = self.live.lock().unwrap().get(id).and_then(|live| live.agent.lock().unwrap().clone());
+        self.forget(id);
+        if let Some(agent) = agent {
+            let _ = agent.close().join();
+        }
+    }
+
     /// Whether something the session's agent said, such as the end of its turn, may not be in the log yet.
     pub fn writes(&self, id: &str) -> bool {
         self.live.lock().unwrap().get(id).is_some_and(|live| live.ends.waiting() || !live.events.is_empty() || live.state.lock().unwrap().turn.open)
@@ -418,7 +428,7 @@ fn create_session(store: &Mutex<Store>, command: Vec<String>, cwd: String, max_m
     if meta.cwd.is_empty() || Path::new(&meta.cwd) == scratch {
         // Git's ceiling protects child processes. Also refuse to allocate a folder
         // inside a checkout, where the parent repository could track its files.
-        let root = store.root.canonicalize().map_err(|error| error.to_string())?;
+        let root = ade_core::workspace::canonicalize(&store.root).map_err(|error| error.to_string())?;
         if root.ancestors().any(|dir| dir.join(".git").exists()) || scratch.join(".git").exists() {
             return Err("Cannot start without a project because the data folder is inside a Git repository. Choose a project instead.".into());
         }
@@ -640,19 +650,21 @@ pub async fn agents_on_path(store: State<'_, Mutex<Store>>) -> Result<Vec<AgentC
 /// carries over, so the next prompt carries the history (mechanic 16).
 #[tauri::command]
 pub fn switch_agent(app: AppHandle, id: String, command: Vec<String>) -> Result<(), String> {
-    change_agent(app, id, Some(command))
+    change_agent(app, id, Some(command), false)
 }
 
 /// Restart a local ACP or Codex session without asking for native resume.
 #[tauri::command]
-pub fn restart_provider(app: AppHandle, id: String, terminal: Option<String>) -> Result<(), String> {
+pub fn restart_provider(app: AppHandle, id: String, terminal: Option<String>, fresh: Option<bool>) -> Result<(), String> {
     if let Some(action) = terminal {
         return tui::restart(&app, &id, &action);
     }
-    change_agent(app, id, None)
+    change_agent(app, id, None, fresh == Some(true))
 }
 
-fn change_agent(app: AppHandle, id: String, replacement: Option<Vec<String>>) -> Result<(), String> {
+/// Ends the session's agent; the next one is `replacement`, or the same agent again. It gets the conversation so far
+/// with the next prompt, unless `fresh`, which is `/clear`: the thread stays and its agent starts with nothing.
+fn change_agent(app: AppHandle, id: String, replacement: Option<Vec<String>>, fresh: bool) -> Result<(), String> {
     let store = app.state::<Mutex<Store>>().inner();
     let mut store = store.lock().unwrap();
     let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
@@ -697,7 +709,7 @@ fn change_agent(app: AppHandle, id: String, replacement: Option<Vec<String>>) ->
             }
         }
         let (from, to) = (agents::name(&old).to_string(), agents::name(&command).to_string());
-        snapshot.push(Record { seq: next, at: store::now_ms(), event: Event::Handoff { from, to } });
+        snapshot.push(Record { seq: next, at: store::now_ms(), event: Event::Handoff { from, to, fresh } });
         log.append(&snapshot)?;
         log.sync()?;
     }
@@ -707,7 +719,7 @@ fn change_agent(app: AppHandle, id: String, replacement: Option<Vec<String>>) ->
     }
     meta.command = command.clone();
     meta.agent_session.clear();
-    meta.handoff |= prompted;
+    meta.handoff = !fresh && (meta.handoff || prompted);
     crate::bots::account_chosen(&mut meta);
     store.save_session(meta)?;
     sessions.forget(&id);
@@ -1313,6 +1325,12 @@ pub(crate) fn running_agent(app: &AppHandle, id: &str) -> Result<Arc<Agent>, Str
     live.and_then(|live| live.agent.lock().unwrap().clone()).ok_or_else(|| "The app's thread is not running. Send a message in this thread to use the app again.".into())
 }
 
+/// Whether the agent of session `id` still listens to the app of call `call`; an error says why not.
+pub(crate) fn app_heard(app: &AppHandle, id: &str, call: &str) -> Result<(), String> {
+    let live = app.state::<Sessions>().live.lock().unwrap().get(id).cloned().ok_or("The app's thread is not running. Send a message in this thread to use the app again.")?;
+    live.state.lock().unwrap().app_heard(call)
+}
+
 /// A prediction is ephemeral. It can only come from the already running adapter, once per turn.
 /// This command never invokes a tool or starts a conversation.
 #[tauri::command]
@@ -1330,6 +1348,7 @@ pub async fn prompt_suggestion(app: AppHandle, id: String) -> Option<String> {
     let agent = live.agent.lock().unwrap().clone()?;
     let text = match &*agent {
         Agent::Codex(codex) => codex.prompt_suggestion().await?,
+        Agent::Attach(session) => session.prompt_suggestion().await?,
         Agent::Acp(acp) => {
             let receiver = acp.take_suggestion()?;
             tauri::async_runtime::spawn_blocking(move || receiver.recv_timeout(std::time::Duration::from_secs(12)).ok()).await.ok()??
@@ -1632,13 +1651,13 @@ pub fn validate_attachments(store: &Store, paths: &[String]) -> Result<(), Strin
         return Ok(());
     }
     let error = "An attachment is missing or outside Agent storage. Your draft is unchanged. Attach the file again.";
-    let root = store.blobs().canonicalize().map_err(|_| error)?;
+    let root = ade_core::workspace::canonicalize(store.blobs()).map_err(|_| error)?;
     if paths.len() > 100 {
         return Err("Attach up to 100 files per message.".into());
     }
     let mut images = 0;
     for path in paths {
-        let path = Path::new(path).canonicalize().map_err(|_| error)?;
+        let path = ade_core::workspace::canonicalize(path).map_err(|_| error)?;
         if !path.starts_with(&root) || !path.is_file() {
             return Err(error.into());
         }
@@ -1906,6 +1925,9 @@ impl PluginPanel {
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
 pub struct MemoryDocument {
     pub ticket: u64,
+    /// What the editor calls the document; absent from an older CLI, which opens memory documents only.
+    #[serde(default)]
+    pub title: Option<String>,
     pub path: String,
     pub content: String,
 }
@@ -2020,6 +2042,9 @@ pub struct SessionTask {
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
 pub struct SessionModel {
     id: String,
+    /// Empty from an older agent.
+    #[serde(default)]
+    provider: String,
     levels: Vec<String>,
     current: String,
     pinned: bool,
@@ -2062,6 +2087,17 @@ pub struct SessionReply {
     pub detached: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branches: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_sessions: Option<Vec<SavedSession>>,
+}
+
+/// What `/resume` adds to a row of `agent connect --sessions`.
+#[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
+pub struct SavedSession {
+    session: String,
+    branch: String,
+    /// The newest messages as role and first line, only in a preview.
+    messages: Vec<(String, String)>,
 }
 
 impl SessionReply {
@@ -2073,6 +2109,9 @@ impl SessionReply {
         }
         if let Some(git) = self.git.as_mut() {
             git.redact();
+        }
+        for saved in self.saved_sessions.iter_mut().flatten() {
+            saved.messages.iter_mut().for_each(|(_, text)| *text = redact(text));
         }
         if let Some(runs) = self.workflows.as_mut() {
             runs.iter_mut().for_each(SessionWorkflow::redact);
@@ -2089,7 +2128,7 @@ impl SessionReply {
         }
         if self.document.as_ref().is_some_and(|doc| redact(&doc.content) != doc.content || redact(&doc.path) != doc.path) {
             self.document = None;
-            self.text = "This memory document may contain credentials. It was left unchanged. Review it in your local editor.".into();
+            self.text = "This document may contain credentials. It was left unchanged. Review it in your local editor.".into();
         }
         self.cwd = self.cwd.as_deref().map(redact);
         self.copy = self.copy.as_deref().map(redact);
@@ -2124,6 +2163,10 @@ pub enum SessionAction {
     FollowUp,
     AlternateFollowUp,
     RecallFollowUps,
+    /// Ctrl+Enter: the message and everything waiting reach the model at once.
+    SendNow,
+    /// Ctrl+B: the running foreground command or subagent goes on in the background.
+    Background,
 }
 
 /// Only an attached, writable session on an upgraded host can authorize a move.
@@ -2169,6 +2212,8 @@ pub async fn session_action(app: AppHandle, id: String, action: SessionAction, t
         // An older host ignores followUp and still understands steer/queue.
         SessionAction::FollowUp => return control(&app, &id, json!({"method":"steer","followUp":"default","text":text})).await,
         SessionAction::AlternateFollowUp => return control(&app, &id, json!({"method":"queue","followUp":"alternate","text":text})).await,
+        SessionAction::SendNow => "send_now",
+        SessionAction::Background => return control(&app, &id, json!({"method":"background"})).await,
         SessionAction::RecallFollowUps => return control(&app, &id, json!({"method":"recall_follow_ups"})).await,
         SessionAction::WorkspacePaths if text.starts_with('@') || text.starts_with("/workspace add ") || text.starts_with("/workspace remove ") => "workspace_paths",
         SessionAction::WorkspacePaths => return Err("Choose a directory after /workspace add or /workspace remove.".into()),
@@ -2563,7 +2608,7 @@ fn cancel_children(sessions: &Sessions, parent: &str) -> Result<(), String> {
     result
 }
 
-fn cancel_one(sessions: &Sessions, id: &str) -> Result<(), String> {
+pub(crate) fn cancel_one(sessions: &Sessions, id: &str) -> Result<(), String> {
     sessions.recovery.cancel(id);
     let Some(live) = sessions.live.lock().unwrap().get(id).cloned() else { return Ok(()) };
     let adapter = live.agent.lock().unwrap().clone();
@@ -3029,6 +3074,9 @@ async fn start_or_get(live: &Arc<Live>, meta: &SessionMeta, launch: &Launch, war
         // An earlier start may have advertised pickers already. Only this adapter's count.
         let before = live.state.lock().unwrap().config_version;
         let adapter = start_agent(live, meta, launch).await?;
+        if let Agent::Codex(codex) = &adapter {
+            codex.restore_app_context(live.state.lock().unwrap().app_notes.clone());
+        }
         let initial = live.starting_mode.lock().unwrap().clone();
         if let Some(mode) = initial {
             // Kiro has no intermediate automatic mode. A provider default must
@@ -3568,7 +3616,7 @@ mod tests {
 
     #[test]
     fn memory_documents_are_either_lossless_or_withheld_completely() {
-        let reply = |path: &str, text: &str| SessionReply { document: Some(MemoryDocument { ticket: 1, path: path.into(), content: text.into() }), ..Default::default() }.redacted();
+        let reply = |path: &str, text: &str| SessionReply { document: Some(MemoryDocument { ticket: 1, title: None, path: path.into(), content: text.into() }), ..Default::default() }.redacted();
         let plain = "\u{feff}# Rules\r\n\r\nKeep this space.  \r\n";
         let private = "ghp_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO";
         assert_eq!(reply("/memo.md", plain).document.unwrap().content, plain);
@@ -3688,6 +3736,7 @@ mod tests {
                 .register::<previous::PreviousRow>()
                 .register::<previous::PreviousRole>()
                 .register::<SessionAction>()
+                .register::<crate::thread::RewindScope>()
                 .register::<HandoffOptions>()
                 .register::<ade_core::event::ThreadTransfer>()
                 .register::<ade_core::event::MoveDestination>()

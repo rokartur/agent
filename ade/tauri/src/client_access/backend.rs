@@ -83,8 +83,8 @@ pub trait Backend: Send + Sync + 'static {
 pub(super) const LIMIT: Duration = Duration::from_secs(60);
 /// Starting an agent, or asking it to do something, takes longer.
 pub(super) const AGENT_LIMIT: Duration = Duration::from_secs(180);
-/// A guide is a side turn of the session's agent.
-const GUIDE_LIMIT: Duration = Duration::from_secs(600);
+/// A guide is a side turn of the session's agent, and a summary waits for its model.
+const MODEL_LIMIT: Duration = Duration::from_secs(600);
 
 pub struct App {
     pub(super) app: AppHandle,
@@ -358,8 +358,23 @@ struct Draft {
 struct Rewind {
     id: String,
     nth: usize,
-    files: bool,
+    scope: Option<crate::thread::RewindScope>,
+    /// What clients sent before `scope`, and still send for these two: whether the files go back with the conversation.
+    files: Option<bool>,
     expected: String,
+}
+
+/// The scope a client asked for. A request with both fields or neither is refused, so files never go back by a guess.
+fn asked_rewind(params: Value) -> Result<(String, usize, crate::thread::RewindScope, String), Failure> {
+    use crate::thread::RewindScope;
+    let Rewind { id, nth, scope, files, expected } = read(params)?;
+    let scope = match (scope, files) {
+        (Some(scope), None) => scope,
+        (None, Some(true)) => RewindScope::Both,
+        (None, Some(false)) => RewindScope::Conversation,
+        _ => return Err(Failure::Params("Say what the rewind restores, as `scope` or as `files`.".into())),
+    };
+    Ok((id, nth, scope, expected))
 }
 
 #[derive(Deserialize)]
@@ -870,7 +885,7 @@ impl Backend for App {
             }
             "forge_guide" => {
                 let ForgeGuide { id, number } = read(params)?;
-                written(wait(GUIDE_LIMIT, async move { crate::forge::forge_guide(app.state(), id, number, None).await }))
+                written(wait(MODEL_LIMIT, async move { crate::forge::forge_guide(app.state(), id, number, None).await }))
             }
             "link_session" | "unlink_session" => {
                 let ForgeOne { id, kind, number } = read(params)?;
@@ -939,8 +954,13 @@ impl Backend for App {
                 written(crate::thread::save_draft(app, id, draft, attachments, previous, previous_attachments, fresh))
             }
             "rewind_session" => {
-                let Rewind { id, nth, files, expected } = read(params)?;
-                written(wait(AGENT_LIMIT, async move { crate::thread::rewind_session(app, id, nth, files, expected).await }))
+                let (id, nth, scope, expected) = asked_rewind(params)?;
+                let limit = if scope == crate::thread::RewindScope::Summary { MODEL_LIMIT } else { AGENT_LIMIT };
+                written(wait(limit, async move { crate::thread::rewind_session(app, id, nth, scope, expected).await }))
+            }
+            "cancel_rewind" => {
+                let OfSession { id } = read(params)?;
+                written(crate::thread::cancel_rewind(app, id))
             }
             "continue_after_setup" => {
                 let OfSession { id } = read(params)?;
@@ -1092,6 +1112,22 @@ mod tests {
         store.save_session(SessionMeta { private: true, ..session("hidden-child", &project, "open", 20) }).unwrap();
         store.save_session(SessionMeta { command: words(&["agent", "serve", "--no-session"]), ..session("secret", &private_project, "", 10) }).unwrap();
         (store, project, private_project)
+    }
+
+    #[test]
+    fn a_rewind_reads_the_request_of_an_earlier_page_and_never_guesses() {
+        use crate::thread::RewindScope;
+        let asked = |more: Value| {
+            let mut params = json!({"id": "open", "nth": 1, "expected": "two"});
+            params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            asked_rewind(params).ok().map(|(_, _, scope, _)| scope)
+        };
+        assert_eq!([asked(json!({"files": true})), asked(json!({"files": false}))], [Some(RewindScope::Both), Some(RewindScope::Conversation)]);
+        assert_eq!(
+            [asked(json!({"scope": "both"})), asked(json!({"scope": "code"})), asked(json!({"scope": "summary"}))],
+            [Some(RewindScope::Both), Some(RewindScope::Code), Some(RewindScope::Summary)]
+        );
+        assert_eq!([asked(json!({})), asked(json!({"scope": "code", "files": true})), asked(json!({"scope": "all"}))], [None, None, None]);
     }
 
     #[test]

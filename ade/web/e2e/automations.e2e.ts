@@ -130,6 +130,77 @@ test("a task made on its page is kept under the app's data folder and runs in a 
   await app.quit();
 });
 
+test("CMD-91 the next run of a task moves once or is skipped, a past time is refused and the schedule goes on", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: fakeAgent() }]);
+  const app = await launch(home, FAST);
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+  const trigger = { type: "fixed_time", time_of_day: "09:00", weekdays: [] };
+  await invoke(app.page, "automation_task_save", {
+    draft: {
+      id: null,
+      title: "Daily check",
+      prompt: "Say what changed.",
+      trigger,
+      thread: null,
+      thread_mode: "new_thread",
+      send_mode: "queue",
+      project: home,
+      command: fakeAgent(),
+      workflow: null,
+      concurrency: null,
+      secret: null,
+    },
+  });
+  type Task = { id: string; next_run_at: number; trigger: unknown; run_count: number };
+  const task = async () => ((await invoke(app.page, "automations_view")) as { tasks: Task[] }).tasks[0]!;
+  const DAY = 86_400_000;
+  const first = (await task()).next_run_at;
+  const settings = await openSettings(app.page, "Scheduled tasks");
+  const row = settings.getByRole("group", { name: "Daily check" });
+  const upcoming = settings.getByRole("list", { name: "Upcoming runs" });
+  const times = () =>
+    upcoming.locator("time").evaluateAll((all) => all.map((one) => Date.parse(one.getAttribute("datetime")!)));
+  await expect.poll(async () => (await times())[0]).toBe(first);
+  await expect(upcoming.getByRole("listitem").first()).toContainText("Daily check");
+  expect((await times()).length).toBeGreaterThanOrEqual(7);
+
+  await row.getByRole("button", { name: "Postpone…" }).click();
+  const dialog = app.page.getByRole("dialog", { name: "Postpone Daily check" });
+  const time = dialog.getByLabel(/^New time/);
+  await time.fill("2020-01-01T09:00");
+  await dialog.getByRole("button", { name: "Postpone", exact: true }).click();
+  await expect(dialog.locator('[aria-hidden="true"]').filter({ hasText: "Pick a time in the future." })).toBeVisible();
+  expect((await task()).next_run_at, "a refused time changes nothing").toBe(first);
+  // Two hours after the scheduled run, as a clock on this computer shows it.
+  const moved = first + 7_200_000;
+  await time.fill(
+    await app.page.evaluate((at) => {
+      const two = (value: number) => String(value).padStart(2, "0");
+      const date = new Date(at);
+      return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}`;
+    }, moved),
+  );
+  await dialog.getByRole("button", { name: "Postpone", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await task()).toMatchObject({ next_run_at: moved, trigger, run_count: 0 });
+  await expect.poll(async () => (await times())[0]).toBe(moved);
+  const after = (await times())[1]!;
+  // A day with a clock change is an hour longer or shorter.
+  expect(Math.abs(after - (first + DAY)), "the schedule itself did not move").toBeLessThanOrEqual(3_600_000);
+
+  await row.getByRole("button", { name: "Skip next" }).click();
+  await expect.poll(async () => (await task()).next_run_at).toBe(after);
+  await expect.poll(async () => (await times())[0]).toBe(after);
+  expect(await task()).toMatchObject({ trigger, run_count: 0 });
+  await row.getByRole("switch", { name: "Daily check enabled" }).click();
+  await expect(row.getByRole("button", { name: "Skip next" })).toBeDisabled();
+  await expect(upcoming).toHaveCount(0);
+  await app.quit();
+});
+
 test("the webhook listener is off until its switch is turned, answers on 127.0.0.1, and a request starts the task", async ({
   launch,
 }) => {
@@ -490,7 +561,8 @@ test("AUTO-09 TypeScript checkpoints survive relaunch and a disabled interval, t
   launch,
 }) => {
   const home = newHome();
-  const cli = resolve(process.env.ADE_AGENT_CLI ?? "../../cli/target/debug/agent");
+  const exe = process.platform === "win32" ? ".exe" : "";
+  const cli = resolve(process.env.ADE_AGENT_CLI ?? `../../cli/target/debug/agent${exe}`);
   expect(existsSync(cli)).toBe(true);
   const env = { ...FAST, PATH: dirname(cli) };
   seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: fakeAgent() }]);

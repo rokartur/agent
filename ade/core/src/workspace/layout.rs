@@ -180,10 +180,10 @@ fn custom_create(project: &Path, folder: &Path, repos: &[PathBuf], base: &str, i
     let names = expected.iter().map(|(rel, _)| rel.as_str()).collect::<Vec<_>>().join("\n");
     let parent = folder.parent().ok_or("Missing parent for layout.")?;
     std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    let location = parent.canonicalize().map_err(|error| error.to_string())?.join(id);
+    let location = crate::workspace::canonicalize(parent).map_err(|error| error.to_string())?.join(id);
     let result = custom::execute(text, project, folder, &branch, base, &names, Some(control.cancellation()));
     let valid = |(rel, tree): &(String, Worktree)| -> Result<(), String> {
-        if !tree.path.canonicalize().is_ok_and(|path| path == location.join(rel)) {
+        if !crate::workspace::canonicalize(&tree.path).is_ok_and(|path| path == location.join(rel)) {
             return Err(format!("Expected a linked worktree in {}.", tree.path.display()));
         }
         custom::validate(tree)
@@ -225,22 +225,25 @@ pub fn discard_project_layout(root: &Path, project: &Path, layout: &Layout, conf
         return Ok(Discard::Confirm(risk));
     }
     if let Some(text) = custom::checked(root, project, layers, custom::REMOVE)? {
+        check_removal(root, layout, layers)?;
         let first = layout.repos.first().ok_or("No linked worktrees.")?;
         let names = layout.repos.iter().map(|entry| entry.rel.as_str()).collect::<Vec<_>>().join("\n");
         let folder = Path::new(&layout.root);
-        let original = folder.canonicalize().map_err(|error| error.to_string())?;
+        let original = crate::workspace::canonicalize(folder).map_err(|error| error.to_string())?;
+        let removing = Removing::begin(folder)?;
+        removing.vacate()?;
         custom::execute(&text, project, folder, &first.worktree.branch, &first.worktree.start_from, &names, None)?;
         if !folder.exists() {
             return Ok(Discard::Removed(None));
         }
-        if !folder.symlink_metadata().is_ok_and(|info| info.is_dir()) || !folder.canonicalize().is_ok_and(|path| path == original) {
+        if !folder.symlink_metadata().is_ok_and(|info| info.is_dir()) || !crate::workspace::canonicalize(folder).is_ok_and(|path| path == original) {
             return Err("The layout folder changed. Review it before continuing.".into());
         }
         let mut remaining = layout.clone();
         remaining.repos.retain(|entry| Path::new(&entry.worktree.path).exists());
         for entry in &remaining.repos {
             let now = Worktree::of(Path::new(&entry.worktree.path))?;
-            if !now.path.canonicalize().is_ok_and(|path| path == original.join(&entry.rel))
+            if !crate::workspace::canonicalize(&now.path).is_ok_and(|path| path == original.join(&entry.rel))
                 || !now.made_by_ade()
                 || now.branch != entry.worktree.branch
                 || !same_dir(&now.repo, Path::new(&entry.worktree.repo))
@@ -248,6 +251,7 @@ pub fn discard_project_layout(root: &Path, project: &Path, layout: &Layout, conf
                 return Err("The layout changed during removal. Review it before continuing.".into());
             }
         }
+        drop(removing);
         return discard_layout(root, &remaining, confirmed, layers);
     }
     discard_layout(root, layout, confirmed, layers)
@@ -258,7 +262,7 @@ pub fn discard_project_layout(root: &Path, project: &Path, layout: &Layout, conf
 /// chosen or not: a link to a folder with an unchosen one would reach its main checkout. A link whose target leaves
 /// the project, a hidden entry, and the folder the layout itself lives in are left out.
 fn link_the_rest(project: &Path, folder: &Path, repos: &[PathBuf], links: &mut Vec<String>, warnings: &mut Vec<String>) -> Result<(), String> {
-    let inside = project.canonicalize().map_err(|error| format!("Cannot read {}: {error}", project.display()))?;
+    let inside = crate::workspace::canonicalize(project).map_err(|error| format!("Cannot read {}: {error}", project.display()))?;
     let holds_repo = |dir: &Path| repos.iter().any(|repo| repo.starts_with(dir) && repo != dir);
     let mut link_dir = |from: &Path, to: &Path, prefix: &str| -> Result<(), String> {
         for entry in std::fs::read_dir(from).map_err(|error| format!("Cannot read {}: {error}", from.display()))?.flatten() {
@@ -275,7 +279,7 @@ fn link_the_rest(project: &Path, folder: &Path, repos: &[PathBuf], links: &mut V
                 continue;
             }
             let label = format!("{prefix}{}", name.to_string_lossy());
-            if !path.canonicalize().is_ok_and(|real| real.starts_with(&inside)) {
+            if !crate::workspace::canonicalize(&path).is_ok_and(|real| real.starts_with(&inside)) {
                 warnings.push(format!("{label} leads outside the project folder and is not linked."));
                 continue;
             }
@@ -318,17 +322,17 @@ pub fn load_with_layers(root: &Path, project: &Path, folder: &Path, layers: &Lay
     if !managed_worktree_folder(root, project, folder) || folder.components().any(|part| matches!(part, std::path::Component::ParentDir)) || !folder.is_dir() {
         return Err(format!("{} is not a layout folder of {}.", folder.display(), project.display()));
     }
-    let inside = folder.canonicalize().map_err(|error| format!("Cannot read {}: {error}", folder.display()))?;
+    let inside = crate::workspace::canonicalize(folder).map_err(|error| format!("Cannot read {}: {error}", folder.display()))?;
     let mut repos = Vec::new();
     let mut roots: Vec<PathBuf> = project_repos(project, layers)?.into_iter().map(|choice| PathBuf::from(choice.path)).collect();
     for dir in layers.project["previousAttachedFolders"].as_array().into_iter().flatten().filter_map(Value::as_str).map(PathBuf::from) {
-        if !roots.contains(&dir) && dir.canonicalize().is_ok_and(|real| real == dir) && dir.join(".git").symlink_metadata().is_ok_and(|info| info.is_dir()) {
+        if !roots.contains(&dir) && crate::workspace::canonicalize(&dir).is_ok_and(|real| real == dir) && dir.join(".git").symlink_metadata().is_ok_and(|info| info.is_dir()) {
             roots.push(dir);
         }
     }
     for repo in roots {
         for listed in super::plan::list_worktrees(&repo)? {
-            let Ok(real) = listed.path.canonicalize() else { continue };
+            let Ok(real) = crate::workspace::canonicalize(&listed.path) else { continue };
             let Ok(rel) = real.strip_prefix(&inside) else { continue };
             if let Ok(worktree) = Worktree::of(&listed.path)
                 && worktree.made_by_ade()
@@ -353,6 +357,11 @@ pub fn at_risk_of(layout: &Layout) -> Result<Vec<String>, String> {
     Ok(risk)
 }
 
+/// Refuses when a repository's own cleanup script or remove command does, before a removal ends or changes anything.
+fn check_removal(root: &Path, layout: &Layout, layers: &Layers) -> Result<(), String> {
+    layout.repos.iter().try_for_each(|repo| removal_commands(&Worktree::of(Path::new(&repo.worktree.path))?, None, root, layers).map(drop))
+}
+
 /// Removes the layout like `discard` does one worktree: with its risks unconfirmed it removes nothing and returns them.
 /// The links go with the folder, and never what they lead to.
 pub fn discard_layout(root: &Path, layout: &Layout, confirmed: &[String], layers: &Layers) -> Result<Discard, String> {
@@ -360,6 +369,11 @@ pub fn discard_layout(root: &Path, layout: &Layout, confirmed: &[String], layers
     if risk.iter().any(|item| !confirmed.contains(item)) {
         return Ok(Discard::Confirm(risk));
     }
+    check_removal(root, layout, layers)?;
+    let folder = Path::new(&layout.root);
+    // A session of several repositories runs in the layout's own folder.
+    let removing = Removing::begin(folder)?;
+    removing.vacate()?;
     let mut notice = None;
     for repo in layout.repos.iter().rev() {
         let worktree = Worktree::of(Path::new(&repo.worktree.path))?;
@@ -372,13 +386,16 @@ pub fn discard_layout(root: &Path, layout: &Layout, confirmed: &[String], layers
             Discard::Confirm(more) => return Ok(Discard::Confirm(more)),
         }
     }
-    let folder = Path::new(&layout.root);
     // Only links and the folders that held repositories are left: take them away, a link as itself.
-    remove_links(folder);
+    if let Err(error) = remove_links(folder) {
+        let left = format!("The worktrees were removed, but the folder {} is still there: {error}", folder.display());
+        notice = Some(notice.map_or_else(|| left.clone(), |notice| format!("{notice}\n{left}")));
+    }
     Ok(Discard::Removed(notice))
 }
 
-fn remove_links(dir: &Path) {
+/// An error says why `dir` itself stays, such as a file in it that is not a link.
+fn remove_links(dir: &Path) -> std::io::Result<()> {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();
         match entry.file_type() {
@@ -388,12 +405,11 @@ fn remove_links(dir: &Path) {
                 #[cfg(windows)]
                 let _ = std::fs::remove_dir(&path).or_else(|_| std::fs::remove_file(&path));
             }
-            Ok(kind) if kind.is_dir() => remove_links(&path),
+            Ok(kind) if kind.is_dir() => drop(remove_links(&path)),
             _ => {}
         }
     }
-    // Empty now, or it holds something that is not a link and stays.
-    let _ = std::fs::remove_dir(dir);
+    std::fs::remove_dir(dir)
 }
 
 #[cfg(test)]
@@ -444,6 +460,25 @@ done"#;
         assert!(folder.join("removed").exists());
         assert!(!Path::new(&layout.root).exists());
     }
+
+    #[test]
+    fn a_project_layout_is_not_removed_while_a_repositorys_own_command_waits_for_approval() {
+        let folder = folder_with_repos("wt-layout-unapproved", &["api", "web"]);
+        let root = folder.join("app");
+        let layout = make(&folder, &["api", "web"], "main", "s1").unwrap();
+        let remove = |command: &str| serde_json::json!({"worktreeLayout": {"remove": command}}).to_string();
+        std::fs::write(folder.join("t3.json"), remove("echo removed> removed")).unwrap();
+        custom::allow(&root, &folder, custom::REMOVE, "echo removed> removed").unwrap();
+        std::fs::write(folder.join("web/t3.json"), remove("echo own")).unwrap();
+        assert!(!vacated(&crate::workspace::canonicalize(&layout.root).unwrap()));
+        let discard = || discard_project_layout(&root, &folder, &layout, &[], &Layers::default());
+        assert!(discard().unwrap_err().contains("Review and approve worktreeLayout.remove"));
+        assert!(!folder.join("removed").exists() && !vacated(&crate::workspace::canonicalize(&layout.root).unwrap()));
+        std::fs::remove_file(folder.join("web/t3.json")).unwrap();
+        assert_eq!(discard().unwrap(), Discard::Removed(None));
+        assert!(folder.join("removed").exists());
+    }
+
     // WT-30
     #[test]
     fn a_layout_has_a_worktree_of_each_chosen_repository_on_the_same_branch_name() {
@@ -567,5 +602,36 @@ done"#;
         for repo in ["api", "web"] {
             assert!(!git(&folder.join(repo), &["branch", "--list"]).unwrap().contains("ade/s1"), "{repo}");
         }
+    }
+
+    #[test]
+    fn a_discarded_layout_says_that_its_folder_stays_for_a_file_in_it() {
+        let folder = folder_with_repos("wt-layout-stays", &["api", "web"]);
+        let layout = make(&folder, &["api", "web"], "main", "s1").unwrap();
+        let note = Path::new(&layout.root).join("note.txt");
+        std::fs::write(&note, "mine").unwrap();
+        let Discard::Removed(Some(notice)) = discard_layout(&folder.join("app"), &layout, &[], &Layers::default()).unwrap() else { panic!("nothing said") };
+        assert!(notice.contains(&format!("the folder {} is still there", layout.root)), "{notice}");
+        assert!(note.exists() && !Path::new(&layout.root).join("api").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_layout_that_a_program_runs_in_keeps_its_worktrees_until_it_ends() {
+        let folder = folder_with_repos("wt-layout-held", &["api", "web"]);
+        let layout = make(&folder, &["api", "web"], "main", "s1").unwrap();
+        let root = Path::new(&layout.root);
+        assert!(!vacated(root));
+        let mut held = std::process::Command::new("ping").args(["-n", "120", "127.0.0.1"]).current_dir(root).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        // It opens its folder as it starts, before it prints.
+        std::io::Read::read_exact(held.stdout.as_mut().unwrap(), &mut [0]).unwrap();
+        let discard = || discard_layout(&folder.join("app"), &layout, &[], &Layers::default());
+        let error = discard().unwrap_err();
+        held.kill().unwrap();
+        held.wait().unwrap();
+        assert!(error.contains("Nothing was removed") && root.join("api/f").exists() && root.join("web/f").exists(), "{error}");
+        assert!(vacated(&super::super::canonicalize(root).unwrap()), "the app ends the sessions of the layout's folder");
+        assert_eq!(discard().unwrap(), Discard::Removed(None));
+        assert!(!root.exists());
     }
 }

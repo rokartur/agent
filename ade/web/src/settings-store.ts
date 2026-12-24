@@ -2,8 +2,9 @@
 // Labs preferences and warning, whether closing a terminal asks first, and how a thread reads (how a reply shows
 // while its turn runs, whether code wraps, whether math is typeset, where a thread opens). One versioned document in
 // localStorage, read tolerantly so a newer build's
-// fields and values survive an older one, and shared by every window of the app. Keys a project can override stay in
-// settings.json and the project's own settings, written through `ipc.ts`; the sidebar's device preferences, its
+// fields and values survive an older one, and shared by every window of the app. A key goes here when only a window
+// reads it (ADR 0010); what the computer itself reads, or a project can override, stays in settings.json and the
+// project's own settings, written through `ipc.ts`; the sidebar's device preferences, its
 // optional links among them, are the sidebar's own (`sidebar-prefs.ts`).
 import { useSyncExternalStore } from "react";
 import type { FollowUp, SendShortcut } from "./composer-send";
@@ -33,6 +34,8 @@ export interface DevicePreferences {
   readonly followUpOverride: boolean;
   /** "system", a locale code, or null while this device has not chosen and `Settings.language` decides. */
   readonly language: string | null;
+  /** Whether the thread details card shows beside a chat, or null while this device has not chosen. */
+  readonly threadDetails: boolean | null;
   readonly timestampFormat: TimestampFormat;
   readonly proactivePanelsEnabled: boolean;
   readonly broadcastMode: boolean;
@@ -69,6 +72,7 @@ export const DEFAULT_DEVICE_PREFERENCES: DevicePreferences = Object.freeze({
   screenReaderAnnouncements: "status",
   screenReaderWindowTitle: false,
   language: null,
+  threadDetails: null,
   sendShortcut: null,
   effortDisplay: "label",
   showSkillsInSlashMenu: true,
@@ -124,6 +128,7 @@ export function parseDevicePreferences(text: string | null | undefined): {
     followUpBehavior,
     followUpOverride,
     language,
+    threadDetails,
     timestampFormat,
     proactivePanelsEnabled,
     broadcastMode,
@@ -152,6 +157,7 @@ export function parseDevicePreferences(text: string | null | undefined): {
     preferences: {
       // An unknown code is kept as written: the locale resolver falls back, and the build that wrote it reads it again.
       language: typeof language === "string" && language.trim() ? language.trim() : null,
+      threadDetails: typeof threadDetails === "boolean" ? threadDetails : null,
       timestampFormat: TIMESTAMP_FORMATS.includes(timestampFormat as TimestampFormat)
         ? (timestampFormat as TimestampFormat)
         : DEFAULT_DEVICE_PREFERENCES.timestampFormat,
@@ -323,6 +329,7 @@ const RESTORED: readonly (readonly [keyof DevicePreferences, string])[] = [
   ["screenReaderAnnouncements", "Screen reader announcements"],
   ["screenReaderWindowTitle", "Turn status in window title"],
   ["language", "Language"],
+  ["threadDetails", "Thread details"],
   ["timestampFormat", "Time format"],
   ["proactivePanelsEnabled", "Open the Subagents panel automatically"],
   ["broadcastMode", "Broadcast mode"],

@@ -3,11 +3,12 @@
 // Adapted from T3 Code, apps/web/src/components/settings/SettingsScopeSentence.tsx and SettingInheritance.tsx at
 // 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
-// T3 Code picks an environment and a project from two menus; ADE has this device and the chat's project, so the two
-// are tabs, as the page had them.
+// T3 Code picks an environment and a project from two menus; while no computer is linked ADE has this device and the
+// chat's project alone, so the two are tabs, as the page had them. With linked computers the scopes are one menu
+// (settings-hosts-view.tsx), handed in as `menu`.
 import "./settings-page.css";
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { useTranslation } from "./internationalization";
 import { SettingsIcon } from "./settings-icons";
 import type { FieldInheritance } from "./settings-inheritance";
@@ -22,6 +23,7 @@ export function SettingsScope({
   projectScope,
   select,
   notice,
+  menu,
 }: {
   /** The chat's project, when it has one. */
   project: string | undefined;
@@ -29,6 +31,8 @@ export function SettingsScope({
   select: (project: boolean) => void;
   /** Where a change is saved, in the words of `settings_view`. */
   notice?: string;
+  /** Takes the place of the tabs. */
+  menu?: ReactNode;
 }) {
   const t = useTranslation();
   const move = (event: KeyboardEvent<HTMLElement>) => {
@@ -48,10 +52,12 @@ export function SettingsScope({
     <div className="settings-scope">
       <div className="settings-scope-sentence">
         <span>{t("Applying settings for")}</span>
-        <span role="tablist" aria-label={t("Scope")} className="settings-scope-tabs" onKeyDown={move}>
-          <ScopeTab label={t("This device")} selected={!projectScope} onSelect={() => select(false)} />
-          {project && <ScopeTab label={folderName(project)} selected={projectScope} onSelect={() => select(true)} />}
-        </span>
+        {menu ?? (
+          <span role="tablist" aria-label={t("Scope")} className="settings-scope-tabs" onKeyDown={move}>
+            <ScopeTab label={t("This device")} selected={!projectScope} onSelect={() => select(false)} />
+            {project && <ScopeTab label={folderName(project)} selected={projectScope} onSelect={() => select(true)} />}
+          </span>
+        )}
       </div>
       <p className="settings-scope-notice">{notice}</p>
     </div>

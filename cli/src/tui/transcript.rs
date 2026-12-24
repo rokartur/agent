@@ -96,7 +96,8 @@ pub(super) fn render_item_opts(item: &Item, width: usize, expanded: bool, thinki
         Item::Tool { name, input, result, progress, calls, .. } => {
             let mut lines = render_tool_opts(name, input, result.as_ref(), width, expanded, inline_diffs, cwd);
             // A script's calls go between its code and its result.
-            let at = lines.iter().position(|line| line.first().is_some_and(|lead| lead.text == "  ⎿ ")).unwrap_or(lines.len());
+            let lead = span("  ⎿ ", MUTED).text;
+            let at = lines.iter().position(|line| line.first().is_some_and(|first| first.text == lead)).unwrap_or(lines.len());
             let rows = calls.iter().flat_map(|call| render_item_opts(call, width.saturating_sub(2), expanded, thinking_shown, inline_diffs, cwd)).map(|row| [vec![span("  ", PLAIN)], row].concat());
             lines.splice(at..at, rows);
             if let Some(progress) = progress.as_ref().filter(|_| result.is_none()) {

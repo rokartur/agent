@@ -5,7 +5,6 @@
 //! What the host guards with a confirmation, every merge and every approving review need the user: the tool files a
 //! request (`Approval`) with the commit it was made for, and `decide` does exactly that and nothing newer.
 
-use std::path::Path;
 use std::sync::Mutex;
 
 use ade_core::bots::{self as core, Action, Approval, Bot, BotState, Job, JobState, Kind, Link, Memory, Scope, Source, Version};
@@ -1121,7 +1120,7 @@ fn number_of(url: &str) -> Option<u64> {
 }
 
 fn same_folder(one: &str, other: &str) -> bool {
-    let real = |path: &str| Path::new(path).canonicalize().unwrap_or_else(|_| path.into());
+    let real = |path: &str| ade_core::workspace::canonicalize(path).unwrap_or_else(|_| path.into());
     one == other || real(one) == real(other)
 }
 

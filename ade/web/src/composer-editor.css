@@ -219,6 +219,31 @@
   flex-wrap: nowrap;
 }
 
+/* The first lines of the paste whose tag the caret is at, over the field. A low window has no room for it. */
+.composer-paste-preview {
+  order: 1;
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 4px 4px 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px var(--composer-outline);
+  font: 400 12px/18px var(--window-font, system-ui);
+  color: var(--text-muted);
+}
+.composer-paste-preview > pre {
+  overflow: hidden;
+  margin: 0;
+  font: 400 12px/18px var(--font-mono);
+  color: var(--foreground);
+  text-overflow: ellipsis;
+}
+@media (max-height: 480px) {
+  .composer-paste-preview {
+    display: none;
+  }
+}
+
 /* The language of the code block the caret is in: a control over the field's corner. */
 .composer-code-language-slot {
   position: absolute;
@@ -266,4 +291,10 @@
 }
 .composer-suggestion > button:hover kbd {
   color: var(--foreground);
+}
+/* The CLI's `/vim`: which mode the keys are in. */
+.composer-vim {
+  padding: 2px 4px 0;
+  font: 500 11px/16px var(--code-font, ui-monospace, monospace);
+  color: var(--text-muted);
 }

@@ -11,9 +11,11 @@ import {
   foldLive,
   mentions,
   openRequest,
+  outputDiff,
   promptComments,
   singleChoice,
   storedThread,
+  type LiveThread,
   type Row,
 } from "./thread";
 import { finishedBlocks, splitBlocks } from "./thread-view";
@@ -281,6 +283,15 @@ test("a late input reaches its call, and the agent's own mode change gets a divi
   expect(shown(rows).slice(1)).toEqual(["divider: Mode: ask"]);
 });
 
+test("/clear puts New session where another handoff names its agents, and an app's note shows nothing", () => {
+  const rows = fold([
+    { type: "app_context", call: "c1", text: "Row 2 is picked" },
+    { type: "handoff", from: "Codex", to: "Codex" },
+    { type: "handoff", from: "Codex", to: "Codex", fresh: true },
+  ]);
+  expect(shown(rows)).toEqual(["divider: Handed off from Codex to Codex", "divider: New session"]);
+});
+
 test("the agent's replay replaces the prompts ADE typed into a TUI", () => {
   const rows = fold([
     { type: "user", text: "typed", attachments: [] },
@@ -376,6 +387,22 @@ test("a diff preview keeps the changed lines and two around them", () => {
   expect(diffLines(old, old)).toEqual([]);
 });
 
+test("an edit's output is a diff only when every row has a mark and an anchor", () => {
+  const output = " ...\n aBcD│2\n-eFgH│3\n+iJkL│three\n ...\n\n[1 error in pears.ts]\n- fix it";
+  expect(outputDiff(output)).toEqual([
+    [" ", "..."],
+    [" ", "2"],
+    ["-", "3"],
+    ["+", "three"],
+    [" ", "..."],
+  ]);
+  expect(outputDiff("-aBcD│a\u2028b\n+eFgH│a\rb")).toEqual([
+    ["-", "a\u2028b"],
+    ["+", "a\rb"],
+  ]);
+  for (const other of ["", "- one\n- two", " aBcD│2", "+aBcD│2\nWrote 1 line"]) expect(outputDiff(other)).toEqual([]);
+});
+
 test("mentions are files, skills and session links", () => {
   const found = mentions(
     "look at @src/main.rs, and @ade/Cargo.toml @opus with $review-pr, see ade://session/abc. Costs $5",
@@ -401,7 +428,7 @@ test("a prompt from diff comments reads back as its comments, a typed one as non
 test("live records fold once: those a refetch already holds are skipped, and a turn's bounds set working", () => {
   const record = (seq: number, event: Event) => ({ seq, at: seq, event });
   const stored = storedThread([record(0, { type: "user", text: "go", attachments: [] })], null);
-  let live = { thread: stored, seq: 0, working: false };
+  let live: LiveThread = { thread: stored, seq: 0, working: false };
   live = foldLive(live, [record(0, { type: "user", text: "go", attachments: [] }), record(1, { type: "turn_start" })]);
   expect(live.working).toBe(true);
   live = foldLive(live, [record(2, { type: "agent_text", text: "done" })]);
@@ -409,8 +436,24 @@ test("live records fold once: those a refetch already holds are skipped, and a t
     record(2, { type: "agent_text", text: "done" }),
     record(3, { type: "turn_end", stop_reason: "end_turn", tokens: null }),
   ]);
-  expect(live.working).toBe(false);
+  expect(live).toMatchObject({ working: false, ended: 1 });
+  // The turns of a replay ended before; one that ends in a later batch may still be of them.
+  const end: Event = { type: "turn_end", stop_reason: "end_turn", tokens: null };
+  const again = foldLive(live, [record(4, { type: "replay" }), record(5, { type: "turn_start" }), record(6, end)]);
+  expect(foldLive(again, [record(7, { type: "turn_start" }), record(8, end)]).ended).toBe(1);
   expect(shown(live.thread.rows).filter((row) => !row.startsWith("footer"))).toEqual(["user: go", "text: done"]);
+});
+
+test("a whole turn that comes at once has the usage limits read again", () => {
+  // The view reads them again when this number or `working` changes, and here nobody sees it work.
+  const turn: Event[] = [{ type: "turn_start" }, { type: "turn_end", stop_reason: "end_turn", tokens: null }];
+  const before = { thread: emptyThread, seq: -1, working: false };
+  const after = foldLive(
+    before,
+    turn.map((event, seq) => ({ seq, at: seq, event })),
+  );
+  expect(after.working).toBe(false);
+  expect(after.thread.limitsRevision).not.toBe(before.thread.limitsRevision);
 });
 
 test("the last usage report is the context window the composer's meter shows", () => {

@@ -4,14 +4,14 @@
 
 Wiersz: VOX-11
 
-Data: 2026-12-23
+Data: 2026-12-24
 
-Rewizja: gałąź `ade-w2-voice`, commity `3fb9c511`, `84cb9d5e` i `9cfab54c` (ostatni zmienia tylko CI). Aplikacja 0.1.138.
+Rewizja: gałąź `ade-w2-voice`, commity `3fb9c511`, `84cb9d5e` i `9cfab54c` (ostatni zmienia tylko CI). Aplikacja 0.1.138. Późniejsze przebiegi: 0e5d347d i 1bd2e805 w CI, 5c428a19 na Studio.
 
 - macOS arm64 (Mac Studio), podpisana paczka debug, program `ade-tauri` SHA-256 `c79ad89f90dab81354a24d2c6d29947df22101d41aa3566f781eca76d0cb003c`.
 - Linux arm64 (Docker, bez sieci w fazie testu), paczka release `ADE-linux-aarch64.tar.gz` SHA-256 `ea5f322173de55a41bcd6cad65accfb510c768ba95545c52b160a37065ccead5`, program `ade-tauri` SHA-256 `e8137cd849cd92cdf30f5221935409c87eb739226c3fee383ac684fe52217a18`, zbudowana z tych samych źródeł przed commitem.
 
-Wynik: spełnione na macOS arm64, razem z przypadkiem brzegowym. Na Linuksie arm64 stronę i estymację sprawdzono w aplikacji, a prawdziwy model w silniku paczki. Windows czeka na CI.
+Wynik: spełnione, razem z przypadkiem brzegowym. Na macOS arm64 prawdziwy model zaznaczał słowa w oknie aplikacji. Na Linuksie i Windows stronę i estymację sprawdzono w aplikacji, a prawdziwy model w silniku paczki.
 
 Test: [`read-aloud-voices.e2e.ts`](../../ade/web/e2e/read-aloud-voices.e2e.ts) (dwa testy „word timing”), [`read-aloud-words.test.ts`](../../ade/web/src/read-aloud-words.test.ts), [`read-aloud-sound.test.ts`](../../ade/web/src/read-aloud-sound.test.ts), testy Rust `speech::engine`, `speech::reading`, `speech::speaker` i `speech::voices` w `ade-tauri`.
 
@@ -74,14 +74,22 @@ Na Linuksie po zmianie sprawdzono stronę i estymację, a prawdziwego modelu Wor
 - Rust i web: te same uruchomienia co w [VOX-10](read-aloud-engines-w2.md#vox-10), razem z dwoma niezwiązanymi błędami opisanymi tam.
 - Wcześniej wykryte i poprawione: kliknięcie słowa w chwili, gdy moduł szukał czasów, czekało na anulowane zapytanie.
 
+### Przebiegi z 2026-12-24
+
+- „the word timing is fetched and deleted in the settings, and one that does not work leaves the estimate”: przeszedł na Windows Server 2025 (przebieg 51465713445, kod 1bd2e805, 15,8 s), na Ubuntu 24.04 x86-64 (przebieg 51427270660, rewizja 0e5d347d, 15,4 s) i na macOS 27.3 na Studio (kod aplikacji 5c428a19, 17,3 s; paczka w [VOX-10](read-aloud-engines-w2.md#przebiegi-z-2026-12-24)). Zaznaczone były wszystkie słowa po kolei, także 設定, 25 i привет.
+- „the real word timing marks each word as it is heard, and estimates the ones not in Latin letters”: przeszedł na tej samej paczce na Studio. Moduł pobrany przez aplikację przesunął zaznaczenie „files” z 2,42 s na 2,89 s, „ends” z 5,35 s na 5,77 s, a „was” z 0,36 s na 1,69 s. 設定, 25 i привет dostały czas z estymacji między sąsiadami.
+- Na macOS w CI ten pierwszy test nie przeszedł na rewizji 0e5d347d. Przyczynę i poprawkę opisuje VOX-10.
+- „VOX-10/11: local system voice selection and non-Latin words without native boundaries” (arabski, głos systemowy bez zdarzeń słów): przeszedł na trzech systemach.
+- Windows x86-64, krok „Voices of the packaged app” przebiegu 51427270660: `a_built_app_finds_the_words_of_real_voices` pobrał prawdziwy model i znalazł osiem słów w kolejności. Pierwsze słowo drugiego zdania zaczęło się w 3,32 s przy końcu ciszy w 3,23 s (Piper) i w 3,82 s przy 3,68 s (Pocket TTS Small), tak jak na macOS. Samo szukanie trwało 2,7–3,1 s.
+
 ### Co było symulowane
 
 - Systemowe okno wyboru pliku z modelem Kokoro.
 - W teście niedziałającego modułu: serwer xAI, który zwracał ton, oraz puste pliki modelu i silnika.
-- Strona była wyciszona. Czas słów porównano z ciszą między zdaniami i z estymacją, nie ze słuchem.
+- Dźwięk szedł do cichego wyjścia. Czas słów porównano z ciszą między zdaniami i z estymacją, nie ze słuchem.
 
 ### Czego nie sprawdzono
 
-- Windows: testy są przygotowane, ale nie zostały uruchomione. Krok „Voices of the packaged app” w `tauri.yml` szuka prawdziwym modelem słów Pipera i Pocket TTS, a `read-aloud-voices.e2e.ts` sprawdza stronę i estymację.
 - Prawdziwego dźwięku z chmury. Moduł dostaje go tą samą drogą co dźwięk lokalny.
-- Procesorów x86-64 i karty graficznej na Linuksie.
+- Zaznaczania słów prawdziwym modelem w oknie aplikacji na Windows i Linuksie.
+- Prawdziwego modelu na Linuksie x86-64 i z kartą graficzną.

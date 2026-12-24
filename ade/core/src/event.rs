@@ -251,6 +251,16 @@ pub enum Event {
         from: String,
         #[serde(default)]
         to: String,
+        /// `/clear`: the same agent starts anew and hears nothing of what came before.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fresh: bool,
+    },
+    /// What the MCP App of call `call` tells the agent with every prompt from now on; empty text takes it back.
+    AppContext {
+        #[serde(default)]
+        call: String,
+        #[serde(default)]
+        text: String,
     },
     /// A child session's final reply, in its parent's log.
     Report {
@@ -483,6 +493,12 @@ pub struct TranscriptPreferences {
     pub expand_tools: bool,
     pub expand_thinking: bool,
     pub copy_on_select: bool,
+    /// Older hosts do not say; their edits stay folded.
+    #[serde(default)]
+    pub inline_diffs: bool,
+    /// The composer edits with Vim's keys (`editor_mode`). Older CLIs do not say.
+    #[serde(default)]
+    pub vim: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -668,6 +684,12 @@ pub fn history<'a>(events: impl IntoIterator<Item = &'a Event>, budget: usize) -
     excerpt("Earlier in this conversation, with another agent session:\n\n", events, budget)
 }
 
+/// The part of `events` an agent may still hear of: what followed the last `/clear`.
+pub fn since_fresh(events: &[Record]) -> &[Record] {
+    let start = events.iter().rposition(|record| matches!(record.event, Event::Handoff { fresh: true, .. })).map_or(0, |at| at + 1);
+    &events[start..]
+}
+
 /// Portable handoffs reserve room for the original request when older history has to be omitted.
 pub fn portable_history<'a>(id: &str, events: impl IntoIterator<Item = &'a Event>, budget: usize) -> String {
     let mut turns = transcript_rows(events, true);
@@ -707,6 +729,19 @@ fn portable_history_prioritizes_the_request_and_recent_partial_output() {
     let tool: Event = serde_json::from_value(serde_json::json!({"type":"tool_update","title":"Build","status":"failed","output":"internal details"})).unwrap();
     let outcome = portable_history("thread-1", [&tool], 1024);
     assert!(outcome.contains("Build (failed)") && !outcome.contains("internal details"));
+}
+
+#[cfg(test)]
+#[test]
+fn a_new_agent_hears_only_what_followed_the_last_clear() {
+    let record = |seq, event| Record { seq, at: 0, event };
+    let user = |text: &str| Event::User { text: text.into(), attachments: Vec::new() };
+    let handoff = |fresh| Event::Handoff { from: "Codex".into(), to: "Codex".into(), fresh };
+    let records = [record(0, user("old")), record(1, handoff(false)), record(2, handoff(true)), record(3, user("new")), record(4, handoff(false))];
+    assert_eq!(since_fresh(&records), &records[3..]);
+    assert_eq!(since_fresh(&records[..2]), &records[..2]);
+    // An ordinary handoff is written as it always was, and an older log reads as one.
+    assert_eq!(serde_json::to_value(handoff(false)).unwrap(), serde_json::json!({"type": "handoff", "from": "Codex", "to": "Codex"}));
 }
 
 /// The coordinator's tasks to start now, name and prompt: not started yet, each task they wait on reported.

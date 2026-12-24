@@ -33,8 +33,11 @@ const tab = (page: Page, key: string) => page.locator(`[data-tab="${key}"]`);
 const active = (page: Page, key: string) => expect(tab(page, key)).toHaveAttribute("aria-selected", "true");
 const menu = async (page: Page, key: string, action: string) => {
   await expect(page.getByRole("menu")).toHaveCount(0);
-  await tab(page, key).click({ button: "right" });
-  await page.getByRole("menuitem", { name: action, exact: true }).click({ timeout: 4000 });
+  // The menu closes when anything scrolls, and the panels may still settle right after a start.
+  await expect(async () => {
+    await tab(page, key).click({ button: "right" });
+    await page.getByRole("menuitem", { name: action, exact: true }).click({ timeout: 2000 });
+  }).toPass({ timeout: 10_000 });
 };
 
 test("WIN-41,46,55: Shift selects a range without changing the displayed file; mod+w closes it and shift+mod+t restores it last first", async ({

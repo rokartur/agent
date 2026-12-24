@@ -77,7 +77,7 @@ impl ProjectsPage {
         let picked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Add project".into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
-            let Some(folder) = paths.first().and_then(|path| path.canonicalize().ok()) else { return };
+            let Some(folder) = paths.first().and_then(|path| ade_core::workspace::canonicalize(path).ok()) else { return };
             let _ = this.update_in(cx, |this, window, cx| this.add_project(folder.to_string_lossy().into_owned(), window, cx));
         })
         .detach();

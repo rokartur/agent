@@ -7,7 +7,7 @@ mod thread_groups;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
@@ -34,7 +34,7 @@ fn create_sibling(path: &Path, suffix: &str) -> io::Result<(PathBuf, File)> {
     let mut candidate = PathBuf::from(&base);
     let mut number = 0;
     loop {
-        match private_file().read(true).append(true).create_new(true).open(&candidate) {
+        match private_file().read(true).create_new(true).open(&candidate) {
             Ok(file) => return Ok((candidate, file)),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 number += 1;
@@ -72,6 +72,8 @@ pub struct Exclusive<'a>(&'a File);
 impl Drop for Exclusive<'_> {
     fn drop(&mut self) {
         let _ = self.0.unlock();
+        #[cfg(windows)]
+        crate::windows::unlock_writers(self.0);
     }
 }
 
@@ -79,6 +81,18 @@ impl Drop for Exclusive<'_> {
 pub fn exclusive<'a>(file: &'a File, path: &Path) -> Result<Exclusive<'a>, String> {
     file.try_lock().map_err(|error| format!("Cannot lock {}: {error}. Close the other writer and retry.", path.display()))?;
     Ok(Exclusive(file))
+}
+
+/// Lock a log against every other writer, one that takes `exclusive` included, while readers go on: on Windows
+/// `exclusive` would also keep the window from reading the session a turn writes to.
+fn writing<'a>(file: &'a File, path: &Path) -> Result<Exclusive<'a>, String> {
+    #[cfg(windows)]
+    {
+        crate::windows::lock_writers(file).map_err(|error| format!("Cannot lock {}: {error}. Close the other writer and retry.", path.display()))?;
+        Ok(Exclusive(file))
+    }
+    #[cfg(not(windows))]
+    exclusive(file, path)
 }
 
 /// Length of the file currently at `path`, or None if the open handle no longer points at that file.
@@ -116,7 +130,7 @@ impl LogFile {
 
     fn lock(&self) -> Result<Exclusive<'_>, String> {
         self.ready()?;
-        let guard = exclusive(&self.file, &self.path)?;
+        let guard = writing(&self.file, &self.path)?;
         self.check_current()?;
         Ok(guard)
     }
@@ -139,7 +153,10 @@ impl LogFile {
     /// can then roll back just this append without discarding another writer's work.
     fn append_with(&self, bytes: &[u8], commit: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
         let _guard = self.lock()?;
-        let append = (&self.file).write_all(bytes).map_err(|error| format!("Cannot append to {}: {error}. Check disk space and permissions before retrying.", self.path.display()));
+        let mut file = &self.file;
+        let end = io::SeekFrom::Start(self.length.load(Ordering::Relaxed));
+        let append =
+            file.seek(end).and_then(|_| file.write_all(bytes)).map_err(|error| format!("Cannot append to {}: {error}. Check disk space and permissions before retrying.", self.path.display()));
         if let Err(error) = append.and_then(|_| commit()) {
             let prefix = self.length.load(Ordering::Relaxed);
             if let Err(rollback) = self.file.set_len(prefix) {
@@ -194,8 +211,9 @@ impl Log {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(|error| format!("Cannot create {}: {error}", dir.display()))?;
         }
-        let file = private_file().read(true).append(true).create(true).open(path).map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
-        let guard = exclusive(&file, path)?;
+        // Not for appending: Windows lets such a handle add bytes but never cut a torn record off.
+        let file = private_file().read(true).create(true).truncate(false).open(path).map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
+        let guard = writing(&file, path)?;
         let mut bytes = Vec::new();
         (&file).read_to_end(&mut bytes).map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
         let (records, unknown, whole) = parse(&bytes);
@@ -1771,7 +1789,7 @@ impl Store {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(format!("Cannot open {} for deletion: {error}. The session is unchanged.", path.display())),
         };
-        let _guard = transcript.as_ref().map(|file| exclusive(file, &path)).transpose()?;
+        let _guard = transcript.as_ref().map(|file| writing(file, &path)).transpose()?;
         let removed = self.sessions.remove(position);
         if let Err(error) = self.compact() {
             self.sessions.insert(position, removed);
@@ -2396,6 +2414,26 @@ mod tests {
     }
 
     #[test]
+    fn a_transcript_is_read_and_searched_while_a_writer_holds_it() {
+        let dir = temp_dir("read-while-written");
+        let path = dir.join("sessions").join("s.log");
+        let (mut log, _) = Log::open::<Record>(&path).unwrap();
+        let record = text(0, "a streamed reply");
+        log.append(std::slice::from_ref(&record)).unwrap();
+        let lock = log.file.lock().unwrap();
+        assert_eq!(try_read_records(&path).unwrap(), std::slice::from_ref(&record));
+        assert_eq!(search_sessions(&dir, &[], "streamed").len(), 1);
+        // Both kinds of lock keep the other writer out, and give way once dropped.
+        let other = File::open(&path).unwrap();
+        assert!(writing(&other, &path).is_err() && exclusive(&other, &path).is_err());
+        drop(lock);
+        let whole = exclusive(&other, &path).unwrap();
+        assert!(log.file.lock().is_err());
+        drop(whole);
+        log.append(&[text(1, "more")]).unwrap();
+    }
+
+    #[test]
     fn a_busy_transcript_can_be_confirmed_once_the_other_writer_releases_it() {
         let path = temp_dir("busy-before-sync").join("s.log");
         let (log, _) = Log::open::<Record>(&path).unwrap();
@@ -2861,11 +2899,20 @@ mod tests {
     #[test]
     fn a_missing_directory_rejects_an_edit_without_detaching_saved_data() {
         let dir = temp_dir("lost-directory");
-        let root = dir.join("app");
+        let (root, disk) = (dir.join("app"), dir.join("disk"));
+        fs::create_dir_all(&disk).unwrap();
+        // Windows moves no folder that holds an open file, so a link to the folder goes, as a disk that is taken out does.
+        let attach = || {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&disk, &root).unwrap();
+            #[cfg(windows)]
+            assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).args([&root, &disk]).output().unwrap().status.success());
+        };
+        let detach = || if cfg!(windows) { fs::remove_dir(&root) } else { fs::remove_file(&root) }.unwrap();
+        attach();
         let mut store = Store::open(&root).unwrap();
         store.save_session(SessionMeta { id: "s1".into(), title: "before".into(), ..SessionMeta::default() }).unwrap();
-        let moved = dir.join("offline");
-        fs::rename(&root, &moved).unwrap();
+        detach();
         let mut edit = store.session("s1").unwrap();
         edit.title = "after".into();
         assert!(store.save_session(edit.clone()).is_err());
@@ -2873,7 +2920,7 @@ mod tests {
         assert!(store.open_session("s1").is_err());
         assert_eq!(store.session("s1").unwrap().title, "before");
         assert!(!root.exists());
-        fs::rename(moved, &root).unwrap();
+        attach();
         assert_eq!(Store::open(&root).unwrap().session("s1").unwrap().title, "before");
         store.save_session(edit).unwrap();
         assert_eq!(Store::open(&root).unwrap().session("s1").unwrap().title, "after");
@@ -3023,11 +3070,11 @@ mod tests {
         fs::write(&path, framed(&[br#"{"seq":1,"at":1,"event":{"type":"future"}}"#.to_vec()])).unwrap();
         let before = fs::read(&path).unwrap();
         let writer = File::open(&path).unwrap();
-        writer.try_lock().unwrap();
+        let lock = writing(&writer, &path).unwrap();
         assert!(store.delete_session("busy").is_err());
         assert_eq!(fs::read(&path).unwrap(), before);
         assert!(Store::open(&dir).unwrap().session("busy").is_some());
-        writer.unlock().unwrap();
+        drop(lock);
         store.delete_session("busy").unwrap();
         assert!(!path.exists());
     }

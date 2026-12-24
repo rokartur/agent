@@ -457,11 +457,15 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("version"), "0.1.149").unwrap();
             let program = dir.join("agent");
+            // Copied by a process of its own: a file this one holds open for writing may leak into a child another
+            // test starts at that moment, and Linux then refuses to run it ("Text file busy").
+            let text = dir.join("agent.script");
             std::fs::write(
-                &program,
+                &text,
                 format!("#!/bin/sh\ndir=$(dirname \"$0\")\nif [ \"$1\" = --version ]; then [ ! -f \"$dir/version-delay\" ] || sleep \"$(cat \"$dir/version-delay\")\"; echo \"agent $(cat \"$dir/version\")\"; exit 0; fi\nif [ \"$1\" = --help ]; then cat \"$dir/help\" 2>/dev/null; exit 0; fi\n{script}\n"),
             )
             .unwrap();
+            assert!(std::process::Command::new("cp").args([&text, &program]).status().unwrap().success());
             std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
             program
         }

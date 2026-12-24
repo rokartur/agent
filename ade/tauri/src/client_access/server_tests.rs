@@ -313,3 +313,19 @@ fn the_listener_stops_a_browser_only_output_stream_when_its_terminal_grant_ends(
     assert_eq!(exchange(port, output().cookie(cookie)).status, 401);
     assert_eq!(exchange(port, request("GET", "me").cookie(&ordinary)).status, 200);
 }
+
+/// Leaving a network takes the address away under the listener. Its port has to be free when the address comes back,
+/// although nobody can connect to the old one to wake it.
+#[test]
+fn a_network_listener_closes_when_its_address_cannot_be_reached() {
+    let lab = Lab::new();
+    let door = Door::Network { lan: crate::client_access::address::Lan { ip: Ipv4Addr::LOCALHOST, prefix: 24 }, network: "home".into(), port: 0 };
+    let mut server = Server::listen(lab.context.clone(), door, SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), api::PING).unwrap();
+    let bound = server.at;
+    // 192.0.2.0/24 is kept for documentation, so no computer has this address.
+    server.at = SocketAddr::from(([192, 0, 2, 1], bound.port()));
+    let started = Instant::now();
+    drop(server);
+    assert!(started.elapsed() < Duration::from_secs(5));
+    TcpListener::bind(bound).expect("the port is free again");
+}

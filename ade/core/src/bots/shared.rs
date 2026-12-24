@@ -34,10 +34,10 @@ struct Shared {
 
 /// The folder under `project`, when it does not lead out of it.
 fn folder(project: &Path) -> Result<PathBuf, String> {
-    let root = project.canonicalize().map_err(|error| format!("Cannot open {}: {error}", project.display()))?;
+    let root = crate::workspace::canonicalize(project).map_err(|error| format!("Cannot open {}: {error}", project.display()))?;
     let folder = root.join(FOLDER);
     // The deepest part that exists says where the rest would go.
-    let known = folder.ancestors().find_map(|path| path.canonicalize().ok()).ok_or("The project has no folder.")?;
+    let known = folder.ancestors().find_map(|path| crate::workspace::canonicalize(path).ok()).ok_or("The project has no folder.")?;
     if known.starts_with(&root) { Ok(folder) } else { Err(format!("{FOLDER} of this project leads to another folder. Nothing was read or written.")) }
 }
 

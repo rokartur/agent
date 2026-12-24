@@ -102,7 +102,55 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("quit", MidTurn::Runs, "Quit agent"),
 ];
 
+/// Where `/cd <args>` goes from `cwd`.
+pub(super) fn cd_target(cwd: &Path, args: &str) -> Result<PathBuf, String> {
+    match crate::process::canonicalize(crate::tools::hashline::resolve(cwd, args)) {
+        Ok(path) if path.is_dir() => Ok(path),
+        Ok(path) => Err(format!("{} is not a directory.", path.display())),
+        Err(error) => Err(format!("Cannot open {args}: {error}")),
+    }
+}
+
+pub(super) fn release_notes() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    format!("agent {version}: {}/tag/v{version}\nAll releases: {}", crate::update::RELEASES, crate::update::RELEASES)
+}
+
+/// The own subagents `/agents` lists, in the terminal and in the window.
+pub(super) fn agents_report(agents: &[crate::agent::agents::CustomAgent]) -> String {
+    if agents.is_empty() {
+        return "No custom subagents found in ~/.agents/agents, .agents/agents, ~/.claude/agents or .claude/agents. Create one with `/agents new <name>`.".into();
+    }
+    let row = |a: &crate::agent::agents::CustomAgent| {
+        let status = if a.skipped_untrusted { " [skipped: untrusted project]" } else { "" };
+        let tools = a.tools.as_ref().map(|t| format!(" tools:[{}]", t.join(","))).unwrap_or_default();
+        let model = a.model.as_ref().map(|m| format!(" model:{m}")).unwrap_or_default();
+        format!("- {} ({}){model}{tools}{status}: {}", a.name, a.source, a.description)
+    };
+    agents.iter().map(row).collect::<Vec<_>>().join("\n")
+}
+
 impl App {
+    /// The lifecycle hooks and before_tool rules of this session, for the terminal's and the window's `/hooks`.
+    pub(super) fn hooks_report(&self) -> String {
+        let trusted = self.settings.trusts(&self.cwd);
+        let hooks = crate::agent::hooks::HookConfig::load(&self.home, &self.cwd, trusted, &self.settings.hooks).entries;
+        let mut lines: Vec<String> = hooks
+            .iter()
+            .map(|entry| {
+                let matcher = if entry.matcher.is_empty() { "*" } else { &entry.matcher };
+                let skipped = if entry.skipped_untrusted { " [skipped: untrusted project]" } else { "" };
+                format!("- {} [{matcher}] ({}){skipped}: {}", entry.event, entry.source, entry.command)
+            })
+            .collect();
+        lines.extend(self.settings.before_tool.iter().map(|rule| format!("- before_tool [{}]: {}", rule.matches, rule.command)));
+        if lines.is_empty() { "No lifecycle hooks configured in settings.json or .claude/settings.json.".into() } else { lines.join("\n") }
+    }
+
+    pub(super) fn custom_agents(&self) -> Vec<crate::agent::agents::CustomAgent> {
+        crate::agent::agents::load(&self.home, &self.cwd, self.settings.trusts(&self.cwd), &self.settings.conflict_priority)
+    }
+
     /// Keep the terminal and window help in registry order. Completions also include aliases,
     /// bundled workflows and each individual skill, template and profile.
     pub(super) fn command_help(&self) -> String {
@@ -146,14 +194,26 @@ impl App {
         if !commands_wait && self.steering.lock().unwrap().is_empty() {
             return;
         }
-        // Only a call this process started has `started`; a replayed one without a result is not running.
-        let detachable = self.entries.iter().any(|entry| matches!(&entry.item, Item::Tool { name, result: None, started: Some(_), .. } if name == "Bash" || name == "Agent"));
-        if detachable && !commands_wait && !self.abort.load(Ordering::Relaxed) {
-            self.background_request.store(true, Ordering::Relaxed);
-            self.hint = Some(("Moving running job to background...".into(), Instant::now()));
-        } else if !self.abort.swap(true, Ordering::Relaxed) {
+        if (commands_wait || self.abort.load(Ordering::Relaxed) || !self.move_to_background()) && !self.abort.swap(true, Ordering::Relaxed) {
+            self.hint = None;
             self.system("agent", "Interrupting to send now...");
         }
+    }
+
+    /// Ctrl+B: the running foreground command or subagent goes on in the background; false when none runs. A request
+    /// left without one would send the next command there.
+    pub(super) fn move_to_background(&mut self) -> bool {
+        // Only a call this process started has `started`; a replayed one without a result is not running. The user's own
+        // `!cmd` has nowhere to go on: only the model's calls have terminals.
+        let running = self
+            .entries
+            .iter()
+            .any(|entry| matches!(&entry.item, Item::Tool { id, name, result: None, started: Some(_), .. } if name == "Agent" || (name == "Bash" && !id.starts_with(crate::agent::USER_BASH))));
+        if running {
+            self.background_request.store(true, Ordering::Relaxed);
+        }
+        self.hint = Some((if running { MOVING_TO_BACKGROUND } else { NOTHING_TO_MOVE }.into(), Instant::now()));
+        running
     }
 
     /// `flip` sends a mid-turn message the other way than `mid_turn` says.
@@ -266,17 +326,13 @@ impl App {
             "add-dir" => self.ask_agent(Command::Workspace(format!("add {args}"))),
             "pwd" => self.system("pwd", self.cwd.display().to_string()),
             "cd" if args.is_empty() => self.push(Item::Error("Usage: /cd <path>".into())),
-            "cd" => match crate::process::canonicalize(crate::tools::hashline::resolve(&self.cwd, args)) {
-                Ok(path) if path.is_dir() => self.start(Command::Worktree(path)),
-                Ok(path) => self.push(Item::Error(format!("{} is not a directory.", path.display()))),
-                Err(error) => self.push(Item::Error(format!("Cannot open {args}: {error}"))),
+            "cd" => match cd_target(&self.cwd, args) {
+                Ok(path) => self.start(Command::Worktree(path)),
+                Err(error) => self.push(Item::Error(error)),
             },
             "status" => self.open_settings_tab(0),
             "stats" => self.open_settings_tab(3),
-            "release-notes" => {
-                let version = env!("CARGO_PKG_VERSION");
-                self.system("release-notes", format!("agent {version}: {}/tag/v{version}\nAll releases: {}", crate::update::RELEASES, crate::update::RELEASES));
-            }
+            "release-notes" => self.system("release-notes", release_notes()),
             "model" => self.open_models(Setting::Model, args, ModelsBack::Close),
             "thinking" => self.effort_command(args),
             "fast" => {
@@ -389,8 +445,7 @@ impl App {
                 self.system("tasks", "No background tasks yet. The agent starts them with Bash run_in_background, Agent, StartSession, CronCreate or ScheduleWakeup.");
             }
             "agents" => {
-                let trusted = crate::agent::prompt::is_trusted(&self.settings.trusted_projects, &self.cwd);
-                let defs = crate::agent::agents::load(&self.home, &self.cwd, trusted, &self.settings.conflict_priority);
+                let defs = self.custom_agents();
                 let mut parts = args.split_whitespace();
                 match (parts.next(), parts.next()) {
                     (Some("new"), Some(name)) => match crate::agent::agents::create_template(&self.home, name) {
@@ -406,20 +461,8 @@ impl App {
                         None => self.push(Item::Error(format!("No custom agent named `{name}`."))),
                     },
                     _ => {
-                        if defs.is_empty() {
-                            self.system("agents", "No custom subagents found in ~/.agents/agents, .agents/agents, ~/.claude/agents or .claude/agents. Create one with `/agents new <name>`.");
-                        } else {
-                            let lines: Vec<String> = defs
-                                .iter()
-                                .map(|a| {
-                                    let status = if a.skipped_untrusted { " [skipped: untrusted project]" } else { "" };
-                                    let tools = a.tools.as_ref().map(|t| format!(" tools:[{}]", t.join(","))).unwrap_or_default();
-                                    let model = a.model.as_ref().map(|m| format!(" model:{m}")).unwrap_or_default();
-                                    format!("- {} ({}){model}{tools}{status}: {}", a.name, a.source, a.description)
-                                })
-                                .collect();
-                            self.system("agents", format!("{}\n\nUse `/agents new <name>` or `/agents edit <name>`.", lines.join("\n")));
-                        }
+                        let hint = if defs.is_empty() { "" } else { "\n\nUse `/agents new <name>` or `/agents edit <name>`." };
+                        self.system("agents", agents_report(&defs) + hint);
                     }
                 }
             }
@@ -499,24 +542,7 @@ impl App {
                 self.editor.set_vim_mode(editor::VimMode::Insert);
                 self.system("vim", if enable { "Vim mode on (Esc enters NORMAL, i/a/o returns to INSERT)." } else { "Vim mode off." });
             }
-            "hooks" => {
-                let trusted = crate::agent::prompt::is_trusted(&self.settings.trusted_projects, &self.cwd);
-                let cfg = crate::agent::hooks::HookConfig::load(&self.home, &self.cwd, trusted, &self.settings.hooks);
-                let mut lines = Vec::new();
-                for entry in &cfg.entries {
-                    let matcher = if entry.matcher.is_empty() { "*" } else { &entry.matcher };
-                    let skipped = if entry.skipped_untrusted { " [skipped: untrusted project]" } else { "" };
-                    lines.push(format!("- {} [{}] ({}){skipped}: {}", entry.event, matcher, entry.source, entry.command));
-                }
-                for bt in &self.settings.before_tool {
-                    lines.push(format!("- before_tool [{}]: {}", bt.matches, bt.command));
-                }
-                if lines.is_empty() {
-                    self.system("hooks", "No lifecycle hooks configured in settings.json or .claude/settings.json.");
-                } else {
-                    self.system("hooks", lines.join("\n"));
-                }
-            }
+            "hooks" => self.system("hooks", self.hooks_report()),
             "statusline" => {
                 let trimmed = args.trim();
                 if let Some(item) = trimmed.strip_prefix("toggle ").map(str::trim) {
@@ -573,8 +599,9 @@ impl App {
                 Err(err) => self.push(Item::Error(err)),
             },
             "terminal-setup" => {
-                let env = |name: &str| self.clients.iter().find(|c| Some(c.id) == self.typing_client).or_else(|| self.clients.last()).and_then(|c| c.env(name)).or_else(|| std::env::var(name).ok());
-                let term = terminal_setup::detect(env);
+                // The session server's own variables belong to the terminal that started it, maybe not the attached one.
+                let client = self.clients.iter().find(|c| Some(c.id) == self.typing_client).or_else(|| self.clients.last());
+                let term = terminal_setup::detect(|name| client.map_or_else(|| std::env::var(name).ok(), |client| client.env(name)));
                 if args.trim().eq_ignore_ascii_case("apply") {
                     match terminal_setup::apply(&term, &self.home) {
                         Ok(msg) => self.system("terminal-setup", msg),
@@ -676,16 +703,17 @@ impl App {
     /// /reload starts the binary on disk as this session's server (`reload_server` in main.rs); `handover` keeps its
     /// scheduled tasks, on Unix also its terminals and subagents, but a workflow's script runs in this process and would end.
     pub(super) fn check_reload(&self) -> Result<(), String> {
-        // Windows has no exec: the new server gets a pid of its own, and this one's job ends every child it started.
-        if cfg!(windows) && self.terminals.lock().unwrap().running() + self.subagents.lock().unwrap().running() > 0 {
-            return Err("Background terminals or subagents still run, and on Windows a restart would end them. Stop them, or wait, then /reload.".into());
-        }
         if self.session_path.is_none() {
             return Err("This session is not saved, so a restart could not reopen it.".into());
         }
         let running = self.workflows.lock().unwrap().iter().filter(|run| run.is_running()).count();
         if running > 0 {
             return Err(format!("{running} workflows still run and a restart would end them. Stop them in /workflows, or wait, then /reload."));
+        }
+        // Windows has no exec: the new server gets a pid of its own, and this one's job ends every child it started.
+        // After the workflows, whose agents are subagents too: only /workflows stops those.
+        if cfg!(windows) && self.terminals.lock().unwrap().running() + self.subagents.lock().unwrap().running() > 0 {
+            return Err("Background terminals or subagents still run, and on Windows a restart would end them. Stop them, or wait, then /reload.".into());
         }
         // The restarted server would not have them, and Msg::Reload refuses then anyway, after the turn was already cut.
         if !self.queued_commands.is_empty() || !self.steering.lock().unwrap().is_empty() {
@@ -718,12 +746,19 @@ impl App {
         }
         let change = match (args, slot.as_mut()) {
             ("pause" | "resume" | "stop" | "done", None) => None,
+            // A finished goal is not running, and a pause would hide how it ended.
+            ("pause", Some(goal)) if goal.finished() => {
+                let text = format!("The goal is already {}.", goal.status.as_str());
+                drop(slot);
+                self.push(Item::Error(text));
+                return;
+            }
             ("pause", Some(goal)) => {
                 goal.status = GoalStatus::Paused;
                 Some(("Goal paused.", false))
             }
             ("resume", Some(goal)) => {
-                goal.status = GoalStatus::Active;
+                goal.reopen();
                 Some(("Goal resumed.", true))
             }
             ("done", Some(goal)) => {

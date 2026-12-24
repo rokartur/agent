@@ -58,6 +58,8 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat"] }
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioBuffer", "AVAudioFormat", "AVAudioTypes"] }
 security-framework = "3"
+# Which router a local network has, for client access on it; already in the tree through hyper-util.
+system-configuration = "0.8"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSString", "NSURL", "NSUserDefaults"] }
 objc2-speech = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-avf-audio", "SFSpeechRecognitionMetadata", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognizer", "SFTranscription"] }
 
@@ -69,21 +71,25 @@ glib-sys = "0.22"
 oo7 = { version = "0.7", default-features = false, features = ["async-std", "native_crypto"] }
 gtk4 = { version = "0.11", features = ["v4_10"] }
 raw-window-handle = "0.6"
-dirs = "7"
 x11rb = { version = "0.14", default-features = false, features = ["xinput"] }
+
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+dirs = "7"
 
 [target.'cfg(not(windows))'.dependencies]
 tauri-plugin-notification = "=3.0.0-alpha.3"
 
 [target.'cfg(windows)'.dependencies]
-# Toasts, the name Windows shows on them, which window is in front, and the folder chooser; both already in the tree through tauri and ade-core.
-windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+# Toasts, whether one is on screen, the name Windows shows on them, which window is in front, and the folder chooser; both already in the tree through tauri and ade-core.
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 windows-registry = "0.101"
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+# The network ones read this computer's addresses, for client access on a local network.
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security_Cryptography"] }
 
 # The bindings test writes the TypeScript side of the IPC contract. Tauri Specta would type the commands too, but
 # collect_commands! needs tauri-apps/tauri#15326, in Tauri 3.0.0-alpha.7 and later, not adopted here yet.
 [dev-dependencies]
+ade-core = { path = "../core", features = ["test-support"] }
 specta-serde = "=0.0.16"
 specta-typescript = "=0.0.16"
 specta-util = "=0.0.16"

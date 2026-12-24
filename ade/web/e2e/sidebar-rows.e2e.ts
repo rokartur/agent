@@ -194,6 +194,8 @@ test("F2 renames the focused thread and Escape keeps its title without writing i
 test("Shift+F10 opens the focused row's menu beside the row, not at the pointer (BAR-46)", async ({ launch }) => {
   const { app, row } = await threeThreads(launch);
   const { page } = app;
+  // On a small display the window is lower, and the menu shifts up to show its last action, as the next test checks.
+  await workspaceViewport(page, 1100);
   await page.mouse.move(await page.evaluate(() => innerWidth - 10), 32);
   await row("b").focus();
   await page.keyboard.press("Shift+F10");

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, invoke, newHome, seedIndex, show, test, type Launch } from "./app";
 
@@ -317,9 +317,10 @@ test("CFG-02 CFG-08 language changes keep the session, draft and localized and E
   await expect(polish).toHaveCount(0);
   await expect(chat).toHaveAttribute("data-thread", "prefs");
   await expect(input).toHaveValue("Unsent draft — żółć");
-  await expect
-    .poll(() => JSON.parse(readFileSync(join(home, ".agents", "app", "settings.json"), "utf8")).language)
-    .toBe("polish");
+  // The window's own: settings.json, which a linked computer may change, has no language (ADR 0010).
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("agent.settings.device.v1")!).language)).toBe("pl");
+  const file = join(home, ".agents", "app", "settings.json");
+  expect(existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}).not.toHaveProperty("language");
   await page.evaluate(() => {
     const key = "agent.settings.device.v1";
     localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), language: "xx-future" }));

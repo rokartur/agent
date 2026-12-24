@@ -847,7 +847,7 @@ mod tests {
         std::fs::write(repo.join("README.md"), "one\n").unwrap();
         git(&repo, &["add", "--all"]);
         git(&repo, &["-c", "user.name=ade", "-c", "user.email=ade@localhost", "commit", "--quiet", "--message", "first"]);
-        repo.canonicalize().unwrap()
+        ade_core::workspace::canonicalize(&repo).unwrap()
     }
 
     #[test]
@@ -1020,7 +1020,7 @@ mod tests {
         let repo = repo(home.path());
         let head = git(&repo, &["rev-parse", "HEAD"]);
         let (checkout, commit) = base_of(&repo, &repo).unwrap();
-        assert_eq!(checkout.canonicalize().unwrap(), repo);
+        assert_eq!(ade_core::workspace::canonicalize(&checkout).unwrap(), repo);
         assert_eq!(commit, head.trim());
         let layers = store.layers(&repo.to_string_lossy());
         assert_eq!(plan(&store.root, &repo, &repo, &layers, false).unwrap(), ForkPlan { worktree: true, base: head.trim().into(), setup: None, note: String::new() });

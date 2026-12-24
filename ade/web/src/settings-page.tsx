@@ -13,6 +13,8 @@ import { AgentDefaults } from "./agent-defaults";
 // Nothing of T3 Connect is here. Diagnostics is the app's own section (diagnostics-settings.tsx), with Doctor's
 // report under it (settings-doctor.tsx); the window adds more through `sections` (settings-sections.ts).
 import "./settings-page.css";
+import type { Value } from "./linked-hosts-bindings";
+import { refreshOwnSettings } from "./linked-hosts-ipc";
 import type { SkillScope } from "./skill-visibility";
 import { toolSettingsView } from "./tool-settings-ipc";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -28,11 +30,12 @@ import { localeStore, useTranslation } from "./internationalization";
 import { addMcpServer, removeMcpServer, resetProjectOverrides, setSetting, setSettingText, settingsView } from "./ipc";
 import { platformContext } from "./keys-context";
 import { DOCTOR_SECTION, withDoctor } from "./settings-doctor";
-import { GeneratedFields, McpServers } from "./settings-fields";
+import { GeneratedFields, HostFields, McpServers } from "./settings-fields";
 import { ArchiveSettings } from "./settings-archive";
 import { GeneralDeviceSettings, RestoreDeviceDefaults, ThreadsSettings } from "./settings-general";
 import { snapshotSection } from "./settings-snapshots";
 import { keybindingsSection } from "./settings-keybindings";
+import { HostNotes, HostScopeNotice, HostScopeSelect, useHostNotice, useHostScopes } from "./settings-hosts-view";
 import { SettingsIcon } from "./settings-icons";
 import { BotsSettings } from "./settings-bots";
 import { LabsSettings } from "./settings-labs";
@@ -47,6 +50,7 @@ import { LicensesRow, OpenSourceLicenses } from "./settings-licenses";
 import { SETTINGS_POPUPS, SettingsNav } from "./settings-nav";
 import { escapeStep, isDrawn } from "./settings-nav-model";
 import { resolveSettingsLocation, type SettingsLocation } from "./settings-routes";
+import { THIS_DEVICE } from "./settings-hosts";
 import { folderName, SettingsScope } from "./settings-scope";
 import {
   availableSections,
@@ -214,6 +218,28 @@ export function SettingsPage({
 
   const chat = !!project;
   const phones = usePhones();
+  const [scoped, setScoped] = useState(false);
+  const hosts = useHostScopes({
+    active: scoped,
+    project: selectedProject,
+    projectShown: projectScope,
+    local: setProjectScope,
+  });
+  const hostNotice = useHostNotice(hosts);
+  // A page only other computers' settings have, such as each agent's starting mode, is there while they are shown.
+  const extraPages = JSON.stringify(
+    (hosts?.pages ?? [])
+      .map((page) => page.title)
+      .filter((name) => !anyView?.pages.some((known) => known.title === name)),
+  );
+  const navView = useMemo(() => {
+    const titles = JSON.parse(extraPages) as string[];
+    if (!anyView || titles.length === 0) return anyView;
+    return {
+      ...anyView,
+      pages: [...anyView.pages, ...titles.map((name) => ({ title: name, note: null, fields: [] }))],
+    };
+  }, [anyView, extraPages]);
   const sections: readonly SettingsSectionDefinition[] = useMemo(
     () =>
       withGeneratedSections(
@@ -225,9 +251,9 @@ export function SettingsPage({
           ]),
           { project: chat },
         ),
-        anyView,
+        navView,
       ),
-    [chat, phones, own, added, anyView],
+    [chat, phones, own, added, navView],
   );
   const items = useMemo(
     () =>
@@ -245,6 +271,9 @@ export function SettingsPage({
   const { hash } = location;
 
   const sectionScope = section.scope ?? "scoped";
+  useEffect(() => setScoped(sectionScope === "scoped"), [sectionScope]);
+  /** The other computers' settings this section edits; null on a section of this device and at its own scopes. */
+  const remote = sectionScope === "scoped" && hosts?.reads ? hosts : null;
   const mcpProject = projectScope ? (project ?? null) : null;
   const mcpErrors = useQuery({
     queryKey: ["tool-settings", mcpProject],
@@ -303,13 +332,12 @@ export function SettingsPage({
       setError(String(failure));
       written = false;
     }
-    await client.invalidateQueries({ queryKey: ["settings"] });
+    await refreshOwnSettings(client);
     return written;
   };
 
   // A device without a language of its own follows `language` of settings.json.
-  const deviceLanguage = languageField(deviceView.data);
-  const sharedLanguage = deviceLanguage?.value;
+  const sharedLanguage = languageField(deviceView.data)?.value;
   const deviceRead = deviceView.data !== undefined;
   useEffect(() => {
     if (deviceRead) localeStore.setSettingsLanguage(sharedLanguage);
@@ -403,7 +431,8 @@ export function SettingsPage({
   const parent = section.parent ? sections.find((known) => known.id === section.parent) : undefined;
 
   const hasKeys = shown?.fields.some((field) => !isReplacedField(field)) === true;
-  const generated = shown && hasKeys && (
+  const hostPage = remote?.pages.find((page) => page.title === section.generated);
+  const generated = !remote && shown && hasKeys && (
     <GeneratedFields
       key={scope ?? ""}
       fields={shown.fields}
@@ -443,18 +472,61 @@ export function SettingsPage({
   );
   const reading = !view.data && (view.isError ? null : waiting(t("Reading settings…")));
 
+  // One computer's own list or map: several at once have no value to show for all of them.
+  const oneOnly = section.generated === "Environment" || section.id === "mcp-servers";
+  const thisDevice = () => hosts?.select(THIS_DEVICE);
+  const [single, another] = remote?.reads ?? [];
+  let hostBody: ReactNode;
+  if (remote && oneOnly && another)
+    hostBody = <HostScopeNotice text={t("Choose one computer: each has its own list here.")} device={thisDevice} />;
+  else if (remote && section.id === "mcp-servers")
+    hostBody = single?.settings && (
+      <SettingsSection title={title} hideTitle>
+        <McpServers
+          servers={single.settings.mcp_servers}
+          locked={single.settings.mcp_locked}
+          add={(name, target) => remote.change(null, { kind: "add_server", name, target })}
+          remove={(at) => {
+            const name = single.settings?.mcp_servers[at]?.name;
+            if (name !== undefined) void remote.change(null, { kind: "remove_server", name });
+          }}
+        />
+      </SettingsSection>
+    );
+  else if (remote && hostPage)
+    hostBody = (
+      <SettingsSection title={title} hideTitle>
+        <HostFields
+          key={remote.value}
+          fields={hostPage.fields}
+          project={remote.reads!.some((read) => read.target.project !== null)}
+          set={(field, value) =>
+            void remote.change(field, { kind: "set", path: field.path, value: (value ?? null) as Value })
+          }
+          type={(field, typed) => remote.change(field, { kind: "type", path: field.path, typed })}
+        />
+      </SettingsSection>
+    );
+  else if (remote && remote.reads!.every((read) => read.settings || read.error))
+    hostBody = <HostScopeNotice text={t("Nothing here can be changed on another computer.")} device={thisDevice} />;
+  // What General keeps is this window's own, whichever computer the rest of the page edits.
+  if (remote && section.id === GENERAL_SECTION)
+    hostBody = (
+      <>
+        {hostBody}
+        <GeneralDeviceSettings readOnly />
+      </>
+    );
+
   let body: ReactNode;
-  if (section.render) body = section.render(context);
+  if (remote) body = hostBody;
+  else if (section.render) body = section.render(context);
   else
     switch (section.id) {
       case GENERAL_SECTION:
         body = (
           <>
-            <GeneralDeviceSettings
-              readOnly={!!scope}
-              languageField={deviceLanguage}
-              writeLanguage={(value) => void write(setSetting(null, ["language"], value))}
-            />
+            <GeneralDeviceSettings readOnly={!!scope} />
             <AgentDefaults area="general" locked={!!scope} />
           </>
         );
@@ -528,7 +600,7 @@ export function SettingsPage({
         body = view.data ? (
           <SettingsSection title={title} hideTitle>
             <McpServers
-              view={view.data}
+              servers={view.data.mcp_servers}
               add={(name, target) => write(addMcpServer(scope ?? null, name, target))}
               remove={(at) => void write(removeMcpServer(scope ?? null, at))}
             />
@@ -672,19 +744,23 @@ export function SettingsPage({
 
   // A section that draws the view says when the view could not be read; the others have errors of their own.
   const drawsView = !!section.generated || section.id === "mcp-servers";
-  const failed = error || (drawsView && view.isError ? String(view.error) : "");
+  const failed = error || (drawsView && !remote && view.isError ? String(view.error) : "");
   const alert = failed && (
     <p role="alert" className="settings-alert">
       <PanelText text={failed} session="" />
     </p>
   );
   const scopeStrip = sectionScope === "scoped" && (
-    <SettingsScope
-      project={selectedProject}
-      projectScope={projectScope}
-      select={setProjectScope}
-      notice={view.data?.notice}
-    />
+    <>
+      <SettingsScope
+        project={selectedProject}
+        projectScope={projectScope}
+        select={setProjectScope}
+        notice={remote ? hostNotice : view.data?.notice}
+        menu={hosts && <HostScopeSelect scopes={hosts} project={selectedProject} />}
+      />
+      {remote && <HostNotes scopes={remote} />}
+    </>
   );
   // The keys of a page under a hidden title: the breadcrumb already names the page.
   const generatedSection = generated && (
@@ -692,7 +768,9 @@ export function SettingsPage({
       {generated}
     </SettingsSection>
   );
-  const empty = shown && !hasKeys && !body && <p className="settings-waiting">{t("This page has no settings yet.")}</p>;
+  const empty = !remote && shown && !hasKeys && !body && (
+    <p className="settings-waiting">{t("This page has no settings yet.")}</p>
+  );
   // Device preferences drawn below the appearance editor.
   const below =
     !section.render && section.id === "appearance" ? (
@@ -786,7 +864,8 @@ export function SettingsPage({
               >
                 {alert}
                 {scopeStrip}
-                {shown?.note && <p className="settings-note">{shown.note}</p>}
+                {!remote && shown?.note && <p className="settings-note">{shown.note}</p>}
+                {remote && hostPage?.note && <p className="settings-note">{hostPage.note}</p>}
                 {generatedSection}
                 {body}
                 {empty}

@@ -4,7 +4,22 @@ import type { RecordedDiff as Diff } from "./diff-request";
 
 /** A file a call changed; "Open diff" shows it in the diff panel (CHAT-52). The diff is in the record, so a file
  * removed since still shows its last known change. */
-export function DiffPreview({ diff, onOpen }: { diff: Diff; onOpen?: () => void }) {
+export function DiffPreview({
+  diff,
+  lines = diffLines(diff.oldText ?? "", diff.newText ?? ""),
+  onOpen,
+  limit = Infinity,
+  onMore,
+}: {
+  diff: Diff;
+  /** The rows a call's own output gives, where the diff has more than one place. */
+  lines?: [string, string][];
+  onOpen?: () => void;
+  /** The lines to show before "+N lines", which `onMore` opens. */
+  limit?: number;
+  onMore?: () => void;
+}) {
+  const rest = lines.length - limit;
   return (
     <div className="overflow-x-auto rounded-md bg-surface-muted font-mono text-xs">
       <div className="flex items-center gap-2 px-2 py-1">
@@ -19,7 +34,7 @@ export function DiffPreview({ diff, onOpen }: { diff: Diff; onOpen?: () => void 
           </button>
         )}
       </div>
-      {diffLines(diff.oldText ?? "", diff.newText ?? "").map(([mark, line], ix) => (
+      {lines.slice(0, limit).map(([mark, line], ix) => (
         <p
           key={ix}
           className={cn(
@@ -30,6 +45,15 @@ export function DiffPreview({ diff, onOpen }: { diff: Diff; onOpen?: () => void 
           {mark} {line}
         </p>
       ))}
+      {rest > 0 && (
+        <button
+          type="button"
+          onClick={onMore}
+          className="px-2 py-0.5 font-sans text-xs text-secondary hover:text-foreground"
+        >
+          {rest === 1 ? "+1 line" : `+${rest} lines`}
+        </button>
+      )}
     </div>
   );
 }

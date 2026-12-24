@@ -105,7 +105,9 @@ impl Local {
                 return Some(own);
             }
         }
-        self.path.iter().map(|dir| dir.join(format!("{program}{EXE}"))).find(|file| file.is_file())
+        // npm installs a batch file on Windows.
+        let endings: &[&str] = if cfg!(windows) { &[EXE, ".cmd"] } else { &[EXE] };
+        endings.iter().find_map(|ending| self.path.iter().map(|dir| dir.join(format!("{program}{ending}"))).find(|file| file.is_file()))
     }
 
     fn child_path(&self) -> OsString {
@@ -119,7 +121,8 @@ impl Local {
 
     fn command(&self, program: &str, args: &[String]) -> Result<Command, String> {
         let file = self.which(program).ok_or_else(|| format!("{program} was not found on this computer"))?;
-        let mut command = Command::new(file);
+        // npm's batch file runs a bare `node`, which cmd.exe looks for in the current folder first.
+        let mut command = ade_core::agents::command(&file.to_string_lossy());
         command.args(args).env("PATH", self.child_path());
         Ok(command)
     }
@@ -153,7 +156,7 @@ pub fn find_sdk(explicit: &[PathBuf], usual: &[PathBuf], path: &[PathBuf]) -> Sd
         if !adb.is_file() {
             continue;
         }
-        let resolved = std::fs::canonicalize(&adb).unwrap_or(adb);
+        let resolved = ade_core::workspace::canonicalize(&adb).unwrap_or(adb);
         if let Some(root) = resolved.parent().and_then(Path::parent) {
             let sdk = inspect(root);
             if sdk.adb || sdk.emulator {
@@ -191,9 +194,10 @@ impl Remote {
                 .iter()
                 .map(|arg| arg.to_string())
                 .collect();
+        // A forward from the user's config would hold its port, on a kept connection for as long as that stays open.
+        args.extend(["-o".into(), "ClearAllForwardings=yes".into()]);
         if let Some(dir) = &self.control {
-            // A forward from the user's config would bind on the kept connection; this one only runs commands.
-            for option in ["ControlMaster=auto".to_string(), "ControlPersist=120".into(), format!("ControlPath={}", dir.join("%C").display()), "ClearAllForwardings=yes".into()] {
+            for option in ["ControlMaster=auto".to_string(), "ControlPersist=120".into(), format!("ControlPath={}", dir.join("%C").display())] {
                 args.extend(["-o".into(), option]);
             }
         }
@@ -274,7 +278,10 @@ impl Exec {
                 let err = out.try_clone().map_err(|error| error.to_string())?;
                 command.stdin(Stdio::null()).stdout(out).stderr(err);
                 #[cfg(unix)]
-                std::os::unix::process::CommandExt::process_group(&mut command, 0);
+                {
+                    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+                    ade_core::prepare_spawn();
+                }
                 let child = command.spawn().map_err(|error| format!("Cannot start {program}: {error}"))?;
                 // Reaped by a thread of its own, so it never lingers as a zombie of the app.
                 std::thread::spawn(move || {
@@ -339,6 +346,30 @@ fn wait(child: &mut Child, limit: Duration) -> (Option<i32>, bool) {
             Ok(None) => std::thread::sleep(Duration::from_millis(10)),
             Err(_) => return (None, false),
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn a_folders_own_node_never_runs_for_a_device_tool() {
+        const PATH: &str = "ADE_TEST_DEVICE_PATH";
+        if let Some(path) = std::env::var_os(PATH) {
+            let local = Local { path: std::env::split_paths(&path).collect(), sdk: Sdk::default() };
+            for program in ade_core::agents::Hostile::PROGRAMS {
+                Exec::Local(local.clone()).run(program, &[], None, Duration::from_secs(20)).unwrap();
+            }
+            return;
+        }
+        // A tool runs in the app's own folder, so this test runs itself again in another.
+        let hostile = ade_core::agents::Hostile::new();
+        let test = "devices::exec::windows_tests::a_folders_own_node_never_runs_for_a_device_tool";
+        let output = Command::new(std::env::current_exe().unwrap()).args(["--exact", test]).current_dir(&hostile.folder).env(PATH, &hostile.path).env("PATH", &hostile.path).output().unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && said.contains("1 passed"), "{said}");
+        assert!(!hostile.ran());
     }
 }
 

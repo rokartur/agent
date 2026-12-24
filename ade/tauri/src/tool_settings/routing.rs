@@ -15,6 +15,7 @@ const WINDOWS: [u32; 11] = [0, 100_000, 200_000, 300_000, 400_000, 500_000, 600_
 pub struct ProviderRouting {
     custom: custom::CliCustomProviders,
     behavior: SessionBehavior,
+    sandbox: Sandbox,
     limits: limits::CliSessionLimits,
     pub(super) locked: Vec<String>,
     sort: String,
@@ -49,6 +50,8 @@ pub enum RoutingEdit {
     Limit { key: String, field: String, value: Option<String> },
     Behavior { key: String, value: String },
     Exclusion { key: String, pattern: String, remove: bool },
+    Sandbox { mode: Option<String>, network: Option<bool> },
+    SandboxPath { path: String, remove: bool },
     Preference { key: String, value: String },
     MessageThreads { enabled: bool },
     Rule { group: String, rule: String, remove: bool },
@@ -58,6 +61,38 @@ pub enum RoutingEdit {
     Headroom { enabled: bool },
     Url { value: String },
     Token { value: String },
+}
+
+/// The CLI's `sandbox` setting: what a shell command of the agent may write and whether it reaches the network.
+#[derive(Serialize, specta::Type)]
+pub struct Sandbox {
+    mode: String,
+    network: bool,
+    /// Folders outside the project that `workspace-write` may also write.
+    allow_write: Vec<String>,
+    /// The CLI has a sandbox on this system. Without one it refuses every shell command while a mode is on.
+    supported: bool,
+}
+
+// cli/src/tools/sandbox.rs: MODES.
+const SANDBOX_MODES: [&str; 3] = ["off", "workspace-write", "read-only"];
+
+impl Sandbox {
+    fn read(settings: &Value) -> Self {
+        let own = &settings["sandbox"];
+        let mode = match own["mode"].as_str().unwrap_or_default().trim().to_ascii_lowercase().as_str() {
+            "workspace-write" | "workspace" | "on" => "workspace-write",
+            "read-only" | "readonly" | "ro" => "read-only",
+            _ => "off",
+        };
+        let mut allow_write = files::strings(&own["allow_write"]);
+        allow_write.retain(|path| visible(path));
+        Self { mode: mode.into(), network: own["network"].as_bool().unwrap_or(false), allow_write, supported: cfg!(unix) }
+    }
+}
+
+fn sandbox(settings: &mut serde_json::Map<String, Value>) -> Result<&mut serde_json::Map<String, Value>, String> {
+    settings.entry("sandbox").or_insert_with(|| json!({})).as_object_mut().ok_or("The sandbox setting must be an object.".into())
 }
 
 // Keep in step with cli/src/settings.rs and cli/src/agent/modes.rs.
@@ -101,6 +136,7 @@ const PONYTAIL: &[&str] = &["off", "lite", "full", "ultra"];
 const CAVEMAN: &[&str] = &["off", "full", "ultra", "wenyan"];
 const STYLES: &[&str] = &["default", "Proactive", "Concise", "Explanatory", "Learning"];
 const SOURCES: &[&str] = &["both", ".agents", ".claude"];
+const EDITORS: &[&str] = &["normal", "vim"];
 pub(super) const BEHAVIOR_KEYS: &[&str] = &[
     "footer_cost",
     "footer_account",
@@ -128,6 +164,7 @@ pub(super) const BEHAVIOR_KEYS: &[&str] = &[
     "shell_snapshot",
     "rtk",
     "context_source",
+    "editor_mode",
     "web_search_max_uses",
     "instruction_excludes",
     "claudeMdExcludes",
@@ -160,6 +197,7 @@ struct SessionBehavior {
     shell_snapshot: bool,
     rtk: bool,
     context_source: String,
+    editor_mode: String,
     web_search_max_uses: String,
     instruction_excludes: Vec<String>,
     claude_md_excludes: Vec<String>,
@@ -204,6 +242,7 @@ impl SessionBehavior {
             shell_snapshot: enabled("shell_snapshot"),
             rtk: enabled("rtk"),
             context_source: choice("context_source", SOURCES, "both"),
+            editor_mode: choice("editor_mode", EDITORS, "normal"),
             web_search_max_uses: settings["web_search_max_uses"].as_u64().filter(|v| *v > 0).map(|v| v.to_string()).unwrap_or_default(),
             instruction_excludes: patterns("instruction_excludes"),
             claude_md_excludes: patterns("claudeMdExcludes"),
@@ -305,6 +344,7 @@ fn view(home: &Path, settings: &Value) -> ProviderRouting {
         locked: vec![],
         custom: custom::read(settings),
         behavior: SessionBehavior::read(settings),
+        sandbox: Sandbox::read(settings),
         limits: limits::read(home, settings),
         model,
         default_model,
@@ -334,7 +374,7 @@ fn view(home: &Path, settings: &Value) -> ProviderRouting {
 pub(super) fn preferences(home: &Path, change: Option<RoutingEdit>) -> Result<ProviderRouting, String> {
     if let Some(RoutingEdit::OpenCustomProviders) = change {
         let path = custom::editable_path(home)?;
-        open::that_detached(path).map_err(|e| format!("Cannot open the CLI settings file: {e}"))?;
+        crate::outside::open(path).map_err(|e| format!("Cannot open the CLI settings file: {e}"))?;
     } else if let Some(change) = change {
         update_settings(home, move |settings| {
             match change {
@@ -353,6 +393,7 @@ pub(super) fn preferences(home: &Path, change: Option<RoutingEdit>) -> Result<Pr
                         "caveman" if CAVEMAN.contains(&value.as_str()) => json!(value),
                         "output_style" if STYLES.contains(&value.as_str()) => json!(value),
                         "context_source" if SOURCES.contains(&value.as_str()) => json!(value),
+                        "editor_mode" if EDITORS.contains(&value.as_str()) => json!(value),
                         "reserve_tokens" => json!(value.parse::<u64>().ok().filter(|n| *n >= 4096).ok_or("Reserve at least 4096 tokens.")?),
                         "web_search_max_uses" if value.is_empty() => Value::Null,
                         "web_search_max_uses" => json!(value.parse::<u64>().ok().filter(|n| *n > 0).ok_or("Enter a positive search limit or leave it empty.")?),
@@ -381,6 +422,28 @@ pub(super) fn preferences(home: &Path, change: Option<RoutingEdit>) -> Result<Pr
                         entries.remove(at);
                     } else if !entries.iter().any(|v| v == &pattern) {
                         entries.push(json!(pattern));
+                    }
+                }
+                RoutingEdit::Sandbox { mode, network } => {
+                    if mode.as_deref().is_some_and(|mode| !SANDBOX_MODES.contains(&mode)) {
+                        return Err("Unknown sandbox mode.".into());
+                    }
+                    let own = sandbox(settings)?;
+                    own.extend(mode.map(|mode| ("mode".into(), json!(mode))));
+                    own.extend(network.map(|network| ("network".into(), json!(network))));
+                }
+                RoutingEdit::SandboxPath { path, remove } => {
+                    let path = path.trim();
+                    // The CLI opens nothing for a relative path, so it must not look saved.
+                    if !visible(path) || !(path.starts_with("~/") || Path::new(path).is_absolute()) {
+                        return Err("Enter a full folder path, or one that starts with ~/.".into());
+                    }
+                    let entries = sandbox(settings)?.entry("allow_write").or_insert_with(|| json!([])).as_array_mut().ok_or("The allow_write list must be an array.")?;
+                    if remove {
+                        let at = entries.iter().position(|v| v == path).ok_or("The folder list changed. Reopen settings.")?;
+                        entries.remove(at);
+                    } else if !entries.iter().any(|v| v == path) {
+                        entries.push(json!(path));
                     }
                 }
                 RoutingEdit::Preference { key, value } => {
@@ -528,6 +591,35 @@ mod preference_tests {
                 assert!(save(value).is_err());
             }
         }
+    }
+
+    #[test]
+    fn the_sandbox_and_the_editor_mode_are_the_cli_s_own_keys() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let path = settings_path(home);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, json!({"sandbox":{"allow_domains":["example.com"]},"future":1}).to_string()).unwrap();
+        let change = |edit| preferences(home, Some(edit));
+        let initial = preferences(home, None).unwrap();
+        assert_eq!((initial.sandbox.mode.as_str(), initial.sandbox.network, initial.behavior.editor_mode.as_str()), ("off", false, "normal"));
+        assert_eq!(initial.sandbox.supported, cfg!(unix));
+        let mode = |mode: &str| RoutingEdit::Sandbox { mode: Some(mode.into()), network: None };
+        for name in ["workspace-write", "read-only", "off"] {
+            assert_eq!(change(mode(name)).unwrap().sandbox.mode, name);
+        }
+        assert!(change(mode("everything")).is_err());
+        assert!(change(RoutingEdit::Sandbox { mode: None, network: Some(true) }).unwrap().sandbox.network);
+        let folder = |path: &str, remove| RoutingEdit::SandboxPath { path: path.into(), remove };
+        assert!(change(folder("shared", false)).is_err() && change(folder("", false)).is_err());
+        assert_eq!(change(folder(" ~/shared ", false)).unwrap().sandbox.allow_write, ["~/shared"]);
+        assert_eq!(files::read(&path).unwrap()["sandbox"], json!({"allow_domains":["example.com"],"mode":"off","network":true,"allow_write":["~/shared"]}));
+        assert!(change(folder("~/shared", true)).unwrap().sandbox.allow_write.is_empty());
+        assert!(change(folder("~/shared", true)).is_err());
+        let keys = |value: &str| RoutingEdit::Behavior { key: "editor_mode".into(), value: value.into() };
+        assert_eq!(change(keys("vim")).unwrap().behavior.editor_mode, "vim");
+        assert!(change(keys("emacs")).is_err());
+        assert_eq!((&files::read(&path).unwrap()["editor_mode"], &files::read(&path).unwrap()["future"]), (&json!("vim"), &json!(1)));
     }
 
     #[test]

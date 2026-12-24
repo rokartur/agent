@@ -3,6 +3,8 @@
 
 export type SendShortcut = "enter" | "mod-enter-multiline" | "mod-enter";
 export type FollowUp = "steer" | "queue";
+/** Whose queue or turn takes a follow-up. */
+export type FollowUpPlace = "server" | "window";
 
 /** The send key in effect: the setting, or what `Settings.enter_sends` says for a window that has no such setting. */
 export function sendShortcutOf(setting: SendShortcut | undefined, enterSends: boolean): SendShortcut {
@@ -33,6 +35,7 @@ type Key = {
  * - `background`: sent from a new session, which stays in the background while another draft opens;
  * - `new`: sent, then a new session opens; `next`: sent, then the next session of the list opens;
  * - `steer-queued`: the oldest queued message goes now;
+ * - `now`: the draft and everything that waits go into the running turn at once, the CLI's Ctrl+Enter;
  * - `newline`: a line break; `swallow`: nothing, for a held sending chord;
  * - null: not the composer's key, the field does what it does.
  */
@@ -43,6 +46,7 @@ export type EnterIntent =
   | "new"
   | "next"
   | "steer-queued"
+  | "now"
   | "newline"
   | "swallow"
   | null;
@@ -61,6 +65,8 @@ export function enterIntent(
     mac: boolean;
     /** Messages waiting in the window's queue. */
     queued: number;
+    /** A served session's turn runs and asks nothing: messages can be sent into it at once. */
+    live?: boolean;
   },
 ): EnterIntent {
   if (key.isComposing || key.keyCode === 229) return null;
@@ -81,6 +87,7 @@ function pressed(key: Key, state: Parameters<typeof enterIntent>[1]): EnterInten
     if (key.shiftKey) return "newline";
     return requiresModifier(state.shortcut, state.prompt) || state.coarse ? "newline" : "send";
   }
+  if (macCtrl && !key.altKey && !key.shiftKey && state.live) return "now";
   if (macCtrl && !key.altKey && !key.shiftKey && state.queued > 0) return "steer-queued";
   // Off macOS ctrl+Enter is the composer's own chord, so it sends the queued message only from an empty composer.
   if (!state.mac && !key.altKey && !key.shiftKey && state.queued > 0 && empty) return "steer-queued";
@@ -103,7 +110,7 @@ function pressed(key: Key, state: Parameters<typeof enterIntent>[1]): EnterInten
  */
 export function followUp(input: { setting: FollowUp; alternate: boolean; served: boolean; files: number }): {
   action: FollowUp;
-  where: "server" | "window";
+  where: FollowUpPlace;
   notice: string | null;
 } {
   const wanted: FollowUp = input.alternate ? (input.setting === "steer" ? "queue" : "steer") : input.setting;
@@ -116,6 +123,44 @@ export function followUp(input: { setting: FollowUp; alternate: boolean; served:
       ? "Attachments cannot join a running turn. The message was queued."
       : "This agent cannot be steered during a turn. The message was queued.",
   };
+}
+
+/**
+ * Where a message goes that the session's server refused before anything read it: the server's queue behind a message
+ * that waits there, or the window's queue when the turn ended while the message was on its way or a command runs
+ * instead of one. Null for every other error: the message may have arrived, so it is never sent again by itself.
+ */
+export function afterRefusal(
+  reason: string,
+  action: FollowUp | "follow_up" | "alternate_follow_up",
+): FollowUpPlace | null {
+  if (reason === "The turn already ended. Send the message as a new prompt.") return "window";
+  if (reason === "A command is running, not a turn. Send the message when it ends.") return "window";
+  const steers = action === "steer" || action === "follow_up";
+  return steers && reason === "A message is already waiting. Queue this one to keep them in order." ? "server" : null;
+}
+
+/**
+ * Sends a follow-up to the session's server. One that the server takes calls `taken`, which opens the next session if
+ * the key asked for that. One that waits in the window's queue calls `wait` alone: this window still has to send it.
+ */
+export async function sendFollowUp(
+  action: FollowUp | "follow_up" | "alternate_follow_up",
+  to: {
+    server: (action: FollowUp | "follow_up" | "alternate_follow_up") => Promise<unknown>;
+    wait: () => void;
+    taken: () => void;
+  },
+) {
+  try {
+    await to.server(action);
+  } catch (error) {
+    const next = afterRefusal(error instanceof Error ? error.message : String(error), action);
+    if (!next) throw error;
+    if (next === "window") return to.wait();
+    await to.server("queue");
+  }
+  to.taken();
 }
 
 export type PrimaryKind = "unavailable" | "retry" | "update" | "stop" | "resume" | "run" | "steer" | "queue" | "send";
@@ -178,9 +223,9 @@ export function isEditQueuedKey(key: Key) {
   return key.key === "ArrowUp" && key.altKey && !key.shiftKey && !key.metaKey && !key.ctrlKey && plain(key);
 }
 
-/** composer.stash: mod+S, by the physical key where the layout types another letter. */
+/** composer.stash: mod+S and the CLI's Ctrl+S, by the physical key where the layout types another letter. */
 export function isStashKey(key: Key, mac: boolean) {
   const letter = /^[a-z]$/iu.test(key.key) ? key.key.toLowerCase() === "s" : key.code === "KeyS";
-  const mod = mac ? key.metaKey && !key.ctrlKey : key.ctrlKey && !key.metaKey;
+  const mod = mac ? key.metaKey !== key.ctrlKey : key.ctrlKey && !key.metaKey;
   return letter && mod && !key.altKey && !key.shiftKey && plain(key);
 }

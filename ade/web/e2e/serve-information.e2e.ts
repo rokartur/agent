@@ -74,7 +74,7 @@ test("/help and /hotkeys are available mid-turn with complete private descriptio
       .locator("details")
       .filter({ hasText: "Only in this tab" });
     await result.locator("summary").click();
-    expect(await result.locator("pre").innerText()).toBe(registry);
+    await expect.poll(() => result.locator("pre").innerText()).toBe(registry);
     await submit(page, "/hotkeys ");
     const keys = dialog(page, "/hotkeys");
     const text = await keys.locator("pre").innerText({ timeout: 5000 });
@@ -94,7 +94,7 @@ test("/help and /hotkeys are available mid-turn with complete private descriptio
     await close(keys);
     await expect(result.locator("summary")).toContainText("/hotkeys");
     await result.locator("summary").click();
-    expect(await result.locator("pre").innerText()).toBe(text);
+    await expect.poll(() => result.locator("pre").innerText()).toBe(text);
     expect(server.observer.lines.filter((row) => row.turn === "end")).toHaveLength(1);
     await expect(input(page)).toHaveValue("");
     expect(server.terminal.screen()).toContain(draft);

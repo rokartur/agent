@@ -26,6 +26,18 @@ impl Terminals {
     fn agent(&self, window: &Window, id: u32) -> Option<std::sync::Arc<ade_core::terminal::Terminal>> {
         self.1.lock().unwrap().get(&(window.label().to_string(), id)).and_then(AgentView::upgrade)
     }
+
+    /// The programs of the terminals that `close_in` ends.
+    #[cfg(windows)]
+    pub fn pids_in(&self, folder: &std::path::Path) -> Vec<u32> {
+        self.0.lock().unwrap().values().filter(|pty| pty.opened_in(folder)).filter_map(|pty| pty.pid).collect()
+    }
+
+    /// Ends the terminals opened in `folder` or below it.
+    #[cfg(windows)]
+    pub fn close_in(&self, folder: &std::path::Path) {
+        self.0.lock().unwrap().retain(|_, pty| !pty.opened_in(folder));
+    }
 }
 
 /// An open terminal's PTY master, which hangs up its program when dropped, and its input end.
@@ -36,6 +48,10 @@ struct Pty {
     pending_input: bool,
     #[cfg(unix)]
     input_generation: u64,
+    #[cfg(windows)]
+    cwd: Option<String>,
+    #[cfg(windows)]
+    pid: Option<u32>,
     token: String,
     activity: Channel<bool>,
     browser: Channel<String>,
@@ -43,6 +59,13 @@ struct Pty {
     writer: Box<dyn Write + Send>,
     #[cfg(unix)]
     _stop: std::os::unix::net::UnixStream,
+}
+
+#[cfg(windows)]
+impl Pty {
+    fn opened_in(&self, folder: &std::path::Path) -> bool {
+        self.cwd.as_deref().is_some_and(|cwd| ade_core::workspace::inside(cwd, folder))
+    }
 }
 
 /// The CLI writes short status lines to the same local socket as terminal hooks. Only
@@ -212,13 +235,18 @@ pub fn term_open(
     let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 }).map_err(|error| error.to_string())?;
     let mut builder = match command.split_first() {
         Some((program, args)) => {
-            let mut builder = CommandBuilder::new(program);
+            let start = ade_core::agents::how_to_start(program, &[]);
+            let mut builder = CommandBuilder::new(start.program);
+            builder.args(start.args);
             builder.args(args);
+            for (name, value) in start.env {
+                builder.env(name, value);
+            }
             builder
         }
         None => login_shell(std::env::var("T3CODE_TERMINAL_SHELL").ok().as_deref()),
     };
-    if let Some(cwd) = cwd {
+    if let Some(cwd) = &cwd {
         builder.cwd(cwd);
     }
     use ring::rand::SecureRandom as _;
@@ -258,6 +286,10 @@ pub fn term_open(
         pending_input: false,
         #[cfg(unix)]
         input_generation: 0,
+        #[cfg(windows)]
+        cwd,
+        #[cfg(windows)]
+        pid: child.process_id(),
         token,
         activity,
         browser,

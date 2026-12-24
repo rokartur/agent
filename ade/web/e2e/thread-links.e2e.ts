@@ -284,10 +284,10 @@ test("subagents show while they work and fold away when they finish, beside fork
     await page.mouse.move(0, 0);
     await worker.hover();
     await expect(tip).toBeVisible({ timeout: 1500 });
-  }).toPass({ timeout: 8000 });
-  // Its time counts on under an open tooltip.
-  await page.waitForTimeout(2200);
-  await expect(tip).toBeVisible();
+    // Its time counts on under an open tooltip.
+    await page.waitForTimeout(2200);
+    await expect(tip).toBeVisible({ timeout: 100 });
+  }).toPass({ timeout: 20_000 });
   if (process.env.ADE_SHOTS) await page.screenshot({ path: join(process.env.ADE_SHOTS, "lineage.png") });
   await worker.click();
   await expect(page.locator('[data-tab="subagents:s"]')).toBeVisible();
@@ -305,13 +305,16 @@ test("blocks move by their grips, and the card's menu hides them", async ({ laun
   await wide(page);
   const settings = () => JSON.parse(readFileSync(join(home, ".agents", "app", "settings.json"), "utf8")).sidebar;
   const grip = card(page).getByRole("button", { name: "Move Environment in the card" });
+  // Each move counts from the order the card shows, which it may draw after it was saved.
+  const first = card(page).locator("[data-details-item]").first();
+  await expect(first).toHaveAttribute("data-details-item", "environment");
   await grip.press("ArrowDown");
-  await expect
-    .poll(() => settings()?.threadDetailsOrder?.slice(0, 3))
-    .not.toEqual(["environment", "workspace", "openIn"]);
+  await expect(first).not.toHaveAttribute("data-details-item", "environment");
+  await expect.poll(() => settings()?.threadDetailsOrder?.indexOf("environment") ?? 0).toBeGreaterThan(0);
   await expect(grip).toBeFocused();
   await grip.press("ArrowUp");
   await expect.poll(() => settings()?.threadDetailsOrder?.slice(0, 3)).toEqual(["environment", "workspace", "openIn"]);
+  await expect(first).toHaveAttribute("data-details-item", "environment");
   await card(page)
     .getByRole("button", { name: "Move Changes in the card" })
     .dragTo(card(page).locator('[data-details-item="environment"]'));

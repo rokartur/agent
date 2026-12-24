@@ -87,14 +87,18 @@ impl Head {
 
     /// Reads the body as a JSON object.
     pub fn json(&mut self, stream: &mut (impl Read + ?Sized), limit: usize) -> Result<Value, Response> {
-        let body = self.body(stream, limit)?;
-        if body.is_empty() {
-            return Ok(json!({}));
-        }
-        match serde_json::from_slice::<Value>(&body) {
-            Ok(value) if value.is_object() => Ok(value),
-            _ => Err(Response::error(400, "bad_request", "The request body is not a JSON object.")),
-        }
+        object(&self.body(stream, limit)?)
+    }
+}
+
+/// A body as a JSON object; an empty one is an empty object.
+pub fn object(body: &[u8]) -> Result<Value, Response> {
+    if body.is_empty() {
+        return Ok(json!({}));
+    }
+    match serde_json::from_slice::<Value>(body) {
+        Ok(value) if value.is_object() => Ok(value),
+        _ => Err(Response::error(400, "bad_request", "The request body is not a JSON object.")),
     }
 }
 

@@ -493,7 +493,7 @@ mod tests {
 
     #[cfg(unix)]
     fn session(root: &Path) -> PathBuf {
-        std::fs::canonicalize(root.join("triage").join("2026-12-20T17-05-11Z")).unwrap()
+        ade_core::workspace::canonicalize(root.join("triage").join("2026-12-20T17-05-11Z")).unwrap()
     }
 
     #[cfg(unix)]

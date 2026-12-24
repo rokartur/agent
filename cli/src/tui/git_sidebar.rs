@@ -11,8 +11,9 @@ const MIN_MAIN: usize = 80;
 const SKIPPED_DIRS: [&str; 3] = ["node_modules", "target", "vendor"];
 /// Larger untracked files show without a line count: counting reads the whole file on every refresh.
 const COUNTED_BYTES: u64 = 1 << 20;
-/// The sidebar runs git in repositories the user never opened, so their config must not start a program.
-const GIT_GUARDS: [&str; 3] = ["-c", "core.fsmonitor=false", "--literal-pathspecs"];
+/// The sidebar runs git in repositories the user never opened, so their config must not start a program. It takes no
+/// lock that a `git commit` run meanwhile would fail on.
+const GIT_GUARDS: [&str; 4] = ["--no-optional-locks", "-c", "core.fsmonitor=false", "--literal-pathspecs"];
 /// Checkouts read at once: each runs two git processes that walk its tree.
 const PARALLEL_READS: usize = 8;
 

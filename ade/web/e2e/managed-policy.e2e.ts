@@ -2,10 +2,12 @@
 // a policy that does not read stops the start, and each hard limit is refused by the app itself, not by the page alone.
 //
 // A debug build reads the policy from ADE_POLICY_FILE. A release build ignores that variable, so on GitHub's runners,
-// which are thrown away after the job, the policy goes to the system's own place: the file with sudo, or on Windows the
-// registry value a GPO sets. A developer's computer never gets one.
+// which are thrown away after the job, the policy goes to the system's own place: the file with sudo, on Windows the
+// registry value a GPO sets, on macOS the managed preferences an MDM profile writes. A developer's computer never gets
+// one.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import type { Page } from "@playwright/test";
 import type { ClientAccessView } from "../src/client-access-bindings";
@@ -13,12 +15,16 @@ import { expect, invoke, newHome, readSession, seedIndex, show, test } from "./a
 
 const RUNNER = process.env.GITHUB_ACTIONS === "true";
 const WINDOWS = process.platform === "win32";
+const MACOS = process.platform === "darwin";
+/** A second source beside the file, which only a runner may write. Linux has none. */
+const NATIVE = RUNNER && (WINDOWS || MACOS);
 const SYSTEM = WINDOWS
   ? "C:\\ProgramData\\Agent\\policy.json"
-  : process.platform === "darwin"
+  : MACOS
     ? "/Library/Application Support/Agent/policy.json"
     : "/etc/agent/policy.json";
 const REGISTRY = "HKLM\\SOFTWARE\\Policies\\Rokartur\\Agent";
+const PREFERENCES = "/Library/Managed Preferences/com.rokartur.agent.plist";
 const HELP = "https://example.org/help";
 const OWNER = `Orchard (${HELP})`;
 
@@ -30,7 +36,7 @@ function uninstall() {
     // It fails when there is no such key.
     spawnSync("reg", ["delete", REGISTRY, "/f"]);
     expect(spawnSync("reg", ["query", REGISTRY]).status).not.toBe(0);
-  } else execFileSync("sudo", ["rm", "-f", SYSTEM]);
+  } else execFileSync("sudo", ["rm", "-f", SYSTEM, ...(MACOS ? [PREFERENCES] : [])]);
 }
 test.afterEach(uninstall);
 
@@ -50,9 +56,18 @@ function policyFile(home: string, text: string): Record<string, string> {
   return {};
 }
 
-/** The value a GPO sets. Only on a runner. */
-function registryPolicy(text: string) {
-  execFileSync("reg", ["add", REGISTRY, "/v", "Policy", "/t", "REG_SZ", "/d", text, "/f"]);
+/** The registry value a GPO sets, or the binary property list macOS keeps of an MDM profile. Only on a runner. */
+function nativePolicy(home: string, text: string) {
+  if (WINDOWS) {
+    execFileSync("reg", ["add", REGISTRY, "/v", "Policy", "/t", "REG_SZ", "/d", text, "/f"]);
+    return;
+  }
+  const own = join(home, "managed.plist");
+  execFileSync("plutil", ["-create", "binary1", own]);
+  execFileSync("plutil", ["-insert", "Policy", "-string", text, own]);
+  execFileSync("sudo", ["mkdir", "-p", dirname(PREFERENCES)]);
+  execFileSync("sudo", ["cp", own, PREFERENCES]);
+  execFileSync("sudo", ["chmod", "644", PREFERENCES]);
 }
 
 const policy = (rest: Record<string, unknown>) =>
@@ -97,7 +112,7 @@ test("a policy names the organization at each lock, and its support page opens i
     },
   });
   let env: Record<string, string> = {};
-  if (RUNNER && WINDOWS) registryPolicy(text);
+  if (NATIVE) nativePolicy(home, text);
   else env = policyFile(home, text);
   const app = await launch(home, { ...env, ADE_MEDIA_TOOLS: tools });
   const { page } = app;
@@ -167,11 +182,12 @@ test("a policy that does not read, or comes from two places, stops the start and
       expect(errors).toContain("ermission denied");
       expect(code).toBe(1);
     }
-  } else if (WINDOWS) {
+  } else if (NATIVE) {
     uninstall();
-    registryPolicy("{");
-    expect(await refusedStart(home, {})).toMatchObject({ code: 1, errors: expect.stringContaining("Registry Policy") });
-    registryPolicy(policy({}));
+    nativePolicy(home, "{");
+    const source = WINDOWS ? "Registry Policy" : PREFERENCES;
+    expect(await refusedStart(home, {})).toMatchObject({ code: 1, errors: expect.stringContaining(source) });
+    nativePolicy(home, policy({}));
     const both = await refusedStart(home, policyFile(home, policy({})));
     expect(both).toMatchObject({ code: 1, errors: expect.stringContaining("Choose one source") });
     uninstall();
@@ -255,6 +271,17 @@ test("every hard limit is refused by the app and explained on its page", async (
     reason: `${OWNER} turned preview tunnels off.`,
   });
 
+  // browserCookieImport: the menu says whose policy it is, and a call past it finds no browser and reads none.
+  const cookies = `${OWNER}'s policy does not allow importing browser cookies.`;
+  shown = await settings(page, "browser");
+  await shown.getByRole("button", { name: "Add profile" }).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Blank profile", cookies]);
+  await expect(page.getByRole("menuitem", { name: cookies })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  expect(await invoke(page, "browser_import_sources", { only: null })).toEqual({ deniedBy: OWNER, sources: [] });
+  const wanted = { source: "firefox", directory: home, profile: "default" };
+  expect(await refused("browser_import_cookies", wanted)).toContain(cookies);
+
   // worktreeLayoutCommands: approved or not, the project's command does not run.
   await invoke(page, "worktree_approve", { project: repo, kind: "worktreeLayout.create", script: "echo made > made" });
   expect(await refused("start_in_worktree", { project: repo, consent: null, prHead: null })).toContain(
@@ -275,7 +302,7 @@ test("every hard limit is refused by the app and explained on its page", async (
   const { profile } = (await invoke(page, "provider_profile", { id: "codex", account: "" })) as {
     profile: Record<string, unknown>;
   };
-  for (const change of [{ binaryPath: "/bin/echo" }, { launchArgs: ["--yolo"] }])
+  for (const change of [{ binaryPath: process.execPath }, { launchArgs: ["--yolo"] }])
     expect(
       await refused("provider_save_profile", { id: "codex", account: "", value: { ...profile, ...change } }),
     ).toContain(`${OWNER} limits the permission mode, which locks the program and launch arguments.`);
@@ -318,14 +345,62 @@ test("every hard limit is refused by the app and explained on its page", async (
   });
 });
 
-test("a policy without the pre-release channel and with local browsers alone leaves the rest usable", async ({
+test("HOST-08: a managed computer lists, adds, checks and sets up no WSL distribution", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, []);
+  const app = join(home, ".agents", "app");
+  mkdirSync(app, { recursive: true });
+  // Added before the policy came.
+  const kept = { hosts: { "wsl:Ubuntu": { route: { kind: "wsl", distro: "Ubuntu" } } } };
+  writeFileSync(join(app, "environments.json"), JSON.stringify(kept));
+  // A policy about something else: none of it would hold inside a distribution.
+  const { page, quit } = await launch(home, policyFile(home, policy({})));
+  const why = `${OWNER} turned WSL off on this computer.`;
+  const refused = (command: string, args: Record<string, unknown> = {}) =>
+    invoke(page, command, args).then(
+      () => `${command} was allowed`,
+      (error: unknown) => String(error),
+    );
+  const route = { kind: "wsl", distro: "Debian" };
+  expect(await refused("environment_wsl_distros")).toContain(why);
+  expect(await refused("environment_add_route", { route, label: "" })).toContain(why);
+  expect(await refused("environment_set_route", { id: "studio", route })).toContain(why);
+  for (const kind of ["check", "service_install", "service_restart", "service_uninstall", "agent_update"])
+    expect(await refused("environment_plan", { action: { kind, id: "wsl:Ubuntu" } }), kind).toContain(why);
+  expect(JSON.parse(readFileSync(join(app, "environments.json"), "utf8"))).toMatchObject(kept);
+
+  const shown = await settings(page, "environments");
+  await shown.getByRole("button", { name: "Add environment" }).click();
+  const add = page.getByRole("dialog", { name: "Add environment" });
+  await expect(add.getByRole("tab", { name: "SSH" })).toBeVisible();
+  const tab = add.getByRole("tab", { name: "WSL" });
+  if (WINDOWS) {
+    await tab.click();
+    await expect(add.getByRole("alert")).toContainText(why);
+    await expect(add.getByRole("list", { name: "WSL distributions" }).getByRole("listitem")).toHaveCount(0);
+  } else await expect(tab).toHaveCount(0);
+  await quit();
+});
+
+test("a policy with its own release feed, no pre-release channel and local browsers alone leaves the rest usable", async ({
   launch,
 }) => {
   const home = newHome();
   seedIndex(home, []);
+  // The organization's feed, which hears each connection's first bytes and hangs up.
+  const asked: Buffer[] = [];
+  const feed = createServer((socket) => {
+    socket.on("error", () => {});
+    socket.once("data", (data: Buffer) => {
+      asked.push(data);
+      socket.destroy();
+    });
+  });
+  await new Promise<void>((done) => feed.listen(0, "127.0.0.1", done));
+  const feedUrl = `https://127.0.0.1:${(feed.address() as AddressInfo).port}/agent`;
   const env = policyFile(
     home,
-    policy({ limits: { clients: ["desktop", "local-browser"], updates: { allowNightly: false } } }),
+    policy({ limits: { clients: ["desktop", "local-browser"], updates: { allowNightly: false, feedUrl } } }),
   );
   const app = await launch(home, env);
   const { page } = app;
@@ -334,6 +409,13 @@ test("a policy without the pre-release channel and with local browsers alone lea
   );
   let shown = await settings(page, "about");
   await expect(shown).toContainText("Managed by Orchard.");
+  // Where a build updates itself, it asks that feed over TLS (a handshake starts with 22) and says so.
+  const updates = (await invoke(page, "update_state")) as { status: string };
+  if (updates.status !== "disabled") {
+    await shown.getByRole("button", { name: "Check for updates" }).click();
+    await expect(shown.getByTestId("update-status")).toContainText("Cannot reach your organization's release feed");
+    expect(asked[0]![0]).toBe(22);
+  }
   await shown.getByRole("combobox", { name: "Update channel" }).click();
   await expect(page.getByRole("option", { name: "Pre-release" })).toHaveAttribute("aria-disabled", "true");
   await expect(page.getByRole("option", { name: "Off", exact: true })).not.toHaveAttribute("aria-disabled", "true");
@@ -343,6 +425,11 @@ test("a policy without the pre-release channel and with local browsers alone lea
   expect(view.running).toBe(true);
   expect(view.restricted).toBe(`${OWNER} allows client access through this computer's own address only.`);
   await expect(invoke(page, "client_access_add_address", { url: "https://orchard.ts.net" })).rejects.toThrow(/Orchard/);
+  if (view.network.addresses.length > 0) {
+    const networks = view.network.addresses.map((address) => address.network);
+    await expect(invoke(page, "client_access_set_networks", { networks })).rejects.toThrow(/Orchard/);
+    expect(((await invoke(page, "client_access_view")) as ClientAccessView).network.enabled).toBe(false);
+  }
   expect(
     await invoke(page, "client_access_pair", { label: "Browser", scopes: ["orchestration:read"], address: null }),
   ).toMatchObject({ address: view.local });
@@ -350,6 +437,7 @@ test("a policy without the pre-release channel and with local browsers alone lea
   shown = await settings(page, "access");
   await expect(shown).toContainText("allows client access through this computer's own address only.");
   await app.quit();
+  feed.close();
 });
 
 // An ACP agent and a program in a terminal, each writing down that it ran and what it was asked.

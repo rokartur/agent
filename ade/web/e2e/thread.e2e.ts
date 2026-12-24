@@ -391,9 +391,21 @@ test("a turn's start and end are announced through the chat's live region", asyn
   const composer = thread.getByRole("textbox", { name: "Message" });
   await composer.fill("hello");
   await composer.press("Enter");
-  await expect
-    .poll(() => app.page.evaluate(() => (window as unknown as { said: string[] }).said))
-    .toEqual(["Agent working", "Agent done"]);
+  const said = () => app.page.evaluate(() => (window as unknown as { said: string[] }).said);
+  await expect.poll(said).toEqual(["Agent working", "Agent done"]);
+
+  // A busy window gets a whole turn at once and never draws it at work.
+  await app.page.evaluate(() => {
+    const send = window.fetch;
+    window.fetch = ((...request: Parameters<typeof fetch>) => {
+      const answer = send(...request);
+      if (String(request[0]).includes("send_prompt")) for (const end = Date.now() + 1000; Date.now() < end;);
+      return answer;
+    }) as typeof fetch;
+  });
+  await composer.fill("hello again");
+  await composer.press("Enter");
+  await expect.poll(said).toEqual(["Agent working", "Agent done", "Agent working", "Agent done"]);
   await app.quit();
 });
 
@@ -1022,8 +1034,11 @@ test("CHAT-06: scrolling up on a narrow thread leaves a single-line draft previe
     await log.click({ position: { x: 260, y: 90 }, trial: true, timeout: 1_000 });
   }).toPass({ timeout: 20_000 });
   await log.click({ position: { x: 260, y: 90 } });
-  await page.mouse.wheel(0, -3000);
-  await expect(thread.getByRole("button", { name: "Scroll to bottom" })).toBeVisible();
+  // A single turn of the wheel is lost while the narrowed thread still settles at its end; a user turns on.
+  await expect(async () => {
+    await page.mouse.wheel(0, -3000);
+    await expect(thread.getByRole("button", { name: "Scroll to bottom" })).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
   const preview = thread.getByRole("button", { name: "Expand composer" });
   await expect(preview).toContainText(text);
   await expect(preview).toHaveCSS("white-space", "nowrap");
@@ -1510,5 +1525,157 @@ test("KEY-03 KEY-10..14: CLI line editing stays within the current line and does
   await field.press("Control+k");
   await expect(field).toHaveValue("one\nfoo-\nend");
   await expect(page.getByTestId("chat").locator('[data-row="user"]')).toHaveCount(0);
+  await quit();
+});
+
+test("KEY-33 KEY-34 KEY-35 KEY-36 KEY-42: the CLI's history, stash, kill ring and undo keys work in the message field", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent() }]);
+  seedSession(home, "t", records(pairs(2)));
+  freeCliKeys(home, "ade::QuickOpen", "ade::NewSession", "ade::CommandPalette", "ade::CloseTab");
+  const { page, quit } = await launch(home);
+  const chat = page.getByTestId("chat");
+  const field = chat.getByRole("textbox", { name: "Message" });
+  const pos = () => field.evaluate((node: HTMLTextAreaElement) => node.selectionStart);
+  const move = (n: number) =>
+    field.evaluate((node: HTMLTextAreaElement, offset) => node.setSelectionRange(offset, offset), n);
+  await expect(chat.locator('[data-row="text"]')).toHaveCount(2);
+
+  await field.click();
+  for (const text of ["prompt 1", "prompt 0"]) {
+    await field.press("Control+p");
+    await expect(field).toHaveValue(text);
+  }
+  await field.press("Control+n");
+  await expect(field).toHaveValue("prompt 1");
+  await field.press("Control+n");
+  await expect(field).toHaveValue("");
+  // In a draft they move between its lines and recall nothing.
+  await field.fill("first\nsecond");
+  await field.press("Control+p");
+  expect(await pos()).toBe(5);
+  await field.press("Control+n");
+  expect(await pos()).toBeGreaterThan(5);
+  await expect(field).toHaveValue("first\nsecond");
+
+  await field.press("Control+s");
+  await expect(field).toHaveValue("");
+  await expect(chat.locator("[data-prompt-stash-badge]")).toBeVisible();
+  await field.press("Control+s");
+  await expect(field).toHaveValue("first\nsecond");
+  await expect(chat.locator("[data-prompt-stash-badge]")).toHaveCount(0);
+
+  for (const stroke of ["Alt+d", "Alt+Delete", "Control+Delete"]) {
+    await field.fill("one two\nthree");
+    await move(3);
+    await field.press(stroke);
+    await expect(field).toHaveValue("one\nthree");
+    // The word stops at the end of its line.
+    await field.press(stroke);
+    await expect(field).toHaveValue("one\nthree");
+  }
+  await field.fill("alpha beta");
+  await field.press("Control+w");
+  await expect(field).toHaveValue("alpha ");
+  await field.press("Control+y");
+  await expect(field).toHaveValue("alpha beta");
+  await field.press("Alt+y");
+  await expect(field).toHaveValue("alpha  two");
+  for (const [stroke, left] of [
+    ["Control+Shift+Minus", "alpha beta"],
+    ["Control+Shift+Minus", "alpha "],
+    ["Control+Shift+Minus", "alpha beta"],
+  ] as const) {
+    await field.press(stroke);
+    await expect(field).toHaveValue(left);
+  }
+  await expect(chat.locator('[data-row="user"]')).toHaveCount(2);
+  await quit();
+});
+
+test("DYN-15: a long paste is one tag with a box of its first lines, and the message carries all of it", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent() }]);
+  freeCliKeys(home, "ade::CloseTab");
+  const { page, quit } = await launch(home);
+  const chat = page.getByTestId("chat");
+  const field = chat.getByRole("textbox", { name: "Message" });
+  const box = chat.getByRole("note", { name: "Pasted text" });
+  const paste = (text: string) =>
+    field.evaluate((target, text) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    }, text);
+  const log = Array.from({ length: 12 }, (_, i) => `log line ${i + 1}`).join("\n");
+  const tag = "[Pasted text #1 +12 lines]";
+  await field.click();
+  await field.pressSequentially("Read ");
+  await paste(log);
+  await expect(field).toHaveValue(`Read ${tag}`);
+  await expect(box.locator("pre")).toHaveText(log.split("\n").slice(0, 6).join("\n"));
+  await expect(box).toContainText("… 6 more lines");
+  // A low window has no room for the box, and the tag stays.
+  const [width, height] = await page.evaluate(() => [innerWidth, innerHeight]);
+  const cdp = await page.context().newCDPSession(page);
+  const metrics = { width: width!, deviceScaleFactor: 2, mobile: false };
+  await cdp.send("Emulation.setDeviceMetricsOverride", { ...metrics, height: 440 });
+  await expect(box).toBeHidden();
+  await expect(field).toHaveValue(`Read ${tag}`);
+  await cdp.send("Emulation.setDeviceMetricsOverride", { ...metrics, height: height! });
+  await expect(box).toBeVisible();
+  await field.press("Home");
+  await expect(box).toHaveCount(0);
+  await field.press("End");
+  // The same paste at its tag writes it out in one undo step, and so does a double-click.
+  await paste(log);
+  await expect(field).toHaveValue(`Read ${log}`);
+  await field.press("ControlOrMeta+z");
+  await expect(field).toHaveValue(`Read ${tag}`);
+  await field.dblclick({ position: { x: 90, y: 14 } });
+  await expect(field).toHaveValue(`Read ${log}`);
+  await field.press("ControlOrMeta+z");
+  await expect(field).toHaveValue(`Read ${tag}`);
+  await field.press("End");
+  await field.press("Backspace");
+  await expect(field).toHaveValue("Read ");
+  await field.press("ControlOrMeta+z");
+  await expect(field).toHaveValue(`Read ${tag}`);
+  // The keys that delete a word take the tag whole too.
+  await field.press("End");
+  for (const stroke of ["Alt+Backspace", "Control+w"]) {
+    await field.press(stroke);
+    await expect(field).toHaveValue("Read ");
+    await field.press("Control+y");
+    await expect(field).toHaveValue(`Read ${tag}`);
+  }
+  // Copy and Cut hand over the text, for a field that knows nothing of the tag.
+  const taken = (type: "copy" | "cut") =>
+    field.evaluate((target: HTMLTextAreaElement, type) => {
+      target.select();
+      const data = new DataTransfer();
+      target.dispatchEvent(new ClipboardEvent(type, { clipboardData: data, bubbles: true, cancelable: true }));
+      return data.getData("text/plain");
+    }, type);
+  expect(await taken("copy")).toBe(`Read ${log}`);
+  await expect(field).toHaveValue(`Read ${tag}`);
+  expect(await taken("cut")).toBe(`Read ${log}`);
+  await expect(field).toHaveValue("");
+  await field.press("ControlOrMeta+z");
+  await expect(field).toHaveValue(`Read ${tag}`);
+  // The stored draft and the message hold the text, never the tag.
+  await expect.poll(() => readIndex(home).findLast((record) => record.id === "t")?.draft).toBe(`Read ${log}`);
+  await field.press("Enter");
+  await expect(field).toHaveValue("");
+  await expect(chat.locator('[data-row="user"]')).toContainText("log line 12");
+  await expect(chat.locator('[data-row="user"]')).not.toContainText("Pasted text");
+  // The message is gone and, once its turn has ended, its tag with it: what was removed comes back as the text.
+  await expect(chat.getByText("Message sent", { exact: true })).toBeAttached();
+  await field.press("Control+y");
+  await expect(field).toHaveValue(log);
   await quit();
 });

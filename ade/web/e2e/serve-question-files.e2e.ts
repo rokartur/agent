@@ -370,7 +370,7 @@ test("CHAT-37: one hundred files span two questions and revisiting the thread pr
   expect(answerFiles(shared, server.session)).toHaveLength(100);
 });
 
-test("PKEY-05: cursor keys edit the custom answer, multi-select and revisit the first unanswered question", async ({
+test("PKEY-05: cursor keys edit the custom answer, multi-select and go back to an unanswered question", async ({
   shared,
 }) => {
   const { page } = await openSource(shared);
@@ -383,8 +383,12 @@ test("PKEY-05: cursor keys edit the custom answer, multi-select and revisit the 
   await own(form).press("ArrowLeft");
   await expect(form).toContainText("How should we ship them?");
   await own(form).press("Enter");
+  await expect(form.getByText("Not answered")).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await expect(form).toContainText("How should we ship them?");
+  await page.keyboard.press("ArrowLeft");
   await expect(form).toContainText("Which varieties?");
-  await pears.focus();
+  await expect(pears).toBeFocused();
   await page.keyboard.press("ArrowDown");
   const apples = form.getByRole("button", { name: "Apples" });
   await expect(apples).toBeFocused();
@@ -410,8 +414,145 @@ test("PKEY-05: cursor keys edit the custom answer, multi-select and revisit the 
     await expect(card(form, "clipboard.png")).toHaveAttribute("data-state", "done");
   }
   await page.keyboard.press("Enter");
+  await expect(pears).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Enter");
+  await expect(pears).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("ArrowRight");
+  await expect(form).toContainText("How should we ship them?");
+  await own(form).press("Enter");
+  await expect(form.getByText("Not answered")).toHaveCount(0);
+  await page.keyboard.press("Enter");
   await expect(replies(page).last()).toContainText("Answer confirmed.");
   const answer = JSON.stringify(shared.model.requests.at(-1)?.messages.at(-1));
   expect(answer).toContain("Apples");
+  expect(answer).not.toContain("Pears, Apples");
   expect(answer).toContain("Sack");
+});
+
+test("PKEY-27 PKEY-35: digits, Tab and typing answer several questions, and a review sends or cancels them", async ({
+  shared,
+}) => {
+  const { page, server } = await openSource(shared);
+  const form = await ask(shared, page, true);
+  const option = (name: string) => form.getByRole("button", { name });
+  const key = (value: string) => page.keyboard.press(value);
+  await option("Pears").focus();
+  await key("2");
+  await expect(option("Apples")).toHaveAttribute("aria-pressed", "true");
+  if (process.platform === "darwin") {
+    await key("Control+n");
+    await expect(option("Apples")).toBeFocused();
+    await key("Control+p");
+    await expect(option("Pears")).toBeFocused();
+  }
+  // The digit after the last option is the answer of the user's own.
+  await key("3");
+  await expect(own(form)).toBeFocused();
+  await expect(own(form)).toHaveValue("");
+  await page.keyboard.type("Quince");
+  await expect(async () => {
+    await key("ArrowUp");
+    await expect(option("Apples")).toBeFocused({ timeout: 300 });
+  }).toPass();
+  await key("Tab");
+  await expect(form).toContainText("How should we ship them?");
+  await expect(option("Boxes")).toBeFocused();
+  await key("Shift+Tab");
+  await expect(form).toContainText("Which varieties?");
+  await expect(own(form)).toHaveValue("Quince");
+  await key("Tab");
+  // A letter on an option starts the answer with that letter.
+  await expect(option("Boxes")).toBeFocused();
+  await page.keyboard.type("crate");
+  await expect(own(form)).toBeFocused();
+  for (const [breaks, line] of [
+    ["Shift+Enter", "lined"],
+    ["Alt+Enter", "with"],
+    // Off macOS Ctrl+J opens the terminal panel, as everywhere in the window.
+    [process.platform === "darwin" ? "Control+j" : "Shift+Enter", "straw"],
+  ]) {
+    await key(breaks!);
+    await page.keyboard.type(line!);
+  }
+  await expect(own(form)).toHaveValue("crate\nlined\nwith\nstraw");
+  await key("Enter");
+  const review = form.getByRole("region", { name: "Question and its options" });
+  await expect(review).toContainText("Review your answers");
+  await expect(review.locator("dd")).toHaveText(["Apples, Quince", "crate\nlined\nwith\nstraw"]);
+  await capture(page, "question-review");
+  await expect(option("Submit answers")).toBeFocused();
+  await key("ArrowDown");
+  await expect(option("Cancel")).toBeFocused();
+  await key("ArrowUp");
+  await expect(option("Submit answers")).toBeFocused();
+  for (const back of ["Shift+Tab", "ArrowLeft"]) {
+    await key(back);
+    await expect(form).toContainText("How should we ship them?");
+    await expect(option("Boxes")).toBeFocused();
+    await key("ArrowRight");
+    await expect(option("Submit answers")).toBeFocused();
+  }
+  expect(server.observer.lines.filter((line) => line.resolved)).toHaveLength(0);
+  await key("1");
+  await expect(replies(page).last()).toContainText("Answer confirmed.");
+  const answer = JSON.stringify(shared.model.requests.at(-1)?.messages.at(-1));
+  for (const text of ["Apples", "Quince", "straw"]) expect(answer).toContain(text);
+
+  // Enter on Cancel, 2 and Esc reject the questions, and the turn ends with nothing asked of the model.
+  for (const [count, reject] of [["ArrowDown", "Enter"], ["2"], ["ArrowLeft", "Escape"]].entries()) {
+    const asked = shared.model.requests.length;
+    const again = await ask(shared, page, true);
+    await again.getByRole("button", { name: "Pears" }).focus();
+    for (const step of ["ArrowRight", "ArrowRight", ...reject]) await key(step);
+    await expect(again).toHaveCount(0);
+    await expect.poll(() => server.observer.lines.filter((line) => line.turn === "end").length).toBe(count + 3);
+    expect(shared.model.requests).toHaveLength(asked + 1);
+    // The answer the model never came to ask for.
+    shared.model.replies.length = 0;
+  }
+});
+
+test("PKEY-36: a question taller than its box scrolls, and an option out of sight is shown before it is picked", async ({
+  shared,
+}) => {
+  const { page } = await openSource(shared);
+  const question = Array.from({ length: 80 }, (_, n) => "Crate " + n + ".").join("\n\n");
+  shared.model.replies.push(
+    { tool: { id: "tall", name: "AskUserQuestion", input: { questions: [{ ...packaging, question }] } } },
+    { text: "Answer confirmed." },
+  );
+  await submit(page, prompt);
+  const form = chat(page).getByRole("region", { name: "Question from the agent" });
+  const box = form.getByRole("region", { name: "Question and its options" });
+  const boxes = form.getByRole("button", { name: "Boxes" });
+  await expect(form).toBeVisible();
+  await expect(boxes).not.toBeInViewport();
+  await expect(submitAnswer(form)).toBeInViewport();
+  await boxes.focus();
+  await expect(boxes).toBeInViewport();
+  const top = () =>
+    box.evaluate((node) => [node, ...node.querySelectorAll("*")].find((e) => e.scrollTop > 0) !== undefined);
+  await expect(async () => {
+    await page.keyboard.press("PageUp");
+    await expect(boxes).not.toBeInViewport({ timeout: 200 });
+  }).toPass();
+  for (const press of ["Enter", "Space"]) {
+    await page.keyboard.press(press);
+    await expect(boxes).toBeInViewport();
+    await expect(boxes).toHaveAttribute("aria-pressed", "false");
+    await expect(async () => {
+      await page.keyboard.press("PageUp");
+      expect(await top()).toBe(false);
+    }).toPass();
+  }
+  await page.keyboard.press("PageDown");
+  await expect.poll(top).toBe(true);
+  await page.keyboard.press("PageUp");
+  await box.hover();
+  await page.mouse.wheel(0, 20_000);
+  await expect(boxes).toBeInViewport();
+  await expect(submitAnswer(form)).toBeInViewport();
+  await page.keyboard.press("Enter");
+  await expect(replies(page).last()).toContainText("Answer confirmed.");
+  expect(JSON.stringify(shared.model.requests.at(-1)?.messages.at(-1))).toContain("Boxes");
 });

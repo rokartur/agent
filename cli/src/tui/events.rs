@@ -89,7 +89,8 @@ impl App {
             }
             Msg::WindowPrompt { client, id, blocks } => self.window_prompt(client, id, &blocks),
             Msg::WindowCancel => {
-                if self.working.is_some() {
+                // "Summarize from here" waits for the model in a control, without a turn.
+                if self.working.is_some() || self.pending_control.is_some() {
                     self.abort.store(true, Ordering::Relaxed);
                     // A worker waiting for a form cannot poll abort. A missing selection declines it.
                     if let Some(request) = self.stream.waiting.clone() {
@@ -99,6 +100,10 @@ impl App {
             }
             Msg::WindowAnswer { client, request, result } => {
                 if self.check_window_mode(client).is_ok() {
+                    // A note is the window's own message to the running turn, like steering.
+                    if self.stream.waiting.as_ref() == Some(&request) && !result["_meta"]["agent"]["note"].is_null() {
+                        self.limit_turn(client);
+                    }
                     self.window_answer(&request, &result);
                 }
             }
@@ -457,10 +462,12 @@ impl App {
         match self.panel.take() {
             Some(Panel::Permission { reply, .. }) => {
                 // Old clients sent only optionId. An explicit cancellation always takes precedence over a stale option.
-                let decision = match result["outcome"].get("outcome") {
-                    Some(outcome) if outcome != "selected" => Decision::Deny,
-                    _ => crate::acp::decision(result),
+                let choice = match result["outcome"].get("outcome") {
+                    Some(outcome) if outcome != "selected" => None,
+                    _ => ["allow_once", "allow_always", "reject_once", crate::acp::REJECT_WITH_NOTE].iter().position(|id| result["outcome"]["optionId"] == **id),
                 };
+                let note = result["_meta"]["agent"]["note"].as_str().unwrap_or_default();
+                let decision = choice.map_or(Decision::Deny, |choice| self.permission_decision(choice, note));
                 let _ = reply.send(decision);
             }
             Some(Panel::Ask(ask)) => {
@@ -785,13 +792,18 @@ impl App {
     }
 
     fn spawn_prompt_suggestion(&self, answer: String) {
-        let model = if !self.settings.small_model.is_empty() {
-            self.settings.small_model.clone()
-        } else if !self.settings.model.is_empty() {
-            self.settings.model.clone()
-        } else {
-            return;
-        };
+        let Some(suggest) = self.prompt_suggestion(answer) else { return };
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            if let Some(text) = suggest() {
+                let _ = events.send(Msg::Suggestion(text));
+            }
+        });
+    }
+
+    /// Asks the small model for the next prompt after `answer`; None without a model.
+    pub(super) fn prompt_suggestion(&self, answer: String) -> Option<impl FnOnce() -> Option<String> + Send + 'static> {
+        let model = [&self.settings.small_model, &self.settings.model].into_iter().find(|model| !model.is_empty())?.clone();
         let last_user = self
             .entries
             .iter()
@@ -803,31 +815,26 @@ impl App {
             .unwrap_or_default();
         let prompt = format!("User: {}\n\nAssistant: {}", last_user.chars().take(600).collect::<String>(), answer.chars().take(1200).collect::<String>());
         let client = self.client.clone();
-        let events = self.events.clone();
-        std::thread::spawn(move || {
+        Some(move || {
             const SYSTEM: &str = "Suggest one short, concrete follow-up prompt (3 to 8 words, no quotes, no punctuation at the end) the user might type next. Reply with only the prompt text.";
             let req = crate::api::plain_request(&model, SYSTEM, &prompt, 48);
-            let abort = AtomicBool::new(false);
-            if let Ok(reply) = client.send_quiet(&req, &abort) {
-                let text = reply
-                    .message
-                    .get("content")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .find_map(|b| (b["type"] == "text").then(|| b["text"].as_str()).flatten())
-                    .unwrap_or_default()
-                    .lines()
-                    .next()
-                    .unwrap_or_default()
-                    .trim()
-                    .trim_matches(['"', '\'', '`'])
-                    .to_string();
-                if !text.is_empty() && text.chars().count() <= 80 {
-                    let _ = events.send(Msg::Suggestion(text));
-                }
-            }
-        });
+            let reply = client.send_quiet(&req, &AtomicBool::new(false)).ok()?;
+            let text = reply
+                .message
+                .get("content")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .find_map(|b| (b["type"] == "text").then(|| b["text"].as_str()).flatten())
+                .unwrap_or_default()
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .trim_matches(['"', '\'', '`'])
+                .to_string();
+            (!text.is_empty() && text.chars().count() <= 80).then_some(text)
+        })
     }
 }
 

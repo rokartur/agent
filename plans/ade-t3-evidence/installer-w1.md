@@ -3,10 +3,10 @@
 ## DOC-01
 
 Wiersz: DOC-01
-Data: 2026-12-23
-Rewizja: `7a2559bb` dla dokumentacji i testów instalatora, `df31be98` dla okna. ADE 0.1.138, Agent CLI 0.1.159. SHA-256 programu ADE `d4032f0c2466ae8bde3230af3d0022daa1ddb514a910c070510f3172416dc1b7`, zainstalowanego wydania CLI dla macOS `bb369f6b9e3d29ed28f90ab8a989e7ca58f4131ac7f9e98b1270992974367813`.
+Data: 2026-12-23, CI dopisane 2026-12-24
+Rewizja: CI `0e5d347d` i `1bd2e805`; nazwy pakietów Homebrew na gałęzi `ade-w5-proof`; próby na Studio `7a2559bb` dla dokumentacji i testów instalatora, `df31be98` dla okna. ADE 0.1.138, Agent CLI 0.1.159. SHA-256 programu ADE `d4032f0c2466ae8bde3230af3d0022daa1ddb514a910c070510f3172416dc1b7`, zainstalowanego wydania CLI dla macOS `bb369f6b9e3d29ed28f90ab8a989e7ca58f4131ac7f9e98b1270992974367813`.
 Test: `cargo test --locked --test install`, `onboarding.e2e.ts` w paczce, `a_line_with_quotes_and_a_pipe_runs_as_typed` (Windows), `the_installer_fills_in_tools_warns_about_a_failed_package_and_stops_on_a_wrong_checksum` (Windows).
-Wynik: macOS i Linux przeszły z prawdziwym wydaniem i pakietami. `install.ps1` nie uruchomiono, bo nie ma tu Windows, a PowerShell 7 nie działa w Wine na Studio. Potwierdzi go `cli.yml`.
+Wynik: przeszło. macOS i Linux z prawdziwym wydaniem i pakietami, a `install.ps1` na `windows-latest`. Okno na Windows widzi katalog dopisany przez instalator bez restartu: test „DOC-01: on Windows a folder the installer adds to the saved PATH counts without a restart” przeszedł w `tauri.yml` 51495962207 (rewizja a63fd238), a `a_folder_an_installer_saved_joins_the_path_once` w `ade.yml` 51495962199.
 
 `site/install.sh` z tej gałęzi, prawdziwe pobieranie z GitHub, czysty kontener Ubuntu 24.04 ARM64:
 
@@ -25,8 +25,17 @@ Rozbieżności znalezione w tej serii:
 - Lista agentów dla nowej sesji na Windows szukała pliku `agent` bez rozszerzenia, więc nie znajdowała `agent.exe` ani `codex.cmd`. Używa teraz tego samego wyszukiwania co Ustawienia → Dostawcy.
 - Zmiana samego instalatora nie uruchamiała `cli.yml`. Teraz uruchamia.
 
-Obie funkcje PATH wycięto z kodu do osobnego programu testowego, zbudowano dla `x86_64-pc-windows-gnu` i uruchomiono w Wine 10.0. Katalog dopisany do `HKCU\Environment` trafił do PATH procesu, a `agent.exe` i `codex.cmd` zostały znalezione. Całego przejścia ekranu powitalnego na Windows nie uruchomiono. Na macOS `onboarding.e2e.ts` przeszedł w paczce, 14 prób.
+Obie funkcje PATH wycięto z kodu do osobnego programu testowego, zbudowano dla `x86_64-pc-windows-gnu` i uruchomiono w Wine 10.0. Katalog dopisany do `HKCU\Environment` trafił do PATH procesu, a `agent.exe` i `codex.cmd` zostały znalezione. Na macOS `onboarding.e2e.ts` przeszedł w paczce, 14 prób.
 
 Test Windows uruchamia polecenie z README w PowerShell 5.1 i 7. Serwerem wydania jest lokalny HTTP, a winget i Chocolatey są programami testowymi. Obejmuje `none`, `core`, `all`, brak zmiennej, komplet narzędzi, nieudane pakiety, brak obu menedżerów i złą sumę. Sprawdza też, że PATH użytkownika dostaje katalog raz, a wpisy `%ZMIENNA%` zostają. Pierwszeństwo narzędzi obok `agent.exe` opisuje [environment-w1.md](environment-w1.md#env-01).
 
-Test na `windows-latest`: `the_installer_fills_in_tools_warns_about_a_failed_package_and_stops_on_a_wrong_checksum` i `a_tool_beside_the_agent_wins_over_path` w `cli.yml`, `a_folder_an_installer_saved_joins_the_path_once` i `a_path_with_two_agent_programs_lists_their_agents_installed_and_the_rest_with_an_install_command` w `ade.yml`, `a_line_with_quotes_and_a_pipe_runs_as_typed` i `WIN-26, WIN-30, WIN-31` z `onboarding.e2e.ts` w `tauri.yml`.
+macOS z Homebrew: `cli/tests/install.sh` sprawdza od 2026-12-24, że `all` prosi `brew` o `git`, `bash`, `grep`, `poppler`, `ffmpeg`, `yt-dlp`, `openssh` i `rsync`. Przeszedł na Studio, a `cargo test --locked --test install` dał 1/1. Program `brew` w teście tylko zapisuje wywołanie i odmawia, więc prawdziwej instalacji przez Homebrew nie było.
+
+CI, wszystkie `ok`:
+
+- Przebieg `cli.yml` 51427270678 na `0e5d347d` (`main`). `windows-latest`: `the_installer_fills_in_tools_warns_about_a_failed_package_and_stops_on_a_wrong_checksum` (PowerShell 5.1 i 7, uruchomiony z `--ignored`) i `a_tool_beside_the_agent_wins_over_path`. macOS i Linux: `dependency_modes_and_failed_downloads` (`none`, `core`, `all`, brak zmiennej, nieudane pakiety, zła suma bez zmiany programu).
+- Przebieg `ade.yml` 51427270668 na `0e5d347d`, Windows: `a_folder_an_installer_saved_joins_the_path_once` i `a_path_with_two_agent_programs_lists_their_agents_installed_and_the_rest_with_an_install_command`.
+- Przebieg `tauri.yml` 51427270660 na `0e5d347d`, Windows: `a_line_with_quotes_and_a_pipe_runs_as_typed`.
+- Przebieg `win-check` 51465713445 (kod `1bd2e805`, Windows Server 2025): „WIN-26, WIN-30, WIN-31: a clean install opens the welcome page…” (polecenie z `install.ps1`), „WIN-32, WIN-34: a failing installer shows its output and Retry…”, „WIN-34: Cancel stops an install that is still running”, „WIN-33: the sign-in page opens only on a click…” i „WIN-35 Set up all runs one installer at a time…”. Na macOS i Linuksie te same przeszły w 51427270660. Instalator jest w nich programem testowym.
+
+Całą drogę na Windows, od instalatora z ekranu powitalnego do wiersza agenta widzącego nowy program bez restartu, sprawdza „DOC-01: on Windows a folder the installer adds to the saved PATH counts without a restart”. Instalatorem jest tam program testowy, który dopisuje katalog do PATH użytkownika.

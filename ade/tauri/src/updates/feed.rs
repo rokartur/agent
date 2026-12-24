@@ -122,7 +122,7 @@ pub fn fetch(source: &Source) -> Result<Value, CheckError> {
                 .output()
                 .map_err(|error| CheckError::Offline(format!("Cannot run curl to check for updates: {error}.")))?;
             if !output.status.success() {
-                return Err(curl_error(output.status.code(), &String::from_utf8_lossy(&output.stderr), "check for updates"));
+                return Err(curl_error(source, output.status.code(), &String::from_utf8_lossy(&output.stderr), "check for updates"));
             }
             String::from_utf8(output.stdout).map_err(|_| CheckError::Malformed("GitHub answered the update check with text that is not UTF-8.".into()))?
         }
@@ -131,13 +131,17 @@ pub fn fetch(source: &Source) -> Result<Value, CheckError> {
 }
 
 /// curl's exit code in words, for `doing` ("check for updates"): 6, 7 and 28 mean no connection, 22 an HTTP error.
-pub fn curl_error(code: Option<i32>, stderr: &str, doing: &str) -> CheckError {
+pub fn curl_error(source: &Source, code: Option<i32>, stderr: &str, doing: &str) -> CheckError {
+    let mirror = matches!(source, Source::Mirror(_));
     let line = stderr.lines().find(|line| !line.trim().is_empty()).unwrap_or("").trim().trim_start_matches("curl: ");
     // `(22) The requested URL returned error: 403` without curl's own number.
     let detail = line.strip_prefix('(').and_then(|rest| rest.split_once(") ")).filter(|(number, _)| number.chars().all(|c| c.is_ascii_digit())).map_or(line, |(_, text)| text);
     match code {
-        Some(6 | 7 | 28 | 35 | 52 | 56) => CheckError::Offline(format!("Cannot reach GitHub to {doing} ({detail}). Agent keeps running this version; try again when you are online.")),
-        Some(22) if detail.contains("403") || detail.contains("429") => {
+        Some(6 | 7 | 28 | 35 | 52 | 56) => CheckError::Offline(format!(
+            "Cannot reach {} to {doing} ({detail}). Agent keeps running this version; try again when you are online.",
+            if mirror { "your organization's release feed" } else { "GitHub" }
+        )),
+        Some(22) if !mirror && (detail.contains("403") || detail.contains("429")) => {
             CheckError::Refused(format!("GitHub refused to let Agent {doing} ({detail}). It allows 60 requests an hour per address without a login; try again later."))
         }
         _ => CheckError::Refused(format!("Could not {doing} ({detail}). Agent keeps running this version; try again later.")),
@@ -237,7 +241,7 @@ pub fn download(source: &Source, offer: &Offer, to: &Path, progress: &dyn Fn(u64
                 if let Some(mut pipe) = child.stderr.take() {
                     let _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
                 }
-                return Err(curl_error(status.code(), &stderr, "download the update").message().to_string());
+                return Err(curl_error(source, status.code(), &stderr, "download the update").message().to_string());
             }
         }
     }
@@ -334,10 +338,19 @@ mod tests {
 
     #[test]
     fn curl_failures_say_whether_to_wait_or_retry() {
-        assert!(matches!(curl_error(Some(6), "curl: (6) Could not resolve host: api.github.com", "check for updates"), CheckError::Offline(message) if message.contains("Could not resolve host")));
-        assert!(matches!(curl_error(Some(22), "curl: (22) The requested URL returned error: 403", "check for updates"), CheckError::Refused(message) if message.contains("60 requests an hour")));
+        assert!(
+            matches!(curl_error(&Source::Github, Some(6), "curl: (6) Could not resolve host: api.github.com", "check for updates"), CheckError::Offline(message) if message.contains("Could not resolve host"))
+        );
+        assert!(
+            matches!(curl_error(&Source::Github, Some(22), "curl: (22) The requested URL returned error: 403", "check for updates"), CheckError::Refused(message) if message.contains("60 requests an hour"))
+        );
+        // Nothing the organization's own feed answers is put on GitHub.
+        let mirror = Source::Mirror("https://example.org/agent/".into());
+        for (code, stderr) in [(7, "curl: (7) Failed to connect"), (22, "curl: (22) The requested URL returned error: 403")] {
+            assert!(!curl_error(&mirror, Some(code), stderr, "check for updates").message().contains("GitHub"));
+        }
         assert_eq!(
-            curl_error(Some(22), "curl: (22) The requested URL returned error: 500\n", "download the update"),
+            curl_error(&Source::Github, Some(22), "curl: (22) The requested URL returned error: 500\n", "download the update"),
             CheckError::Refused("Could not download the update (The requested URL returned error: 500). Agent keeps running this version; try again later.".into())
         );
     }

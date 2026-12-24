@@ -70,19 +70,24 @@ test("a tab says where it is, as a new tab would open it again (BTAB-01, WEB-01)
       const url = `http://localhost:${server.port}`;
       const targets = async () => (await pages.targets()).length;
       const before = await targets();
-      await openBrowser(app.page);
+      const renderers = await pages.renderers();
+      expect(renderers).toBeGreaterThan(0);
+      // WEB-01: the default key opens the browser, and its start page has no native page, starts no process for one
+      // and says nothing of one.
+      await app.page.keyboard.press("ControlOrMeta+Shift+J");
       const tab = front(app.page);
       await expect(tab).toHaveCount(1);
-      // WEB-01: the start page has no native page and says nothing of one.
       await expect(tab.getByText("Open a page")).toBeVisible();
       await expect(tab).not.toHaveAttribute("data-browser-location");
       await expect(tab).not.toHaveAttribute("data-browser-muted");
       expect(await targets()).toBe(before);
+      expect(await pages.renderers()).toBe(renderers);
 
       await open(app.page, `localhost:${server.port}`);
       await expect.poll(() => pages.title(url)).toBe("Tabs home");
       await expect(tab).toHaveAttribute("data-browser-location", `${url}/`);
       expect(await targets()).toBe(before + 1);
+      expect(await pages.renderers()).toBeGreaterThan(renderers);
 
       // The page moves itself: the address changes without a new document.
       await pages.evaluate(url, `history.pushState({}, "", "/pushed?x=1")`);

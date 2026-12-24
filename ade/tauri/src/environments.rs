@@ -866,7 +866,10 @@ pub fn environment_describe(state: State<Environments>, store: State<Mutex<Store
 pub fn environment_add_route(state: State<Environments>, store: State<Mutex<Store>>, route: Route, label: String) -> Result<EnvironmentsView, String> {
     match &route {
         Route::Ssh { target } => ssh::valid_target(target)?,
-        Route::Wsl { distro } => wsl::valid_distro(distro)?,
+        Route::Wsl { distro } => {
+            wsl::allowed(&store.lock().unwrap().policy)?;
+            wsl::valid_distro(distro)?;
+        }
     }
     let label = label.trim().to_string();
     if label.chars().count() > 64 || label.chars().any(char::is_control) {
@@ -891,7 +894,10 @@ pub fn environment_set_route(state: State<Environments>, store: State<Mutex<Stor
     config::valid_name(&id)?;
     match &route {
         Some(Route::Ssh { target }) => ssh::valid_target(target)?,
-        Some(Route::Wsl { distro }) => wsl::valid_distro(distro)?,
+        Some(Route::Wsl { distro }) => {
+            wsl::allowed(&store.lock().unwrap().policy)?;
+            wsl::valid_distro(distro)?;
+        }
         None => {}
     }
     let (home, root) = (home()?, root(&store));
@@ -969,14 +975,20 @@ pub fn environment_ssh_hosts() -> Result<Vec<SshHost>, String> {
 }
 
 #[tauri::command]
-pub async fn environment_wsl_distros() -> Result<Vec<Distro>, String> {
+pub async fn environment_wsl_distros(store: State<'_, Mutex<Store>>) -> Result<Vec<Distro>, String> {
+    wsl::allowed(&store.lock().unwrap().policy)?;
     tauri::async_runtime::spawn_blocking(wsl::distros).await.map_err(|error| error.to_string())?
 }
 
 /// What `action` will do, with the ticket that runs it.
 #[tauri::command]
 pub fn environment_plan(state: State<Environments>, store: State<Mutex<Store>>, action: Action) -> Result<Plan, String> {
-    state.plan(&home()?, &root(&store), action)
+    let root = root(&store);
+    // A distribution added before the policy came. Without a ticket nothing runs in it.
+    if matches!(Device::load(&root)?.hosts.get(action.id()).and_then(|record| record.route.as_ref()), Some(Route::Wsl { .. })) {
+        wsl::allowed(&store.lock().unwrap().policy)?;
+    }
+    state.plan(&home()?, &root, action)
 }
 
 /// Starts the action `ticket` was given for; the job's id, whose events arrive as `environment-job`.
@@ -1110,7 +1122,8 @@ fn handoff(view: &EnvironmentsView, session: Option<&store::SessionMeta>, runnin
         "Only an Agent CLI session moves to another computer: it carries the conversation and the checkout. This session runs another agent and stays here."
     } else if meta.private {
         "Private conversations cannot move between computers."
-    } else if meta.agent_session.is_empty() {
+    } else if meta.agent_session.is_empty() || (meta.worked == 0 && meta.title.is_empty()) {
+        // The agent names its session as it starts. A turn sets `worked`, and a session opened from the CLI has a title.
         "This session has no saved conversation yet. Send a message first, then move it."
     } else if running || meta.working {
         "The session is working. Wait for the turn to end or stop it, then move it."
@@ -1318,6 +1331,7 @@ mod tests {
             id: "s".into(),
             command: command.iter().map(|word| word.to_string()).collect(),
             agent_session: session.into(),
+            title: "Asked something".into(),
             working,
             ..Default::default()
         };
@@ -1331,6 +1345,10 @@ mod tests {
         assert!(!remote.targets.iter().any(|target| target.name == "studio"));
         assert!(handoff(&shown, Some(&meta(&["claude-code-acp"], "abc-1", false)), false).blocked.contains("Only an Agent CLI session"));
         assert!(handoff(&shown, Some(&meta(&["agent", "serve"], "", false)), false).blocked.contains("no saved conversation"));
+        // The agent has started and named its session, but nobody has asked it anything.
+        let unasked = store::SessionMeta { title: String::new(), ..cli.clone() };
+        assert!(handoff(&shown, Some(&unasked), false).blocked.contains("no saved conversation"));
+        assert_eq!(handoff(&shown, Some(&store::SessionMeta { worked: 5, ..unasked }), false).blocked, "");
         let private = store::SessionMeta { private: true, ..cli.clone() };
         assert!(handoff(&shown, Some(&private), false).blocked.contains("Private"));
         assert!(handoff(&shown, Some(&cli), true).blocked.contains("is working"));

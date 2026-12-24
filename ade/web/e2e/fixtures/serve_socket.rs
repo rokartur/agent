@@ -59,6 +59,7 @@ fn relay(path: &Path, target: &Path, legacy: Option<&str>) -> io::Result<()> {
         let mut server = local_socket::connect(target)?;
         server.write_all(hello.as_bytes())?;
         let mut to_server = server.try_clone()?;
+        let lost = server.try_clone()?;
         let mut to_client = client.try_clone()?;
         let gate = Arc::new(Mutex::new(NextReply::Forward));
         let outbound = gate.clone();
@@ -136,6 +137,9 @@ fn relay(path: &Path, target: &Path, legacy: Option<&str>) -> io::Result<()> {
             }
         }
         client.shutdown(Shutdown::Both)?;
+        // On Windows a shutdown does not wake a thread that reads the same socket, so the one that forwards to the
+        // server would not notice.
+        let _ = lost.shutdown(Shutdown::Both);
         reconnect = true;
     }
     Ok(())

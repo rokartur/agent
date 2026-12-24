@@ -198,7 +198,8 @@ test("VOX-12: the note is the element tree of the chosen window and never anothe
     await app.tell({ op: "title", key: "a", title: "Snap notes 2" });
     listed([notesWindow, "Snap notes 2"], [similar, "Snap notes 2"]);
     expect(noteOf(await capture(notesWindow))).toContain('value="The first fixture"');
-    const above = await app.open("c", "Snap notes 2", "The third fixture", { x: 500 });
+    const above = await app.open("c", "Snap notes 2", "The third fixture", { over: "b" });
+    expect(await app.tell({ op: "place", key: "c" })).toEqual(await app.tell({ op: "place", key: "b" }));
     listed([similar, "Snap notes 2"], [above, "Snap notes 2"]);
     expect(noteOf(await capture(similar))).toContain("The window has no text the accessibility API can read.");
     // An untitled window is known by its place; the title of a window that has one is not taken for untitled.

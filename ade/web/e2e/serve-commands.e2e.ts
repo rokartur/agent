@@ -6,13 +6,14 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { invoke } from "./app";
+import { invoke, readIndex } from "./app";
 import { expect, findExisting, openExisting, test } from "./serve-fixture";
 import { capture, chat, dialog, input, openSource, original, prompts, replies, submit } from "./serve-command-fixture";
 
@@ -31,7 +32,8 @@ async function done(panel: Locator) {
 async function rejected(page: Page, text: string, reason: string) {
   await submit(page, text + " ");
   await expect(chat(page).getByRole("alert")).toContainText(reason);
-  await expect(input(page)).toHaveValue(text);
+  // While the window still shows a turn, a refused command comes back as it was typed, with its last space.
+  await expect.poll(async () => (await input(page).inputValue()).trimEnd()).toBe(text);
 }
 
 function sessions(home: string) {
@@ -787,4 +789,601 @@ test("/context counts an empty session, waits for tool results and matches the c
   expect(model.requests).toHaveLength(2);
   expect(JSON.stringify(server.history())).not.toContain("/context");
   expect(model.received("Cache read write hit")).toBe(false);
+});
+
+test("CMD-63 CMD-66 CMD-69 CMD-81 CMD-84 CMD-85: an alias is offered and runs the command it stands for, in the window and the terminal", async ({
+  shared,
+}) => {
+  const { home, cwd, model } = shared;
+  const { page, server } = await openSource(shared);
+  const before = server.history();
+  const folder = join(home, "shared notes");
+  mkdirSync(folder);
+  writeFileSync(join(cwd, "untracked.txt"), "One new line.\n");
+  for (const alias of [
+    "new",
+    "rename",
+    "branch",
+    "add-dir",
+    "approvals",
+    "cost",
+    "diff",
+    "ps",
+    "rewind",
+    "cd",
+    "pwd",
+  ]) {
+    await input(page).fill("/" + alias);
+    await expect(page.getByRole("option", { name: new RegExp("^/" + alias + "\\b") }).first()).toBeVisible();
+  }
+  const run = async (typed: string, stands: string, text: string | RegExp) => {
+    await submit(page, typed + " ");
+    const panel = dialog(page, stands);
+    await expect(panel).toContainText(text);
+    return panel;
+  };
+  await done(await run("/rename July ledger", "/rename-title", "Renamed to July ledger"));
+  await expect.poll(server.terminal.title).toBe("July ledger");
+  await rejected(page, "/rename", "Usage: /rename-title <name>");
+  const added = await run("/add-dir ../shared notes", "/workspace", "Added ");
+  await expect(added.getByRole("button", { name: "Remove " + folder, exact: true })).toHaveCount(1);
+  await done(added);
+  await done(await run("/approvals", "/permissions", "Mode: ask"));
+  await done(await run("/approvals accept edits", "/permissions", "Mode set to accept edits."));
+  await expect(chat(page).getByRole("button", { name: /^Mode:/ })).toHaveAccessibleName(/^Mode: accept edits$/i);
+  await done(await run("/cost", "/usage", "Session · 110 tokens"));
+  await done(await run("/ps", "/tasks", "No background tasks yet"));
+  await submit(page, "/diff ");
+  await expect(dialog(page, "/git")).toContainText("untracked.txt");
+  await page.keyboard.press("Escape");
+  await expect(dialog(page, "/git")).toHaveCount(0);
+
+  const { terminal } = server;
+  terminal.prompt("/rename August ledger");
+  await expect.poll(terminal.title).toBe("August ledger");
+  terminal.prompt("/add-dir ../shared notes");
+  await expect.poll(terminal.screen).toContain("shared notes is already added");
+  terminal.prompt("/ps");
+  await expect.poll(terminal.screen).toContain("No background tasks yet");
+  terminal.prompt("/approvals ask");
+  await expect.poll(terminal.screen).toContain("mode set to ask");
+  terminal.prompt("/cost");
+  await expect.poll(terminal.screen).toContain("Skill Profiles");
+  terminal.key("Esc");
+  terminal.prompt("/diff");
+  await expect.poll(terminal.screen).toContain("untracked.txt");
+  expect(server.history()).toEqual(before);
+  expect(model.requests).toHaveLength(1);
+});
+
+test("CMD-68 CMD-82 CMD-83: /pwd, /release-notes and /stats answer during a turn", async ({ shared }) => {
+  const { cwd, model } = shared;
+  const { page, server } = await openSource(shared);
+  const version = execFileSync(join(shared.home, "bin", process.platform === "win32" ? "agent.exe" : "agent"), [
+    "--version",
+  ])
+    .toString()
+    .match(/\d+\.\d+\.\d+/)![0];
+  const release = model.pause({ text: "Still counting." });
+  try {
+    await submit(page, "Count the trees.");
+    await expect(replies(page).last()).toContainText("Still counting.");
+    const place = await command(page, "/pwd");
+    await expect(place.locator("pre")).toHaveText(cwd);
+    await done(place);
+    const notes = await command(page, "/release-notes");
+    await expect(notes.locator("pre")).toContainText("agent " + version);
+    await expect(notes.getByRole("link").first()).toHaveAttribute(
+      "href",
+      new RegExp("^https://github\\.com/.+/releases/tag/v" + version.replaceAll(".", "\\.") + "$"),
+    );
+    await capture(page, "release-notes");
+    await done(notes);
+    server.terminal.prompt("/release-notes");
+    await expect.poll(server.terminal.screen).toContain("/releases/tag/v" + version);
+    server.terminal.prompt("/stats");
+    await expect.poll(server.terminal.screen).toContain("Skill Profiles");
+    server.terminal.key("Esc");
+  } finally {
+    release();
+  }
+  await expect.poll(() => server.observer.lines.filter((line) => line.turn === "end")).toHaveLength(2);
+  await submit(page, "/stats ");
+  const usage = page.getByRole("region", { name: "Usage", exact: true });
+  // Other agents' histories stay closed. The page counts this CLI's own journal.
+  await usage.getByRole("button", { name: "Don't allow", exact: true }).click();
+  await usage.getByRole("group", { name: "Show" }).getByRole("button", { name: "Tokens", exact: true }).click();
+  await expect(usage).toContainText(/1 session · \d+ requests/);
+  await expect(usage.getByLabel(/^Tokens \d+$/)).toHaveText(/^[1-9]\d*$/);
+  await expect(usage).toContainText(/Tokens per (hour|day)/);
+  await capture(page, "stats");
+  await usage.getByRole("button", { name: "Back to the session" }).click();
+  await expect(replies(page).last()).toContainText("Still counting.");
+  expect(model.requests).toHaveLength(2);
+});
+
+test("CMD-67: /cd waits for the turn, moves the session outside its repository and keeps the conversation", async ({
+  shared,
+}) => {
+  const { home, cwd, model } = shared;
+  const { page, id, server } = await openSource(shared);
+  const folder = join(home, "other place");
+  mkdirSync(folder);
+  writeFileSync(join(cwd, "a-file"), "");
+  await rejected(page, "/cd", "Usage: /cd <path>");
+  await rejected(page, "/cd missing", "Cannot open missing");
+  await rejected(page, "/cd a-file", "is not a directory.");
+  const place = () => readIndex(home).findLast((row) => row.id === id)?.cwd;
+  const release = model.pause({ text: "Reading the old folder." });
+  try {
+    await submit(page, "Read this folder.");
+    await expect(replies(page).last()).toContainText("Reading the old folder.");
+    await submit(page, "/cd ../other place ");
+    await expect(chat(page).getByRole("list", { name: "Queued messages" })).toContainText("/cd ../other place");
+    expect(place()).toBe(cwd);
+  } finally {
+    release();
+  }
+  const moved = dialog(page, "/cd");
+  await expect(moved).toContainText("Session moved to " + folder);
+  await done(moved);
+  await expect.poll(place).toBe(folder);
+  await expect(chat(page)).toHaveAttribute("data-thread", id);
+  await expect(prompts(page)).toHaveText([/Keep the original conversation\./, /Read this folder\./]);
+  const here = await command(page, "/pwd");
+  await expect(here.locator("pre")).toHaveText(folder);
+  await done(here);
+  const already = await command(page, "/cd .");
+  await expect(already).toContainText("This session already works in that directory.");
+  await done(already);
+  model.replies.push({ text: "Moved with everything." });
+  await submit(page, "Go on here.");
+  await expect(replies(page).last()).toContainText("Moved with everything.");
+  const sent = JSON.stringify(model.requests.at(-1)!.messages);
+  expect(sent).toContain(original);
+  expect(sent).toContain("Session moved from ");
+  server.terminal.prompt("/cd " + cwd);
+  await expect.poll(place).toBe(cwd);
+  expect(model.requests).toHaveLength(3);
+});
+
+test("CMD-70 CMD-71: /auto-review allows a denied call once by number or for the session, and /permissions takes it back", async ({
+  shared,
+}) => {
+  const { home, cwd, model } = shared;
+  const settings = join(home, ".agents", "settings.json");
+  writeFileSync(settings, JSON.stringify({ ...JSON.parse(readFileSync(settings, "utf8")), permission_mode: "auto" }));
+  const { page, server } = await openSource(shared);
+  const none = await command(page, "/auto-review");
+  await expect(none).toContainText("The auto-mode reviewer has denied no calls in this session.");
+  await done(none);
+  const write = (file: string) => ({
+    tool: { id: "write-" + file + model.requests.length, name: "Bash", input: { command: `echo line >> ${file}.txt` } },
+  });
+  const lines = (file: string) =>
+    existsSync(join(cwd, file + ".txt"))
+      ? readFileSync(join(cwd, file + ".txt"), "utf8")
+          .trim()
+          .split(/\r?\n/).length
+      : 0;
+  const turns = (count: number) =>
+    expect.poll(() => server.observer.lines.filter((line) => line.turn === "end")).toHaveLength(count);
+  model.reviewReplies.push({ text: "DENY Not asked for" }, { text: "DENY Not asked for either" });
+  model.replies.push(write("pears"), write("plums"), { text: "Both were denied." });
+  await submit(page, "Look around.");
+  await turns(2);
+  expect([lines("pears"), lines("plums")]).toEqual([0, 0]);
+  await rejected(page, "/auto-review 3", "Usage: /auto-review <1-2> [once|session]");
+
+  // The newest denial is number 1. Allowed once, the same call is reviewed again after its use.
+  model.replies.push(write("plums"), { text: "Plums written." });
+  await submit(page, "/auto-review 1 ");
+  await turns(3);
+  expect([lines("pears"), lines("plums")]).toEqual([0, 1]);
+  model.reviewReplies.push({ text: "DENY Only once" });
+  model.replies.push(write("plums"), { text: "Denied again." });
+  await submit(page, "Once more.");
+  await turns(4);
+  expect(lines("plums")).toBe(1);
+
+  const list = await command(page, "/auto-review");
+  await expect(list).toContainText("Denied by the auto-mode reviewer: 2");
+  await capture(page, "auto-review");
+  model.replies.push(write("pears"), write("pears"), { text: "Pears written twice." });
+  await list.getByRole("button", { name: /^Allow for this session · Command: .*pears/ }).click();
+  await expect(list).toHaveCount(0);
+  await turns(5);
+  expect(lines("pears")).toBe(2);
+  // The request to retry never repeats the text the model wrote.
+  await expect(prompts(page).last()).not.toContainText("pears.txt");
+
+  const modes = await command(page, "/permissions");
+  await modes.getByRole("button", { name: /^Remove session approval · .*pears/ }).click();
+  await expect(modes).toContainText("Approval removed.");
+  await done(modes);
+  model.reviewReplies.push({ text: "DENY Taken back" });
+  model.replies.push(write("pears"), { text: "Pears denied." });
+  await submit(page, "And again.");
+  await turns(6);
+  expect(lines("pears")).toBe(2);
+
+  const { terminal } = server;
+  const key = (char: string, mods = 0) =>
+    terminal.send({ input: { type: "key", mods, state: 0, kind: "press", char } });
+  terminal.prompt("/auto-review");
+  await expect.poll(terminal.screen).toContain("Allow one with /auto-review <n> (once)");
+  // Ctrl+X Y: the newest denial, for the session.
+  model.replies.push(write("pears"), { text: "Pears again." });
+  key("x", 2);
+  key("y");
+  await turns(7);
+  expect(lines("pears")).toBe(3);
+
+  // The terminal's panel: Tab to Deny, add a rule, delete it, then remove the approval on the last card.
+  const denied = () => JSON.parse(readFileSync(settings, "utf8")).permissions?.deny ?? [];
+  terminal.prompt("/permissions");
+  await expect.poll(terminal.screen).toContain("enter use this mode");
+  for (let card = 0; card < 3; card++) terminal.key("Tab");
+  key("a");
+  terminal.prompt("Edit(secrets/**)");
+  await expect.poll(denied).toEqual(["Edit(secrets/**)"]);
+  key("d");
+  await expect.poll(denied).toEqual([]);
+  terminal.key("Right");
+  await expect.poll(terminal.screen).toContain("d remove");
+  key("d");
+  await expect.poll(terminal.screen).toContain('No "don\'t ask again" grants in this session.');
+  terminal.key("Esc");
+});
+
+test("CMD-64: /rewind waits for the turn, then restores only the files or replaces the tail with a summary", async ({
+  shared,
+}) => {
+  const { home, cwd, model } = shared;
+  const settings = join(home, ".agents", "settings.json");
+  writeFileSync(
+    settings,
+    JSON.stringify({ ...JSON.parse(readFileSync(settings, "utf8")), permission_mode: "full access" }),
+  );
+  writeFileSync(join(cwd, "edited.txt"), "before\n");
+  const { page, server } = await openSource(shared);
+  const script = "echo made > made.txt && echo agent >> edited.txt";
+  model.replies.push({ tool: { id: "files", name: "Bash", input: { command: script } } }, { text: "Files written." });
+  await submit(page, "Write both files.");
+  await expect(replies(page).last()).toContainText("Files written.");
+  writeFileSync(join(cwd, "edited.txt"), "mine\n");
+
+  const list = page.getByRole("listbox", { name: "Prompts" });
+  const release = model.pause({ text: "A long answer." });
+  try {
+    await submit(page, "Explain the files.");
+    await expect(replies(page).last()).toContainText("A long answer.");
+    await submit(page, "/rewind ");
+    await expect(chat(page).getByRole("list", { name: "Queued messages" })).toContainText("/rewind");
+    await expect(list).toHaveCount(0);
+  } finally {
+    release();
+  }
+  await expect(list).toBeFocused();
+  await expect(list.getByRole("option")).toHaveText([/Explain the files/, /Write both files/, /Keep the original/]);
+  await list.getByRole("option", { name: "Write both files." }).click();
+  const confirm = page.getByRole("dialog", { name: "Rewind session", exact: true });
+  await capture(page, "rewind-scope");
+  await confirm.getByRole("button", { name: "Revert only files" }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(chat(page)).toContainText("Kept the conversation and restored made.txt.");
+  await expect(chat(page)).toContainText("Kept edited.txt: changed after the agent wrote them.");
+  expect(existsSync(join(cwd, "made.txt"))).toBe(false);
+  expect(readFileSync(join(cwd, "edited.txt"), "utf8")).toBe("mine\n");
+  await expect(prompts(page)).toHaveCount(3);
+  await expect(input(page)).toHaveValue("");
+
+  const stop = chat(page).getByRole("button", { name: "Stop", exact: true });
+  const hold = model.pause({ text: "Explaining." });
+  try {
+    await submit(page, "Explain again.");
+    await expect(replies(page).last()).toContainText("Explaining.");
+    expect(JSON.stringify(model.requests.at(-1)!.messages)).toContain("The user put these files back");
+    await stop.click();
+    await expect(stop).toHaveCount(0);
+  } finally {
+    hold();
+  }
+  // The Stop above must not end the summary asked for next; Cancel does, and the conversation stays.
+  const before = server.history();
+  let finish!: () => void;
+  model.summaryReplies.push({ text: "Never used.", wait: new Promise<void>((ready) => (finish = ready)) });
+  try {
+    await submit(page, "/rewind ");
+    await list.getByRole("option", { name: "Write both files." }).click();
+    await confirm.getByRole("button", { name: "Summarize from here" }).click();
+    await expect(confirm.getByRole("status")).toHaveText("Summarizing…");
+    await expect.poll(() => model.summaryRequests.length).toBe(1);
+    await capture(page, "rewind-summarizing");
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirm.getByRole("alert")).toContainText("Operation aborted");
+  } finally {
+    finish();
+  }
+  expect(server.history()).toEqual(before);
+
+  model.summaryReplies.push({ text: "Two files were written and one was put back." });
+  await confirm.getByRole("button", { name: "Summarize from here" }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(prompts(page)).toHaveText([/Keep the original conversation\./]);
+  await expect(input(page)).toHaveValue("");
+  const asked = JSON.stringify(model.summaryRequests[1]!.messages);
+  expect(asked).toContain("Write both files.");
+  expect(asked).not.toContain(original);
+  const { terminal } = server;
+  terminal.prompt("/rewind");
+  await expect.poll(terminal.screen).toContain("pick this prompt");
+  terminal.key("Enter");
+  for (const option of [
+    "Restore code and conversation",
+    "Restore conversation, keep the files",
+    "Restore code, keep the conversation",
+    "Summarize from here",
+  ])
+    await expect.poll(terminal.screen).toContain(option);
+  terminal.key("Esc");
+  terminal.key("Esc");
+  if (process.platform !== "win32") {
+    // A new process of the session reads the summary from its file.
+    const attached = await server.managed();
+    await submit(page, "/reload ");
+    await dialog(page, "/reload").getByRole("button", { name: "Restart this session", exact: true }).click();
+    await expect.poll(() => attached.lines.some((line) => line.reloading)).toBe(true);
+    await expect(dialog(page, "/reload")).toHaveCount(0);
+  }
+  model.replies.push({ text: "Going on from the summary." });
+  await submit(page, "Go on.");
+  await expect(replies(page).last()).toContainText("Going on from the summary.");
+  const sent = JSON.stringify(model.requests.at(-1)!.messages);
+  for (const text of [original, "Two files were written and one was put back."]) expect(sent).toContain(text);
+  expect(sent).not.toContain("Write both files.");
+  expect(readFileSync(join(cwd, "edited.txt"), "utf8")).toBe("mine\n");
+  await expect(prompts(page)).toHaveCount(2);
+});
+
+test("/init waits for the turn, writes AGENTS.md after approval, and init.md replaces its prompt", async ({
+  shared,
+}) => {
+  const { page } = await openSource(shared, { trustProject: true });
+  const { home, cwd, model } = shared;
+  const file = join(cwd, "AGENTS.md");
+  const last = () => JSON.stringify(model.requests.at(-1)!.messages.findLast((message) => message.role === "user"));
+  const release = model.pause({ text: "Still answering." });
+  model.replies.push(
+    { tool: { id: "agents-md", name: "Write", input: { file_path: "AGENTS.md", content: "# Orchard\n" } } },
+    { text: "Wrote AGENTS.md." },
+  );
+  try {
+    await submit(page, "Take your time.");
+    await expect(replies(page).last()).toContainText("Still answering.");
+    await submit(page, "/init the orchard ");
+    await expect(chat(page).getByRole("list", { name: "Queued messages" })).toContainText("/init the orchard");
+    expect(model.requests).toHaveLength(2);
+  } finally {
+    release();
+  }
+  const allow = chat(page).getByRole("button", { name: "Allow once", exact: true });
+  await expect(allow).toBeVisible();
+  expect(last()).toContain("AGENTS.md");
+  expect(last()).toContain("the orchard");
+  expect(existsSync(file)).toBe(false);
+  await allow.click();
+  await expect(replies(page).last()).toContainText("Wrote AGENTS.md.");
+  expect(readFileSync(file, "utf8")).toBe("# Orchard\n");
+
+  mkdirSync(join(home, ".agents", "prompts"), { recursive: true });
+  writeFileSync(join(home, ".agents", "prompts", "init.md"), "Describe only $ARGUMENTS in AGENTS.md.");
+  await done(await command(page, "/reload-skills"));
+  model.replies.push({ text: "Followed the custom prompt." });
+  await submit(page, "/init pears ");
+  await expect(replies(page).last()).toContainText("Followed the custom prompt.");
+  expect(last()).toContain("Describe only pears in AGENTS.md.");
+});
+
+test("/status, /hooks and /sandbox answer during a turn, and the sandbox holds a command in the project", async ({
+  shared,
+}) => {
+  const { home, cwd, model } = shared;
+  const path = join(home, ".agents", "settings.json");
+  const settings = () => JSON.parse(readFileSync(path, "utf8"));
+  // A hook writes where it was told the project is: the session itself works in a subfolder.
+  const seen = join(home, "hook.txt");
+  const hook = { type: "command", command: `printf '%s' "$AGENT_PROJECT_DIR" > "${seen.replaceAll("\\", "/")}"` };
+  writeFileSync(
+    path,
+    JSON.stringify({
+      ...settings(),
+      hooks: { UserPromptSubmit: [{ hooks: [hook] }], PreToolUse: [{ matcher: "Edit", hooks: [hook] }] },
+      before_tool: [{ match: "WebFetch", command: "./check-address.sh" }],
+    }),
+  );
+  mkdirSync(join(cwd, ".git"), { recursive: true });
+  mkdirSync(join(cwd, "packages"));
+  model.replies.push({ text: "Original answer." });
+  shared.startCLI({ directory: join(cwd, "packages") });
+  const server = await shared.attach();
+  const app = await shared.open();
+  const { page } = app;
+  await openExisting(page, server.session, "Running");
+  await submit(page, original);
+  await expect(replies(page)).toHaveText([/Original answer\./]);
+  if (process.platform !== "win32") expect(readFileSync(seen, "utf8")).toBe(realpathSync(cwd));
+  const release = model.pause({ text: "Still answering." });
+  let backed = false;
+  try {
+    await submit(page, "Take your time.");
+    await expect(replies(page).last()).toContainText("Still answering.");
+    const status = await command(page, "/status");
+    for (const row of ["Version", server.session, "Model", "Permissions", "MCP servers", "Context"])
+      await expect(status.locator("pre")).toContainText(row);
+    await capture(page, "status");
+    await done(status);
+    const hooks = await command(page, "/hooks");
+    await expect(hooks.locator("pre")).toContainText("- UserPromptSubmit [*] (settings): printf");
+    await expect(hooks.locator("pre")).toContainText("- PreToolUse [Edit] (settings)");
+    await expect(hooks.locator("pre")).toContainText("- before_tool [WebFetch]: ./check-address.sh");
+    await done(hooks);
+    const sandbox = await command(page, "/sandbox");
+    await expect(sandbox.locator("pre")).toContainText("mode: off");
+    backed = /backend: (macOS|Linux)/.test(await sandbox.locator("pre").innerText());
+    await sandbox.getByRole("button", { name: "Set to workspace-write" }).click();
+    await expect(sandbox.locator("pre")).toContainText("mode: workspace-write");
+    await expect(sandbox.locator("pre")).toContainText("network: blocked");
+    await done(sandbox);
+    expect(settings().sandbox).toMatchObject({ mode: "workspace-write", network: false });
+  } finally {
+    release();
+  }
+  await expect(chat(page).getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+
+  const outside = join(home, "outside.txt");
+  const run = async (id: string, script: string) => {
+    model.replies.push({ tool: { id, name: "Bash", input: { command: script } } }, { text: "Ran " + id + "." });
+    await submit(page, "Run " + id + ".");
+    const allow = chat(page).getByRole("button", { name: "Allow once", exact: true });
+    await expect(allow.or(replies(page).filter({ hasText: "Ran " + id + "." }))).toBeVisible();
+    if (await allow.isVisible()) await allow.click();
+    await expect(replies(page).last()).toContainText("Ran " + id + ".");
+    return JSON.stringify(model.requests.at(-1)!.messages.at(-1));
+  };
+  // Without a sandbox on this system, always so on Windows, the command is refused and not run in the open.
+  const result = await run("inside", `echo in > inside.txt; echo out > '${outside}'`);
+  expect(existsSync(join(cwd, "packages", "inside.txt"))).toBe(backed);
+  // The sandbox leaves /tmp writable, and a home of these tests may be there.
+  expect(existsSync(outside)).toBe(backed && /^(\/private)?\/tmp\//.test(home));
+  if (!backed) expect(result).toContain("OS sandboxing is unavailable");
+  if (process.platform === "darwin") expect(backed).toBe(true);
+  await rejected(page, "/sandbox everything", "Unknown sandbox mode");
+  await done(await command(page, "/sandbox read-only"));
+  await run("readonly", "echo again > second.txt");
+  expect(existsSync(join(cwd, "packages", "second.txt"))).toBe(false);
+  await done(await command(page, "/sandbox off"));
+  await run("free", `echo out > '${outside.replaceAll("\\", "/")}'`);
+  expect(existsSync(outside)).toBe(true);
+});
+
+test("/vim edits the composer with the CLI's keys, survives a restart and leaves Escape to a running turn", async ({
+  shared,
+}) => {
+  const { app, page } = await openSource(shared);
+  const { home, model } = shared;
+  const mode = (on: Page) => chat(on).getByRole("status", { name: "Vim mode" });
+  const saved = () => JSON.parse(readFileSync(join(home, ".agents", "settings.json"), "utf8")).editor_mode;
+  await expect(mode(page)).toHaveCount(0);
+  const on = await command(page, "/vim");
+  await expect(on.locator("pre")).toContainText("Vim mode on");
+  await done(on);
+  expect(saved()).toBe("vim");
+  await expect(mode(page)).toHaveText("-- INSERT --");
+  const field = input(page);
+  await field.click();
+  await page.keyboard.type("alpha beta gamma");
+  await page.keyboard.press("Escape");
+  await expect(mode(page)).toHaveText("-- NORMAL --");
+  await capture(page, "vim");
+  await page.keyboard.type("0dw");
+  await expect(field).toHaveValue(" beta gamma");
+  await page.keyboard.type("u");
+  await expect(field).toHaveValue("alpha beta gamma");
+  await page.keyboard.type("ddp");
+  await expect(field).toHaveValue("alpha beta gamma");
+  await page.keyboard.type("0ea,");
+  await expect(mode(page)).toHaveText("-- INSERT --");
+  await page.keyboard.type(" then");
+  await expect(field).toHaveValue("alpha, then beta gamma");
+  await page.keyboard.press("Escape");
+  model.replies.push({ text: "Read it." });
+  await page.keyboard.press("Enter");
+  await expect(replies(page).last()).toContainText("Read it.");
+  await expect(prompts(page).last()).toContainText("alpha, then beta gamma");
+  await expect(mode(page)).toHaveText("-- INSERT --");
+
+  // The first Escape is Vim's, the second stops the turn.
+  const release = model.pause({ text: "Still answering." });
+  try {
+    await submit(page, "Take your time.");
+    await expect(replies(page).last()).toContainText("Still answering.");
+    const stop = chat(page).getByRole("button", { name: "Stop", exact: true });
+    await field.press("Escape");
+    await expect(mode(page)).toHaveText("-- NORMAL --");
+    await expect(stop).toBeVisible();
+    await field.press("Escape");
+    await expect(stop).toHaveCount(0);
+  } finally {
+    release();
+  }
+
+  await app.quit();
+  const next = await shared.open();
+  await expect(mode(next.page)).toHaveText("-- INSERT --");
+  const off = await command(next.page, "/vim");
+  await expect(off.locator("pre")).toContainText("Vim mode off");
+  await done(off);
+  await expect(mode(next.page)).toHaveCount(0);
+  expect(saved()).toBe("normal");
+});
+
+test("/agents creates and edits a subagent the next turn can start, and skips an untrusted project's", async ({
+  shared,
+}) => {
+  const { cwd, home, model } = shared;
+  mkdirSync(join(cwd, ".claude", "agents"), { recursive: true });
+  const project = join(cwd, ".claude", "agents", "tester.md");
+  writeFileSync(project, "---\nname: tester\ndescription: Runs the tests\n---\nTest.\n");
+  const { page } = await openSource(shared);
+  const list = await command(page, "/agents");
+  await expect(list.locator("pre")).toContainText("tester (claude-project) [skipped: untrusted project]");
+  await expect(list.getByRole("button", { name: /^Edit / })).toHaveCount(0);
+  await list.getByRole("button", { name: "Create a subagent" }).click();
+  await expect(input(page)).toHaveValue("/agents new ");
+  const file = join(home, ".agents", "agents", "reviewer.md");
+  await expect(list).toHaveCount(0);
+  await submit(page, "/agents new reviewer ");
+  const editor = dialog(page, "Edit subagent");
+  const field = editor.getByRole("textbox", { name: "Document" });
+  await expect(field).toHaveValue(readFileSync(file, "utf8"));
+  const text = "---\nname: reviewer\ndescription: Reads pear diffs\ntools: Read\n---\nReview the pears.\n";
+  await field.fill(text);
+  await capture(page, "agents");
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor.getByRole("status")).toHaveText("Saved the subagent.");
+  expect(readFileSync(file, "utf8")).toBe(text);
+  await editor.getByRole("button", { name: "Done" }).click();
+
+  model.scriptChild("Look at the pears.", { text: "The pears are fine." });
+  model.replies.push(
+    {
+      tool: {
+        id: "child",
+        name: "Agent",
+        input: { prompt: "Look at the pears.", description: "Look at the pears", subagent_type: "reviewer" },
+      },
+    },
+    { text: "Reviewed." },
+  );
+  await submit(page, "Ask the reviewer.");
+  await chat(page).getByRole("button", { name: "Allow once", exact: true }).click();
+  await expect(replies(page).last()).toContainText("Reviewed.");
+  expect(
+    JSON.stringify(model.requests.map((request) => request.messages.at(-1))),
+    "the subagent runs with the text saved in the window",
+  ).toContain("Review the pears.");
+
+  const trust = await command(page, "/agents");
+  await trust.getByRole("button", { name: "Review project trust" }).click();
+  await dialog(page, "/trust").getByRole("button", { name: "Trust project" }).click();
+  await done(dialog(page, "/trust"));
+  const all = await command(page, "/agents");
+  await all.getByRole("button", { name: "Edit tester · claude-project" }).click();
+  await expect(field).toHaveValue(readFileSync(project, "utf8"));
+  writeFileSync(project, "Changed elsewhere.");
+  await field.fill("Mine.");
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor.getByRole("alert")).toContainText("File changed on disk.");
+  expect(readFileSync(project, "utf8")).toBe("Changed elsewhere.");
 });

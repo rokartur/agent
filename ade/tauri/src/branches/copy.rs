@@ -28,12 +28,19 @@ pub struct Copied {
 /// Left out: what a later `Rewind` retired and the marker itself, whose `from` names a seq of the source; `Started`,
 /// which names the agent session the copy must not resume; `Replay`; the source's `Title`; and what is never stored,
 /// `OpenPage`, `PluginStatus` and `Link`. A Turn the cut leaves open ends here, so the copy neither works nor waits on a request no
-/// agent asked it.
+/// agent asked it. A `/clear` after the last kept prompt is left out too: the cut names a reply above it, and the copy
+/// continues that conversation. The whole conversation keeps it, so its copy starts anew where the source did.
 pub fn copy(records: Vec<Record>, turns: u32) -> Copied {
     let records = event::retire(records);
     let prompt = |record: &&Record| matches!(record.event, Event::User { .. });
     let end = records.iter().enumerate().filter(|(_, record)| prompt(record)).nth(turns as usize).map_or(records.len(), |(at, _)| at);
-    let kept = &records[..end];
+    let mut kept = &records[..end];
+    if kept.iter().filter(prompt).count() >= turns as usize {
+        let last = kept.iter().rposition(|record| prompt(&record)).unwrap_or(0);
+        if let Some(clear) = kept[last..].iter().position(|record| matches!(record.event, Event::Handoff { fresh: true, .. })) {
+            kept = &kept[..last + clear];
+        }
+    }
     let carried = |record: &&Record| {
         !matches!(
             record.event,
@@ -128,7 +135,7 @@ pub fn draft_of(quote: Option<String>) -> Result<String, String> {
 
 /// What a summary asks the source's agent, in GPUI's words. Empty when the conversation holds nothing to summarize.
 pub fn summary_ask(records: &[Record]) -> String {
-    let history = event::history(records.iter().map(|record| &record.event), SUMMARY_BUDGET);
+    let history = event::history(event::since_fresh(records).iter().map(|record| &record.event), SUMMARY_BUDGET);
     if history.is_empty() {
         return String::new();
     }
@@ -260,6 +267,26 @@ pub(crate) mod tests {
         assert_eq!(event::retire(copied.records.clone()), copied.records);
         // The reply to the retired prompt is not the second Turn's.
         assert_eq!(texts(&copy(source, 1)), ["first", "one"]);
+    }
+
+    #[test]
+    fn a_cut_above_a_clear_continues_the_conversation_and_one_below_keeps_the_clear() {
+        let clear = || Event::Handoff { from: "Codex".into(), to: "Codex".into(), fresh: true };
+        let is_clear = |record: &Record| matches!(record.event, Event::Handoff { fresh: true, .. });
+        let before = vec![user("first"), Event::TurnStart, agent("one"), end(), clear(), clear()];
+        let after = [before.clone(), vec![user("second"), Event::TurnStart, agent("two"), end()]].concat();
+        // With or without a prompt under it, the reply above is cut before the line.
+        for source in [before.clone(), after.clone()] {
+            let above = copy(records(source), 1);
+            assert_eq!((texts(&above), above.turns), (vec!["first".to_string(), "one".into()], 1));
+            assert!(!above.records.iter().any(is_clear));
+            assert_eq!(event::since_fresh(&above.records), above.records);
+            assert!(summary_ask(&above.records).contains("User: first"));
+        }
+        let below = copy(records(after), 2);
+        assert_eq!(texts(&Copied { records: event::since_fresh(&below.records).to_vec(), turns: 0 }), ["second", "two"]);
+        // A side chat takes the thread as it stands: the agent started anew.
+        assert!(event::since_fresh(&copy(records(before), u32::MAX).records).is_empty());
     }
 
     #[test]

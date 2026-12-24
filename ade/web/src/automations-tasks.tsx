@@ -14,18 +14,22 @@ import { Textarea } from "@rokartur/ui/textarea";
 import { sessionAction, type SessionReply } from "./ipc";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState, type ReactNode } from "react";
+import { useTranslation } from "./internationalization";
 import {
   AUTOMATIONS_KEY,
   automationRuns,
+  automationsUpcoming,
   automationsView,
   cancelRun,
   deleteTask,
   enableTask,
   onAutomations,
+  postponeTask,
   rotateWebhook,
   runTask,
   saveTask,
   setAutomationSettings,
+  skipTask,
   webhookAddress,
   webhookDeliveries,
   workflowDefinitions,
@@ -38,6 +42,7 @@ import {
   type Task,
   type TaskDraft,
   type ThreadMode,
+  type Upcoming,
   type WebhookAddress,
 } from "./automations-ipc";
 import {
@@ -62,6 +67,8 @@ import {
   formOf,
   formProblem,
   formatWhen,
+  HERE,
+  localInput,
   placeholders,
   relativeTime,
   runDetail,
@@ -106,6 +113,7 @@ export function useAutomationEvents() {
 type Open =
   | { kind: "form"; form: TaskForm }
   | { kind: "delete"; task: Task }
+  | { kind: "postpone"; task: Task }
   | { kind: "address"; task: Task }
   | { kind: "deliveries"; task: Task }
   | null;
@@ -120,6 +128,12 @@ export function ScheduledTasksSettings({ project, agent, session, openSession, c
   const now = useNow();
   const view = useQuery({ queryKey: [AUTOMATIONS_KEY, "view"], queryFn: automationsView });
   const definitions = useQuery({ queryKey: [AUTOMATIONS_KEY, "definitions"], queryFn: workflowDefinitions });
+  // Up to a full hour, so the list is not read again each time the clock moves.
+  const until = Math.ceil(now / 3_600_000) * 3_600_000 + AHEAD;
+  const upcoming = useQuery({
+    queryKey: [AUTOMATIONS_KEY, "upcoming", until, view.data?.revision],
+    queryFn: () => automationsUpcoming(until),
+  });
   const [failure, setFailure] = useState<string | null>(null);
   const [open, setOpen] = useState<Open>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -144,6 +158,7 @@ export function ScheduledTasksSettings({ project, agent, session, openSession, c
         view={view.data}
         loadError={view.isError ? errorText(view.error) : null}
         failure={failure}
+        upcoming={upcoming.data}
         now={now}
         expanded={expanded}
         runsOf={(task) => <TaskRuns task={task} now={now} openSession={show} act={act} />}
@@ -161,6 +176,11 @@ export function ScheduledTasksSettings({ project, agent, session, openSession, c
           setExpanded(task.id);
           void act("Starting the task", () => runTask(task.id));
         }}
+        onPostpone={(task) => {
+          setFailure(null);
+          setOpen({ kind: "postpone", task });
+        }}
+        onSkip={(task) => void act("Skipping the run", () => skipTask(task.id))}
         onWebhooks={(on) =>
           void act(on ? "Turning webhooks on" : "Turning webhooks off", () => setAutomationSettings({ webhooks: on }))
         }
@@ -186,6 +206,16 @@ export function ScheduledTasksSettings({ project, agent, session, openSession, c
           confirmLabel="Delete task"
           onConfirm={() => act("Deleting the task", () => deleteTask(open.task.id))}
           onClose={() => setOpen(null)}
+        />
+      )}
+      {open?.kind === "postpone" && (
+        <PostponeDialog
+          task={open.task}
+          onClose={() => setOpen(null)}
+          onMove={async (at) => {
+            if (await act("Postponing the run", () => postponeTask(open.task.id, at))) setOpen(null);
+          }}
+          error={failure ?? ""}
         />
       )}
       {open?.kind === "address" && <AddressDialog task={open.task} onClose={() => setOpen(null)} />}
@@ -267,6 +297,8 @@ type FaceProps = {
   view: AutomationsView | undefined;
   loadError: string | null;
   failure: string | null;
+  /** The runs of the next days, by time. */
+  upcoming?: Upcoming[];
   now: number;
   expanded: string | null;
   runsOf: (task: Task) => ReactNode;
@@ -279,6 +311,8 @@ type FaceProps = {
   onExpand: (task: Task) => void;
   onEnable: (task: Task, enabled: boolean) => void;
   onRun: (task: Task) => void;
+  onPostpone: (task: Task) => void;
+  onSkip: (task: Task) => void;
   onWebhooks: (on: boolean) => void;
 };
 
@@ -341,6 +375,8 @@ export function TasksFace(props: FaceProps) {
         </div>
       )}
 
+      {view && <UpcomingRuns runs={props.upcoming ?? []} tasks={view.tasks} />}
+
       {view && (
         <div className="automations-group">
           <div className="automations-row">
@@ -367,6 +403,84 @@ export function TasksFace(props: FaceProps) {
       )}
       <span hidden data-now={now} />
     </section>
+  );
+}
+
+const AHEAD = 7 * 86_400_000;
+const SHOWN = 10;
+
+function UpcomingRuns({ runs, tasks }: { runs: Upcoming[]; tasks: Task[] }) {
+  const t = useTranslation();
+  const titles = new Map(tasks.map((task) => [task.id, task.title]));
+  if (!runs.length) return null;
+  return (
+    <div className="automations-group">
+      <div className="automations-row">
+        <h3>{t("Upcoming runs")}</h3>
+        <ol aria-label={t("Upcoming runs")}>
+          {runs.slice(0, SHOWN).map((run) => (
+            <li key={run.task + run.at} className="flex gap-2">
+              <time dateTime={new Date(run.at).toISOString()}>{formatWhen(run.at)}</time>
+              <span className="min-w-0 truncate">{titles.get(run.task)}</span>
+            </li>
+          ))}
+        </ol>
+        {/* No count: the computer lists only the first runs of a task that starts every few minutes. */}
+        {runs.length > SHOWN && <p className="automations-quiet">{t("More runs follow in the next 7 days.")}</p>}
+      </div>
+    </div>
+  );
+}
+
+/** Moves the next run of a task once; its schedule stays. */
+export function PostponeDialog({
+  task,
+  onMove,
+  onClose,
+  error,
+}: {
+  task: Task;
+  onMove: (at: number) => Promise<void>;
+  onClose: () => void;
+  error: string;
+}) {
+  const t = useTranslation();
+  const [at, setAt] = useState(localInput((task.next_run_at ?? Date.now()) + 3_600_000));
+  const chosen = Date.parse(at);
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogPopup className="w-[min(96vw,26rem)]">
+        <DialogHeader
+          title={t("Postpone {title}", { title: task.title })}
+          description={t("Only the next run moves.")}
+        />
+        <DialogBody>
+          <form
+            className="flex flex-col gap-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void onMove(chosen);
+            }}
+          >
+            <Input
+              type="datetime-local"
+              label={t("New time, on this computer ({zone})", { zone: HERE })}
+              value={at}
+              onChange={(event) => setAt(event.target.value)}
+              error={Number.isNaN(chosen) ? t("Pick the day and time.") : error || undefined}
+            />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" onClick={onClose}>
+                {t("Cancel")}
+              </Button>
+              <Button type="submit" disabled={Number.isNaN(chosen)}>
+                {t("Postpone")}
+              </Button>
+            </div>
+          </form>
+        </DialogBody>
+      </DialogPopup>
+    </Dialog>
   );
 }
 
@@ -409,8 +523,10 @@ export function nextRunText(task: Task, now: number): string {
 }
 
 function TaskRow({ task, now, open, ...on }: FaceProps & { task: Task; open: boolean }) {
+  const t = useTranslation();
   const titleId = useId();
   const hook = task.trigger.type === "webhook";
+  const due = task.enabled && task.next_run_at != null;
   const last =
     task.last_status === "never"
       ? null
@@ -473,6 +589,16 @@ function TaskRow({ task, now, open, ...on }: FaceProps & { task: Task; open: boo
         >
           Run now
         </Button>
+        {!hook && (
+          <>
+            <Button variant="ghost" size="sm" onClick={() => on.onPostpone(task)} disabled={!due}>
+              {t("Postpone…")}
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => on.onSkip(task)} disabled={!due}>
+              {t("Skip next")}
+            </Button>
+          </>
+        )}
         <Button variant="ghost" size="sm" aria-expanded={open} onClick={() => on.onExpand(task)}>
           Runs
         </Button>

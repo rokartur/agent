@@ -5,7 +5,7 @@
 mod app_document;
 mod server;
 
-use std::path::PathBuf;
+use std::path::{PathBuf, is_separator};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
@@ -87,18 +87,18 @@ impl LocalPages {
 /// The folder to serve and the file's name in it.
 fn local_file(path: &str) -> Result<(PathBuf, String), String> {
     let expanded = match path.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+        Some(rest) if rest.is_empty() || rest.starts_with(is_separator) => {
             let home = std::env::home_dir().ok_or("Agent cannot find your home folder. Open the file by its full path.")?;
-            home.join(rest.trim_start_matches('/'))
+            home.join(rest.trim_start_matches(is_separator))
         }
         _ => PathBuf::from(path),
     };
     if !expanded.is_absolute() {
         return Err("Open a file by its full path, such as /Users/me/site/index.html.".into());
     }
-    let found = expanded.canonicalize().map_err(|_| format!("{} does not exist.", expanded.display()))?;
+    let found = ade_core::workspace::canonicalize(&expanded).map_err(|_| format!("{} does not exist.", expanded.display()))?;
     let file = if found.is_dir() { found.join("index.html") } else { found };
-    let file = file.canonicalize().ok().filter(|file| file.is_file()).ok_or_else(|| format!("{} has no index.html to show.", expanded.display()))?;
+    let file = ade_core::workspace::canonicalize(&file).ok().filter(|file| file.is_file()).ok_or_else(|| format!("{} has no index.html to show.", expanded.display()))?;
     let name = file.file_name().and_then(|name| name.to_str()).ok_or("Agent cannot show a file whose name is not text.")?.to_string();
     if name.starts_with('.') {
         return Err("Agent does not show hidden files.".into());
@@ -170,7 +170,7 @@ mod tests {
         std::fs::write(root.join("index.html"), "<p>home</p>").unwrap();
         std::fs::write(root.join("docs/Read me.html"), "<p>docs</p>").unwrap();
         std::fs::write(root.join(".hidden.html"), "<p>no</p>").unwrap();
-        root.canonicalize().unwrap()
+        ade_core::workspace::canonicalize(&root).unwrap()
     }
 
     #[test]
@@ -181,12 +181,12 @@ mod tests {
         assert_eq!(page.host_str(), Some("127.0.0.1"));
         assert!(page.path().ends_with("/Read%20me.html"), "{page}");
         let shown = pages.display(&page).unwrap();
-        assert_eq!(Url::parse(&shown).unwrap().to_file_path().unwrap().canonicalize().unwrap(), root.join("docs/Read me.html"));
+        assert_eq!(ade_core::workspace::canonicalize(Url::parse(&shown).unwrap().to_file_path().unwrap()).unwrap(), root.join("docs/Read me.html"));
         // The same folder keeps its address for the tab, so the tab's history still loads.
         assert_eq!(pages.open_file("main", "tab", &root.join("docs/Read me.html").to_string_lossy()).unwrap(), page);
         let index = pages.open_file("main", "tab", &root.to_string_lossy()).unwrap();
         assert!(index.path().ends_with("/index.html"));
-        assert_eq!(Url::parse(&pages.display(&index).unwrap()).unwrap().to_file_path().unwrap().canonicalize().unwrap(), root.join("index.html"));
+        assert_eq!(ade_core::workspace::canonicalize(Url::parse(&pages.display(&index).unwrap()).unwrap().to_file_path().unwrap()).unwrap(), root.join("index.html"));
         pages.release_tab("main", "tab");
         assert_eq!(pages.display(&page), None);
         std::fs::remove_dir_all(root).unwrap();

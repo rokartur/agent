@@ -22,7 +22,8 @@ func bounds(_ window: [String: Any]) -> [Double] {
 }
 
 NSApplication.shared.setActivationPolicy(.accessory)
-let screen = NSScreen.screens.last!.visibleFrame
+// The main display: on a virtual one the window server names the desktop under a point, not the window there.
+let screen = NSScreen.screens.first!.visibleFrame
 let frame = NSRect(x: screen.midX - 210, y: screen.midY - 130, width: 420, height: 260)
 let target = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
 target.title = "Flash target"

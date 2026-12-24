@@ -3,7 +3,7 @@ use super::*;
 /// Only the session worker may change the agent's history or settle a model. A control never sends Msg::Done.
 pub(in crate::tui) enum Work {
     SetOption(Choice, Box<Settings>),
-    Rewind { nth: usize, files: bool, expected: Option<String> },
+    Rewind { nth: usize, scope: RewindScope, expected: Option<String> },
     Changes(String),
     Context { window: u64, last: Usage },
     Workspace(String),
@@ -201,38 +201,35 @@ impl Work {
                 let _ = events.send(Msg::WindowOption(choice));
                 Ok(json!({"text":description}))
             }
-            Work::Rewind { nth, files, expected } => {
+            Work::Rewind { nth, scope, expected } => {
                 let point = agent.history.window_prompts().into_iter().nth(nth).ok_or("That prompt is no longer in the conversation.")?;
                 if expected.is_some_and(|text| text != point.text) {
                     return Err("The conversation changed. Select the prompt to rewind again.".into());
                 }
-                let note = if files {
-                    if let Some(tree) = &agent.snapshots
-                        && crate::agent::peers::active(&agent.home).iter().any(|peer| peer.session != agent.session.id && !peer.cwd.is_empty() && tree.contains_checkout(Path::new(&peer.cwd)))
-                    {
-                        return Err("Another active session uses this worktree. Revert and keep changes instead.".into());
-                    }
-                    let restored = agent.rewind(point.at)?;
-                    let mut note = rewind_note(RewindScope::Both, restored);
-                    if agent.snapshots.is_none() {
-                        let skipped = skipped_repositories(&agent.cwd);
-                        if !skipped.is_empty() {
-                            note.push_str(&format!(" Skipped repositories: {}.", skipped.join(", ")));
-                        }
-                    }
-                    note
-                } else {
-                    agent.forget_from(point.at)?;
-                    "Rewound the conversation. Files were left unchanged.".into()
+                let restores = matches!(scope, RewindScope::Both | RewindScope::Code);
+                if restores
+                    && let Some(tree) = &agent.snapshots
+                    && crate::agent::peers::active(&agent.home).iter().any(|peer| peer.session != agent.session.id && !peer.cwd.is_empty() && tree.contains_checkout(Path::new(&peer.cwd)))
+                {
+                    return Err("Another active session uses this worktree. Revert and keep changes instead.".into());
+                }
+                let restored = match scope {
+                    RewindScope::Both => agent.rewind(point.at)?,
+                    RewindScope::Code => agent.restore_files_only(point.at)?,
+                    RewindScope::Conversation => agent.forget_from(point.at).map(|()| None)?,
+                    RewindScope::Summarize => agent.summarize_from(point.at).map(|()| None)?,
                 };
-                let _ = events.send(Msg::Rewound {
-                    messages: agent.history.display_messages().into_owned(),
-                    context_tokens: agent.last_context_tokens,
-                    note: note.clone(),
-                    entry: None,
-                    scope: if files { RewindScope::Both } else { RewindScope::Conversation },
-                });
-                Ok(json!({"text":note, "draft":point.text}))
+                let mut note = if scope == RewindScope::Conversation { "Rewound the conversation. Files were left unchanged.".into() } else { rewind_note(scope, restored) };
+                if restores && agent.snapshots.is_none() {
+                    let skipped = skipped_repositories(&agent.cwd);
+                    if !skipped.is_empty() {
+                        note.push_str(&format!(" Skipped repositories: {}.", skipped.join(", ")));
+                    }
+                }
+                let _ = events.send(Msg::Rewound { messages: agent.history.display_messages().into_owned(), context_tokens: agent.last_context_tokens, note: note.clone(), entry: None, scope });
+                // As in the terminal, only a prompt that left the conversation goes back to the editor.
+                let draft = matches!(scope, RewindScope::Both | RewindScope::Conversation).then_some(point.text);
+                Ok(json!({"text":note, "draft":draft}))
             }
         }
     }

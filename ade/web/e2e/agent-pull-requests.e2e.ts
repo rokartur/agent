@@ -500,11 +500,13 @@ test("FORGE-13: Bitbucket shortens a commit, and a guide, an approval, a merge a
     await expect(chat).not.toHaveAttribute("data-thread", "a", SOON);
     await expect(chat.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(/Work on pull request #9/);
     const id = await chat.getAttribute("data-thread");
-    const cwd = String(
+    const latest = () =>
       readIndex(join(repo, ".."))
         .filter((entry) => entry.id === id && entry.kind === undefined)
-        .at(-1)?.cwd,
-    );
+        .at(-1);
+    // The thread opens at once; its worktree is made behind it.
+    await expect.poll(() => latest()?.setup_status).toBe("ready");
+    const cwd = String(latest()?.cwd);
     expect(cwd).not.toBe(repo);
     expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
   } finally {

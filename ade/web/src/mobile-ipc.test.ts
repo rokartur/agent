@@ -738,6 +738,26 @@ describe("the paired device's IPC", () => {
     expect(old.calls.at(-1)?.args).toEqual({ id: PUBLIC, path: args.path });
   });
 
+  it("CMD-64: rewinds an earlier computer the way it reads, and never asks it for a choice it does not have", async () => {
+    const target = { id: PUBLIC, nth: 1, expected: "two" };
+    const rewinds = { ...answers, rewind_session: () => "" };
+    const { ipc, calls } = setup(rewinds, { ...me(), methods: ["sessions", "rewind_session", "cancel_rewind"] });
+    for (const scope of ["both", "conversation", "code", "summary"])
+      await ipc.invoke("rewind_session", { ...target, scope });
+    expect(calls.map((call) => call.args)).toEqual([
+      { ...target, files: true },
+      { ...target, files: false },
+      { ...target, scope: "code" },
+      { ...target, scope: "summary" },
+    ]);
+    const old = setup(rewinds, { ...me(), methods: ["sessions", "rewind_session"] });
+    await old.ipc.invoke("rewind_session", { ...target, scope: "both" });
+    await expect(old.ipc.invoke("rewind_session", { ...target, scope: "summary" })).rejects.toMatchObject({
+      code: "unknown_method",
+    });
+    expect(old.calls.map((call) => call.args)).toEqual([{ ...target, files: true }]);
+  });
+
   it("resumes an attachment whose upload broke off, from where the computer has it", async () => {
     const { ipc, store, ...fake } = setup(answers, me(["resumable-uploads"]));
     await ipc.invoke("sessions");

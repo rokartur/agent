@@ -13,7 +13,7 @@ pub(crate) fn gateway_cli() -> Option<std::path::PathBuf> {
     catalog::locate("agent").filter(|p| p.is_absolute())
 }
 pub(crate) mod chatgpt;
-mod config;
+pub(crate) mod config;
 pub(crate) mod defaults;
 mod failover;
 pub(crate) mod maintenance;
@@ -58,6 +58,13 @@ pub struct Probes {
     limits: Mutex<HashMap<(String, String), (Limits, u64)>>,
     /// The `seq` of the limits record each session's failover last acted on, so one record switches at most once.
     handled: Mutex<HashMap<String, u64>>,
+}
+
+impl Probes {
+    /// The settings changed elsewhere: the next look at the page asks each provider again.
+    pub(crate) fn forget(&self) {
+        self.statuses.lock().unwrap().clear();
+    }
 }
 
 /// Everything the providers page lists, from settings and `PATH` alone: no process runs.

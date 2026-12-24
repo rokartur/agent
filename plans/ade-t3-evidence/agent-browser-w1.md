@@ -4,13 +4,13 @@
 
 Wiersz: WEB-11
 
-Data: 2026-12-23
+Data: 2026-12-24
 
-Rewizja: 383ab3af4334d29f843cb4daa9f58c1b94e9c4c8. Kod aplikacji: 020fc7237c7044ee8f35157e16902e3f224509a7.
+Rewizja: 383ab3af4334d29f843cb4daa9f58c1b94e9c4c8. Kod aplikacji: 020fc7237c7044ee8f35157e16902e3f224509a7. Późniejsze przebiegi: 0e5d347d i 1bd2e805 w CI, 5c428a19 na Studio.
 
-Wynik: przeszedł na macOS i Linuksie, dla sesji lokalnych. Windows czeka na CI.
+Wynik: przeszedł na macOS i Linuksie, dla sesji lokalnych. Na Windows przeszły narzędzia, dostęp, „Take control” i Claude in Chrome przy wyłączonym dostępie.
 
-Test: `ade/web/e2e/agent-browser.e2e.ts` (siedem testów „WEB-11”), `ade/web/e2e/claude-integration.e2e.ts` (warianty „without agent browser access”), `browser::automation` i `browser::page` w `ade-tauri`, `store::tests` w `ade-core`, `agent-browsers.test.ts`, `browser-agent-strip.test.tsx`, `layout.test.ts`, `panel-tabs.test.ts`, `settings-fields.test.tsx` w `ade/web`.
+Test: `ade/web/e2e/agent-browser.e2e.ts` (osiem testów „WEB-11”), `ade/web/e2e/claude-integration.e2e.ts` (warianty „without agent browser access”), `browser::automation` i `browser::page` w `ade-tauri`, `store::tests` w `ade-core`, `agent-browsers.test.ts`, `browser-agent-strip.test.tsx`, `layout.test.ts`, `panel-tabs.test.ts`, `settings-fields.test.tsx` w `ade/web`.
 
 Paczki, wersja 0.1.138:
 
@@ -47,7 +47,24 @@ Kroki i wyniki:
 7. „Agent's own CLI session opens a page for its model and has no browser once access is off”. Prawdziwe `agent serve` pokazuje modelowi narzędzie, pyta użytkownika o zgodę („Allow once”), otwiera stronę i przekazuje wynik modelowi. Po wyłączeniu dostępu następna sesja nie ma tych narzędzi. macOS: 8,3 s. Linux: 8,1 s.
 8. Claude in Chrome (`claude-integration.e2e.ts`, macOS). Przy włączonym dostępie wykryte rozszerzenie daje `--chrome`. Przy wyłączonym Agent nie dodaje tej opcji. Własne `--chrome` użytkownika nadal działa. Tak samo opisuje to `docs/user/browser.md` w T3 Code. Sześć wariantów: przeszły.
 
-Symulowane: w punktach 1–6 agent jest skryptem ACP lub app-server, a narzędzia woła test. W punkcie 7 skryptem jest tylko odpowiedź modelu. W punkcie 8 skryptem jest adapter Claude, a rozszerzenie to pusty katalog w profilu testowym. Strony podaje lokalny serwer. Żadne prawdziwe konto nie brało udziału.
+9. „with access off a found Claude in Chrome is not the agent's, and the user's own --chrome still is”. Nowy test, który nie potrzebuje skryptu powłoki, więc może działać także na Windows. Wykryte rozszerzenie przy włączonym dostępie daje agentowi `chrome`. Przy wyłączonym nie daje nic, a własne `--chrome` użytkownika nadal działa. W tych samych sesjach serwer `ade-browser` jest tylko przy włączonym dostępie. Studio: 3 z 3.
+
+### Przebiegi z 2026-12-24
+
+| System | Przebieg | Testy „WEB-11” w `agent-browser.e2e.ts` |
+|---|---|---|
+| Windows Server 2025 | 51465713445, kod 1bd2e805 | 7 z 7 (bez nowego testu z punktu 9) |
+| Ubuntu 24.04 x86-64 | 51427270660, rewizja 0e5d347d | 7 z 7 (bez punktu 9) |
+| macOS 26 arm64 | 51427270660, rewizja 0e5d347d | 7 z 7 (bez punktu 9) |
+| macOS 27.3 arm64, Studio | gałąź `ade-w5-proof`, kod aplikacji 5c428a19, podpisana paczka debug, `ade-tauri` SHA-256 `30a686679ba394fd4d811f5066e5b454bb28a96cf49284043337aeaef2969948` | 8 z 8 |
+
+- Na Windows w punkcie 6 test kończy się przed częścią o Codexie, bo ten jest skryptem powłoki.
+- Punkt 8 (`claude-integration.e2e.ts`) w przebiegu 51427270660: sześć wariantów, w tym oba „without agent browser access”, przeszło na macOS i na Ubuntu. Na Windows cały plik jest pomijany.
+- `a_private_a_remote_an_archived_and_a_bots_session_have_no_shared_browser` przeszedł na trzech systemach w przebiegu 51427270660. Sprawdza samą regułę dostępu, nie okno.
+
+Punkt 9 przeszedł na macOS, Ubuntu i Windows w `tauri.yml` 51495962207 (rewizja a63fd238). W tym przebiegu na macOS nie przeszedł test nagrywania karty: nagranie skończyło się, zanim koder oddał pierwszy obraz, i aplikacja zgłosiła błąd. Od 8154153c nagranie czeka na ten obraz do 5 s.
+
+Symulowane: w punktach 1–6 i 9 agent jest skryptem ACP lub app-server, a narzędzia woła test. W punkcie 7 skryptem jest tylko odpowiedź modelu. W punkcie 8 skryptem jest adapter Claude, a rozszerzenie to pusty katalog w profilu testowym. Strony podaje lokalny serwer. Żadne prawdziwe konto nie brało udziału.
 
 Różnice względem T3 Code:
 
@@ -67,4 +84,4 @@ Wszystko poniżej na paczkach tej rewizji, chyba że napisano inaczej.
 - macOS: testy jednostkowe `ade-tauri` 1638, `cargo clippy --all-targets -- -D warnings` i `cargo fmt --check` bez uwag. Vitest: 2931 przeszło, 2 pominięte; typy, lint i format bez uwag.
 - Linux: testy jednostkowe (1650) i clippy przeszły na wcześniejszej rewizji ebec83e1. Po poprawkach ich nie powtórzono.
 - Paczki macOS w wersji release z poprawkami nie budowano.
-- Windows: niczego nie uruchomiono.
+- Windows: w tej rundzie niczego nie uruchomiono. Późniejszy przebieg jest [wyżej](#przebiegi-z-2026-12-24).

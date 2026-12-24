@@ -3,7 +3,7 @@
 use super::{Probes, TerminalCommand, accounts, catalog, config, profile};
 use ade_core::{agents, store::Store};
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::State;
@@ -70,7 +70,7 @@ fn login(request: KeyLogin) -> Result<(), String> {
     if key.is_empty() || key.len() > 1024 || key.chars().any(char::is_control) {
         return Err("Check the value of OPENAI_API_KEY and try again.".into());
     }
-    let mut child = Command::new(program)
+    let mut child = agents::command(&program.to_string_lossy())
         .args(["login", "--with-api-key"])
         .envs(request.env)
         .env_remove("OPENAI_API_KEY")

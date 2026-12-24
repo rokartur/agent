@@ -4,6 +4,7 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Page } from "@playwright/test";
 import { expect, seedIndex, seedSession, test } from "./app";
 import { browserHome, nativePages, openBrowser, removeHome, serve } from "./browser-helpers";
 
@@ -19,6 +20,18 @@ function worktree() {
   return { home, cwd };
 }
 
+/** Whether the page in the browser tab is shown. Its view comes and goes just after what covers it, and Chromium keeps the
+ *  state of before for good when another DevTools session attaches at that very moment, as each look of a test does. */
+async function expectVisibility(
+  window: Page,
+  pages: Awaited<ReturnType<typeof nativePages>>,
+  url: string,
+  state: "visible" | "hidden",
+) {
+  await window.waitForTimeout(1000);
+  await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe(state);
+}
+
 test("a worktree server opens from the start page, navigates, finds, zooms and takes the page's keys", async ({
   launch,
 }) => {
@@ -30,10 +43,8 @@ test("a worktree server opens from the start page, navigates, finds, zooms and t
     try {
       const url = `http://localhost:${server.port}`;
       // BRW-09: the footer and the start page offer the worktree's server, found from its process.
-      if (process.platform !== "win32") {
-        const status = app.page.getByRole("button", { name: "Local servers in this worktree" });
-        await expect(status).toHaveText(`:${server.port}`, { timeout: 15_000 });
-      }
+      const status = app.page.getByRole("button", { name: "Local servers in this worktree" });
+      await expect(status).toHaveText(`:${server.port}`, { timeout: 15_000 });
       const tab = await openBrowser(app.page);
       const card = tab.getByRole("button", { name: new RegExp(`^localhost:${server.port} · `) });
       await expect(card).toBeVisible({ timeout: 15_000 });
@@ -183,12 +194,62 @@ test("the page stays out of the app: no IPC, no permissions, no popups, no downl
       await expect(app.page.getByRole("dialog", { name: "Workspace panel" })).toBeVisible();
 
       // BRW-03: a menu over the page hides it, since a native view draws above every popup.
-      const visibility = () => pages.evaluate(url, "document.visibilityState");
-      await expect.poll(visibility).toBe("visible");
+      await expectVisibility(app.page, pages, url, "visible");
       await tab.getByRole("button", { name: "More browser actions" }).click();
-      await expect.poll(visibility).toBe("hidden");
+      await expectVisibility(app.page, pages, url, "hidden");
       await app.page.keyboard.press("Escape");
-      await expect.poll(visibility).toBe("visible");
+      await expectVisibility(app.page, pages, url, "visible");
+    } finally {
+      await pages.close().catch(() => undefined);
+      await app.quit();
+    }
+  } finally {
+    server.child.kill();
+    removeHome(home);
+  }
+});
+
+test("an address typed while the last page still closes opens on the start page's place", async ({ launch }) => {
+  const { home, cwd } = worktree();
+  const server = await serve(cwd, { "/one": page("First"), "/two": page("Second") });
+  const origin = `http://127.0.0.1:${server.port}`;
+  try {
+    const app = await launch(home);
+    const pages = await nativePages(app.browser);
+    try {
+      const tab = await openBrowser(app.page);
+      const address = tab.getByRole("textbox", { name: "Address" });
+      await address.fill(`${origin}/one`);
+      await address.press("Enter");
+      await expect.poll(() => pages.title(origin)).toBe("First");
+      await expect(tab.getByRole("button", { name: "Reload" })).toBeEnabled();
+
+      // The page stops answering, and what the tab asked of it holds the end of its view.
+      await pages.evaluate(
+        origin,
+        "void setTimeout(() => { for (const start = Date.now(); Date.now() < start + 4000; ); }, 0)",
+      );
+      await tab.getByRole("button", { name: "Pick an element for the message" }).click();
+      await tab.getByRole("button", { name: "More browser actions" }).click();
+      await app.page.getByRole("menuitem", { name: "Start page", exact: true }).click();
+      await address.fill(`${origin}/two`);
+      await address.press("Enter");
+      expect(await pages.title(`${origin}/one`), "the last page has yet to close").toBe("First");
+      await expect.poll(() => pages.title(`${origin}/two`), { timeout: 15_000 }).toBe("Second");
+      expect(await pages.find(`${origin}/one`)).toBeUndefined();
+      await expect(address).toHaveValue(`${origin}/two`);
+
+      // Not sent yet, it waits in the field.
+      await pages.evaluate(
+        origin,
+        "void setTimeout(() => { for (const start = Date.now(); Date.now() < start + 4000; ); }, 0)",
+      );
+      await tab.getByRole("button", { name: "Pick an element for the message" }).click();
+      await tab.getByRole("button", { name: "More browser actions" }).click();
+      await app.page.getByRole("menuitem", { name: "Start page", exact: true }).click();
+      await address.fill(`${origin}/one`);
+      await expect(tab.getByText("Open a page", { exact: true })).toBeVisible({ timeout: 15_000 });
+      await expect(address).toHaveValue(`${origin}/one`);
     } finally {
       await pages.close().catch(() => undefined);
       await app.quit();
@@ -248,7 +309,7 @@ test("a picked element and a screenshot reach the message as attachments", async
       await tab.getByRole("button", { name: "Draw on a screenshot" }).click();
       const dialog = app.page.getByRole("dialog", { name: /^Draw on browser-\d+\.png$/ });
       await expect(dialog).toBeVisible();
-      await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe("hidden");
+      await expectVisibility(app.page, pages, url, "hidden");
       const picture = dialog.getByRole("img", { name: /^Drawing on browser-\d+\.png$/ });
       await expect(picture).toBeVisible();
       const area = (await picture.boundingBox())!;
@@ -258,7 +319,7 @@ test("a picked element and a screenshot reach the message as attachments", async
       await app.page.mouse.up();
       await dialog.getByRole("button", { name: "Done" }).click();
       await expect(app.page.getByRole("button", { name: /^Remove browser-\d+\.png$/ })).toHaveCount(2);
-      await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe("visible");
+      await expectVisibility(app.page, pages, url, "visible");
     } finally {
       await pages.close().catch(() => undefined);
       await app.quit();
@@ -273,7 +334,8 @@ test("a Page the agent sent opens in the browser tab", async ({ launch }) => {
   const { home, cwd } = worktree();
   const server = await serve(cwd, {
     "/token/1": page("Agent's page"),
-    "/one": page("First"),
+    // A page busy with its scripts answers the browser late, and may be left before that.
+    "/one": page("First", "<script>for (const start = Date.now(); Date.now() < start + 1000; );</script>"),
     "/two": page("Second"),
   });
   const url = `http://127.0.0.1:${server.port}/token/1`;
@@ -389,12 +451,12 @@ test("WEB-09 comments on an area or an element stay in the draft", async ({ laun
       await expect(dialog).toBeHidden();
       await expect(png).toHaveCount(0);
       await expect(md).toHaveCount(0);
-      await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe("visible");
+      await expectVisibility(app.page, pages, url, "visible");
       await inspect.click();
       await area.click();
       const image = dialog.getByRole("img", { name: "Page preview" });
       await expect(image).toBeVisible();
-      await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe("hidden");
+      await expectVisibility(app.page, pages, url, "hidden");
       await dialog.getByRole("textbox", { name: "Comment" }).fill("Adjust this region");
       await expect(attach).toBeDisabled();
       const rect = (await image.boundingBox())!;

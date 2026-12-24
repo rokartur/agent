@@ -1101,6 +1101,29 @@ fn an_openai_api_key_lists_only_chat_models_with_router_sizes_and_sends_response
 }
 
 #[test]
+fn a_refused_model_list_gives_the_providers_reason_and_no_html_page() {
+    use std::io::{BufRead, Write};
+    for (body, told) in [
+        (r#"{"error": {"message": "Incorrect API key provided: sk-bad.", "code": "invalid_api_key"}}"#, "(401): Incorrect API key provided: sk-bad."),
+        ("No such\nkey", "(401): No suchkey"),
+        ("<html>Sign in</html>", "(401)."),
+        ("", "(401)."),
+    ] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/models", listener.local_addr().unwrap());
+        let serving = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            while !lines.next().unwrap().unwrap().is_empty() {}
+            write!(stream, "HTTP/1.1 401 Unauthorized\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        });
+        let refused = fetch_models(models_agent().get(&url), models::parse_openrouter).err();
+        assert_eq!(refused, Some(format!("Model list request failed {told}")));
+        serving.join().unwrap();
+    }
+}
+
+#[test]
 fn an_openai_api_key_goes_to_the_openai_api_with_native_web_search() {
     let home = std::env::temp_dir().join(format!("agent-openai-key-url-{}", std::process::id()));
     let client = Client::new(&home).unwrap();

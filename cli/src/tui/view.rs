@@ -97,9 +97,9 @@ impl App {
     pub(super) fn frame(&mut self, width: usize, height: usize) -> (Vec<Line>, Option<(u16, u16)>) {
         let ascii = self.settings.glyphs == "ascii";
         let ambiguous_wide = !ascii && self.settings.glyphs == "auto" && self.clients.iter().any(|client| client.ambiguous_wide);
-        render::set_glyph_mode(ascii, ambiguous_wide);
-        if hidden::set_shown(self.settings.show_hidden_characters && !self.hides_hidden_characters()) {
-            // The codes change what every row holds, so the cached ones and the selections in them are out of date.
+        let glyphs_changed = render::set_glyph_mode(ascii, ambiguous_wide);
+        if hidden::set_shown(self.settings.show_hidden_characters && !self.hides_hidden_characters()) || glyphs_changed {
+            // Codes and glyphs change what every row holds, so the cached ones and the selections in them are out of date.
             for entry in &mut self.entries {
                 entry.cache = None;
             }
@@ -605,12 +605,13 @@ fn paste_preview(paste: &str, width: usize, height: usize) -> Vec<Line> {
     }
     let key = SYSTEM.bold();
     let hint = vec![span("╰─ ", PROMPT_BORDER), span("paste again", key), span(" or ", DIM), span("double-click", key), span(" the tag to expand ", DIM)];
-    // Widens the box to its hint: `framed` adds four columns, the hint a closing "─╯".
+    // Widens the box to its hint: `framed` adds two spaces and two borders, the hint a closing "─╯".
+    let border = render::width("╯");
     let pad = (line_width(&hint) - 2).saturating_sub(line_width(&rows[0]));
     rows[0].push(span(" ".repeat(pad), PLAIN));
     let mut boxed = framed(rows, width);
-    let rule = "─".repeat(line_width(&boxed[0]).saturating_sub(line_width(&hint) + 1));
-    *boxed.last_mut().unwrap() = [hint, vec![span(format!("{rule}╯"), PROMPT_BORDER)]].concat();
+    let rest = line_width(&boxed[0]).saturating_sub(line_width(&hint) + border);
+    *boxed.last_mut().unwrap() = [hint, vec![span(format!("{}{}╯", " ".repeat(rest % border), render::rule(rest)), PROMPT_BORDER)]].concat();
     boxed.into_iter().map(|row| overlay_center(&Line::new(), row, width)).collect()
 }
 

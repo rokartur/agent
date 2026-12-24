@@ -48,13 +48,18 @@ final class RedSquare: NSView {
     override func accessibilityLabel() -> String? { "Red square" }
 }
 
+/// Where the window server shows the window.
+func place(_ id: CGWindowID) -> CGRect? {
+    let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first
+    return (info?[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }
+}
+
 /// The size of the window once the window server shows it at rest: a new window may still move or grow into its place.
 func settled(_ id: CGWindowID, _ width: CGFloat, _ height: CGFloat) -> [CGFloat] {
     var last: CGRect?
     for _ in 0..<60 {
         usleep(50_000)
-        let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first
-        let bounds = (info?[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }
+        let bounds = place(id)
         if let bounds, bounds == last, bounds.size == CGSize(width: width, height: height) { break }
         last = bounds
     }
@@ -70,7 +75,9 @@ func settled(_ id: CGWindowID, _ width: CGFloat, _ height: CGFloat) -> [CGFloat]
         window.animationBehavior = .none
         window.title = line["title"] as? String ?? ""
         let screen = NSScreen.screens[0].visibleFrame
-        window.setFrameOrigin(NSPoint(x: screen.minX + (line["x"] as? CGFloat ?? 40), y: screen.minY + 60))
+        // The visible part of the screen changes with the Dock, which shrinks when apps join it on a small screen.
+        let over = (line["over"] as? String).flatMap { open[$0] }?.frame.origin
+        window.setFrameOrigin(over ?? NSPoint(x: screen.minX + (line["x"] as? CGFloat ?? 40), y: screen.minY + 60))
         let content = window.contentView!
 
         let scroll = NSScrollView(frame: NSRect(x: 20, y: 160, width: 260, height: 120))
@@ -115,6 +122,9 @@ func settled(_ id: CGWindowID, _ width: CGFloat, _ height: CGFloat) -> [CGFloat]
         let window = (line["key"] as? String).flatMap { open[$0] }
         switch line["op"] as? String {
         case "open": return make(line)
+        case "place":
+            let bounds = window.flatMap { place(CGWindowID($0.windowNumber)) }
+            return ["place": bounds.map { [$0.minX, $0.minY, $0.width, $0.height] } ?? []]
         case "title": window?.title = line["title"] as? String ?? ""
         case "front": window?.makeKeyAndOrderFront(nil)
         case "close": window?.close()

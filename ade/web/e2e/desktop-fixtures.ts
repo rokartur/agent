@@ -7,10 +7,10 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect } from "node:net";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import type { Page } from "@playwright/test";
 import type { Action, CliCommandState_Serialize, DesktopState, FrontendState_Serialize } from "../src/desktop-bindings";
 import { desktopFrontendMiddleware, worktreeKey } from "../src/desktop-frontend-vite";
@@ -121,11 +121,17 @@ export async function memoryClipboard(page: Page) {
   return () => page.evaluate(() => (window as unknown as { __copied: string[] }).__copied.slice());
 }
 
-const REAL_GIT = () => execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+const windows = process.platform === "win32";
+/** Where the tests' own git runs and, after the test's `gh`, the app looks for its tools. */
+const SYSTEM_PATH = windows ? process.env.PATH! : "/usr/bin:/bin";
+const REAL_GIT = () =>
+  windows ? "git" : execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+
+let compiledGh: string | undefined;
 
 /**
- * What a launch needs so that git reads local files only and `gh` is the script below: it knows one pull request,
- * `acme/widgets#7`, and is signed in to nothing. `log` in the home gets each call.
+ * What a launch needs so that git reads local files only and `gh` is a program with recorded replies: it knows one pull
+ * request, `acme/widgets#7`, and is signed in to nothing. `calls` beside it gets each call.
  */
 export function forgeSandbox(home: string) {
   const bin = join(home, "bin");
@@ -143,28 +149,26 @@ export function forgeSandbox(home: string) {
     reviewDecision: "",
     mergeStateStatus: "CLEAN",
   };
-  writeFileSync(join(bin, "pull-7.json"), JSON.stringify(pull));
-  writeFileSync(join(bin, "pulls.json"), JSON.stringify([pull]));
-  writeFileSync(
-    join(bin, "gh"),
-    `#!/bin/sh
-# GitHub CLI as these tests set it: no account, and one pull request of acme/widgets.
-echo "$*" >> ${shellWord(join(home, "gh.log"))}
-if [ "$1" = --version ]; then echo "gh version 2.83.0 (2025-11-04)"; exit 0; fi
-if [ "$1" = pr ] && [ "$2" = view ] && [ "$3" = 7 ]; then cat ${shellWord(join(bin, "pull-7.json"))}; exit 0; fi
-if [ "$1" = pr ] && [ "$2" = list ]; then cat ${shellWord(join(bin, "pulls.json"))}; exit 0; fi
-if [ "$1" = auth ]; then echo '{"hosts":{}}'; exit 1; fi
-echo "gh: this test answers only --version, pr view 7 and pr list" >&2
-exit 1
-`,
-  );
-  chmodSync(join(bin, "gh"), 0o755);
+  const replies = [
+    ["--version", "gh version 2.83.0 (2025-11-04)"],
+    ["pr view 7", JSON.stringify(pull)],
+    ["pr list", JSON.stringify([pull])],
+    ["auth", '{"hosts":{}}'],
+  ] as const;
+  const gh = windows ? "gh.exe" : "gh";
+  if (!compiledGh) {
+    compiledGh = join(newHome(), gh);
+    execFileSync("rustc", ["e2e/fixtures/forge-gh.rs", "-o", compiledGh]);
+  }
+  copyFileSync(compiledGh, join(bin, gh));
+  writeFileSync(join(bin, "commands"), replies.map(([command]) => command).join("\n"));
+  for (const [index, [, reply]] of replies.entries()) writeFileSync(join(bin, `answer-${index}`), reply);
   writeFileSync(
     join(home, ".gitconfig"),
     "[user]\n\tname = Agent Test\n\temail = agent-test@example.invalid\n[commit]\n\tgpgsign = false\n",
   );
   return {
-    PATH: `${bin}:/usr/bin:/bin`,
+    PATH: `${bin}${delimiter}${SYSTEM_PATH}`,
     GIT_ALLOW_PROTOCOL: "file",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: join(home, ".gitconfig"),
@@ -175,7 +179,7 @@ exit 1
 /** A repository with one commit at `path` whose `origin` is `remote`. The remote is never contacted. */
 export function repository(path: string, remote: string) {
   const env = {
-    PATH: "/usr/bin:/bin",
+    PATH: SYSTEM_PATH,
     HOME: path,
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",

@@ -4,11 +4,11 @@
 
 Wiersz: CFG-18
 
-Data: 2026-12-23
+Data: 2026-12-23, przebiegi CI dopisane 2026-12-24
 
 Rewizja: commit `6b1ca232` na bazie `d5e2b573`. ADE 0.1.138, `ade-tauri` SHA-256 `7fed977452882ea2aa71386252b0ac3a4716d843ed5951b27ac9a14b3427dc8c`. Podpisana paczka debug na macOS Studio. Odniesienie: T3 Code `3f4e5a2`, `apps/server/src/environmentTheme.ts`, `cli/theme.ts`, `mcp/toolkits/theme/`.
 
-Wynik: motywy leżą w `~/.agents/app/themes/<id>.json`, a wybór w `~/.agents/app/theme.json`. Publikuje je i ustawia polecenie `theme set/clear/show` aplikacji oraz narzędzia `agent_theme_read` i `agent_theme_set` (aliasy `t3_theme_read` i `t3_theme_set`). Otwarte okno przechodzi na nowy motyw od razu. ID trybów i motywów wbudowanych są odrzucane.
+Wynik: zaliczone na macOS, Linuksie i Windows. Motywy leżą w `~/.agents/app/themes/<id>.json`, a wybór w `~/.agents/app/theme.json`. Publikuje je i ustawia polecenie `theme set/clear/show` aplikacji oraz narzędzia `agent_theme_read` i `agent_theme_set` (aliasy `t3_theme_read` i `t3_theme_set`). Otwarte okno przechodzi na nowy motyw od razu. ID trybów i motywów wbudowanych są odrzucane.
 
 Test: Playwright `appearance.e2e.ts` (grupa „CFG-18 themes published for this computer”) i `external-mcp.e2e.ts` (test „CFG-18: an outside agent publishes a theme…”) na paczce, `themes::tests` i `theme_cli::tests` w `ade-tauri`.
 
@@ -34,6 +34,14 @@ Testy `themes::tests` sprawdzają też limit 32 motywów i 2 MiB, 512 KiB na pli
 - Po poprawkach z przeglądu, paczka z drzewa `d204c23f`, `ade-tauri` SHA-256 `ead2456f49464272537363f54d5918adf40f78cd9d3eb4886c9b06e2cfa39045`: test CFG-18 w `appearance.e2e.ts` 1 z 1 i całe `external-mcp.e2e.ts`. Wyniki Rust po poprawkach są w [managed-policy-w1.md](managed-policy-w1.md#cfg-22).
 - `cargo test -p ade-tauri --locked`: 1636 przeszło. Vitest: 2928 przeszło, 2 pominięte. Clippy z `-D warnings`, `cargo fmt --check`, typecheck i lint bez uwag.
 
+### Przebiegi w CI
+
+Przebiegi CI. macOS i Linux: `tauri.yml` 51427270660, main `0e5d347d`, paczka release. Windows: 51465713445, gałąź `ade-win-all`, głowa `716dc8eb` z kodem `1bd2e805`. Rust `ade-tauri` na trzech systemach także w 51427270660.
+
+- „CFG-18 themes published for this computer › the command line publishes and sets one in the open window, with a background of 16 MB, and clears it” i „CFG-18: an outside agent publishes a theme, sets it and undoes it; reserved ids and a reader are refused”: przeszły na macOS, Linuksie i Windows.
+- „CFG-18 themes published for this computer › a command prints in the Windows console it is typed in”: przeszedł na Windows, w prawdziwej konsoli i na paczce release. Gdzie indziej pominięty.
+- `themes::tests` i `theme_cli::tests`: przeszły na macOS, Linuksie i Windows, `a_link_is_neither_read_nor_written_through` na macOS i Linuksie.
+
 ### Kroki
 
 1. `bun run tauri build --debug --bundles app -- --locked` i `../scripts/sign-tauri.sh` w `ade/web`.
@@ -41,9 +49,9 @@ Testy `themes::tests` sprawdzają też limit 32 motywów i 2 MiB, 512 KiB na pli
 
 ### Co było symulowane i czego nie sprawdzono
 
-Tło to obraz PNG 1×1 dopełniony zerami do 16 MiB. Klientem MCP był klient testowy, a agentem lokalny agent testowy. Każdy test miał własny, pusty HOME. Nie uruchamiałem tego na Windows ani Linuksie. Testy Rust z tej sekcji wykona tam zwykły przebieg `tauri.yml`.
+Tło to obraz PNG 1×1 dopełniony zerami do 16 MiB. Klientem MCP był klient testowy, a agentem lokalny agent testowy. Każdy test miał własny, pusty HOME.
 
-Przegląd zauważył, że paczka release na Windows jest programem okienkowym, więc `theme show` w cmd nic by nie wypisało. Od `7cbbea58` polecenie dołącza się do konsoli, z której je wpisano, a wyjście do pliku i potoku zostaje. Ta funkcja, wycięta do osobnego pakietu, przeszła `cargo xwin clippy --target x86_64-pc-windows-msvc -- -D warnings`. To kompilacja, nie przebieg. Prawdziwą konsolę sprawdzi w CI test „a command prints in the Windows console it is typed in”, na macOS pominięty.
+Przegląd zauważył, że paczka release na Windows jest programem okienkowym, więc `theme show` w cmd nic by nie wypisało. Od `7cbbea58` polecenie dołącza się do konsoli, z której je wpisano, a wyjście do pliku i potoku zostaje. Prawdziwą konsolę sprawdził w CI test „a command prints in the Windows console it is typed in”.
 
 ### Różnice względem T3 Code
 

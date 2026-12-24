@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
-use std::io::Write as _;
+use std::io::{Seek as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -180,6 +180,7 @@ impl Uploads {
         if file.metadata().map_err(failed)?.len() != entry.offset {
             file.set_len(entry.offset).map_err(failed)?;
         }
+        file.seek(std::io::SeekFrom::Start(entry.offset)).map_err(failed)?;
         file.write_all(bytes).map_err(failed)?;
         entry.offset += bytes.len() as u64;
         entry.touched = now;
@@ -296,14 +297,10 @@ fn private_dir(path: &Path) -> std::io::Result<()> {
     builder.create(path)
 }
 
-fn private_file(path: &Path, append: bool) -> std::io::Result<fs::File> {
+/// To add to a file, `keep` what it holds and write at its end: Windows never shortens a file opened for appending.
+fn private_file(path: &Path, keep: bool) -> std::io::Result<fs::File> {
     let mut options = OpenOptions::new();
-    options.create(true);
-    if append {
-        options.append(true)
-    } else {
-        options.write(true).truncate(true)
-    };
+    options.create(true).write(true).truncate(!keep);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
@@ -372,6 +369,16 @@ mod tests {
         assert!(matches!(lab.uploads.append("phone", &id, 4, b"efghi", &lab.blobs(), NOW), Err(Refusal::TooLarge(_))), "no more than the size it started with");
         assert!(lab.uploads.append("phone", &id, 4, b"efgh", &lab.blobs(), NOW).unwrap().complete);
         assert_eq!(fs::read(lab.uploads.status("phone", &id).unwrap().path.unwrap()).unwrap(), b"abcdefgh");
+    }
+
+    #[test]
+    fn what_a_torn_piece_left_is_cut_before_the_next_one() {
+        let lab = Lab::new();
+        let id = lab.uploads.create("phone", "s1", "a.bin", 6, NOW).unwrap().id;
+        lab.uploads.append("phone", &id, 0, b"abc", &lab.blobs(), NOW).unwrap();
+        fs::write(lab.uploads.staging(&id).join("data"), b"abcde").unwrap();
+        lab.uploads.append("phone", &id, 3, b"def", &lab.blobs(), NOW).unwrap();
+        assert_eq!(fs::read(lab.uploads.status("phone", &id).unwrap().path.unwrap()).unwrap(), b"abcdef");
     }
 
     #[test]

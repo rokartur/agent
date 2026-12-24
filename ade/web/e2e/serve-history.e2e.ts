@@ -246,6 +246,8 @@ test("KEY-05, KEY-09, KEY-15: multiline and Unicode edits stay in the draft and 
 });
 
 test("PKEY-19: the terminal rewinds to the chosen prompt without sending another turn", async ({ shared }) => {
+  // One suggested prompt after each of the three turns.
+  shared.model.suggestionReplies.push(...Array.from({ length: 3 }, () => ({ text: "Compare the answers" })));
   const { server } = await openSource(shared);
   const terminal = server.terminal;
   shared.model.replies.push({ text: "Second answer." }, { text: "Third answer." });
@@ -253,10 +255,17 @@ test("PKEY-19: the terminal rewinds to the chosen prompt without sending another
     terminal.prompt(prompt);
     await expect.poll(() => server.observer.lines.filter((line) => line.turn === "end")).toHaveLength(index + 2);
   }
-  // The first Esc dismisses the suggested next prompt, which the fixture answers with its title.
-  await expect.poll(() => terminal.screen().split("⏺ Third answer.").at(-1)).toContain("❯ Shared window");
+  // The first Esc dismisses the suggested next prompt, shown in place of the hint. Windows draws another dot.
+  await expect
+    .poll(() =>
+      terminal
+        .screen()
+        .split(/[⏺●] Third answer\./)
+        .at(-1),
+    )
+    .toContain("❯ Compare the answers");
   terminal.key("Esc");
-  await expect.poll(() => terminal.screen().split("❯ Shared window").at(-1)).toContain("❯ Ask, /command");
+  await expect.poll(() => terminal.screen().split("❯ Compare the answers").at(-1)).toContain("❯ Ask, /command");
   terminal.key("Esc");
   await expect.poll(terminal.screen).toContain("Press Esc again to rewind");
   terminal.key("Esc");

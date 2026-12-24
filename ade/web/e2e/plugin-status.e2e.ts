@@ -2,7 +2,7 @@
 // The plugin only talks to its parent over stdio. Neither account has a
 // provider that can fetch usage or refresh its login.
 import type { Page } from "@playwright/test";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { invoke, workspaceViewport } from "./app";
 import { capture, chat, checkPrivatePanel, dialog, input, openSource, submit } from "./serve-command-fixture";
@@ -167,6 +167,8 @@ function noPrivateFiles(directory: string, markers: string[], root = directory) 
     if (path === join(root, "accounts.json") || path === join(root, "plugins", "orchard", "plugin.cjs")) continue;
     if (entry.isDirectory()) noPrivateFiles(path, markers, root);
     else if (entry.isFile()) {
+      // On Windows no one reads a lock file while it is held. An empty one holds no values.
+      if (statSync(path).size === 0) continue;
       const file = readFileSync(path);
       for (const marker of markers) expect(file.includes(marker), "No plugin values in " + entry.name).toBe(false);
     }

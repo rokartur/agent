@@ -3,7 +3,7 @@ import { IdleCompaction } from "./idle-compaction";
 import { useThreadDetailsSource } from "./thread-details-source";
 import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
 import { Button } from "@rokartur/ui/button";
-import { RewindPicker } from "./rewind-picker";
+import { RewindDialog, RewindPicker } from "./rewind-picker";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useProjectClone, cloneBannerFor, cloneSendBlockReason, CLONES_KEY } from "./add-project-toasts";
 import { dispatchQueue } from "./composer-queue-store";
@@ -23,7 +23,7 @@ import { lazy, Suspense, type ReactNode, useEffect, useId, useLayoutEffect, useM
 import { isScratch } from "./navigation";
 import { useSideChat, type Opener } from "./side-chat-actions";
 import type { SideThreadOpenTarget } from "./side-chat-model";
-import type { Mention } from "./bindings";
+import type { Mention, RewindScope } from "./bindings";
 import { handoffSendBlock, transferState } from "./environment-handoff-model";
 import { ThreadNow } from "./thread-now";
 import { BotAnswers } from "./bots-session";
@@ -36,6 +36,7 @@ import {
   continueAfterSetup,
   markSeen,
   openLink,
+  cancelRewind,
   rewindSession,
   composerSkill,
   sessionFiles,
@@ -706,18 +707,24 @@ function SessionThread({
     ]);
   };
   const action = async (command: string) => {
+    if (command === "/rewind" && records.data?.served) {
+      const prompts = current.thread.rows.flatMap((row) => (row.kind === "user" ? [row.text] : []));
+      if (prompts.length) setRewindOptions(prompts);
+      else setNotice("Nothing to rewind yet");
+      return true;
+    }
     if (canBranch && (await branch.handle(command))) return true;
     if (command !== "/detach") return (await windowAction?.(command)) ?? false;
     await leaveSession(false);
     return true;
   };
-  const restore = async (target: { nth: number; expected: string }, files: boolean) => {
+  const restore = async (target: { nth: number; expected: string }, scope: RewindScope) => {
     if (rewinding) return;
     setRewinding(true);
     setProblem("");
     try {
       await flushDrafts();
-      const result = await rewindSession(id, target.nth, files, target.expected);
+      const result = await rewindSession(id, target.nth, scope, target.expected);
       await reload();
       remount((value) => value + 1);
       confirmRewind(null);
@@ -734,7 +741,7 @@ function SessionThread({
     const target = { nth, expected: row.text };
     setProblem("");
     if (records.data?.served) confirmRewind(target);
-    else void restore(target, false);
+    else void restore(target, "conversation");
   };
   const resumeSetup = async () => {
     setProblem("");
@@ -762,6 +769,7 @@ function SessionThread({
   const detail = useTurnDetail(id, screenReaderAnnouncements);
   const said = useAnnouncement(
     request?.kind ?? (current.working ? "working" : current.thread.failed ? "failed" : "idle"),
+    current.ended ?? 0,
   );
   const missingAgent = !!(warm.isError && records.data?.served && String(warm.error).includes("not found on PATH"));
   const { shown: appearance } = useAppearance();
@@ -894,39 +902,14 @@ function SessionThread({
         {detail}
       </p>
       {rewind && (
-        <Dialog
-          open
-          onOpenChange={(shown) => {
-            if (!shown && !rewinding) confirmRewind(null);
-          }}
-        >
-          <DialogPopup className="w-[36rem] max-w-[94vw]">
-            <DialogHeader
-              title="Rewind session"
-              description="Remove this prompt and everything after it. The prompt will return to the composer."
-            />
-            <DialogBody>
-              <p className="mb-3 line-clamp-3 text-sm break-words">{rewind.expected}</p>
-              <p className="mb-4 text-sm text-secondary">Restoring files keeps any later edits to those files.</p>
-              {problem && (
-                <p role="alert" className="text-sm text-danger">
-                  {problem}
-                </p>
-              )}
-              <div className="flex flex-wrap justify-end gap-2">
-                <Button size="sm" disabled={rewinding} variant="ghost" onClick={() => confirmRewind(null)}>
-                  Cancel
-                </Button>
-                <Button size="sm" disabled={rewinding} variant="secondary" onClick={() => void restore(rewind, false)}>
-                  Revert and keep changes
-                </Button>
-                <Button size="sm" disabled={rewinding} variant="primary" onClick={() => void restore(rewind, true)}>
-                  Revert files too
-                </Button>
-              </div>
-            </DialogBody>
-          </DialogPopup>
-        </Dialog>
+        <RewindDialog
+          prompt={rewind.expected}
+          problem={problem}
+          busy={rewinding}
+          close={() => confirmRewind(null)}
+          stop={() => void cancelRewind(id).catch((error) => setProblem(String(error)))}
+          restore={(scope) => void restore(rewind, scope)}
+        />
       )}
       {setup && (
         <section
@@ -1317,10 +1300,22 @@ export function announcement(before: TurnStatus, after: TurnStatus) {
   return before === "working" ? "Agent done" : null;
 }
 
+type Said = { status: TurnStatus; ended: number; text: string };
+
+/** What the live region says after `said`, once `ended` turns have ended. A turn that came at once, so that nobody saw it
+ * work, says its start first and its end next. */
+export function nextSaid(said: Said, status: TurnStatus, ended: number): Said {
+  const missed = ended > said.ended && (said.status === "idle" || said.status === "failed");
+  const next = missed ? "working" : status;
+  if (next === said.status && ended === said.ended) return said;
+  return { status: next, ended, text: announcement(said.status, next) ?? said.text };
+}
+
 /** The last announcement; it changes only on a change of status worth saying, so the live region speaks once. */
-function useAnnouncement(status: TurnStatus) {
-  const [said, setSaid] = useState({ status, text: "" });
-  if (said.status !== status) setSaid({ status, text: announcement(said.status, status) ?? said.text });
+function useAnnouncement(status: TurnStatus, ended: number) {
+  const [said, setSaid] = useState<Said>({ status, ended, text: "" });
+  // One step per draw, so the region holds each text for a while.
+  useEffect(() => setSaid(nextSaid(said, status, ended)), [said, status, ended]);
   return said.text;
 }
 

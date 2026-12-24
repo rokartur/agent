@@ -996,10 +996,10 @@ mod tests {
     fn cancelling_a_script_runs_the_approved_cleanup_so_what_it_set_up_is_undone() {
         let repo = repo("wt-job-cancel-cleanup");
         let marker = repo.parent().unwrap().join("cleaned");
-        let cleanup = format!("touch {}", marker.display());
+        let cleanup = "touch ../cleaned";
         project(&repo, serde_json::json!({"scripts": {"setup": "sleep 30", "cleanup": cleanup}}));
         approve(&app_root(&repo), &repo, "sleep 30").unwrap();
-        approve(&app_root(&repo), &repo, &cleanup).unwrap();
+        approve(&app_root(&repo), &repo, cleanup).unwrap();
         let control = Control::default();
         let canceller = control.clone();
         let (result, _, _) = std::thread::scope(|scope| {

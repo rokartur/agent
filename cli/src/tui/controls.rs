@@ -28,6 +28,8 @@ enum Action {
     Worker(Work),
     Background(Box<dyn FnOnce() -> Result<Value, String> + Send>),
     Save(Box<dyn FnOnce() -> Result<Box<PreparedWrite>, String> + Send>),
+    /// A thread of its own answers, so the window's next panel need not wait for it.
+    Later,
 }
 
 use Action::{Reply, Worker};
@@ -149,6 +151,8 @@ impl App {
             "expand_tools": self.settings.expand_tools,
             "expand_thinking": self.settings.expand_thinking,
             "copy_on_select": self.settings.copy_on_select,
+            "inline_diffs": self.settings.inline_diffs,
+            "vim": self.settings.editor_mode == "vim",
         });
         json!({"sessionUpdate":"available_commands_update","availableCommands":available,"_meta":{"agent":{"waitCommands":waiting,"transcript":transcript}}})
     }
@@ -215,10 +219,25 @@ impl App {
                 }
                 Err("Another panel is still loading. Try again when it finishes.".into())
             }
+            Ok(Action::Later) => return,
             Ok(Reply(reply)) => Ok(reply),
             Err(error) => Err(error),
         };
         self.stream.respond(request, result);
+    }
+
+    /// The window asks after its own turn, so no window pays for a guess nobody sees. An empty reply means none.
+    fn suggest_to_window(&self, request: Request) {
+        let answer = self.entries.iter().rev().find_map(|entry| match &entry.item {
+            Item::Assistant { text, .. } if !text.trim().is_empty() => Some(text.clone()),
+            _ => None,
+        });
+        let suggest = answer.filter(|_| self.settings.prompt_suggestions && self.ready_for_change().is_ok()).and_then(|answer| self.prompt_suggestion(answer));
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let reply = suggest.and_then(|suggest| suggest()).map_or_else(|| json!({}), |text| json!({"suggestion": text}));
+            let _ = events.send(Msg::WindowResult(request, Ok(reply)));
+        });
     }
 
     fn question_files(&mut self, client: u64, control: &Value) -> Result<Value, String> {
@@ -288,13 +307,50 @@ impl App {
                 }
                 self.set_window_option(client, option, control["value"].as_str().unwrap_or_default())
             }
+            Some("prompt_suggestion") => {
+                self.check_window_mode(client)?;
+                self.suggest_to_window(request);
+                Ok(Action::Later)
+            }
             Some("rewind") => {
                 self.check_window_mode(client)?;
                 self.ready_for_change()?;
                 let nth = control["nth"].as_u64().and_then(|n| n.try_into().ok()).ok_or("Select a prompt to rewind.")?;
-                let files = control["files"].as_bool().ok_or("Specify whether to restore files.")?;
+                // A server without `scope` refuses a request that only carries it, rather than rewind more than was asked.
+                let scope = match (control["scope"].as_str(), control["files"].as_bool()) {
+                    (Some("code"), _) => RewindScope::Code,
+                    (Some("summary"), _) => RewindScope::Summarize,
+                    (None, Some(true)) => RewindScope::Both,
+                    (None, Some(false)) => RewindScope::Conversation,
+                    _ => return Err("Specify whether to restore files.".into()),
+                };
+                if scope == RewindScope::Summarize {
+                    self.ready_for_prompt()?;
+                    // The Stop of an earlier turn must not end this request.
+                    self.abort.store(false, Ordering::Relaxed);
+                }
                 let expected = control.get("expected").map(|text| text.as_str().map(String::from).ok_or("Expected prompt must be text.")).transpose()?;
-                Ok(Worker(Work::Rewind { nth, files, expected }))
+                Ok(Worker(Work::Rewind { nth, scope, expected }))
+            }
+            // Ctrl+B and Ctrl+Enter of a terminal.
+            Some("background") => {
+                self.check_window_mode(client)?;
+                if !self.move_to_background() {
+                    return Err(format!("{NOTHING_TO_MOVE}."));
+                }
+                Ok(Reply(json!({"text":MOVING_TO_BACKGROUND})))
+            }
+            Some("send_now") => {
+                self.check_window_mode(client)?;
+                self.check_turn()?;
+                if !text.trim().is_empty() {
+                    self.mid_turn_message(client, "queue", text)?;
+                    self.cancel_move_proposal();
+                    self.save_history(text);
+                }
+                self.limit_turn(client);
+                self.send_waiting_now();
+                Ok(Reply(json!({"text":"Sent to the running turn."})))
             }
             Some("recall_follow_ups") => {
                 self.check_window_mode(client)?;
@@ -396,10 +452,20 @@ impl App {
         self.refresh_controls(None);
     }
 
-    fn mid_turn_message(&mut self, client: u64, method: &str, text: &str) -> Result<Value, String> {
-        if self.working.is_none() || !self.accepts_follow_ups {
-            return Err("The turn already ended. Send the message as a new prompt.".into());
+    /// Whether a turn runs that a message can join.
+    fn check_turn(&self) -> Result<(), String> {
+        if self.working.is_none() {
+            return Err(TURN_ENDED.into());
         }
+        // Agent's `afterRefusal` (ade/web/src/composer-send.ts) knows both texts.
+        if !self.accepts_follow_ups {
+            return Err("A command is running, not a turn. Send the message when it ends.".into());
+        }
+        Ok(())
+    }
+
+    fn mid_turn_message(&mut self, client: u64, method: &str, text: &str) -> Result<Value, String> {
+        self.check_turn()?;
         check_message(text)?;
         if method == "queue" {
             self.queued_commands.push_back((text.to_string(), Vec::new(), Some(client)));
@@ -545,6 +611,8 @@ fn choice(label: impl Into<String>, command: impl Into<String>) -> Value {
 fn panel(text: impl Into<String>, choices: Vec<Value>) -> Value {
     json!({"text":text.into(),"choices":choices})
 }
+
+const TURN_ENDED: &str = "The turn already ended. Send the message as a new prompt.";
 
 fn check_message(text: &str) -> Result<(), String> {
     let text = text.trim();

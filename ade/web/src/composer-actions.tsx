@@ -7,6 +7,7 @@ import { TooltipContent, TooltipRoot, TooltipTrigger } from "@rokartur/ui/toolti
 import { useRef, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import type { IconName } from "../icons";
 import type { PrimaryKind } from "./composer-send";
+import { expandPastes, pastesOf } from "./composer-pastes";
 import { Icon, ToolbarGlyph } from "./icon";
 import { sessionAction } from "./ipc";
 import { isCommand } from "./prompt-routing";
@@ -158,7 +159,7 @@ export function MidTurn({ id, report }: { id: string; report: (error: unknown) =
   const deliver = async (action: "steer" | "queue") => {
     setWaiting(true);
     try {
-      await sessionAction(id, action, text);
+      await sessionAction(id, action, expandPastes(text, pastesOf(id)));
       if (current.current === text) setText("");
     } catch (error) {
       report(error);

@@ -217,10 +217,12 @@ pub fn settings_layer(repo: &Path) -> Result<Value, String> {
     repo_file(repo)
 }
 
-/// A git command that cannot prompt and ignores the repository of a hook ADE was started from.
+/// A git command that cannot prompt and ignores the repository of a hook ADE was started from. `git status` holds a
+/// lock on the checkout while it looks through it, unless told not to: a `git commit` the user runs meanwhile would fail
+/// with "index.lock: File exists".
 fn git_command(dir: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
-    command.args(args).current_dir(dir).env("GIT_TERMINAL_PROMPT", "0").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
+    command.args(args).current_dir(dir).env("GIT_TERMINAL_PROMPT", "0").env("GIT_OPTIONAL_LOCKS", "0").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
     command
 }
 
@@ -240,6 +242,28 @@ fn git_within(dir: &Path, args: &[&str], limit: Duration) -> Result<String, Stri
     }
     // Only the newline: `-z` output ends in names that may end in a space.
     Ok(String::from_utf8_lossy(&output.stdout).trim_end_matches('\n').to_string())
+}
+
+/// A path git printed, as this system spells it: git writes `C:/repo` on Windows, where the rest of the app has `C:\repo`.
+pub fn git_path(printed: &str) -> PathBuf {
+    PathBuf::from(if cfg!(windows) { printed.replace('/', "\\") } else { printed.to_string() })
+}
+
+/// Windows spells a real path `\\?\C:\…`, which git does not take; a project's is `C:\…`, and a share's `\\server\…`.
+pub fn plain_path(real: PathBuf) -> PathBuf {
+    let Some(text) = real.to_str().and_then(|text| text.strip_prefix(r"\\?\")) else { return real };
+    match text.strip_prefix(r"UNC\") {
+        Some(share) => PathBuf::from(format!(r"\\{share}")),
+        None if text.as_bytes().get(1) == Some(&b':') => PathBuf::from(text),
+        None => real,
+    }
+}
+
+/// `std::fs::canonicalize` as every caller wants it: a path users read, git and other programs open, and that compares
+/// with the paths Agent keeps.
+#[allow(clippy::disallowed_methods)]
+pub fn canonicalize(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(path).map(plain_path)
 }
 
 /// Runs `command` with `input` on stdin, in a session of its own so it has no terminal to prompt on, and kills its
@@ -393,6 +417,7 @@ fn spawn_in_group(command: &mut Command) -> Result<(Child, Group), String> {
 #[cfg(windows)]
 fn spawn_in_group(command: &mut Command) -> Result<(Child, Group), String> {
     let program = command.get_program().to_string_lossy().into_owned();
+    crate::windows::ask_on_no_console(command);
     let mut child = command.spawn().map_err(|error| format!("Cannot run {program}: {error}"))?;
     match crate::windows::Job::for_child(&child, false) {
         Ok(job) => Ok((child, job)),
@@ -439,18 +464,18 @@ pub fn repo_of(dir: &Path) -> Result<PathBuf, String> {
     let paths = git(dir, &["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel"])?;
     let [git_dir, common, toplevel] = paths.lines().collect::<Vec<_>>()[..] else { return Err(format!("git rev-parse gave {paths}")) };
     if git_dir == common {
-        return Ok(PathBuf::from(toplevel));
+        return Ok(git_path(toplevel));
     }
     // A linked worktree: the main checkout comes first in the list, except that git names the git dir itself there
     // when it sits apart from its checkout; then only `core.worktree` (a submodule's) knows the checkout.
     let list = git(dir, &["worktree", "list", "--porcelain", "-z"])?;
     let first = list.split('\0').next().and_then(|field| field.strip_prefix("worktree ")).unwrap_or_default();
     if !first.is_empty() && !same_dir(Path::new(first), Path::new(common)) {
-        return Ok(PathBuf::from(first));
+        return Ok(git_path(first));
     }
     let checkout = git(Path::new(common), &["--git-dir", common, "rev-parse", "--show-toplevel"])
         .map_err(|_| format!("Cannot find the main checkout of {}: its git dir {common} is apart from it.", dir.display()))?;
-    Ok(PathBuf::from(checkout))
+    Ok(git_path(&checkout))
 }
 
 /// Where the new worktree of session `id` lives: `<root>/worktrees/<repo name>/<id>`.
@@ -485,7 +510,7 @@ pub(crate) fn worktrees_directory(setting: &str) -> Option<PathBuf> {
     if !path.is_absolute() || path.parent().is_none() || path.components().any(|part| matches!(part, std::path::Component::ParentDir)) {
         return None;
     }
-    match path.canonicalize() {
+    match canonicalize(&path) {
         Ok(real) if real.parent().is_some() && real.is_dir() => Some(real),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound && path.symlink_metadata().is_err() => Some(path),
         _ => None,
@@ -523,13 +548,13 @@ pub fn start_points(repo: &Path) -> Result<Vec<String>, String> {
 /// The linked worktrees of `repo`, the main checkout left out.
 pub fn worktrees(repo: &Path) -> Result<Vec<PathBuf>, String> {
     let list = git(repo, &["worktree", "list", "--porcelain", "-z"])?;
-    Ok(list.split('\0').filter_map(|field| field.strip_prefix("worktree ")).map(PathBuf::from).filter(|path| !same_dir(path, repo)).collect())
+    Ok(list.split('\0').filter_map(|field| field.strip_prefix("worktree ")).map(git_path).filter(|path| !same_dir(path, repo)).collect())
 }
 
 impl Worktree {
     /// The worktree `dir` is in, with the base its session started from.
     pub fn of(dir: &Path) -> Result<Worktree, String> {
-        let path = PathBuf::from(git(dir, &["rev-parse", "--show-toplevel"])?);
+        let path = git_path(&git(dir, &["rev-parse", "--show-toplevel"])?);
         let repo = repo_of(dir)?;
         let branch = git(dir, &["branch", "--show-current"])?;
         let config = |key: &str| if branch.is_empty() { None } else { git(dir, &["config", "--get", &format!("branch.{branch}.{key}")]).ok() };
@@ -549,7 +574,7 @@ impl Worktree {
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
-    a.canonicalize().ok().is_some_and(|a| b.canonicalize().ok().is_some_and(|b| a == b))
+    canonicalize(a).ok().is_some_and(|a| canonicalize(b).ok().is_some_and(|b| a == b))
 }
 
 /// `remote` and `name` when `reference` is `<remote>/<name>` of a configured remote.
@@ -590,17 +615,44 @@ pub enum Progress {
 // Git still reports the old branch, but the folder cannot take a new session.
 static REMOVING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
+/// How the app ends what it started in a worktree: Windows keeps a folder a program runs in, and only there the
+/// app sets it. An error stops the removal.
+pub struct Vacate {
+    /// Whether what runs in the folder may end. Asked before anything of a removal happens, and ends nothing.
+    pub ask: VacateStep,
+    /// Asks again and ends it, right before the removal, once every check has passed.
+    pub end: VacateStep,
+}
+pub type VacateStep = Box<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
+pub static VACATE: std::sync::OnceLock<Vacate> = std::sync::OnceLock::new();
+
+/// Refuses while something runs in the worktree that a removal must not end, before the removal does anything.
+fn may_vacate(path: &Path) -> Result<(), String> {
+    match VACATE.get() {
+        Some(vacate) => (vacate.ask)(&canonicalize(path).map_err(|error| error.to_string())?),
+        None => Ok(()),
+    }
+}
+
 struct Removing(PathBuf);
 
 impl Removing {
     fn begin(path: &Path) -> Result<Self, String> {
-        let path = path.canonicalize().map_err(|error| error.to_string())?;
+        let path = canonicalize(path).map_err(|error| error.to_string())?;
         let mut paths = REMOVING.lock().unwrap();
         if paths.contains(&path) {
             return Err("This worktree is already being removed.".into());
         }
         paths.push(path.clone());
         Ok(Self(path))
+    }
+
+    /// Ends what runs in the folder. Called once nothing but Windows can refuse the removal any more.
+    fn vacate(&self) -> Result<(), String> {
+        VACATE.get().map_or(Ok(()), |vacate| (vacate.end)(&self.0))?;
+        #[cfg(windows)]
+        crate::windows::wait_unused(&self.0, Duration::from_secs(10))?;
+        Ok(())
     }
 }
 
@@ -610,9 +662,14 @@ impl Drop for Removing {
     }
 }
 
+/// Whether the folder `cwd` is `folder`, a path of `canonicalize`, or below it.
+pub fn inside(cwd: &str, folder: &Path) -> bool {
+    canonicalize(cwd).is_ok_and(|dir| dir.starts_with(folder))
+}
+
 /// A checkout being removed cannot take new threads, even in a subfolder.
 pub fn checkout_available(path: &Path) -> bool {
-    path.canonicalize().is_ok_and(|dir| dir.is_dir() && !REMOVING.lock().unwrap().iter().any(|root| dir.starts_with(root)))
+    canonicalize(path).is_ok_and(|dir| dir.is_dir() && !REMOVING.lock().unwrap().iter().any(|root| dir.starts_with(root)))
 }
 
 fn writing() -> MutexGuard<'static, ()> {
@@ -645,7 +702,7 @@ fn make_parent_inside(worktree: &Path, target: &Path) -> Result<(), String> {
     while existing.symlink_metadata().is_err() {
         existing = existing.parent().expect("the worktree itself exists");
     }
-    let inside = existing.canonicalize().ok().zip(worktree.canonicalize().ok()).is_some_and(|(existing, worktree)| existing.starts_with(worktree));
+    let inside = canonicalize(existing).ok().zip(canonicalize(worktree).ok()).is_some_and(|(existing, worktree)| existing.starts_with(worktree));
     if !inside {
         return Err(format!("{} leads outside the worktree through a link", parent.display()));
     }
@@ -969,13 +1026,19 @@ pub fn discard(worktree: &Worktree, confirmed: &[String], consent: Option<&str>,
     if risk.iter().any(|item| !confirmed.contains(item)) {
         return Ok(Discard::Confirm(risk));
     }
-    let cleanup = ProjectFile::read(&worktree.repo, layers)?.scripts.cleanup;
-    let run_cleanup = will_run(root, &worktree.repo, &cleanup, consent)?;
-    let layout = custom::preflight_remove(root, worktree, layers)?;
+    let (cleanup, run_cleanup, layout) = removal_commands(worktree, consent, root, layers)?;
     remove(worktree, &cleanup, run_cleanup, true, layout.as_deref()).map(Discard::Removed)
 }
 
-/// Refuses a merge before anything changes: not ADE's worktree, no branch, uncommitted files, a broken agent.json.
+/// The cleanup script, whether it runs, and the project's own remove command. An error refuses the removal.
+fn removal_commands(worktree: &Worktree, consent: Option<&str>, root: &Path, layers: &Layers) -> Result<(String, bool, Option<String>), String> {
+    let cleanup = ProjectFile::read(&worktree.repo, layers)?.scripts.cleanup;
+    let run_cleanup = will_run(root, &worktree.repo, &cleanup, consent)?;
+    Ok((cleanup, run_cleanup, custom::preflight_remove(root, worktree, layers)?))
+}
+
+/// Refuses a merge before anything changes: not ADE's worktree, no branch, uncommitted files, a broken agent.json, a
+/// session in it that the removal after the merge must not end.
 pub fn merge_check(worktree: &Worktree, layers: &Layers) -> Result<(), String> {
     if !worktree.made_by_ade() || worktree.branch.is_empty() {
         return Err("Only a worktree Agent created on a branch can be merged.".into());
@@ -983,16 +1046,15 @@ pub fn merge_check(worktree: &Worktree, layers: &Layers) -> Result<(), String> {
     if !uncommitted(&worktree.path)?.is_empty() {
         return Err("The worktree has uncommitted changes; commit or discard them first.".into());
     }
-    ProjectFile::read(&worktree.repo, layers).map(drop)
+    ProjectFile::read(&worktree.repo, layers)?;
+    may_vacate(&worktree.path)
 }
 
 /// Merges the worktree's branch into the branch it started from, then removes worktree and branch; returns the
 /// cleanup script's failure, if any. The target is merged in its own checkout when it has one, else as a ref update.
 pub fn merge(worktree: &Worktree, consent: Option<&str>, root: &Path, layers: &Layers) -> Result<Option<String>, String> {
     merge_check(worktree, layers)?;
-    let cleanup = ProjectFile::read(&worktree.repo, layers)?.scripts.cleanup;
-    let run_cleanup = will_run(root, &worktree.repo, &cleanup, consent)?;
-    let layout = custom::preflight_remove(root, worktree, layers)?;
+    let (cleanup, run_cleanup, layout) = removal_commands(worktree, consent, root, layers)?;
     let target = merge_target(worktree)?;
     match checkout_of(&worktree.repo, &target)? {
         Some(checkout) => {
@@ -1027,7 +1089,7 @@ pub fn removal_paths(worktree: &Worktree, merging: bool) -> Result<Vec<PathBuf>,
 }
 
 pub fn check_occupancy(used: &[PathBuf], busy: &[PathBuf]) -> Result<(), String> {
-    let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let canonical = |path: &Path| canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     match used.iter().find(|path| busy.iter().any(|dir| canonical(dir).starts_with(canonical(path)))) {
         Some(path) => Err(format!("Another session's turn runs in {}; wait until it ends.", path.display())),
         None => Ok(()),
@@ -1056,7 +1118,7 @@ fn checkout_of(repo: &Path, branch: &str) -> Result<Option<PathBuf>, String> {
     let mut path = None;
     for field in git(repo, &["worktree", "list", "--porcelain", "-z"])?.split('\0') {
         if let Some(found) = field.strip_prefix("worktree ") {
-            path = Some(PathBuf::from(found));
+            path = Some(git_path(found));
         } else if field == wanted {
             return Ok(path);
         }
@@ -1096,7 +1158,7 @@ fn merge_without_checkout(repo: &Path, target: &str, branch: &str) -> Result<(),
 /// Bulk deletion never forces Git, never removes ignored files and never approves scripts.
 /// Revalidate after cleanup, which can run arbitrary approved project commands.
 pub fn sweep_clean(worktree: &Worktree, head: &str, root: &Path, layers: &Layers) -> Result<(), String> {
-    let _removing = Removing::begin(&worktree.path)?;
+    let removing = Removing::begin(&worktree.path)?;
     if custom::declared(&worktree.repo, custom::REMOVE)?.is_some() {
         return Err("Use the individual worktree removal to review this project's layout command.".into());
     }
@@ -1113,8 +1175,11 @@ pub fn sweep_clean(worktree: &Worktree, head: &str, root: &Path, layers: &Layers
     check()?;
     let cleanup = ProjectFile::read(&worktree.repo, layers)?.scripts.cleanup;
     if will_run(root, &worktree.repo, &cleanup, None)? {
+        may_vacate(&worktree.path)?;
         run_script(&cleanup, &worktree.repo, &worktree.path, &mut |_| {})?;
+        check()?;
     }
+    removing.vacate()?;
     let _writing = writing();
     check()?;
     git(&worktree.repo, &["worktree", "remove", &worktree.path.to_string_lossy()])?;
@@ -1127,7 +1192,8 @@ pub fn sweep_clean(worktree: &Worktree, head: &str, root: &Path, layers: &Layers
 }
 
 fn remove(worktree: &Worktree, cleanup: &str, run_cleanup: bool, force: bool, layout: Option<&str>) -> Result<Option<String>, String> {
-    let _removing = Removing::begin(&worktree.path)?;
+    let removing = Removing::begin(&worktree.path)?;
+    removing.vacate()?;
     let notice = if run_cleanup { run_script(cleanup, &worktree.repo, &worktree.path, &mut |_| {}).err() } else { None };
     if let Some(text) = layout {
         let head = git(&worktree.path, &["rev-parse", "HEAD"])?;
@@ -1343,6 +1409,8 @@ pub fn openers(path: &Path, applications: &[PathBuf]) -> Vec<(String, Vec<String
 /// Runs `command`, an opener's, and waits for it: `open` and `xdg-open` hand the app over and exit.
 pub fn launch(command: &[String]) -> Result<(), String> {
     let (program, args) = command.split_first().expect("an opener has a program");
+    #[cfg(unix)]
+    crate::prepare_spawn();
     let status = Command::new(program).args(args).status().map_err(|error| format!("Cannot run {program}: {error}"))?;
     if status.success() { Ok(()) } else { Err(format!("{} failed: {status}", command.join(" "))) }
 }
@@ -1386,7 +1454,7 @@ pub mod test_support {
         git(&repo, &["config", "--local", "user.email", "ade@localhost"]).unwrap();
         std::fs::write(repo.join("README.md"), "one\ntwo\n").unwrap();
         commit_all(&repo, "first");
-        repo.canonicalize().unwrap()
+        canonicalize(&repo).unwrap()
     }
 
     pub fn commit_all(dir: &Path, message: &str) {
@@ -1408,6 +1476,27 @@ pub mod test_support {
         }
     }
 
+    static ENDED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+    static REFUSED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    fn record() {
+        let ask = |folder: &Path| if REFUSED.lock().unwrap().iter().any(|refused| refused == folder) { Err("Somebody works here.".into()) } else { Ok(()) };
+        let end = move |folder: &Path| ask(folder).map(|()| ENDED.lock().unwrap().push(folder.to_path_buf()));
+        VACATE.get_or_init(|| Vacate { ask: Box::new(ask), end: Box::new(end) });
+    }
+
+    /// Whether a removal told the app to end what runs in `folder`. The first call starts the record.
+    pub fn vacated(folder: &Path) -> bool {
+        record();
+        ENDED.lock().unwrap().iter().any(|ended| ended == folder)
+    }
+
+    /// From now on something runs in `folder`, a canonical path, that the app must not end.
+    pub fn occupy(folder: &Path) {
+        record();
+        REFUSED.lock().unwrap().push(folder.to_path_buf());
+    }
+
     impl Creation {
         pub fn new(repo: &Path, path: &Path, name: &str, start_from: &str) -> Creation {
             Creation { repo: repo.to_path_buf(), path: path.to_path_buf(), name: name.into(), start_from: start_from.into() }
@@ -1425,6 +1514,15 @@ mod tests {
 
     use super::test_support::*;
     use super::*;
+
+    #[test]
+    fn a_resolved_windows_path_loses_the_prefix_other_programs_do_not_read() {
+        for (real, plain) in [(r"\\?\C:\Users\ann", r"C:\Users\ann"), (r"\\?\UNC\nas\ann", r"\\nas\ann"), (r"\\?\Volume{1}\a", r"\\?\Volume{1}\a"), ("/home/ann", "/home/ann")] {
+            assert_eq!(plain_path(real.into()), PathBuf::from(plain));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!canonicalize(dir.path()).unwrap().to_string_lossy().starts_with(r"\\?\"));
+    }
 
     #[test]
     fn open_in_ade_links_the_https_page_github_keeps_as_a_link() {
@@ -1522,6 +1620,53 @@ mod tests {
     }
 
     #[test]
+    fn a_session_that_must_not_end_stops_a_sweep_before_its_script_and_a_merge_before_it_merges() {
+        let repo = repo("vacate-first");
+        let root = app_root(&repo);
+        let tree = new_worktree(&repo, "s1");
+        let ran = repo.parent().unwrap().join("ran");
+        let script = format!("echo ran > '{}'", ran.to_string_lossy().replace('\\', "/"));
+        project(&repo, serde_json::json!({"scripts": {"cleanup": script}}));
+        approve(&root, &repo, &script).unwrap();
+        let head = |dir: &Path| git(dir, &["rev-parse", "HEAD"]).unwrap();
+        let before = head(&repo);
+        occupy(&canonicalize(&tree.path).unwrap());
+        assert_eq!(sweep_clean(&tree, &before, &root, &Layers::default()).unwrap_err(), "Somebody works here.");
+        std::fs::write(tree.path.join("new.txt"), "x").unwrap();
+        commit_all(&tree.path, "work");
+        for refused in
+            [merge_check(&tree, &Layers::default()), merge(&tree, None, &root, &Layers::default()).map(drop), discard(&tree, &at_risk(&tree).unwrap(), None, &root, &Layers::default()).map(drop)]
+        {
+            assert_eq!(refused.unwrap_err(), "Somebody works here.");
+        }
+        assert!(!ran.exists() && tree.path.join("new.txt").exists() && !vacated(&canonicalize(&tree.path).unwrap()));
+        assert_eq!(head(&repo), before);
+    }
+
+    #[test]
+    fn a_refused_sweep_ends_nothing_that_runs_in_the_worktree() {
+        let repo = repo("sweep-vacate");
+        let root = app_root(&repo);
+        let tree = new_worktree(&repo, "s1");
+        let head = git(&tree.path, &["rev-parse", "HEAD"]).unwrap();
+        let sweep = |head: &str| sweep_clean(&tree, head, &root, &Layers::default());
+        assert!(!vacated(&tree.path));
+        assert!(sweep("another").is_err(), "the checkout changed");
+        let layout = repo.join("t3.json");
+        std::fs::write(&layout, serde_json::json!({"worktreeLayout": {"remove": "echo removed"}}).to_string()).unwrap();
+        assert!(sweep(&head).is_err(), "the project has a remove command");
+        std::fs::remove_file(layout).unwrap();
+        project(&repo, serde_json::json!({"scripts": {"cleanup": "echo late > late.txt"}}));
+        approve(&root, &repo, "echo late > late.txt").unwrap();
+        assert!(sweep(&head).is_err(), "the cleanup script wrote a file");
+        assert!(!vacated(&tree.path));
+        std::fs::remove_file(repo.join("agent.json")).unwrap();
+        std::fs::remove_file(tree.path.join("late.txt")).unwrap();
+        sweep(&head).unwrap();
+        assert!(vacated(&tree.path));
+    }
+
+    #[test]
     fn a_clean_worktree_is_discarded_without_asking() {
         let repo = repo("discard-clean");
         let worktree = new_worktree(&repo, "s1");
@@ -1587,7 +1732,8 @@ mod tests {
         assert!(merge(&worktree, None, &app_root(&repo), &Layers::default()).unwrap_err().contains("uncommitted"));
         commit_all(&worktree.path, "feature");
         assert_eq!(merge(&worktree, None, &app_root(&repo), &Layers::default()).unwrap(), None);
-        assert_eq!(std::fs::read_to_string(repo.join("feature.txt")).unwrap(), "done\n");
+        // Git for Windows checks files out with CRLF.
+        assert_eq!(std::fs::read_to_string(repo.join("feature.txt")).unwrap().replace("\r\n", "\n"), "done\n");
         assert!(!worktree.path.exists() && !branches(&repo).contains("ade/s1"));
     }
 
@@ -1660,13 +1806,17 @@ mod tests {
     fn uncommitted_lists_every_untracked_file_by_its_plain_name_and_a_rename_by_its_new_one() {
         let repo = repo("status");
         git(&repo, &["config", "status.showUntrackedFiles", "no"]).unwrap();
+        // Windows has no name with a double quote or a space at its end.
+        let (quoted, spaced) = if cfg!(windows) { ("dir/zażółć 'q'.txt", " leading") } else { ("dir/zażółć \"q\".txt", "trailing ") };
         std::fs::create_dir_all(repo.join("dir")).unwrap();
-        std::fs::write(repo.join("dir/zażółć \"q\".txt"), "x").unwrap();
-        std::fs::write(repo.join("trailing "), "x").unwrap();
+        std::fs::write(repo.join(quoted), "x").unwrap();
+        std::fs::write(repo.join(spaced), "x").unwrap();
         git(&repo, &["mv", "README.md", "READ ME.md"]).unwrap();
         let mut files = uncommitted(&repo).unwrap();
         files.sort();
-        assert_eq!(files, ["READ ME.md", "dir/zażółć \"q\".txt", "trailing "]);
+        let mut expected = ["READ ME.md", quoted, spaced];
+        expected.sort();
+        assert_eq!(files, expected);
     }
 
     #[test]
@@ -1981,6 +2131,20 @@ mod tests {
         create(&Creation::new(&repo, &repo.parent().unwrap().join("s5"), "s5", "main"), &root, &Layers::default(), Some("touch ran; touch also"), &mut |_| {}).unwrap();
         assert!(ran("s5"));
         assert!(!approved(&root, &repo.parent().unwrap().join("other"), "touch ran").unwrap(), "an approval holds for its repo only");
+    }
+
+    #[test]
+    fn git_status_leaves_the_index_alone() {
+        let repo = repo("optional-locks");
+        // The same text at another time: `git status` alone would write what it learned into the index, under a lock.
+        let file = std::fs::File::options().write(true).open(repo.join("README.md")).unwrap();
+        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600)).unwrap();
+        let index = || std::fs::read(repo.join(".git/index")).unwrap();
+        let before = index();
+        assert_eq!(git(&repo, &["status", "--porcelain"]).unwrap(), "");
+        assert!(before == index(), "the index was written");
+        assert!(Command::new("git").arg("status").current_dir(&repo).output().unwrap().status.success());
+        assert!(before != index(), "git had nothing to write, so this proves nothing");
     }
 
     #[test]

@@ -15,6 +15,7 @@ use super::hosts::{Hosts, ROUTE_KEPT_MS, unusable};
 use super::model::{self, Link, Pr};
 use super::race;
 use super::secret::{self, Token};
+use super::settings;
 use super::wire::{self, Answer, Call};
 
 /// Where the routes of linked environments are, on every computer's client access listener.
@@ -35,7 +36,7 @@ const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(25 * 60);
 /// Routes that change nothing there, so a second try after a lost answer does no harm. Any other is sent once: a
 /// prompt sent twice would run twice.
 fn repeatable(name: &str) -> bool {
-    matches!(name, "me" | "load" | "sessions" | "projects" | "records" | "voice")
+    matches!(name, "me" | "load" | "sessions" | "projects" | "records" | "voice" | settings::READ)
 }
 
 pub fn path(name: &str) -> String {
@@ -188,8 +189,9 @@ impl Hosts {
             return Err(Failure::Code("That is not a pairing code. A code reads like ABCD-EFGH-JKMN.".into()));
         }
         let body = json!({"code": code.trim(), "environment": mine, "name": self.name(), "access": access});
-        // Sent once: a code works once, and a second try after a lost answer would only be refused.
-        let answer = self.net.send(&origin, &Call::post(&path("redeem"), body), origin.timeout()).map_err(|fault| Failure::Unreachable(fault.message().to_string()))?;
+        // Sent once: a code works once, and a second try after a lost answer would only be refused. Even over loopback it
+        // gets the longer wait: the computer there writes its files to disk before it answers.
+        let answer = self.net.send(&origin, &Call::post(&path("redeem"), body), address::REMOTE_TIMEOUT).map_err(|fault| Failure::Unreachable(fault.message().to_string()))?;
         let redeemed = match answer.status {
             200 => serde_json::from_value::<Redeemed>(answer.result()).map_err(|_| Failure::Failed(format!("{} answered, but not with a link.", origin.origin())))?,
             403 | 429 => return Err(Failure::Code(format!("{} refused the code: {}", origin.origin(), refusal(&origin, &answer)))),
@@ -378,7 +380,12 @@ impl Hosts {
             Ok(answer) => answer,
             Err(fault) => return Err(self.unreached(&link, &[(origin.origin(), fault.message().to_string())])),
         };
-        self.answered(&link, &origin, &answer)
+        let result = self.answered(&link, &origin, &answer);
+        if matches!(name, settings::READ | settings::CHANGE) && answer.status == 404 && answer.error().0 == "not_found" {
+            // It took the link and has no such route: a version before this one.
+            return Err(format!("{} runs a version of Agent whose settings cannot be changed from here. Update Agent on it.", link.shown()));
+        }
+        result
     }
 
     /// Takes what a linked computer answered: the link is renewed by an answer, ended by its refusal.
@@ -417,7 +424,8 @@ impl Hosts {
             self.changed();
             return Err(message);
         }
-        let failing = answer.status >= 500 || answer.status == 403;
+        // A setting it does not let this computer change is said on the settings page: the link itself works.
+        let failing = answer.status >= 500 || (answer.status == 403 && !answer.error().0.starts_with(settings::REFUSED));
         let ok = answer.ok();
         let changed = self.store.lock().unwrap().change(|stored, _| {
             let Some(known) = stored.links.iter_mut().find(|known| known.id == link.id) else { return Ok(false) };
@@ -607,7 +615,7 @@ impl Hosts {
         if !link.access.operates() {
             return Err(format!("A read-only link cannot ask {} to link back. Link {} to this computer there instead.", link.shown(), link.shown()));
         }
-        let invitation = self.invite(&format!("{} (link back)", link.shown()), access, Pr::Off)?;
+        let invitation = self.invite(&format!("{} (link back)", link.shown()), access, Pr::Off, false)?;
         if invitation.addresses.is_empty() {
             self.cancel_invite(&invitation.id);
             return Err(format!("{} reaches this computer through an address of its client access: add one in Settings → Client access first.", link.shown()));

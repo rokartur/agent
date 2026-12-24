@@ -95,6 +95,11 @@ impl KeyStroke {
                 modifiers |= KeyModifiers::SHIFT;
                 KeyCode::Char(ch.to_ascii_lowercase())
             }
+            // A terminal reports Shift with it, and "shift+tab" is read as this key alone.
+            KeyCode::BackTab | KeyCode::Tab if modifiers.contains(KeyModifiers::SHIFT) => {
+                modifiers -= KeyModifiers::SHIFT;
+                KeyCode::BackTab
+            }
             other => other,
         };
         Self { code, modifiers }
@@ -129,7 +134,11 @@ impl KeyStroke {
             KeyCode::PageDown => "PageDown".into(),
             KeyCode::Home => "Home".into(),
             KeyCode::End => "End".into(),
+            KeyCode::Insert => "Insert".into(),
+            KeyCode::F(number) => format!("F{number}"),
             KeyCode::Char(' ') => "Space".into(),
+            // The sign itself joins the keys of a stroke.
+            KeyCode::Char('+') => "Plus".into(),
             KeyCode::Char(c) => c.to_ascii_uppercase().to_string(),
             other => format!("{other:?}"),
         };
@@ -177,14 +186,16 @@ fn parse_stroke(spec: &str) -> Result<KeyStroke, String> {
     let last = tokens[tokens.len() - 1].to_ascii_lowercase();
     let code = match last.as_str() {
         "enter" | "return" => KeyCode::Enter,
-        "tab" if modifiers == KeyModifiers::SHIFT => {
-            modifiers = KeyModifiers::NONE;
+        "tab" if modifiers.contains(KeyModifiers::SHIFT) => {
+            modifiers -= KeyModifiers::SHIFT;
             KeyCode::BackTab
         }
         "tab" => KeyCode::Tab,
         "backtab" => KeyCode::BackTab,
         "esc" | "escape" => KeyCode::Esc,
         "space" => KeyCode::Char(' '),
+        "plus" => KeyCode::Char('+'),
+        "insert" | "ins" => KeyCode::Insert,
         "backspace" => KeyCode::Backspace,
         "delete" | "del" => KeyCode::Delete,
         "up" => KeyCode::Up,
@@ -195,6 +206,7 @@ fn parse_stroke(spec: &str) -> Result<KeyStroke, String> {
         "pagedown" | "pgdn" => KeyCode::PageDown,
         "home" => KeyCode::Home,
         "end" => KeyCode::End,
+        s if let Some(number) = s.strip_prefix('f').and_then(|number| number.parse().ok()).filter(|number| (1..=24).contains(number)) => KeyCode::F(number),
         s if s.chars().count() == 1 => KeyCode::Char(s.chars().next().unwrap()),
         other => return Err(format!("unknown key `{other}` in `{spec}`")),
     };
@@ -396,6 +408,59 @@ mod tests {
         assert_eq!(map.resolve_override_single(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), Some(Action::ChatNewline));
         assert_eq!(map.keys_label(Action::ChatStashDraft), "(unbound)");
         assert!(map.is_overridden(Action::ChatStashDraft));
+    }
+
+    #[test]
+    fn a_key_is_read_back_from_the_name_it_is_shown_with() {
+        use KeyCode::*;
+        let named = [Enter, Tab, BackTab, Esc, Backspace, Delete, Insert, Up, Down, Left, Right, PageUp, PageDown, Home, End, F(1), F(12)];
+        let typed = ['a', 'z', '5', '/', '-', '+', ' ', 'ż'].map(Char);
+        let held = [
+            KeyModifiers::NONE,
+            KeyModifiers::CONTROL,
+            KeyModifiers::ALT,
+            KeyModifiers::SUPER,
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            KeyModifiers::ALT | KeyModifiers::SHIFT,
+            KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER,
+        ];
+        for code in named.into_iter().chain(typed) {
+            for modifiers in held {
+                let stroke = KeyStroke::from_event(KeyEvent::new(code, modifiers));
+                let name = stroke.format();
+                assert_eq!(parse_chord(&name), Ok(Chord(vec![stroke])), "{name}");
+                assert_eq!(parse_chord(&name.to_lowercase()), Ok(Chord(vec![stroke])), "{name} in small letters");
+            }
+        }
+        for (written, shown) in [
+            ("control+return", "Ctrl+Enter"),
+            ("shift+tab", "Shift+Tab"),
+            ("backtab", "Shift+Tab"),
+            ("ctrl+escape", "Ctrl+Esc"),
+            ("pgup", "PageUp"),
+            ("pgdn", "PageDown"),
+            ("del", "Delete"),
+            ("ctrl+x ctrl+s", "Ctrl+X Ctrl+S"),
+            ("opt+space", if cfg!(target_os = "macos") { "Option+Space" } else { "Alt+Space" }),
+            ("meta+f5", if cfg!(target_os = "macos") { "Option+F5" } else { "Alt+F5" }),
+            ("command+k", if cfg!(target_os = "macos") { "Cmd+K" } else { "Super+K" }),
+            ("mod+k", if cfg!(target_os = "macos") { "Cmd+K" } else { "Ctrl+K" }),
+        ] {
+            assert_eq!(parse_chord(written).unwrap().format(), shown);
+        }
+        // The terminal's own report of the key finds the binding.
+        let (map, _) = Keymap::parse(r#"{"chat:openModels": "Shift+Tab"}"#);
+        assert_eq!(map.resolve_override_single(KeyEvent::new(BackTab, KeyModifiers::SHIFT)), Some(Action::ChatOpenModels));
+    }
+
+    #[test]
+    fn a_key_windows_terminal_keeps_for_itself_gives_a_warning_there() {
+        for key in ["C", "T", "V", "W"] {
+            let (map, warnings) = Keymap::parse(&format!(r#"{{"chat:fast": ["Ctrl+Shift+{key}", "Ctrl+{key}"]}}"#));
+            assert_eq!(map.keys_label(Action::ChatFast), format!("Ctrl+Shift+{key}, Ctrl+{key}"));
+            let expected = format!("keybindings.json: Ctrl+Shift+{key} is intercepted by Windows Terminal by default.");
+            assert_eq!(warnings, if cfg!(windows) { vec![expected] } else { Vec::new() });
+        }
     }
 
     #[test]

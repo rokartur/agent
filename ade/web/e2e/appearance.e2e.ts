@@ -663,6 +663,13 @@ test.describe("layout", () => {
           await expect(page.getByRole("region", { name: "Thread details", exact: true })).toBeVisible();
           await expect.poll(moved, { message: "the details are beside the text" }).toBeGreaterThan(5);
         }
+        // The pane takes the window's new size a moment after the window does.
+        await expect
+          .poll(async () => {
+            const { right, bottom } = await sides(thread(page));
+            return [right, bottom];
+          })
+          .toEqual([width, 900]);
         await expect.poll(async () => await sides(backdrop)).toEqual(await sides(thread(page)));
         // The picture is drawn anew for the size.
         await expect

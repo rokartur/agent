@@ -261,7 +261,7 @@ enum Msg {
         cancel: Arc<AtomicBool>,
         device: crate::api::device::Device,
     },
-    /// Account usage arrived for /account.
+    /// The accounts' usage or model lists arrived.
     UsageFetched,
     /// /usage's session log totals, read off the UI thread: the sessions directory can hold a gigabyte.
     UsageTotals(Box<usage::Totals>),
@@ -396,6 +396,11 @@ const PLAN_FRESH_ROWS: [&str; 3] = ["Model", "Effort", "Start"];
 const EDITOR_ROWS: usize = 10;
 const SCROLL_LINES: [usize; 5] = [1, 2, 3, 5, 10];
 const ALT: &str = if cfg!(target_os = "macos") { "Option" } else { "Alt" };
+
+const PIN_MODELS_HINT: &str =
+    if cfg!(target_os = "macos") { "Pin models with Tab in /model to switch between them with Option+Shift+P" } else { "Pin models with Tab in /model to switch between them with Alt+Shift+P" };
+const MOVING_TO_BACKGROUND: &str = "Moving running job to background...";
+const NOTHING_TO_MOVE: &str = "No command or subagent runs in the foreground";
 
 const HOTKEYS: [(&str, &[(&str, &str)]); 5] = [
     (
@@ -1494,6 +1499,8 @@ impl App {
             for failure in client.load_catalog() {
                 let _ = events.send(Msg::Agent(Event::Notice(format!("Model list failed: {failure}"))));
             }
+            // An attached window keeps its own copy of the list.
+            let _ = events.send(Msg::UsageFetched);
         });
         let _ = self.commands.send(Command::Apply(Box::new(self.settings.clone())));
     }
@@ -1700,7 +1707,7 @@ fn rewind_note(scope: RewindScope, files: Option<RestoredFiles>) -> String {
 }
 
 fn git_info(cwd: &Path) -> Git {
-    let run = |args: &[&str]| crate::process::command("git").args(args).current_dir(cwd).stderr(std::process::Stdio::null()).output().ok().filter(|o| o.status.success());
+    let run = |args: &[&str]| crate::process::command("git").arg("--no-optional-locks").args(args).current_dir(cwd).stderr(std::process::Stdio::null()).output().ok().filter(|o| o.status.success());
     let branch = run(&["branch", "--show-current"]).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).map(|b| if b.is_empty() { "detached".to_string() } else { b });
     let status = run(&["status", "--porcelain=v2", "--branch", "--untracked-files=all"]).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     let (changed, ahead, behind) = status_counts(&status);
