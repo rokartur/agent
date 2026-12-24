@@ -8,7 +8,7 @@ Wiersz: OPS-17
 Data: 2026-12-24
 Rewizja: 0e5d347d w CI na trzech systemach, 1bd2e805 w CI na Windows Server 2025 (testy okna). Na Studio `df31be98`, ADE 0.1.138, Agent CLI 0.1.159. Paczka `Agent.app` zbudowana jako debug z podpisem lokalnym. SHA-256 programu ADE `d4032f0c2466ae8bde3230af3d0022daa1ddb514a910c070510f3172416dc1b7`, programu CLI `757af4e429572fc863d896a3f190af51fdf610f66af71dd1d20894f1dae88b56`. Paczka porównawcza sprzed poprawek zamykania: `330191cd`, ADE `634d3a066dd4d286cf8914b812671768786f938f880176f1edc8ddf5e9e80e13`.
 Test: `bunx playwright test os-layer.e2e.ts background.e2e.ts app.e2e.ts terminal-activity.e2e.ts teardown.e2e.ts` w paczce, `windows::tests`, `local_socket::tests` i `accent::tests` w `ade-core`, `local_socket::tests` w `cli`.
-Wynik: wszystko przeszło na macOS, Linuksie i Windows, poza błędem dla folderu bez nazwy 8.3. Ten sprawdzono dotąd tylko na folderze, którego nie ma, a test na istniejącym czeka na CI (niżej).
+Wynik: wszystko przeszło na macOS, Linuksie i Windows, także błąd z limitem dla folderu bez nazwy 8.3.
 
 | Test | macOS | Ubuntu | Windows |
 |---|---|---|---|
@@ -33,7 +33,7 @@ Zamknięcie uchwytu Job Object:
 Gniazda:
 
 - Na Windows ścieżka gniazda dłuższa niż 107 bajtów kończyła się błędem. W przebiegu `tauri.yml` 51186238166 z tego powodu nie działało gniazdo `agent app` w każdym domu testowym. Kod używa teraz krótkiej nazwy 8.3 folderu. W Wine długa ścieżka przeszła przez ten krok i zatrzymała się dopiero na braku AF_UNIX (błąd 10047).
-- Folder bez nazwy 8.3 daje błąd z pełną ścieżką i limitem 107 bajtów. `a_path_past_the_limit_is_reached_through_its_folders_short_name` sprawdza ten błąd tylko dla usuniętego folderu. Nowy test `a_folder_without_a_short_name_gives_the_limit`, w `ade-core` i `cli`, zabiera nazwę 8.3 istniejącemu folderowi przez `fsutil file setshortname`. Taki folder wygląda jak na dysku bez nazw 8.3. Na Studio test przeszedł tylko `cargo xwin clippy` dla `x86_64-pc-windows-msvc`. Na Windows nie był jeszcze uruchomiony.
+- Folder bez nazwy 8.3 daje błąd z pełną ścieżką i limitem 107 bajtów. `a_path_past_the_limit_is_reached_through_its_folders_short_name` sprawdza ten błąd tylko dla usuniętego folderu. Nowy test `a_folder_without_a_short_name_gives_the_limit`, w `ade-core` i `cli`, zabiera nazwę 8.3 istniejącemu folderowi przez `fsutil file setshortname`. Taki folder wygląda jak na dysku bez nazw 8.3. Przeszedł na `windows-latest` w `ade.yml` 51516316829 i `cli.yml` 51516316707 (rewizja 9d042405).
 - W paczce na macOS `agent status` dotarł przez `ade.sock` w katalogu domowym z długą ścieżką i spacjami, a wiersz sesji pokazał tekst.
 - W tym samym przebiegu na Windows, na commicie `d5e2b573` sprzed zmian, przeszedł `CLI-13` z `terminal-activity.e2e.ts`. To połączenie CLI z `ade.sock` przez AF_UNIX w paczce.
 
@@ -47,5 +47,4 @@ Symulowane: agent testowy z `os-layer.e2e.ts`, wbudowany agent testowy ADE w `ba
 
 Nie sprawdzono:
 
-- `a_folder_without_a_short_name_gives_the_limit` na Windows (`ade.yml` i `cli.yml`).
 - Windows 10. Od wersji 1803 ma gniazda AF_UNIX, ale CI ma tylko Windows Server 2025.
