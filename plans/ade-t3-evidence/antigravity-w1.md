@@ -42,7 +42,7 @@ Rewizja: 5fa61f17 (gałąź ade-w1-agents, baza d5e2b573), czyste drzewo. ADE 0.
 
 Test: `ade/web/e2e/antigravity-auth.e2e.ts` 5/5 testów AGT-11, `ade/web/e2e/agent-accounts.e2e.ts` 5/5 i `ade/web/e2e/antigravity-real.e2e.ts` (drugi test) w spakowanej aplikacji. Rust: `providers::antigravity_auth::tests` w `ade-tauri` i `a_refused_antigravity_method_says_why_without_a_key` w `ade-core`.
 
-Wynik: Na macOS zaliczone wszystkie wymienione testy, bez prawdziwych kont. Testy Rust zaliczone w CI na macOS, Linuksie i Windows, e2e na macOS. Na Linuksie przeszły cztery z pięciu testów e2e. Zostaje powtórka testu kluczy na Linuksie w CI na rewizji z `f8ef0c3e`.
+Wynik: Na macOS zaliczone wszystkie wymienione testy, bez prawdziwych kont. Testy Rust zaliczone w CI na macOS, Linuksie i Windows, e2e na macOS. Na Linuksie przeszły cztery z pięciu testów e2e. Z poprawką `f8ef0c3e` wszystkie pięć przeszło na Linuksie i macOS w `tauri.yml` 51495962207 (rewizja a63fd238).
 
 Kroki i to, co pokazał przebieg:
 

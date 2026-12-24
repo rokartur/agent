@@ -6,7 +6,7 @@ Rewizja: gałąź ade-w3-tools na bazie `82760c12`, kod programu z commitów `b3
 
 Test: Pliki i nazwy testów są w sekcjach wierszy. Okno: podpisana wersja debug na Studio (macOS ARM64), `bunx playwright test` z `ADE_E2E_PORT=48200`. CLI: `cargo nextest run --locked` w `cli/`. Próby skryptem: `agent` w katalogach domowych na czas próby.
 
-Wynik: Wszystkie próby na macOS zaliczone. CLI: 1420 testów, 5 pominiętych. Biblioteki i aplikacja (`ade`): 2657 testów, 10 pominiętych. W oknie: testy nazwane niżej. ENV-09 czeka na testy Windows w CI.
+Wynik: Wszystkie próby na macOS zaliczone. CLI: 1420 testów, 5 pominiętych. Biblioteki i aplikacja (`ade`): 2657 testów, 10 pominiętych. W oknie: testy nazwane niżej. ENV-09 ma też testy na Windows w CI.
 
 Po poprawkach z przeglądu CLI: 1421 z 1422 testów, 5 pominiętych. Padł `a_hung_mcp_server_delays_only_the_first_prompt_and_the_user_learns_of_it` (3,14 s przy limicie 3 s, obciążone Studio); uruchomiony osobno przeszedł. W oknie powtórzono SET-55 i `/trust`, oba zaliczone, a skrypt próby powtórzył SET-54 i DOC-09 bez błędów. Pozostałych testów okna nie powtarzano.
 
@@ -169,7 +169,7 @@ Wynik:
 - `AGENT_RELOADED_FROM`: na Windows `/reload` uruchamia nowy proces i podaje mu PID starego; nowy czeka na jego koniec do 10 s (`cli/src/handover.rs`).
 - `AGENT_TEST_SHIM`: ustawia i czyta tylko test nakładki `.cmd` na Windows. Program jej nie używa.
 
-Do potwierdzenia na `windows-latest` w `cli.yml`: oba testy oznaczone „tylko Windows”. Kod testów kompiluje się i przechodzi `cargo clippy --target x86_64-pc-windows-gnu`. Na macOS i Linuksie `/reload` zostaje w tym samym procesie, więc `AGENT_RELOADED_FROM` nie jest tam ustawiane.
+Trzy testy oznaczone „tylko Windows” przeszły na `windows-latest` w `cli.yml` 51495962497 (rewizja a63fd238). Cały przebieg skończył się tam jednym niezaliczonym testem spoza tego wiersza. Na macOS i Linuksie `/reload` zostaje w tym samym procesie, więc `AGENT_RELOADED_FROM` nie jest tam ustawiane.
 
 ## DOC-09
 

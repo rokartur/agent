@@ -6,7 +6,7 @@ Wiersz: DOC-01
 Data: 2026-12-23, CI dopisane 2026-12-24
 Rewizja: CI `0e5d347d` i `1bd2e805`; nazwy pakietów Homebrew na gałęzi `ade-w5-proof`; próby na Studio `7a2559bb` dla dokumentacji i testów instalatora, `df31be98` dla okna. ADE 0.1.138, Agent CLI 0.1.159. SHA-256 programu ADE `d4032f0c2466ae8bde3230af3d0022daa1ddb514a910c070510f3172416dc1b7`, zainstalowanego wydania CLI dla macOS `bb369f6b9e3d29ed28f90ab8a989e7ca58f4131ac7f9e98b1270992974367813`.
 Test: `cargo test --locked --test install`, `onboarding.e2e.ts` w paczce, `a_line_with_quotes_and_a_pipe_runs_as_typed` (Windows), `the_installer_fills_in_tools_warns_about_a_failed_package_and_stops_on_a_wrong_checksum` (Windows).
-Wynik: częściowo potwierdzone. macOS i Linux przeszły z prawdziwym wydaniem i pakietami, a `install.ps1` przeszedł na `windows-latest`. Brakuje przebiegu ostatniego przypadku brzegowego: okno na Windows widzi katalog dopisany przez instalator bez restartu.
+Wynik: przeszło. macOS i Linux z prawdziwym wydaniem i pakietami, a `install.ps1` na `windows-latest`. Okno na Windows widzi katalog dopisany przez instalator bez restartu: test „DOC-01: on Windows a folder the installer adds to the saved PATH counts without a restart” przeszedł w `tauri.yml` 51495962207 (rewizja a63fd238), a `a_folder_an_installer_saved_joins_the_path_once` w `ade.yml` 51495962199.
 
 `site/install.sh` z tej gałęzi, prawdziwe pobieranie z GitHub, czysty kontener Ubuntu 24.04 ARM64:
 
@@ -38,4 +38,4 @@ CI, wszystkie `ok`:
 - Przebieg `tauri.yml` 51427270660 na `0e5d347d`, Windows: `a_line_with_quotes_and_a_pipe_runs_as_typed`.
 - Przebieg `win-check` 51465713445 (kod `1bd2e805`, Windows Server 2025): „WIN-26, WIN-30, WIN-31: a clean install opens the welcome page…” (polecenie z `install.ps1`), „WIN-32, WIN-34: a failing installer shows its output and Retry…”, „WIN-34: Cancel stops an install that is still running”, „WIN-33: the sign-in page opens only on a click…” i „WIN-35 Set up all runs one installer at a time…”. Na macOS i Linuksie te same przeszły w 51427270660. Instalator jest w nich programem testowym.
 
-Nie sprawdzono: całej drogi na Windows od instalatora z ekranu powitalnego, który dopisuje katalog do PATH użytkownika, do wiersza agenta widzącego nowy program bez restartu. Osobno przeszły odczyt PATH z rejestru, jego dołączenie i wyszukiwanie programów. Całość sprawdza nowy test „DOC-01: on Windows a folder the installer adds to the saved PATH counts without a restart” z `onboarding.e2e.ts`. Działa tylko na runnerze CI z Windows, bo zmienia PATH użytkownika, i jeszcze nie był uruchomiony.
+Całą drogę na Windows, od instalatora z ekranu powitalnego do wiersza agenta widzącego nowy program bez restartu, sprawdza „DOC-01: on Windows a folder the installer adds to the saved PATH counts without a restart”. Instalatorem jest tam program testowy, który dopisuje katalog do PATH użytkownika.

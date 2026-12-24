@@ -38,7 +38,7 @@ Wiersz: HOST-08
 Data: 2026-12-23
 Rewizja: commit `aa7371b0` na bazie `32d7a042`, przygotowanie testów Windows w `4ac73cad`.
 Test: „HOST-08: a managed computer lists, adds, checks and sets up no WSL distribution” w `managed-policy.e2e.ts`, „HOST-08: a WSL distribution is listed, checked and set up by scripts that run inside it” w `environments.e2e.ts`, `environments::wsl::tests` w `ade-tauri`.
-Wynik: odmowa polityki przeszła na macOS. Lista dystrybucji i skrypty w środku czekają na `windows-latest`.
+Wynik: odmowa polityki przeszła na macOS, Ubuntu i Windows w `tauri.yml` 51495962207 (rewizja a63fd238). Lista dystrybucji, sprawdzenie i instalacja skryptami działającymi w środku przeszły na Windows Server 2025 z WSL 1 i WSL 2, po 3/3, w `win-check` 51513725113 (testy z d7d359ba, aplikacja z a63fd238). Agent w dystrybucji był atrapą. W tauri.yml oba testy wcześniej nie przeszły: szukały samej nazwy dystrybucji, a wiersz listy łączył ją z wersją. Od d8fa6c66 nazwę i wersję dzieli odstęp, także dla czytnika ekranu.
 
 Drugi serwer w WSL, `set-wsl-distro` i „WSL only” są wyłączone decyzją właściciela z 2026-12-22.
 

@@ -10,7 +10,7 @@ Data: 2026-12-23, przebiegi CI dopisane 2026-12-24
 
 Rewizja: commity `bf5f549f`, `57a82bbe` i `55765068` na bazie `d5e2b573`. ADE 0.1.138. macOS Studio: podpisana paczka debug z drzewa `d204c23f`, `ade-tauri` SHA-256 `ead2456f49464272537363f54d5918adf40f78cd9d3eb4886c9b06e2cfa39045`. Pierwszy przebieg, sprzed `55765068`, miał paczkę `48c52d278e72304dc6d2f7c01b8b8f52d0c2e80f9d8a4375d922f42d03d83717`. Linux arm64 w kontenerze, tylko sprzed `55765068`: paczka release `ADE-linux-aarch64.tar.gz` SHA-256 `b3bdeed636b143d943077c84b4c6ecae161600d039ad1c200331ff441b47215f`, `ade-tauri` SHA-256 `18fb429e3caebcddf63e3c2446d7e1baa230d25fa532a30395e6aef3a90748a4`.
 
-Wynik: macOS, Linux i Windows przeszły, z plikiem systemowym na każdym z nich i z Rejestrem na Windows. Czeka przebieg na macOS w CI z polityką w `/Library/Managed Preferences`. Aplikacja czyta politykę z jednego źródła, a odmowa wynikająca z polityki nazywa organizację i podaje `supportUrl`. Zła polityka zatrzymuje start z kodem 1.
+Wynik: macOS, Linux i Windows przeszły, z plikiem systemowym na każdym z nich i z Rejestrem na Windows. Na macOS w CI przeszedł też odczyt polityki z `/Library/Managed Preferences`, w `tauri.yml` 51495962207 (rewizja a63fd238). Aplikacja czyta politykę z jednego źródła, a odmowa wynikająca z polityki nazywa organizację i podaje `supportUrl`. Zła polityka zatrzymuje start z kodem 1.
 
 Test: Playwright `managed-policy.e2e.ts` (testy 1 i 2) na obu paczkach, `policy::tests` i `policy::managed_tests` w `ade-core`, `managed-policy.test.tsx` w Vitest.
 
@@ -18,7 +18,7 @@ Test: Playwright `managed-policy.e2e.ts` (testy 1 i 2) na obu paczkach, `policy:
 |---|---|
 | Plik systemowy | W kontenerze paczka release czyta `/etc/agent/policy.json`. `policy show` podaje źródło, „Orchard (https://example.org/help)” i odcisk. Zmienną `ADE_POLICY_FILE` pomija |
 | Jedno źródło | Plik razem ze źródłem natywnym to błąd „Choose one source” (`rejects_ambiguous_sources_and_unknown_limits`). Na Windows to samo pokazał e2e z wartością w `HKLM` i plikiem w `C:\ProgramData\Agent` |
-| Profil MDM (macOS) | `managed_preferences_accept_only_one_unambiguous_json_document` czyta plik plist z dokumentem JSON i odrzuca zły albo zduplikowany. Odczyt przez aplikację z `/Library/Managed Preferences/com.rokartur.agent.plist` dodano do obu testów e2e 2026-12-24, czeka na CI |
+| Profil MDM (macOS) | `managed_preferences_accept_only_one_unambiguous_json_document` czyta plik plist z dokumentem JSON i odrzuca zły albo zduplikowany. Odczyt przez aplikację z `/Library/Managed Preferences/com.rokartur.agent.plist` jest w obu testach e2e i przeszedł na macOS w tym samym przebiegu |
 | Nazwa organizacji i link | Zablokowany wiersz „Keep awake while agents work” ma „Managed by Orchard.” i link „Get help”. Kliknięcie oddaje systemowi adres `https://example.org/help`. Wiersz bez blokady nic nie dopisuje |
 | Blokada pola w obiekcie | Na stronie Notifications zablokowane pole pokazuje „Locked by Orchard (https://example.org/help)”, a adres jest linkiem |
 | Blokada w Rust | `set_setting` dla `keep_awake` i `notifications.finished` kończy się błędem z nazwą organizacji. W `settings.json` nie ma `keep_awake` |

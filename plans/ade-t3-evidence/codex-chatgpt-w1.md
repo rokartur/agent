@@ -12,7 +12,7 @@ Test: `ade/web/e2e/codex-chatgpt.e2e.ts` 2/2 w spakowanej aplikacji. Rust w `ade
 
 W pliku e2e po zbudowaniu paczki poprawiono tylko sam test: selektor banera, kolejność oczekiwań i atrapę, która brała historię za nowe polecenie. Po poprawkach oba testy przeszły dwa razy z rzędu. Aplikacja jest z podanej rewizji.
 
-Wynik: Na macOS zaliczone oba testy AGT-04 i wymienione testy Rust. Testy Rust zaliczone w CI na macOS, Linuksie i Windows. Na Linuksie drugi test e2e nie przeszedł i wykrył błąd aplikacji, poprawiony w `d914cfc8`. Zostaje powtórka tego pliku na Linuksie w CI na rewizji z tą poprawką.
+Wynik: Na macOS zaliczone oba testy AGT-04 i wymienione testy Rust. Testy Rust zaliczone w CI na macOS, Linuksie i Windows. Na Linuksie drugi test e2e nie przeszedł i wykrył błąd aplikacji, poprawiony w `d914cfc8`. Z tą poprawką oba testy przeszły na Linuksie i macOS w `tauri.yml` 51495962207 (rewizja a63fd238).
 
 Kroki i to, co pokazał przebieg:
 

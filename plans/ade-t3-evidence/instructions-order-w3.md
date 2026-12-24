@@ -6,7 +6,7 @@ Wiersz: SET-59
 Data: 2026-12-23
 Rewizja: kod aplikacji 02fe118a, test w tym samym commicie co ten plik. macOS 27.3 ARM64, pakiet debug `Agent.app`. SHA-256 programu `ade-tauri`: `bb3b19bd63f88fb86fb22108b0f29d2a15f8de735fb3a8a1ec71bf6212d7c641`, CLI: `76ee0e561258d3da932feb1f6f5d6db065b74c9584dd44889be034a86eaad9a0`.
 
-Wynik: przeszło 3/3 na macOS, razem z oboma przypadkami brzegowymi. Zarządzany `CLAUDE.md` czeka na CI, bo leży w katalogu systemowym.
+Wynik: przeszło 3/3 na macOS, razem z oboma przypadkami brzegowymi. Zarządzany `CLAUDE.md` leży w katalogu systemowym, więc sprawdza go tylko CI: test przeszedł z nim na macOS, Ubuntu i Windows w `tauri.yml` 51495962207 (rewizja a63fd238).
 
 Test: `e2e/serve-session-settings.e2e.ts -g SET-59`.
 

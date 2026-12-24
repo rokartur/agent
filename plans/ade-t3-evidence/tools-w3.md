@@ -33,7 +33,7 @@ Kroki: Model woła Glob z wzorcem `pears/*.txt` i `path` `orchard`, a potem ze w
 
 Wynik: Zaliczone. Przed zmianą wzorzec ze znakiem `/` i podanym `path` nie znajdował niczego, bo `rg` dopasowuje takie wzorce do katalogu, w którym działa. Teraz Glob uruchamia `rg` w przeszukiwanym katalogu. Karta pokazuje te same ścieżki, które dostał model. Bez trafień wynik to „No files found.”. Pusty wzorzec i brakujący katalog dają błąd. Pliki są od najnowszego, foldery z `.gitignore` są pominięte, a ścieżki spoza projektu są pełne.
 
-Do potwierdzenia na `windows-latest` w `cli.yml`: ten sam test CLI, bo `rg` podaje tam ścieżki z `\`.
+Windows: test okna przeszedł 2/2 w `win-check` 51512420589 (24 grudnia), ze ścieżkami z `\`. W `tauri.yml` 51495962207 (rewizja a63fd238) nie przeszedł na żadnym systemie, bo na maszynach CI brakowało programu `rg`. Testy okna mają go od 6cbcb460.
 
 ## TOOL-34
 
@@ -57,7 +57,7 @@ Wynik: Zaliczone.
 - Naprawiono ścieżki w odpowiedziach. Plik ze spacją lub polską literą miał w wyniku `%20` albo `%C5%82`, więc model nie mógł go otworzyć.
 - rust-analyzer nie był zainstalowany w toolchainie na Studio. Agent odpowiedział wtedy błędem „[lsp] rust-analyzer stopped …”.
 
-Do potwierdzenia na `windows-latest`: `windows_uris_put_the_drive_in_the_path`, czyli zamiana adresu `file:///c%3A/…` na ścieżkę Windows. Test okna pomija Windows, a w `cli.yml` obejmują ją dwa testy CLI z listy.
+Windows: `windows_uris_put_the_drive_in_the_path` przeszedł w `cli.yml` 51495962497 (rewizja a63fd238). Sprawdza zamianę adresu `file:///c%3A/…` na ścieżkę Windows. Test okna pomija Windows, a w `cli.yml` obejmują ją dwa testy CLI z listy.
 
 ## TOOL-35
 

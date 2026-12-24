@@ -8,7 +8,7 @@ Data: 2026-12-24
 
 Rewizja: 383ab3af4334d29f843cb4daa9f58c1b94e9c4c8. Kod aplikacji: 020fc7237c7044ee8f35157e16902e3f224509a7. Późniejsze przebiegi: 0e5d347d i 1bd2e805 w CI, 5c428a19 na Studio.
 
-Wynik: przeszedł na macOS i Linuksie, dla sesji lokalnych. Na Windows przeszły narzędzia, dostęp i „Take control”. Zostaje tam jeden przypadek: Claude in Chrome przy wyłączonym dostępie.
+Wynik: przeszedł na macOS i Linuksie, dla sesji lokalnych. Na Windows przeszły narzędzia, dostęp, „Take control” i Claude in Chrome przy wyłączonym dostępie.
 
 Test: `ade/web/e2e/agent-browser.e2e.ts` (osiem testów „WEB-11”), `ade/web/e2e/claude-integration.e2e.ts` (warianty „without agent browser access”), `browser::automation` i `browser::page` w `ade-tauri`, `store::tests` w `ade-core`, `agent-browsers.test.ts`, `browser-agent-strip.test.tsx`, `layout.test.ts`, `panel-tabs.test.ts`, `settings-fields.test.tsx` w `ade/web`.
 
@@ -62,7 +62,7 @@ Kroki i wyniki:
 - Punkt 8 (`claude-integration.e2e.ts`) w przebiegu 51427270660: sześć wariantów, w tym oba „without agent browser access”, przeszło na macOS i na Ubuntu. Na Windows cały plik jest pomijany.
 - `a_private_a_remote_an_archived_and_a_bots_session_have_no_shared_browser` przeszedł na trzech systemach w przebiegu 51427270660. Sprawdza samą regułę dostępu, nie okno.
 
-Nie sprawdzono: punktu 9 na Windows i Linuksie. Na Linuksie ten sam warunek potwierdza punkt 8, na Windows nic go jeszcze nie potwierdza. Test uruchomi najbliższy przebieg `tauri.yml`.
+Punkt 9 przeszedł na macOS, Ubuntu i Windows w `tauri.yml` 51495962207 (rewizja a63fd238). W tym przebiegu na macOS nie przeszedł test nagrywania karty: nagranie skończyło się, zanim koder oddał pierwszy obraz, i aplikacja zgłosiła błąd. Od 8154153c nagranie czeka na ten obraz do 5 s.
 
 Symulowane: w punktach 1–6 i 9 agent jest skryptem ACP lub app-server, a narzędzia woła test. W punkcie 7 skryptem jest tylko odpowiedź modelu. W punkcie 8 skryptem jest adapter Claude, a rozszerzenie to pusty katalog w profilu testowym. Strony podaje lokalny serwer. Żadne prawdziwe konto nie brało udziału.
 

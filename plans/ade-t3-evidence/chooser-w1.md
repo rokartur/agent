@@ -13,7 +13,7 @@ Wiersz: PRJ-01
 Data: 2026-12-24
 Rewizja: 0e5d347d w CI na macOS i Ubuntu 24.04, 1bd2e805 w CI na Windows Server 2025. Wcześniej na Studio kod aplikacji 3859c61cb59fc5080a9b9d83f4185513bee2cff6, testy 226982a14ea93fea59242e236b4d61236f5cbee3 na Linuksie i 28b2086adfd18c7193596e1157de82a6ea70050b na macOS (różni je tylko obsługa okna GTK).
 
-Wynik: dodawanie folderu i komunikat o repozytorium bez commitów przeszły na macOS (1/1, 7,8 s) i Linuksie (4/4). Na Windows przeszły 3/3 (win-check 51416545451, dysk NTFS). W CI ten sam test przeszedł na macOS i Ubuntu (51427270660) oraz na Windows (51465713445). „Open WSL folder” otworzył okno wyboru w dystrybucji, ale test nie doszedł do dodania folderu (niżej).
+Wynik: dodawanie folderu i komunikat o repozytorium bez commitów przeszły na macOS (1/1, 7,8 s) i Linuksie (4/4). Na Windows przeszły 3/3 (win-check 51416545451, dysk NTFS). W CI ten sam test przeszedł na macOS i Ubuntu (51427270660) oraz na Windows (51465713445). „Open WSL folder” otworzył okno wyboru w dystrybucji i dodał z niej folder jako projekt na `windows-latest` w `tauri.yml` 51495962207 (rewizja a63fd238). Wcześniejsze próby tego testu opisano niżej.
 
 Test: „PRJ-01: a local folder starts at the base folder, becomes a project without a session, and an unborn parent names its root” oraz test Rust `a_folder_in_a_repository_without_commits_names_the_root_until_the_first_commit`.
 
