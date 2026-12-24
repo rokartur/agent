@@ -47,6 +47,12 @@ fn hold_when_quitting() {
     }
 }
 
+/// The name of the agent `command` starts, when it works in the folder it starts in and nowhere else.
+pub(super) fn only_in_its_folder(command: &[String]) -> Option<&'static str> {
+    let script = Path::new(command.get(1)?).file_name()?;
+    [("ade-pi.mjs", "Pi"), ("ade-muse.mjs", "Muse Code")].into_iter().find(|(file, _)| script == *file).map(|(_, name)| name)
+}
+
 pub struct Rpc {
     stdin: Mutex<ChildStdin>,
     child: Mutex<Child>,
@@ -65,10 +71,8 @@ impl Rpc {
     /// passes each message to `route`.
     pub fn spawn(command: &[String], cwd: &str, env: &[(String, String)]) -> Result<(Rpc, ChildStdout), String> {
         let (program, args) = command.split_first().ok_or("The agent command is empty.")?;
-        for (script, name) in [("ade-pi.mjs", "Pi"), ("ade-muse.mjs", "Muse Code")] {
-            if args.first().is_some_and(|arg| Path::new(arg).file_name().is_some_and(|file| file == script)) {
-                pull_request::refuse(Path::new(cwd), name)?;
-            }
+        if let Some(name) = only_in_its_folder(command) {
+            pull_request::refuse(Path::new(cwd), name)?;
         }
         let env = super::secrets(env)?;
         #[cfg(target_os = "macos")]
@@ -103,8 +107,9 @@ impl Rpc {
         command_line.args(args).envs(env);
         if pull_request::start_in(&mut command_line, Path::new(cwd)).is_some() {
             // The sessions name their folder themselves. Its settings, plugins and tools stay out where an agent has a
-            // switch for them: OpenCode this one, the SDK of `ade-grok.mjs` the other.
-            command_line.env("OPENCODE_DISABLE_PROJECT_CONFIG", "1").env("ADE_PULL_REQUEST", "1");
+            // switch for them: OpenCode the first, Gemini CLI the second, also when the user trusts every folder, and
+            // the SDK of `ade-grok.mjs` the last.
+            command_line.env("OPENCODE_DISABLE_PROJECT_CONFIG", "1").env("GEMINI_CLI_TRUST_WORKSPACE", "false").env("ADE_PULL_REQUEST", "1");
         }
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command_line, 0);

@@ -994,6 +994,7 @@ async fn new_workspace(app: &AppHandle, source: Option<WorkspaceSource>, project
             .filter(|m| m.project() == project && m.command == choice.command && m.account == choice.account)
             .ok_or("The source agent changed. Review the selected models.")?;
         check_parallel(&store, app, &from)?;
+        allow_as(&from, &mut meta);
         meta.command = from.command;
         meta.account = from.account;
         meta.max_mode = ade_core::policy::tighter(&from.max_mode, choice.mode.as_deref().unwrap_or_default());
@@ -1009,6 +1010,7 @@ async fn new_workspace(app: &AppHandle, source: Option<WorkspaceSource>, project
         if from.private {
             app.state::<Sessions>().uploads.copy(&source, &id, &from.draft_attachments)?;
         }
+        allow_as(&from, &mut meta);
         meta.private = from.private;
         meta.max_mode = from.max_mode;
         meta.command = from.command;
@@ -1195,6 +1197,25 @@ pub fn continue_after_setup(store: State<Mutex<Store>>, sessions: State<Sessions
         *live.refused.lock().unwrap() = None;
     }
     Ok(())
+}
+
+/// The agent the user allowed to start in this session's pull request, by its command. Another agent is asked about anew.
+const PULL_REQUEST_AGENT: &str = "pull_request_agent";
+
+/// Lets the session's agent start in its pull request's worktree, where the request's files may choose what it starts.
+#[tauri::command]
+pub fn allow_pull_request_agent(store: State<Mutex<Store>>, id: String) -> Result<(), String> {
+    let mut store = store.lock().unwrap();
+    let mut meta = store.session(&id).ok_or("This session is closed.")?;
+    meta.extra.insert(PULL_REQUEST_AGENT.into(), json!(command_of(&meta)));
+    store.save_session(meta)
+}
+
+/// What the user allowed `source`'s agent goes for `copy`, a session beside it.
+pub(crate) fn allow_as(source: &SessionMeta, copy: &mut SessionMeta) {
+    if let Some(allowed) = source.extra.get(PULL_REQUEST_AGENT) {
+        copy.extra.insert(PULL_REQUEST_AGENT.into(), allowed.clone());
+    }
 }
 
 pub(crate) fn require_unarchived(meta: &SessionMeta) -> Result<(), String> {
@@ -2453,7 +2474,14 @@ fn launch_for_session(app: &AppHandle, store: &Store, meta: &SessionMeta, live: 
     Ok((command, launch))
 }
 
+/// The command line of the session's agent under the settings in effect, and what else its start needs.
 pub fn launch_of(store: &Store, meta: &SessionMeta) -> (Vec<String>, Launch) {
+    let (command, mut launch) = configured_launch(store, meta);
+    launch.for_pull_requests |= meta.extra.get(PULL_REQUEST_AGENT).is_some_and(|allowed| *allowed == json!(command_of(meta)));
+    (command, launch)
+}
+
+fn configured_launch(store: &Store, meta: &SessionMeta) -> (Vec<String>, Launch) {
     let original = command_of(meta);
     let (mut command, mut launch) = agents::launch(&store.settings(Some(meta.project())), &original, Some(&meta.account), &store.accounts());
     if original.first().is_some_and(|p| p == "ade-acp-registry") || (agents::known(&original).is_none() && crate::providers::acp_login::custom(store, &original)) {
@@ -3161,6 +3189,7 @@ async fn start_agent(live: &Live, meta: &SessionMeta, launch: &Launch) -> Result
     // Read a repository-specific GitHub login only for a trusted local project.
     // The provider's own explicit environment takes precedence over that preference.
     let mut launch = launch.clone();
+    agents::check_consent(&meta.command, &launch, &meta.cwd)?;
     if launch.fx.is_some() {
         let command = meta.command.clone();
         let vars = launch.env.clone();

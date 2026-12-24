@@ -285,6 +285,16 @@ for (const work of [true, false])
       expect(git(cwd, "rev-parse", "HEAD")).toBe(revision);
       expect(git(repo, "rev-parse", "branch-7")).not.toBe(revision);
       expect(existsSync(join(cwd, "ran.txt"))).toBe(false);
+      // Nothing keeps this agent from the pull request's own settings, so it waits for the user, once.
+      await invoke(page, "switch_agent", { id, command: [process.env.ADE_APP!, "--fake-agent"] });
+      await page.reload();
+      const warm = () => invoke(page, "warm_session", { id });
+      const ask = chat.getByRole("region", { name: "Agent on a pull request" });
+      await expect(ask).toContainText("may run programs that this pull request's files choose");
+      await expect(warm()).rejects.toThrow(/Allow it in the session first/);
+      await ask.getByRole("button", { name: /^Start .* anyway$/ }).click();
+      await expect(ask).toHaveCount(0);
+      await warm();
     } else expect(cwd).toBe(second);
     await app.quit();
   });

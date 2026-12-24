@@ -76,6 +76,7 @@ pub async fn provider_sessions(store: State<'_, Mutex<Store>>, provider: String,
         let (command, launch) = crate::ipc::launch_of(&store, &meta);
         (meta, command, launch)
     };
+    ade_core::agents::check_consent(&command, &launch, &cwd)?;
     let read = manage(&command, &launch.env, &cwd, selection.as_deref(), remove, launch.negotiate_v2);
     let Listing { sessions: list, events, can_delete } =
         probe::within(Duration::from_secs(60), "The agent took too long to read session history.".into(), read).await.map_err(|message| ade_core::log::redact(&message))?;

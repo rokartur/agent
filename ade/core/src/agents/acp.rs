@@ -102,6 +102,7 @@ async fn open(command: &[String], launch: &Launch, cwd: &str, method: &str, sess
     if let Some(Err(message)) = &launch.antigravity_auth {
         return Err(message.clone());
     }
+    super::check_consent(command, launch, cwd)?;
     let fx = launch.fx.clone().map(|profile| Arc::new(fx::Fx::new(profile, cwd, launch)));
     let monitor_fx = fx.clone();
     let kiro = launch.kiro.then(|| Arc::new(kiro::Kiro::default()));
@@ -246,6 +247,12 @@ pub async fn initialize(rpc: &Rpc, capabilities: Value, preview: bool) -> Result
     Ok(info)
 }
 
+/// Whether Gemini CLI of this `version` follows `GEMINI_CLI_TRUST_WORKSPACE=false`, as those since 0.57 do.
+fn leaves_folders_untrusted(version: &Value) -> bool {
+    let mut parts = version.as_str().unwrap_or_default().split('.').map(|part| part.parse::<u32>().ok());
+    matches!((parts.next(), parts.next()), (Some(Some(major)), Some(Some(minor))) if (major, minor) >= (0, 57))
+}
+
 /// The initialize answer and the answer to `method`, which the agent must support.
 async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str, launch: &Launch, events: &async_channel::Sender<Event>, policy: &claude::Policy) -> Result<(Value, Value), String> {
     let mut capabilities = json!({"fs": {"readTextFile": true, "writeTextFile": true}, "terminal": true, "elicitation": {"form": {}}, "session": {"notices": {}, "agents": {}}});
@@ -270,6 +277,9 @@ async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str, 
         })?;
     }
     let pull = pull_request::of(Path::new(cwd));
+    if pull.is_some() && launch.gemini && !leaves_folders_untrusted(&info["agentInfo"]["version"]) {
+        return Err("Update Gemini CLI to 0.57 or later. An older one would use this pull request's own settings, which can start programs.".into());
+    }
     let mut runtime = launch.mcp_servers.clone();
     if pull.is_some() && launch.claude_idle_compaction.is_some() {
         runtime.extend(claude::own_servers(launch));
@@ -1015,7 +1025,7 @@ mod tests {
         for claude_idle_compaction in [None, Some(true)] {
             for (dir, sources) in [(&pull.worktree.path, json!(["user"])), (&pull.open.path, Value::Null)] {
                 let env = vec![("CLAUDE_CONFIG_DIR".into(), config.to_string_lossy().into_owned())];
-                let launch = Launch { env, claude_idle_compaction, ..Launch::default() };
+                let launch = Launch { env, claude_idle_compaction, for_pull_requests: true, ..Launch::default() };
                 let (events, _received) = async_channel::unbounded();
                 let agent = block_on(start(&["sh".into(), "-c".into(), script.clone()], &launch, &dir.to_string_lossy(), "", events)).unwrap();
                 agent.close();
@@ -1028,6 +1038,40 @@ mod tests {
                 assert_eq!(servers.iter().map(|server| &server["name"]).collect::<Vec<_>>(), if own { vec!["docs"] } else { Vec::new() });
                 assert!(servers.iter().all(|server| server["args"][0] == pull_request::FLAG && server["env"] == json!([{"name": "A", "value": "b"}])), "{asked}");
             }
+        }
+    }
+
+    #[test]
+    fn an_agent_nothing_guards_starts_on_a_pull_request_only_once_the_user_allows_it() {
+        let pull = crate::workspace::test_support::HostilePull::new("pr-consent");
+        let started = pull.repo.with_file_name("started");
+        // Gemini CLI follows its variable since 0.57; an older one, and one that names no version, is no use.
+        let run = |command: &[&str], version: &str, allowed: bool, dir: &std::path::Path| {
+            let _ = std::fs::remove_file(&started);
+            let (_, launch) = super::super::launch(&crate::store::Settings::default(), &command.iter().map(|part| part.to_string()).collect::<Vec<_>>(), None, dir);
+            let launch = Launch { for_pull_requests: launch.for_pull_requests || allowed, ..launch };
+            let script = format!(
+                r#"printf '%s' "$GEMINI_CLI_TRUST_WORKSPACE" > '{}'; read -r line; echo '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"version":"{version}"}},"agentCapabilities":{{}}}}}}'; read -r line; echo '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"s"}}}}'; exec sleep 30"#,
+                started.to_string_lossy().replace('\\', "/")
+            );
+            let (events, _received) = async_channel::unbounded();
+            let opened = block_on(start(&["sh".into(), "-c".into(), script], &launch, &dir.to_string_lossy(), "", events)).map(|agent| drop(agent.close()));
+            (opened, std::fs::read_to_string(&started).ok())
+        };
+        let (pr, plain) = (&pull.worktree.path, &pull.open.path);
+        for agent in [&["qwen", "--acp"][..], &["my-agent"], &["ade-grok", "acp"]] {
+            let (refused, ran) = run(agent, "1.0.0", false, pr);
+            assert!(refused.unwrap_err().contains("Allow it in the session first"));
+            assert_eq!(ran, None);
+            assert!(run(agent, "1.0.0", true, pr).0.is_ok());
+            assert!(run(agent, "1.0.0", false, plain).0.is_ok());
+        }
+        let gemini = &["gemini", "--experimental-acp"][..];
+        assert_eq!(run(gemini, "0.57.0-nightly.1", false, pr), (Ok(()), Some("false".into())));
+        assert_eq!(run(gemini, "1.0.0", false, pr).0, Ok(()));
+        for old in ["0.56.3", ""] {
+            assert!(run(gemini, old, false, pr).0.unwrap_err().contains("Update Gemini CLI"));
+            assert!(run(gemini, old, false, plain).0.is_ok());
         }
     }
 

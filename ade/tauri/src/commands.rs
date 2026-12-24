@@ -119,6 +119,7 @@ macro_rules! all {
             ipc::start_in_worktree,
             ipc::workspace_session,
             ipc::continue_after_setup,
+            ipc::allow_pull_request_agent,
             pasted_keys::secure_pasted_key,
             ipc::save_attachment,
             os::snapshot_windows,

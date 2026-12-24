@@ -389,6 +389,7 @@ fn beside(source: &SessionMeta, id: &str, side: bool, title: String, draft: Stri
         ..SessionMeta::default()
     };
     meta.extra.insert(ORIGIN.into(), origin_value(records, turns, &meta.draft));
+    crate::ipc::allow_as(source, &mut meta);
     meta
 }
 
@@ -1047,6 +1048,25 @@ mod tests {
         let asks = |cwd: &Path| plan(&store.root, cwd, &pull.repo, &Layers::default(), false).unwrap().setup.is_some();
         assert_eq!([asks(&pull.open.path), asks(&pull.worktree.path)], [true, false]);
         assert_eq!([&pull.open.path, &pull.worktree.path].map(|cwd| Checkout::after(cwd)), [Checkout::Project, Checkout::PullRequest]);
+    }
+
+    #[test]
+    fn what_the_user_allowed_on_a_pull_request_goes_for_that_agent_and_the_forks_of_its_session() {
+        let (_home, store, _) = home();
+        let pull = workspace::test_support::HostilePull::new("pr-allowed");
+        let waits = |meta: &SessionMeta| {
+            let (command, launch) = crate::ipc::launch_of(&store, meta);
+            agents::needs_consent(&command, &launch, Path::new(&meta.cwd))
+        };
+        let qwen = SessionMeta { command: vec!["qwen".into(), "--acp".into()], ..session("s", &pull.worktree.path) };
+        assert!(waits(&qwen) && !waits(&session("own", &pull.worktree.path)) && !waits(&SessionMeta { cwd: pull.open.path.to_string_lossy().into(), ..qwen.clone() }));
+        // Pi never starts there, so nothing is asked.
+        assert!(!waits(&SessionMeta { command: ["pi", "--mode", "rpc"].map(String::from).into(), ..qwen.clone() }));
+        let mut allowed = qwen.clone();
+        allowed.extra.insert("pull_request_agent".into(), json!(["qwen", "--acp"]));
+        let fork = beside(&allowed, "fork", false, String::new(), String::new(), 0, 0);
+        assert!(!waits(&allowed) && !waits(&fork));
+        assert!(waits(&SessionMeta { command: vec!["goose".into(), "acp".into()], ..allowed }));
     }
 
     #[test]

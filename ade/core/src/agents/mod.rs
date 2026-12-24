@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::event::{Choice, ConfigOption, Event, Tokens};
 use crate::store::Settings;
+use crate::workspace::pull_request;
 
 /// An agent ADE knows by name: the command line that starts it, the command that installs it, the one that signs in
 /// in a terminal (empty when it has none), and the variable that points it at an account's config directory (empty
@@ -122,6 +123,9 @@ pub struct Launch {
     pub own_github_login: bool,
     pub fx: Option<FxSession>,
     pub kiro: bool,
+    pub gemini: bool,
+    /// It may start in a pull request's worktree: a switch keeps the request's own settings out, or the user allowed it.
+    pub for_pull_requests: bool,
     pub kiro_fork: Option<(String, String)>,
 }
 
@@ -180,6 +184,8 @@ pub fn launch(settings: &Settings, command: &[String], account: Option<&str>, ac
     launch.fx = (command == ["fx", "acp"]).then(FxSession::default);
     launch.own_github_login = is_opencode(command);
     let Some(known) = known(command) else { return (command.to_vec(), launch) };
+    launch.gemini = known.name == "Gemini CLI";
+    launch.for_pull_requests = matches!(known.name, "agent" | "agent serve" | "Codex" | "Gemini CLI" | "OpenCode" | "Claude Code");
     let Some(own) = settings.agents.get(known.name) else { return (command.to_vec(), launch) };
     let mut line = if own.command.is_empty() { command.to_vec() } else { own.command.clone() };
     line.extend(own.args.iter().cloned());
@@ -390,6 +396,21 @@ pub enum Agent {
     Attach(attach::Attach),
     Codex(codex::Codex),
     Terminal(terminal::Tui),
+}
+
+/// Whether the user must allow `command` first: `cwd` is a pull request's, and nothing shows that the agent leaves the
+/// request's own settings alone. Codex's protocol and a session server have a switch for it, whatever program speaks
+/// them. An agent that never starts there is not asked about.
+pub fn needs_consent(command: &[String], launch: &Launch, cwd: &Path) -> bool {
+    let decided = launch.for_pull_requests || launch.adapter_error.is_some() || speaks_codex(command) || attaches(command) || tui_of(command).is_some() || rpc::only_in_its_folder(command).is_some();
+    !decided && pull_request::of(cwd).is_some()
+}
+
+pub fn check_consent(command: &[String], launch: &Launch, cwd: &str) -> Result<(), String> {
+    if needs_consent(command, launch, Path::new(cwd)) {
+        return Err(format!("This pull request's files could make {} start programs on this computer. Allow it in the session first.", name(command)));
+    }
+    Ok(())
 }
 
 /// Starts `command` in `cwd`, resuming the agent's own session `resume` when it is not empty.

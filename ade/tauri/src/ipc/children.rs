@@ -137,8 +137,8 @@ pub async fn start_child(app: AppHandle, id: String, provider: Option<String>, m
         let mut child = SessionMeta {
             id: new_id(),
             title: if review { "Review".into() } else { "Subagent".into() },
-            cwd: parent.cwd,
-            project: parent.project,
+            cwd: parent.cwd.clone(),
+            project: parent.project.clone(),
             parent: id,
             command,
             account,
@@ -146,6 +146,7 @@ pub async fn start_child(app: AppHandle, id: String, provider: Option<String>, m
             updated: store::now_ms(),
             ..SessionMeta::default()
         };
+        super::allow_as(&parent, &mut child);
         if let Some(model) = model {
             if model.trim().is_empty() || model.len() > 512 || model.chars().any(char::is_control) {
                 return Err("Use a valid model ID.".into());

@@ -82,6 +82,7 @@ export const REMOTE: Record<string, Remote> = {
   rewind_session: { scope: OPERATE },
   cancel_rewind: { scope: OPERATE },
   continue_after_setup: { scope: OPERATE },
+  allow_pull_request_agent: { scope: OPERATE },
   rename_session: { scope: OPERATE },
   file_sessions: { scope: OPERATE },
   restore_sessions: { scope: OPERATE },

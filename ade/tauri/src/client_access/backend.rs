@@ -966,6 +966,10 @@ impl Backend for App {
                 let OfSession { id } = read(params)?;
                 written(crate::ipc::continue_after_setup(self.store(), self.sessions(), id))
             }
+            "allow_pull_request_agent" => {
+                let OfSession { id } = read(params)?;
+                written(crate::ipc::allow_pull_request_agent(self.store(), id))
+            }
             "rename_session" => {
                 let Rename { id, title } = read(params)?;
                 written(crate::thread::rename_session(self.store(), id, super::model::plain(&title, 200)))

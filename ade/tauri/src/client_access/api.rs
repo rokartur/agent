@@ -132,6 +132,7 @@ pub const METHODS: &[Method] = &[
     method("rewind_session", Scope::Operate, Names::Id),
     method("cancel_rewind", Scope::Operate, Names::Id),
     method("continue_after_setup", Scope::Operate, Names::Id),
+    method("allow_pull_request_agent", Scope::Operate, Names::Id),
     method("rename_session", Scope::Operate, Names::Id),
     method("file_sessions", Scope::Operate, Names::Ids),
     method("restore_sessions", Scope::Operate, Names::Filed),

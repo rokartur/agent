@@ -230,6 +230,7 @@ export const setupToAsk = (project: string) => invoke<SetupAsk | null>("setup_to
 
 /** A new session in a new worktree of `project`; `consent` is the setup script the user approved, null to skip it. */
 export const continueAfterSetup = (id: string) => invoke("continue_after_setup", { id });
+export const allowPullRequestAgent = (id: string) => invoke("allow_pull_request_agent", { id });
 export const startInWorktree = (project: string, consent: string | null, prHead?: string, prBranch?: string) =>
   invoke<string>("start_in_worktree", { project, consent, prHead, prBranch });
 

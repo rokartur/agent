@@ -33,6 +33,7 @@ import { fileLink, type OutsideFile } from "./file-link";
 import { linkKind } from "./transcript-links";
 import {
   closeSession,
+  allowPullRequestAgent,
   continueAfterSetup,
   markSeen,
   openLink,
@@ -591,6 +592,8 @@ function SessionThread({
       setChoosing(false);
     }
   };
+  // An agent that nothing keeps from the pull request's own settings starts only after the user allows it.
+  const unallowed = records.data?.unallowed_agent;
   const blocked = missingFolder || setup === "failed" || setup === "interrupted" || setup === "missing";
   const warm = useQuery({
     queryKey: ["warm", id, records.data?.command, !!banner, session.cwd, missingFolder],
@@ -604,6 +607,7 @@ function SessionThread({
       !banner &&
       (!blocked || (setup === "failed" && !missingFolder)) &&
       (!checkFolder || !folder.isPending) &&
+      !unallowed &&
       setup !== "preparing" &&
       (setup === "failed" ||
         records.data.served ||
@@ -743,10 +747,10 @@ function SessionThread({
     if (records.data?.served) confirmRewind(target);
     else void restore(target, "conversation");
   };
-  const resumeSetup = async () => {
+  const resume = async (go: typeof continueAfterSetup) => {
     setProblem("");
     try {
-      await continueAfterSetup(id);
+      await go(id);
       await reload();
     } catch (error) {
       setProblem(String(error));
@@ -925,10 +929,18 @@ function SessionThread({
             <SetupLog key={setup} blocked={blocked} lines={records.data.worktree_setup} />
           ) : null}
           {blocked && !missingFolder && setup !== "missing" && (
-            <Button size="sm" variant="secondary" onClick={() => void resumeSetup()}>
+            <Button size="sm" variant="secondary" onClick={() => void resume(continueAfterSetup)}>
               Continue without setup
             </Button>
           )}
+        </section>
+      )}
+      {unallowed && !detached && !banner && setup !== "preparing" && (
+        <section aria-label="Agent on a pull request" className="border-b border-border px-4 py-2 text-sm">
+          <p>{unallowed} may run programs that this pull request&apos;s files choose, with access to your computer.</p>
+          <Button size="sm" variant="secondary" className="mt-2" onClick={() => void resume(allowPullRequestAgent)}>
+            Start {unallowed} anyway
+          </Button>
         </section>
       )}
       {!detached && warm.isError && !offline && !missingAgent && !blocked && !banner && (
@@ -1223,9 +1235,11 @@ function SessionThread({
                 ? "The session folder is missing"
                 : blocked
                   ? "Worktree setup is blocked"
-                  : clone?.phase === "running"
-                    ? null
-                    : cloneReason
+                  : unallowed
+                    ? "The agent waits until you allow it"
+                    : clone?.phase === "running"
+                      ? null
+                      : cloneReason
           }
           key={reset}
           ref={composer}

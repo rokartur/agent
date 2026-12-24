@@ -5679,6 +5679,8 @@ export type Transcript_Deserialize = {
 	draft_fresh: boolean,
 	worktree_setup: string[],
 	setup_status?: string | null,
+	/**  The agent that waits until the user allows it to start in a pull request's worktree. */
+	unallowed_agent?: string | null,
 	served: boolean,
 	working: boolean,
 	/**  Enter sends the prompt; otherwise mod+Enter does. */
@@ -5702,6 +5704,8 @@ export type Transcript_Serialize = {
 	draft_fresh: boolean,
 	worktree_setup: string[],
 	setup_status: string | null,
+	/**  The agent that waits until the user allows it to start in a pull request's worktree. */
+	unallowed_agent: string | null,
 	served: boolean,
 	working: boolean,
 	/**  Enter sends the prompt; otherwise mod+Enter does. */

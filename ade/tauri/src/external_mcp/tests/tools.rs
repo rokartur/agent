@@ -21,7 +21,7 @@ fn sidebar(rows: Vec<Value>) -> Value {
 }
 
 fn transcript(working: bool, records: Vec<Value>) -> Value {
-    json!({"records": records, "seen": null, "draft": "", "draft_attachments": [], "worktree_setup": [], "setup_status": null, "served": false, "working": working, "enter_sends": true, "command": ["claude"]})
+    json!({"records": records, "seen": null, "draft": "", "draft_attachments": [], "worktree_setup": [], "setup_status": null, "unallowed_agent": null, "served": false, "working": working, "enter_sends": true, "command": ["claude"]})
 }
 
 fn record(seq: u64, event: Value) -> Value {

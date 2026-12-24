@@ -122,6 +122,7 @@
     "allow-start-in-worktree",
     "allow-workspace-session",
     "allow-continue-after-setup",
+    "allow-allow-pull-request-agent",
     "allow-secure-pasted-key",
     "allow-save-attachment",
     "allow-snapshot-windows",

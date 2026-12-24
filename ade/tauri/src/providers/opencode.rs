@@ -112,6 +112,8 @@ pub(crate) fn launch(store: &Store, meta: &ade_core::store::SessionMeta, launch:
         return Ok(None);
     }
     environment(launch, &settings);
+    // A server the app does not start reads the settings of every project it opens.
+    launch.for_pull_requests &= settings.transport != Transport::External;
     script(store, &settings, "acp").map(Some)
 }
 #[tauri::command]

@@ -25,6 +25,8 @@ pub struct Transcript {
     pub draft_fresh: bool,
     pub worktree_setup: Vec<String>,
     pub setup_status: Option<String>,
+    /// The agent that waits until the user allows it to start in a pull request's worktree.
+    pub unallowed_agent: Option<String>,
     pub served: bool,
     pub working: bool,
     /// Enter sends the prompt; otherwise mod+Enter does.
@@ -46,7 +48,9 @@ pub fn session_records(store: State<Mutex<Store>>, sessions: State<crate::ipc::S
     let settings = store.settings(Some(meta.project()));
     let command = crate::ipc::command_of(&meta);
     let records = sessions.records(&store, &meta)?;
-    let served = agents::attaches(&crate::ipc::launch_of(&store, &meta).0);
+    let (line, launch) = crate::ipc::launch_of(&store, &meta);
+    let served = agents::attaches(&line);
+    let unallowed = agents::needs_consent(&line, &launch, std::path::Path::new(&meta.cwd));
     Ok(Transcript {
         previous_session: crate::ipc::previous::source(&store, &meta).map(|previous| previous.id),
         records,
@@ -56,6 +60,7 @@ pub fn session_records(store: State<Mutex<Store>>, sessions: State<crate::ipc::S
         draft_attachments: meta.draft_attachments,
         worktree_setup: meta.worktree_setup,
         setup_status: meta.extra.get("setup_status").and_then(Value::as_str).map(String::from),
+        unallowed_agent: unallowed.then(|| agents::known(&command).map_or_else(|| agents::name(&command), |known| known.name).to_string()),
         served,
         working,
         enter_sends: settings.enter_sends,
