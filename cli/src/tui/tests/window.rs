@@ -863,6 +863,8 @@ fn a_rewind_validates_its_target_and_replays_before_returning_the_private_draft(
 fn a_window_restores_only_the_code_or_replaces_the_tail_with_a_summary() {
     with_app("rewind-scope", |app| {
         let messages = ["one", "two"].map(|text| json!({"role":"user","content":[{"type":"text","text":text}]}));
+        // A refusal at once: Windows tries a server that is gone for longer than `reply` waits.
+        app.client = crate::api::images::tests::fake_codex_client(&app.home, &[(400, "{}")]).0;
         let inbox = start_worker(app, messages.to_vec());
         let lines = watch(app, 1);
         let code = json!({"id":42,"method":"rewind","nth":1,"scope":"code","expected":"two"});
@@ -871,7 +873,7 @@ fn a_window_restores_only_the_code_or_replaces_the_tail_with_a_summary() {
         let prompts = |app: &App| app.entries.iter().filter(|entry| matches!(entry.item, Item::User(_))).count();
         app.push(Item::User("one".into()));
         let before = prompts(app);
-        // The model of this test answers nothing, so the conversation must survive a summary that never came.
+        // The model of this test refuses, so the conversation must survive a summary that never came.
         let summary = json!({"id":43,"method":"rewind","nth":1,"scope":"summary","expected":"two"});
         assert!(reply(app, &inbox, &lines, summary)["error"].is_string());
         assert_eq!(prompts(app), before);
