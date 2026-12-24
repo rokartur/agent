@@ -81,12 +81,13 @@ send({id,result:{}});
     await expect(page.getByText(/Use Calendar/).first()).toBeVisible();
     expect(calls().find((call) => call.method === "thread/resume")?.params).toMatchObject({
       sandbox: "read-only",
-      config: { skills: { config: [{ name: "notes", enabled: false }] }, "mcp_servers.maps.enabled": false },
+      config: { skills: { config: [{ name: "notes", enabled: false }] }, mcp_servers: { maps: { enabled: false } } },
       approvalPolicy: "on-request",
     });
     expect(calls().find((call) => call.method === "thread/resume")?.params).not.toHaveProperty([
       "config",
-      "mcp_servers.unknown.enabled",
+      "mcp_servers",
+      "unknown",
     ]);
     await page.getByText("Allow for this session", { exact: true }).first().click();
     await expect

@@ -59,8 +59,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",(line)
   const {id,method,params}=JSON.parse(line);
   if(id===undefined)return;
   if(method==="session/new"||method==="session/resume"||method==="thread/start"){
-    const config=params.config||{};
-    const servers=params.mcpServers||Object.keys(config).filter((key)=>key.startsWith("mcp_servers.")).map((key)=>({name:key.slice(12),...config[key]}));
+    const servers=params.mcpServers||Object.entries(params.config?.mcp_servers||{}).map(([name,server])=>({name,...server}));
     require("node:fs").appendFileSync(__dirname+"/sessions",JSON.stringify({folder:require("node:path").basename(params.cwd),servers,extraArgs:params._meta?.claudeCode?.options?.extraArgs})+"\n");
   }
   const result=method==="initialize"?{userAgent:"ade/0.165.0",protocolVersion:1,agentCapabilities:{sessionCapabilities:{resume:{}}}}:
