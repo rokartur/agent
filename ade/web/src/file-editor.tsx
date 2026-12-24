@@ -413,7 +413,14 @@ export function FileEditor({
         setDeleted(true);
         return;
       }
-      await open.copy(null);
+      // Given up from here on: a change on disk that is noticed meanwhile must not keep the edit once more.
+      open.dirty = false;
+      try {
+        await open.copy(null);
+      } catch (failure) {
+        open.dirty = contents(open) !== open.saved;
+        throw failure;
+      }
       if (editor.current !== open || editing !== open.view.state.doc) return;
       open.hostRevision = current;
       if (disk !== null) showDisk(disk);

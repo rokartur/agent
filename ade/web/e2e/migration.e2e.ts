@@ -556,6 +556,48 @@ test("choosing disk in one editor keeps the newer draft made by another editor",
   expect(await last.quit()).toBe(0);
 });
 
+test("an edit given up for the disk's version stays given up when the disk changes in the same moment", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const folder = join(home, "work");
+  const path = join(folder, "notes.txt");
+  mkdirSync(folder);
+  execFileSync("git", ["init", "-q"], { cwd: folder });
+  writeFileSync(path, "initial\n");
+  seedIndex(home, [
+    { id: "edit", cwd: folder, title: "Changes", updated: 1, command: [process.env.ADE_APP!, "--fake-agent"] },
+  ]);
+  const first = await openNotes(launch, home);
+  await first.editor.click();
+  await first.page.keyboard.press("ControlOrMeta+End");
+  await first.page.keyboard.insertText("given up");
+  writeFileSync(path, "external\n");
+  await expect(first.files.getByRole("alert")).toContainText("changed on disk");
+  // While the copy of the edit is being removed, the window reads the file again, as after another change on disk.
+  await first.page.evaluate(() => {
+    const real = window.fetch;
+    window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const body = typeof init?.body === "string" ? init.body : new TextDecoder().decode(init?.body as ArrayBuffer);
+      if (url.endsWith("/save_editor_draft") && (JSON.parse(body) as { text: string | null }).text === null) {
+        window.dispatchEvent(new Event("focus"));
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        document.body.dataset.testRemoved = "";
+      }
+      return real(input, init);
+    }) as typeof fetch;
+  });
+  await first.files.getByRole("button", { name: "Use the disk's version" }).click();
+  await expect(first.editor).toHaveText("external");
+  await expect(first.page.locator("body")).toHaveAttribute("data-test-removed", "");
+  expect(await first.quit()).toBe(0);
+  const last = await openNotes(launch, home);
+  await expect(last.editor).toHaveText("external");
+  await expect(last.files.getByRole("alert")).toHaveCount(0);
+  expect(await last.quit()).toBe(0);
+});
+
 test("a deleted file with an unsaved draft remains reachable after restart until it is restored or discarded", async ({
   launch,
 }) => {
