@@ -205,6 +205,7 @@
     "allow-mark-seen",
     "allow-rename-session",
     "allow-rewind-session",
+    "allow-cancel-rewind",
     "allow-save-draft",
     "allow-draft-attachment",
     "allow-session-files",

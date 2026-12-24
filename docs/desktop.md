@@ -10,7 +10,7 @@ Use **Ctrl+R** or type `/history` to search previous prompts across sessions. Pr
 
 When you use `/compact`, the shared session shows the summary below the divider. The context meter resets to zero until the next request measures the shorter conversation. The session cost stays visible when pricing is available.
 
-To go back in an Agent CLI session, type `/rewind` or press Escape twice in an empty composer, and pick a prompt. **Revert files too** removes it with everything after it and puts the files back, **Revert and keep changes** removes only the messages, **Revert only files** keeps the conversation, and **Summarize from here** puts a summary in place of the removed messages. Files you edited after the agent stay as you left them. During a turn the command waits for the end.
+To go back in an Agent CLI session, type `/rewind` or press Escape twice in an empty composer, and pick a prompt. **Revert files too** removes it with everything after it and puts the files back, **Revert and keep changes** removes only the messages, **Revert only files** keeps the conversation, and **Summarize from here** puts a summary in place of the removed messages. The model writes it, so a long conversation can take minutes. **Cancel** stops it and changes nothing. The summary goes out with your next message, also after you restart Agent. Files you edited after the agent stay as you left them. During a turn the command waits for the end.
 
 The composer takes the terminal's other names too: `/new`, `/rename`, `/branch`, `/add-dir`, `/approvals`, `/cost`, `/diff` and `/ps`. `/cd <path>` moves the session to another folder with its conversation, and `/stats` opens **Usage**.
 

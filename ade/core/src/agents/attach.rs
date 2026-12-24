@@ -106,6 +106,8 @@ impl From<async_channel::Sender<Result<(), String>>> for Answer {
 
 struct Pending {
     sent: Instant,
+    /// The answer comes after the model's own, which has no useful limit. The server always gives one, or the connection ends.
+    waits_for_model: bool,
     reply: async_channel::Sender<Result<Value, String>>,
     command: bool,
     /// The command may answer with a file to edit: a memory document or a subagent.
@@ -115,7 +117,7 @@ struct Pending {
 
 impl Pending {
     fn command(reply: async_channel::Sender<Result<Value, String>>) -> Self {
-        Self { sent: Instant::now(), reply, command: true, opens_document: false, panel: None }
+        Self { sent: Instant::now(), waits_for_model: false, reply, command: true, opens_document: false, panel: None }
     }
 }
 
@@ -392,7 +394,8 @@ impl Attach {
                 if control["method"] == "save_memory" {
                     state.authorize_save(&mut control)?;
                 }
-                Pending { sent: Instant::now(), reply, command: false, opens_document: false, panel: None }
+                let waits_for_model = control["method"] == "rewind" && control["scope"] == "summary";
+                Pending { waits_for_model, command: false, ..Pending::command(reply) }
             };
             state.pending.insert(id, pending);
             // Reserve this very connection while checking its ticket. A reconnect
@@ -892,7 +895,7 @@ fn apply(state: &mut State, line: &Value) -> Vec<Event> {
         false
     });
     state.pending.retain(|_, pending| {
-        if pending.sent.elapsed() < START_TIMEOUT {
+        if pending.waits_for_model || pending.sent.elapsed() < START_TIMEOUT {
             return true;
         }
         let _ = pending.reply.try_send(Err("Agent did not confirm the action in time. Check the session before trying again.".into()));
@@ -1629,6 +1632,23 @@ mod tests {
         assert!(result.try_recv().unwrap().is_err());
         assert!(state.answers.is_empty());
         assert!(matches!(apply(&mut state, &json!({"seq":3,"resolved":"q"})).as_slice(), [Event::Answered { .. }]));
+    }
+
+    #[test]
+    fn a_control_times_out_unless_it_waits_for_the_model_and_a_lost_connection_ends_both() {
+        let mut state = State::default();
+        let mut replies = Vec::new();
+        for (id, waits_for_model) in [(1, false), (2, true)] {
+            let (reply, result) = async_channel::bounded(1);
+            state.pending.insert(id, Pending { waits_for_model, sent: Instant::now() - START_TIMEOUT, ..Pending::command(reply) });
+            replies.push(result);
+        }
+        apply(&mut state, &json!({"ping":true}));
+        assert!(replies[0].try_recv().unwrap().is_err());
+        assert!(replies[1].try_recv().is_err() && state.pending.contains_key(&2));
+        state.disconnect();
+        assert!(!matches!(replies[1].try_recv(), Err(async_channel::TryRecvError::Empty)));
+        assert!(state.pending.is_empty());
     }
 
     #[test]

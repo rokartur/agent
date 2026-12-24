@@ -203,6 +203,7 @@ macro_rules! all {
             thread::mark_seen,
             thread::rename_session,
             thread::rewind_session,
+            thread::cancel_rewind,
             thread::save_draft,
             thread::draft_attachment,
             thread::session_files,

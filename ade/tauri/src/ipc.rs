@@ -2446,7 +2446,7 @@ fn cancel_children(sessions: &Sessions, parent: &str) -> Result<(), String> {
     result
 }
 
-fn cancel_one(sessions: &Sessions, id: &str) -> Result<(), String> {
+pub(crate) fn cancel_one(sessions: &Sessions, id: &str) -> Result<(), String> {
     sessions.recovery.cancel(id);
     let Some(live) = sessions.live.lock().unwrap().get(id).cloned() else { return Ok(()) };
     let adapter = live.agent.lock().unwrap().clone();

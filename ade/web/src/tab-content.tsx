@@ -36,6 +36,7 @@ import {
   continueAfterSetup,
   markSeen,
   openLink,
+  cancelRewind,
   rewindSession,
   composerSkill,
   sessionFiles,
@@ -905,6 +906,7 @@ function SessionThread({
           problem={problem}
           busy={rewinding}
           close={() => confirmRewind(null)}
+          stop={() => void cancelRewind(id).catch((error) => setProblem(String(error)))}
           restore={(scope) => void restore(rewind, scope)}
         />
       )}

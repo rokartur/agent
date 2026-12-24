@@ -104,12 +104,15 @@ export function RewindDialog({
   problem,
   busy,
   close,
+  stop,
   restore,
 }: {
   prompt: string;
   problem: string;
   busy: boolean;
   close: () => void;
+  /** Ends a summary the model still writes. */
+  stop: () => void;
   restore: (scope: RewindScope) => void;
 }) {
   const t = useTranslation();
@@ -118,11 +121,13 @@ export function RewindDialog({
     choose(scope);
     restore(scope);
   };
+  const summarizing = busy && chosen === "summary";
+  const cancel = summarizing ? stop : close;
   return (
     <Dialog
       open
       onOpenChange={(shown) => {
-        if (!shown && !busy) close();
+        if (!shown && (!busy || summarizing)) cancel();
       }}
     >
       <DialogPopup className="w-[36rem] max-w-[94vw]">
@@ -140,13 +145,13 @@ export function RewindDialog({
               {problem}
             </p>
           )}
-          {busy && chosen === "summary" && (
+          {summarizing && (
             <p role="status" className="mb-3 text-sm text-secondary">
               {t("Summarizing…")}
             </p>
           )}
           <div className="flex flex-wrap justify-end gap-2">
-            <Button size="sm" disabled={busy} variant="ghost" onClick={close}>
+            <Button size="sm" disabled={busy && !summarizing} variant="ghost" onClick={cancel}>
               {t("Cancel")}
             </Button>
             <Button size="sm" disabled={busy} variant="secondary" onClick={() => run("summary")}>

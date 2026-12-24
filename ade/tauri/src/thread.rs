@@ -305,6 +305,13 @@ pub async fn rewind_session(app: AppHandle, id: String, nth: usize, scope: Rewin
     Ok(reply.text)
 }
 
+/// Ends "Summarize from here" while the model still writes. The conversation stays as it is, and so do the session's
+/// children and pull request watches, which a Stop of its turn would end.
+#[tauri::command]
+pub fn cancel_rewind(app: AppHandle, id: String) -> Result<(), String> {
+    crate::ipc::cancel_one(&app.state::<crate::ipc::Sessions>(), &id)
+}
+
 fn shared_checkout(cwd: &str, peers: &[String]) -> bool {
     let root = |path: &str| {
         let path = std::fs::canonicalize(path).ok()?;

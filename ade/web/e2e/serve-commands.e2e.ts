@@ -1077,25 +1077,43 @@ test("CMD-64: /rewind waits for the turn, then restores only the files or replac
   await expect(prompts(page)).toHaveCount(3);
   await expect(input(page)).toHaveValue("");
 
+  const stop = chat(page).getByRole("button", { name: "Stop", exact: true });
+  const hold = model.pause({ text: "Explaining." });
+  try {
+    await submit(page, "Explain again.");
+    await expect(replies(page).last()).toContainText("Explaining.");
+    expect(JSON.stringify(model.requests.at(-1)!.messages)).toContain("The user put these files back");
+    await stop.click();
+    await expect(stop).toHaveCount(0);
+  } finally {
+    hold();
+  }
+  // The Stop above must not end the summary asked for next; Cancel does, and the conversation stays.
+  const before = server.history();
+  let finish!: () => void;
+  model.summaryReplies.push({ text: "Never used.", wait: new Promise<void>((ready) => (finish = ready)) });
+  try {
+    await submit(page, "/rewind ");
+    await list.getByRole("option", { name: "Write both files." }).click();
+    await confirm.getByRole("button", { name: "Summarize from here" }).click();
+    await expect(confirm.getByRole("status")).toHaveText("Summarizing…");
+    await expect.poll(() => model.summaryRequests.length).toBe(1);
+    await capture(page, "rewind-summarizing");
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirm.getByRole("alert")).toContainText("Operation aborted");
+  } finally {
+    finish();
+  }
+  expect(server.history()).toEqual(before);
+
   model.summaryReplies.push({ text: "Two files were written and one was put back." });
-  await submit(page, "/rewind ");
-  await list.getByRole("option", { name: "Write both files." }).click();
   await confirm.getByRole("button", { name: "Summarize from here" }).click();
   await expect(confirm).toHaveCount(0);
   await expect(prompts(page)).toHaveText([/Keep the original conversation\./]);
   await expect(input(page)).toHaveValue("");
-  const asked = JSON.stringify(model.summaryRequests[0]!.messages);
+  const asked = JSON.stringify(model.summaryRequests[1]!.messages);
   expect(asked).toContain("Write both files.");
   expect(asked).not.toContain(original);
-  model.replies.push({ text: "Going on from the summary." });
-  await submit(page, "Go on.");
-  await expect(replies(page).last()).toContainText("Going on from the summary.");
-  const sent = JSON.stringify(model.requests.at(-1)!.messages);
-  for (const text of [original, "Two files were written and one was put back.", "The user put these files back"])
-    expect(sent).toContain(text);
-  expect(sent).not.toContain("Write both files.");
-  expect(readFileSync(join(cwd, "edited.txt"), "utf8")).toBe("mine\n");
-
   const { terminal } = server;
   terminal.prompt("/rewind");
   await expect.poll(terminal.screen).toContain("pick this prompt");
@@ -1109,6 +1127,21 @@ test("CMD-64: /rewind waits for the turn, then restores only the files or replac
     await expect.poll(terminal.screen).toContain(option);
   terminal.key("Esc");
   terminal.key("Esc");
+  if (process.platform !== "win32") {
+    // A new process of the session reads the summary from its file.
+    const attached = await server.managed();
+    await submit(page, "/reload ");
+    await dialog(page, "/reload").getByRole("button", { name: "Restart this session", exact: true }).click();
+    await expect.poll(() => attached.lines.some((line) => line.reloading)).toBe(true);
+    await expect(dialog(page, "/reload")).toHaveCount(0);
+  }
+  model.replies.push({ text: "Going on from the summary." });
+  await submit(page, "Go on.");
+  await expect(replies(page).last()).toContainText("Going on from the summary.");
+  const sent = JSON.stringify(model.requests.at(-1)!.messages);
+  for (const text of [original, "Two files were written and one was put back."]) expect(sent).toContain(text);
+  expect(sent).not.toContain("Write both files.");
+  expect(readFileSync(join(cwd, "edited.txt"), "utf8")).toBe("mine\n");
   await expect(prompts(page)).toHaveCount(2);
 });
 

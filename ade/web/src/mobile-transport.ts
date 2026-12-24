@@ -133,11 +133,12 @@ export type TransportOptions = {
   memory?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
 };
 
-/** How long a call may take before it counts as lost: a guide is a side turn of the agent, a change on the host may be slow. */
+/** How long a call may take before it counts as lost: a guide and a summary wait for the agent's model, a change on the host may be slow. */
 const TIMEOUTS: Record<string, number> = {
   forge_act: 180_000,
   forge_guide: 600_000,
   forge_issue_create: 180_000,
+  rewind_session: 600_000,
   session_action: 180_000,
   warm_session: 180_000,
 };
