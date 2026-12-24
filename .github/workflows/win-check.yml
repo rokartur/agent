@@ -88,7 +88,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        code: [new, base]
+        code: [new]
     name: rust-${{ matrix.code }}
     runs-on: windows-latest
     timeout-minutes: 90
