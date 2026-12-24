@@ -6,7 +6,7 @@ Paczka testów e2e: `Agent.app` 0.1.138 (build debug, podpis `sign-tauri.sh`), S
 
 Kontrola końcowa: z czystej rewizji `7e4642c4` (te same pliki Rust, web i testów co w `97247146`) zbudowano paczkę jeszcze raz: 0.1.138, SHA-256 `ade-tauri` `4cd9567905edd2d74e6e570cca7f06a867a7ef533fbc16049eadfc19c81d0f59`. Wyniki są w sekcji „Przebiegi”.
 
-Uprawnienia na Studio: dostępność i wysyłanie klawiszy są przyznane, nagrywania ekranu system odmawia. Ustawień prywatności nie zmieniano. Dlatego **prawdziwy obraz okna nie powstał w żadnym przebiegu**.
+Uprawnienia na Studio: dostępność i wysyłanie klawiszy są przyznane, nagrywania ekranu system odmawia. Ustawień prywatności nie zmieniano. Dlatego **prawdziwy obraz okna nie powstał w żadnym przebiegu na Studio**. Powstał w CI, zobacz [VOX-13](#vox-13).
 
 ## VOX-12
 
@@ -41,9 +41,9 @@ Nieuruchomione: test „both Shift keys attach the real picture and elements…�
 ## VOX-13
 
 Wiersz: VOX-13
-Data: 2026-12-23
-Rewizja: `5925c5ff` (aplikacja), `97247146` (test)
-Wynik: częściowy. Prawdziwe klawisze i prawdziwy monitor systemu działają, a nagrywanie wstrzymuje starą parę. Nie sprawdzono włączenia skrótu przy przyznanym nagrywaniu ekranu.
+Data: 2026-12-24
+Rewizja: `5925c5ff` (aplikacja), `97247146` (test); przebieg w CI: `0e5d347d`
+Wynik: spełnione na macOS, razem z przypadkiem brzegowym. Skrót działa z prawdziwymi klawiszami i monitorem systemu, a przy przyznanym nagrywaniu ekranu także z prawdziwym obrazem.
 Test: `ade/web/e2e/snapshot-native.e2e.ts`, `a_modifier_pair_is_physical_and_fires_once_per_chord` i `the_target_is_the_active_apps_front_window_or_a_reason` w `ade-tauri`
 
 Program testowy jest na pierwszym planie, a klawisze idą przez system do całej sesji (`CGEvent`), jak z klawiatury, od razu po przejściu programu na pierwszy plan. Odbiera je globalny monitor `NSEvent` w paczce. Kroki:
@@ -54,6 +54,13 @@ Program testowy jest na pierwszym planie, a klawisze idą przez system do całej
 4. Nowa para działa od razu, stara już nie.
 5. Okno znika w trakcie zrzutu: „The captured window changed or closed. Try again.”. Aplikacja bez okna: „No visible window in the active application.”. W obu przypadkach nic nie jest dołączane.
 6. Po wyłączeniu para należy znów tylko do innych aplikacji.
+
+Przebieg w CI z przyznanym nagrywaniem ekranu: 51427270660 (`tauri.yml`, rewizja `0e5d347d`), runner `macos-26-arm64`, paczka release. Runner ma od GitHuba dostępność i nagrywanie ekranu; test o nic nie prosi.
+
+- „VOX-12, VOX-13: both Shift keys attach the real picture and elements of the window in front”: przeszedł, 5,8 s. Nic nie jest podstawione. Agent zgłasza oba uprawnienia jako przyznane, skrót włącza się w Ustawieniach, a oba klawisze Shift naciśnięte w innej aplikacji dołączają jeden obraz i jedną notatkę. Rozmiar obrazu zgadza się z oknem, a czerwony kwadrat jest w pikselach tam, gdzie podaje notatka. Agent wychodzi na wierzch, a szkic zostaje niewysłany.
+- „VOX-13: real keys capture the app in front, and recording a new pair pauses the old one”: przeszedł, 24,7 s (kroki 1–6, obraz podstawiony).
+- „VOX-12, VOX-13: without Screen Recording the shortcut stays off and says what it needs”: pominięty, bo runner ma uprawnienie. Dowodem jest Studio, 5 z 5 i 8 z 8.
+- `a_modifier_pair_is_physical_and_fires_once_per_chord` i `the_target_is_the_active_apps_front_window_or_a_reason`: przeszły.
 
 Kontrola kroku 3: w paczce, z której usunięto tylko wywołanie `watchSnapshot([])` na początku nagrywania, ten sam test nie przeszedł, bo powstały zrzuty. Tej zmiany nie zatwierdzono.
 

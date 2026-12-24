@@ -4,14 +4,14 @@
 
 Wiersz: VOX-01
 
-Data: 2026-12-23
+Data: 2026-12-24
 
-Rewizja: gałąź `ade-w2-voice` z bazy `d5e2b573`, commity `1a228d7e`, `4c7deb91`, `e8c099f8` i `040fcf78` (ostatni zmienia tylko test). Aplikacja 0.1.138.
+Rewizja: gałąź `ade-w2-voice` z bazy `d5e2b573`, commity `1a228d7e`, `4c7deb91`, `e8c099f8` i `040fcf78` (ostatni zmienia tylko test). Aplikacja 0.1.138. Przebiegi w CI: 0e5d347d i 1bd2e805.
 
 - macOS arm64 (Mac Studio), podpisana paczka debug, program `ade-tauri` SHA-256 `ebdbd6d8755df52a3e84d99529bd86ec6e8fdbaf4be8985a6463cde61f143eaf`.
 - Linux arm64 (Docker, bez sieci w fazie testu), paczka release `ADE-linux-aarch64.tar.gz` SHA-256 `dd614ff9b1045b7fdc4c547bbe865dc9edd9209ea0e211f6d9ad94442e971c1c`. Drzewo źródeł było takie samo poza późniejszą poprawką testu `040fcf78`.
 
-Wynik: częściowy. Wybór każdego miejsca, klucze, logowanie OpenRouter, modele z ZDR i przypadek brzegowy działają w spakowanej aplikacji na macOS i Linuksie wobec lokalnych serwerów zastępczych. Nie wykonano żadnego wywołania prawdziwego dostawcy ani rozpoznania mowy przez Apple Speech.
+Wynik: częściowy. Wybór każdego miejsca, klucze, logowanie OpenRouter, modele z ZDR i przypadek brzegowy działają w spakowanej aplikacji na macOS, Linuksie i Windows wobec lokalnych serwerów zastępczych. Nie wykonano żadnego wywołania prawdziwego dostawcy ani rozpoznania mowy przez Apple Speech.
 
 Test: [`voice-destinations.e2e.ts`](../../ade/web/e2e/voice-destinations.e2e.ts), [`voice.e2e.ts`](../../ade/web/e2e/voice.e2e.ts), [`dictation.e2e.ts`](../../ade/web/e2e/dictation.e2e.ts), testy Rust `keychain::tests`, `speech::` (w tym `speech::away` i `speech::keys`) i `linked_hosts`.
 
@@ -45,6 +45,16 @@ Poprawka to commit `2ffad924`, sprawdzona na nowych paczkach:
 - Rust: ade-core 550, ade-tauri 1642, `cargo fmt --check` i `clippy -D warnings` czyste. Web: vitest 2926 (2 pominięte), `tsc`, oxlint i oxfmt czyste.
 - Wcześniejsze uruchomienie, na programie sprzed zmian po clippy, miało 5 niepowodzeń na 38. Trzy to „Teardown watchdog expired” przy zamykaniu, gdy zapytanie o uprawnienie kamery czekało na `tccd` ([teardown.md](teardown.md)). Dwa to gniazdo whisper-server dłuższe niż 104 bajty w długim TMPDIR; po skróceniu TMPDIR przeszły. Zrzuty ekranu ustawień obejrzano, ale doraźny test, który je zrobił, też skończył się komunikatem watchdog.
 
+### Przebiegi w CI, 2026-12-24
+
+Trzy testy `voice-destinations.e2e.ts`: „a cloud provider is used only with a key, which stays in the system keychain”, „OpenRouter signs in with the browser or a code, and only a model without retention hears the user” i „the environment chosen transcribes; when it is gone the error names it and no other place hears the user”.
+
+- macOS 26 arm64 i Ubuntu 24.04 x86-64, przebieg 51427270660 (rewizja 0e5d347d): 3/3 na każdym.
+- Windows Server 2025, przebieg 51465713445 (kod 1bd2e805): 3/3. Klucz trafia tam do prawdziwego Menedżera poświadczeń konta runnera. W przebiegu 51427270660 dwa pierwsze testy na Windows nie przeszły; poprawka jest w 1bd2e805.
+- „VOX-04: Whisper runtime controls persist, unload and switch off dictation” (wybór Off) i cały `dictation.e2e.ts`: przeszły na trzech systemach w tych samych przebiegach.
+
+Test z prawdziwym Whisperem w połączonym środowisku nie jest włączony w CI. Jego jedyny dowód to punkt 5, macOS.
+
 ### Co było symulowane
 
 - Serwery OpenAI, xAI, ElevenLabs i OpenRouter: lokalny serwer na 127.0.0.1 (`ADE_VOICE_CLOUD`), zgodny z ich dokumentacją.
@@ -55,6 +65,5 @@ Poprawka to commit `2ffad924`, sprawdzona na nowych paczkach:
 
 ### Czego nie sprawdzono
 
-- Prawdziwych wywołań OpenAI, xAI, OpenRouter i ElevenLabs oraz prawdziwego logowania OpenRouter. Potrzebują kluczy i konta właściciela.
-- Apple Speech z prawdziwym mikrofonem i zgodą systemu.
-- Windows poza `windows-latest`. Tam oba testy, które na nim zawodziły (klucz dostawcy i logowanie OpenRouter), przeszły po trzy razy w przebiegu 51435767373; klucz trafia do Menedżera poświadczeń.
+- Transkrypcji przez prawdziwe OpenAI, xAI (Grok), OpenRouter i ElevenLabs oraz prawdziwego logowania OpenRouter. Potrzebują płatnych kluczy i konta właściciela.
+- Rozpoznania mowy przez Apple Speech. Wymaga zgód systemu na mikrofon i rozpoznawanie mowy, które daje właściciel.
