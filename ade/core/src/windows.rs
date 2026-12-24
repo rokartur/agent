@@ -18,8 +18,8 @@ use windows_sys::Win32::System::Console::{
 };
 use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
-    TerminateJobObject,
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicProcessIdList,
+    JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Pipes::CreatePipe;
@@ -100,6 +100,15 @@ impl Job {
     /// Puts `child` in a new job. With `kill_on_close` the job's processes end when its last handle closes, so with
     /// ADE itself, a crash included.
     pub fn for_child(child: &Child, kill_on_close: bool) -> io::Result<Job> {
+        Self::with(child, if kill_on_close { JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE } else { 0 })
+    }
+
+    /// For a server that outlives ADE, and whose own processes may leave the job to outlive it.
+    pub fn for_server(child: &Child) -> io::Result<Job> {
+        Self::with(child, JOB_OBJECT_LIMIT_BREAKAWAY_OK)
+    }
+
+    fn with(child: &Child, limit: u32) -> io::Result<Job> {
         // SAFETY: null attributes and name make an anonymous job; a non-null handle is owned below.
         let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if handle.is_null() {
@@ -107,10 +116,10 @@ impl Job {
         }
         // SAFETY: CreateJobObjectW returned a new handle that nothing else owns.
         let job = Job(unsafe { OwnedHandle::from_raw_handle(handle) });
-        if kill_on_close {
+        if limit != 0 {
             // SAFETY: an all-zero JOBOBJECT_EXTENDED_LIMIT_INFORMATION is a valid one with no limits.
             let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            limits.BasicLimitInformation.LimitFlags = limit;
             // SAFETY: `limits` is the struct the class names, and its size is passed with it.
             let set = unsafe { SetInformationJobObject(job.handle(), JobObjectExtendedLimitInformation, (&raw const limits).cast(), size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) };
             if set == 0 {
@@ -122,6 +131,18 @@ impl Job {
             return Err(io::Error::last_os_error());
         }
         Ok(job)
+    }
+
+    /// The processes in the job, the first few hundred of them.
+    pub fn processes(&self) -> Vec<u32> {
+        // JOBOBJECT_BASIC_PROCESS_ID_LIST: two 32-bit counts, then the ids, each as wide as a pointer.
+        const COUNTS: usize = 8 / size_of::<usize>();
+        let mut list = [0usize; COUNTS + 256];
+        // SAFETY: the buffer is aligned for the struct the class names, and its size is passed with it. When it is too
+        // small the call fails, but fills it.
+        unsafe { QueryInformationJobObject(self.handle(), JobObjectBasicProcessIdList, list.as_mut_ptr().cast(), size_of_val(&list) as u32, std::ptr::null_mut()) };
+        // Unused entries stay 0, which is no process of a job.
+        list[COUNTS..].iter().filter(|pid| **pid != 0).map(|pid| *pid as u32).collect()
     }
 
     /// Ends every process in the job.
