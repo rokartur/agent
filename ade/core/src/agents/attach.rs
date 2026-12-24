@@ -731,10 +731,13 @@ fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(String, Strin
 
 /// A child outlives the window on Windows; on a hidden console of its own, as `agent serve` starts its own servers.
 #[cfg(windows)]
-fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(String, String)>) -> Result<u32, String> {
+pub(super) fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(String, String)>) -> Result<u32, String> {
     use std::os::windows::process::CommandExt as _;
     use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
-    let child = super::onepassword::child_command(program)
+    let start = super::how_to_start(program, &env);
+    let child = super::onepassword::child_command(&start.program)
+        .args(start.args)
+        .envs(start.env.iter().copied())
         .envs(env)
         .arg("serve")
         .args(args)

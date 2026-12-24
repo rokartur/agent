@@ -927,6 +927,13 @@ cat > /dev/null
             }
             tui.close().join().unwrap();
             assert!(!hostile.ran(), "{program} in a terminal");
+            let server = attach::start_server(program, &[], &cwd, env.to_vec()).unwrap();
+            let started = std::time::Instant::now();
+            while crate::windows::alive(server) {
+                assert!(started.elapsed() < std::time::Duration::from_secs(20), "the server of {program} still runs");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            assert!(!hostile.ran(), "{program} as a session server");
         }
         // Only the batch file nobody can read keeps cmd.exe, and with it the variable.
         assert_eq!(how_to_start("fixture-npm", &env).env, &[]);

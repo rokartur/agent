@@ -121,7 +121,8 @@ impl Local {
 
     fn command(&self, program: &str, args: &[String]) -> Result<Command, String> {
         let file = self.which(program).ok_or_else(|| format!("{program} was not found on this computer"))?;
-        let mut command = Command::new(file);
+        // npm's batch file runs a bare `node`, which cmd.exe looks for in the current folder first.
+        let mut command = ade_core::agents::command(&file.to_string_lossy());
         command.args(args).env("PATH", self.child_path());
         Ok(command)
     }
@@ -345,6 +346,30 @@ fn wait(child: &mut Child, limit: Duration) -> (Option<i32>, bool) {
             Ok(None) => std::thread::sleep(Duration::from_millis(10)),
             Err(_) => return (None, false),
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn a_folders_own_node_never_runs_for_a_device_tool() {
+        const PATH: &str = "ADE_TEST_DEVICE_PATH";
+        if let Some(path) = std::env::var_os(PATH) {
+            let local = Local { path: std::env::split_paths(&path).collect(), sdk: Sdk::default() };
+            for program in ade_core::agents::Hostile::PROGRAMS {
+                Exec::Local(local.clone()).run(program, &[], None, Duration::from_secs(20)).unwrap();
+            }
+            return;
+        }
+        // A tool runs in the app's own folder, so this test runs itself again in another.
+        let hostile = ade_core::agents::Hostile::new();
+        let test = "devices::exec::windows_tests::a_folders_own_node_never_runs_for_a_device_tool";
+        let output = Command::new(std::env::current_exe().unwrap()).args(["--exact", test]).current_dir(&hostile.folder).env(PATH, &hostile.path).env("PATH", &hostile.path).output().unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && said.contains("1 passed"), "{said}");
+        assert!(!hostile.ran());
     }
 }
 
