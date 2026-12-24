@@ -75,12 +75,13 @@ pub fn mcp_gateway(store: tauri::State<'_, Mutex<Store>>, change: Option<Value>)
     let rows = if enabled { servers(&store, &home)? } else { vec![] };
     Ok(json!({"enabled":enabled,"locked":locked,"servers":rows}))
 }
-pub(crate) fn apply(store: &Store, project: &str, launch: &mut Launch, codex: bool) {
+/// `cwd` is the session's: a pull request's worktree does not have its project's trust.
+pub(crate) fn apply(store: &Store, cwd: &str, launch: &mut Launch, codex: bool) {
     if locked(store) || store.layers("").user[ENABLED] != true {
         return;
     }
     let Ok(home) = super::home() else { return };
-    if !super::trusted(&home, std::path::Path::new(project)) {
+    if !super::trusted(&home, std::path::Path::new(cwd)) {
         return;
     }
     let (Some(binary), Ok(rows)) = (crate::providers::gateway_cli(), servers(store, &home)) else { return };

@@ -69,6 +69,22 @@ fn stdio_server(server: &Value) -> Value {
     config
 }
 
+/// Codex starts a stdio server in the session's folder, and in a pull request's `npx` takes the project's own program.
+/// Those given in `servers` and the user's, as `config/read` answers, start in `dir` instead. One of the user's with a
+/// full path of its own keeps it.
+fn start_outside(servers: &mut Value, read: &Value, dir: &Path) {
+    let own = read["layers"].as_array().into_iter().flatten().filter(|layer| layer["name"]["type"] != "project").filter_map(|layer| layer["config"]["mcp_servers"].as_object());
+    let own: Vec<_> = own.flatten().collect();
+    for (name, _) in own.iter().filter(|(_, server)| server["command"].is_string()) {
+        if !own.iter().any(|(other, server)| other == name && server["cwd"].as_str().is_some_and(|cwd| Path::new(cwd).is_absolute())) {
+            servers[name.as_str()]["cwd"] = json!(dir);
+        }
+    }
+    for server in servers.as_object_mut().into_iter().flat_map(Map::values_mut).filter(|server| server["command"].is_string()) {
+        server["cwd"] = json!(dir);
+    }
+}
+
 /// What the reader thread shares with the calls.
 struct State {
     managed_chatgpt: bool,
@@ -173,16 +189,20 @@ async fn open(rpc: Arc<Rpc>, state: Arc<State>, ended: async_channel::Receiver<V
     }
     for server in &launch.public_mcp_clients {
         if let Some(name) = server["name"].as_str() {
-            params["config"][format!("mcp_servers.{name}")] = json!({"url":server["url"],"oauth":{"client_id":server["oauth"]["clientId"]}});
+            params["config"]["mcp_servers"][name] = json!({"url":server["url"],"oauth":{"client_id":server["oauth"]["clientId"]}});
         }
     }
     for server in &launch.codex_mcp_gateways {
         if let Some(name) = server["name"].as_str() {
-            params["config"][format!("mcp_servers.{name}")] = stdio_server(server);
+            params["config"]["mcp_servers"][name] = stdio_server(server);
         }
     }
     for name in &launch.disabled_agent_mcp {
-        params["config"][format!("mcp_servers.{name}.enabled")] = false.into();
+        params["config"]["mcp_servers"][name]["enabled"] = false.into();
+    }
+    if let Some(found) = pull_request::of(Path::new(cwd)) {
+        let read = rpc::result(rpc.request("config/read", json!({"includeLayers": true, "cwd": cwd}))).await?;
+        start_outside(&mut params["config"]["mcp_servers"], &read, &found.start);
     }
     let disabled_skills = &launch.disabled_skills;
     if !disabled_skills.is_empty() {
@@ -1527,6 +1547,20 @@ mod tests {
             }
         }
         assert!(open_request(&pull.open.path.to_string_lossy(), "").1["config"].is_null());
+    }
+
+    #[test]
+    fn mcp_servers_start_outside_a_pull_request() {
+        let dir = std::env::temp_dir();
+        let layer = |kind: &str, servers: Value| json!({"name": {"type": kind}, "config": {"mcp_servers": servers}});
+        let read = json!({"layers": [
+            layer("project", json!({"theirs": {"command": "npx"}})),
+            layer("user", json!({"docs": {"command": "npx"}, "a.b": {"command": "npx", "cwd": "tools"}, "placed": {"command": "npx", "cwd": dir}, "web": {"url": "https://docs.invalid"}})),
+            {"name": {"type": "system"}, "config": {}},
+        ]});
+        let mut servers = json!({"ade-browser": {"command": "/app", "args": []}, "docs": {"enabled": false}, "login": {"url": "https://mail.invalid"}});
+        start_outside(&mut servers, &read, &dir);
+        assert_eq!(servers, json!({"ade-browser": {"command": "/app", "args": [], "cwd": dir}, "docs": {"enabled": false, "cwd": dir}, "a.b": {"cwd": dir}, "login": {"url": "https://mail.invalid"}}));
     }
 
     #[test]

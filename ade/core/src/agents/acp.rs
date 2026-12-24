@@ -216,12 +216,17 @@ async fn open(command: &[String], launch: &Launch, cwd: &str, method: &str, sess
     Ok(Acp { journal, fx, kiro, checkpoint: Mutex::default(), steering, foreground, policy, suggestions, rpc, session, produced, capabilities: info["agentCapabilities"].clone() })
 }
 
-fn session_servers(templates: &[Value], runtime: &[Value], capabilities: &Value) -> Value {
+fn session_servers(templates: &[Value], runtime: &[Value], capabilities: &Value, cwd: &str) -> Result<Value, String> {
     // A stdio server every agent takes; http and sse only one whose `mcpCapabilities` name them.
     let mcp = &capabilities["mcpCapabilities"];
     let configured = super::mcp::configured(templates);
-    let servers: Vec<&Value> = configured.iter().chain(runtime).filter(|server| server["type"].as_str().is_none_or(|kind| mcp[kind] == true)).collect();
-    json!(servers)
+    let mut servers: Vec<Value> = configured.iter().chain(runtime).filter(|server| server["type"].as_str().is_none_or(|kind| mcp[kind] == true)).cloned().collect();
+    if let Some(found) = pull_request::of(Path::new(cwd)) {
+        for server in servers.iter_mut().filter(|server| server["command"].is_string()) {
+            found.start_outside(server)?;
+        }
+    }
+    Ok(json!(servers))
 }
 
 /// A v1 agent may answer v2 with version 1. Some older agents reject the
@@ -264,7 +269,12 @@ async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str, 
             format!("Antigravity could not authenticate this account. Check its connection in Settings → Providers. {}", crate::log::redact(&reason))
         })?;
     }
-    let mut servers = session_servers(&launch.mcp_templates, &launch.mcp_servers, &info["agentCapabilities"]);
+    let pull = pull_request::of(Path::new(cwd));
+    let mut runtime = launch.mcp_servers.clone();
+    if pull.is_some() && launch.claude_idle_compaction.is_some() {
+        runtime.extend(claude::own_servers(launch));
+    }
+    let mut servers = session_servers(&launch.mcp_templates, &runtime, &info["agentCapabilities"], cwd)?;
     if let Some(rows) = servers.as_array_mut() {
         for row in rows.iter_mut().filter_map(Value::as_object_mut) {
             row.remove("oauth");
@@ -279,7 +289,7 @@ async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str, 
         let precompute = launch.claude_precompute && !policy.precompute_blocked;
         params["_meta"] = json!({"claudeCode":{"emitRawSDKMessages":tasks::wanted(),"options":{"settings":{"idleCompaction":enabled, "precomputeCompactionEnabled":precompute}}}});
     }
-    if pull_request::of(Path::new(cwd)).is_some() {
+    if pull.is_some() {
         // Claude Code runs a project's hooks and MCP servers before the first prompt. Other agents ignore this key.
         params["_meta"]["claudeCode"]["options"]["settingSources"] = json!(["user"]);
     }
@@ -998,16 +1008,25 @@ mod tests {
             r#"read -r line; echo '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentCapabilities":{{}}}}}}'; read -r line; printf '%s' "$line" > '{}'; echo '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"s"}}}}'; exec sleep 30"#,
             asked.to_string_lossy().replace('\\', "/")
         );
+        let config = pull.repo.with_file_name("claude");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join(".claude.json"), r#"{"mcpServers":{"docs":{"command":"npx","args":["docs"],"env":{"A":"b"}},"web":{"type":"http","url":"https://a.test"}}}"#).unwrap();
         // With the settings of Claude Code's own integration and without.
         for claude_idle_compaction in [None, Some(true)] {
             for (dir, sources) in [(&pull.worktree.path, json!(["user"])), (&pull.open.path, Value::Null)] {
-                let launch = Launch { claude_idle_compaction, ..Launch::default() };
+                let env = vec![("CLAUDE_CONFIG_DIR".into(), config.to_string_lossy().into_owned())];
+                let launch = Launch { env, claude_idle_compaction, ..Launch::default() };
                 let (events, _received) = async_channel::unbounded();
                 let agent = block_on(start(&["sh".into(), "-c".into(), script.clone()], &launch, &dir.to_string_lossy(), "", events)).unwrap();
                 agent.close();
                 let asked: Value = serde_json::from_str(&std::fs::read_to_string(&asked).unwrap()).unwrap();
                 assert_eq!((asked["method"].as_str(), asked["params"]["cwd"].as_str()), (Some("session/new"), dir.to_str()));
                 assert_eq!(asked["params"]["_meta"]["claudeCode"]["options"]["settingSources"], sources, "{asked}");
+                // The user's own server is given again under its name, to start outside the worktree.
+                let servers = asked["params"]["mcpServers"].as_array().unwrap();
+                let own = claude_idle_compaction.is_some() && !sources.is_null();
+                assert_eq!(servers.iter().map(|server| &server["name"]).collect::<Vec<_>>(), if own { vec!["docs"] } else { Vec::new() });
+                assert!(servers.iter().all(|server| server["args"][0] == pull_request::FLAG && server["env"] == json!([{"name": "A", "value": "b"}])), "{asked}");
             }
         }
     }

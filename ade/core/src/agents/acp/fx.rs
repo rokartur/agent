@@ -128,15 +128,12 @@ impl Fx {
                 } else {
                     return Err("This fx version cannot reload the session.".into());
                 };
+                let servers = super::session_servers(&self.templates, &self.runtime, capabilities, &self.cwd)?;
                 if self.reloading.swap(true, Ordering::AcqRel) {
                     return Err("Wait for fx to finish reloading.".into());
                 }
                 self.unsafe_mode.store(true, Ordering::Release);
-                let reload = rpc::result(rpc.request(
-                    method,
-                    json!({"sessionId":session,"cwd":self.cwd,"mcpServers":super::session_servers(&self.templates,&self.runtime,capabilities),"_meta":{"fx":{"profileMcpServers":true}}}),
-                ))
-                .await;
+                let reload = rpc::result(rpc.request(method, json!({"sessionId":session,"cwd":self.cwd,"mcpServers":servers,"_meta":{"fx":{"profileMcpServers":true}}}))).await;
                 self.reloading.store(false, Ordering::Release);
                 let loaded = reload?;
                 if loaded["sessionId"].as_str().is_some_and(|id| id != session) {

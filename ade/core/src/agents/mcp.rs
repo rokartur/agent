@@ -28,7 +28,7 @@ pub fn expand(text: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<String
     Ok(out)
 }
 
-fn resolve(mut server: Value, env: &dyn Fn(&str) -> Option<String>) -> Result<Value, String> {
+pub(super) fn resolve(mut server: Value, env: &dyn Fn(&str) -> Option<String>) -> Result<Value, String> {
     let replace = |value: &mut Value| -> Result<(), String> {
         if let Value::String(text) = value {
             *text = expand(text, env)?;

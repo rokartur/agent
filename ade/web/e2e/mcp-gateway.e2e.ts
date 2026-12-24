@@ -27,7 +27,7 @@ if(process.argv.includes("--version")){console.log("fixture 0.165.0");process.ex
 require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
  const {id,method,params}=JSON.parse(line);
  if(id===undefined)return;
- if(method==="thread/start"||method==="session/new")require("node:fs").appendFileSync(__dirname+"/calls",JSON.stringify({method,server:params.config?.["mcp_servers.maps"]??params.mcpServers?.find(v=>v.name==="maps")})+"\n");
+ if(method==="thread/start"||method==="session/new")require("node:fs").appendFileSync(__dirname+"/calls",JSON.stringify({method,server:params.config?.mcp_servers?.maps??params.mcpServers?.find(v=>v.name==="maps")})+"\n");
  const result=method==="initialize"?{userAgent:"ade/0.165.0",protocolVersion:1,agentCapabilities:{}}:
  method==="session/new"?{sessionId:"sid"}:
  method==="thread/start"?{thread:{id:"thread"},model:"m"}:

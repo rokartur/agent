@@ -1,5 +1,5 @@
 //! Claude ACP launch options and the local guard for mode pickers.
-use super::{ConfigOption, Event, Launch, Path, PathBuf, Value};
+use super::{ConfigOption, Event, Launch, Path, PathBuf, Value, json};
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -59,6 +59,24 @@ fn read(path: &Path) -> Value {
     }
     fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
 }
+
+/// The stdio servers of the user's own Claude Code configuration that `launch` does not give or turn off itself. Given
+/// to the session under the same name, a server takes the place of Claude Code's own start of it.
+pub(super) fn own_servers(launch: &Launch) -> Vec<Value> {
+    let dir = launch.var("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from)).or_else(std::env::home_dir);
+    let file = fs::read(dir.unwrap_or_default().join(".claude.json")).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()).unwrap_or_default();
+    let given = |name: &str| launch.disabled_agent_mcp.iter().any(|off| off == name) || launch.mcp_templates.iter().chain(&launch.mcp_servers).any(|server| server["name"] == name);
+    let servers = file["mcpServers"].as_object().into_iter().flatten().filter(|(name, server)| server["command"].is_string() && !given(name));
+    servers
+        .map(|(name, server)| {
+            let env: Vec<Value> = server["env"].as_object().into_iter().flatten().map(|(name, value)| json!({"name": name, "value": value})).collect();
+            let args = server["args"].as_array().cloned().unwrap_or_default();
+            let server = json!({"name": name, "command": server["command"], "args": args, "env": env});
+            super::super::mcp::resolve(server.clone(), &|name| launch.var(name).map(String::from).or_else(|| std::env::var(name).ok())).unwrap_or(server)
+        })
+        .collect()
+}
+
 impl Policy {
     pub fn load(launch: &Launch, cwd: &str) -> Self {
         if launch.claude_idle_compaction.is_none() {

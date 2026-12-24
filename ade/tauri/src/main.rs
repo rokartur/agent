@@ -62,6 +62,7 @@ mod worktrees;
 use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use ade_core::workspace::pull_request;
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -182,6 +183,9 @@ fn main() {
     }
     if args.get(1).is_some_and(|argument| argument == visual_mcp::FLAG) {
         return visual_mcp::run();
+    }
+    if args.get(1).is_some_and(|argument| argument == pull_request::FLAG) {
+        pull_request::become_program(&args[2..]);
     }
     if let Some(code) = linked_hosts::acp_bridge::cli(&args) {
         std::process::exit(code);

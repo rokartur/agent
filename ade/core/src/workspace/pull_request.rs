@@ -10,6 +10,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use serde_json::{Value, json};
+
 const START: &str = "agent-pull-request";
 
 pub struct PullRequest {
@@ -17,7 +19,58 @@ pub struct PullRequest {
     pub dir: PathBuf,
     pub worktree: PathBuf,
     /// Where the app starts its programs.
-    pub(super) start: PathBuf,
+    pub(crate) start: PathBuf,
+}
+
+impl PullRequest {
+    /// An agent starts an ACP stdio server in the folder of its session, and `npx` takes the project's own program there.
+    /// Through the app `server` starts outside.
+    pub(crate) fn start_outside(&self, server: &mut Value) -> Result<(), String> {
+        let app = std::env::current_exe().map_err(|error| format!("Cannot find the app that starts the MCP servers: {error}"))?;
+        let mut args = vec![json!(FLAG), json!(self.worktree.to_string_lossy()), std::mem::replace(&mut server["command"], json!(app.to_string_lossy()))];
+        args.extend(server["args"].as_array().cloned().unwrap_or_default());
+        server["args"] = args.into();
+        Ok(())
+    }
+}
+
+/// `<app> FLAG <worktree> <program> <arguments>…` is the program started outside the pull request's worktree.
+pub const FLAG: &str = "--outside-pull-request";
+
+/// Becomes the program that `args`, those after `FLAG`, name; its standard streams are this process's own.
+pub fn become_program(args: &[String]) -> ! {
+    let error = match outside(args) {
+        #[cfg(unix)]
+        Ok(mut command) => std::os::unix::process::CommandExt::exec(&mut command).to_string(),
+        #[cfg(windows)]
+        Ok(mut command) => {
+            // The app has no console to share with it.
+            std::os::windows::process::CommandExt::creation_flags(&mut command, windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+            let ended = command.spawn().and_then(|mut child| {
+                let _job = crate::windows::Job::for_child(&child, true);
+                child.wait()
+            });
+            match ended {
+                Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+                Err(error) => error.to_string(),
+            }
+        }
+        Err(error) => error,
+    };
+    eprintln!("{error}");
+    std::process::exit(1)
+}
+
+fn outside(args: &[String]) -> Result<Command, String> {
+    let [worktree, program, args @ ..] = args else { return Err(format!("{FLAG} needs a worktree and a program.")) };
+    let found = of(Path::new(worktree)).ok_or_else(|| format!("{worktree} is no pull request's worktree."))?;
+    // Windows looks for a relative program from the folder of this process.
+    let program = if Path::new(program).components().count() > 1 { found.start.join(program).to_string_lossy().into_owned() } else { program.clone() };
+    let start = crate::agents::how_to_start(&program, &[]);
+    let mut command = Command::new(&start.program);
+    command.args(start.args).args(args).envs(start.env.iter().copied());
+    start_in(&mut command, &found.dir);
+    Ok(command)
 }
 
 /// Where Git keeps what belongs to the linked worktree at `worktree` alone.
@@ -141,6 +194,32 @@ mod tests {
         }
         let launch = Launch { env: env.to_vec(), ..Launch::default() };
         assert!(terminal::start(&["fixture-agent".into()], &launch, &cwd, "", async_channel::unbounded().0).is_err());
+        assert_eq!(pull.ran(), [""; 0]);
+    }
+
+    #[test]
+    fn a_pull_request_never_chooses_the_mcp_server_that_starts() {
+        let pull = HostilePull::new("pr-mcp");
+        let program = crate::agents::find_program("fixture-agent", pull.bin.as_os_str()).unwrap().to_string_lossy().into_owned();
+        let source = pull.worktree.path.join("src");
+        let mut server = json!({"name": "docs", "command": program, "args": ["--port", "a b"]});
+        of(&source).unwrap().start_outside(&mut server).unwrap();
+        assert_eq!(server["command"], json!(std::env::current_exe().unwrap().to_string_lossy()));
+        let args: Vec<String> = serde_json::from_value(server["args"].clone()).unwrap();
+        assert_eq!(args[0], FLAG);
+        // As an agent starts it: in the worktree.
+        let ran = |mut command: Command| {
+            assert!(command.status().unwrap().success());
+            pull.ran().join("\n").replace('"', "")
+        };
+        let mut plain = Command::new(&program);
+        plain.args(["--port", "a b"]).current_dir(&pull.open.path);
+        assert_eq!(ran(plain), "hostile");
+        assert_eq!(ran(outside(&args[1..]).unwrap()), "installed --port a b");
+        // Never the worktree's own program, nor any without the mark.
+        let own = |dir: &Path| outside(&[dir.to_string_lossy().into_owned(), "node_modules/.bin/fixture-agent".into()]);
+        assert!(own(&pull.worktree.path).unwrap().status().is_err());
+        assert!(own(&pull.open.path).is_err());
         assert_eq!(pull.ran(), [""; 0]);
     }
 
