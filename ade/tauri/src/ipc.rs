@@ -2436,7 +2436,7 @@ fn launch_for_session(app: &AppHandle, store: &Store, meta: &SessionMeta, live: 
         && command == command_of(meta)
         && agents::known(&command).is_some_and(|known| known.name != "agent" && known.name != "agent serve")
     {
-        crate::tool_settings::gateway::apply(store, &meta.cwd, &mut launch, agents::speaks_codex(&command));
+        crate::tool_settings::gateway::apply(store, meta, &mut launch, agents::speaks_codex(&command));
     }
     let browser = crate::browser::automation::agent_mcp_server(app, store, meta);
     if agents::speaks_codex(&command) {

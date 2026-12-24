@@ -1,8 +1,11 @@
 //! A local tools gateway. The adapter receives only a CLI path and name.
 //! Agent checks trust, the current server grant and the device login separately.
 use super::{files, mcp};
-use ade_core::{agents::Launch, store::Store};
+use ade_core::agents::Launch;
+use ade_core::store::{SessionMeta, Store};
+use ade_core::workspace::pull_request;
 use serde_json::{Value, json};
+use std::path::Path;
 use std::sync::Mutex;
 const ENABLED: &str = "mcpGatewayEnabled";
 const GRANTS: &str = "mcpGatewayServers";
@@ -75,13 +78,17 @@ pub fn mcp_gateway(store: tauri::State<'_, Mutex<Store>>, change: Option<Value>)
     let rows = if enabled { servers(&store, &home)? } else { vec![] };
     Ok(json!({"enabled":enabled,"locked":locked,"servers":rows}))
 }
-/// `cwd` is the session's: a pull request's worktree does not have its project's trust.
-pub(crate) fn apply(store: &Store, cwd: &str, launch: &mut Launch, codex: bool) {
+/// A session has the shared servers when the user trusts its project, but not in a pull request's worktree.
+fn offered(home: &Path, meta: &SessionMeta) -> bool {
+    super::trusted(home, Path::new(meta.project())) && pull_request::of(Path::new(&meta.cwd)).is_none()
+}
+
+pub(crate) fn apply(store: &Store, meta: &SessionMeta, launch: &mut Launch, codex: bool) {
     if locked(store) || store.layers("").user[ENABLED] != true {
         return;
     }
     let Ok(home) = super::home() else { return };
-    if !super::trusted(&home, std::path::Path::new(cwd)) {
+    if !offered(&home, meta) {
         return;
     }
     let (Some(binary), Ok(rows)) = (crate::providers::gateway_cli(), servers(store, &home)) else { return };
@@ -98,6 +105,18 @@ pub(crate) fn apply(store: &Store, cwd: &str, launch: &mut Launch, codex: bool) 
             launch.mcp_servers.push(gateway);
         }
     }
+}
+#[test]
+fn shared_servers_follow_the_projects_trust_but_not_into_a_pull_request() {
+    let home = tempfile::tempdir().unwrap();
+    let pull = ade_core::workspace::test_support::HostilePull::new("pr-gateway");
+    // A session in several repositories works in a folder that is no checkout itself.
+    let layout = home.path().join("worktrees/app/session");
+    std::fs::create_dir_all(&layout).unwrap();
+    let offers = |cwd: &Path| offered(home.path(), &SessionMeta { cwd: cwd.to_string_lossy().into(), project: pull.repo.to_string_lossy().into(), ..SessionMeta::default() });
+    assert!(!offers(&layout));
+    super::set_trust(home.path(), &pull.repo, true).unwrap();
+    assert_eq!([&layout, &pull.open.path, &pull.worktree.path].map(|cwd| offers(cwd)), [true, true, false]);
 }
 #[test]
 fn gateway_limits_the_servers_that_can_be_shared() {
