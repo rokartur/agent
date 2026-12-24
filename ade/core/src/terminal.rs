@@ -119,6 +119,8 @@ pub struct Terminal {
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    #[cfg(windows)]
+    pid: Option<u32>,
     exit: Mutex<Option<ExitStatus>>,
     command_wake: Mutex<Option<CommandWake>>,
     /// Signals the exit and every chunk of output.
@@ -289,6 +291,8 @@ pub fn spawn(cwd: &str, name: &str, command: Option<&[String]>, env: &[(String, 
         writer,
         killer: Mutex::new(child.clone_killer()),
         master: Mutex::new(pair.master),
+        #[cfg(windows)]
+        pid: child.process_id(),
         exit: Mutex::new(None),
         command_wake: Mutex::default(),
         exited: Condvar::new(),
@@ -369,11 +373,21 @@ pub fn in_dir(cwd: &str) -> Vec<Arc<Terminal>> {
     TERMINALS.lock().unwrap().iter().filter(|terminal| terminal.cwd == cwd).cloned().collect()
 }
 
+#[cfg(windows)]
+fn below(folder: &Path) -> Vec<Arc<Terminal>> {
+    TERMINALS.lock().unwrap().iter().filter(|terminal| crate::workspace::inside(&terminal.cwd, folder)).cloned().collect()
+}
+
+/// The programs of the terminals that `close_in` ends.
+#[cfg(windows)]
+pub fn pids_in(folder: &Path) -> Vec<u32> {
+    below(folder).iter().filter_map(|terminal| terminal.pid).collect()
+}
+
 /// Ends the terminals that run in `folder` or below it.
 #[cfg(windows)]
 pub fn close_in(folder: &Path) {
-    let held: Vec<_> = TERMINALS.lock().unwrap().iter().filter(|terminal| crate::workspace::inside(&terminal.cwd, folder)).cloned().collect();
-    for terminal in held {
+    for terminal in below(folder) {
         terminal.remove(false);
     }
 }

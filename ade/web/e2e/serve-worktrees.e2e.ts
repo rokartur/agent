@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { invoke, readIndex, seedIndex } from "./app";
 import { capture, chat, dialog, input, openSource, original, prompts, replies, submit } from "./serve-command-fixture";
@@ -761,7 +761,9 @@ test("DIFF-15: a session started outside the app keeps its worktree and everythi
   const outside = await shared.attach(own);
   const finish = (confirmed: unknown) =>
     invoke(page, "worktree_finish", { id, merge: false, confirmed }) as Promise<{ removed: boolean }>;
-  await expect(finish(await finish(null))).rejects.toThrow('"Mine" is open in this folder outside this app');
+  await expect(finish(await finish(null))).rejects.toThrow(
+    '"Mine" is open in this folder, and this app does not end it',
+  );
   expect([shared.serving(own), shared.serving(outside.pid)]).toEqual([true, true]);
   unlinkSync(join(tree, "ignored.tmp"));
   await page.locator("[data-terminal]").click();
@@ -773,6 +775,57 @@ test("DIFF-15: a session started outside the app keeps its worktree and everythi
   await expect.poll(() => shared.serving(outside.pid)).toBe(false);
   expect(await finish(await finish(null))).toMatchObject({ removed: true });
   expect(existsSync(tree)).toBe(false);
+});
+
+test("DIFF-15: an agent started by hand in a terminal of another folder keeps the worktree, one in its own terminal ends with it, on Windows", async ({
+  shared,
+}) => {
+  test.skip(process.platform !== "win32", "Only Windows keeps a folder that a program runs in.");
+  const git = repository(shared);
+  const { home, cwd, model } = shared;
+  writeFileSync(join(cwd, "t3.json"), JSON.stringify({ defaultThreadEnvMode: "worktree" }));
+  const { page } = await shared.open();
+  // Each in a worktree of its own.
+  const start = async () => {
+    const id = String(await invoke(page, "start_session", { command: ["agent", "serve"], cwd }));
+    model.replies.push({ text: "Ready to be thrown away." });
+    await invoke(page, "send_prompt", { id, text: "Look around.", attachments: [] });
+    await page.locator(`[data-session="${id}"]`).first().click();
+    await expect(replies(page).last()).toContainText("Ready to be thrown away.");
+    return id;
+  };
+  const other = await start();
+  const id = await start();
+  const tree = String(readIndex(home).findLast((row) => row.id === id)?.cwd);
+  const peers = join(home, ".agents", "peers");
+  // Starts the agent as a person does, and waits for its session server.
+  const byHand = async (thread: string, title: string) => {
+    await page.locator(`[data-session="${thread}"]`).first().click();
+    await page.getByRole("button", { name: "New terminal" }).click();
+    await page.locator("[data-terminal]:visible").click();
+    // Windows gives a terminal the PATH of the registry, without the test's agent. The shell leaves the folder after it.
+    const agent = join(home, "bin", "agent.exe");
+    await page.keyboard.type(`cd "${tree}" & "${agent}" --title ${title} & cd "${cwd}"\n`);
+    const server = () =>
+      readdirSync(peers)
+        .filter((file) => /^\d+\.json$/.test(file))
+        .map((file) => JSON.parse(readFileSync(join(peers, file), "utf8")))
+        .find((card) => card.title === title)?.pid as number | undefined;
+    await expect.poll(server).toBeTruthy();
+    return server()!;
+  };
+  const finish = (confirmed: unknown) =>
+    invoke(page, "worktree_finish", { id, merge: false, confirmed }) as Promise<{ removed: boolean }>;
+  const elsewhere = await byHand(other, "Elsewhere");
+  await expect(finish(await finish(null))).rejects.toThrow('"Elsewhere" is open in this folder');
+  expect(shared.serving(elsewhere)).toBe(true);
+  await page.keyboard.type("/exit\n");
+  await expect.poll(() => shared.serving(elsewhere)).toBe(false);
+  const here = await byHand(id, "Here");
+  expect(await finish(await finish(null))).toMatchObject({ removed: true });
+  expect(existsSync(tree)).toBe(false);
+  expect(shared.serving(here)).toBe(false);
+  expect(git("worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(2);
 });
 
 for (const width of [560, 1920])

@@ -27,10 +27,16 @@ impl Terminals {
         self.1.lock().unwrap().get(&(window.label().to_string(), id)).and_then(AgentView::upgrade)
     }
 
+    /// The programs of the terminals that `close_in` ends.
+    #[cfg(windows)]
+    pub fn pids_in(&self, folder: &std::path::Path) -> Vec<u32> {
+        self.0.lock().unwrap().values().filter(|pty| pty.opened_in(folder)).filter_map(|pty| pty.pid).collect()
+    }
+
     /// Ends the terminals opened in `folder` or below it.
     #[cfg(windows)]
     pub fn close_in(&self, folder: &std::path::Path) {
-        self.0.lock().unwrap().retain(|_, pty| !pty.cwd.as_deref().is_some_and(|cwd| ade_core::workspace::inside(cwd, folder)));
+        self.0.lock().unwrap().retain(|_, pty| !pty.opened_in(folder));
     }
 }
 
@@ -44,6 +50,8 @@ struct Pty {
     input_generation: u64,
     #[cfg(windows)]
     cwd: Option<String>,
+    #[cfg(windows)]
+    pid: Option<u32>,
     token: String,
     activity: Channel<bool>,
     browser: Channel<String>,
@@ -51,6 +59,13 @@ struct Pty {
     writer: Box<dyn Write + Send>,
     #[cfg(unix)]
     _stop: std::os::unix::net::UnixStream,
+}
+
+#[cfg(windows)]
+impl Pty {
+    fn opened_in(&self, folder: &std::path::Path) -> bool {
+        self.cwd.as_deref().is_some_and(|cwd| ade_core::workspace::inside(cwd, folder))
+    }
 }
 
 /// The CLI writes short status lines to the same local socket as terminal hooks. Only
@@ -273,6 +288,8 @@ pub fn term_open(
         input_generation: 0,
         #[cfg(windows)]
         cwd,
+        #[cfg(windows)]
+        pid: child.process_id(),
         token,
         activity,
         browser,
