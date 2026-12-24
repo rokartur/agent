@@ -3,13 +3,13 @@
 ## WIN-20
 
 Wiersz: WIN-20
-Data: 2026-12-23
-Rewizja: kod aplikacji 4fd453a97e46631edc2414ea7fb38465e461bd20, testy 9c6c0f3a6d58793955f04711080e194280900ef8 na macOS i 9c63f4497bc84dfa1154b872d9c23de0580ca7a3 na Linuksie (różni je formatowanie i sprzątanie po teście na macOS). ADE 0.1.138.
+Data: 2026-12-24
+Rewizja: 0e5d347d w CI na macOS i Ubuntu 24.04, 1bd2e805 w CI na Windows Server 2025. Wcześniej na Studio kod aplikacji 4fd453a97e46631edc2414ea7fb38465e461bd20, testy 9c6c0f3a6d58793955f04711080e194280900ef8 na macOS i 9c63f4497bc84dfa1154b872d9c23de0580ca7a3 na Linuksie (różni je formatowanie i sprzątanie po teście na macOS). ADE 0.1.138.
 
 - macOS 27.3 ARM64 na Studio, pakiet debug `Agent.app` podpisany ad hoc. SHA-256 programu `ade-tauri`: `a3d5fe39de031cb9468a74d96acffd4b41df306184dd0c890398d389b06e0937`.
 - Ubuntu 24.04 ARM64 w kontenerze bez sieci, pakiet release `ADE-linux-aarch64.tar.gz`. SHA-256: `d6846af6519f442e0db3aed0c43341015657cf26a290caf3818a044db19a3c36`.
 
-Wynik: przeszło na macOS i Linuksie. Na Windows test jest napisany i nie był jeszcze uruchomiony.
+Wynik: przeszło na macOS, Linuksie i Windows.
 
 Test: `e2e/os-links.e2e.ts` oraz `e2e/desktop-links.e2e.ts` w `ade/web`, `desktop::scheme::tests` i `desktop::tests::a_users_launch_registers_links_and_a_test_or_a_developers_build_does_not` w ade-tauri, `windows_starts_the_app_with_the_link_and_follows_it_when_it_moves` w ade-core.
 
@@ -63,6 +63,20 @@ Późniejsze zmiany przeniosły podnoszenie okna z kolejki linków do miejsc, kt
 - Rejestrację w testach e2e włącza `ADE_DESKTOP_REGISTER_LINKS=on`. Bez tej zmiennej aplikacja z portem testowym nie rusza ustawień systemu.
 - Drugi komputer to drugi proces na tej samej maszynie, nie osobny sprzęt.
 
+### Windows i powtórka w CI
+
+Na Windows aplikacja wpisała klasę `agent` do `HKCU\Software\Classes`, a linki otwierało `start` z powłoki systemu. Kroki 1–4 były te same: działające okno przejęło linki do sesji, promptu i parowania, a po zamknięciu link uruchomił aplikację z właściwą sesją. Test sprawdza wpis w rejestrze i usuwa go po sobie.
+
+| Test | macOS i Ubuntu, 51427270660 | Windows, 51465713445 |
+|---|---|---|
+| „WIN-20: the system opens links in the running app and starts a closed one with its link” | przeszedł (9,9 s i 4,3 s) | przeszedł (7,3 s) |
+| „WIN-20: a pairing link with a code links this computer to that one directly, once and only after a yes” | przeszedł | przeszedł |
+| „WIN-20: a pairing link asks before it adds a computer, and an address is refused” | przeszedł | przeszedł |
+| „WIN-19, WIN-21: a later launch hands its links to the running app; they wait until a page takes them, in order” | przeszedł | przeszedł |
+| „WIN-20, WIN-21: links a launch is started with wait for the window and open in the order they came” | przeszedł | pominięty: test uruchamia aplikację skryptem powłoki |
+
+Start zamkniętej aplikacji z linkiem sprawdza na Windows pierwszy test z tabeli. `windows_starts_the_app_with_the_link_and_follows_it_when_it_moves` przeszedł na Windows w `ade.yml` 51427270668, a `desktop::scheme::tests` i `a_users_launch_registers_links_and_a_test_or_a_developers_build_does_not` na trzech systemach w `tauri.yml` 51427270660.
+
 ### Pozostaje
 
-Windows: `os-links.e2e.ts` w tauri.yml i `windows_starts_the_app_with_the_link_and_follows_it_when_it_moves` w ade.yml. Plik `ade/core/src/link.rs` z testem przeszedł `cargo clippy --tests --target x86_64-pc-windows-msvc -- -D warnings` w osobnym małym pakiecie na Studio, bez uruchomienia. Test e2e zapisuje klasę `agent` w rejestrze użytkownika, więc na Windows działa tylko w CI.
+Zwykły Windows 11: sprawdzono tylko obraz serwerowy z CI. Test zapisuje klasę `agent` w rejestrze użytkownika, więc na Windows działa tylko tam.

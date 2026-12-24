@@ -8,11 +8,11 @@ Co było symulowane: hosty. Zamiast `gh`, `glab`, `az` i `gt` działał nagrany 
 
 Wiersz: FORGE-14
 
-Data: 2026-12-23
+Data: 2026-12-24
 
-Rewizja: 94a2f350 (zawiera 60c6aeb2, 2f7a49e3, 214e2abc i 8a4c18ec)
+Rewizja: 0e5d347d w CI na macOS i Ubuntu 24.04, 1bd2e805 w CI na Windows Server 2025, 94a2f350 (zawiera 60c6aeb2, 2f7a49e3, 214e2abc i 8a4c18ec) na Studio
 
-Wynik: spełniony na macOS, Windows czeka na CI. `forge-issues.e2e.ts` 6/6, `client-access.e2e.ts` 8/8, testy telefonu 32/32, test narzędzi zgłoszeń w `agent-pull-requests.e2e.ts` przeszedł. Testy jednostkowe: ade-tauri 1667/1667, web 2927 (2 pominięte). Na wcześniejszej rewizji e0525450 `forge-issues.e2e.ts` przeszedł trzy powtórzenia (18/18). Jeszcze wcześniejszy przebieg miał jeden błąd w próbie Azure DevOps: test czytał ostatni zapis na stdin, a ponowny odczyt listy nadpisał go w tym czasie. Test szuka teraz treści wśród wszystkich zapisów kroku.
+Wynik: spełniony na macOS, Linuksie i Windows (przebiegi CI niżej). Na Studio `forge-issues.e2e.ts` 6/6, `client-access.e2e.ts` 8/8, testy telefonu 32/32, test narzędzi zgłoszeń w `agent-pull-requests.e2e.ts` przeszedł. Testy jednostkowe: ade-tauri 1667/1667, web 2927 (2 pominięte). Na wcześniejszej rewizji e0525450 `forge-issues.e2e.ts` przeszedł trzy powtórzenia (18/18). Jeszcze wcześniejszy przebieg miał jeden błąd w próbie Azure DevOps: test czytał ostatni zapis na stdin, a ponowny odczyt listy nadpisał go w tym czasie. Test szuka teraz treści wśród wszystkich zapisów kroku.
 
 Test: `bunx playwright test forge-issues.e2e.ts client-access.e2e.ts agent-pull-requests.e2e.ts forge-watch.e2e.ts`, `bun run e2e:mobile`, `cargo test -p ade-tauri --locked` (`forge::issue_tests`, `client_access`), `ade/web/src/forge-model.test.ts`, `ade/web/src/mobile-ipc.test.ts`
 
@@ -39,6 +39,19 @@ Przypadek brzegowy, zdalny zapis:
 
 Uprawnienie jest zaznaczone w oknie parowania i można je odznaczyć. Zewnętrzni agenci i połączone hosty nie mogą go dostać. Urządzenia sparowane wcześniej go nie mają i trzeba je sparować ponownie.
 
+## Przebiegi CI
+
+Na macOS i Ubuntu (51427270660) oraz na Windows (51465713445) przeszły w spakowanej aplikacji:
+
+- „FORGE-14: … issues are browsed, filtered, filed, edited, commented on, closed and linked” dla GitHuba, GitLaba, Azure DevOps i Forgejo,
+- „FORGE-14: an Azure DevOps work item moves to any state of its type”,
+- „FORGE-14: a paired device writes to the host only with source-control:write”,
+- „FORGE-14: an agent lists, reads, files, answers and closes issues of its own repository”,
+- „FORGE-12 FORGE-14: the ACP adapter can only watch and link issues in its own trusted repository”,
+- „FORGE-14: Forgejo issue edits use stdin and closing requires the current revision”.
+
+Na Windows `az` był plikiem `az.cmd`, który uruchamia nagranego klienta. W przebiegu 51427270660 przeszły też tam `a_bugs_text_of_several_lines_reaches_the_batch_file_whole`, `az_runs_as_the_batch_file_its_installer_puts_on_the_path` i `microsofts_az_runs_its_own_python_in_utf8`. Testy telefonu przeszły 32/32 na Ubuntu, a `forge::issue_tests` (10) na macOS i Ubuntu.
+
 ## Poprawione po przeglądzie i próba z prawdziwymi klientami
 
 Poprawki z 214e2abc, e0525450 i 8a4c18ec:
@@ -57,4 +70,4 @@ Poprawki z 214e2abc, e0525450 i 8a4c18ec:
 - Szablony to pliki Markdown. Formularze YAML GitHuba nie są czytane.
 - Opis elementu Azure DevOps jest pokazany tak, jak go zwraca serwer, także gdy to HTML.
 - `read_issue` nie zwraca `linkedPullRequests`.
-- Nie wykonano próby z prawdziwym kontem na żadnym hoście ani na Windows. `forge-issues.e2e.ts` biegnie na `windows-latest` w `tauri.yml`, ale jeszcze go tam nie uruchomiono. To samo dotyczy testów `forge::azure_boards::windows_tests` i `forge::run::windows_tests`: na Studio sprawdzono tylko, że kompilują się dla Windows (`cargo xwin clippy`).
+- Nie wykonano próby z prawdziwym kontem na żadnym hoście.
