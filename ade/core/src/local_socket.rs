@@ -269,6 +269,26 @@ mod tests {
         assert!(error.contains(path.to_str().unwrap()) && error.contains("longer than 107 bytes"), "{error}");
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_without_a_short_name_gives_the_limit() {
+        let base = std::env::home_dir().unwrap().join(format!("agent-no-short-name-{}-{}", std::process::id(), "a".repeat(100)));
+        std::fs::create_dir(&base).unwrap();
+        let path = base.join("instance.sock");
+        let before = super::bind(&path).map(drop);
+        // What a volume without 8.3 names has: the folder with its long name alone. Only an administrator may take the short one.
+        let taken = std::process::Command::new("fsutil").args(["file", "setshortname"]).arg(&base).arg("").output().unwrap();
+        let after = super::bind(&path).map(drop);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&base);
+        if !taken.status.success() && std::env::var_os("CI").is_none() {
+            return;
+        }
+        before.unwrap();
+        let error = after.unwrap_err().to_string();
+        assert!(error.contains(path.to_str().unwrap()) && error.contains("longer than 107 bytes"), "{error}, fsutil: {taken:?}");
+    }
+
     #[test]
     fn clones_of_both_ends_carry_lines_each_way() {
         let path = std::env::temp_dir().join(format!("agent-socket-{}.sock", std::process::id()));

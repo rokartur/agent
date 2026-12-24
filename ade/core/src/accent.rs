@@ -46,3 +46,48 @@ mod tests {
         assert_eq!(super::system(), value.map(|_| u32::from_be_bytes([0, red, green, blue])), "{text}");
     }
 }
+
+/// Against a portal of the test's own on a bus of its own: a desktop's accent is the user's.
+#[cfg(all(test, target_os = "linux"))]
+mod portal_tests {
+    use ashpd::zbus;
+    use std::process::{Command, Stdio};
+
+    struct Portal(Vec<f64>);
+
+    #[zbus::interface(name = "org.freedesktop.portal.Settings", crate = "ashpd::zbus")]
+    impl Portal {
+        /// The portal wraps what it read in a second variant.
+        fn read(&self, namespace: &str, key: &str) -> zbus::OwnedVariant {
+            assert_eq!((namespace, key), ("org.freedesktop.appearance", "accent-color"));
+            zbus::Variant::new(zbus::Variant::from((self.0[0], self.0[1], self.0[2]))).try_into().unwrap()
+        }
+
+        #[zbus(property, name = "version")]
+        fn version(&self) -> u32 {
+            2
+        }
+    }
+
+    #[test]
+    fn the_accent_is_the_color_of_the_settings_portal() {
+        const COLOR: &str = "ADE_TEST_PORTAL_COLOR";
+        // The bus is named in the environment, so each color has a process of its own: this test again.
+        if let Ok(color) = std::env::var(COLOR) {
+            let channels = color.split(' ').map(|channel| channel.parse().unwrap()).collect();
+            let portal = zbus::conn::Builder::session().name("org.freedesktop.portal.Desktop").serve_at("/org/freedesktop/portal/desktop", Portal(channels));
+            return async_io::block_on(async {
+                let _portal = portal.build().await.unwrap();
+                println!("accent: {:06x?}", super::portal().await);
+            });
+        }
+        // An unset accent has channels outside 0 to 1.
+        for (color, accent) in [("0 0.47 0.831", "accent: Some(0078d4)"), ("-1 -1 -1", "accent: None")] {
+            let mut test = Command::new("dbus-run-session");
+            test.arg("--").arg(std::env::current_exe().unwrap()).args(["the_accent_is_the_color_of_the_settings_portal", "--nocapture"]);
+            let run = test.env(COLOR, color).stdin(Stdio::null()).output().unwrap();
+            let text = String::from_utf8_lossy(&run.stdout);
+            assert!(run.status.success() && text.contains(accent), "{color}: {text}{}", String::from_utf8_lossy(&run.stderr));
+        }
+    }
+}
