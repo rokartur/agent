@@ -384,9 +384,20 @@ pub fn project_root(cwd: &Path) -> PathBuf {
 }
 
 /// The directory /trust records: `project_root`, or for a linked worktree its main checkout, so worktrees share its trust.
+/// A pull request's worktree has only its own: its files are not the project's yet.
 pub fn trust_root(cwd: &Path) -> PathBuf {
     let root = project_root(cwd);
+    if holds_pull_request(&root) {
+        return root;
+    }
     main_checkout(&root).unwrap_or(root)
+}
+
+/// The desktop app marks the worktree it makes for a pull request with this folder in the worktree's Git data, where no
+/// commit can write.
+fn holds_pull_request(root: &Path) -> bool {
+    let link = std::fs::read_to_string(root.join(".git")).unwrap_or_default();
+    link.trim().strip_prefix("gitdir:").is_some_and(|admin| root.join(admin.trim()).join("agent-pull-request").is_dir())
 }
 
 /// The main checkout of the linked worktree at `root`, read from the `gitdir:` line of its `.git` file.

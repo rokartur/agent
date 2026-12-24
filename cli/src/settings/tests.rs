@@ -12,9 +12,13 @@ fn a_worktree_shares_its_main_checkouts_trust_and_a_planted_git_file_does_not() 
     std::fs::write(planted.join(".git"), format!("gitdir: {}", main.join(".git/worktrees/linked").display())).unwrap();
     let trusted = [main.display().to_string()];
     let results = [&main, &linked.join("sub"), &planted].map(|cwd| crate::agent::prompt::is_trusted(&trusted, cwd));
+    // The app's mark of a pull request's worktree: trust in the project does not reach it, trust in itself does.
+    std::fs::create_dir(main.join(".git/worktrees/linked/agent-pull-request")).unwrap();
+    let marked = [&trusted, &[linked.display().to_string()]].map(|trusted| crate::agent::prompt::is_trusted(trusted, &linked.join("sub")));
     std::fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(results, [true, true, false]);
+    assert_eq!(marked, [false, true]);
 }
 
 #[test]

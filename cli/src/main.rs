@@ -29,7 +29,7 @@ mod worktree;
 
 use serde_json::Value;
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use agent::permissions::{Decision, Mode};
 use agent::{Agent, Event, Saved, Session, modes, prompt, snapshots, usage};
@@ -160,6 +160,8 @@ struct Options {
     add_dirs: Vec<String>,
     /// `agent serve` only: the directory a remote start asked for, which is not on this computer.
     missing_cwd: Option<PathBuf>,
+    /// The session's directory, when `serve` starts in another one.
+    cwd: Option<PathBuf>,
     /// `agent serve` only: why `--on auto` started the session on this computer.
     placed: Option<String>,
     /// `agent serve` only: the address of the session that started this one with StartSession and gets its answers.
@@ -441,7 +443,7 @@ fn main() {
         }
     };
     let result = if options.serve {
-        home().and_then(|home| serve::redirect_output(&home)).and_then(|()| run(options))
+        home().and_then(|home| serve::redirect_output(&home)).and_then(|()| enter(options.cwd.as_deref())).and_then(|()| run(options))
     } else if options.login {
         let login = vec!["/login".to_string()];
         parse_args(login.clone()).and_then(|options| open_session(&options, &login))
@@ -458,6 +460,11 @@ fn main() {
         eprintln!("error: {message}");
         std::process::exit(1);
     }
+}
+
+/// Moves to the session's directory before anything reads it or starts a thread.
+fn enter(cwd: Option<&Path>) -> Result<(), String> {
+    cwd.map_or(Ok(()), |dir| std::env::set_current_dir(dir).map_err(|e| format!("Cannot open {}: {e}", dir.display())))
 }
 
 fn parse_args(args: Vec<String>) -> Result<Options, String> {
@@ -503,6 +510,7 @@ fn parse_args(args: Vec<String>) -> Result<Options, String> {
             "--headless" => options.headless = true,
             "--parent" => options.parent = Some(value("--parent")?),
             "--add-dir" => options.add_dirs.push(value("--add-dir")?),
+            "--cwd" => options.cwd = Some(value("--cwd")?.into()),
             "--missing-cwd" => options.missing_cwd = Some(value("--missing-cwd")?.into()),
             "--placed" => options.placed = Some(value("--placed")?),
             "--started-by" => options.started_by = Some(value("--started-by")?),
@@ -556,6 +564,9 @@ fn parse_args(args: Vec<String>) -> Result<Options, String> {
     }
     if options.on.is_some() && (options.print || options.json || options.headless || options.acp || options.parent.is_some()) {
         return Err("--on starts an interactive session, so it takes no acp, -p, --json, --headless or --parent.".into());
+    }
+    if options.cwd.is_some() && !options.serve {
+        return Err("--cwd needs serve; start agent in the directory instead.".into());
     }
     let picks_session = matches!(options.resume, Some(Resume::Pick));
     if options.acp && (options.print || options.json || options.headless || options.prompt.is_some() || options.resume.is_some()) {
@@ -1156,6 +1167,14 @@ mod tests {
         let args = ["serve", "--started-by", "studio:abc", "--title", "api pagination", "--", "--help", "is", "broken"].map(String::from).to_vec();
         let options = super::parse_args(args).unwrap();
         assert_eq!((options.started_by.as_deref(), options.title.as_deref(), options.prompt.as_deref()), (Some("studio:abc"), Some("api pagination"), Some("--help is broken")));
+    }
+
+    #[test]
+    fn a_server_takes_the_directory_it_moves_to() {
+        let args = |list: &[&str]| list.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        assert_eq!(super::parse_args(args(&["serve", "--cwd", "/x"])).unwrap().cwd.as_deref(), Some(super::Path::new("/x")));
+        assert!(super::parse_args(args(&["--cwd", "/x"])).is_err() && super::parse_args(args(&["serve", "--cwd"])).is_err());
+        assert!(super::enter(None).is_ok() && super::enter(Some(super::Path::new("/no/such/folder"))).is_err());
     }
 
     #[test]
