@@ -416,6 +416,34 @@ test("KEY-43: Control+x Control+s sends the messages of the window's own queue t
   expect(places).toEqual([...places].sort((a, b) => a - b));
 });
 
+test("KEY-43: with a command waiting, Control+x Control+s ends the turn and the queue goes on in order", async ({
+  shared,
+}) => {
+  const { page } = await openSource(shared);
+  const field = input(page);
+  const list = chat(page).getByRole("list", { name: "Queued messages" });
+  const release = shared.model.pause({ text: "Sorting receipts." });
+  shared.model.replies.push({ text: "Pears listed." });
+  try {
+    await submit(page, "Sort the receipts.");
+    await expect(replies(page).last()).toContainText("Sorting receipts.");
+    await submit(page, "/context ");
+    await expect(list.getByRole("listitem")).toHaveCount(1);
+    await field.fill("List pears.");
+    for (const stroke of ["Control+x", "Control+s"]) await field.press(stroke);
+    // The model still holds its answer: only the key ended the turn.
+    await expect(dialog(page, "/context")).toBeVisible();
+    await expect(field).toHaveValue("");
+    await page.keyboard.press("Escape");
+    await expect(replies(page).last()).toContainText("Pears listed.");
+    await expect(list).toHaveCount(0);
+  } finally {
+    release();
+  }
+  expect(shared.model.requests).toHaveLength(3);
+  expect(JSON.stringify(shared.model.requests[2]!.messages.at(-1))).toContain("List pears.");
+});
+
 test("KEY-31: Ctrl+B moves a running subagent to the background, and its answer still arrives", async ({ shared }) => {
   const { page } = await openSource(shared);
   const field = input(page);
