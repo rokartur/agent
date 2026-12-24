@@ -72,6 +72,8 @@ pub struct Exclusive<'a>(&'a File);
 impl Drop for Exclusive<'_> {
     fn drop(&mut self) {
         let _ = self.0.unlock();
+        #[cfg(windows)]
+        crate::windows::unlock_writers(self.0);
     }
 }
 
@@ -79,6 +81,18 @@ impl Drop for Exclusive<'_> {
 pub fn exclusive<'a>(file: &'a File, path: &Path) -> Result<Exclusive<'a>, String> {
     file.try_lock().map_err(|error| format!("Cannot lock {}: {error}. Close the other writer and retry.", path.display()))?;
     Ok(Exclusive(file))
+}
+
+/// Lock a log against every other writer, one that takes `exclusive` included, while readers go on: on Windows
+/// `exclusive` would also keep the window from reading the session a turn writes to.
+fn writing<'a>(file: &'a File, path: &Path) -> Result<Exclusive<'a>, String> {
+    #[cfg(windows)]
+    {
+        crate::windows::lock_writers(file).map_err(|error| format!("Cannot lock {}: {error}. Close the other writer and retry.", path.display()))?;
+        Ok(Exclusive(file))
+    }
+    #[cfg(not(windows))]
+    exclusive(file, path)
 }
 
 /// Length of the file currently at `path`, or None if the open handle no longer points at that file.
@@ -116,7 +130,7 @@ impl LogFile {
 
     fn lock(&self) -> Result<Exclusive<'_>, String> {
         self.ready()?;
-        let guard = exclusive(&self.file, &self.path)?;
+        let guard = writing(&self.file, &self.path)?;
         self.check_current()?;
         Ok(guard)
     }
@@ -199,7 +213,7 @@ impl Log {
         }
         // Not for appending: Windows lets such a handle add bytes but never cut a torn record off.
         let file = private_file().read(true).create(true).truncate(false).open(path).map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
-        let guard = exclusive(&file, path)?;
+        let guard = writing(&file, path)?;
         let mut bytes = Vec::new();
         (&file).read_to_end(&mut bytes).map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
         let (records, unknown, whole) = parse(&bytes);
@@ -1720,12 +1734,9 @@ impl Store {
             if record.dock["version"] == 1 && dock["version"] == 2 && crate::layout::Layout::read(&dock).is_some() {
                 // GPUI cannot read a v2 dock. Keep the entire old index for
                 // rollback before compaction can discard its last v1 record.
-                let LogFile { file, path, .. } = &*self.index.file;
+                let path = &self.index.file.path;
                 let _guard = self.index.file.lock()?;
-                // Windows refuses a locked file to every other handle, so the copy is read through the one that holds the lock.
-                let mut index = file;
-                let mut bytes = Vec::new();
-                index.rewind().and_then(|_| index.read_to_end(&mut bytes)).map_err(|error| format!("Cannot read {} for backup: {error}", path.display()))?;
+                let bytes = fs::read(path).map_err(|error| format!("Cannot read {} for backup: {error}", path.display()))?;
                 backup(path, ".pre-migration", &bytes)?;
             }
         }
@@ -1778,7 +1789,7 @@ impl Store {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(format!("Cannot open {} for deletion: {error}. The session is unchanged.", path.display())),
         };
-        let _guard = transcript.as_ref().map(|file| exclusive(file, &path)).transpose()?;
+        let _guard = transcript.as_ref().map(|file| writing(file, &path)).transpose()?;
         let removed = self.sessions.remove(position);
         if let Err(error) = self.compact() {
             self.sessions.insert(position, removed);
@@ -2400,6 +2411,26 @@ mod tests {
         assert!(log.sync().is_err());
         assert_eq!(read_records(&path), [new]);
         assert_eq!(read_records(&moved), [old]);
+    }
+
+    #[test]
+    fn a_transcript_is_read_and_searched_while_a_writer_holds_it() {
+        let dir = temp_dir("read-while-written");
+        let path = dir.join("sessions").join("s.log");
+        let (mut log, _) = Log::open::<Record>(&path).unwrap();
+        let record = text(0, "a streamed reply");
+        log.append(std::slice::from_ref(&record)).unwrap();
+        let lock = log.file.lock().unwrap();
+        assert_eq!(try_read_records(&path).unwrap(), std::slice::from_ref(&record));
+        assert_eq!(search_sessions(&dir, &[], "streamed").len(), 1);
+        // Both kinds of lock keep the other writer out, and give way once dropped.
+        let other = File::open(&path).unwrap();
+        assert!(writing(&other, &path).is_err() && exclusive(&other, &path).is_err());
+        drop(lock);
+        let whole = exclusive(&other, &path).unwrap();
+        assert!(log.file.lock().is_err());
+        drop(whole);
+        log.append(&[text(1, "more")]).unwrap();
     }
 
     #[test]
@@ -3030,11 +3061,11 @@ mod tests {
         fs::write(&path, framed(&[br#"{"seq":1,"at":1,"event":{"type":"future"}}"#.to_vec()])).unwrap();
         let before = fs::read(&path).unwrap();
         let writer = File::open(&path).unwrap();
-        writer.try_lock().unwrap();
+        let lock = writing(&writer, &path).unwrap();
         assert!(store.delete_session("busy").is_err());
         assert_eq!(fs::read(&path).unwrap(), before);
         assert!(Store::open(&dir).unwrap().session("busy").is_some());
-        writer.unlock().unwrap();
+        drop(lock);
         store.delete_session("busy").unwrap();
         assert!(!path.exists());
     }
