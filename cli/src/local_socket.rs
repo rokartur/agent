@@ -261,7 +261,7 @@ mod tests {
         let path = base.join("instance.sock");
         let before = super::bind(&path).map(drop);
         // What a volume without 8.3 names has: the folder with its long name alone. Only an administrator may take the short one.
-        let taken = std::process::Command::new("fsutil").args(["file", "setshortname"]).arg(&base).arg("").output().unwrap();
+        let taken = crate::process::command("fsutil").args(["file", "setshortname"]).arg(&base).arg("").output().unwrap();
         let after = super::bind(&path).map(drop);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir_all(&base);
