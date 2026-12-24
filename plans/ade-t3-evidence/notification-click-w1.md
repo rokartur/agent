@@ -62,5 +62,5 @@ Przebieg 51455641461 gałęzi `ade-win-review`: sześć testów po trzy razy, 18
 
 - Windows 11 na zwykłym komputerze: sprawdzono tylko obraz serwerowy z CI.
 - Windows po scaleniu gałęzi: `notice.rs` ma teraz naraz osobne powiadomienie o stanie i o wiadomości (838d589f, przebieg 51465713445) oraz zdejmowanie po kolei (9fcce7e1, przebieg 51455641461). Każda zmiana przeszła testy osobno, a złożony kod nie był jeszcze uruchomiony na Windows. Trzeba powtórzyć `e2e/system-notification.e2e.ts`.
-- Przebieg 51470226945 (main, 7847d412) nie ma tych poprawek ani `allow-toasts`. Pięć testów NTF-05 na Windows tam nie przeszło: w czterech powiadomienie nie pokazało się na ekranie w 30 s.
+- Przebieg 51470226945 (main, 7847d412) nie ma tych poprawek ani `allow-toasts`. Pięć testów NTF-05 na Windows tam nie przeszło: w każdym powiadomienie nie pokazało się na ekranie w 30 s.
 - macOS: kliknięcie prawdziwego banera. Wymaga zgody właściciela na powiadomienia dla pakietu testowego w Ustawieniach systemowych.
