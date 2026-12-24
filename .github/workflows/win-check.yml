@@ -118,6 +118,14 @@ jobs:
           workspaces: ade
           key: tauri
           save-if: false
+      - working-directory: ade/web
+        env:
+          PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+        run: |
+          echo "//npm.pkg.github.com/:_authToken=$PACKAGES_TOKEN" > ~/.npmrc
+          bun install --frozen-lockfile
+          bun run icons
+          mkdir -p dist && echo '<!doctype html>' > dist/index.html
       - name: Core
         run: cargo test --release --locked --no-fail-fast -p ade-core ${{ needs.plan.outputs.rust }}
       - name: Agent CLI
