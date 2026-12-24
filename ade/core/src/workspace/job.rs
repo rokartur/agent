@@ -25,6 +25,7 @@ pub struct Control {
     cancelled: Arc<AtomicBool>,
     limit: Option<Duration>,
     review_only: bool,
+    pull_request: bool,
     skip_automatic_setup: bool,
 }
 
@@ -36,9 +37,14 @@ impl Control {
         &self.cancelled
     }
 
-    /// A pull request may contain untrusted code. Keep cancellation, never inherit setup or shared files.
+    /// An isolated checkout: keep cancellation, never inherit setup or shared files.
     pub fn for_review(&self) -> Self {
         Self { review_only: true, ..self.clone() }
+    }
+
+    /// One of a pull request, whose files may be hostile: they never choose what the app starts there.
+    pub fn for_pull_request(&self) -> Self {
+        Self { pull_request: true, ..self.for_review() }
     }
 
     /// Restrict only T3 automatic actions. ADE's separately confirmed setup stays available.
@@ -474,6 +480,12 @@ pub fn run(creation: &Creation, root: &Path, layers: &Layers, consent: Option<&s
         let _writing = writing();
         let target = path.to_string_lossy();
         let sparse = &project.worktree.sparse;
+        let add = |checkout: &[&str]| -> Result<(), (Stage, String)> {
+            // The hooks may be the pull request's own (`workspace::pull_request`).
+            let hooks: &[&str] = if control.pull_request { &["-c", "core.hooksPath=/dev/null"] } else { &[] };
+            git(repo, &[hooks, &["worktree", "add"], checkout, &["-b", &branch, &target, &base]].concat()).map_err(|error| (Stage::Worktree, error))?;
+            if control.pull_request { pull_request::mark(path).map_err(|error| (Stage::Worktree, error)) } else { Ok(()) }
+        };
         if custom_layout.is_some() { /* The project already created and checked out this worktree. */
         } else if sparse.is_empty() && patterns.is_none() {
             #[cfg(target_os = "macos")]
@@ -483,10 +495,10 @@ pub fn run(creation: &Creation, root: &Path, layers: &Layers, consent: Option<&s
             if cloned {
                 emit(Event::Step { text: "Created worktree from an APFS copy-on-write checkout".into() });
             } else {
-                git(repo, &["worktree", "add", "-b", &branch, &target, &base]).map_err(|error| (Stage::Worktree, error))?;
+                add(&[])?;
             }
         } else {
-            git(repo, &["worktree", "add", "--no-checkout", "-b", &branch, &target, &base]).map_err(|error| (Stage::Worktree, error))?;
+            add(&["--no-checkout"])?;
             if let Some(patterns) = &patterns {
                 apply_patterns(path, patterns).map_err(|error| (Stage::Worktree, error))?;
             } else {
@@ -554,6 +566,9 @@ pub fn run(creation: &Creation, root: &Path, layers: &Layers, consent: Option<&s
         }
     } else if control.review_only {
         emit(Event::Step { text: "Isolated checkout: skipped setup, shared files, local copies and submodules.".into() });
+        if control.pull_request {
+            emit(Event::Step { text: "The cleanup and settle scripts do not run in a pull request's checkout.".into() });
+        }
     } else if !setup.is_empty() {
         emit(Event::Step { text: "Skipped the setup script: it is not approved.".into() });
     }
@@ -700,13 +715,17 @@ pub struct Settled {
 }
 
 /// Runs the approved `runOnSettle` actions of the project in the worktree `dir`, one after another; one that fails
-/// does not stop the next. Never in the repository's own checkout.
+/// does not stop the next. Never in the repository's own checkout, nor in a pull request's.
 pub fn run_settle(root: &Path, dir: &Path, layers: &Layers, control: &Control, log: &mut Log) -> Result<Settled, String> {
     let repo = repo_of(dir)?;
     let project = ProjectFile::read(&repo, layers)?;
     let top = git(dir, &["rev-parse", "--show-toplevel"])?;
     let main = same_dir(Path::new(&top), &repo);
     let mut settled = Settled { results: Vec::new(), stop: project.actions.iter().filter(|action| action.stop_on_settle).map(|action| action.id.clone()).collect() };
+    if pull_request::of(dir).is_some() {
+        log.line("Skipped the settle scripts: this is a pull request's checkout.");
+        return Ok(settled);
+    }
     for action in project.actions.iter().filter(|action: &&Action| action.run_on_settle) {
         let name = action.name.clone();
         if main {

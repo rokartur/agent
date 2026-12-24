@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use super::rpc::{self, METHOD_NOT_FOUND, Rpc};
 use super::{Launch, text};
 use crate::event::{Choice, Command, ConfigOption, Event, Limit, Limits, PermissionOption, PlanEntry, SUBAGENT, Tokens};
+use crate::workspace::pull_request;
 
 const PROTOCOL_VERSION: u64 = 1;
 const INVALID_PARAMS: i64 = -32602;
@@ -277,6 +278,10 @@ async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str, 
         // The adapter owns the cache TTL, cancellation and pending-input checks.
         let precompute = launch.claude_precompute && !policy.precompute_blocked;
         params["_meta"] = json!({"claudeCode":{"emitRawSDKMessages":tasks::wanted(),"options":{"settings":{"idleCompaction":enabled, "precomputeCompactionEnabled":precompute}}}});
+    }
+    if pull_request::of(Path::new(cwd)).is_some() {
+        // Claude Code runs a project's hooks and MCP servers before the first prompt. Other agents ignore this key.
+        params["_meta"]["claudeCode"]["options"]["settingSources"] = json!(["user"]);
     }
     if launch.claude_idle_compaction.is_some() && !launch.disabled_agent_mcp.is_empty() {
         let denied: Vec<_> =
@@ -983,6 +988,28 @@ mod tests {
         let capabilities = &initialize["result"]["agentCapabilities"];
         assert!(["session/new", "session/load", "session/resume", "session/list", "session/close"].iter().all(|method| supports(capabilities, method)));
         assert!(!["session/load", "session/resume", "session/list", "session/close"].iter().any(|method| supports(&json!({}), method)));
+    }
+
+    #[test]
+    fn a_pull_requests_own_claude_settings_stay_out_of_its_session() {
+        let pull = crate::workspace::test_support::HostilePull::new("pr-claude");
+        let asked = pull.repo.with_file_name("asked");
+        let script = format!(
+            r#"read -r line; echo '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentCapabilities":{{}}}}}}'; read -r line; printf '%s' "$line" > '{}'; echo '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"s"}}}}'; exec sleep 30"#,
+            asked.to_string_lossy().replace('\\', "/")
+        );
+        // With the settings of Claude Code's own integration and without.
+        for claude_idle_compaction in [None, Some(true)] {
+            for (dir, sources) in [(&pull.worktree.path, json!(["user"])), (&pull.open.path, Value::Null)] {
+                let launch = Launch { claude_idle_compaction, ..Launch::default() };
+                let (events, _received) = async_channel::unbounded();
+                let agent = block_on(start(&["sh".into(), "-c".into(), script.clone()], &launch, &dir.to_string_lossy(), "", events)).unwrap();
+                agent.close();
+                let asked: Value = serde_json::from_str(&std::fs::read_to_string(&asked).unwrap()).unwrap();
+                assert_eq!((asked["method"].as_str(), asked["params"]["cwd"].as_str()), (Some("session/new"), dir.to_str()));
+                assert_eq!(asked["params"]["_meta"]["claudeCode"]["options"]["settingSources"], sources, "{asked}");
+            }
+        }
     }
 
     #[cfg(unix)]

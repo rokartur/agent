@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -9,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use serde_json::{Value, json};
 
 use crate::event::Event;
+use crate::workspace::pull_request;
 
 pub const METHOD_NOT_FOUND: i64 = -32601;
 
@@ -63,6 +65,11 @@ impl Rpc {
     /// passes each message to `route`.
     pub fn spawn(command: &[String], cwd: &str, env: &[(String, String)]) -> Result<(Rpc, ChildStdout), String> {
         let (program, args) = command.split_first().ok_or("The agent command is empty.")?;
+        for (script, name) in [("ade-pi.mjs", "Pi"), ("ade-muse.mjs", "Muse Code")] {
+            if args.first().is_some_and(|arg| Path::new(arg).file_name().is_some_and(|file| file == script)) {
+                pull_request::refuse(Path::new(cwd), name)?;
+            }
+        }
         let env = super::secrets(env)?;
         #[cfg(target_os = "macos")]
         crate::prepare_spawn();
@@ -93,20 +100,18 @@ impl Rpc {
                 command_line.env_remove(name);
             }
         }
+        command_line.args(args).envs(env);
+        if pull_request::start_in(&mut command_line, Path::new(cwd)).is_some() {
+            // The sessions name their folder themselves. Its settings, plugins and tools stay out where an agent has a
+            // switch for them: OpenCode this one, the SDK of `ade-grok.mjs` the other.
+            command_line.env("OPENCODE_DISABLE_PROJECT_CONFIG", "1").env("ADE_PULL_REQUEST", "1");
+        }
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command_line, 0);
         // A hidden console of its own: an interrupt its tools send to their whole console then ends no other agent.
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut command_line, windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-        let mut child = command_line
-            .args(args)
-            .envs(env)
-            .current_dir(cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .map_err(|error| format!("Cannot start {}: {error}", command.join(" ")))?;
+        let mut child = command_line.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().map_err(|error| format!("Cannot start {}: {error}", command.join(" ")))?;
         #[cfg(unix)]
         GROUPS.lock().unwrap().push(child.id() as i32);
         #[cfg(windows)]

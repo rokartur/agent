@@ -325,7 +325,7 @@ pub(crate) async fn prepare(app: &AppHandle, project: &str, pick: Pick, id: &str
             prepared.work = Some(Box::new(move |control, log, emit| {
                 let review;
                 let control = if review_only {
-                    review = control.for_review();
+                    review = control.for_pull_request();
                     &review
                 } else {
                     control

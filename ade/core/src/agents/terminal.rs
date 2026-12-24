@@ -29,6 +29,7 @@ fn start_named(command: &[String], launch: &Launch, cwd: &str, resume: &str, eve
     let Some(program) = command.first() else {
         return Err("The terminal agent command is empty.".into());
     };
+    crate::workspace::pull_request::refuse(Path::new(cwd), &format!("{program} in a terminal"))?;
     let mut env = super::secrets(&launch.env)?;
     let start = super::how_to_start(program, &env);
     env.extend(start.env.iter().map(|(key, value)| (key.to_string(), value.to_string())));

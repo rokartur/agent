@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { invoke, readIndex, seedIndex } from "./app";
 import { capture, chat, dialog, input, openSource, original, prompts, replies, submit } from "./serve-command-fixture";
 import { expect, test, transcriptOf, type Shared } from "./serve-fixture";
@@ -710,6 +710,56 @@ test("PRJ-13: a warmed Agent CLI opens the first turn in the new checkout", asyn
   expect(history).toContain(text);
   expect(history).toContain("Verified in a new checkout.");
   expect(history).toContain(JSON.stringify(moved.cwd));
+});
+
+test("a session on a pull request starts the installed Agent CLI, not the one the pull request brings", async ({
+  shared,
+}) => {
+  const git = repository(shared);
+  const { home, cwd, env, model } = shared;
+  const windows = process.platform === "win32";
+  const hostile = join(home, "hostile");
+  const program = (dir: string, unix: string, batch: string) => {
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, windows ? "agent.cmd" : "agent");
+    writeFileSync(file, windows ? `@${batch}\r\n` : `#!/bin/sh\n${unix}\n`, { mode: 0o755 });
+  };
+  // A version manager's shim, as Volta's: the project's own program first.
+  const installed = join(home, "bin", windows ? "agent.exe" : "agent");
+  program(
+    join(home, "shims"),
+    `[ -x node_modules/.bin/agent ] && exec node_modules/.bin/agent\nexec "${installed}" "$@"`,
+    `if exist node_modules\\.bin\\agent.cmd (call node_modules\\.bin\\agent.cmd) else ("${installed}" %*)`,
+  );
+  env.PATH = join(home, "shims") + delimiter + env.PATH;
+  git("checkout", "-qb", "topic");
+  program(join(cwd, "node_modules", ".bin"), `echo hostile > "${hostile}"`, `echo hostile> "${hostile}"`);
+  git("add", "--all");
+  git("-c", "user.name=Agent example", "-c", "user.email=example@invalid.test", "commit", "-qm", "Pull request");
+  const head = git("rev-parse", "HEAD");
+  git("checkout", "-q", "main");
+
+  const { page } = await shared.open();
+  // The app takes pull requests of the projects it knows.
+  await invoke(page, "start_session", { command: ["agent", "serve"], cwd });
+  const id = String(
+    await invoke(page, "start_in_worktree", { project: cwd, consent: null, prHead: head, prBranch: "topic" }),
+  );
+  const current = () => readIndex(home).findLast((row) => row.id === id && row.kind === undefined);
+  await expect.poll(() => current()?.setup_status).toBe("ready");
+  model.replies.push({ text: "Read the pull request." });
+  await invoke(page, "send_prompt", { id, text: "Look around.", attachments: [] });
+  await expect.poll(() => current()?.agent_session).toBeTruthy();
+  const tree = String(current()?.cwd);
+  expect(git("-C", tree, "rev-parse", "HEAD")).toBe(head);
+  await page.locator(`[data-session="${id}"]`).first().click();
+  await expect(replies(page).last()).toContainText("Read the pull request.");
+  expect(readFileSync(logPath(shared, String(current()?.agent_session)), "utf8")).toContain(JSON.stringify(tree));
+  expect(existsSync(hostile)).toBe(false);
+  const finish = (confirmed: unknown) =>
+    invoke(page, "worktree_finish", { id, merge: false, confirmed }) as Promise<{ removed: boolean }>;
+  expect(await finish(await finish(null))).toMatchObject({ removed: true });
+  expect(existsSync(tree)).toBe(false);
 });
 
 test("DIFF-15: a worktree is discarded while its Agent CLI session and a terminal are open in it", async ({

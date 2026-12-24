@@ -95,7 +95,7 @@ async function open(id, selected) {
       cwd,
       store,
       autoReview,
-      settingSources: [...(full ? ["project"] : []), "user", "team", "mdm", "plugins"],
+      settingSources: [...(full && !process.env.ADE_PULL_REQUEST ? ["project"] : []), "user", "team", "mdm", "plugins"],
       sandboxOptions: { enabled: !full && process.platform !== "win32" },
       enableAgentRetries: true,
     },

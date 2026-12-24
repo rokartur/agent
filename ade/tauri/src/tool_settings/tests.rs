@@ -429,7 +429,11 @@ fn trust_of_a_worktree_is_its_main_checkout() {
     write(&admin.join("gitdir"), &format!("{}\n", worktree.join(".git").display()));
     assert_eq!(skills::trust_root(&worktree.join("src")), dirs.project);
     set_trust(&dirs.home, &worktree, true).unwrap();
-    assert!(skills::is_trusted(&files::strings(&read(&settings_path(&dirs.home))["trusted_projects"]), &dirs.project));
+    let trusted = files::strings(&read(&settings_path(&dirs.home))["trusted_projects"]);
+    assert!(skills::is_trusted(&trusted, &dirs.project) && skills::is_trusted(&trusted, &worktree));
+    // A pull request's worktree has only its own.
+    std::fs::create_dir(admin.join("agent-pull-request")).unwrap();
+    assert!(!skills::is_trusted(&trusted, &worktree) && skills::trust_root(&worktree) == worktree);
 }
 
 #[test]

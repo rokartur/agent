@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use super::{acp, text};
 use crate::event::{Event, Tokens};
 use crate::local_socket;
+use crate::workspace::pull_request;
 
 /// `PROTOCOL` of `cli/src/tui/wire.rs`, which refuses a client of another one.
 const PROTOCOL: u64 = 5;
@@ -681,7 +682,9 @@ fn launch(home: &Path, command: &[String], cwd: &str, resume: &str, env: &[(Stri
         // The server writes why it stopped to its log, next to its socket.
         if !alive(pid) {
             let log = std::fs::read_to_string(socket(home, pid).with_extension("log")).unwrap_or_default();
-            return Err(format!("{program} serve stopped before it listened. {}", log.trim()));
+            // An Agent CLI without `--cwd` refuses it before it has a log.
+            let why = if log.trim().is_empty() && pull_request::of(Path::new(cwd)).is_some() { "A pull request's worktree needs a newer Agent CLI. Update it and try again." } else { log.trim() };
+            return Err(format!("{program} serve stopped before it listened. {why}"));
         }
         if Instant::now() > deadline {
             return Err(format!("{program} serve {pid} did not listen within {} s.", START_TIMEOUT.as_secs()));
@@ -720,19 +723,18 @@ pub fn isolated(program: &str) -> Command {
 
 /// sh starts the server in the background and exits, so the server is no child of the window and outlives it.
 #[cfg(unix)]
-fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(String, String)>) -> Result<u32, String> {
-    let output = isolated("/bin/sh")
-        .envs(env)
-        .args([
-            "-c",
-            r#"command -v -- "$0" >/dev/null || exit 127
+pub(crate) fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(String, String)>) -> Result<u32, String> {
+    let mut command = isolated("/bin/sh");
+    command.envs(env).args([
+        "-c",
+        r#"command -v -- "$0" >/dev/null || exit 127
 "$0" serve "$@" </dev/null >/dev/null 2>&1 & echo $!"#,
-            program,
-        ])
-        .args(args)
-        .current_dir(cwd)
-        .output()
-        .map_err(|error| format!("Cannot start {program} serve: {error}"))?;
+        program,
+    ]);
+    if let Some(found) = pull_request::start_in(&mut command, Path::new(cwd)) {
+        command.arg("--cwd").arg(found.dir);
+    }
+    let output = command.args(args).output().map_err(|error| format!("Cannot start {program} serve: {error}"))?;
     if output.status.code() == Some(127) {
         return Err(format!("Cannot start {program} serve: {program} was not found on PATH."));
     }
@@ -741,17 +743,17 @@ fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(String, Strin
 
 /// A child outlives the window on Windows; on a hidden console of its own, as `agent serve` starts its own servers.
 #[cfg(windows)]
-pub(super) fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(String, String)>) -> Result<u32, String> {
+pub(crate) fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(String, String)>) -> Result<u32, String> {
     use std::os::windows::process::CommandExt as _;
     use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
     let start = super::how_to_start(program, &env);
-    let child = super::onepassword::child_command(&start.program)
-        .args(start.args)
-        .envs(start.env.iter().copied())
-        .envs(env)
-        .arg("serve")
+    let mut command = super::onepassword::child_command(&start.program);
+    command.args(start.args).envs(start.env.iter().copied()).envs(env).arg("serve");
+    if let Some(found) = pull_request::start_in(&mut command, Path::new(cwd)) {
+        command.arg("--cwd").arg(found.dir);
+    }
+    let child = command
         .args(args)
-        .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
