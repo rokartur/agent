@@ -146,6 +146,8 @@ fn open(app: &AppHandle, file: &File, job: &Job) -> Result<String, String> {
                 "" => None,
                 about => Some(app.state::<Mutex<Store>>().lock().unwrap().session(about).ok_or("The session it is about was deleted.")?),
             };
+            // A look changes nothing, so it makes no worktree either.
+            let bot = &Bot { worktree: bot.worktree && !job.look, ..bot.clone() };
             make_session(app, bot, &id, Place { project: &job.project, worktree: job.worktree, beside: beside.as_ref() }, &job.title, &job.links)?;
         }
         id
@@ -191,6 +193,13 @@ pub fn make_session(app: &AppHandle, bot: &Bot, id: &str, place: Place, title: &
         return Err(format!("{project} is not a folder on this computer."));
     }
     let command = if bot.command.is_empty() { super::default_command() } else { bot.command.clone() };
+    {
+        // The bot's model and mode start its agent before a first prompt could be refused.
+        let store = app.state::<Mutex<Store>>();
+        let store = store.lock().unwrap();
+        crate::environments::require_local_host(&store.root)?;
+        crate::providers::require_enabled(&store, &command, beside.map_or(project, SessionMeta::project))?;
+    }
     let mut meta = if worktree {
         if project.is_empty() {
             return Err("A worktree needs a project. Choose one for the bot or for this job.".into());

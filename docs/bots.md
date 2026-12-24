@@ -97,7 +97,7 @@ A bot can look for work on its own. Choose how often under **More options → Lo
 
 It goes by its role, instructions and memory, and offers up to three jobs in the Inbox. **Start** runs one, **Not now** drops it. A look that finds nothing makes no message. The looks of a bot are one conversation, so it knows what it offered before. A new one begins when you move the bot to another project, archive the conversation, or work in it when the next look is due.
 
-- A look changes nothing. Its bot tools only read, and its agent works in plan mode, which blocks edits and commands that change something, also for a bot with full access. An agent without a plan mode cannot look for work. The conversation stays in plan mode: choose another mode before you give it work there.
+- A look changes nothing. Its bot tools only read, and its agent works in plan mode, which blocks edits and commands that change something, also for a bot with full access. It makes no worktree: it reads the project's own folder. An agent without a plan mode cannot look for work. The conversation stays in plan mode: choose another mode before you give it work there.
 - In the mode **Ask**, the agent asks you for each command and tool of a look. Choose **Auto** or **Full access** for a bot that should look alone.
 - It does not look again while it works, or while a suggestion or a failure waits for you.
 - Looks count toward its tokens and dollars in 24 hours. Pause the bot or turn on **Read-only bots** to stop them.
