@@ -2338,6 +2338,7 @@ fn prepare(app: &AppHandle, id: &str) -> Result<(SessionMeta, Launch, Arc<Live>)
     let meta = store.session(id).ok_or_else(|| format!("no session {id}"))?;
     require_unarchived(&meta)?;
     let meta = crate::providers::follow_codex_login(&mut store, &app.state::<Sessions>(), meta)?;
+    crate::worktrees::mark_earlier_pull_request(&store, &meta);
     let live = live(app, &store, id)?;
     let (command, launch) = launch_for_session(app, &store, &meta, &live)?;
     Ok((SessionMeta { command, ..meta }, launch, live))

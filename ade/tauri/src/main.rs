@@ -336,6 +336,7 @@ fn main() {
         std::process::exit(1);
     }
     secret_provider::configure(&store);
+    store.sessions().iter().for_each(|session| worktrees::mark_earlier_pull_request(&store, session));
     let clients = client_access::ClientAccess::open(&root);
     if let Err(error) = clients.apply_policy(&store.policy) {
         eprintln!("Cannot enforce managed client policy: {}", ade_core::log::redact(&error));

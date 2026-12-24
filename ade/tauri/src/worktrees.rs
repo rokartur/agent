@@ -299,6 +299,39 @@ impl Checkout {
     }
 }
 
+/// Whether 0.1.160 or 0.1.161 made the worktree of session `meta` for a pull request. What they left is this line in the
+/// session's own record. A subagent's has it too, but its worktree is the project's.
+fn made_for_pull_request(store: &Store, meta: &SessionMeta) -> bool {
+    let mut next = Some(meta.clone());
+    // A fork continues what its source works on, and there may be a fork of a fork.
+    for _ in 0..100 {
+        let Some(meta) = next else { break };
+        let folder = Path::new(&meta.cwd).file_name().unwrap_or_default().to_string_lossy().into_owned();
+        // Only while the session is where the app put it: it may have moved to a folder of the user's.
+        let own = folder == meta.id;
+        if own && meta.parent.is_empty() && !meta.extra.contains_key("setup_layout") && meta.worktree_setup.iter().any(|line| line.starts_with("Isolated checkout: ")) {
+            return true;
+        }
+        if meta.side || !(own || folder.ends_with(&format!("-fork-{}", meta.id))) {
+            break;
+        }
+        next = store.session(&meta.forked_from);
+    }
+    false
+}
+
+/// Marks the worktree of session `meta` when an earlier version made it for a pull request: those knew no mark.
+pub(crate) fn mark_earlier_pull_request(store: &Store, meta: &SessionMeta) {
+    let worktree = Path::new(&meta.cwd);
+    if made_for_pull_request(store, meta)
+        && worktree.is_dir()
+        && workspace::pull_request::of(worktree).is_none()
+        && let Err(error) = workspace::pull_request::mark(worktree)
+    {
+        eprintln!("ade: could not protect the pull request's worktree {}: {error}", worktree.display());
+    }
+}
+
 pub(crate) async fn prepare(app: &AppHandle, project: &str, pick: Pick, id: &str, consent: Option<String>, checkout: Checkout) -> Result<Prepared, String> {
     valid_id(id)?;
     let dir = project_dir(project)?;
@@ -351,9 +384,7 @@ pub(crate) async fn prepare(app: &AppHandle, project: &str, pick: Pick, id: &str
             }));
         } else {
             let creation = Creation { repo: PathBuf::from(view.repo), path, name: id, start_from: view.start_from };
-            prepared.work = Some(Box::new(move |control, log, emit| {
-                job::finish(job::run(&creation, &root, &layers, consent.as_deref(), &checkout.control(control), log, emit), log)
-            }));
+            prepared.work = Some(Box::new(move |control, log, emit| job::finish(job::run(&creation, &root, &layers, consent.as_deref(), &checkout.control(control), log, emit), log)));
         }
         Ok(prepared)
     })
@@ -890,6 +921,45 @@ mod tests {
             job::run(&creation, &workspace::test_support::app_root(&repo), &Layers::default(), None, &control, &mut Log::none(), &mut |_| {}).unwrap();
             assert_eq!(workspace::pull_request::of(&creation.path).is_some(), marked, "{id}");
         }
+    }
+
+    #[test]
+    fn the_worktrees_0_1_160_made_for_pull_requests_are_marked_and_no_others() {
+        let home = tempfile::tempdir().unwrap();
+        let mut store = Store::open(home.path()).unwrap();
+        let repo = workspace::test_support::repo("earlier-pulls");
+        // As these versions recorded it.
+        let isolated = vec!["Creating ade/x".to_string(), "Isolated checkout: skipped setup, shared files, local copies and submodules.".into()];
+        let mut session = |id: &str, folder: &str, change: &dyn Fn(&mut SessionMeta)| {
+            let path = repo.with_file_name(folder);
+            if !path.exists() {
+                workspace::git(&repo, &["worktree", "add", "--quiet", "-b", folder, &path.to_string_lossy()]).unwrap();
+            }
+            let mut meta = SessionMeta { id: id.into(), cwd: path.to_string_lossy().into_owned(), project: repo.to_string_lossy().into_owned(), ..SessionMeta::default() };
+            change(&mut meta);
+            store.save_session(meta).unwrap();
+        };
+        let from = |source: &'static str| move |meta: &mut SessionMeta| meta.forked_from = source.into();
+        session("pull", "pull", &|meta| meta.worktree_setup = isolated.clone());
+        session("fork", "fork", &from("pull"));
+        session("served", "repo-fork-served", &from("fork"));
+        session("ordinary", "ordinary", &|meta| meta.worktree_setup = vec!["Creating ade/ordinary".into()]);
+        session("ordinary-fork", "ordinary-fork", &from("ordinary"));
+        session("child", "child", &|meta| (meta.worktree_setup, meta.parent) = (isolated.clone(), "ordinary".into()));
+        session("moved", "mine", &|meta| meta.worktree_setup = isolated.clone());
+        session("moved-fork", "moved-fork", &from("moved"));
+        session("beside", "mine", &from("pull"));
+        session("layout", "layout", &|meta| {
+            meta.worktree_setup = isolated.clone();
+            meta.extra.insert("setup_layout".into(), true.into());
+        });
+        let sessions = store.sessions();
+        for _ in 0..2 {
+            sessions.iter().for_each(|meta| mark_earlier_pull_request(&store, meta));
+        }
+        let mut marked: Vec<_> = sessions.iter().filter(|meta| workspace::pull_request::of(Path::new(&meta.cwd)).is_some()).map(|meta| meta.id.as_str()).collect();
+        marked.sort();
+        assert_eq!(marked, ["fork", "pull", "served"]);
     }
 
     fn job(id: &str) -> Job {
