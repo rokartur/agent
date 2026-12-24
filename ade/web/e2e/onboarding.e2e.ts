@@ -243,6 +243,49 @@ test("WIN-34: Cancel stops an install that is still running", async ({ launch })
   await app.quit();
 });
 
+test("DOC-01: on Windows a folder the installer adds to the saved PATH counts without a restart", async ({
+  launch,
+}) => {
+  test.skip(process.platform !== "win32" || !process.env.CI, "Changes the user's saved PATH: only for a CI runner.");
+  const key = "[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)";
+  const read = `${key}.GetValue('Path', '', 'DoNotExpandEnvironmentNames')`;
+  const powershell = (script: string, value = "") =>
+    execFileSync("powershell.exe", ["-NoProfile", "-Command", script], {
+      encoding: "utf8",
+      env: { ...process.env, ADE_TEST_PATH: value },
+    });
+  // As install.ps1 does: the folder goes to the end of the saved PATH, not to that of any running program.
+  const fake = setUp({
+    npm: `echo "$*" >> "$ADE_TEST_DIR/npm.log"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$ADE_TEST_DIR/add.ps1"`,
+  });
+  const added = join(fake.home, "added");
+  mkdirSync(added);
+  for (const [name, body] of [
+    ["claude", CLAUDE],
+    ["claude-agent-acp", `echo "claude-agent-acp 0.5.0"`],
+  ] as const) {
+    writeFileSync(join(added, name), `#!/bin/sh\n${body}\n`);
+    runOnWindows(join(added, name), name);
+  }
+  writeFileSync(join(fake.dir, "add.ps1"), `${key}.SetValue('Path', "$(${read});${added}", 'ExpandString')\n`);
+  const saved = powershell(`[Console]::Out.Write(${read})`);
+  try {
+    const app = await launch(fake.home, fake.env);
+    await expect.poll(() => route(app.page), { timeout: 20_000 }).toBe("#/welcome");
+    const setUpClaude = agents(app.page).getByRole("button", { name: "Set up Claude Code" });
+    await expect(setUpClaude).toHaveAttribute("title", `Runs ${CLAUDE_INSTALL}`);
+    await setUpClaude.click();
+    // The programs are there only through the new folder. The row goes on to the sign-in in the same window.
+    const steps = agents(app.page).getByRole("list", { name: "Set up Claude Code" });
+    await expect(steps.getByRole("button", { name: "Open claude.ai" })).toBeVisible({ timeout: 30_000 });
+    expect(fake.lines("npm.log")).toHaveLength(1);
+    await app.quit();
+  } finally {
+    powershell(`${key}.SetValue('Path', $env:ADE_TEST_PATH, 'ExpandString')`, saved);
+  }
+});
+
 test("WIN-33: the sign-in page opens only on a click, and the pasted code signs Claude Code in", async ({ launch }) => {
   const fake = setUp({ claude: CLAUDE, "claude-agent-acp": `echo "claude-agent-acp 0.5.0"` });
   const app = await launch(fake.home, fake.env);

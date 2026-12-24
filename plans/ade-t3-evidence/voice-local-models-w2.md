@@ -4,14 +4,14 @@
 
 Wiersz: VOX-03
 
-Data: 2026-12-23
+Data: 2026-12-24
 
-Rewizja: gałąź `ade-w2-voice`, commity `1bc8ede4`, `78377c17` i `2ba5e16f` (ostatni zmienia tylko CI). Aplikacja 0.1.138.
+Rewizja: gałąź `ade-w2-voice`, commity `1bc8ede4`, `78377c17` i `2ba5e16f` (ostatni zmienia tylko CI). Aplikacja 0.1.138. Przebiegi w CI: 0e5d347d i 1bd2e805.
 
 - macOS arm64 (Mac Studio), podpisana paczka debug, program `ade-tauri` SHA-256 `f0a37d0bcd080637a8aa5aabc71f77ca6d76b36741b81a99b40b8aa2f67c9507`.
 - Linux arm64 (Docker, bez sieci w fazie testu), paczka release `ADE-linux-aarch64.tar.gz` SHA-256 `ded91c9e424655ad88a8d8eee6cdd4b8f9eb06e0e07880e3e7d9576ea75aa66f`, program `ade-tauri` SHA-256 `1aa0b57d1c9613f715e4bd9052b688e4fe578dfc87a0521c5d00fac4095dc4eb`, zbudowana z tych samych źródeł przed commitem.
 
-Wynik: spełnione na macOS arm64 i Linuksie arm64, razem z przypadkiem brzegowym. Windows czeka na CI.
+Wynik: spełnione na macOS, Linuksie i Windows, razem z przypadkiem brzegowym. Import prawdziwych plików w oknie aplikacji sprawdzono tylko na macOS.
 
 Test: [`voice.e2e.ts`](../../ade/web/e2e/voice.e2e.ts) (testy `VOX-03`), [`voice-settings.test.tsx`](../../ade/web/src/voice-settings.test.tsx), testy Rust `speech::transcriber`, `speech::models` i `speech::tests` w `ade-tauri`.
 
@@ -53,6 +53,12 @@ Silnik `transcribe-cpp` 0.6.0 i dołączone do niego ggml, miniz i Silero VAD: M
 - Web: vitest 2931 (2 pominięte), `tsc`, oxlint i oxfmt czyste.
 - Wcześniej jeden test Rust nie przeszedł: wybranie Moonshine przepisywało `settings.json` CLI, choć żaden klucz się nie zmieniał. Poprawiono kod i powtórzono całość. Pierwsza budowa na Linuksie skończyła się brakiem pamięci przy limicie 7 GB; przy 10 GB przeszła.
 
+### Przebiegi w CI, 2026-12-24
+
+- `voice.e2e.ts`: „the Voice page lists this home's models, and the one chosen there is the CLI's voice_model”, „VOX-03: parakeet.onnx cannot be imported, with the formats that can”, to samo dla `ParakeetEncoder.mlmodelc` i `canary.safetensors` oraz „VOX-03: the four families are filtered by language, and one the CLI cannot run is the app's choice alone”. Przeszły na macOS 26 arm64 i Ubuntu 24.04 x86-64 (przebieg 51427270660, rewizja 0e5d347d) oraz na Windows Server 2025 (przebieg 51465713445, kod 1bd2e805). Pliki modeli są w nich zastępcze.
+- Windows x86-64, krok „Speech models of the packaged app” przebiegu 51427270660: `a_built_app_transcribes_speech_with_real_models` przeszedł w 3,72 s. Silnik spakowanej aplikacji rozpoznał nagranie `jfk.wav` prawdziwym Moonshine tiny i Whisper tiny-q5_1, o sumach SHA-256 z tabeli wyżej.
+- Cache Handy i Hugging Face: `handy_and_hf_are_verified_before_the_local_copy_is_published` i `a_gguf_model_is_looked_for_where_handy_and_hf_keep_it` przeszły na trzech systemach w przebiegu 51427270660. Drugi szuka modelu także w `AppData/Roaming/com.pais.handy/models`. Oba odrzucają plik o złej sumie, a pierwszy też Core ML, ONNX i MLX. Pliki są zastępcze.
+
 ### Co było symulowane
 
 - Mikrofon: zastępczy `ffmpeg` z nagraniem z `say`.
@@ -62,5 +68,6 @@ Silnik `transcribe-cpp` 0.6.0 i dołączone do niego ggml, miniz i Silero VAD: M
 
 ### Czego nie sprawdzono
 
-- Windows: testy są przygotowane, ale nie zostały uruchomione. Krok „Speech models of the packaged app” w `tauri.yml` rozpoznaje nagranie prawdziwym Moonshine i Whisperem w paczce, a `voice.e2e.ts` sprawdza stronę.
-- Procesorów x86-64. Modele potrzebują AVX2; bez niego aplikacja ma pokazać „This model needs a processor with AVX2.”, ale nie sprawdzono tego na takim komputerze.
+- Importu i pobrania prawdziwego modelu z okna aplikacji na Linuksie i Windows. Kod kopiujący i sprawdzający plik jest wspólny, a jego testy Rust przeszły na trzech systemach.
+- Prawdziwego modelu na Linuksie x86-64.
+- Procesora bez AVX2. Aplikacja ma pokazać na nim „This model needs a processor with AVX2.”.

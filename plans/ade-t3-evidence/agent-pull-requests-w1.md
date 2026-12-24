@@ -8,11 +8,11 @@ Co było symulowane: hosty i agent. Zamiast `gh` i `glab` działał nagrany klie
 
 Wiersz: FORGE-13
 
-Data: 2026-12-23
+Data: 2026-12-24
 
-Rewizja: 94a2f350 (zawiera 60c6aeb2, 214e2abc i 78553f22)
+Rewizja: 0e5d347d w CI na macOS i Ubuntu 24.04, 1bd2e805 w CI na Windows Server 2025, 94a2f350 (zawiera 60c6aeb2, 214e2abc i 78553f22) na Studio
 
-Wynik: spełniony na macOS, Windows czeka na CI. `agent-pull-requests.e2e.ts`: 7 zaliczonych, 1 pominięty (wymaga zainstalowanego Codeksa, `ADE_REAL_CODEX`). Testy jednostkowe ade-tauri 1667/1667.
+Wynik: spełniony na macOS, Linuksie i Windows (przebiegi CI niżej). Na Studio `agent-pull-requests.e2e.ts`: 7 zaliczonych, 1 pominięty (wymaga zainstalowanego Codeksa, `ADE_REAL_CODEX`). Testy jednostkowe ade-tauri 1667/1667.
 
 Test: `bunx playwright test agent-pull-requests.e2e.ts` (testy z „FORGE-13” w nazwie), `cargo test -p ade-tauri --locked` (`forge::agent::agent_tests`, `forge::tests`)
 
@@ -56,9 +56,20 @@ Poprawione po przeglądzie (214e2abc), sprawdzone testami Rust na nagranym `glab
 - Recenzja wysłana tylko w części mówiła agentowi „The rest is kept here; send it again.”, choć agent nie ma szkicu, więc wysłałby wszystko drugi raz. Teraz podaje kolejność części i każe wysłać tylko brakujące (`a_review_that_stops_halfway_tells_the_agent_not_to_post_it_all_again`).
 - Listy GitLaba kończyły się po cichu na 100 pozycjach. Teraz są czytane stronami, do 500 (`a_long_gitlab_list_is_read_in_pages_of_a_hundred`).
 
+## Przebiegi CI
+
+Na macOS i Ubuntu (51427270660) oraz na Windows (51465713445) przeszły w spakowanej aplikacji:
+
+- „FORGE-13: each of the 18 tools does its work through the bridge and names the host's command”,
+- „FORGE-13: on GitLab a failed job's log is read, the job starts again, and a moved head stops the merge”,
+- „FORGE-13: Bitbucket shortens a commit, and a guide, an approval, a merge and Work on PR still reach the whole one”,
+- „CHAT-42 FORGE-13: an agent's push waits on a card that names the hooks, and pushes only after Allow”.
+
+„FORGE-13: an installed Codex opens a pull request through Agent's server” był pominięty na każdym systemie, bo CI nie ma Codeksa. Wiersz nie wymaga konkretnego agenta. Testy Rust `forge::agent::agent_tests` (23) przeszły na macOS i Ubuntu. Na Windows się nie kompilują, bo używają skryptów powłoki.
+
 ## Różnice względem T3 Code
 
 - Narzędzia działają w repozytorium wątku. Nie ma `environmentId`, prywatnych PR, identyfikatora stosu w `pull_request_create`, `until` w obserwacji ani scalania `fast-forward`.
 - Przewodniki są tylko w pamięci aplikacji.
 - PR z forka w Bitbuckecie: gałęzi forka nie ma w `origin`, więc skrócony commit, którego brak lokalnie, nie zostanie pobrany i aplikacja odmówi z powodem. T3 Code ma to samo ograniczenie.
-- Nie wykonano próby z prawdziwym kontem ani na Windows. Do 78553f22 cały plik testu aplikacji był na Windows pomijany. Teraz biegnie na `windows-latest` w `tauri.yml`, ale jeszcze go tam nie uruchomiono.
+- Nie wykonano próby z prawdziwym kontem.

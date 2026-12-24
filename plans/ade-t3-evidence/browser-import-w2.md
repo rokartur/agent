@@ -3,9 +3,9 @@
 ## Kreator importu
 
 Wiersz: WEB-07
-Data: 2026-12-23
-Rewizja: gałąź `ade-w2-cookies`, baza `d5e2b573`, zmiany „read cookies from Chrome, Safari, Firefox, Zen and Helium”, „add a wizard that imports browser cookies”, „keep the window's native features beside a second page” i „skip a cookie that cannot be read instead of failing the import”. ADE 0.1.138. Wzorzec: T3 Code `3f4e5a218213c8885d9fe10f2c4478829385e5fc`.
-Wynik: Kreator działa w zbudowanej aplikacji na macOS (Apple Silicon) i na Linuksie ARM64 na profilach przygotowanych na potrzeby prób. Odmowa polityki działa na Linuksie w oknie i po stronie Rust. Otwarte pozostają Windows (CI) oraz próby na prawdziwym Safari i Chrome na macOS, które wymagają właściciela.
+Data: 2026-12-24
+Rewizja: gałąź `ade-w2-cookies`, baza `d5e2b573`, zmiany „read cookies from Chrome, Safari, Firefox, Zen and Helium”, „add a wizard that imports browser cookies”, „keep the window's native features beside a second page” i „skip a cookie that cannot be read instead of failing the import”. ADE 0.1.138. Przebiegi w CI: 0e5d347d i 1bd2e805. Wzorzec: T3 Code `3f4e5a218213c8885d9fe10f2c4478829385e5fc`.
+Wynik: Kreator i odmowa polityki działają w zbudowanej aplikacji na macOS, Linuksie i Windows, na profilach przygotowanych na potrzeby prób. Otwarte pozostają próby na prawdziwym Safari i Chrome na macOS, które wymagają właściciela.
 Test: `ade/web/e2e/browser-import.e2e.ts`, `ade/web/src/browser-import.test.tsx`, `ade/web/src/browser-settings.test.tsx`, testy `browser::import` w `ade-tauri`.
 
 | Paczka | Wersja | SHA-256 |
@@ -51,7 +51,7 @@ Próba z pierwszej paczki tej gałęzi (`95a4c790…3a25dc`), nie powtórzona po
 - Odmowę pliku Safari w aplikacji daje biblioteka testowa wczytana przez `DYLD_INSERT_LIBRARIES`. Zwraca EPERM, czyli błąd, na którym opiera się rozpoznanie braku dostępu. Test jednostkowy `safari_asks_for_full_disk_access_when_the_system_refuses_its_file` dostaje ten sam błąd od jądra, z `sandbox-exec`. Prawdziwego przełącznika w System Settings nikt nie zmieniał. Paczka z hardened runtime nie wczyta tej biblioteki, więc test jest tam pomijany.
 - Uruchomionego Firefoksa zastępuje proces pomocniczy i jego dowiązanie `lock`. Blokadę `fcntl` drugiego procesu sprawdza test jednostkowy.
 - Zen i Helium to profile przygotowane w ich folderach. Samych przeglądarek nie uruchamiano.
-- Test polityki zapisuje plik całego komputera. Działa tylko w kontenerze i w GitHub Actions. Na macOS nie był uruchomiony, bo zmieniłby ustawienia Studio.
+- Test polityki zapisuje plik całego komputera. Działa tylko w kontenerze i w GitHub Actions, także na macOS i Windows. Na Studio go nie uruchamiano, bo zmieniłby jego ustawienia.
 
 ### Znalezione i naprawione
 
@@ -59,7 +59,7 @@ Próba z pierwszej paczki tej gałęzi (`95a4c790…3a25dc`), nie powtórzona po
 - Po imporcie, a wcześniej także przy otwartej karcie przeglądarki, okno ma więcej niż jedną stronę. Tauri nie daje wtedy `WebviewWindow`. Odrzucało wybór folderu, SnapShots, import modelu głosu i logowanie ACP. Folder upuszczony na okno ginął, kliknięte powiadomienie nie wysuwało okna, a boty wysyłały powiadomienia także przy Agencie na wierzchu. Restart do aktualizacji nie widział odłączonej karty z otwartą stroną. Te miejsca pytają teraz o okno i jego własną stronę.
 - Próba kontrolna upuszczenia: paczka z tego samego drzewa, ale ze starym nasłuchem w `sidebar.tsx` i `composer-folder.ts` nie przeszła kroku upuszczenia po imporcie ani razu na 5 prób. Z poprawką przeszło 5 z 5. Upuszczenia na pole wiadomości po imporcie osobno nie sprawdzono, ma ten sam nasłuch. Wysunięcie okna po kliknięciu powiadomienia, ciszę botów i odłączoną kartę przy aktualizacji sprawdzono tylko w kodzie.
 - Jedno cookie z nazwą, wartością, ścieżką lub hostem spoza UTF-8 przerywało cały import z Firefoksa i Chrome. Teraz zostaje pominięte i policzone. Testy jednostkowe psują każde z tych pól osobno.
-- Baza na udziale sieciowym Windows miała adres, którego SQLite nie przyjmuje. Adres poprawiono, a test otwiera plik przez udział `\\127.0.0.1\C$`. Ten test działa tylko na Windows i jeszcze nie był uruchomiony.
+- Baza na udziale sieciowym Windows miała adres, którego SQLite nie przyjmuje. Adres poprawiono, a test otwiera plik przez udział `\\127.0.0.1\C$`. Ten test (`a_database_is_found_under_any_name_and_on_a_share`) przeszedł na Windows w przebiegu 51427270660.
 - Sprawdzenie kodu dla Windows wykryło nieużywany import, który zatrzymałby clippy w CI.
 
 ### Różnice wobec T3 Code
@@ -79,7 +79,25 @@ Próba z pierwszej paczki tej gałęzi (`95a4c790…3a25dc`), nie powtórzona po
 - W pierwszym przebiegu na Linuksie, przy obciążeniu Studio około 35, dwa testy `browser-import` przekroczyły czas: import z Firefoksa czekał na zamknięcie strony, a test Chrome na połączenie z aplikacją. W trzech następnych przebiegach to nie wróciło.
 - Linux ARM64: `fmt`, `clippy` i testy `ade-tauri` (1670) przeszły.
 
+### Przebiegi w CI, 2026-12-24
+
+`browser-import.e2e.ts`, paczki release zbudowane w tych przebiegach:
+
+| Test | macOS 26 arm64, 51427270660 | Ubuntu 24.04 x86-64, 51427270660 | Windows Server 2025, 51465713445 |
+|---|---|---|---|
+| „cookies come from Firefox into a new profile, without the partitioned ones, and into one there is” | przeszedł | przeszedł | przeszedł |
+| „cookies come from Zen, and the window goes on with all it did before” | przeszedł | przeszedł | przeszedł |
+| „a browser that runs is to be quit first, and one that quit is read without starting over” | przeszedł | przeszedł | przeszedł |
+| „Chrome's cookies open with the key its keychain has, and only once it has it” | przeszedł | przeszedł | pominięty: Chrome nie jest tam obsługiwany |
+| „Helium's cookies open with the key its keychain has, and only once it has it” | przeszedł | przeszedł | przeszedł |
+| „Safari's cookies come over but for the partitioned one” | przeszedł | nie dotyczy | nie dotyczy |
+| „Safari's cookies wait for Full Disk Access, and come once it is given” | przeszedł | nie dotyczy | nie dotyczy |
+| „a policy against it leaves no way to import, in the menu or past it” | przeszedł | przeszedł | przeszedł |
+
+Na Windows klucz Helium zawija prawdziwe DPAPI konta runnera, a „uruchomiona” przeglądarka to proces, który trzyma plik `parent.lock` na wyłączność. Test polityki zapisuje na runnerze prawdziwy plik polityki całego komputera i go usuwa.
+
+Testy Rust `browser::import` przeszły w przebiegu 51427270660 na trzech systemach. Na Windows są wśród nich `windows_unwraps_the_key_it_wrapped_for_this_user`, `on_windows_a_browser_runs_while_it_lets_nobody_else_open_its_files`, `each_browser_is_looked_for_where_its_system_keeps_it` i `a_windows_profile_opens_with_the_key_windows_wrapped_unless_it_is_sealed_to_the_browser`. Trzeci pilnuje też, że Chrome na Windows nie jest szukany, więc nie ma go w menu. Ostatni sprawdza odmowę dla klucza związanego z przeglądarką.
+
 ### Pozostaje
 
-1. Windows: `cargo test -p ade-tauri --release --locked` oraz `browser-import.e2e.ts` w `tauri.yml` na `windows-latest`. Pierwsza wersja plików importu przeszła lokalnie clippy dla `x86_64-pc-windows-msvc`. Po poprawkach tego nie powtórzono i żaden test na Windows nie był uruchomiony.
-2. Właściciel: import z prawdziwego Safari po włączeniu Full Disk Access i po jego cofnięciu oraz import z prawdziwego Chrome z pytaniem o pęk kluczy, na podpisanej paczce.
+Właściciel: import z prawdziwego Safari po włączeniu Full Disk Access i po jego cofnięciu oraz import z prawdziwego Chrome z pytaniem macOS o pęk kluczy, na podpisanej paczce.

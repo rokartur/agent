@@ -4,7 +4,7 @@
 
 Wiersz: AGT-04
 
-Data: 2026-12-23
+Data: 2026-12-23, przebiegi CI dopisane 2026-12-24
 
 Rewizja: 5fa61f17 (gałąź ade-w1-agents, baza d5e2b573), czyste drzewo. ADE 0.1.138, paczka debug Agent.app podpisana skryptem `ade/scripts/sign-tauri.sh`, SHA-256 programu `Contents/MacOS/ade-tauri` `2b1598e8f09167d9d201f250dd2cf8534133a2fb82bd128e80dc7558c87b4cb6`. CLI 0.1.159, SHA-256 `570a1b618dc884d7062e920a20f440865acf37297af4e9f6ca1fe4fed6e71a7e`. Mac Studio, macOS 27.3 ARM64. Odniesienie T3 Code 3f4e5a2.
 
@@ -12,7 +12,7 @@ Test: `ade/web/e2e/codex-chatgpt.e2e.ts` 2/2 w spakowanej aplikacji. Rust w `ade
 
 W pliku e2e po zbudowaniu paczki poprawiono tylko sam test: selektor banera, kolejność oczekiwań i atrapę, która brała historię za nowe polecenie. Po poprawkach oba testy przeszły dwa razy z rzędu. Aplikacja jest z podanej rewizji.
 
-Wynik: Na macOS zaliczone oba testy AGT-04 i wymienione testy Rust. Zostaje przebieg testów Rust na Windows w CI.
+Wynik: Na macOS zaliczone oba testy AGT-04 i wymienione testy Rust. Testy Rust zaliczone w CI na macOS, Linuksie i Windows. Na Linuksie drugi test e2e nie przeszedł i wykrył błąd aplikacji, poprawiony w `d914cfc8`. Zostaje powtórka tego pliku na Linuksie w CI na rewizji z tą poprawką.
 
 Kroki i to, co pokazał przebieg:
 
@@ -28,6 +28,14 @@ Przegląd i przebiegi wykryły trzy błędy, poprawione na tej gałęzi:
 - zmiana agenta (na przykład z Claude na Codex) przy włączonym połączeniu dopisywała drugie, fałszywe przekazanie między loginami;
 - wątek ChatGPT zapisany przed tą zmianą traciłby po aktualizacji swoją rozmowę w Codex. Teraz o loginie decyduje to, w którym katalogu Codex ma jej plik.
 
-Symulowane: `codex` to skrypt mówiący protokołem app-server, z dwoma oddzielnymi zbiorami rozmów, a przeglądarka to plik z listą adresów. Prawdziwego konta ChatGPT nie użyto. Plik e2e pomija Windows, bo program `codex` jest skryptem POSIX. Linuksa w tym przebiegu nie sprawdzono, zostaje macierz e2e w `tauri.yml`.
+Symulowane: `codex` to skrypt mówiący protokołem app-server, z dwoma oddzielnymi zbiorami rozmów, a przeglądarka to plik z listą adresów. Prawdziwego konta ChatGPT nie użyto. Plik e2e pomija Windows, bo program `codex` jest skryptem POSIX.
 
-Kontrole na tej samej rewizji: CLI 1157, 135, 3, 1 i 7 testów bez błędów (4 pominięte), `ade-tauri` 1632 bez błędów, `ade-core` 550 bez błędów, 6 pominiętych i 1 nieudany: `the_installed_codex_prints_the_committed_schema`, bo na Studio zainstalowano nowszego Codeksa 0.180.0 niż zapisany schemat. Tego schematu ta gałąź nie zmienia, a w CI bez Codeksa test niczego nie porównuje. Clippy z ostrzeżeniami jako błędami i `cargo fmt --check` bez uwag w obu projektach. Web: 2921 testów Vitest (2 pominięte), TypeScript, oxlint i oxfmt bez błędów.
+Przebiegi CI. macOS i Linux: `tauri.yml` 51427270660, main `0e5d347d`, paczka release. Windows: 51465713445, gałąź `ade-win-all`, głowa `716dc8eb` z kodem `1bd2e805`. Rust `ade-tauri` na trzech systemach także w 51427270660.
+
+- „AGT-04: verify a separate ChatGPT profile, hide paid tiers and switch back to the existing CLI”: przeszedł na macOS i Linuksie, na Windows pominięty.
+- „AGT-04: speed options and limit bars give way to Manage usage, and a thread keeps its history across the switch”: przeszedł na macOS, na Linuksie nie (wiersz 247), na Windows pominięty. Baner „Usage limit reached” został po udanej odpowiedzi. Gdy cała tura przychodziła do okna naraz, okno nie zdejmowało minionego limitu. Poprawka i test Vitest są w `d914cfc8`.
+- Trzy wymienione testy `providers::failover::tests`: przeszły na macOS, Linuksie i Windows. `agents::codex` w `ade-core`: przeszły na macOS (`ade.yml` 51427270668).
+
+Nie sprawdzono: połączenia ChatGPT w oknie na Windows, bo atrapa `codex` jest skryptem POSIX.
+
+Kontrole na rewizji z nagłówka: CLI 1157, 135, 3, 1 i 7 testów bez błędów (4 pominięte), `ade-tauri` 1632 bez błędów, `ade-core` 550 bez błędów, 6 pominiętych i 1 nieudany: `the_installed_codex_prints_the_committed_schema`, bo na Studio zainstalowano nowszego Codeksa 0.180.0 niż zapisany schemat. Tego schematu ta gałąź nie zmienia, a w CI bez Codeksa test niczego nie porównuje. Clippy z ostrzeżeniami jako błędami i `cargo fmt --check` bez uwag w obu projektach. Web: 2921 testów Vitest (2 pominięte), TypeScript, oxlint i oxfmt bez błędów.

@@ -19,23 +19,23 @@ Symulowany był model: lokalny serwer HTTP z przygotowanymi odpowiedziami. CLI, 
 ## TOOL-16
 
 Wiersz: TOOL-16
-Data: 2026-12-23
-Rewizja: jak wyżej, commity `ab4dd4de`, `14b1217a` i `43337087`
+Data: 2026-12-23, CI dopisane 2026-12-24
+Rewizja: CI `0e5d347d` i `1bd2e805`; próby na Studio jak wyżej, commity `ab4dd4de`, `14b1217a` i `43337087`
 
 Test:
 
-- `cli/tests/acp.rs`: `task_stop_ends_a_command_tree_a_subagent_and_a_workflow_and_returns_their_final_state` (macOS i Linux)
+- `cli/tests/acp.rs`: `task_stop_ends_a_command_tree_a_subagent_and_a_workflow_and_returns_their_final_state` (macOS, Linux i Windows)
 - `cli/tests/serve/mod.rs`: `task_stop_ends_a_session_and_its_command_and_keeps_its_transcript_and_worktree` (macOS i Linux)
 - `cli/src/process.rs`: `a_zombie_is_not_alive` (Linux)
 - `cli/src/serve.rs`: `esc_ends_the_wait_for_a_session_that_does_not_exit`; `cli/src/tailnet.rs`: `esc_ends_the_wait_for_another_computer_and_not_its_work`
 - `cli/src/tools/bg.rs`: `kill_ends_a_shell_that_ignores_sigterm_after_two_seconds` (także przerwanie czekania klawiszem Esc), `kill_reaches_children_that_outlive_the_shell`, `kill_reports_a_killed_terminal_once_without_a_follow_up`
-- `ade/web/e2e/serve-tasks.e2e.ts`: „TOOL-16 TaskStop ends a shell, an agent, a workflow and a session and shows each final state” i „TOOL-16 the stop button in /tasks ends a shell together with its child process” (macOS i Linux)
-- `ade/web/e2e/environment-handoff.e2e.ts`: „TOOL-16: TaskStop ends a session on the other computer and leaves its transcript and worktree there” (macOS)
+- `ade/web/e2e/serve-tasks.e2e.ts`: „TOOL-16 TaskStop ends a shell, an agent, a workflow and a session and shows each final state” i „TOOL-16 the stop button in /tasks ends a shell together with its child process” (macOS, Linux i Windows)
+- `ade/web/e2e/environment-handoff.e2e.ts`: „TOOL-16: TaskStop ends a session on the other computer and leaves its transcript and worktree there” (macOS i Linux)
 - `ade/web/e2e/serve-workflows.e2e.ts`: przycisk Stop workflow
 
 Kroki: Model uruchamia w tle polecenie Bash z procesem potomnym, który co 100 ms dopisuje znak do pliku, agenta, workflow z jednym agentem i sesję StartSession w osobnym worktree. Potem wywołuje TaskStop dla każdego z nich. Test czeka sekundę i porównuje rozmiar pliku.
 
-Wynik: Zaliczone na macOS i Linuksie, Windows czeka na CI. Po commicie `43337087` powtórzono na macOS `serve-tasks`, `serve-workflows` i `environment-handoff`: 29/29 (`ade-tauri` `d0941c6e67dbea18979a343a949cc0412bd8e2a739b0e31585bccb435662386f`, CLI `7e0b8d641db1d401a92506441f699c09bbbb1e96589e5a6e42cedb5de105cbe8`). Testy CLI na Linuksie w kontenerze bez programu init: wszystkie zaliczone (CLI `143f6075f33baaff35135e7bba6bd99bcd4f3252f1f4f2530f82a3056f39b22a`). Okna na Linuksie po tym commicie nie uruchamiano.
+Wynik: Zaliczone na macOS, Linuksie i Windows. Po commicie `43337087` powtórzono na macOS `serve-tasks`, `serve-workflows` i `environment-handoff`: 29/29 (`ade-tauri` `d0941c6e67dbea18979a343a949cc0412bd8e2a739b0e31585bccb435662386f`, CLI `7e0b8d641db1d401a92506441f699c09bbbb1e96589e5a6e42cedb5de105cbe8`). Testy CLI na Linuksie w kontenerze bez programu init: wszystkie zaliczone (CLI `143f6075f33baaff35135e7bba6bd99bcd4f3252f1f4f2530f82a3056f39b22a`). Okno na Linuksie i Windows uruchomiło potem CI, niżej.
 
 - Bash: „Killed bt-1 "Heartbeat" (SIGTERM).”. Plik przestał rosnąć, więc skończył się też proces potomny. Powłoka z `trap '' TERM` kończy się przez SIGKILL po 2 s.
 - Agent: „Stopped sa-1 … stopped: 0 tool calls, 4s. SendMessage resumes it with its whole conversation.”. Po SendMessage agent odpowiedział, a jego żądanie do modelu zawierało wcześniejszą rozmowę i nową wiadomość.
@@ -51,7 +51,18 @@ Usterki znalezione i usunięte:
 - W kontenerze, którego PID 1 nie sprząta po procesach (`docker run … sleep infinity` i `docker exec`), zakończona sesja zostaje jako zombie. TaskStop czekał wtedy 5 s i odpowiadał „Asked to stop, still running”. Test sesji w takim kontenerze (Ubuntu 24.04 ARM64) zawiódł ze starym sprawdzaniem procesu i przeszedł po poprawce. Na Linuksie zombie nie liczy się już jako działający proces.
 - Esc nie przerywał czekania na sesję, a dla agenta, workflow i powłoki odpowiedź mówiła o 5 s, które nie minęły. Teraz Esc przerywa czekanie, także na inny komputer, a odpowiedź mówi, że przerwał je użytkownik. Samo zatrzymanie trwa dalej.
 
-Nie sprawdzono: Windows. Zakończenie drzewa przez `taskkill` i pozostałe stany mają pokazać pierwszy test z listy w `cli.yml` oraz oba testy z `serve-tasks.e2e.ts` w `tauri.yml`. Test zdalnej sesji na komputerze bez drugiego adresu lokalnego się pomija.
+CI:
+
+- Przebieg `cli.yml` 51427270678 na `0e5d347d` (`main`). Na trzech systemach `ok`: `task_stop_ends_a_command_tree_a_subagent_and_a_workflow_and_returns_their_final_state`, `kill_reports_a_killed_terminal_once_without_a_follow_up`, `esc_ends_the_wait_for_another_computer_and_not_its_work`. Na macOS i Linuksie także `task_stop_ends_a_session_and_its_command_and_keeps_its_transcript_and_worktree`, `kill_ends_a_shell_that_ignores_sigterm_after_two_seconds`, `kill_reaches_children_that_outlive_the_shell` i `esc_ends_the_wait_for_a_session_that_does_not_exit`, na Linuksie `a_zombie_is_not_alive`.
+- Przebieg `tauri.yml` 51427270660 na `0e5d347d`, macOS i Linux: oba testy TOOL-16 z `serve-tasks.e2e.ts`, „TOOL-16: TaskStop ends a session on the other computer and leaves its transcript and worktree there” i testy Stop workflow z `serve-workflows.e2e.ts`.
+- Przebieg `win-check` 51465713445 (kod `1bd2e805`, Windows Server 2025): oba testy TOOL-16 z `serve-tasks.e2e.ts` i cztery z `serve-workflows.e2e.ts`. Pierwszy zatrzymuje powłokę, agenta, workflow i sesję, sprawdza stan końcowy każdego z nich, ciszę procesu potomnego, transkrypcję i worktree.
+
+Na Windows powłokę kończy obiekt zadania (`TerminateJobObject`), który zatrzymuje całe drzewo razem z procesami, których rodzic już wyszedł. `taskkill /T /F` z opisu wiersza działa, gdy obiektu zadania nie ma. Test sprawdza skutek (`Killed bt-1 "Heartbeat" (exit 1).` i ciszę procesu potomnego), a nie to, które z nich zadziałało.
+
+Nie sprawdzono:
+
+- `<komputer>:<id>` z Windows. Test pomija się na runnerze, bo nie znajduje tam drugiego adresu lokalnego, z którego da się połączyć z 127.0.0.1. Na macOS i Linuksie przeszedł, a kod zatrzymania jest wspólny.
+- Przerwanie Esc czekania na sesję i na upartą powłokę na Windows. Testy używają `trap '' TERM`, a Windows kończy proces od razu.
 
 ## TOOL-25
 

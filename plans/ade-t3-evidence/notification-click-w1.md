@@ -3,8 +3,8 @@
 ## NTF-05
 
 Wiersz: NTF-05
-Data: 2026-12-23
-Rewizja: kod aplikacji 3859c61cb59fc5080a9b9d83f4185513bee2cff6, testy 226982a14ea93fea59242e236b4d61236f5cbee3 na Linuksie i 28b2086adfd18c7193596e1157de82a6ea70050b na macOS (różni je tylko obsługa okna wyboru GTK). ADE 0.1.138.
+Data: 2026-12-24
+Rewizja: 0e5d347d w CI na Ubuntu 24.04, 1bd2e805 w CI na Windows Server 2025. Wcześniej na Studio kod aplikacji 3859c61cb59fc5080a9b9d83f4185513bee2cff6, testy 226982a14ea93fea59242e236b4d61236f5cbee3 na Linuksie i 28b2086adfd18c7193596e1157de82a6ea70050b na macOS (różni je tylko obsługa okna wyboru GTK). ADE 0.1.138.
 
 - macOS 27.3 ARM64 na Studio, pakiet debug `Agent.app` podpisany ad hoc. SHA-256 programu `ade-tauri`: `a4173e872c2511ad37a72743c76bd140425dfeed6453c7a0c96b6abe3201b85b`.
 - Ubuntu 24.04 ARM64 w kontenerze bez sieci, pakiet release `ADE-linux-aarch64.tar.gz`. SHA-256: `37c390a821e8f26b3f115465f50361dacbc8d0cc4dbbaa89f5389d0c4189ab09`.
@@ -51,6 +51,12 @@ Przebieg 51455641461 gałęzi `ade-win-review`: sześć testów po trzy razy, 18
 - Po jednym kliknięciu w treść powiadomienia, które czeka na odpowiedź, Windows przestaje zdejmować zwykłe powiadomienia, także innych programów, aż do ponownego startu powłoki. Kliknięcie przycisku tego nie robi. Własne Agent zdejmuje więc sam, po dwukrotności czasu ustawionego w Windows. Cudzych nie może.
 - Windows pokazuje powiadomienia po jednym, każde przez około 6 s. Zdjęcie takiego, które jeszcze czeka na swoją kolej, usuwa je też z centrum powiadomień. Agent liczył czas od wysłania, więc z trzech wysłanych naraz ostatnie ginęło, zanim ktoś je zobaczył. Teraz liczy go po kolei i zdejmuje tylko to, które widać na ekranie. Okno powiadomienia rozpoznaje po identyfikatorach jego części i tytule, nie po nazwie w języku systemu.
 - Bez wspólnej ukrytej konsoli każdy `git` otwierał okno terminala. Po jego zamknięciu wracało okno Agenta i zdejmowało powiadomienie, zanim ktoś je zobaczył.
+
+### Powtórka w CI
+
+- „NTF-05: a click on the system's notification finds the session after a move”, „… a lane”, „… a popup” i „… a delete”: przeszły 4/4 na Ubuntu 24.04 (51427270660, dunst i `xdotool`) i 4/4 na Windows Server (51465713445, prawdziwe powiadomienia). Na macOS były pominięte, bo CI nie ma `ADE_TEST_NATIVE_MENU`. Tam dowodem jest przebieg na Studio.
+- „NTF-05: Windows keeps a toast on screen until the user is back in Agent” przeszedł na Windows w 51465713445.
+- „NTF-05: clicking a notification after a session … resolves its current destination” (komunikat w oknie, cztery przypadki) przeszedł na macOS i Ubuntu w 51427270660 oraz na Windows w 51465713445.
 
 ### Pozostaje
 

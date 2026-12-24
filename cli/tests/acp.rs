@@ -1865,9 +1865,8 @@ fn programs_are_found_on_path_and_a_missing_one_is_named() {
     assert!(models.contains(&"claude-sonnet-9".to_string()) && !models.iter().any(|model| model.starts_with("antigravity/") || model.starts_with("muse-code/")), "{models:?}");
     assert!(video.contains("Cannot run ffprobe: ") && video.contains("Install it: "), "{video}");
     // On macOS the search tools also come from Homebrew, which an app started from the Finder has off its PATH.
-    if !(cfg!(target_os = "macos") && Path::new("/opt/homebrew/bin/rg").exists()) {
-        assert!(glob.contains("Cannot run rg: "), "{glob}");
-    }
+    let brewed = cfg!(target_os = "macos") && Path::new("/opt/homebrew/bin/rg").exists();
+    assert_eq!(glob.contains("Cannot run rg: "), !brewed, "{glob}");
     assert_eq!(programs::calls(&tools), calls, "nothing off PATH ran");
 }
 

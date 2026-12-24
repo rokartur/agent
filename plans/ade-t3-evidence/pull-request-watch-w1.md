@@ -6,11 +6,11 @@ Uzupełnia [forgejo559.md](forgejo559.md) o Stop na sesji i próby w działając
 
 Wiersz: FORGE-12
 
-Data: 2026-12-23
+Data: 2026-12-24
 
-Rewizja: 94a2f350 (Stop: 09713dec). Studio, macOS 27.3 ARM64, podpisany `Agent.app` (debug) 0.1.138, SHA-256 pliku `ade-tauri` `04ca2e37867eebbf07930e63b01f87e380b28cded35d054a289eafa06b75835d`. Punkt odniesienia T3 Code 3f4e5a2, `Orchestrator.ts` i `RestartBackgroundNote.ts`.
+Rewizja: 0e5d347d w CI na macOS i Ubuntu 24.04, 1bd2e805 w CI na Windows Server 2025, 94a2f350 (Stop: 09713dec) na Studio. Studio, macOS 27.3 ARM64, podpisany `Agent.app` (debug) 0.1.138, SHA-256 pliku `ade-tauri` `04ca2e37867eebbf07930e63b01f87e380b28cded35d054a289eafa06b75835d`. Punkt odniesienia T3 Code 3f4e5a2, `Orchestrator.ts` i `RestartBackgroundNote.ts`.
 
-Wynik: spełniony na macOS, Windows czeka na CI. `forge-watch.e2e.ts`, `agent-pull-requests.e2e.ts` i `forge.e2e.ts`: wszystkie zaliczone bez powtórzeń, 1 pominięty (próba z prawdziwym Codexem, bez związku z obserwacją). Testy jednostkowe ade-tauri 1667/1667.
+Wynik: spełniony na macOS, Linuksie i Windows (przebiegi CI niżej). Na Studio `forge-watch.e2e.ts`, `agent-pull-requests.e2e.ts` i `forge.e2e.ts`: wszystkie zaliczone bez powtórzeń, 1 pominięty (próba z prawdziwym Codexem, bez związku z obserwacją). Testy jednostkowe ade-tauri 1667/1667.
 
 Test: `bunx playwright test forge-watch.e2e.ts agent-pull-requests.e2e.ts forge.e2e.ts`, `cargo test -p ade-tauri --locked forge::watch`
 
@@ -40,5 +40,9 @@ Luka przed zmianą: Stop na sesji nie kończył jej obserwacji, więc późniejs
 | Ósmy z rzędu błąd odczytu | „the eighth failed read in a row”: sesja dostaje powód, odczyty ustają |
 
 Przy okazji naprawiono obserwację w Forgejo: PR z co najmniej 50 komentarzami kończył ją błędem odczytu, a pominięte sprawdzenie blokowało wiadomość o powodzeniu.
+
+Przebiegi CI: 51427270660 na macOS i Ubuntu, 51465713445 na Windows. Na każdym systemie przeszły wszystkie testy `forge-watch.e2e.ts` (15, w tym siedem z „FORGE-12” w nazwie) oraz „FORGE-12: Stop ends the session's watches, refuses a late one, and the next prompt says so”. Żaden nie był pominięty.
+
+Testy Rust `forge::watch` przeszły w przebiegu 51427270660 na trzech systemach: 37 na macOS, 37 na Ubuntu i 35 na Windows. `forgejo_checks_follow_the_latest_context_and_a_deleted_head_still_ends_the_watch` sprawdza tam domyślne czasy: 30 s, gdy sprawdzenia Forgejo trwają, i 120 s po ich końcu. GitHub używa zawsze 120 s, bo krótszy czas dotyczy tylko Forgejo i GitLaba (`interval` w `ade/tauri/src/forge/watch.rs`).
 
 Obserwacja działa dla GitHuba, GitLaba i Forgejo. Dla Bitbucketa i Azure DevOps odmawia z powodem; wiersz ich nie wymaga. Nie wykonano próby z działającą usługą.

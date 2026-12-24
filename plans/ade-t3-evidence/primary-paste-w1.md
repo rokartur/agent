@@ -3,15 +3,15 @@
 ## WIN-08
 
 Wiersz: WIN-08
-Data: 2026-12-23
-Rewizja: kod aplikacji 4fd453a97e46631edc2414ea7fb38465e461bd20, testy 9c63f4497bc84dfa1154b872d9c23de0580ca7a3. ADE 0.1.138.
+Data: 2026-12-24
+Rewizja: kod aplikacji 4fd453a97e46631edc2414ea7fb38465e461bd20, testy 9c63f4497bc84dfa1154b872d9c23de0580ca7a3. ADE 0.1.138. Przebiegi w CI: 0e5d347d i 1bd2e805.
 
 - Ubuntu 24.04 ARM64 w kontenerze bez sieci, pakiet release `ADE-linux-aarch64.tar.gz`. SHA-256: `d6846af6519f442e0db3aed0c43341015657cf26a290caf3818a044db19a3c36`.
 - macOS 27.3 ARM64 na Studio, pakiet debug `Agent.app`. SHA-256 programu `ade-tauri`: `a3d5fe39de031cb9468a74d96acffd4b41df306184dd0c890398d389b06e0937`.
 
-Wynik: przeszło na Linuksie i macOS. Na Windows test jest napisany i nie był jeszcze uruchomiony.
+Wynik: przeszło na Linuksie, macOS i Windows, razem z przypadkiem brzegowym.
 
-Test: `e2e/primary-paste.e2e.ts` na Linuksie, `e2e/desktop.e2e.ts -g WIN-08` na macOS.
+Test: `e2e/primary-paste.e2e.ts` na Linuksie, `e2e/desktop.e2e.ts -g WIN-08` na macOS i Windows.
 
 ### Linux
 
@@ -37,6 +37,18 @@ Na kodzie 3859c61cb59fc5080a9b9d83f4185513bee2cff6 przeszły oba testy `primary-
 
 Kliknięcia i klawisze wysyła protokół CDP, nie fizyczna mysz. Na Linuksie zaznaczenie pochodzi z X11, a pulpit GNOME nie działał: użyto tylko jego schematu ustawień.
 
-### Pozostaje
+### Przebiegi w CI, 2026-12-24
 
-Windows: test „WIN-08: on macOS and Windows a middle click pastes neither the selection nor the clipboard, in the composer or the terminal” w tauri.yml. Od tej zmiany tauri.yml uruchamia też `primary-paste.e2e.ts` na Ubuntu, wcześniej pomijany w CI.
+Paczki release zbudowane w tych przebiegach.
+
+| System | Przebieg | Test | Wynik |
+|---|---|---|---|
+| Ubuntu 24.04 x86-64 | 51427270660, rewizja 0e5d347d | „WIN-08: middle click pastes X11 PRIMARY into the composer and terminal” | przeszedł, 1,9 s |
+| Ubuntu 24.04 x86-64 | 51427270660 | „WIN-08: with primary paste off in GNOME's settings a middle click leaves both editors alone” | przeszedł, 2,0 s |
+| macOS 26 arm64 | 51427270660 | „WIN-08: on macOS and Windows a middle click pastes neither the selection nor the clipboard, in the composer or the terminal” | przeszedł, 4,6 s |
+| Windows Server 2025 x86-64 | 51427270660 | ten sam | przeszedł, 4,4 s |
+| Windows Server 2025 x86-64 | 51465713445, kod 1bd2e805 | ten sam | przeszedł, 7,2 s |
+
+Na Windows w kompozytorze zaznaczono „selected words”, a schowek zawierał tekst. Po środkowym przycisku treść się nie zmieniła. W terminalu po środkowym przycisku wpisane polecenie zapisało samo `typed`.
+
+„WIN-08: where the desktop turns the middle-click paste off, a middle click pastes nothing” też przeszedł na trzech systemach. Odpowiedź pulpitu podstawia w nim zmienna.

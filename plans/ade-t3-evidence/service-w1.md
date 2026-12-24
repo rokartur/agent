@@ -5,10 +5,10 @@ Próby wykonano w jednorazowym kontenerze Ubuntu 24.04 ARM64 na Studio, z system
 ## CLI-06
 
 Wiersz: CLI-06
-Data: 2026-12-23
-Rewizja: `d4a21a6d`, Agent CLI 0.1.159. SHA-256: Linux `8e43cfa576b9485823cba26a702a7b72a3d139b9fe5b9a958efdc2762ac52cbe`, macOS `c9a02d4cc886f82c2ecd202bb9ef97abe848949dd9a01ad689abfd4fbe6f33ed`, Windows GNU `c8461420721de226fbe939e0dc85164effe22d0d84c8407f4297e09c3de72a6e`.
+Data: 2026-12-23, CI dopisane 2026-12-24
+Rewizja: CI `0e5d347d`; próby w kontenerze `d4a21a6d`, Agent CLI 0.1.159. SHA-256: Linux `8e43cfa576b9485823cba26a702a7b72a3d139b9fe5b9a958efdc2762ac52cbe`, macOS `c9a02d4cc886f82c2ecd202bb9ef97abe848949dd9a01ad689abfd4fbe6f33ed`, Windows GNU `c8461420721de226fbe939e0dc85164effe22d0d84c8407f4297e09c3de72a6e`.
 Test: `the_real_service_manager_keeps_the_listener_running` (`AGENT_TEST_REAL_SERVICE=1 cargo test --locked --test service -- --ignored`), pozostałe testy `cli/tests/service.rs`, `cli/tests/service_windows.rs`, testy `service::` w programie, `environments.e2e.ts` w paczce.
-Wynik: Linux przeszedł w całości, a przyciski w Ustawieniach na macOS przeszły z testowym `launchctl`. Prawdziwego launchd nie uruchomiono, bo Studio to konto właściciela. Na Windows odmowa przeszła w Wine 10.0. Obie części potwierdzi `cli.yml`.
+Wynik: przeszło na trzech systemach. Linux: kontener z systemd i `ubuntu-latest`. macOS: prawdziwy launchd na `macos-latest`, a przyciski w Ustawieniach z testowym `launchctl`. Windows: odmowa na `windows-latest`.
 
 Linux, kolejno:
 
@@ -36,4 +36,13 @@ Ustawienia → Środowiska: `environments.e2e.ts` przeszedł w paczce na macOS (
 
 Windows w Wine: wszystkie akcje kończą się kodem 1 i tekstem z `agent serve --tailnet`. `serve_tailnet` zostaje wyłączone. `install --on studio` wywołuje `ssh -o BatchMode=yes studio …`, w próbie testowy `ssh`.
 
-Do potwierdzenia w `cli.yml`: `the_real_service_manager_keeps_the_listener_running` na `macos-latest` (launchd) i `ubuntu-latest`, `every_action_is_refused_with_the_command_to_run_instead` oraz `a_mac_or_linux_host_is_still_set_up_over_ssh` na `windows-latest`.
+CI, przebieg `cli.yml` 51427270678 na `0e5d347d` (`main`), wszystkie poniższe `ok`:
+
+- `macos-latest` i `ubuntu-latest`: `the_real_service_manager_keeps_the_listener_running` z `AGENT_TEST_REAL_SERVICE=1` instaluje usługę pod prawdziwym launchd i systemd. Sprawdza odmowę `restart` przed instalacją i po odinstalowaniu, `serve_tailnet`, odpowiedź nasłuchu na porcie, wartość `two words $HOME` z `service.env`, chronione `HOME`, `PATH` i `AGENT_SERVICE_UNIT`, nowy PID po `kill -9` i po `restart` oraz koniec nasłuchu po `uninstall`. Testowy jest tylko `tailscale`.
+- Oba systemy: `an_unknown_action_prints_the_usage_with_protect`, `the_listener_takes_service_env_only_when_the_service_started_it`. `ubuntu-latest`: `systemd_lifecycle_uses_the_configured_user_directory_and_reports_health` (odmowa `enable-linger`, polecenie z `sudo` i udany ponowny `install`, z testowymi `systemctl` i `loginctl`). `macos-latest`: `the_service_installs_reports_restarts_and_uninstalls_through_launchctl_alone`, `status_names_the_variables_of_service_env_and_never_their_values`, `protect_is_refused_off_linux_and_changes_nothing`, `the_plist_runs_the_listener_at_login_and_keeps_it_alive`.
+- `windows-latest`: `every_action_is_refused_with_the_command_to_run_instead` (dziewięć wywołań, także `protect` i nieznany argument) oraz `a_mac_or_linux_host_is_still_set_up_over_ssh` (testowy `ssh`).
+- Okno, przebieg `tauri.yml` 51427270660 na `0e5d347d`, macOS: „on a simulated tailnet › this computer accepts sessions only after a confirmed plan, and stops for good when access is taken back” i „… another computer is checked and set up over ssh with its key confirmed, serves sessions over the tailnet, and is stopped again”.
+
+Kod `agent service` od rewizji prób w kontenerze zmienił się tylko o dwie funkcje dla `agent update` (`restart_pending`, `leave_restart_pending`), więc próby `protect`, linger i ponownego logowania nadal go opisują.
+
+Nie sprawdzono: ponownego zalogowania na macOS. Na runnerze launchd wczytał plik z `~/Library/LaunchAgents` od razu po instalacji, a test pliku potwierdza `RunAtLoad`. Prawdziwe wylogowanie i logowanie sprawdzono na Linuksie. Przycisków w oknie na Linuksie nie uruchomiono, bo test okna używa zastępczego `launchctl`.

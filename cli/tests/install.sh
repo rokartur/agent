@@ -73,6 +73,12 @@ for mode in none core all default; do
         for tool in pdftotext ffmpeg yt-dlp ssh rsync; do
           grep -q "could not install $tool automatically" "$root/log"
         done
+        # Homebrew's own names for them; its stub refuses each.
+        if [ "$os" = macos ]; then
+          for pkg in git bash grep poppler ffmpeg yt-dlp openssh rsync; do
+            grep -qx "install $pkg" "$root/packages"
+          done
+        fi
       fi ;;
   esac
   echo "ok $mode"

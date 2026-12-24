@@ -2,8 +2,9 @@
 // a policy that does not read stops the start, and each hard limit is refused by the app itself, not by the page alone.
 //
 // A debug build reads the policy from ADE_POLICY_FILE. A release build ignores that variable, so on GitHub's runners,
-// which are thrown away after the job, the policy goes to the system's own place: the file with sudo, or on Windows the
-// registry value a GPO sets. A developer's computer never gets one.
+// which are thrown away after the job, the policy goes to the system's own place: the file with sudo, on Windows the
+// registry value a GPO sets, on macOS the managed preferences an MDM profile writes. A developer's computer never gets
+// one.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
@@ -14,12 +15,16 @@ import { expect, invoke, newHome, readSession, seedIndex, show, test } from "./a
 
 const RUNNER = process.env.GITHUB_ACTIONS === "true";
 const WINDOWS = process.platform === "win32";
+const MACOS = process.platform === "darwin";
+/** A second source beside the file, which only a runner may write. Linux has none. */
+const NATIVE = RUNNER && (WINDOWS || MACOS);
 const SYSTEM = WINDOWS
   ? "C:\\ProgramData\\Agent\\policy.json"
-  : process.platform === "darwin"
+  : MACOS
     ? "/Library/Application Support/Agent/policy.json"
     : "/etc/agent/policy.json";
 const REGISTRY = "HKLM\\SOFTWARE\\Policies\\Rokartur\\Agent";
+const PREFERENCES = "/Library/Managed Preferences/com.rokartur.agent.plist";
 const HELP = "https://example.org/help";
 const OWNER = `Orchard (${HELP})`;
 
@@ -31,7 +36,7 @@ function uninstall() {
     // It fails when there is no such key.
     spawnSync("reg", ["delete", REGISTRY, "/f"]);
     expect(spawnSync("reg", ["query", REGISTRY]).status).not.toBe(0);
-  } else execFileSync("sudo", ["rm", "-f", SYSTEM]);
+  } else execFileSync("sudo", ["rm", "-f", SYSTEM, ...(MACOS ? [PREFERENCES] : [])]);
 }
 test.afterEach(uninstall);
 
@@ -51,9 +56,18 @@ function policyFile(home: string, text: string): Record<string, string> {
   return {};
 }
 
-/** The value a GPO sets. Only on a runner. */
-function registryPolicy(text: string) {
-  execFileSync("reg", ["add", REGISTRY, "/v", "Policy", "/t", "REG_SZ", "/d", text, "/f"]);
+/** The registry value a GPO sets, or the binary property list macOS keeps of an MDM profile. Only on a runner. */
+function nativePolicy(home: string, text: string) {
+  if (WINDOWS) {
+    execFileSync("reg", ["add", REGISTRY, "/v", "Policy", "/t", "REG_SZ", "/d", text, "/f"]);
+    return;
+  }
+  const own = join(home, "managed.plist");
+  execFileSync("plutil", ["-create", "binary1", own]);
+  execFileSync("plutil", ["-insert", "Policy", "-string", text, own]);
+  execFileSync("sudo", ["mkdir", "-p", dirname(PREFERENCES)]);
+  execFileSync("sudo", ["cp", own, PREFERENCES]);
+  execFileSync("sudo", ["chmod", "644", PREFERENCES]);
 }
 
 const policy = (rest: Record<string, unknown>) =>
@@ -98,7 +112,7 @@ test("a policy names the organization at each lock, and its support page opens i
     },
   });
   let env: Record<string, string> = {};
-  if (RUNNER && WINDOWS) registryPolicy(text);
+  if (NATIVE) nativePolicy(home, text);
   else env = policyFile(home, text);
   const app = await launch(home, { ...env, ADE_MEDIA_TOOLS: tools });
   const { page } = app;
@@ -168,11 +182,12 @@ test("a policy that does not read, or comes from two places, stops the start and
       expect(errors).toContain("ermission denied");
       expect(code).toBe(1);
     }
-  } else if (WINDOWS) {
+  } else if (NATIVE) {
     uninstall();
-    registryPolicy("{");
-    expect(await refusedStart(home, {})).toMatchObject({ code: 1, errors: expect.stringContaining("Registry Policy") });
-    registryPolicy(policy({}));
+    nativePolicy(home, "{");
+    const source = WINDOWS ? "Registry Policy" : PREFERENCES;
+    expect(await refusedStart(home, {})).toMatchObject({ code: 1, errors: expect.stringContaining(source) });
+    nativePolicy(home, policy({}));
     const both = await refusedStart(home, policyFile(home, policy({})));
     expect(both).toMatchObject({ code: 1, errors: expect.stringContaining("Choose one source") });
     uninstall();
