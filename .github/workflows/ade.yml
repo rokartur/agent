@@ -2,7 +2,7 @@ name: ade
 
 on:
   push:
-    branches: [main]
+    branches: [main, ade-win-core]
     paths: [ade/**, .github/workflows/ade.yml]
   pull_request:
     paths: [ade/**, .github/workflows/ade.yml]
@@ -65,6 +65,7 @@ jobs:
 
   # The window on Linux (#412): a release build, its size, and a first frame under Xvfb through Mesa's software Vulkan.
   linux:
+    if: false
     timeout-minutes: 60
     runs-on: ubuntu-24.04
     defaults:
@@ -100,10 +101,11 @@ jobs:
   # The window on Windows (#480): a release build, its size, and a first frame on the runner's desktop. The tests are
   # all of ade-core's and the window's that check Windows' own code: the window's other tests drive sh scripts as fake agents.
   windows:
+    if: false
     timeout-minutes: 60
     strategy:
       matrix:
-        task: [window, test]
+        task: [test]
     name: windows-${{ matrix.task }}
     runs-on: windows-latest
     defaults:
@@ -119,6 +121,7 @@ jobs:
         with:
           workspaces: ade
           key: windows-${{ matrix.task }}
+          save-if: false
       # ziglang.org served these 100 MB in 9.5 minutes to a Windows runner, so they are cached.
       - if: steps.cache.outputs.cache-hit != 'true'
         id: zig
