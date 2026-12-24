@@ -75,8 +75,12 @@ async function openBackground(page: Page) {
 }
 
 async function chooseProfile(page: Page, name: string) {
-  await page.getByRole("combobox", { name: "Background activity profile" }).click();
+  const profile = page.getByRole("combobox", { name: "Background activity profile" });
+  await profile.click();
   await page.getByRole("option", { name, exact: true }).click();
+  // The focus comes back to the list a moment after it closes: a key pressed before that would open it again.
+  await expect(page.getByRole("option")).toHaveCount(0);
+  await expect(profile).toBeFocused();
 }
 
 test("Background activity: a profile is saved at once, and Custom keeps its values across another profile and a restart (OPS-03)", async ({
