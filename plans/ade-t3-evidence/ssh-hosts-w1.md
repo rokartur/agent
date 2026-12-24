@@ -57,7 +57,7 @@ Zakres: `tailscale serve` uruchamia właściciel. T3 Code robi to samo za niego 
 
 Wiersz: HOST-06
 
-Data: 2026-12-23
+Data: 2026-12-23, przebiegi CI i x86_64 dopisane 2026-12-24
 
 Rewizja: `e31f406d`
 
@@ -82,7 +82,22 @@ Wynik: przeszło.
 - Brzeg „nieobsługiwana platforma”: „Check” kończy się „Linux riscv64: agent has no release for this system, so it cannot be set up. Choose macOS or Linux on arm64 or x86_64.”, wiersz ma stan „Unsupported system”. „Set up…” kończy się „Unsupported Agent host (Linux riscv64). … Nothing was downloaded.”, a w folderze hosta nic nie powstało, także dziennik `curl`.
 - Przekazany port otworzył stronę z hosta. Port bez serwera daje stronę 502 „Nothing answers on port 6790 of grove. Start the server there, then reload.”; wcześniej połączenie po prostu się zamykało.
 
-Różnice wobec T3 Code: sesje nie idą tunelem SSH, tylko przez tailnet (ADR 0002). SSH służy do instalacji, sprawdzenia, restartu i zatrzymania oraz do podglądu wybranego portu. Hosta z procesorem x86_64 nie uruchomiono; skrypt dla niego sprawdza test Rust.
+Różnice wobec T3 Code: sesje nie idą tunelem SSH, tylko przez tailnet (ADR 0002). SSH służy do instalacji, sprawdzenia, restartu i zatrzymania oraz do podglądu wybranego portu.
+
+Przebiegi CI. macOS i Linux: `tauri.yml` 51427270660, main `0e5d347d`. Windows: 51465713445, gałąź `ade-win-all`, kod `1bd2e805`.
+
+- „another computer is checked and set up over ssh with its key confirmed, serves sessions over the tailnet, and is stopped again”: przeszedł na macOS, poza nim pominięty.
+- „HOST-07: on Windows the window answers its ssh, and HOST-06: a system without a release is named by the check”: przeszedł na Windows z prawdziwymi `ssh.exe` i `sshd.exe`.
+- `environments::ssh::tests::*`: przeszły na macOS i Linuksie, w tym `unsupported_hosts_are_rejected_before_download`.
+- `dependency_modes_and_failed_downloads` (`site/install.sh` z wydaniem podstawionym): przeszedł na Linuksie x86_64 i macOS arm64 (`cli.yml` 51427270678).
+- `ssh-host.e2e.ts` CI pomija, bo wymaga Dockera i `ADE_E2E_LINUX_AGENT`. Na Studio przeszedł 3/3 na `e31f406d` i `56e47701`.
+
+x86_64, 2026-12-24, Studio, drzewo `5c428a19`. Prawdziwy `site/install.sh` pobrał prawdziwe wydanie 0.1.161 z GitHuba do pustego katalogu domowego, a zainstalowany `~/.local/bin/agent` odpowiedział „agent 0.1.161”:
+
+- Linux x86_64, użytkownik `orchard` w kontenerze `linux/amd64`: SHA-256 `4745a691c87d83b1e3527f0b880d32f1848ff833f9ba795af22060077f98559d`, taki jak w `SHA256SUMS` wydania.
+- macOS x86_64 pod Rosettą (`arch -x86_64`, `uname` podaje `Darwin x86_64`): SHA-256 `fe3e6321aa946f9a427ade8c7de97c0d710d8962826e8d50ff315f490e65b6b4`, plik Mach-O x86_64.
+
+Nie sprawdzono: całego „Set up…” przez SSH na hoście x86_64. Próba `ssh-host.e2e.ts` na emulowanym kontenerze `linux/amd64` nie przeszła (0/3): dziennik systemd nie powstał, a logowanie przekraczało limit czasu `ssh`. Do instalacji test nie doszedł, więc o niej nic nie mówi. Prawdziwego komputera z procesorem Intel też nie użyto.
 
 ## HOST-07
 
