@@ -202,7 +202,12 @@ async fn open(rpc: Arc<Rpc>, state: Arc<State>, ended: async_channel::Receiver<V
     }
     if let Some(found) = pull_request::of(Path::new(cwd)) {
         let read = rpc::result(rpc.request("config/read", json!({"includeLayers": true, "cwd": cwd}))).await?;
-        start_outside(&mut params["config"]["mcp_servers"], &read, &found.start);
+        // Indexing would leave a null where there is no server, and Codex rejects the whole configuration over it.
+        let mut servers = params["config"].get("mcp_servers").cloned().unwrap_or_default();
+        start_outside(&mut servers, &read, &found.start);
+        if !servers.is_null() {
+            params["config"]["mcp_servers"] = servers;
+        }
     }
     let disabled_skills = &launch.disabled_skills;
     if !disabled_skills.is_empty() {
@@ -1547,6 +1552,35 @@ mod tests {
             }
         }
         assert!(open_request(&pull.open.path.to_string_lossy(), "").1["config"].is_null());
+    }
+
+    #[test]
+    fn a_pull_requests_session_names_mcp_servers_to_codex_only_when_there_are_some() {
+        let pull = crate::workspace::test_support::HostilePull::new("pr-codex-servers");
+        let asked = pull.repo.with_file_name("asked");
+        let dir = pull.worktree.path.to_string_lossy().into_owned();
+        let sent = |resume: &str, layers: Value, launch: &Launch| {
+            let script = [
+                r#"read line; echo '{"id":1,"result":{"userAgent":"ade/0.180.0"}}';"#.to_string(),
+                r#"read line; read line; echo '{"id":2,"result":{"requirements":null}}';"#.into(),
+                format!(r#"read line; echo '{}';"#, json!({"id": 3, "result": {"layers": layers}})),
+                format!(r#"read -r line; printf '%s' "$line" > '{}'; echo '{{"id":4,"result":{{"thread":{{"id":"th"}},"model":"m"}}}}';"#, asked.to_string_lossy().replace('\\', "/")),
+                r#"read line; echo '{"id":5,"result":{"data":[]}}'; exec sleep 60"#.into(),
+            ];
+            let (events, _received) = async_channel::unbounded();
+            block_on(start(&["sh".into(), "-c".into(), script.join(" ")], launch, &dir, resume, events)).unwrap().close();
+            serde_json::from_str::<Value>(&std::fs::read_to_string(&asked).unwrap()).unwrap()["params"]["config"].clone()
+        };
+        let user = |servers: Value| json!([{"name": {"type": "user"}, "config": servers}]);
+        for (resume, layers) in [("", json!([])), ("th", user(json!({}))), ("", user(json!({"mcp_servers": {"web": {"url": "https://docs.invalid"}}})))] {
+            let config = sent(resume, layers, &Launch::default());
+            assert!(config["projects"].is_object() && config.get("mcp_servers").is_none(), "{config}");
+        }
+        let start = json!(pull_request::of(&pull.worktree.path).unwrap().start);
+        let config = sent("", user(json!({"mcp_servers": {"docs": {"command": "npx"}}})), &Launch::default());
+        assert_eq!(config["mcp_servers"], json!({"docs": {"cwd": start}}));
+        let launch = Launch { disabled_agent_mcp: vec!["docs".into()], ..Launch::default() };
+        assert_eq!(sent("", json!([]), &launch)["mcp_servers"], json!({"docs": {"enabled": false}}));
     }
 
     #[test]
