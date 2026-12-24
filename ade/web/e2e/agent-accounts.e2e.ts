@@ -80,7 +80,8 @@ test("Providers offers Agent and Antigravity only; API keys are added, ordered a
   const fallback = region.getByRole("combobox", { name: "Default account for openai" });
   await fallback.click();
   await page.getByRole("option", { name: "openai", exact: true }).click();
-  await expect.poll(() => json("settings.json").accounts?.default).toEqual({ openai: "openai" });
+  // This choice is the first thing written to the settings, so the file may not be there yet.
+  await expect(() => expect(json("settings.json").accounts?.default).toEqual({ openai: "openai" })).toPass();
   await expect(openai.locator('[data-account="openai/openai"]')).toContainText("Used first");
   await expect(openai.locator('[data-account="openai/work"]')).not.toContainText("Used first");
   await fallback.click();
