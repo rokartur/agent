@@ -81,6 +81,30 @@ test("BAR-33 an undo of idle and running threads settled together puts back both
   }
 });
 
+test("BAR-33 the undo key works from the moment its notice shows, also from the message field", async ({ shared }) => {
+  const { page, id } = await openSource(shared);
+  const section = () => lastRecord(shared.home, id)?.section ?? "active";
+  // Pressed as the notice enters the page: before the window paints it, and before anything else runs.
+  await page.evaluate(() => {
+    const field = document.querySelector<HTMLTextAreaElement>('[data-testid="chat"] textarea[name="message"]')!;
+    field.focus();
+    const mac = /Mac/.test(navigator.platform);
+    const watch = new MutationObserver(() => {
+      if (!document.querySelector(".sb-undo")) return;
+      watch.disconnect();
+      document.body.dataset.testPressed = "";
+      const key = { key: "z", code: "KeyZ", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true };
+      field.dispatchEvent(new KeyboardEvent("keydown", key));
+      field.dispatchEvent(new KeyboardEvent("keyup", key));
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+  });
+  await page.keyboard.press("ControlOrMeta+Shift+s");
+  await expect(page.locator("body")).toHaveAttribute("data-test-pressed", "");
+  await expect(page.locator(".sb-undo")).toHaveCount(0, { timeout: 2_000 });
+  await expect.poll(section).toBe("active");
+});
+
 test("BAR-36 Never stays checked after both the server and the app restart", async ({ shared }) => {
   const { app, page, id } = await openSource(shared);
   await page.getByRole("button", { name: /^Thread actions for / }).click();
