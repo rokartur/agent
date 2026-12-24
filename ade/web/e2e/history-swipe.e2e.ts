@@ -43,7 +43,9 @@ test("NAV-08: a swipe releases once and leaves the forward history intact", asyn
   await wheel(chat, 0);
   await page.waitForTimeout(260);
   await expect(chat).toHaveAttribute("data-thread", "b");
-  await chat.hover();
+  // Away from the sidebar, whose card about the thread under the pointer may lie over the middle of the chat.
+  const box = (await chat.boundingBox())!;
+  await chat.hover({ position: { x: box.width - 40, y: box.height / 2 } });
   await page.mouse.wheel(190, 0);
   await expect(chat).toHaveAttribute("data-thread", "c");
 });
