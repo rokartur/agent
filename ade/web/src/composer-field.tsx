@@ -200,7 +200,9 @@ export function ComposerField({
     const take = () => event.preventDefault();
     if (normal) {
       const command = event.altKey || event.metaKey || event.ctrlKey;
-      const step = command ? null : vimOnTags(pastes, vim, value, start, (...at) => vimKey(at[0], event.key, at[1], at[2]));
+      const step = command
+        ? null
+        : vimOnTags(pastes, vim, value, start, (...at) => vimKey(at[0], event.key, at[1], at[2]));
       setVim(step?.vim ?? { ...vim, pending: "" });
       if (step) {
         take();

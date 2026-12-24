@@ -101,8 +101,8 @@ describe("the composer's Vim keys", () => {
     // Esc after a tag at the end stands on the tag, not in it.
     expect(vimOnTags(pastes, VIM_START, `see ${tag}`, 4 + tag.length, vimNormal).edit!.start).toBe(4);
     // A tag nobody pasted is text like any other.
-    expect(vimOnTags(new Map(), VIM_START, tag, 0, (vim, text, caret) => vimKey(vim, "x", text, caret))!.edit!.text).toBe(
-      tag.slice(1),
-    );
+    expect(
+      vimOnTags(new Map(), VIM_START, tag, 0, (vim, text, caret) => vimKey(vim, "x", text, caret))!.edit!.text,
+    ).toBe(tag.slice(1));
   });
 });

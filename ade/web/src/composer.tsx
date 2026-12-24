@@ -71,7 +71,7 @@ import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
 import { useComposerHotkeys } from "./composer-hotkeys";
 import { dropPastes, expandPastes, foldPastes, pastesOf, type Pastes } from "./composer-pastes";
 import { NARROW_VIEW, collapsesComposer, compactFooter, showsContextRow } from "./composer-layout";
-import { followUpInto, sendAllWaiting } from "./composer-send-now";
+import { sendAllWaiting } from "./composer-send-now";
 import { MAX_ATTACHMENTS, lengthProblem } from "./composer-limits";
 import { useBotsToAsk } from "./bots-session";
 import { withoutChip, type Chip, type KnownMentions } from "./composer-mentions";

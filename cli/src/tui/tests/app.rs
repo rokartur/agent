@@ -2026,7 +2026,7 @@ fn transcript_mode_moves_and_selects_with_vim_keys() {
         press(&mut app, "j");
     }
     press(&mut app, "V");
-    assert_eq!(copied(&mut app), "⏺ one two three");
+    assert_eq!(copied(&mut app), format!("{CIRCLE} one two three"));
     // V and k take whole lines, however fast the keys come.
     press(&mut app, "Vkkk");
     let rows = copied(&mut app);
