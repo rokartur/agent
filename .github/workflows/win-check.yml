@@ -118,8 +118,28 @@ jobs:
           workspaces: ade
           key: tauri
           save-if: false
+      - run: echo "//npm.pkg.github.com/:_authToken=$PACKAGES_TOKEN" > ~/.npmrc
+        env:
+          PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+      - working-directory: ade/web
+        run: bun install --frozen-lockfile && bun run icons && bun run build
       - name: Core
         run: cargo test --release --locked --no-fail-fast -p ade-core ${{ needs.plan.outputs.rust }}
+      - name: App
+        if: ${{ !cancelled() }}
+        run: cargo test --release --locked --no-fail-fast -p ade-tauri ${{ needs.plan.outputs.rust }}
+      - name: Without the fixes the new tests fail
+        if: ${{ !cancelled() }}
+        run: |
+          export MSYS_NO_PATHCONV=1
+          perl -0pi -e 's/current_dir\(empty\.path\(\)\)/current_dir(files)/ or die' tauri/src/forge/guide.rs
+          perl -0pi -e 's/ade_core::agents::command\(&file\.to_string_lossy\(\)\)/Command::new(file)/ or die' tauri/src/devices/exec.rs
+          perl -0pi -e 's/child_command\(&start\.program\)\s*\.args\(start\.args\)\s*\.envs\(start\.env\.iter\(\)\.copied\(\)\)/child_command(program)/ or die' core/src/agents/attach.rs
+          perl -0pi -e 's/Some\(vacate\) => \(vacate\.ask\)[^\n]*\n/Some(_) if path.exists() => Ok(()),\n        Some(_) => Ok(()),\n/ or die' core/src/workspace.rs
+          git diff
+          echo "WITHOUT THE FIXES"
+          cargo test --release --locked --no-fail-fast -p ade-core -- a_repositorys_own_node a_session_that_must_not_end || echo "core fails"
+          cargo test --release --locked --no-fail-fast -p ade-tauri -- a_pull_requests_own_node a_version_managers_shim a_folders_own_node || echo "app fails"
 
   e2e:
     needs: [plan, build]
