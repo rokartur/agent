@@ -352,11 +352,31 @@ fn push_branch_with(cli: &Cli, dir: &Path, config: &[String], on_push: &dyn Fn(&
     pushing.cancel = Some(flag);
     let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
     let args: Vec<&str> = config.iter().map(String::as_str).chain(["push", "--set-upstream", "origin", &refspec]).collect();
-    let pushed = pushing.text(Program::Git, dir, &args, TRANSFER);
+    let pushed = upload_lfs(&pushing, dir, &branch).and_then(|()| pushing.text(Program::Git, dir, &args, TRANSFER));
     pushes().lock().unwrap().remove(dir);
     pushed?;
     on_push(&branch);
     Ok(branch)
+}
+
+/// Uploads the Git LFS files of `branch`, as the pre-push hook of Git LFS does where hooks run. Git LFS starts in the
+/// project's own checkout, which has the same branches and LFS files: in the pull request's worktree the `.lfsconfig`
+/// there would choose the server that gets the files and is signed in to.
+fn upload_lfs(cli: &Cli, dir: &Path, branch: &str) -> Result<(), String> {
+    if pull_request::of(dir).is_none() {
+        return Ok(());
+    }
+    let common = PathBuf::from(git(cli, dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?);
+    let storage = git_ok(cli, dir, &["config", "--type=path", "lfs.storage"]).unwrap_or_else(|| "lfs".to_string());
+    if !common.join(storage).join("objects").is_dir() {
+        return Ok(());
+    }
+    let project = ade_core::workspace::repo_of(dir).unwrap_or(common);
+    match cli.text(Program::Git, &project, &["lfs", "push", "origin", &format!("refs/heads/{branch}")], TRANSFER) {
+        Ok(_) => Ok(()),
+        Err(error) if error == CANCELLED => Err(error),
+        Err(error) => Err(format!("The branch's Git LFS files could not be uploaded, so nothing was pushed. {error}")),
+    }
 }
 
 fn publish(cli: &Cli, dir: &Path, settings: &ForgeSettings, (provider, name, private): (Provider, &str, bool), confirm: Option<&str>, on_push: &dyn Fn(&str)) -> Result<ForgeOutcome, String> {

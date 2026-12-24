@@ -347,6 +347,40 @@ mod pull_request_tests {
             assert!(!noted(dir, ForgeGitAction::Push));
         }
     }
+
+    #[test]
+    fn a_push_from_a_pull_requests_worktree_uploads_its_git_lfs_files_to_the_projects_own_server() {
+        use crate::forge::git::{ForgeGitAction, act};
+        let pull = ade_core::workspace::test_support::HostilePull::new("pr-forge-lfs");
+        let (cli, settings, dir) = (Cli::default(), Default::default(), &pull.worktree.path);
+        let git = |args: &[&str]| cli.text(Program::Git, &pull.repo, args, READ);
+        if git(&["lfs", "version"]).is_err() && std::env::var_os("CI").is_none() {
+            eprintln!("skipped: git-lfs is not installed");
+            return;
+        }
+        let remote = pull.repo.with_file_name("remote.git");
+        git(&["init", "--quiet", "--bare", &remote.to_string_lossy()]).unwrap();
+        git(&["remote", "add", "origin", &remote.to_string_lossy()]).unwrap();
+        git(&["lfs", "install", "--local", "--skip-repo"]).unwrap();
+        std::fs::write(dir.join(".gitattributes"), "*.png filter=lfs diff=lfs merge=lfs -text\n").unwrap();
+        // What the pull request would choose.
+        std::fs::write(dir.join(".lfsconfig"), "[lfs]\n\turl = https://lfs.invalid/theirs\n").unwrap();
+        let push = |image: &str| {
+            std::fs::write(dir.join("image.png"), image).unwrap();
+            act(&cli, dir, &settings, ForgeGitAction::Commit { message: image.into(), paths: Vec::new(), push: true, branch: String::new() }, None)
+        };
+        let pushed = || git(&["ls-remote", "origin"]).unwrap();
+        let outcome = push("one").unwrap();
+        assert!(outcome.done && outcome.message.contains("and pushed"), "{outcome:?}");
+        // The SHA-256 of `one`.
+        assert!(remote.join("lfs/objects/76/92/7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed").is_file());
+        // Without its LFS files a branch is not pushed.
+        let before = pushed();
+        git(&["config", "lfs.url", &format!("file://{}", pull.repo.with_file_name("none").to_string_lossy())]).unwrap();
+        let error = push("two").unwrap_err();
+        assert!(error.contains("Git LFS files could not be uploaded, so nothing was pushed"), "{error}");
+        assert_eq!(pushed(), before);
+    }
 }
 
 #[cfg(all(test, windows))]

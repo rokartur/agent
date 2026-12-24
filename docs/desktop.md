@@ -188,7 +188,7 @@ Each host offers what its own tools allow:
 **Work on PR** checks the pull request out in a worktree of its own. Nobody has read its files yet, so there they must not choose what starts on your computer:
 
 - No setup or cleanup script of the project runs.
-- Git runs no hook, not even your own, because a hook usually starts what the files name. This goes for your commits and pushes and for the agent's. After a commit or a push Agent says when hooks did not run.
+- Git runs no hook, not even your own, because a hook usually starts what the files name. This goes for your commits and pushes and for the agent's. After a commit or a push Agent says when hooks did not run. Git LFS uploads its files from such a hook, so Agent uploads them itself before it pushes, to the server the project names. A `git push` by the agent does not: push from Agent instead, or the files stay on your computer.
 - The MCP servers from your settings, from Codex and from Claude Code's user configuration start outside the worktree, so `npx` does not find the pull request's copy of a program.
 - `agent`, Codex, Claude Code, OpenCode and Gemini CLI (0.57 or later) leave out the pull request's own settings. Pi, Muse Code and agents in a terminal do not start there. For every other agent, and an OpenCode server you run yourself, the session asks once before the agent starts.
 
