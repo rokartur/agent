@@ -151,3 +151,41 @@ test("MOUSE-03: a wheel step and Enter in the attached CLI open the same diff as
   await expect.poll(terminal.screen).toContain("Plum crates");
   expect(shared.model.requests).toHaveLength(0);
 });
+
+test("/git shows a file that is clicked while the list is being read again", async ({ shared }) => {
+  const { cwd, env } = shared;
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=local@example.invalid", ...args], { cwd, env });
+  writeFileSync(join(cwd, "ledger.txt"), "Original\n");
+  git("add", "--", "ledger.txt");
+  git("commit", "-qm", "Original");
+  writeFileSync(join(cwd, "ledger.txt"), "Original\nNew line\n");
+  const { page } = await openSource(shared);
+  await submit(page, "/git ");
+  const panel = dialog(page, "/git");
+  const row = panel.getByRole("treeitem", { name: /ledger\.txt/ });
+  await expect(row).toBeVisible();
+  // The CLI refuses a second panel command until the first is answered, so none may be sent before that.
+  await page.evaluate(() => {
+    const real = window.fetch;
+    const seen = document.body.dataset;
+    window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input instanceof Request ? input.url : input).endsWith("/session_action")) return real(input, init);
+      const body = typeof init?.body === "string" ? init.body : new TextDecoder().decode(init?.body as ArrayBuffer);
+      const { text } = JSON.parse(body) as { text: string };
+      if (text.startsWith("/git diff ")) seen.testDiff ??= seen.testListing ?? "waited";
+      if (text !== "/git") return real(input, init);
+      seen.testListing = "sent too early";
+      const answer = await real(input, init);
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      delete seen.testListing;
+      return answer;
+    }) as typeof fetch;
+  });
+  const body = page.locator("body");
+  await expect(body).toHaveAttribute("data-test-listing", "sent too early", { timeout: 10_000 });
+  await row.click();
+  await expect(panel.getByRole("region", { name: /^Diff for / })).toContainText("+New line");
+  await expect(body).toHaveAttribute("data-test-diff", "waited");
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+});
