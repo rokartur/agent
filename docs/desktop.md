@@ -183,6 +183,19 @@ Each host offers what its own tools allow:
 - **Bitbucket Cloud**: merge, close, reviews, comments, threads and reviewers. Bitbucket does not reopen a declined pull request. Sign in with an access token, or an Atlassian email and API token, in **Settings → Source control & issues**.
 - **Azure DevOps**: merge, auto-complete, draft, title, description, reviewers, close and reopen, through `az` with its `azure-devops` extension. Agent shows the comments and opens the pull request on the host when you want to write, edit or review.
 
+### Work on a pull request
+
+**Work on PR** checks the pull request out in a worktree of its own. Nobody has read its files yet, so there they must not choose what starts on your computer:
+
+- No setup or cleanup script of the project runs.
+- Git runs no hook, not even your own, because a hook usually starts what the files name. This goes for your commits and pushes and for the agent's. After a commit or a push Agent says when hooks did not run.
+- The MCP servers from your settings, from Codex and from Claude Code's user configuration start outside the worktree, so `npx` does not find the pull request's copy of a program.
+- `agent`, Codex, Claude Code, OpenCode and Gemini CLI (0.57 or later) leave out the pull request's own settings. Pi, Muse Code and agents in a terminal do not start there. For every other agent, and an OpenCode server you run yourself, the session asks once before the agent starts.
+
+A fork of the session is protected the same way. A subagent in a worktree of its own from the project's branch is an ordinary session.
+
+Agent does not control everything. The MCP servers in your own OpenCode configuration or in a Claude Code plugin still start in the worktree, and so do the hooks you set up in an agent. What the agent itself runs there, such as the tests, is the pull request's code: choose a permission mode that asks first.
+
 ### Let an agent work with pull requests
 
 An agent in a trusted session on this computer can list, read, create, update, review and merge pull requests of its repository, answer review threads, link pull requests to the session and write a review guide for one. A merge names the commit the agent read. If someone pushed since, Agent refuses it and the agent has to read the pull request again.
