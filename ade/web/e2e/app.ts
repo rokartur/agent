@@ -112,10 +112,14 @@ async function explain(page: Page) {
   if (info.status === info.expectedStatus || page.isClosed()) return;
   const seen = page.evaluate(() => {
     const { tagName, ariaLabel } = document.activeElement ?? document.body;
-    return `${innerWidth}×${innerHeight}, focus on ${tagName} ${ariaLabel ?? ""}`;
+    return `${innerWidth}×${innerHeight}, ${document.visibilityState}, focus on ${tagName} ${ariaLabel ?? ""}`;
   });
+  // A window that answers but draws nothing gets no media query changes, no observers and no animation frames.
+  const drawn = page.evaluate(
+    () => new Promise<string>((resolve) => requestAnimationFrame(() => resolve("It draws frames."))),
+  );
   // A window that hangs is a finding too, and must not hold up the next test.
-  const parts = [seen, page.locator("body").ariaSnapshot({ timeout: 5_000 })].map((part) =>
+  const parts = [seen, drawn, page.locator("body").ariaSnapshot({ timeout: 5_000 })].map((part) =>
     Promise.race([part, delay(5_000, "No answer from the window.")]).catch(String),
   );
   const folder = info.outputPath(`window-${Date.now()}`);

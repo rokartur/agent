@@ -32,7 +32,8 @@ async function done(panel: Locator) {
 async function rejected(page: Page, text: string, reason: string) {
   await submit(page, text + " ");
   await expect(chat(page).getByRole("alert")).toContainText(reason);
-  await expect(input(page)).toHaveValue(text);
+  // While the window still shows a turn, a refused command comes back as it was typed, with its last space.
+  await expect.poll(async () => (await input(page).inputValue()).trimEnd()).toBe(text);
 }
 
 function sessions(home: string) {

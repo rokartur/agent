@@ -249,8 +249,12 @@ function socketClient(bridge: string, socket: string, hello: object, env: NodeJS
   let title = "";
   const send = (value: object) => child.stdin.write(`${JSON.stringify(value)}\n`);
   const key = (code: string) => send({ input: { type: "key", mods: 0, state: 0, kind: "press", code } });
+  // A bridge stopped in the middle of a line leaves its first part, which the reader hands over after the end.
+  let ended = false;
+  child.stdout.once("end", () => (ended = true));
   const source = createInterface({ input: child.stdout });
   source.on("line", (text) => {
+    if (ended) return;
     const line: Line = JSON.parse(text);
     if (line.output !== undefined) {
       // oxlint-disable-next-line no-control-regex -- OSC progress frames use ESC and BEL delimiters.
