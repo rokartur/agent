@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -1049,8 +1048,7 @@ pub fn commit_changes(dir: &Path, req: &CommitRequest) -> Result<CommitOutcome, 
         }
     }
 
-    let mut command = Command::new("git");
-    command.current_dir(dir);
+    let mut command = workspace::pull_request::git_in(dir);
     command.args(["-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "--literal-pathspecs", "commit", "--message", message]);
     if let CommitMode::Paths { paths } = &req.mode {
         command.arg("--only");

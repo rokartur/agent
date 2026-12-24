@@ -1,7 +1,6 @@
 //! Unified git patch parsing and hunk-level stage, unstage, and discard operations.
 
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -247,8 +246,7 @@ pub fn apply_hunk(repo_dir: &Path, hunk_patch: &str, action: HunkAction) -> Resu
     if hunk_patch.trim().is_empty() {
         return Err("Hunk patch is empty; refresh the diff and try again.".into());
     }
-    let mut command = Command::new("git");
-    command.current_dir(repo_dir);
+    let mut command = workspace::pull_request::git_in(repo_dir);
     command.args(["-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "apply", "--whitespace=nowarn"]);
     match action {
         HunkAction::Stage => {

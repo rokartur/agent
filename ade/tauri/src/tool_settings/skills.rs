@@ -133,9 +133,13 @@ pub fn project_root(dir: &Path) -> PathBuf {
     dir.ancestors().find(|ancestor| ancestor.join(".git").exists()).unwrap_or(&dir).to_path_buf()
 }
 
-/// The directory `/trust` records: the project root, or a linked worktree's main checkout (the CLI's `trust_root`).
+/// The directory `/trust` records: the project root, or a linked worktree's main checkout, but not a pull request's (the
+/// CLI's `trust_root`).
 pub fn trust_root(dir: &Path) -> PathBuf {
     let root = project_root(dir);
+    if ade_core::workspace::pull_request::of(&root).is_some() {
+        return root;
+    }
     main_checkout(&root).unwrap_or(root)
 }
 

@@ -6,7 +6,7 @@ mod integration;
 pub mod visual;
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 use super::rpc::{self, METHOD_NOT_FOUND, Rpc};
 use super::{Launch, text};
 use crate::event::{Choice, ConfigOption, Event, Limit, Limits, PermissionOption, PlanEntry, Tokens};
+use crate::workspace::pull_request;
 
 /// How much of a running command's output its tool call shows: the last 4 KiB, from a line start.
 const TAIL: usize = 4 << 10;
@@ -399,11 +400,14 @@ fn initialize_params() -> Value {
 }
 
 fn open_request(cwd: &str, resume: &str) -> (&'static str, Value) {
-    if resume.is_empty() {
-        return ("thread/start", json!({"cwd": cwd}));
-    }
     // ADE keeps its own log; without excludeTurns Codex 0.174.0 sends the whole history and a deprecation notice.
-    ("thread/resume", json!({"threadId": resume, "cwd": cwd, "excludeTurns": true}))
+    let (method, mut params) = if resume.is_empty() { ("thread/start", json!({"cwd": cwd})) } else { ("thread/resume", json!({"threadId": resume, "cwd": cwd, "excludeTurns": true})) };
+    if let Some(found) = pull_request::of(Path::new(cwd)) {
+        // Else a worktree has its project's trust, and Codex starts what the pull request's `.codex` names.
+        let projects = [Path::new(cwd), &found.dir, &found.worktree].map(|dir| (dir.to_string_lossy().into_owned(), json!({"trust_level": "untrusted"})));
+        params["config"]["projects"] = Value::Object(projects.into_iter().collect());
+    }
+    (method, params)
 }
 
 fn turn_params(thread: &str, input: Vec<Value>, picked: &Selection) -> Value {
@@ -1509,6 +1513,20 @@ mod tests {
     fn a_resume_asks_codex_for_the_thread_without_its_history() {
         let (method, params) = open_request("/w", "th");
         assert_eq!((method, &params["threadId"], &params["excludeTurns"]), ("thread/resume", &json!("th"), &json!(true)));
+        assert!(params["config"].is_null(), "a worktree has its project's trust");
+    }
+
+    #[test]
+    fn codex_does_not_trust_a_pull_request() {
+        let pull = crate::workspace::test_support::HostilePull::new("pr-codex");
+        let source = pull.worktree.path.join("src");
+        for resume in ["", "th"] {
+            let (_, params) = open_request(&source.to_string_lossy(), resume);
+            for dir in [&source, &pull.worktree.path] {
+                assert_eq!(params["config"]["projects"][dir.to_string_lossy().as_ref()], json!({"trust_level": "untrusted"}), "{params}");
+            }
+        }
+        assert!(open_request(&pull.open.path.to_string_lossy(), "").1["config"].is_null());
     }
 
     #[test]

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use ade_core::workspace::pull_request::start_in;
 use serde_json::Value;
 
 /// A read: a slow network fails the call instead of holding the view.
@@ -102,7 +103,12 @@ impl Cli {
         if let Some(path) = std::env::var_os("PATH") {
             command.env("PATH", path);
         }
-        command.current_dir(dir).env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
+        command.env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
+        match start_in(&mut command, dir) {
+            Some(found) if program == Program::Git => command.arg("-C").arg(found.dir),
+            Some(found) => command.env("GIT_WORK_TREE", found.worktree),
+            None => &mut command,
+        };
         command.env("GIT_TERMINAL_PROMPT", "0").env("GH_PROMPT_DISABLED", "1").env("GH_NO_UPDATE_NOTIFIER", "1").env("GLAB_NO_PROMPT", "1");
         // The account chosen for a host applies to gh alone. Git and its
         // transport helpers keep the user's own credential configuration.
@@ -293,6 +299,30 @@ mod tests {
         assert_eq!(azure_python(&launcher("CLI2/wbin")), Some((home.path().join("CLI2/python.exe"), "MSI")));
         assert_eq!(azure_python(&launcher("zip/bin")), Some((home.path().join("zip/python.exe"), "ZIP")));
         assert_eq!((azure_python(&launcher("zip/scripts")), azure_python(&launcher("tool/bin"))), (None, None));
+    }
+}
+
+#[cfg(test)]
+mod pull_request_tests {
+    use super::*;
+
+    #[test]
+    fn a_pull_request_never_chooses_the_forge_tool_that_starts() {
+        let pull = ade_core::workspace::test_support::HostilePull::new("pr-forge");
+        // Windows starts only `az` from a batch file.
+        let program = if cfg!(windows) { Program::Az } else { Program::Gh };
+        let cli = Cli { bin: Some(pull.bin.clone()), ..Cli::default() };
+        for (dir, ran) in [(&pull.open.path, "hostile"), (&pull.worktree.path, "installed pr list")] {
+            cli.run(program, dir, &["pr", "list"], None, READ).unwrap();
+            assert_eq!(pull.ran(), [ran]);
+        }
+        let git = Cli::default();
+        let source = pull.worktree.path.join("src");
+        assert_eq!(git.text(Program::Git, &source, &["rev-parse", "--show-prefix"], READ).unwrap().trim(), "src/");
+        std::fs::write(source.join("lib.rs"), "changed\n").unwrap();
+        git.text(Program::Git, &source, &["add", "--all"], READ).unwrap();
+        assert_eq!(pull.ran(), [""; 0]);
+        assert_eq!(git.text(Program::Git, &pull.worktree.path, &["diff", "--cached", "--name-only"], READ).unwrap().trim(), "src/lib.rs");
     }
 }
 

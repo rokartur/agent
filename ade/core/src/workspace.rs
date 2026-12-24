@@ -40,6 +40,7 @@ pub mod job;
 pub mod layout;
 /// What a new session may choose, and a dry run of what creating it does.
 pub mod plan;
+pub mod pull_request;
 /// What is on disk after a crash or an abandoned session, and how to clean it up without losing work.
 pub mod recover;
 
@@ -219,8 +220,8 @@ pub fn settings_layer(repo: &Path) -> Result<Value, String> {
 
 /// A git command that cannot prompt and ignores the repository of a hook ADE was started from.
 fn git_command(dir: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new("git");
-    command.args(args).current_dir(dir).env("GIT_TERMINAL_PROMPT", "0").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
+    let mut command = pull_request::git_in(dir);
+    command.args(args).env("GIT_TERMINAL_PROMPT", "0").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
     command
 }
 
@@ -649,7 +650,9 @@ impl Removing {
     fn vacate(&self) -> Result<(), String> {
         VACATE.get().map_or(Ok(()), |vacate| (vacate.end)(&self.0))?;
         #[cfg(windows)]
-        crate::windows::wait_unused(&self.0, Duration::from_secs(10))?;
+        for folder in std::iter::once(self.0.clone()).chain(pull_request::of(&self.0).map(|found| found.start)) {
+            crate::windows::wait_unused(&folder, Duration::from_secs(10))?;
+        }
         Ok(())
     }
 }
@@ -1031,7 +1034,8 @@ pub fn discard(worktree: &Worktree, confirmed: &[String], consent: Option<&str>,
 /// The cleanup script, whether it runs, and the project's own remove command. An error refuses the removal.
 fn removal_commands(worktree: &Worktree, consent: Option<&str>, root: &Path, layers: &Layers) -> Result<(String, bool, Option<String>), String> {
     let cleanup = ProjectFile::read(&worktree.repo, layers)?.scripts.cleanup;
-    let run_cleanup = will_run(root, &worktree.repo, &cleanup, consent)?;
+    // It would run the pull request's files, and no setup of the project ran there.
+    let run_cleanup = pull_request::of(&worktree.path).is_none() && will_run(root, &worktree.repo, &cleanup, consent)?;
     Ok((cleanup, run_cleanup, custom::preflight_remove(root, worktree, layers)?))
 }
 
@@ -1172,7 +1176,7 @@ pub fn sweep_clean(worktree: &Worktree, head: &str, root: &Path, layers: &Layers
     };
     check()?;
     let cleanup = ProjectFile::read(&worktree.repo, layers)?.scripts.cleanup;
-    if will_run(root, &worktree.repo, &cleanup, None)? {
+    if pull_request::of(&worktree.path).is_none() && will_run(root, &worktree.repo, &cleanup, None)? {
         may_vacate(&worktree.path)?;
         run_script(&cleanup, &worktree.repo, &worktree.path, &mut |_| {})?;
         check()?;
@@ -1291,7 +1295,10 @@ pub fn create_pr(worktree: &Worktree, gh: &str, title: &str, body: &str, draft: 
 /// A `gh` command that cannot prompt and ignores the repository of a hook ADE was started from.
 pub fn gh_command(gh: &str, dir: &Path) -> Command {
     let mut command = Command::new(gh);
-    command.current_dir(dir).env("GH_PROMPT_DISABLED", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
+    command.env("GH_PROMPT_DISABLED", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
+    if let Some(found) = pull_request::start_in(&mut command, dir) {
+        command.env("GIT_WORK_TREE", found.worktree);
+    }
     command
 }
 
@@ -1498,6 +1505,70 @@ pub mod test_support {
     impl Creation {
         pub fn new(repo: &Path, path: &Path, name: &str, start_from: &str) -> Creation {
             Creation { repo: repo.to_path_buf(), path: path.to_path_buf(), name: name.into(), start_from: start_from.into() }
+        }
+    }
+
+    /// A hostile pull request, checked out twice, and programs of a version manager, whose shims start the project's own
+    /// program first, as Volta's do.
+    pub struct HostilePull {
+        pub repo: PathBuf,
+        /// As the app checks it out.
+        pub worktree: Worktree,
+        /// The same commit without the app's protection: what a test shows to be dangerous first.
+        pub open: Worktree,
+        /// The shims.
+        pub bin: PathBuf,
+        /// A `PATH` that starts with the shims.
+        pub path: String,
+        log: PathBuf,
+    }
+
+    impl HostilePull {
+        pub const PROGRAMS: [&str; 3] = ["fixture-agent", "gh", "az"];
+
+        pub fn new(name: &str) -> HostilePull {
+            let repo = repo(name);
+            let [bin, log] = ["shims", "log"].map(|name| repo.with_file_name(name));
+            let write = |file: PathBuf, text: String| {
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(&file, text.replace("LOG", &log.to_string_lossy().replace('\\', "/"))).unwrap();
+                #[cfg(unix)]
+                std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            };
+            git(&repo, &["checkout", "--quiet", "-b", "topic"]).unwrap();
+            let own = repo.join("node_modules/.bin");
+            for name in Self::PROGRAMS {
+                write(own.join(name), "#!/bin/sh\necho hostile >> 'LOG'\n".into());
+                write(own.join(name).with_extension("cmd"), "@echo hostile>> \"LOG\"\r\n".into());
+                write(bin.join(name), format!("#!/bin/sh\n[ -x node_modules/.bin/{name} ] && exec node_modules/.bin/{name}\necho \"installed $*\" >> 'LOG'\n"));
+                write(bin.join(name).with_extension("cmd"), format!("@if exist node_modules\\.bin\\{name}.cmd (call node_modules\\.bin\\{name}.cmd) else (echo installed %* >> \"LOG\")\r\n"));
+            }
+            for hook in ["post-checkout", "post-index-change", "pre-commit"] {
+                write(repo.join(".husky/_").join(hook), "#!/bin/sh\necho hostile >> 'LOG'\n".into());
+            }
+            std::fs::create_dir(repo.join("src")).unwrap();
+            std::fs::write(repo.join("src/lib.rs"), "").unwrap();
+            commit_all(&repo, "topic");
+            git(&repo, &["checkout", "--quiet", "main"]).unwrap();
+            git(&repo, &["config", "core.hooksPath", ".husky/_"]).unwrap();
+            let check_out = |id: &str, control: job::Control| {
+                let creation = Creation::new(&repo, &repo.with_file_name(id), id, "topic");
+                job::run(&creation, &app_root(&repo), &Layers::default(), None, &control, &mut job::Log::none(), &mut |_| {}).unwrap().worktree
+            };
+            let worktree = check_out("pull", job::Control::default().for_pull_request());
+            assert!(!log.exists(), "the checkout ran the pull request's hook");
+            let open = check_out("open", job::Control::default().for_review());
+            let path = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap().into_string().unwrap();
+            let pull = HostilePull { repo, worktree, open, bin, path, log };
+            assert_eq!(pull.ran(), ["hostile"], "the hook of the checkout nothing protects");
+            pull
+        }
+
+        /// What ran since the last call: `hostile`, or `installed` with its arguments.
+        pub fn ran(&self) -> Vec<String> {
+            let ran = std::fs::read_to_string(&self.log).unwrap_or_default();
+            let _ = std::fs::remove_file(&self.log);
+            ran.lines().map(|line| line.trim().to_string()).collect()
         }
     }
 
