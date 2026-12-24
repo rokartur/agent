@@ -145,7 +145,8 @@ for (const reviewer of ["codex", "claude"])
       await expect(comment).toBeInViewport();
     }
     await expect(page.getByRole("button", { name: "Next" })).toBeDisabled();
-    const afterReview = () => expect(existsSync(readFileSync(join(bin, "review-path"), "utf8"))).toBe(false);
+    const afterReview = () =>
+      expect(readFileSync(join(bin, "review-path"), "utf8").split("\n").filter(existsSync)).toEqual([]);
     afterReview();
     await page.getByRole("tab", { name: "Guide", exact: true }).click();
     await expect(page.getByText("Look closely", { exact: true })).toBeVisible();
