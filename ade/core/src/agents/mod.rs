@@ -929,7 +929,7 @@ cat > /dev/null
             assert!(!hostile.ran(), "{program} in a terminal");
             let server = attach::start_server(program, &[], &cwd, env.to_vec()).unwrap();
             let started = std::time::Instant::now();
-            while crate::windows::alive(server) {
+            while !server.running().is_empty() {
                 assert!(started.elapsed() < std::time::Duration::from_secs(20), "the server of {program} still runs");
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }

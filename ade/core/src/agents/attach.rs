@@ -169,7 +169,7 @@ fn start_in(home: PathBuf, command: &[String], cwd: &str, resume: &str, events: 
             let pid = match running(&home, resume) {
                 Some(pid) => pid,
                 None if private_command(command) && !resume.is_empty() => return Err("The private session is no longer running. Start a new session. No conversation was saved.".into()),
-                None => launch(&home, command, cwd, resume, client.env)?,
+                None => launch(&home, command, cwd, resume, client.env, START_TIMEOUT)?,
             };
             let connected = connect(&home, pid, None, client.max_mode, client.mirror, client.tools)?;
             (Link::Here(home), connected)
@@ -670,28 +670,69 @@ fn socket(home: &Path, pid: u32) -> PathBuf {
     home.join(format!(".agents/serve/{pid}.sock"))
 }
 
-fn launch(home: &Path, command: &[String], cwd: &str, resume: &str, env: &[(String, String)]) -> Result<u32, String> {
+fn launch(home: &Path, command: &[String], cwd: &str, resume: &str, env: &[(String, String)], limit: Duration) -> Result<u32, String> {
     let (program, args) = command.split_first().ok_or("The agent command is empty.")?;
     let mut args: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
     if !resume.is_empty() {
         args.extend(["--resume", resume]);
     }
-    let pid = start_server(program, &args, cwd, super::secrets(env)?)?;
-    let deadline = Instant::now() + START_TIMEOUT;
-    while local_socket::connect(&socket(home, pid)).is_err() {
+    let started = start_server(program, &args, cwd, super::secrets(env)?)?;
+    let deadline = Instant::now() + limit;
+    let mut seen = std::collections::HashSet::from([started.pid]);
+    loop {
+        let running = started.running();
+        if let Some(pid) = running.iter().find(|pid| local_socket::connect(&socket(home, **pid)).is_ok()) {
+            return Ok(*pid);
+        }
+        let ended = running.is_empty();
+        seen.extend(running);
+        if !ended && Instant::now() <= deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            continue;
+        }
         // The server writes why it stopped to its log, next to its socket.
-        if !alive(pid) {
-            let log = std::fs::read_to_string(socket(home, pid).with_extension("log")).unwrap_or_default();
-            // An Agent CLI without `--cwd` refuses it before it has a log.
-            let why = if log.trim().is_empty() && pull_request::of(Path::new(cwd)).is_some() { "A pull request's worktree needs a newer Agent CLI. Update it and try again." } else { log.trim() };
-            return Err(format!("{program} serve stopped before it listened. {why}"));
+        let log = seen.iter().find_map(|pid| std::fs::read_to_string(socket(home, *pid).with_extension("log")).ok()).unwrap_or_default();
+        if !ended {
+            started.stop();
+            return Err(format!("{program} serve did not listen within {} s and was stopped. {}", limit.as_secs(), log.trim()).trim_end().to_string());
         }
-        if Instant::now() > deadline {
-            return Err(format!("{program} serve {pid} did not listen within {} s.", START_TIMEOUT.as_secs()));
-        }
-        std::thread::sleep(Duration::from_millis(20));
+        // An Agent CLI without `--cwd` refuses it before it has a log.
+        let why = if log.trim().is_empty() && pull_request::of(Path::new(cwd)).is_some() { "A pull request's worktree needs a newer Agent CLI. Update it and try again." } else { log.trim() };
+        return Err(format!("{program} serve stopped before it listened. {why}"));
     }
-    Ok(pid)
+}
+
+/// What `start_server` started. On Windows that may be a batch file or a script that runs the server, so the server is
+/// any process of its job.
+pub(crate) struct Started {
+    pid: u32,
+    /// None when what started has already ended.
+    #[cfg(windows)]
+    job: Option<crate::windows::Job>,
+}
+
+impl Started {
+    /// The processes that may be the server; none once it ended.
+    pub(crate) fn running(&self) -> Vec<u32> {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            return job.processes();
+        }
+        if alive(self.pid) { vec![self.pid] } else { Vec::new() }
+    }
+
+    fn stop(&self) {
+        // SAFETY: plain integers; the process is the one just started.
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(self.pid as i32, libc::SIGTERM);
+        }
+        #[cfg(windows)]
+        match &self.job {
+            Some(job) => job.terminate(),
+            None => crate::windows::terminate(self.pid),
+        }
+    }
 }
 
 /// CEF opens sockets outside Rust. An attached session may outlive the window, but must not keep
@@ -723,7 +764,7 @@ pub fn isolated(program: &str) -> Command {
 
 /// sh starts the server in the background and exits, so the server is no child of the window and outlives it.
 #[cfg(unix)]
-pub(crate) fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(String, String)>) -> Result<u32, String> {
+pub(crate) fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(String, String)>) -> Result<Started, String> {
     let mut command = isolated("/bin/sh");
     command.envs(env).args([
         "-c",
@@ -738,12 +779,13 @@ pub(crate) fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(St
     if output.status.code() == Some(127) {
         return Err(format!("Cannot start {program} serve: {program} was not found on PATH."));
     }
-    String::from_utf8_lossy(&output.stdout).trim().parse().map_err(|_| format!("Cannot start {program} serve: sh exited with {}.", output.status))
+    let pid = String::from_utf8_lossy(&output.stdout).trim().parse().map_err(|_| format!("Cannot start {program} serve: sh exited with {}.", output.status))?;
+    Ok(Started { pid })
 }
 
 /// A child outlives the window on Windows; on a hidden console of its own, as `agent serve` starts its own servers.
 #[cfg(windows)]
-pub(crate) fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(String, String)>) -> Result<u32, String> {
+pub(crate) fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(String, String)>) -> Result<Started, String> {
     use std::os::windows::process::CommandExt as _;
     use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
     let start = super::how_to_start(program, &env);
@@ -760,7 +802,7 @@ pub(crate) fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(St
         .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
         .spawn()
         .map_err(|error| format!("Cannot start {program} serve: {error}"))?;
-    Ok(child.id())
+    Ok(Started { pid: child.id(), job: crate::windows::Job::for_server(&child).ok() })
 }
 
 /// Says hello for events, resuming after `seq` of server `pid` when given.
@@ -1237,6 +1279,55 @@ fn apply(state: &mut State, line: &Value) -> Vec<Event> {
             events
         }
         _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod start_tests {
+    use super::*;
+
+    /// Not a test of its own: the program that `a_server_that_a_wrapper_starts_is_found_or_stopped` starts as a server.
+    #[test]
+    fn the_wrapped_server() {
+        let Some(home) = std::env::var_os("ADE_TEST_WRAPPED_SERVER").map(PathBuf::from) else { return };
+        let pid = std::process::id();
+        std::fs::write(home.join("pid"), pid.to_string()).unwrap();
+        let _listener = (!home.join("silent").exists()).then(|| local_socket::bind(&socket(&home, pid)).unwrap());
+        std::thread::sleep(Duration::from_secs(120));
+    }
+
+    #[test]
+    fn a_server_that_a_wrapper_starts_is_found_or_stopped() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join(".agents/serve")).unwrap();
+        let wrapper = home.path().join(if cfg!(windows) { "wrapped.cmd" } else { "wrapped" });
+        let server = format!("\"{}\" --exact agents::attach::start_tests::the_wrapped_server", std::env::current_exe().unwrap().display());
+        std::fs::write(&wrapper, if cfg!(windows) { format!("@{server}\r\n") } else { format!("#!/bin/sh\nexec {server}\n") }).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(&wrapper, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let start = |limit: u64| {
+            let env = [("ADE_TEST_WRAPPED_SERVER".to_string(), home.path().to_string_lossy().into_owned())];
+            launch(home.path(), &[wrapper.to_string_lossy().into_owned(), "serve".into()], &home.path().to_string_lossy(), "", &env, Duration::from_secs(limit))
+        };
+        let server = || std::fs::read_to_string(home.path().join("pid")).unwrap().parse::<u32>().unwrap();
+        let ended = |pid: u32| crate::workspace::test_support::wait_for("the server to end", || !alive(pid));
+
+        let found = start(30).unwrap();
+        assert_eq!(found, server());
+        assert!(alive(found), "the server outlives its start");
+        #[cfg(unix)]
+        // SAFETY: plain integers; the process is the one just started.
+        unsafe {
+            libc::kill(found as i32, libc::SIGKILL)
+        };
+        #[cfg(windows)]
+        crate::windows::terminate(found);
+        ended(found);
+
+        std::fs::write(home.path().join("silent"), "").unwrap();
+        let error = start(5).unwrap_err();
+        assert!(error.contains("did not listen within 5 s and was stopped"), "{error}");
+        ended(server());
     }
 }
 
@@ -1777,7 +1868,7 @@ mod tests {
 
     #[test]
     fn missing_server_fails_without_waiting_for_a_socket() {
-        let error = start_server("ade-unknown-executable-6517", &[], "/", Vec::new()).unwrap_err();
+        let error = start_server("ade-unknown-executable-6517", &[], "/", Vec::new()).err().unwrap();
         assert!(error.contains("not found on PATH"), "{error}");
     }
 
