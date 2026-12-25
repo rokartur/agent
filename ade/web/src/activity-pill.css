@@ -52,14 +52,15 @@ button.activity-pill-summary:hover {
   background: color-mix(in srgb, var(--foreground) 6%, transparent);
 }
 .activity-pill-label {
-  flex: none;
-  max-width: 100%;
+  min-width: 0;
   overflow: hidden;
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .activity-pill-detail {
+  /* Gives way before the label does. */
+  flex-shrink: 1000;
   min-width: 0;
   overflow: hidden;
   color: var(--text-muted);

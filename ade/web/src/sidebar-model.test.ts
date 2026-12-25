@@ -1605,6 +1605,14 @@ describe("Group by project (ADE)", () => {
   );
   const keys = (items: Item[]) => items.map((item) => item.key);
 
+  it("leaves out a discarded draft while its undo lasts", () => {
+    const discarded = info("d", { sidebar: { discardedAt: new Date(NOW - 1000).toISOString() } });
+    const list = (views: SessionView[]) =>
+      keys(buildProjectItems(groups, views, { prefs: DEFAULT_PREFS, current: undefined, now: NOW }));
+    expect(list(infos)).toContain("row:d");
+    expect(list([discarded, ...infos.slice(1)])).not.toContain("row:d");
+  });
+
   it("leaves a bot's sessions out of No project alone, and keeps a pinned one and what is no bot's own", () => {
     const loose: SidebarGroup = {
       title: "/home/me/.agents/app/scratch",

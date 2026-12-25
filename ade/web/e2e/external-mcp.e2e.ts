@@ -1560,8 +1560,6 @@ served("EXT-06: what an app queued stays when client access is turned off", asyn
   const threadId = launched.value.threadId as string;
   const later = await tool(on.port, token, "agent_thread_send", { threadId, message: "Later", mode: "queue" });
   expect(later.value.delivery).toBe("queued");
-  // A thread at work is filed under Working, which starts closed.
-  await app.page.getByRole("button", { name: /^Working \d/ }).click();
   await app.page.locator(`[data-session="${threadId}"]`).first().click();
   await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", threadId);
   const waiting = app.page.getByRole("region", { name: /waiting from outside$/ });

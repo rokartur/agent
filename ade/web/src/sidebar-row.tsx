@@ -515,7 +515,8 @@ export function ThreadCard(props: ThreadCardProps) {
         {"waiting" in pr && typeof pr.waiting === "string" && <span className="ml-auto truncate">{pr.waiting}</span>}
       </div>
     ) : null;
-  if (variant !== "card") {
+  const custom = !!props.rowLayout && Object.keys(props.rowLayout).length > 0;
+  if (variant === "outline" || (variant === "folder" && !custom)) {
     const multiline = variant === "outline" || !!props.multiline || !!review || !!extraState;
     return wrap(
       <div
@@ -543,7 +544,6 @@ export function ThreadCard(props: ThreadCardProps) {
       </div>,
     );
   }
-  const custom = !!props.rowLayout && Object.keys(props.rowLayout).length > 0;
   const layout = resolveLayout(props.rowLayout ?? {});
   const refs = (kind: string) =>
     info?.links
@@ -606,7 +606,11 @@ export function ThreadCard(props: ThreadCardProps) {
     }
   };
   return wrap(
-    <div {...surface} data-testid="sidebar-row-card" className="sb-row sb-card">
+    <div
+      {...surface}
+      data-testid="sidebar-row-card"
+      className={cn("sb-row sb-card", variant === "folder" && "sb-row-folder")}
+    >
       {lines.map((line) => {
         if (line === "hidden") return null;
         const nodes = layout[line].map((token) => ({ token, node: content(token) }));

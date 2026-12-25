@@ -1268,21 +1268,21 @@ test("WIN-65: settings from another window reach the open lane thread and compos
   const size = () => user.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
   const initial = await size();
   const pick = lane.getByRole("button", { name: /^Choose workspace, / });
-  await expect(pick).toBeHidden();
+  await expect(pick).toBeVisible();
   await page.evaluate(() => {
     const key = "agent.appearance.v1";
     localStorage.setItem(
       key,
       JSON.stringify({
         version: 1,
-        settings: { fontSizeInterface: 19, persistComposerContextStrip: true },
+        settings: { fontSizeInterface: 19, persistComposerContextStrip: false },
         themes: [],
       }),
     );
     window.dispatchEvent(new StorageEvent("storage", { key }));
   });
   await expect.poll(size).toBeGreaterThan(initial);
-  await expect(pick).toBeVisible();
+  await expect(pick).toBeHidden();
   await expect(field).toHaveValue("unsent");
   await quit();
 });

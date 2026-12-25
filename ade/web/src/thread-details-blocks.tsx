@@ -2,7 +2,7 @@
 // the grip in its left gutter, dragged or with the arrow keys. Ported from T3 Code (ThreadDetailsBlocks.tsx at
 // 146d4b69), with the browser's own drag. Copyright (c) 2026 T3 Tools Inc. MIT license in
 // public/licenses/t3-code-MIT.txt.
-import { useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Glyph } from "./thread-details-section";
 import { items as labels, moveItem, type Item } from "./thread-details-prefs";
 
@@ -48,6 +48,14 @@ export function DetailsBlocks({
   const list = useRef<HTMLDivElement>(null);
   const [dragged, setDragged] = useState<Item | null>(null);
   const [over, setOver] = useState<Item | null>(null);
+  const moved = useRef<Item | null>(null);
+  const sequence = order.join();
+  // A block that lands in another section gets a new grip there: the focus follows once the new order is drawn.
+  useLayoutEffect(() => {
+    if (!moved.current) return;
+    list.current?.querySelector<HTMLElement>(`[data-details-item="${moved.current}"] > .thread-details-grip`)?.focus();
+    moved.current = null;
+  }, [sequence]);
   const end = () => {
     setDragged(null);
     setOver(null);
@@ -59,11 +67,8 @@ export function DetailsBlocks({
       .map((block) => block.dataset.detailsItem as Item);
     const next = blocks[blocks.indexOf(item) + by];
     if (!next) return;
+    moved.current = item;
     reorder(moveItem(order, item, next));
-    // The block may land in another section, which builds its grip anew.
-    requestAnimationFrame(() =>
-      list.current?.querySelector<HTMLElement>(`[data-details-item="${item}"] > .thread-details-grip`)?.focus(),
-    );
   };
   const runs = runsOf(shown);
   return (

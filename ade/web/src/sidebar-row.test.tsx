@@ -171,6 +171,12 @@ describe("a thread's card (BAR-26, BAR-63)", () => {
     expect(text(markup)).toContain("A");
   });
 
+  it("BAR-65: a row in a project folder follows the user's layout", () => {
+    const rowLayout = { bottom: ["title"], hidden: ["time"] };
+    expect(card(thread("a"), { variant: "folder", rowLayout })).toContain('data-row-line="bottom"');
+    expect(card(thread("a"), { variant: "folder" })).not.toContain("data-row-line");
+  });
+
   it("BAR-69: marks only rows belonging to the reported agents", () => {
     const active = { ...handlers, pressure: ["a"] };
     expect(card(thread("a"), { handlers: active })).toContain('aria-label="High resource use"');

@@ -148,8 +148,8 @@ test("AGT-04: speed options and limit bars give way to Manage usage, and a threa
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as { who: string; text: string });
-  const composer = page.getByRole("form", { name: "Composer" });
-  const speed = composer.getByRole("button", { name: /^Service Tier/ });
+  const pickers = page.locator(".composer-pickers");
+  const speed = pickers.getByRole("button", { name: /^Service Tier/ });
   const limits = page
     .getByRole("region", { name: "Thread details", exact: true })
     .getByRole("region", { name: "Usage limits", exact: true });
@@ -176,7 +176,7 @@ test("AGT-04: speed options and limit bars give way to Manage usage, and a threa
     await expect(usage).toHaveCount(0);
   };
   const models = async () => {
-    await composer.getByRole("button", { name: /^Model: / }).click();
+    await pickers.getByRole("button", { name: /^Model: / }).click();
     const menu = page.getByRole("menu").filter({ has: page.locator("[data-model-picker-content]") });
     await expect(menu.getByRole("menuitemradio", { name: "Fixture" })).toBeVisible();
     return menu;
@@ -189,7 +189,6 @@ test("AGT-04: speed options and limit bars give way to Manage usage, and a threa
   for (const name of ["Standard", "Fast", "Ultrafast"])
     await expect(page.getByRole("menu").getByText(name, { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
-  await limits.getByRole("button", { name: /^Codex/ }).click();
   await expect(limits.getByRole("button", { name: /^Session: 58% left/ })).toBeVisible();
   await expect(limits.getByRole("button", { name: /^Weekly: 85% left/ })).toBeVisible();
   let menu = await models();

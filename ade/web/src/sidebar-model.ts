@@ -1107,7 +1107,8 @@ export function buildProjectItems(
   const sectionFor = (row: ThreadRow): ListSection =>
     row.archived ? "archived" : sectionOf(row, now, false, () => true);
   for (const group of groupedProjects(groups, options.aliases)) {
-    const rows = threadRows([group], infos);
+    // A discarded draft waits out its undo unseen, as in `partition`.
+    const rows = threadRows([group], infos).filter((row) => time(row.info?.sidebar.discardedAt) === null);
     const kind = group.kind;
     if (kind.kind === "drafts") {
       for (const row of rows) pushRow(row, "drafts", 0);

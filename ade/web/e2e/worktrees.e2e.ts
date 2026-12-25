@@ -279,7 +279,11 @@ test("BAR-17 while cleanup holds a linked worktree the menu and a stale action b
   const action = page.getByRole("menuitem", { name: "New thread on " + branch, exact: true });
   await header.click();
   await expect(action).toBeVisible();
-  await page.keyboard.press("Escape");
+  // The kit's menu ignores an Escape in its first frames.
+  await expect(async () => {
+    await page.keyboard.press("Escape");
+    await expect(action).toHaveCount(0, { timeout: 500 });
+  }).toPass();
   const rules = { settled_days: 0, inactive_days: null, merged: false, keep: "uncommitted" };
   const reviewed = (await invoke(page, "worktree_sweep", { project: repo, rules, apply: false })) as {
     confirmation: string | null;

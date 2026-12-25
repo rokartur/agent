@@ -247,7 +247,8 @@ test("CFG-01 keyboard navigation covers every settings section, generated fields
   await expect(search).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(search).toBeHidden();
-  await page.setViewportSize({ width: 1000, height: 800 });
+  // The settings stand beside the threads, so the wide rail needs a wider window.
+  await page.setViewportSize({ width: 1200, height: 800 });
   await expect(search).toBeVisible();
   await app.quit();
 });

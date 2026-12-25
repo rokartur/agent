@@ -306,19 +306,21 @@ test("blocks move by their grips, and the card's menu hides them", async ({ laun
   const settings = () => JSON.parse(readFileSync(join(home, ".agents", "app", "settings.json"), "utf8")).sidebar;
   const grip = card(page).getByRole("button", { name: "Move Environment in the card" });
   // Each move counts from the order the card shows, which it may draw after it was saved.
-  const first = card(page).locator("[data-details-item]").first();
+  const first = card(page).locator("[data-details-item]:visible").first();
   await expect(first).toHaveAttribute("data-details-item", "environment");
   await grip.press("ArrowDown");
   await expect(first).not.toHaveAttribute("data-details-item", "environment");
   await expect.poll(() => settings()?.threadDetailsOrder?.indexOf("environment") ?? 0).toBeGreaterThan(0);
   await expect(grip).toBeFocused();
   await grip.press("ArrowUp");
-  await expect.poll(() => settings()?.threadDetailsOrder?.slice(0, 3)).toEqual(["environment", "workspace", "openIn"]);
+  // A block the card does not show, "Open in editor" without an editor, keeps the place it had.
+  const shown = () => settings()?.threadDetailsOrder?.filter((id: string) => id !== "openIn");
+  await expect.poll(() => shown()?.slice(0, 2)).toEqual(["environment", "workspace"]);
   await expect(first).toHaveAttribute("data-details-item", "environment");
   await card(page)
     .getByRole("button", { name: "Move Changes in the card" })
     .dragTo(card(page).locator('[data-details-item="environment"]'));
-  await expect.poll(() => settings()?.threadDetailsOrder?.slice(0, 2)).toEqual(["changes", "environment"]);
+  await expect.poll(() => shown()?.slice(0, 2)).toEqual(["changes", "environment"]);
 
   await card(page).click({ button: "right", position: { x: 140, y: 20 } });
   const menu = page.getByRole("menu", { name: "Show in thread details" });

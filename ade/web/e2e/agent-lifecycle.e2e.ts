@@ -559,7 +559,10 @@ test("AGT-40: start in the configured mode before prompting and edit defaults wi
     accent: "#123abc",
     env: { ORCHARD_TAG: "autumn" },
   };
-  writeFileSync(settings, JSON.stringify({ agents: { OpenCode: provider } }));
+  writeFileSync(
+    settings,
+    JSON.stringify({ agents: { OpenCode: provider }, sidebar: { sidebarRowLayout: { bottom: ["agents"] } } }),
+  );
   const app = await launch(f.home, f.env);
   try {
     const { page } = app;
