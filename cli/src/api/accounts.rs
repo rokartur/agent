@@ -256,13 +256,66 @@ impl Usage {
         }
     }
 
+    pub fn to_json(&self) -> Value {
+        let windows: Vec<Value> = self.windows.iter().map(|w| json!({"title": w.title, "used": w.used, "resets_at": w.resets_at})).collect();
+        json!({"five_hour": self.five_hour, "seven_day": self.seven_day, "resets_at": self.resets_at, "windows": windows, "accounts": self.accounts})
+    }
+
+    pub fn from_json(saved: &Value) -> Option<Usage> {
+        let windows = saved["windows"].as_array()?.iter().map(|w| Some(Window { title: w["title"].as_str()?.to_string().into(), used: w["used"].as_f64()?, resets_at: w["resets_at"].as_u64() }));
+        Some(Usage {
+            five_hour: saved["five_hour"].as_f64(),
+            seven_day: saved["seven_day"].as_f64()?,
+            resets_at: saved["resets_at"].as_u64(),
+            windows: windows.collect::<Option<_>>()?,
+            accounts: u32::try_from(saved["accounts"].as_u64()?).ok()?,
+        })
+    }
+
+    /// The windows `peak` counts, under their short names.
+    pub fn switching_windows(&self) -> impl Iterator<Item = (&'static str, &Window)> {
+        self.windows.iter().filter_map(|window| Some((switching_window(&window.title)?, window)))
+    }
+
     pub fn peak(&self) -> f64 {
         self.five_hour.unwrap_or(0.0).max(self.seven_day)
+    }
+
+    /// The same usage at `now_ms`: nothing is used yet of a window that reset since it was read.
+    pub fn at(mut self, now_ms: u64) -> Usage {
+        let over = |resets_at: Option<u64>| resets_at.is_some_and(|at| at <= now_ms);
+        for window in self.windows.iter_mut().filter(|window| over(window.resets_at)) {
+            (window.used, window.resets_at) = (0.0, None);
+            match switching_window(&window.title) {
+                Some("5h") => self.five_hour = Some(0.0),
+                Some(_) => self.seven_day = 0.0,
+                None => {}
+            }
+        }
+        if over(self.resets_at) {
+            self.resets_at = self.windows.iter().filter_map(|window| window.resets_at).min();
+        }
+        self
+    }
+
+    /// When the plan's longest window, a week or Grok's month, resets.
+    fn long_reset(&self) -> Option<u64> {
+        self.switching_windows().find(|(name, _)| *name != "5h")?.1.resets_at
     }
 
     /// `share` of the limit as text; a pool of two subscriptions at 40% reads "80% of 200%".
     pub fn percent(&self, share: f64) -> String {
         if self.accounts > 1 { format!("{:.0}% of {}%", share * self.accounts as f64, self.accounts as u64 * 100) } else { format!("{share:.0}%") }
+    }
+}
+
+/// The short name of a window `peak` counts; None for the week of one model, which never switches accounts.
+fn switching_window(title: &str) -> Option<&'static str> {
+    match title {
+        "Current session" => Some("5h"),
+        "Current week" | "Current week (all models)" => Some("week"),
+        "Current month" => Some("month"),
+        _ => None,
     }
 }
 
@@ -396,10 +449,50 @@ impl Policy {
     }
 }
 
-/// What the picker knows about one account: its windows (None for API keys or a failed fetch) and a recent 429.
+/// `accounts.start_on`: the account a session starts on.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum StartOn {
+    /// The default account, else the first one saved.
+    #[default]
+    Order,
+    /// The one whose week resets first, so what is left of it is not lost.
+    SoonestReset,
+    LeastUsed,
+}
+
+impl StartOn {
+    pub const ALL: [StartOn; 3] = [StartOn::Order, StartOn::SoonestReset, StartOn::LeastUsed];
+
+    pub fn parse(text: &str) -> Option<StartOn> {
+        StartOn::ALL.into_iter().find(|start| start.label() == text)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            StartOn::Order => "order",
+            StartOn::SoonestReset => "soonest-reset",
+            StartOn::LeastUsed => "least-used",
+        }
+    }
+
+    /// The account with the lowest rank goes first. API keys and unread subscriptions have no windows and go last.
+    fn rank(self, candidate: &Candidate) -> f64 {
+        let rank = match (self, &candidate.usage) {
+            (StartOn::Order, _) => Some(0.0),
+            (StartOn::SoonestReset, Some(usage)) => usage.long_reset().map(|at| at as f64),
+            (StartOn::LeastUsed, Some(usage)) => Some(usage.peak()),
+            (_, None) => None,
+        };
+        rank.unwrap_or(f64::INFINITY)
+    }
+}
+
+/// What the picker knows about one account: its windows (None for API keys or a failed fetch), a recent 429 and the
+/// percent it is left at, 0 when switching is off.
 pub struct Candidate {
     pub usage: Option<Usage>,
     pub limited: bool,
+    pub switch_at: f64,
 }
 
 #[derive(Debug, PartialEq)]
@@ -413,17 +506,15 @@ pub enum Pick {
     OtherProvider,
 }
 
-/// The pinned account while it is under `threshold` and not rate-limited, else the first such account, else what `policy` says.
-/// A `threshold` of 0 turns switching off: always the pinned (or first) account, even when limited.
-pub fn pick(candidates: &[Candidate], threshold: f64, policy: Policy, pinned: Option<usize>) -> Pick {
-    if threshold <= 0.0 {
-        return Pick::Account(pinned.unwrap_or(0));
-    }
-    let eligible = |c: &Candidate| !c.limited && c.usage.as_ref().is_none_or(|u| u.peak() < threshold);
-    if let Some(index) = pinned.filter(|i| candidates.get(*i).is_some_and(eligible)) {
+/// The preferred account while it is under its `switch_at` and not rate-limited, else the first such account by
+/// `start_on`, else what `policy` says. With switching off every account stays eligible, even a limited one.
+pub fn pick(candidates: &[Candidate], start_on: StartOn, policy: Policy, preferred: Option<usize>) -> Pick {
+    let eligible = |c: &Candidate| c.switch_at <= 0.0 || !c.limited && c.usage.as_ref().is_none_or(|u| u.peak() < c.switch_at);
+    if let Some(index) = preferred.filter(|i| candidates.get(*i).is_some_and(eligible)) {
         return Pick::Account(index);
     }
-    if let Some(index) = candidates.iter().position(eligible) {
+    let rank = |index: &usize| start_on.rank(&candidates[*index]);
+    if let Some(index) = (0..candidates.len()).filter(|i| eligible(&candidates[*i])).min_by(|a, b| rank(a).total_cmp(&rank(b))) {
         return Pick::Account(index);
     }
     let peak = |c: &Candidate| c.usage.as_ref().map_or(0.0, Usage::peak);
@@ -479,20 +570,48 @@ mod tests {
         Some(Usage { five_hour: Some(five_hour), seven_day, resets_at: Some(five_hour as u64), windows: Vec::new(), accounts: 1 })
     }
 
+    fn candidate(usage: Option<Usage>, limited: bool, switch_at: f64) -> Candidate {
+        Candidate { usage, limited, switch_at }
+    }
+
     #[test]
     fn pick_follows_threshold_pin_and_policies() {
-        let fresh = [Candidate { usage: usage(95.0, 10.0), limited: false }, Candidate { usage: usage(20.0, 30.0), limited: false }, Candidate { usage: None, limited: false }];
-        assert_eq!(pick(&fresh, 90.0, Policy::Block, None), Pick::Account(1));
-        assert_eq!(pick(&fresh, 90.0, Policy::Block, Some(2)), Pick::Account(2));
-        assert_eq!(pick(&fresh, 90.0, Policy::Block, Some(0)), Pick::Account(1));
-        let full = [Candidate { usage: usage(95.0, 10.0), limited: false }, Candidate { usage: usage(91.0, 50.0), limited: false }, Candidate { usage: None, limited: true }];
-        assert_eq!(pick(&full, 90.0, Policy::LeastUsed, None), Pick::OverLimit(1));
-        assert_eq!(pick(&full, 90.0, Policy::Block, None), Pick::Blocked { resets_at: Some(91) });
-        assert_eq!(pick(&full, 90.0, Policy::OtherProvider, None), Pick::OtherProvider);
-        let all_limited = [Candidate { usage: None, limited: true }];
-        assert_eq!(pick(&all_limited, 90.0, Policy::LeastUsed, None), Pick::OverLimit(0));
-        assert_eq!(pick(&all_limited, 0.0, Policy::Block, Some(0)), Pick::Account(0));
-        assert_eq!(pick(&full, 0.0, Policy::Block, Some(2)), Pick::Account(2));
+        let pick = |candidates: &[Candidate], policy, pinned| pick(candidates, StartOn::Order, policy, pinned);
+        let fresh = [candidate(usage(95.0, 10.0), false, 90.0), candidate(usage(20.0, 30.0), false, 90.0), candidate(None, false, 90.0)];
+        assert_eq!(pick(&fresh, Policy::Block, None), Pick::Account(1));
+        assert_eq!(pick(&fresh, Policy::Block, Some(2)), Pick::Account(2));
+        assert_eq!(pick(&fresh, Policy::Block, Some(0)), Pick::Account(1));
+        let full = |switch_at| [candidate(usage(95.0, 10.0), false, switch_at), candidate(usage(91.0, 50.0), false, switch_at), candidate(None, true, switch_at)];
+        assert_eq!(pick(&full(90.0), Policy::LeastUsed, None), Pick::OverLimit(1));
+        assert_eq!(pick(&full(90.0), Policy::Block, None), Pick::Blocked { resets_at: Some(91) });
+        assert_eq!(pick(&full(90.0), Policy::OtherProvider, None), Pick::OtherProvider);
+        assert_eq!(pick(&[candidate(None, true, 90.0)], Policy::LeastUsed, None), Pick::OverLimit(0));
+        assert_eq!(pick(&[candidate(None, true, 0.0)], Policy::Block, Some(0)), Pick::Account(0));
+        assert_eq!(pick(&full(0.0), Policy::Block, Some(2)), Pick::Account(2));
+        // Each account has a percent of its own.
+        assert_eq!(pick(&[candidate(usage(5.0, 64.0), false, 60.0), candidate(usage(5.0, 64.0), false, 95.0)], Policy::Block, Some(0)), Pick::Account(1));
+    }
+
+    #[test]
+    fn a_start_by_usage_ranks_the_accounts_under_their_percent() {
+        let week = |used: f64, resets_at: Option<u64>| Some(Usage { windows: vec![Window { title: "Current week".into(), used, resets_at }], ..usage(0.0, used).unwrap() });
+        let accounts = [candidate(week(30.0, Some(900)), false, 90.0), candidate(week(50.0, Some(300)), false, 90.0), candidate(week(95.0, Some(100)), false, 90.0), candidate(None, false, 90.0)];
+        assert_eq!(pick(&accounts, StartOn::SoonestReset, Policy::Block, None), Pick::Account(1));
+        assert_eq!(pick(&accounts, StartOn::LeastUsed, Policy::Block, None), Pick::Account(0));
+        assert_eq!(pick(&accounts, StartOn::LeastUsed, Policy::Block, Some(1)), Pick::Account(1), "a session keeps the account it is on");
+        // Without windows, as with an API key or Copilot, an account goes last, and the first of several such goes first.
+        assert_eq!(pick(&[candidate(None, false, 90.0), candidate(week(80.0, None), false, 90.0)], StartOn::LeastUsed, Policy::Block, None), Pick::Account(1));
+        assert_eq!(pick(&[candidate(None, false, 90.0), candidate(None, false, 90.0)], StartOn::SoonestReset, Policy::Block, None), Pick::Account(0));
+    }
+
+    #[test]
+    fn a_window_that_reset_since_it_was_read_has_nothing_used() {
+        let windows = vec![Window { title: "Current session".into(), used: 97.0, resets_at: Some(100) }, Window { title: "Current week".into(), used: 40.0, resets_at: Some(900) }];
+        let read = Usage { five_hour: Some(97.0), seven_day: 40.0, resets_at: Some(100), windows, accounts: 1 };
+        assert_eq!(read.clone().at(99), read);
+        let later = read.clone().at(100);
+        assert_eq!((later.five_hour, later.peak(), later.resets_at), (Some(0.0), 40.0, Some(900)));
+        assert_eq!(read.at(900).peak(), 0.0);
     }
 
     #[test]

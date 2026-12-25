@@ -255,6 +255,7 @@ fn settings_survive_a_save() {
     settings.context_windows.insert("anthropic".into(), 500_000);
     settings.context_windows.insert("openai-codex/gpt-5.5".into(), 400_000);
     settings.default_accounts.insert("anthropic".into(), "work".into());
+    settings.switch_at.insert("anthropic".into(), HashMap::from([("work".into(), 60)]));
     settings.context_source = ContextSource::Claude;
     assert!(settings.native_web_search);
     settings.native_web_search = false;
@@ -319,6 +320,22 @@ fn settings_survive_a_save() {
 }
 
 #[test]
+fn a_start_by_usage_leaves_the_default_account_out_but_keeps_it_saved() {
+    let home = std::env::temp_dir().join(format!("agent-settings-start-on-{}", std::process::id()));
+    std::fs::create_dir_all(path(&home).parent().unwrap()).unwrap();
+    std::fs::write(path(&home), r#"{"accounts": {"start_on": "least-used", "default": {"anthropic": "work"}, "switch_at": {"anthropic": {"work": 60, "home": 0}}}}"#).unwrap();
+    let before = load(&home).unwrap();
+    let mut after = before.clone();
+    after.rtk = false;
+    save_change(&home, &before, &after).unwrap();
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(path(&home)).unwrap()).unwrap();
+    std::fs::remove_dir_all(&home).unwrap();
+    assert!(before.default_accounts.is_empty());
+    assert_eq!(before.switch_at, HashMap::from([("anthropic".to_string(), HashMap::from([("work".to_string(), 60)]))]));
+    assert_eq!((&written["accounts"]["default"], &written["accounts"]["start_on"]), (&json!({"anthropic": "work"}), &json!("least-used")));
+}
+
+#[test]
 fn a_save_keeps_keys_this_version_does_not_know() {
     let home = std::env::temp_dir().join(format!("agent-settings-unknown-{}", std::process::id()));
     std::fs::create_dir_all(path(&home).parent().unwrap()).unwrap();
@@ -351,6 +368,7 @@ fn settings_schema_matches_what_save_writes() {
     assert_eq!(properties["subagents"]["properties"]["implementation_effort"]["enum"], json!(THINKING_LEVELS));
     assert_eq!(properties["permission_mode"]["enum"], json!(crate::agent::permissions::MODES.map(|mode| mode.label())));
     assert_eq!(properties["accounts"]["properties"]["when_all_over_limit"]["enum"], json!(Policy::ALL.map(|policy| policy.label())));
+    assert_eq!(properties["accounts"]["properties"]["start_on"]["enum"], json!(StartOn::ALL.map(|start| start.label())));
     assert_eq!(properties["ponytail"]["enum"], json!(crate::agent::modes::PONYTAIL_LEVELS));
     assert_eq!(properties["caveman"]["enum"], json!(crate::agent::modes::CAVEMAN_LEVELS));
     assert_eq!(properties["output_style"]["enum"], json!(crate::agent::modes::OUTPUT_STYLES));

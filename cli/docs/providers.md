@@ -16,11 +16,11 @@ See `PROVIDERS` and `PRESETS` in `api/models.rs` for the live built-in provider 
 
 ## Accounts
 
-`~/.agents/accounts.json` (`api/accounts.rs`): every saved account in priority order per provider, with its secret. `/account` lists them in that order and Shift+↑↓ moves the selected one (`Client::move_account`). Writes go through a 0600 temp file and a rename, under `<path>.lock`, so two agent processes saving at once keep each other's accounts. OpenRouter and the custom providers fall back to their environment key when no key is saved. OpenRouter's models appear only with a key. Anthropic uses accounts saved through `/login`.
+`~/.agents/accounts.json` (`api/accounts.rs`): every saved account in priority order per provider, with its secret. A provider's subscriptions go before its API keys, whatever their order in the file. `/account` lists them in that order and Shift+↑↓ moves the selected one (`Client::move_account`). Writes go through a 0600 temp file and a rename, under `<path>.lock`, so two agent processes saving at once keep each other's accounts. OpenRouter and the custom providers fall back to their environment key when no key is saved. OpenRouter's models appear only with a key. Anthropic uses accounts saved through `/login`.
 
 An API key saved under a `PRESETS` name, such as `"openai": [{"name": "work", "type": "api_key", "key": "…"}]`, turns that provider on without a `custom_providers` entry. `/login` and ADE's Settings → Providers write these. Several keys of one provider fail over in order like other accounts (not with `accounts.switch_at_percent` at 0), and each lists its own models. A `custom_providers` entry of the same name keeps its own `base_url`, and the saved keys go there.
 
-OAuth accounts report subscription windows (5h, 7d) in percent; `/usage` and `/account` show them. API keys have none.
+OAuth accounts report subscription windows (5h, 7d) in percent; `/usage` and `/account` show them. API keys have none. `~/.agents/cache/account-usage.json` (`api/account_usage.rs`) shares the last known windows between agent processes, with what each API key spent per day; `agent --account-usage` prints both as JSON for ADE.
 
 An OpenAI API key (`/login`, API key, OpenAI) is an `openai-codex` account, so failover moves a turn from a ChatGPT subscription over its limit to the key. It sends the same Responses body to `{OPENAI_BASE_URL}/responses` (default `https://api.openai.com/v1`) with the key as Bearer, and images to `/images/generations` and `/images/edits`. OpenAI's `GET /models` lists embedding, audio and image models and no sizes, so the catalog keeps only the ids a ChatGPT login lists or OpenRouter lists with tool calling as `openai/<id>`, at OpenRouter's sizes; the key's list fails to load when OpenRouter's does.
 
@@ -46,7 +46,9 @@ A turn that runs out of quota before it streamed or ran anything continues on th
 
 `send_on_account` loops until one attempt returns:
 
-1. `choose` picks the pinned account while it is under `accounts.switch_at_percent` and not rate-limited, else the first such account, else what `accounts.when_all_over_limit` says (`least-used`, `block`, `other-provider`).
+1. `choose` picks the pinned account while it is under its percent and not rate-limited, else the first such account by `accounts.start_on`, else what `accounts.when_all_over_limit` says (`least-used`, `block`, `other-provider`).
+   - The percent is `accounts.switch_at.<provider>.<name>`, else `accounts.switch_at_percent`. A shared 0 turns switching off for every account.
+   - `start_on` is `order` (the default account, else the first), `soonest-reset` or `least-used`. The last two ignore `accounts.default`, and a session then keeps its account until the percent, because each move loses the prompt cache.
 2. A failed token refresh or a quota error (429) marks the account limited for `LIMITED_FOR` and moves the request to the next account, once per account per request.
 3. `other-provider` with every account over limit moves the request to `accounts.fallback_model`, which must name another provider's model.
 4. A Codex `service_tier` rejection retries once without `speed`.

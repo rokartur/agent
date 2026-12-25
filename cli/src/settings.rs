@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::agent::permissions::{Mode, Rules};
 use crate::agent::prompt::Skill;
-use crate::api::accounts::Policy;
+use crate::api::accounts::{Policy, StartOn};
 use crate::api::models::{self, Model};
 
 /// Everything /settings edits, saved to ~/.agents/settings.json.
@@ -75,11 +75,15 @@ pub struct Settings {
     pub max_subagents: Option<usize>,
     /// Sessions one session keeps running through StartSession on a computer; None is unlimited.
     pub max_sessions: Option<usize>,
+    pub start_on: StartOn,
     pub switch_at_percent: u64,
+    /// Provider to account name to the percent that account is left at instead of `switch_at_percent`.
+    pub switch_at: HashMap<String, HashMap<String, u64>>,
     pub when_all_over_limit: Policy,
     /// Empty means the other provider's default model.
     pub fallback_model: String,
-    /// Provider to account name, chosen in /account and used first while under the limit.
+    /// Provider to account name, chosen in /account and used first while under the limit. The saved ones load only when
+    /// `start_on` is the order.
     pub default_accounts: HashMap<String, String>,
     /// Keyed by provider ("anthropic") or model ("anthropic/claude-opus-5-5"); the model key wins.
     pub context_windows: HashMap<String, u64>,
@@ -609,7 +613,10 @@ fn checked(own: &Value, home: &Path) -> Result<Settings, String> {
     if !own["web_search_max_uses"].is_null() && own["web_search_max_uses"].as_u64().unwrap_or_default() == 0 {
         return Err(format!("{}: web_search_max_uses must be a positive integer", path(home).display()));
     }
-    let settings = from_json(own);
+    let mut settings = from_json(own);
+    if settings.start_on != StartOn::Order {
+        settings.default_accounts.clear();
+    }
     crate::agent::permissions::check_rules(&settings.permissions).map_err(|e| format!("{}: {e}", path(home).display()))?;
     // A hook that could never match or run would guard nothing, silently.
     if let Some(hook) = settings.before_tool.iter().find(|hook| crate::agent::permissions::parse_rule(&hook.matches).is_none() || hook.command.trim().is_empty()) {
@@ -679,7 +686,9 @@ fn from_json(own: &Value) -> Settings {
         subagent_model: models::upgrade_pool_id(own["subagents"]["model"].as_str().unwrap_or_default()),
         max_subagents: own["subagents"]["max_running"].as_u64().map(|n| n.max(1) as usize),
         max_sessions: own["subagents"]["max_sessions"].as_u64().map(|n| n.max(1) as usize),
+        start_on: own["accounts"]["start_on"].as_str().and_then(StartOn::parse).unwrap_or_default(),
         switch_at_percent: own["accounts"]["switch_at_percent"].as_u64().unwrap_or(90).min(100),
+        switch_at: own["accounts"]["switch_at"].as_object().into_iter().flatten().map(|(provider, names)| (provider.clone(), percents(names))).collect(),
         when_all_over_limit: own["accounts"]["when_all_over_limit"].as_str().and_then(Policy::parse).unwrap_or(Policy::LeastUsed),
         fallback_model: models::upgrade_pool_id(own["accounts"]["fallback_model"].as_str().unwrap_or_default()),
         default_accounts: own["accounts"]["default"].as_object().into_iter().flatten().filter_map(|(provider, name)| Some((provider.clone(), name.as_str()?.to_string()))).collect(),
@@ -756,6 +765,10 @@ fn from_json(own: &Value) -> Settings {
 /// A value from settings.json limited to `levels`; an unknown one loads as the default, like an unknown permission mode.
 fn level(value: &Value, levels: &[&str], default: &str) -> String {
     value.as_str().filter(|level| levels.contains(level)).unwrap_or(default).to_string()
+}
+
+fn percents(value: &Value) -> HashMap<String, u64> {
+    value.as_object().into_iter().flatten().filter_map(|(name, percent)| Some((name.clone(), percent.as_u64().filter(|n| (1..=100).contains(n))?))).collect()
 }
 
 fn string_list(value: &Value) -> Vec<String> {
@@ -943,7 +956,7 @@ fn to_json(settings: &Settings) -> Value {
         "lsp": settings.lsp.iter().map(|(language, server)| (language.clone(), json!({"command": server.command, "extensions": server.extensions, "roots": server.roots}))).collect::<serde_json::Map<_, _>>(),
         "condense": {"enabled": settings.condense},
         "subagents": {"concurrency": settings.subagent_concurrency, "implementation_effort": settings.subagent_effort, "model": settings.subagent_model, "max_running": limit_json(settings.max_subagents), "max_sessions": limit_json(settings.max_sessions)},
-        "accounts": {"switch_at_percent": settings.switch_at_percent, "when_all_over_limit": settings.when_all_over_limit.label(), "fallback_model": settings.fallback_model, "default": settings.default_accounts},
+        "accounts": {"start_on": settings.start_on.label(), "switch_at_percent": settings.switch_at_percent, "switch_at": settings.switch_at, "when_all_over_limit": settings.when_all_over_limit.label(), "fallback_model": settings.fallback_model, "default": settings.default_accounts},
     })
 }
 

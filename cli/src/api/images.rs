@@ -135,6 +135,8 @@ pub(crate) mod tests {
         client.chatgpt_base = base;
         let tokens = Tokens { access: "acc3ss".into(), refresh: "r".into(), expires: u64::MAX, account_id: Some("acct-1".into()) };
         client.reload(vec![Account { provider: CODEX.into(), name: "work".into(), secret: Secret::OAuth(tokens) }]);
+        // As if just asked: the background usage check would take a reply, and write to `home` while a test removes it.
+        client.state.lock().unwrap().usage.insert(format!("{CODEX}/work"), (crate::process::now_ms(), None));
         (client, received)
     }
 

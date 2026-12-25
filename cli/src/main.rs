@@ -190,6 +190,15 @@ fn external_imports_command(dir: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// One JSON row per saved account: its limits, what its key spent and whether the next session starts on it. ADE shows them.
+fn account_usage_command() -> Result<(), String> {
+    let home = home()?;
+    let client = Client::new(&home)?;
+    client.configure(&settings::load(&home)?);
+    println!("{}", client.usage_report());
+    Ok(())
+}
+
 fn doctor_command(args: &[String]) -> Result<(), String> {
     let provider = match args {
         [] => None,
@@ -420,6 +429,7 @@ fn main() {
         Some("message") => Some(message::command(&args[1..])),
         Some("crew") => Some(crew::command(&args[1..])),
         Some("--external-imports") if args.len() == 2 => Some(external_imports_command(&args[1])),
+        Some("--account-usage") if args.len() == 1 => Some(account_usage_command()),
         Some("--workflow-evaluate") if args.len() == 1 => Some(agent::workflow::durable::command()),
         Some("eval-reviewer") => Some(eval_reviewer::command(&args[1..])),
         Some("connect") => Some(tailnet::connect_command(&args[1..])),

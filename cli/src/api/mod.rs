@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+mod account_usage;
 pub mod accounts;
 pub mod antigravity;
 pub mod codex;
@@ -34,8 +35,9 @@ use request::defer_rare_tools;
 use stream::{STREAM_IDLE, parse_stream, parse_tool_input};
 use thread::THREAD_LOST;
 
+use crate::agent::usage;
 use crate::settings::{CustomApi, CustomProvider, Settings};
-use accounts::{Account, Candidate, Pick, Policy, Secret, Usage as Windows};
+use accounts::{Account, Candidate, Pick, Policy, Secret, StartOn, Usage as Windows};
 use models::Model;
 
 #[cfg(not(test))]
@@ -49,7 +51,7 @@ const ANTHROPIC_API: &str = "https://api.anthropic.com";
 pub const CLAUDE_CODE_USER_AGENT: &str = "claude-cli/2.1.321";
 const CLAUDE_CODE_IDENTITY: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
 const USAGE_TTL: Duration = Duration::from_secs(60);
-/// How long one model's weekly window stays before a window asks for it again.
+/// How long Claude's windows stay before the usage endpoint, which allows a few calls per token, is asked again.
 const SCOPED_TTL: Duration = Duration::from_secs(30 * 60);
 /// How long an account that answered 429 is skipped.
 const LIMITED_FOR: Duration = Duration::from_secs(60);
@@ -88,7 +90,8 @@ pub struct Client {
 #[derive(Default)]
 struct State {
     accounts: Vec<Account>,
-    usage: HashMap<String, (Instant, Option<Windows>)>,
+    /// When an account's windows were last asked for or came with a reply, in Unix milliseconds, and the last ones known.
+    usage: HashMap<String, (u64, Option<Windows>)>,
     /// Why the last usage fetch failed, until one succeeds.
     usage_errors: HashMap<String, String>,
     /// When `refresh_scoped_usage` last asked for an account's windows.
@@ -99,6 +102,9 @@ struct State {
     pinned: HashMap<String, String>,
     current: HashMap<String, String>,
     threshold: f64,
+    /// Provider to account name to the percent that account is left at instead of `threshold`.
+    switch_at: HashMap<String, HashMap<String, u64>>,
+    start_on: StartOn,
     policy: Option<Policy>,
     fallback_model: String,
     /// The headroom proxy requests go through, `None` when they go straight to the provider.
@@ -244,6 +250,8 @@ impl Client {
         state.local_web_search = !settings.native_web_search;
         state.web_search_max_uses = settings.web_search_max_uses;
         state.threshold = settings.switch_at_percent as f64;
+        state.switch_at = settings.switch_at.clone();
+        state.start_on = settings.start_on;
         state.policy = Some(settings.when_all_over_limit);
         state.fallback_model = settings.fallback_model.clone();
         let state = &mut *state;
@@ -308,6 +316,8 @@ impl Client {
             saved.push(Account { provider: "openrouter".into(), name: "env".into(), secret: Secret::ApiKey(key) });
         }
         saved.extend(state.accounts.drain(..).filter(|a| a.provider == antigravity::PROVIDER));
+        // A key bills each request, so a provider's subscriptions go first. Sorting keeps the saved order of each kind.
+        saved.sort_by_key(|a| a.provider != antigravity::PROVIDER && !a.is_subscription());
         state.accounts = saved;
         self.load_antigravity(state);
     }
@@ -429,6 +439,7 @@ impl Client {
                 Ok(mut reply) => {
                     request::own_calls(&mut reply.message, shell);
                     let model = request["model"].as_str().unwrap_or_default().to_string();
+                    self.keep_spent(&account, &model, &reply);
                     return Ok(Reply { provider: account.provider.clone(), account_id: account.account_id().map(String::from), model, ..reply });
                 }
                 Err(error) => error,
@@ -576,26 +587,26 @@ impl Client {
         if accounts.is_empty() {
             return Err(format!("No {provider} account has access to {}.", model.id));
         }
-        // Claude replies carry their windows; polling here from every running agent kept the usage endpoint at 429.
-        if provider != "anthropic" {
-            self.refresh_usage(&accounts);
-        }
+        // Claude replies carry their windows; polling here from every running agent kept the usage endpoint at 429. Only a
+        // start by usage needs the windows of the accounts no reply came from.
+        let by_order = self.state.lock().unwrap().start_on == StartOn::Order;
+        self.refresh_usage(if provider == "anthropic" && by_order { &[] } else { &accounts }, SCOPED_TTL);
         let mut state = self.state.lock().unwrap();
-        let now = Instant::now();
-        let candidates: Vec<Candidate> =
-            accounts.iter().map(|a| Candidate { usage: state.usage.get(&key(a)).and_then(|(_, u)| u.clone()), limited: state.limited.get(&key(a)).is_some_and(|until| *until > now) }).collect();
-        let pinned = state.pinned.get(provider).and_then(|name| accounts.iter().position(|a| &a.name == name));
+        let candidates = candidates(&state, &accounts);
+        let named = |name: Option<&String>| name.and_then(|name| accounts.iter().position(|a| &a.name == name));
+        let pinned = named(state.pinned.get(provider));
+        // Started by usage, a session stays on its account until the percent: each move loses the prompt cache.
+        let preferred = if by_order { pinned } else { named(state.current.get(provider)).or(pinned) };
         let policy = state.policy.unwrap_or(Policy::LeastUsed);
         // After falling back once, the other provider's accounts are the last resort, so least-used decides.
         let policy = if fell_back && policy == Policy::OtherProvider { Policy::LeastUsed } else { policy };
-        let threshold = state.threshold;
-        let (index, over_limit) = match accounts::pick(&candidates, threshold, policy, pinned) {
+        let (index, over_limit) = match accounts::pick(&candidates, state.start_on, policy, preferred) {
             Pick::Account(index) => (index, false),
             Pick::OverLimit(index) => (index, true),
             Pick::OtherProvider => return Ok(Choice::Fallback),
             Pick::Blocked { resets_at } => {
                 let reset = resets_at.map_or(String::new(), |at| format!(" The first window resets {}.", accounts::resets_in(at)));
-                return Err(format!("Every {provider} account is over {threshold}% of its limit.{reset}"));
+                return Err(format!("Every {provider} account reached the percent it switches at.{reset}"));
             }
         };
         let chosen = &accounts[index];
@@ -604,19 +615,67 @@ impl Client {
         let previous_index = accounts.iter().position(|a| a.name == previous);
         let reason = match previous_index.map(|i| &candidates[i]) {
             Some(c) if c.limited => format!("{previous} hit a rate limit"),
-            Some(Candidate { usage: Some(u), .. }) if u.peak() >= threshold => format!("{previous} is at {:.0}%", u.peak()),
+            Some(Candidate { usage: Some(u), switch_at, .. }) if u.peak() >= *switch_at => format!("{previous} is at {:.0}%", u.peak()),
             _ if Some(index) == pinned => "picked in /account".into(),
             None if without_access.iter().any(|a| a.name == previous) => format!("{previous} has no access to {}", model.id),
             None => format!("{previous} is gone"),
             Some(_) => "it comes first".into(),
         };
-        let reason = if over_limit { format!("{reason}; every account is over {threshold}%, this one has the most room") } else { reason };
+        let reason = if over_limit { format!("{reason}; every account reached the percent it switches at, this one has the most room") } else { reason };
         on_delta(Delta::Notice(&format!("Switched to {}: {reason}", chosen.name)));
         Ok(Choice::Use(chosen.clone()))
     }
 
-    /// Fetches windows older than a minute for OAuth accounts; a failed fetch counts as unknown, which does not block.
-    fn refresh_usage(&self, accounts: &[Account]) -> Vec<std::thread::JoinHandle<()>> {
+    /// Takes the windows other agent processes got since this one last asked.
+    fn adopt_usage(&self) {
+        let file = account_usage::read(&self.home);
+        let State { accounts, usage, .. } = &mut *self.state.lock().unwrap();
+        for account in accounts {
+            let entry = account_usage::entry(&file, account);
+            let Some(asked) = entry["asked"].as_u64() else { continue };
+            let (known_at, known) = usage.entry(key(account)).or_default();
+            if asked > *known_at || known.is_none() {
+                *known = Windows::from_json(&entry["usage"]).or(known.take());
+                *known_at = asked.max(*known_at);
+            }
+        }
+    }
+
+    /// Keeps the account's windows, `usage` of the ones known until now, and shares new ones with the other agent
+    /// processes. `asked`: they were asked for, so the others need not ask for a while even when nothing changed.
+    fn keep_usage(&self, account: &Account, asked: bool, usage: impl FnOnce(Option<&Windows>) -> Windows) {
+        let now = crate::process::now_ms();
+        let mut state = self.state.lock().unwrap();
+        if replaced(&state, account) {
+            return;
+        }
+        let known = state.usage.remove(&key(account)).and_then(|(_, known)| known);
+        let usage = usage(known.as_ref());
+        state.usage.insert(key(account), (now, Some(usage.clone())));
+        state.usage_errors.remove(&key(account));
+        drop(state);
+        if asked || known.as_ref() != Some(&usage) {
+            account_usage::keep_usage(&self.home, account, &usage, now);
+        }
+    }
+
+    /// Adds what the reply cost to an API key's spending; a model without a known price adds nothing.
+    fn keep_spent(&self, account: &Account, model: &str, reply: &Reply) {
+        if !matches!(&account.secret, Secret::ApiKey(key) if !key.is_empty()) {
+            return;
+        }
+        let request = usage::Request { usage: reply.usage, cache_write_1h: reply.cache_write_1h.unwrap_or(0), billed: reply.billed };
+        let dollars = reply.billed.or_else(|| models::price(&self.catalog(), model).map(|price| usage::cost(&request, price)));
+        if let Some(dollars) = dollars {
+            account_usage::keep_spent(&self.home, account, dollars, crate::process::now_ms());
+        }
+    }
+
+    /// Fetches windows older than a minute, Claude's older than `claude_ttl`, for OAuth accounts; a failed fetch counts as
+    /// unknown, which does not block.
+    fn refresh_usage(&self, accounts: &[Account], claude_ttl: Duration) -> Vec<std::thread::JoinHandle<()>> {
+        self.adopt_usage();
+        let now = crate::process::now_ms();
         // Each stale account is claimed (stamped) under the lock, so concurrent sends do not fetch it too.
         let stale: Vec<&Account> = accounts
             .iter()
@@ -624,18 +683,14 @@ impl Client {
                 if !accounts::has_usage(account) {
                     return false;
                 }
+                let ttl = if account.provider == "anthropic" { claude_ttl } else { USAGE_TTL };
                 let mut state = self.state.lock().unwrap();
-                match state.usage.get_mut(&key(account)) {
-                    Some((at, _)) if at.elapsed() < USAGE_TTL => false,
-                    Some((at, _)) => {
-                        *at = Instant::now();
-                        true
-                    }
-                    None => {
-                        state.usage.insert(key(account), (Instant::now(), None));
-                        true
-                    }
+                let (asked, _) = state.usage.entry(key(account)).or_default();
+                let stale = Duration::from_millis(now.saturating_sub(*asked)) >= ttl;
+                if stale {
+                    *asked = now;
                 }
+                stale
             })
             .collect();
         // In the background: this pick uses the windows already known (unknown does not block), the next one the fresh ones.
@@ -645,17 +700,17 @@ impl Client {
             let (client, account) = (self.clone(), account.clone());
             fetches.push(std::thread::spawn(move || {
                 let fetched = client.fresh(account.clone()).and_then(|fresh| accounts::fetch_usage(&fresh, client.usage_base(&account.provider)));
-                let mut state = client.state.lock().unwrap();
-                if replaced(&state, &account) {
-                    return;
-                }
-                match &fetched {
-                    Ok(_) => state.usage_errors.remove(&key(&account)),
-                    Err(error) => state.usage_errors.insert(key(&account), error.clone()),
+                let error = match fetched {
+                    Ok(usage) => return client.keep_usage(&account, true, |_| usage),
+                    Err(error) => error,
                 };
                 // A failed fetch, like the usage endpoint's 429, keeps the windows a reply or an earlier fetch gave.
-                let kept = state.usage.get(&key(&account)).and_then(|(_, usage)| usage.clone());
-                state.usage.insert(key(&account), (Instant::now(), fetched.ok().or(kept)));
+                let mut state = client.state.lock().unwrap();
+                if !replaced(&state, &account) {
+                    state.usage_errors.insert(key(&account), error.clone());
+                    drop(state);
+                    account_usage::keep_error(&client.home, &account, &error, crate::process::now_ms());
+                }
             }));
         }
         fetches
@@ -1024,14 +1079,12 @@ impl Client {
         if ((account.provider == "anthropic" && account.is_oauth()) || account.is_pool())
             && let Some(mut usage) = accounts::parse_claude_headers(response.headers())
         {
-            let mut state = self.state.lock().unwrap();
-            if let Some((_, Some(known))) = state.usage.get(&key(account)) {
-                usage.keep_scoped(known, accounts::overage_header(response.headers()), crate::process::now_ms());
-            }
-            if !replaced(&state, account) {
-                state.usage.insert(key(account), (Instant::now(), Some(usage)));
-                state.usage_errors.remove(&key(account));
-            }
+            self.keep_usage(account, false, |known| {
+                if let Some(known) = known {
+                    usage.keep_scoped(known, accounts::overage_header(response.headers()), crate::process::now_ms());
+                }
+                usage
+            });
         }
         let mut reader = watched_body(response.into_body().into_reader(), abort, STREAM_IDLE);
         if status != 200 {
@@ -1080,9 +1133,35 @@ impl Client {
     /// Fetches every OAuth account's windows that are older than a minute, for /account.
     pub fn refresh_all_usage(&self) {
         let accounts = self.state.lock().unwrap().accounts.clone();
-        for fetch in self.refresh_usage(&accounts) {
+        for fetch in self.refresh_usage(&accounts, USAGE_TTL) {
             let _ = fetch.join();
         }
+    }
+
+    /// `agent --account-usage`, which ADE asks: every saved account with its windows as they are now, what its key spent,
+    /// and whether the next session of its provider starts on it.
+    pub fn usage_report(&self) -> Value {
+        let accounts = self.state.lock().unwrap().accounts.clone();
+        for fetch in self.refresh_usage(&accounts, SCOPED_TTL) {
+            let _ = fetch.join();
+        }
+        let (file, now) = (account_usage::read(&self.home), crate::process::now_ms());
+        let state = self.state.lock().unwrap();
+        let rows = accounts.iter().filter(|account| account.provider != antigravity::PROVIDER).map(|account| {
+            let entry = account_usage::entry(&file, account);
+            let usage = Windows::from_json(&entry["usage"]).map(|usage| usage.at(now));
+            let windows: Vec<Value> = usage.iter().flat_map(Windows::switching_windows).map(|(name, w)| json!({"window": name, "used": w.used, "resets_at": w.resets_at})).collect();
+            json!({
+                "provider": account.provider,
+                "name": account.name,
+                "next": likely_account(&state, &account.provider).is_some_and(|next| next.name == account.name),
+                "windows": windows,
+                "read_at": entry["at"],
+                "error": entry["error"],
+                "spent": account_usage::spent(entry, now),
+            })
+        });
+        rows.collect()
     }
 
     /// Update the pool in place so changing its token preserves its URL and priority.
@@ -1130,12 +1209,14 @@ impl Client {
         Ok(())
     }
 
-    /// Swaps the account with the one before (`up`) or after it among its provider's accounts; at either end nothing moves.
+    /// Swaps the account with the one before (`up`) or after it among its provider's accounts of the same kind, subscriptions
+    /// or API keys; at either end nothing moves.
     pub fn move_account(&self, provider: &str, name: &str, up: bool) -> Result<(), String> {
         kept_by_app(provider)?;
         accounts::update(&self.home, |list| {
-            let same: Vec<usize> = (0..list.len()).filter(|i| list[*i].provider == provider).collect();
-            let at = same.iter().position(|i| list[*i].name == name).ok_or(format!("{name} is not a saved account."))?;
+            let moved = list.iter().find(|a| a.provider == provider && a.name == name).ok_or(format!("{name} is not a saved account."))?;
+            let same: Vec<usize> = (0..list.len()).filter(|i| list[*i].provider == provider && list[*i].is_subscription() == moved.is_subscription()).collect();
+            let at = same.iter().position(|i| list[*i].name == name).expect("the account is one of its kind");
             let neighbor = if up { at.checked_sub(1) } else { Some(at + 1) };
             if let Some(&neighbor) = neighbor.and_then(|n| same.get(n)) {
                 list.swap(same[at], neighbor);
@@ -1201,14 +1282,7 @@ impl Client {
             let known = client.account_usage(&account.provider, &account.name);
             let fetched = client.fresh(account.clone()).and_then(|fresh| accounts::fetch_usage(&fresh, client.usage_base("anthropic")));
             if let Ok(usage) = fetched {
-                let mut state = client.state.lock().unwrap();
-                if replaced(&state, &account) {
-                    return;
-                }
-                let usage = usage.after(known.as_ref(), state.usage.get(&key(&account)).and_then(|(_, now)| now.as_ref()), crate::process::now_ms());
-                state.usage.insert(key(&account), (Instant::now(), Some(usage)));
-                state.usage_errors.remove(&key(&account));
-                drop(state);
+                client.keep_usage(&account, true, |now| usage.after(known.as_ref(), now, crate::process::now_ms()));
                 on_done();
             }
         });
@@ -1380,8 +1454,23 @@ fn checking(state: &mut State, account: &Account) -> bool {
     same
 }
 
-/// The account the next request to `provider` is likely to use: the current pick, the pinned one, or the first.
-/// A pinned name no longer saved, as a stale `accounts.default`, falls through to the first.
+/// What `pick` needs to know of each account.
+fn candidates<'a>(state: &State, accounts: impl IntoIterator<Item = &'a Account>) -> Vec<Candidate> {
+    let (now, now_ms) = (Instant::now(), crate::process::now_ms());
+    let candidate = |account: &Account| {
+        let own = state.switch_at.get(&account.provider).and_then(|names| names.get(&account.name));
+        Candidate {
+            usage: state.usage.get(&key(account)).and_then(|(_, usage)| usage.clone()).map(|usage| usage.at(now_ms)),
+            limited: state.limited.get(&key(account)).is_some_and(|until| *until > now),
+            // A shared 0 turns switching off, also for an account with a percent of its own.
+            switch_at: if state.threshold <= 0.0 { 0.0 } else { own.map_or(state.threshold, |own| *own as f64) },
+        }
+    };
+    accounts.into_iter().map(candidate).collect()
+}
+
+/// The account the next request to `provider` is likely to use: the current one, else the one `pick` gives.
+/// A pinned name no longer saved, as a stale `accounts.default`, does not count.
 fn likely_account<'a>(state: &'a State, provider: &str) -> Option<&'a Account> {
     likely_among(state, provider, |_| true)
 }
@@ -1397,9 +1486,16 @@ fn kept_by_app(provider: &str) -> Result<(), String> {
 }
 
 fn likely_among<'a>(state: &'a State, provider: &str, usable: impl Fn(&Account) -> bool) -> Option<&'a Account> {
-    let accounts = || state.accounts.iter().filter(|a| a.provider == provider && usable(a));
-    let saved = |name: Option<&String>| accounts().find(|a| Some(&a.name) == name);
-    saved(state.current.get(provider)).or_else(|| saved(state.pinned.get(provider))).or_else(|| accounts().next())
+    let accounts: Vec<&Account> = state.accounts.iter().filter(|a| a.provider == provider && usable(a)).collect();
+    let named = |name: Option<&String>| accounts.iter().position(|a| Some(&a.name) == name);
+    if accounts.is_empty() {
+        return None;
+    }
+    let picked = || match accounts::pick(&candidates(state, accounts.iter().copied()), state.start_on, Policy::LeastUsed, named(state.pinned.get(provider))) {
+        Pick::Account(index) | Pick::OverLimit(index) => index,
+        Pick::Blocked { .. } | Pick::OtherProvider => unreachable!("least-used always names an account"),
+    };
+    Some(accounts[named(state.current.get(provider)).unwrap_or_else(picked)])
 }
 
 pub(crate) fn models_agent() -> ureq::Agent {

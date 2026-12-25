@@ -214,10 +214,12 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "start_on": { "enum": ["order", "soonest-reset", "least-used"], "default": "order", "description": "The account a session starts on: the default or first one, the one whose week resets first, or the least used one. The last two then keep it until its percent. API keys follow the subscriptions." },
         "switch_at_percent": { "type": "integer", "minimum": 0, "maximum": 100, "default": 90, "description": "Switch accounts when the fuller usage window reaches this percent. 0 never switches." },
+        "switch_at": { "type": "object", "additionalProperties": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 1, "maximum": 100 } }, "default": {}, "description": "Provider to account name to a percent of its own, instead of switch_at_percent." },
         "when_all_over_limit": { "enum": ["least-used", "block", "other-provider"], "default": "least-used" },
         "fallback_model": { "type": "string", "default": "", "description": "Model on another provider for other-provider. When set, a request that still fails with 5xx, 529 or a network error after its retries also moves to it. Empty means the other provider's default model and no failover." },
-        "default": { "type": "object", "additionalProperties": { "type": "string" }, "default": {}, "description": "Provider to account name, used first while under the limit." }
+        "default": { "type": "object", "additionalProperties": { "type": "string" }, "default": {}, "description": "Provider to account name, used first while under the limit when start_on is order." }
       }
     }
   }

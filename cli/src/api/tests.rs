@@ -1551,12 +1551,78 @@ fn cached_usage_comes_from_an_account_that_serves_the_model() {
         let mut state = client.state.lock().unwrap();
         state.current.insert("anthropic".into(), "a".into());
         for (name, used) in [("a", 10.0), ("b", 70.0)] {
-            state.usage.insert(format!("anthropic/{name}"), (Instant::now(), Some(accounts::Usage { five_hour: None, seven_day: used, resets_at: None, windows: Vec::new(), accounts: 1 })));
+            state.usage.insert(format!("anthropic/{name}"), (0, Some(accounts::Usage { five_hour: None, seven_day: used, resets_at: None, windows: Vec::new(), accounts: 1 })));
         }
     }
     let used = |id: &str| client.model_usage(id).unwrap().seven_day;
     assert_eq!((used("first"), used("second")), (10.0, 70.0));
     std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn a_new_session_starts_by_the_usage_another_one_saved_and_keeps_its_account() {
+    let home = std::env::temp_dir().join(format!("agent-start-on-{}", std::process::id()));
+    let subscription = |name: &str| {
+        let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: Some(name.into()) };
+        Account { provider: "anthropic".into(), name: name.into(), secret: Secret::OAuth(tokens) }
+    };
+    let saved = || vec![Account { provider: "anthropic".into(), name: "key".into(), secret: Secret::ApiKey("sk".into()) }, subscription("home"), subscription("work")];
+    let used = |seven_day: f64| {
+        let windows = vec![accounts::Window { title: "Current week (all models)".into(), used: seven_day, resets_at: Some(u64::MAX) }];
+        accounts::Usage { five_hour: None, seven_day, resets_at: Some(u64::MAX), windows, accounts: 1 }
+    };
+    let start = |settings: &Settings| {
+        let mut client = Client::new(&home).unwrap();
+        // Nothing listens there: every window below comes from the shared file.
+        client.anthropic_base = "http://127.0.0.1:9".into();
+        client.reload(saved());
+        client.configure(settings);
+        client
+    };
+    let model = Model { provider: "anthropic".into(), id: "claude".into(), ..Model::default() };
+    let next = |client: &Client| match client.choose(&model, false, &mut |_| {}).unwrap() {
+        Choice::Use(account) => account.name,
+        Choice::Fallback => panic!("no fallback is set"),
+    };
+    let mut settings = crate::settings::load(&home).unwrap();
+    let other = start(&settings);
+    other.keep_usage(&subscription("home"), true, |_| used(70.0));
+    other.keep_usage(&subscription("work"), true, |_| used(20.0));
+
+    assert_eq!(next(&start(&settings)), "home", "in order, with the key behind the subscriptions");
+    settings.switch_at = HashMap::from([("anthropic".into(), HashMap::from([("home".into(), 60)]))]);
+    assert_eq!(next(&start(&settings)), "work", "home is over a percent of its own");
+
+    settings.switch_at.clear();
+    settings.start_on = StartOn::LeastUsed;
+    let session = start(&settings);
+    assert_eq!(next(&session), "work");
+    session.keep_usage(&subscription("work"), false, |_| used(80.0));
+    assert_eq!((next(&session), next(&start(&settings))), ("work".into(), "home".into()), "only a new session moves");
+    session.keep_usage(&subscription("work"), false, |_| used(91.0));
+    assert_eq!(next(&session), "home");
+
+    let report = start(&settings).usage_report();
+    std::fs::remove_dir_all(&home).ok();
+    let rows: Vec<_> = report.as_array().unwrap().iter().map(|row| (row["name"].as_str().unwrap(), row["next"] == true, row["windows"][0]["used"].as_f64())).collect();
+    assert_eq!(rows, [("home", true, Some(70.0)), ("work", false, Some(91.0)), ("key", false, None)]);
+}
+
+#[test]
+fn a_key_records_what_its_requests_cost() {
+    let home = std::env::temp_dir().join(format!("agent-key-spent-{}", std::process::id()));
+    let mut client = Client::new(&home).unwrap();
+    let reply = "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"usage\":{\"input_tokens\":1000,\"output_tokens\":0}}}\n\ndata: {\"type\":\"message_stop\"}\n\n";
+    client.anthropic_base = mock_provider(&[(200, reply), (200, reply)]).0;
+    client.reload(vec![Account { provider: "anthropic".into(), name: "key".into(), secret: Secret::ApiKey("sk".into()) }]);
+    let price = models::Price { base: models::Rates { input: 0.001, output: 0.0, cache_read: 0.0, cache_write: 0.0 }, long_prompt: Vec::new() };
+    *client.catalog.write().unwrap() = vec![Model { provider: "anthropic".into(), id: "claude".into(), price: Some(price), ..Model::default() }].into();
+    for _ in 0..2 {
+        client.send(&plain_request("claude", "Be brief.", "ping", 10), &AtomicBool::new(false), &mut |_| {}).unwrap();
+    }
+    let report = client.usage_report();
+    std::fs::remove_dir_all(&home).ok();
+    assert_eq!((&report[0]["spent"], &report[0]["windows"], &report[0]["next"]), (&json!(2.0), &json!([]), &json!(true)));
 }
 
 #[test]
