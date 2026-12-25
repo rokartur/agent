@@ -239,7 +239,7 @@ test("an address typed while the last page still closes opens on the start page'
       expect(await pages.find(`${origin}/one`)).toBeUndefined();
       await expect(address).toHaveValue(`${origin}/two`);
 
-      // Not sent yet, it waits in the field.
+      // Not sent yet, it waits in the field, even when it is the address of the page that closes.
       await pages.evaluate(
         origin,
         "void setTimeout(() => { for (const start = Date.now(); Date.now() < start + 4000; ); }, 0)",
@@ -247,9 +247,9 @@ test("an address typed while the last page still closes opens on the start page'
       await tab.getByRole("button", { name: "Pick an element for the message" }).click();
       await tab.getByRole("button", { name: "More browser actions" }).click();
       await app.page.getByRole("menuitem", { name: "Start page", exact: true }).click();
-      await address.fill(`${origin}/one`);
+      await address.fill(`${origin}/two`);
       await expect(tab.getByText("Open a page", { exact: true })).toBeVisible({ timeout: 15_000 });
-      await expect(address).toHaveValue(`${origin}/one`);
+      await expect(address).toHaveValue(`${origin}/two`);
     } finally {
       await pages.close().catch(() => undefined);
       await app.quit();
