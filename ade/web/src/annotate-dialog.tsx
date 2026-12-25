@@ -34,15 +34,14 @@ import {
   type Tool,
 } from "./annotate";
 import { Icon } from "./icon";
-import { IconArrowUpRight, IconEraser, IconLetterT } from "./media-icons";
 
 const COLOR_NAMES = ["Accent", "Red", "Amber", "Green", "White", "Black"];
 const TOOL_ICONS = {
   rectangle: () => <Icon name="square" className="size-4" />,
   draw: () => <Icon name="pencil" className="size-4" />,
-  arrow: IconArrowUpRight,
-  text: IconLetterT,
-  erase: IconEraser,
+  arrow: () => <Icon name="arrow-up-right" className="size-4" />,
+  text: () => <Icon name="a-large-small" className="size-4" />,
+  erase: () => <Icon name="eraser" className="size-4" />,
 };
 const toolButton =
   "inline-flex size-8 items-center justify-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground aria-pressed:bg-surface-muted aria-pressed:text-foreground disabled:opacity-40";
@@ -88,7 +87,7 @@ export function AnnotateToolbar({
               onClick={() => onTool(entry.tool)}
               className={toolButton}
             >
-              <Glyph className="size-4" />
+              <Glyph />
             </button>
           );
         })}

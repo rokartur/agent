@@ -19,7 +19,7 @@ import {
   relativeMediaPath,
   type AttachmentAction,
 } from "./media";
-import { IconFile, IconMovie, IconZoomIn, IconZoomOut } from "./media-icons";
+import { Icon } from "./icon";
 import { mediaAttachment, mediaOpen, mediaSave } from "./media-ipc";
 
 /** A picture as a PNG for the clipboard, which takes no other image type. */
@@ -82,7 +82,7 @@ export function ViewerBar({
         onClick={() => onZoom(nextZoom(zoom, -1))}
         className={zoomButton}
       >
-        <IconZoomOut className="size-4" />
+        <Icon name="zoom-out" className="size-4" />
       </button>
       <span role="status" className="w-12 text-center tabular-nums">
         {Math.round(zoom * 100)}%
@@ -95,7 +95,7 @@ export function ViewerBar({
         onClick={() => onZoom(nextZoom(zoom, 1))}
         className={zoomButton}
       >
-        <IconZoomIn className="size-4" />
+        <Icon name="zoom-in" className="size-4" />
       </button>
       <Button variant="ghost" size="sm" disabled={zoom === 1} onClick={() => onZoom(1)}>
         Fit
@@ -270,7 +270,7 @@ export function Lightbox({ src, name, onClose }: { src: string; name: string; on
 export function FileChip({ name, icon, children }: { name: string; icon?: ReactNode; children?: ReactNode }) {
   return (
     <span className="inline-flex max-w-64 items-center gap-1 rounded-md bg-surface-muted px-2 py-1 text-xs text-secondary">
-      {icon ?? <IconFile className="size-3.5 shrink-0" />}
+      {icon ?? <Icon name="file" className="size-3.5 shrink-0" />}
       <span className="truncate" title={name}>
         {name}
       </span>
@@ -333,7 +333,7 @@ function VideoPreview({ name, path, onOpen }: { name: string; path: string; onOp
     );
   }
   return (
-    <FileChip name={name} icon={<IconMovie className="size-3.5 shrink-0" />}>
+    <FileChip name={name} icon={<Icon name="clapperboard" className="size-3.5 shrink-0" />}>
       {state === "refused" ? (
         <>
           <span role="status">cannot be played here</span>

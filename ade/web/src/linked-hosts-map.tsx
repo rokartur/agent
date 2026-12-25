@@ -23,6 +23,7 @@ import {
   type ReactNode,
 } from "react";
 import { EnvironmentIcon } from "./environment-icons";
+import { Icon } from "./icon";
 import type { LinkedHostsView } from "./linked-hosts-ipc";
 import {
   LOCAL_NODE,
@@ -361,9 +362,7 @@ export function LinkedMap({
               if (event.detail === 0) onLink(null);
             }}
           >
-            <svg aria-hidden viewBox="0 0 16 16" className="size-3" stroke="currentColor" strokeWidth="2">
-              <path d="M8 3v10M3 8h10" />
-            </svg>
+            <Icon name="plus" className="size-3" />
           </button>
         )}
         {box && (

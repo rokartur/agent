@@ -11,8 +11,8 @@ const MIRRORED = "matrix(-1 0 0 1 24 0)";
 const TURNED_LEFT = "rotate(-90 12 12)";
 const TURNED_RIGHT = "rotate(90 12 12)";
 
-// The Lucide name, the Iconly file and the transform that turns an Iconly icon into its mirrored or turned twin; the
-// same table as ade/src/ui/icons.rs.
+// The Lucide name, the Iconly file and the transform that turns an Iconly icon into its mirrored or turned twin. The
+// Light rows are the table of ade/src/ui/icons.rs.
 export const ICONLY = {
   "a-large-small": ["Light/Editor/Type.svg"],
   "archive-restore": ["Light/Arrow Actions/Unarchive.svg"],
@@ -151,6 +151,64 @@ export const ICONLY = {
   zap: ["Light/Photo/Flash.svg"],
   "zoom-in": ["Light/Search/zoom in.svg"],
   "zoom-out": ["Light/Search/zoom out.svg"],
+  activity: ["Outline/Essential/Activity.svg"],
+  "arrow-up-right": ["Outline/Arrow/Arrow Up Right_MD.svg"],
+  blocks: ["Outline/Game/Puzzle Piece.svg"],
+  "brush-cleaning": ["Outline/Design/Broom 66262.svg"],
+  cable: ["Outline/Electricity/Connecting Cable.svg"],
+  circle: ["Outline/Game/Circle.svg"],
+  "circle-dot": ["Outline/Audio/Record Circle.svg"],
+  "circle-question-mark": ["Outline/Alert/question mark circle.svg"],
+  clapperboard: ["Outline/Video & Movie/Movie.svg"],
+  cloud: ["Outline/Weather/Cloud 62828.svg"],
+  "code-xml": ["Outline/Development/Code 64659.svg"],
+  "columns-2": ["Outline/Grids & Layout/Grid interface 65335.svg"],
+  command: ["Outline/Development/Command 64667.svg"],
+  contrast: ["Outline/Weather/Dark mode.svg"],
+  "corner-left-up": ["Outline/Arrow/corner left up 54472.svg"],
+  database: ["Outline/Database/Database.svg"],
+  diff: ["Outline/Development/Compare git diff.svg"],
+  download: ["Outline/Essential/Download.svg"],
+  eraser: ["Outline/Design/Eraser 66278.svg"],
+  "file-code": ["Outline/Development/Document code.svg"],
+  "file-minus": ["Outline/Documentation/Document remove 62309.svg"],
+  "file-plus": ["Outline/Documentation/Document add.svg"],
+  "file-spreadsheet": ["Outline/Documentation/Document menu.svg"],
+  "file-symlink": ["Outline/Documentation/Document transfer.svg"],
+  "file-type": ["Outline/Documentation/Document pdf.svg"],
+  "flask-conical": ["Outline/Health/Chemistry flask 65417.svg"],
+  gauge: ["Outline/Filter & Setting/Dashboard 1.svg"],
+  "git-fork": ["Outline/Development/Git fork 64689.svg"],
+  "git-pull-request-draft": ["Outline/Development/Git Pull 64680.svg"],
+  "grip-vertical": ["Outline/Editor/Menu 62432.svg"],
+  house: ["Outline/Essential/Home.svg"],
+  "key-round": ["Outline/Security/Key 62614.svg"],
+  keyboard: ["Outline/Computer & TV/keyboard 2.svg"],
+  laptop: ["Outline/Computer & TV/mac laptop notebook.svg"],
+  lightbulb: ["Outline/Electricity/Lamp 64989.svg"],
+  link: ["Outline/Editor/Link 62429.svg"],
+  "link-2": ["Outline/Editor/Link 62431.svg"],
+  "link-2-off": ["Outline/Editor/Link 62424.svg"],
+  "list-tree": ["Outline/Chart & Analytics/Binary tree.svg"],
+  lock: ["Outline/Security/Lock 62632.svg"],
+  "map-pin": ["Outline/Essential/Location.svg"],
+  "message-square-warning": ["Outline/Message/annotation message 1 alert.svg"],
+  monitor: ["Outline/Computer & TV/monitor 2.svg"],
+  "monitor-smartphone": ["Outline/Mobile/Pc.svg"],
+  "move-vertical": ["Outline/Arrow/arrows vertical expand 54395.svg"],
+  "octagon-alert": ["Outline/Alert/Error Hexagonal.svg"],
+  package: ["Outline/Delivery/Delivery Box 64612.svg"],
+  plug: ["Outline/Electricity/Connecting Cable circle.svg"],
+  presentation: ["Outline/Chart & Analytics/presentation chart 61729.svg"],
+  "rotate-ccw": ["Outline/Arrow/Refresh left.svg"],
+  "rotate-cw-square": ["Outline/Mobile/rotate phone 3.svg"],
+  "rows-2": ["Outline/Grids & Layout/Grid interface 65337.svg"],
+  scale: ["Outline/Security/Scale 62664.svg"],
+  smartphone: ["Outline/Mobile/Smart phone.svg"],
+  stethoscope: ["Outline/Health/Stethoscope 65474.svg"],
+  variable: ["Outline/Development/Code 64663.svg"],
+  "wrap-text": ["Outline/Arrow/corner left down 54469.svg"],
+  wrench: ["Outline/Filter & Setting/Wrench 61804.svg"],
 } satisfies Record<string, [file: string, transform?: string]>;
 
 // Names follow the action in the reference toolbar. Reuse the Agent glyph by
@@ -202,7 +260,6 @@ const TOOLBAR_EQUIVALENTS = {
   "square-pen": "pencil",
   "list-filter": "funnel",
   "git-pull-request-arrow": "git-pull-request",
-  "circle-dot": "info",
   "chart-no-axes-column": "chart-pie",
   shield: "mode-auto",
   "shield-off": "mode-full-access",
@@ -218,88 +275,149 @@ const TOOLBAR_EQUIVALENTS = {
 
 export type IconName = keyof typeof ICONLY;
 
-// Only use a substitute when the pinned Iconly set has a matching symbol.
-// Keep distinct Lucide glyphs for concepts missing from the private set.
+// The names the settings, diagnostics and file previews ask for, each with the glyph that draws it.
 const SURFACE = {
-  activity: null,
+  activity: "activity",
   "alarm-clock": "clock",
   "app-window": "panel-top",
   archive: "archive",
   "arrow-left": "arrow-left",
   battery: "battery",
   bell: "bell",
-  blocks: null,
+  blocks: "blocks",
   "book-open": "book-open",
   bot: "bot",
-  cable: null,
+  cable: "cable",
   "calendar-clock": "calendar",
   camera: "camera",
   check: "check",
   "chevron-down": "chevron-down",
   "chevron-right": "chevron-right",
-  circle: null,
+  circle: "circle",
   "circle-alert": "circle-alert",
-  "circle-dot": null,
-  "code-xml": null,
+  "circle-dot": "circle-dot",
+  "code-xml": "code-xml",
   copy: "copy",
-  "corner-left-up": null,
+  "corner-left-up": "corner-left-up",
   cpu: "cpu",
   database: "hard-drive",
-  diff: null,
+  diff: "diff",
   "external-link": "external-link",
   "eye-off": "eye-off",
-  "file-spreadsheet": null,
+  "file-spreadsheet": "file-spreadsheet",
   "file-text": "file-text",
-  "file-type": null,
+  "file-type": "file-type",
   film: "play",
-  "flask-conical": null,
+  "flask-conical": "flask-conical",
   "folder-open": "folder-open",
   "folder-tree": "folder-open",
-  gauge: null,
+  gauge: "gauge",
   "git-branch": "git-branch",
-  "git-fork": null,
+  "git-fork": "git-fork",
   "git-merge": "git-merge",
   "git-pull-request": "git-pull-request",
-  "git-pull-request-draft": null,
+  "git-pull-request-draft": "git-pull-request-draft",
   globe: "globe",
-  "grip-vertical": null,
+  "grip-vertical": "grip-vertical",
   "hard-drive": "hard-drive",
   info: "info",
-  "key-round": null,
-  keyboard: null,
-  laptop: null,
+  "key-round": "key-round",
+  keyboard: "keyboard",
+  laptop: "laptop",
   layers: "layers",
-  "link-2": null,
-  lock: null,
+  "link-2": "link-2",
+  lock: "lock",
   "memory-stick": "memory-stick",
   "message-square": "message-circle",
   "message-square-text": "message-circle",
   "messages-square": "message-circle",
   mic: "mic",
   minus: "minus",
-  "monitor-smartphone": null,
+  "monitor-smartphone": "monitor-smartphone",
   palette: "palette",
   "panels-top-left": "layout-dashboard",
-  plug: null,
-  presentation: null,
+  plug: "plug",
+  presentation: "presentation",
   "refresh-cw": "refresh-cw",
-  "rotate-ccw": null,
-  scale: null,
+  "rotate-ccw": "rotate-ccw",
+  scale: "scale",
   search: "search",
   server: "hard-drive",
   "settings-2": "settings-2",
   "shield-check": "mode-auto",
-  smartphone: null,
+  smartphone: "smartphone",
   "square-terminal": "square-terminal",
-  stethoscope: null,
+  stethoscope: "stethoscope",
   "triangle-alert": "triangle-alert",
   "undo-2": "undo-2",
   users: "users",
-  variable: null,
-  wrench: null,
+  variable: "variable",
+  wrench: "wrench",
   x: "close",
-} satisfies Record<string, IconName | null>;
+} satisfies Record<string, IconName>;
 export type SurfaceIcon = keyof typeof SURFACE;
+
+// The Tabler icons @rokartur/ui draws in this app, by the glyph that takes their place.
+export const KIT = {
+  IconAdjustmentsHorizontal: "settings-2",
+  IconAlertCircle: "circle-alert",
+  IconAlertTriangle: "triangle-alert",
+  IconArrowBackUp: "undo-2",
+  IconArrowNarrowDown: "arrow-down",
+  IconArrowNarrowUp: "arrow-up",
+  IconArrowUp: "arrow-up",
+  IconArrowUpRight: "arrow-up-right",
+  IconArrowsVertical: "move-vertical",
+  IconBook: "book-open",
+  IconBulb: "lightbulb",
+  IconCheck: "check",
+  IconChevronDown: "chevron-down",
+  IconChevronLeft: "chevron-left",
+  IconChevronRight: "chevron-right",
+  IconChevronUp: "chevron-up",
+  IconCircleCheck: "circle-check",
+  IconCircleHalf2: "contrast",
+  IconCircleX: "circle-x",
+  IconClearAll: "brush-cleaning",
+  IconCode: "code-xml",
+  IconCommand: "command",
+  IconCopy: "copy",
+  IconDatabaseFilled: "database",
+  IconDots: "ellipsis",
+  IconDownload: "download",
+  IconFile: "file",
+  IconFileArrowRight: "file-symlink",
+  IconFileCodeFilled: "file-code",
+  IconFileDiff: "diff",
+  IconFileDiffFilled: "diff",
+  IconFileMinus: "file-minus",
+  IconFilePlus: "file-plus",
+  IconFileText: "file-text",
+  IconFolder: "folder",
+  IconFolderOpen: "folder-open",
+  IconGitCompare: "diff",
+  IconHelpCircle: "circle-question-mark",
+  IconInfoCircle: "info",
+  IconLayoutColumns: "columns-2",
+  IconLayoutRows: "rows-2",
+  IconLink: "link",
+  IconListTree: "list-tree",
+  IconLoader2: "loader-circle",
+  IconMapPin: "map-pin",
+  IconMessageExclamation: "message-square-warning",
+  IconMicrophone: "mic",
+  IconOctagon: "octagon-alert",
+  IconPaperclip: "paperclip",
+  IconPencil: "pencil",
+  IconPlayerStopFilled: "square",
+  IconPlus: "plus",
+  IconRefresh: "refresh-cw",
+  IconSearch: "search",
+  IconTextWrap: "wrap-text",
+  IconTrash: "delete",
+  IconWorld: "globe",
+  IconX: "close",
+} satisfies Record<string, IconName>;
 
 // Names Lucide lacks: the gpui kit's own icons and the composer's modes.
 const LUCIDE_TWINS: Partial<Record<IconName, string>> = {
@@ -322,14 +440,20 @@ const LUCIDE_TWINS: Partial<Record<IconName, string>> = {
   "mode-supervised": "hand",
 };
 
-/** `virtual:icons`: `iconSet` and `icons`, each name's SVG as a data URL. */
+/** `virtual:icons`: `iconSet` and `icons`, each name's SVG as a data URL. Also stands in for `@tabler/icons-react`. */
 export function icons(): Plugin {
   const id = "virtual:icons";
+  const kit = "\0virtual:kit-icons";
   const set = existsSync(join(iconly, "Light")) ? "iconly" : "lucide";
   return {
     name: "ade-icons",
-    resolveId: (source) => (source === id ? "\0" + id : undefined),
+    enforce: "pre",
+    resolveId(source, importer) {
+      if (source === id) return "\0" + id;
+      if (set === "iconly" && source === "@tabler/icons-react" && importer !== kit) return kit;
+    },
     load(resolved) {
+      if (resolved === kit) return kitIcons;
       if (resolved !== "\0" + id) return;
       const urls: Record<string, string> = {};
       for (const [name, [file, transform]] of Object.entries(ICONLY) as [IconName, [string, string?]][]) {
@@ -339,8 +463,8 @@ export function icons(): Plugin {
             : readFileSync(join(lucide, `${LUCIDE_TWINS[name] ?? name}.svg`), "utf8");
         urls[name] = `data:image/svg+xml,${encodeURIComponent(svg)}`;
       }
-      function entry(name: string, key: IconName | null) {
-        if (set === "iconly" && key) return JSON.stringify(name) + ": icons[" + JSON.stringify(key) + "]";
+      function entry(name: string, key: IconName) {
+        if (set === "iconly") return JSON.stringify(name) + ": icons[" + JSON.stringify(key) + "]";
         const svg = readFileSync(join(lucide, name + ".svg"), "utf8").replace(
           'stroke-width="2"',
           'stroke-width="1.75"',
@@ -360,6 +484,19 @@ export function icons(): Plugin {
     },
   };
 }
+
+// An <svg> filled with the text color behind the glyph's mask: the kit sizes and spins its icons as `svg`. The names
+// KIT lacks, which only the gallery shows, stay Tabler's.
+const kitIcons = `
+import { createElement } from "react";
+import { icons } from "virtual:icons";
+export * from "@tabler/icons-react";
+const glyph = (name) => ({ size = 24, stroke, color = "currentColor", style, ...rest }) =>
+  createElement("svg", { ...rest, width: size, height: size, style: { backgroundColor: color, maskImage: 'url("' + icons[name] + '")', maskSize: "100% 100%", ...style } });
+${Object.entries(KIT)
+  .map(([name, key]) => `export const ${name} = /* @__PURE__ */ glyph("${key}");`)
+  .join("\n")}
+`;
 
 function transformed(svg: string, transform?: string) {
   if (!transform) return svg;

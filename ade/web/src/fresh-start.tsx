@@ -1,6 +1,5 @@
 import { Button } from "@rokartur/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
-import { IconEraser } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -262,7 +261,7 @@ export function useFreshStart(
       data-composer-banner-stack
     >
       <span className="flex size-6 shrink-0 items-center justify-center">
-        <IconEraser aria-hidden className="size-3 text-secondary" stroke={1.5} />
+        <Icon name="eraser" className="size-3 text-secondary" />
       </span>
       <div role="status" className="flex min-w-0 flex-1 items-baseline gap-1 whitespace-nowrap">
         <NoticeText title />

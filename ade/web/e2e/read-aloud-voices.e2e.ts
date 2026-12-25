@@ -100,7 +100,7 @@ const follow = (page: Page) =>
       return play.call(this);
     };
     new MutationObserver(() => {
-      const word = document.querySelector('[role="toolbar"][aria-label="Read aloud"] span[aria-hidden]')?.textContent;
+      const word = document.querySelector('[role="toolbar"][aria-label="Read aloud"] span.truncate')?.textContent;
       if (word && playing.sound && word !== words.at(-1)?.word) words.push({ word, at: playing.sound.currentTime });
     }).observe(document.body, { subtree: true, childList: true, characterData: true });
   });
@@ -239,7 +239,7 @@ test("a cloud voice reads replies once it has a key, and without one the setting
     const heard = (await played(page)).length;
     await readReply(page);
     await expect(saidBy(bar)).toHaveText("Reading aloud");
-    await expect(bar.locator("span[aria-hidden]")).toHaveText(/\w+/);
+    await expect(bar.locator("span.truncate")).toHaveText(/\w+/);
     await expect(bar).toHaveCount(0, PLAYED);
     const asked = spoken();
     expect(asked.map(({ url }) => url.split("?")[0])).toEqual([path, path]);
@@ -588,7 +588,7 @@ if (voices)
     await readReply(page);
     await expect(saidBy(bar)).toHaveText("Reading aloud");
     // In the second sound, before the word that is clicked; one short word alone may pass between two looks.
-    await expect(bar.locator("span[aria-hidden]")).toHaveText(/^(設定|was|read|from|25)$/, { timeout: 20_000 });
+    await expect(bar.locator("span.truncate")).toHaveText(/^(設定|was|read|from|25)$/, { timeout: 20_000 });
     await marked(page);
     const place = await page.evaluate(() => {
       const chat = document.querySelector('[data-testid="chat"] [data-row="text"]')!;

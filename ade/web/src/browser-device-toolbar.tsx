@@ -4,7 +4,7 @@
 // The controls, their names and their order are T3 Code's: apps/web/src/browser/BrowserDeviceToolbar.tsx,
 // BrowserViewportResizeHandles.tsx, useBrowserViewportResize.ts and ScreenRotationIcon.tsx at
 // 3f4e5a218213c8885d9fe10f2c4478829385e5fc. Copyright (c) 2026 T3 Tools Inc. MIT license in
-// public/licenses/t3-code-MIT.txt. The two link glyphs are Lucide's (public/licenses/lucide-static.txt).
+// public/licenses/t3-code-MIT.txt.
 import {
   SelectControl,
   SelectItem,
@@ -23,7 +23,6 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
-  type ReactNode,
 } from "react";
 import {
   DEVICE_TOOLBAR_HEIGHT,
@@ -124,23 +123,6 @@ const TOOL_BUTTON =
   "flex size-6 shrink-0 items-center justify-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground disabled:opacity-40 aria-pressed:bg-surface-muted aria-pressed:text-foreground";
 const SIZE_FIELD =
   "h-6 rounded-md border border-border-subtle bg-transparent px-1 text-center font-mono text-xs tabular-nums text-foreground [appearance:textfield] aria-invalid:border-danger [&::-webkit-inner-spin-button]:appearance-none";
-
-function Glyph({ children }: { children: ReactNode }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className="size-3.5"
-    >
-      {children}
-    </svg>
-  );
-}
 
 export function DeviceToolbar({
   setting,
@@ -272,11 +254,7 @@ export function DeviceToolbar({
         onClick={() => onAspectRatioChange(aspectRatio === null ? custom.width / custom.height : null)}
         className={TOOL_BUTTON}
       >
-        <Glyph>
-          <path d="M9 17H7A5 5 0 0 1 7 7h2" />
-          <path d="M15 7h2a5 5 0 1 1 0 10h-2" />
-          {aspectRatio !== null && <line x1="8" x2="16" y1="12" y2="12" />}
-        </Glyph>
+        <Icon name={aspectRatio === null ? "link-2-off" : "link-2"} className="size-3.5" />
       </button>
       <button
         type="button"
@@ -285,13 +263,7 @@ export function DeviceToolbar({
         onClick={rotate}
         className={TOOL_BUTTON}
       >
-        <Glyph>
-          <rect x="7.25" y="7.25" width="9.5" height="9.5" rx="1.4" transform="rotate(-45 12 12)" />
-          <path d="M12.5 2a10 10 0 0 1 8.4 5.4" />
-          <path d="M20.8 3.5v4h-4" />
-          <path d="M11.5 22a10 10 0 0 1-8.4-5.4" />
-          <path d="M3.2 20.5v-4h4" />
-        </Glyph>
+        <Icon name="rotate-cw-square" className="size-3.5" />
       </button>
       <span className="sticky right-0 ml-auto flex bg-background">
         <button

@@ -8,7 +8,7 @@ import { useElapsed } from "./dictation";
 import { snapshotPreferences, snapshotSound } from "./snapshot-feedback";
 import { snapshotWindow, snapshotWindows } from "./ipc";
 import { filesFromBase64, formatDuration } from "./media";
-import { IconAppWindow, IconDeviceMobile, IconPlayerRecordFilled } from "./media-icons";
+import { Icon } from "./icon";
 import {
   mediaCapture,
   mediaClip,
@@ -61,9 +61,9 @@ export function SourceList({
           onClick={() => onPick(option)}
         >
           {option.group === "Windows" ? (
-            <IconAppWindow className="size-4 shrink-0" />
+            <Icon name="panel-top" className="size-4 shrink-0" />
           ) : (
-            <IconDeviceMobile className="size-4 shrink-0" />
+            <Icon name="smartphone" className="size-4 shrink-0" />
           )}
           {option.label}
         </Button>
@@ -234,7 +234,7 @@ export function RecordingFace({
   return (
     <div className="flex flex-col gap-3">
       <div role="group" aria-label="Screen recording" className="flex items-center gap-2 text-sm">
-        <IconPlayerRecordFilled className="size-4 shrink-0 text-[#ef4444]" />
+        <Icon name="circle-dot" className="size-4 shrink-0 text-[#ef4444]" />
         <span role="status">{saving ? "Saving the recording…" : "Recording…"}</span>
         <span className="truncate text-secondary" title={name}>
           {name}

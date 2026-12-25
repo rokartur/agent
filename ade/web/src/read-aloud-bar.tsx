@@ -3,14 +3,7 @@
 import { useTranslation } from "./internationalization";
 import { cn } from "cn";
 import { useState } from "react";
-import {
-  IconLoader2,
-  IconPlayerPauseFilled,
-  IconPlayerPlayFilled,
-  IconPlayerStopFilled,
-  IconVolume,
-  IconX,
-} from "./media-icons";
+import { Icon } from "./icon";
 import { savePrefs, useMediaPrefs } from "./media-prefs";
 import {
   READ_ALOUD_SPEEDS,
@@ -57,13 +50,13 @@ export function ReadAloudButtonFace({
         className={cn(iconButton, className)}
       >
         {!mine ? (
-          <IconVolume className="size-4" />
+          <Icon name="volume-2" className="size-4" />
         ) : state.status === "paused" ? (
-          <IconPlayerPlayFilled className="size-4" />
+          <Icon name="play" className="size-4" />
         ) : state.status === "loading" ? (
-          <IconLoader2 className="size-4 animate-spin motion-reduce:animate-none" />
+          <Icon name="loader-circle" className="size-4 animate-spin motion-reduce:animate-none" />
         ) : (
-          <IconPlayerStopFilled className="size-4" />
+          <Icon name="square" className="size-4" />
         )}
       </button>
       {note && (
@@ -140,7 +133,7 @@ export function ReadAloudBarFace({
           onClick={onToggle}
           className={iconButton}
         >
-          {paused ? <IconPlayerPlayFilled className="size-4" /> : <IconPlayerPauseFilled className="size-4" />}
+          {paused ? <Icon name="play" className="size-4" /> : <Icon name="pause" className="size-4" />}
         </button>
       )}
       <span role={failed ? "alert" : "status"} className={cn(failed ? "min-w-0 text-foreground" : "shrink-0")}>
@@ -182,7 +175,7 @@ export function ReadAloudBarFace({
         onClick={onStop}
         className={iconButton}
       >
-        <IconX className="size-4" />
+        <Icon name="close" className="size-4" />
       </button>
     </div>
   );

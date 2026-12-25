@@ -12,7 +12,7 @@ export function ToolbarGlyph({ name, className }: { name: ToolbarIcon; className
   return <Glyph url={toolbar[name]} className={cn("toolbar-glyph", className)} />;
 }
 
-/** A glyph of the surfaces' set, drawn by Lucide where Iconly has none like it. */
+/** A glyph by the name the settings, diagnostics and file previews use. */
 export function SurfaceGlyph({ name, className }: { name: SurfaceIcon; className?: string }) {
   return <Glyph url={surface[name]} className={className} />;
 }

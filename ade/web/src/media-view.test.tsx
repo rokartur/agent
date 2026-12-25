@@ -55,7 +55,7 @@ describe("a file without a preview (AT-06)", () => {
     expect(html).toContain(
       '<span class="truncate" title="a-very-long-report-name.pdf">a-very-long-report-name.pdf</span>',
     );
-    expect(html).toContain("<svg");
+    expect(html).toContain("mask-image");
   });
 
   test("a name is text, never markup", () => {

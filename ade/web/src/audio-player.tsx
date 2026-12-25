@@ -4,7 +4,7 @@ import { cn } from "cn";
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
 import { createAudioPlayer, webAudioEngine, type AudioPlayer, type AudioPlayerState } from "./audio";
 import { formatDuration } from "./media";
-import { IconLoader2, IconPlayerPauseFilled, IconPlayerPlayFilled } from "./media-icons";
+import { Icon } from "./icon";
 
 const IDLE: AudioPlayerState = { status: "idle", duration: 0, position: 0, peaks: [], error: "" };
 /** The bars shown before the file is decoded. */
@@ -63,11 +63,11 @@ export function AudioPlayerFace({
           className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-surface text-foreground hover:bg-surface-raised disabled:opacity-60"
         >
           {loading ? (
-            <IconLoader2 className="size-4 animate-spin motion-reduce:animate-none" />
+            <Icon name="loader-circle" className="size-4 animate-spin motion-reduce:animate-none" />
           ) : playing ? (
-            <IconPlayerPauseFilled className="size-4" />
+            <Icon name="pause" className="size-4" />
           ) : (
-            <IconPlayerPlayFilled className="size-4" />
+            <Icon name="play" className="size-4" />
           )}
         </button>
         <div

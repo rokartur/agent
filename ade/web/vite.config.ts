@@ -24,6 +24,8 @@ export default defineConfig(({ command }) => {
     },
     plugins: [react(), tailwindcss(), icons(), pdfAssets(), bundleCheck({ gallery })],
     define: { __ADE_GALLERY__: JSON.stringify(gallery) },
+    // The dev server bundles @rokartur/ui ahead, without the plugins above: its icons need this one there too.
+    optimizeDeps: { rolldownOptions: { plugins: [icons()] } },
     build: {
       rolldownOptions: {
         input: { main: "index.html", mobile: "mobile.html" },

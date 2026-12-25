@@ -18,10 +18,10 @@ import {
   useSyncExternalStore,
   type Ref,
 } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "./internationalization";
-import { ToolbarGlyph } from "./icon";
+import { Icon, ToolbarGlyph } from "./icon";
 import { formatDuration } from "./media";
-import { IconAlertTriangle, IconLoader2, IconPlayerStopFilled, IconX } from "./media-icons";
 import {
   dictationAudio,
   dictationAvailable,
@@ -280,9 +280,9 @@ export function VoiceButton({
       className={cn(iconButton, recording && "bg-[color-mix(in_srgb,#ef4444_18%,transparent)] text-[#ef4444]")}
     >
       {phase === "transcribing" ? (
-        <IconLoader2 className={cn(glyph, "animate-spin motion-reduce:animate-none")} />
+        <Icon name="loader-circle" className={cn(glyph, "animate-spin motion-reduce:animate-none")} />
       ) : recording ? (
-        <IconPlayerStopFilled className={glyph} />
+        <Icon name="square" className={glyph} />
       ) : (
         // The toolbar's own microphone, so the button matches the composer's other glyphs.
         <ToolbarGlyph name="mic" className="size-4" />
@@ -348,7 +348,7 @@ export function VoicePill({
           onClick={onCancel}
           className="inline-flex size-6 items-center justify-center rounded-full hover:bg-surface hover:text-foreground"
         >
-          <IconX className="size-3.5" />
+          <Icon name="close" className="size-3.5" />
         </button>
       )}
     </div>
@@ -385,7 +385,7 @@ export function VoiceNote({
         full ? "rounded-lg" : "rounded-full",
       )}
     >
-      <IconAlertTriangle className="size-3.5 shrink-0" />
+      <Icon name="triangle-alert" className="size-3.5 shrink-0" />
       <span className={full ? "min-w-0 break-words" : "truncate"}>
         <span className="font-medium text-foreground">{error.label}</span>
         {error.message !== error.label && <span className={full ? undefined : "sr-only"}>. {error.message}</span>}
@@ -406,7 +406,7 @@ export function VoiceNote({
         onClick={onDismiss}
         className="inline-flex size-6 items-center justify-center rounded-full hover:bg-surface hover:text-foreground"
       >
-        <IconX className="size-3.5" />
+        <Icon name="close" className="size-3.5" />
       </button>
     </div>
   );
@@ -490,6 +490,8 @@ type Props = {
    * answer writes only to the field it began in, and its sound is not kept as an attachment.
    */
   target?: HTMLTextAreaElement | HTMLInputElement | null;
+  /** Where a running recording shows, over the message field; beside the button without one. */
+  rack?: HTMLElement | null;
   ref?: Ref<DictationHandle>;
 };
 
@@ -499,6 +501,7 @@ export function DictationControls({
   disabled = false,
   acceptsAudio = false,
   target,
+  rack,
   ref,
 }: Props) {
   const owner = useId();
@@ -720,14 +723,9 @@ export function DictationControls({
 
   if (!shows) return null;
   const shown = mine;
-  return (
-    <div ref={root} className="flex min-w-0 items-center gap-1.5" data-voice={shown ? state.phase : "idle"}>
-      {target !== undefined && (
-        <span role="status" className="sr-only">
-          {said}
-        </span>
-      )}
-      {shown && state.error && (
+  const recording = shown && (
+    <>
+      {state.error && (
         <VoiceNote
           error={state.error}
           // Without a page of settings to open, the sentence is all that says what to do.
@@ -737,7 +735,7 @@ export function DictationControls({
           onDismiss={voice.dismiss}
         />
       )}
-      {shown && !state.error && (
+      {!state.error && (
         <VoicePill
           state={state}
           elapsed={elapsed}
@@ -745,6 +743,16 @@ export function DictationControls({
           onCancel={() => void voice.cancel()}
         />
       )}
+    </>
+  );
+  return (
+    <div ref={root} className="flex min-w-0 items-center gap-1.5" data-voice={shown ? state.phase : "idle"}>
+      {target !== undefined && (
+        <span role="status" className="sr-only">
+          {said}
+        </span>
+      )}
+      {rack ? createPortal(recording, rack) : recording}
       <VoiceButton
         phase={shown ? state.phase : "idle"}
         busy={busy}

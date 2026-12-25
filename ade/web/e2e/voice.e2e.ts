@@ -650,7 +650,7 @@ test("a reply is read aloud without its code, with pause, speed and stop in the 
   );
   // The word the voice has reached is the bar's caption.
   await reachWord(page, 8, 3);
-  await expect(bar.locator("span[aria-hidden]")).toHaveText("The");
+  await expect(bar.locator("span.truncate")).toHaveText("The");
 
   await bar.getByRole("button", { name: "Pause reading" }).click();
   await expect(bar.getByRole("status")).toHaveText("Paused");
@@ -1403,7 +1403,7 @@ test("VOX-10/11: local system voice selection and non-Latin words without native
     await reply.hover();
     await reply.getByRole("button", { name: "Read aloud" }).click();
     await expect(page.locator("body")).toHaveAttribute("data-voice", "device-1");
-    const caption = page.getByRole("toolbar", { name: "Read aloud" }).locator("span[aria-hidden]");
+    const caption = page.getByRole("toolbar", { name: "Read aloud" }).locator("span.truncate");
     await expect(caption).toHaveText("بكم");
     await reachWord(page, 0, 5);
     await expect(caption).toHaveText("مرحبا");
