@@ -2298,7 +2298,7 @@ export function Composer({
 type SurfaceProps = {
   /** Where the pickers show: the tray under the field, outside the form. */
   tray: HTMLElement | null;
-  /** Where a running recording shows: the row of pills over the field. */
+  /** Where voice input says what went wrong: the row of pills over the field. */
   rack: HTMLElement | null;
   claudeSteer: boolean;
   /** Where the composer reads the form's shared state from, outside the form. */

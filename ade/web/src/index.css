@@ -397,6 +397,72 @@ main header button[aria-pressed="true"] {
 .composer-rack:empty {
   display: none;
 }
+/* A recording takes the place of the field, which stays under it unseen: it keeps the focus, and Enter and Escape reach
+   the recording through it. */
+.composer-wrap [data-slot="prompt-input"] > .voice-field {
+  grid-area: 3 / 1 / 5 / -1;
+  position: relative;
+  align-items: flex-start;
+  align-self: stretch;
+  min-height: 120px;
+  padding: 4px 4px 0 8px;
+  animation: voice-field 220ms ease-out;
+}
+.composer-wrap [data-slot="prompt-input"]:has(> .voice-field) {
+  [data-slot="prompt-input-body"] {
+    opacity: 0;
+    pointer-events: none;
+  }
+  :is([data-slot="prompt-input-tools"], [data-slot="prompt-input-actions"]) {
+    grid-row: 4;
+    z-index: 1;
+  }
+}
+@keyframes voice-field {
+  from {
+    min-height: 32px;
+  }
+}
+.voice-field > :not(.voice-mound) {
+  position: relative;
+  line-height: 24px;
+}
+/* A long dictation keeps its last lines: the first ones leave over the top. */
+.voice-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-width: 0;
+  max-height: 60px;
+  overflow: hidden;
+  font-size: 14px;
+}
+.voice-words > span {
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.voice-words [data-word] {
+  animation: voice-word 360ms ease-out 420ms backwards;
+}
+.voice-mound {
+  position: absolute;
+  /* Over the padding of the form, to its edges. */
+  inset: -6px;
+  width: calc(100% + 12px);
+  height: calc(100% + 12px);
+  color: var(--foreground);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  filter: drop-shadow(0 0 4px color-mix(in srgb, currentColor 45%, transparent));
+  pointer-events: none;
+}
+@keyframes voice-word {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+  }
+}
 .composer-meta button:not(:where([data-slot$="-content"] *)) {
   height: 24px;
   padding: 0 7px;

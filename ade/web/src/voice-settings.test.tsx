@@ -314,6 +314,7 @@ describe("the Voice page as it renders (CMD-20, SET-14, SET-15)", () => {
   const actions: VoiceSettingsActions = {
     engine: () => {},
     shortcut: () => {},
+    look: () => {},
     runtime: () => {},
     importing: false,
     importModel: () => {},
@@ -337,6 +338,7 @@ describe("the Voice page as it renders (CMD-20, SET-14, SET-15)", () => {
           rawAudio: false,
           speechTranslateToEnglish: false,
           voiceShortcutMode: "auto",
+          voiceLook: "characters",
           voiceEngine: "auto",
           readAloudRate: 1.25,
           skipCodeBlocks: true,
@@ -362,6 +364,7 @@ describe("the Voice page as it renders (CMD-20, SET-14, SET-15)", () => {
     for (const label of [
       "Transcribe with",
       "Dictation shortcut",
+      "Recording effect",
       "Language",
       "Speed",
       "Find a model",

@@ -429,6 +429,12 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         searchTerms: [msg("voiceShortcutMode keyboard hotkey auto hold toggle")],
       },
       {
+        id: "voice-look",
+        targetId: "settings-page-voice",
+        title: msg("Recording effect"),
+        searchTerms: [msg("voiceLook characters dots animation")],
+      },
+      {
         id: "speech-dictionary",
         targetId: "settings-page-voice",
         title: msg("Your dictionary"),

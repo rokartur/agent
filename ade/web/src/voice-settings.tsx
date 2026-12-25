@@ -55,6 +55,7 @@ export type VoiceSettingsActions = {
   importModel(): void;
   unload(): void;
   shortcut(mode: MediaPrefs["voiceShortcutMode"]): void;
+  look(look: MediaPrefs["voiceLook"]): void;
   language(code: string): void;
   model(action: ModelAction, name: string): void;
   rate(rate: number): void;
@@ -273,6 +274,18 @@ export function VoiceSettingsView({
           value={prefs.voiceShortcutMode}
           onChange={(mode) => {
             if (mode === "hold" || mode === "toggle" || mode === "auto") actions.shortcut(mode);
+          }}
+        />
+        <Choose
+          label={t("Recording effect")}
+          description={t("What your voice is drawn with in the message field.")}
+          choices={[
+            { value: "characters", label: t("Characters") },
+            { value: "dots", label: t("Dots") },
+          ]}
+          value={prefs.voiceLook}
+          onChange={(look) => {
+            if (look === "characters" || look === "dots") actions.look(look);
           }}
         />
         {project && <SpeechDictionary key={project} project={project} />}
@@ -541,6 +554,7 @@ export function VoiceSettingsPanel({ project }: { project?: string }) {
     },
     rawAudio: (rawAudio) => void savePrefs({ rawAudio }),
     shortcut: (voiceShortcutMode) => void savePrefs({ voiceShortcutMode }),
+    look: (voiceLook) => void savePrefs({ voiceLook }),
     translate: (speechTranslateToEnglish) => void savePrefs({ speechTranslateToEnglish }),
     engine: (id) => {
       savePrefs({ voiceEngine: id });

@@ -96,6 +96,23 @@ describe("the recording pill (VO-04, VO-05)", () => {
     expect(html).toContain('<span role="status" class="sr-only">Listening…</span>');
   });
 
+  test("in the message field it draws the voice, goes on from the draft and marks each word for the dots to find", () => {
+    const html = renderToStaticMarkup(
+      <VoicePill
+        state={{ phase: "recording", mode: "transcribe", partial: "fix the parser", levels: [0.4] }}
+        elapsed={2}
+        look="dots"
+        before="Please"
+        onCancel={noop}
+      />,
+    );
+    expect(html).toContain('data-look="dots"');
+    expect(html).toContain("Please <bdi>");
+    expect([...html.matchAll(/data-word="true">([^<]*)</g)].map((found) => found[1])).toEqual(["fix", "the", "parser"]);
+    expect(html).not.toContain("height:");
+    expect(html).toContain('<span role="status" class="sr-only">Listening…</span>');
+  });
+
   test("before the microphone opens it says it starts, without a time", () => {
     const html = pill({ phase: "preparing", mode: "transcribe", partial: "", levels: [] }, 0);
     expect(html).toContain('<span role="status">Starting…</span>');

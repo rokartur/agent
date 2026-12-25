@@ -25,6 +25,8 @@ export type MediaPrefs = {
   rawAudio: boolean;
   speechTranslateToEnglish: boolean;
   voiceShortcutMode: "auto" | "hold" | "toggle";
+  /** What the voice is drawn with while the composer records. */
+  voiceLook: "characters" | "dots";
   /** One of T3 Code's read-aloud speeds: 0.75, 1, 1.25, 1.5. */
   readAloudRate: number;
   /** The system voice, by its URI. */
@@ -47,6 +49,7 @@ export const DEFAULT_PREFS: MediaPrefs = {
   voiceMicrophones: [],
   speechTranslateToEnglish: false,
   voiceShortcutMode: "auto",
+  voiceLook: "characters",
   voiceEngine: "auto",
   rawAudio: false,
   readAloudRate: 1,
@@ -125,6 +128,7 @@ export function loadPrefs(storage: PrefsStorage | null = deviceStorage()): Media
       : [],
     voiceShortcutMode:
       own.voiceShortcutMode === "hold" || own.voiceShortcutMode === "toggle" ? own.voiceShortcutMode : "auto",
+    voiceLook: own.voiceLook === "dots" ? "dots" : "characters",
     speechTranslateToEnglish: own.speechTranslateToEnglish === true,
     rawAudio: own.rawAudio === true,
     voiceEngine: typeof own.voiceEngine === "string" && own.voiceEngine ? own.voiceEngine : DEFAULT_PREFS.voiceEngine,

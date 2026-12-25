@@ -8,6 +8,7 @@ import { insertText, matchesHotkey, usePromptInput } from "@rokartur/ui/prompt-i
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import {
+  Fragment,
   useEffect,
   useId,
   useImperativeHandle,
@@ -34,7 +35,8 @@ import {
 } from "./media-ipc";
 import { awayEngine, cloudEngine, transcriptWords } from "./voice-filler";
 import { correctSpeech, dictionary, speechHints, SpeechProject } from "./speech-dictionary";
-import { DEFAULT_OPENROUTER_MODEL, loadPrefs, useMediaPrefs } from "./media-prefs";
+import { DEFAULT_OPENROUTER_MODEL, loadPrefs, useMediaPrefs, type MediaPrefs } from "./media-prefs";
+import { VoiceMound } from "./voice-mound";
 import { isMac } from "./browser-keys";
 import { platformContext } from "./keys-context";
 import { browserAudio, browserRecorderAvailable } from "./browser-audio";
@@ -291,11 +293,14 @@ export function VoiceButton({
   );
 }
 
-/** What a running recording shows beside the button: the phase, the words so far, the meter and the time. */
+/** What a running recording shows: the phase, the words so far, the voice and the time. With a `look` it takes
+ * the place of the message field, without one it is a pill beside the button. */
 export function VoicePill({
   state,
   elapsed,
   hint,
+  look,
+  before = "",
   onCancel,
 }: {
   state: Pick<VoiceState, "phase" | "partial" | "levels" | "mode" | "skipCleanup">;
@@ -303,6 +308,9 @@ export function VoicePill({
   elapsed: number;
   /** The key that ends the recording, where it is not the one the button's tooltip names. */
   hint?: string;
+  look?: MediaPrefs["voiceLook"];
+  /** The draft up to the cursor, where the words will go. */
+  before?: string;
   onCancel: () => void;
 }) {
   const t = useTranslation();
@@ -313,27 +321,51 @@ export function VoicePill({
       : state.phase === "transcribing"
         ? "Transcribing…"
         : "Listening…";
+  const recording = state.phase === "recording";
+  const heard = recording ? state.partial : "";
+  const words = useMemo(() => heard.split(/\s+/).filter(Boolean), [heard]);
   return (
     <div
       role="group"
       aria-label={state.mode === "audio" ? "Audio recording" : "Voice input"}
-      className="flex min-w-0 items-center gap-2 rounded-full bg-surface-muted py-1 pr-1 pl-3 text-xs text-secondary"
+      className={cn(
+        "flex min-w-0 gap-2 text-xs text-secondary",
+        look ? "voice-field" : "items-center rounded-full bg-surface-muted py-1 pr-1 pl-3",
+      )}
     >
-      {state.phase === "recording" && <LevelMeter levels={state.levels} className="text-[#ef4444]" />}
-      {state.partial && state.phase === "recording" ? (
+      {look && <VoiceMound look={look} level={recording ? (state.levels.at(-1) ?? 0) : 0} words={words} />}
+      {!look && recording && <LevelMeter levels={state.levels} className="text-[#ef4444]" />}
+      {heard || before ? (
         <>
           <span role="status" className="sr-only">
             {phase}
           </span>
           {/* The words change several times a second: shown, but not read out one by one. */}
-          <span aria-hidden className="max-w-56 truncate text-foreground [direction:rtl]">
-            <bdi>{state.partial}</bdi>
-          </span>
+          {look ? (
+            <span aria-hidden className="voice-words">
+              <span className="text-foreground">
+                {before && before + " "}
+                <bdi>
+                  {words.map((word, index) => (
+                    <Fragment key={index + word}>
+                      <span data-word>{word}</span>{" "}
+                    </Fragment>
+                  ))}
+                </bdi>
+              </span>
+            </span>
+          ) : (
+            <span aria-hidden className="max-w-56 truncate text-foreground [direction:rtl]">
+              <bdi>{heard}</bdi>
+            </span>
+          )}
         </>
       ) : (
-        <span role="status">{phase}</span>
+        <span role="status" className={look && "voice-words"}>
+          {phase}
+        </span>
       )}
-      {state.phase === "recording" && <span className="tabular-nums">{formatDuration(elapsed)}</span>}
+      {recording && <span className="tabular-nums">{formatDuration(elapsed)}</span>}
       {state.skipCleanup && (
         <button type="button" className="font-medium underline" onClick={state.skipCleanup}>
           {t("Skip")}
@@ -490,7 +522,8 @@ type Props = {
    * answer writes only to the field it began in, and its sound is not kept as an attachment.
    */
   target?: HTMLTextAreaElement | HTMLInputElement | null;
-  /** Where a running recording shows, over the message field; beside the button without one. */
+  /** Where an error shows, over the message field; beside the button without one. A recording then takes the place of
+   * the field. */
   rack?: HTMLElement | null;
   ref?: Ref<DictationHandle>;
 };
@@ -723,28 +756,29 @@ export function DictationControls({
 
   if (!shows) return null;
   const shown = mine;
-  const recording = shown && (
-    <>
-      {state.error && (
-        <VoiceNote
-          error={state.error}
-          // Without a page of settings to open, the sentence is all that says what to do.
-          explain={state.error.code === "microphone-blocked" && !isMac()}
-          onRetry={toggle}
-          onSettings={openMicrophoneSettings()}
-          onDismiss={voice.dismiss}
-        />
-      )}
-      {!state.error && (
-        <VoicePill
-          state={state}
-          elapsed={elapsed}
-          hint={enterKey === "stop" ? VOICE_COMMAND_HINT : undefined}
-          onCancel={() => void voice.cancel()}
-        />
-      )}
-    </>
-  );
+  const field = prompt.textareaRef.current;
+  const place = rack && (state.error ? rack : field?.form);
+  const recording =
+    shown &&
+    (state.error ? (
+      <VoiceNote
+        error={state.error}
+        // Without a page of settings to open, the sentence is all that says what to do.
+        explain={state.error.code === "microphone-blocked" && !isMac()}
+        onRetry={toggle}
+        onSettings={openMicrophoneSettings()}
+        onDismiss={voice.dismiss}
+      />
+    ) : (
+      <VoicePill
+        state={state}
+        elapsed={elapsed}
+        hint={enterKey === "stop" ? VOICE_COMMAND_HINT : undefined}
+        look={place ? prefs.voiceLook : undefined}
+        before={place ? field?.value.slice(0, field.selectionStart).trimEnd() : undefined}
+        onCancel={() => void voice.cancel()}
+      />
+    ));
   return (
     <div ref={root} className="flex min-w-0 items-center gap-1.5" data-voice={shown ? state.phase : "idle"}>
       {target !== undefined && (
@@ -752,7 +786,7 @@ export function DictationControls({
           {said}
         </span>
       )}
-      {rack ? createPortal(recording, rack) : recording}
+      {place ? createPortal(recording, place) : recording}
       <VoiceButton
         phase={shown ? state.phase : "idle"}
         busy={busy}

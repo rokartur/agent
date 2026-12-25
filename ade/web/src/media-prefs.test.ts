@@ -20,6 +20,7 @@ test("defaults follow T3: speed 1, code blocks skipped, the engine chosen by the
     rawAudio: false,
     speechTranslateToEnglish: false,
     voiceShortcutMode: "auto",
+    voiceLook: "characters",
     voiceEngine: "auto",
     readAloudRate: 1,
     skipCodeBlocks: true,
@@ -38,6 +39,7 @@ test("a saved change is read back and keeps the other values", () => {
     rawAudio: false,
     speechTranslateToEnglish: false,
     voiceShortcutMode: "auto",
+    voiceLook: "characters",
     voiceEngine: "whisper",
     readAloudRate: 1.5,
     skipCodeBlocks: true,
@@ -50,6 +52,7 @@ test("damaged or foreign values fall back to the defaults, value by value", () =
   expect(loadPrefs(memory({ [PREFS_KEY]: "[]" }))).toEqual(DEFAULT_PREFS);
   const mixed = JSON.stringify({
     voiceShortcutMode: "tap",
+    voiceLook: "bars",
     rawAudio: "true",
     voiceEngine: 7,
     readAloudRate: 9,

@@ -326,6 +326,11 @@ test("the engine, the read-aloud speed and code skipping are this device's own c
   await shortcut.click();
   await page.getByRole("option", { name: "Hold", exact: true }).click();
   await expect.poll(() => savedPrefs(page)).toMatchObject({ voiceShortcutMode: "hold" });
+  const effect = settings.getByRole("combobox", { name: "Recording effect" });
+  await expect(effect).toContainText("Characters");
+  await effect.click();
+  await page.getByRole("option", { name: "Dots", exact: true }).click();
+  await expect.poll(() => savedPrefs(page)).toMatchObject({ voiceLook: "dots" });
   // The pages of System Settings are a Mac's; the fake writes down what the app would have opened.
   const mac = process.platform === "darwin";
   await expect(voice().getByRole("button", { name: "Open Microphone settings" })).toHaveCount(mac ? 1 : 0);
@@ -361,6 +366,7 @@ test("the engine, the read-aloud speed and code skipping are this device's own c
       rawAudio: false,
       speechTranslateToEnglish: false,
       voiceShortcutMode: "hold",
+      voiceLook: "dots",
       voiceEngine: "fake",
       voiceMicrophones: [],
       readAloudRate: 1.5,
