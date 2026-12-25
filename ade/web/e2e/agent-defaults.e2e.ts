@@ -299,6 +299,7 @@ test("SET-53 and SET-38: choose an account and fallback, write Headroom values w
     { fixture: [{ name: "one" }, { name: "two" }] },
   );
   await go("Providers");
+  await page.getByRole("button", { name: /^agent serve/ }).click();
   const threshold = "Switch accounts at (%)";
   await expect(page.getByLabel(threshold, { exact: true })).toHaveValue("90");
   await page.getByLabel(threshold, { exact: true }).fill("101");

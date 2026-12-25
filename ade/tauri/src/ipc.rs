@@ -3806,6 +3806,7 @@ mod tests {
                 .register::<crate::tool_settings::ProviderRouting>()
                 .register::<crate::tool_settings::DeviceAccountEdit>()
                 .register::<crate::tool_settings::DeviceAccounts>()
+                .register::<crate::tool_settings::AccountUsage>()
                 .register::<crate::tool_settings::RoutingEdit>()
                 .register::<crate::tool_settings::McpSaveInput>()
                 .register::<crate::tool_settings::SkillChange>()

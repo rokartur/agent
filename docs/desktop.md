@@ -211,7 +211,15 @@ For GitHub, Agent checks merge queue membership separately from auto-merge. It i
 
 New threads run on Agent or Antigravity. A thread started earlier with another agent still opens. To offer every agent again, set `"providers": {"showAll": true}` in `~/.agents/app/settings.json`.
 
-In **Settings → Providers → Agent**, sign in to several subscriptions or save several API keys, and order them. A new thread starts on the first account of its provider, or on the one you choose in **Default account for** below the list; that account shows **Used first**. When one account hits its limit, Agent moves to the next. An OpenAI key goes under **OpenAI (Codex models)** to use it for the models of a ChatGPT subscription. Antigravity keeps its own list of accounts and does the same.
+In **Settings → Providers → Agent**, sign in to several subscriptions or save several API keys. Each subscription shows how much of its limits is used and when they reset, and each key what it spent on this device in the last 30 days. Limits come from the provider, and Agent asks Claude for them at most every 30 minutes, so a row says how old they are. GitHub Copilot reports none. A key's spending counts from the first version that records it, and only for models with a known price.
+
+**New threads start on** picks the account of a new thread, which shows **Next thread**:
+
+- **Account order**: the account you choose in **Default account for** below the list, or the first one.
+- **Soonest reset**: the subscription whose week resets first.
+- **Least used**: the subscription with the most room left.
+
+A thread moves to another account when a bar reaches the line on it. Drag the line, or focus it and press ← or →, to give that account a percent of its own; the others follow **Switch accounts at (%)**. An API key waits until no subscription of its provider is left, unless you make it the default account. An OpenAI key goes under **OpenAI (Codex models)** to use it for the models of a ChatGPT subscription. Antigravity keeps its own list of accounts and does the same.
 
 The welcome page signs you in to Antigravity after installing it: open the Google link, paste the code from the page, and Agent starts a test session before it shows **Ready**.
 

@@ -48,7 +48,7 @@
   }
 
   /* A slider shows the ring on its thumb, where the kit draws it around the element that holds the slider too. */
-  :is(.appearance-range:focus-visible, :has(> .appearance-range:focus-visible)) {
+  :is(.appearance-range:focus-visible, :has(> .appearance-range:focus-visible), .account-threshold :focus-visible) {
     --focus-outline-width: 0px;
   }
 

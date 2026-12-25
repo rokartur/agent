@@ -392,6 +392,7 @@
     "allow-tool-settings-set-native-web-search",
     "allow-provider-routing",
     "allow-device-accounts",
+    "allow-account-usage",
     "allow-tool-settings-set-external-imports",
     "allow-tool-settings-set-trust",
     "allow-preview-stat",

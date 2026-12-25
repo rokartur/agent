@@ -25,6 +25,30 @@ pub struct DeviceLogin {
     name: String,
     url: String,
 }
+/// One row of `agent --account-usage`.
+#[derive(Deserialize, Serialize, specta::Type)]
+pub struct AccountUsage {
+    provider: String,
+    name: String,
+    /// The next thread on this provider starts here.
+    next: bool,
+    windows: Vec<AccountWindow>,
+    /// Unix milliseconds of the last answer that carried the windows.
+    read_at: Option<u64>,
+    /// Why the last read failed.
+    error: Option<String>,
+    /// Dollars an API key spent on this device in the last 30 days, where the price is known.
+    spent: Option<f64>,
+}
+#[derive(Deserialize, Serialize, specta::Type)]
+pub struct AccountWindow {
+    /// "5h", "week" or "month".
+    window: String,
+    /// Percent.
+    used: f64,
+    /// Unix milliseconds.
+    resets_at: Option<u64>,
+}
 #[derive(Deserialize, specta::Type)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DeviceAccountEdit {
@@ -52,7 +76,7 @@ pub enum DeviceAccountEdit {
         key: String,
         replace: bool,
     },
-    /// Swaps the account with the one before (`up`) or after it: a provider's first account goes first.
+    /// Swaps the account with the one of its kind, subscription or API key, before (`up`) or after it.
     Move {
         provider: String,
         name: String,
@@ -108,6 +132,8 @@ const KEYS: [&str; 43] = [
     "ant-ling",
 ];
 
+pub(super) const USAGE_FLAG: &str = "--account-usage";
+
 fn public(value: &str) -> bool {
     !value.trim().is_empty() && !value.contains(char::is_control) && ade_core::log::redact(value) == value
 }
@@ -155,6 +181,16 @@ fn token_value(token: &str) -> Result<&str, String> {
         return Err("Enter a device token without spaces.".into());
     }
     Ok(value)
+}
+
+pub(super) fn usage(report: Result<String, String>) -> Result<Vec<AccountUsage>, String> {
+    let old = "The installed Agent CLI does not report account limits yet. Update it.";
+    let report = report.map_err(|error| if error.starts_with("Unknown option") { old.to_owned() } else { ade_core::log::redact(&error) })?;
+    let mut rows: Vec<AccountUsage> = serde_json::from_str(&report).map_err(|_| old)?;
+    for error in rows.iter_mut().filter_map(|row| row.error.as_mut()) {
+        *error = ade_core::log::redact(error);
+    }
+    Ok(rows)
 }
 
 pub(super) fn edit(home: &Path, change: Option<DeviceAccountEdit>) -> Result<DeviceAccounts, String> {
@@ -217,7 +253,8 @@ pub(super) fn edit(home: &Path, change: Option<DeviceAccountEdit>) -> Result<Dev
                 DeviceAccountEdit::Move { provider, name, up } => {
                     let list = accounts.get_mut(&provider).and_then(Value::as_array_mut).ok_or("Unknown provider.")?;
                     let at = list.iter().position(|row| row["name"] == name).ok_or("The account no longer exists.")?;
-                    let to = if up { at.checked_sub(1) } else { Some(at + 1).filter(|to| *to < list.len()) };
+                    let same_kind = |to: &usize| (list[*to]["type"] == "api_key") == (list[at]["type"] == "api_key");
+                    let to = if up { (0..at).rev().find(same_kind) } else { (at + 1..list.len()).find(same_kind) };
                     if let Some(to) = to {
                         list.swap(at, to);
                     }
@@ -277,6 +314,33 @@ mod tests {
         assert!(!serde_json::to_string(&view).unwrap().contains("private-"));
         assert_eq!(files::read(&path).unwrap()["openai"][0], json!({"name":"work","type":"api_key","key":"private-three"}));
         assert_eq!(files::read(&path).unwrap()["anthropic"][0]["refresh"], "r");
+    }
+
+    #[test]
+    fn an_account_moves_past_the_other_kind_to_the_next_of_its_own() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join(".agents/accounts.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"anthropic":[{"name":"max","type":"oauth"},{"name":"key","type":"api_key"},{"name":"team","type":"oauth"}]}"#).unwrap();
+        let shift = |name: &str, up| {
+            let view = edit(home.path(), Some(DeviceAccountEdit::Move { provider: "anthropic".into(), name: name.into(), up })).unwrap();
+            view.accounts.into_iter().map(|account| account.name).collect::<Vec<_>>()
+        };
+        assert_eq!(shift("key", true), ["max", "key", "team"]);
+        assert_eq!(shift("team", true), ["team", "key", "max"]);
+        assert_eq!(shift("max", false), ["team", "key", "max"]);
+    }
+
+    #[test]
+    fn the_usage_report_reads_back_redacted_and_an_older_cli_says_to_update() {
+        let row = r#"[{"provider":"anthropic","name":"max","next":true,"windows":[{"window":"week","used":41.0,"resets_at":9}],"read_at":5,"error":"401 sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123456789","spent":null}]"#;
+        let rows = usage(Ok(row.into())).unwrap();
+        assert!(rows[0].next && rows[0].windows[0].used == 41.0 && rows[0].read_at == Some(5));
+        assert!(!rows[0].error.as_ref().unwrap().contains("ABCDEFGHIJ"));
+        for old in [Ok("agent 0.1.160".into()), Err("Unknown option --account-usage.".into())] {
+            assert!(usage(old).err().unwrap().contains("Update it"));
+        }
+        assert_eq!(usage(Err("Cannot read accounts.json.".into())).err().unwrap(), "Cannot read accounts.json.");
     }
 
     #[test]

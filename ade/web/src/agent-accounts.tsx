@@ -3,15 +3,24 @@
 import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@rokartur/ui/menu";
 import { SelectControl, SelectPopup, SelectRoot, SelectTrigger } from "@rokartur/ui/select";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { lazy, Suspense, useRef, useState } from "react";
-import type { DeviceAccount, DeviceAccountEdit, DeviceAccounts, ProviderRouting } from "./bindings";
+import { AccountLimits, AccountRules, peakUsed, switchPercent, usageNote } from "./agent-account-limits";
+import type {
+  AccountUsage_Serialize as AccountUsage,
+  DeviceAccount,
+  DeviceAccountEdit,
+  DeviceAccounts,
+} from "./bindings";
 import type { AccountMode } from "./device-accounts";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import type { TerminalCommand } from "./providers";
 import { providerAuthCommand } from "./providers-ipc";
+import { useSessionLimits } from "./settings-session-limits";
 
 const DeviceAccountDialog = lazy(() => import("./device-accounts"));
 const ProviderAuthTerminal = lazy(async () => ({
@@ -20,6 +29,7 @@ const ProviderAuthTerminal = lazy(async () => ({
 
 export const ACCOUNTS_KEY = ["device-accounts"] as const;
 const ROUTING_KEY = ["provider-routing"] as const;
+const USAGE_KEY = ["account-usage"] as const;
 const call = (change: DeviceAccountEdit | null) => invoke<DeviceAccounts>("device_accounts", { change });
 
 const NAMES: Record<string, string> = {
@@ -75,14 +85,11 @@ export const accountProvider = (id: string) => NAMES[id] ?? id;
 /** The name in the key form: an OpenAI key can serve the models of a ChatGPT subscription or OpenAI's own list. */
 const keyProvider = (id: string) => (id === "openai-codex" ? "OpenAI (Codex models)" : accountProvider(id));
 
-/** The account a new thread starts on: the provider's default, else its first one, as Agent's CLI picks it. */
-export const usedFirst = (rows: readonly DeviceAccount[], chosen: string | undefined) =>
-  rows.find((row) => row.name === chosen) ?? rows[0];
-
-/** The accounts under their providers, each provider's in the order Agent tries them. */
+/** The accounts under their providers, each provider's in the order Agent tries them: subscriptions, then API keys. */
 export function accountGroups(accounts: readonly DeviceAccount[]) {
   const groups = new Map<string, DeviceAccount[]>();
-  for (const account of accounts) groups.set(account.provider, [...(groups.get(account.provider) ?? []), account]);
+  for (const account of accounts.toSorted((a, b) => Number(a.key) - Number(b.key)))
+    groups.set(account.provider, [...(groups.get(account.provider) ?? []), account]);
   return [...groups].map(([provider, rows]) => ({ provider, rows }));
 }
 
@@ -109,12 +116,26 @@ export function AgentAccounts({
 }) {
   const client = useQueryClient();
   const view = useQuery({ queryKey: ACCOUNTS_KEY, queryFn: () => call(null), retry: false, enabled: !locked });
-  const routing = useQuery({
-    queryKey: ROUTING_KEY,
-    queryFn: () => invoke<ProviderRouting>("provider_routing", { change: null }),
+  const t = useTranslation();
+  const rules = useSessionLimits("accounts", locked);
+  const limits = rules.data;
+  // The CLI says which account goes next, so it is asked again when the accounts or a rule change.
+  const usage = useQuery({
+    queryKey: [
+      ...USAGE_KEY,
+      view.data?.accounts,
+      limits?.start_on,
+      limits?.switch_at_percent,
+      limits?.switch_at,
+      limits?.defaults,
+    ],
+    queryFn: () => invoke<AccountUsage[]>("account_usage"),
     retry: false,
-    enabled: !locked,
+    enabled: !locked && installed && !!view.data?.accounts.length && !!limits,
+    placeholderData: keepPreviousData,
+    refetchInterval: 60_000,
   });
+  const now = Date.now();
   const [adding, add] = useState(false);
   const [error, fail] = useState("");
   const [busy, working] = useState(false);
@@ -151,6 +172,7 @@ export function AgentAccounts({
   };
   const reread = () => {
     void client.invalidateQueries({ queryKey: ACCOUNTS_KEY });
+    void client.invalidateQueries({ queryKey: USAGE_KEY });
     changed();
   };
   const subscribe = async () => {
@@ -187,9 +209,10 @@ export function AgentAccounts({
         </Button>
       </div>
       <p className="text-xs text-secondary">
-        Add as many as you like, several to a provider too. A thread uses a provider’s default account, or its first
-        one, and moves to the next one when it reaches its limit. Antigravity’s accounts are on its own page.
+        Add as many as you like, several to a provider too. A thread moves to the next account when a bar reaches the
+        line on it, and to an API key once no subscription is left. Antigravity’s accounts are on its own page.
       </p>
+      {limits && <AccountRules limits={limits} disabled={rules.disabled} save={rules.save} />}
       {adding && view.data && (
         <KeyForm
           accounts={accounts}
@@ -208,52 +231,59 @@ export function AgentAccounts({
               const id = `${account.provider}/${account.name}`;
               const move = (up: boolean) =>
                 void save({ type: "move", provider: account.provider, name: account.name, up });
+              const up = rows[place - 1]?.key === account.key;
+              const down = rows[place + 1]?.key === account.key;
+              const read = usage.data?.find((row) => row.provider === account.provider && row.name === account.name);
+              const { percent, own } = limits
+                ? switchPercent(limits, provider, account.name)
+                : { percent: 0, own: false };
+              const setPercent = (next: number | null) =>
+                rules.save(`switch_at:${id}`, next === null ? null : String(next));
               return (
                 <div
                   key={account.name}
                   data-account={id}
-                  className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2"
+                  className="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2"
                 >
-                  <div className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{account.name}</span>
-                    <span className="block truncate text-xs text-secondary">
-                      {kindOf(account)}
-                      {account.server && ` · ${account.server}`}
+                  <div className="min-w-40 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-sm font-medium">{account.name}</span>
+                      {rows.length > 1 && read?.next && (
+                        <Badge size="sm" tone="info">
+                          {t("Next thread")}
+                        </Badge>
+                      )}
+                      {percent > 0 && peakUsed(read) >= percent && (
+                        <Badge size="sm" tone="warning">
+                          {t("Past its line")}
+                        </Badge>
+                      )}
+                      {account.key && !rows[0]!.key && !read?.next && (
+                        <Badge size="sm" tone="neutral">
+                          {t("After subscriptions")}
+                        </Badge>
+                      )}
+                    </div>
+                    <span className="block text-xs break-words text-secondary">
+                      {[kindOf(account), account.server, read && usageNote(read, account.key, now, t)]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </span>
                   </div>
-                  {rows.length > 1 && account === usedFirst(rows, routing.data?.limits?.defaults[provider]) && (
-                    <Badge size="sm" tone="info">
-                      Used first
-                    </Badge>
+                  {read && read.windows.length > 0 && (
+                    <div className="min-w-72 flex-2">
+                      <AccountLimits
+                        name={account.name}
+                        usage={read}
+                        percent={percent}
+                        own={own}
+                        now={now}
+                        locked={rules.fixed}
+                        onPercent={setPercent}
+                      />
+                    </div>
                   )}
                   <div className="flex items-center gap-1">
-                    {account.pool && (
-                      <Button size="sm" variant="ghost" disabled={locked || busy} onClick={() => open("/usagefleet")}>
-                        Update token
-                      </Button>
-                    )}
-                    {rows.length > 1 && (
-                      <>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={`Move ${account.name} up`}
-                          disabled={locked || busy || place === 0}
-                          onClick={() => move(true)}
-                        >
-                          <Icon name="arrow-up" />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={`Move ${account.name} down`}
-                          disabled={locked || busy || place === rows.length - 1}
-                          onClick={() => move(false)}
-                        >
-                          <Icon name="arrow-down" />
-                        </Button>
-                      </>
-                    )}
                     {asked === id ? (
                       <>
                         <Button size="sm" variant="ghost" onClick={() => ask("")}>
@@ -269,15 +299,29 @@ export function AgentAccounts({
                         </Button>
                       </>
                     ) : (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={`Remove ${account.name}…`}
-                        disabled={locked || busy}
-                        onClick={() => ask(id)}
-                      >
-                        Remove
-                      </Button>
+                      <Menu>
+                        <MenuTrigger
+                          disabled={locked || busy}
+                          aria-label={`Actions for ${account.name}`}
+                          className="grid size-7 place-items-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground"
+                        >
+                          <Icon name="ellipsis" className="size-4" />
+                        </MenuTrigger>
+                        <MenuContent align="end">
+                          {up && <MenuItem onClick={() => move(true)}>Move up</MenuItem>}
+                          {down && <MenuItem onClick={() => move(false)}>Move down</MenuItem>}
+                          {own && (
+                            <MenuItem onClick={() => void setPercent(null)}>
+                              {t("Use the shared {percent}%", { percent: limits!.switch_at_percent })}
+                            </MenuItem>
+                          )}
+                          {account.pool && <MenuItem onClick={() => open("/usagefleet")}>Update token</MenuItem>}
+                          {(up || down || own || account.pool) && <MenuSeparator />}
+                          <MenuItem variant="danger" onClick={() => ask(id)}>
+                            Remove…
+                          </MenuItem>
+                        </MenuContent>
+                      </Menu>
                     )}
                   </div>
                 </div>
@@ -289,11 +333,12 @@ export function AgentAccounts({
       {view.data && accounts.length === 0 && !adding && (
         <p className="text-xs text-secondary">No accounts yet. Sign in with a subscription or add an API key.</p>
       )}
-      {(error || view.error) && (
+      {(error || rules.error || view.error) && (
         <p role="alert" className="text-xs text-danger">
-          {error || String(view.error)}
+          {error || rules.error || String(view.error)}
         </p>
       )}
+      {usage.error && <p className="text-xs text-secondary">{String(usage.error)}</p>}
       <Suspense fallback={null}>
         {terminal && (
           <ProviderAuthTerminal

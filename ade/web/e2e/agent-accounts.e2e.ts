@@ -9,15 +9,18 @@ test.skip(process.platform === "win32", "The fake CLIs are POSIX executables.");
 
 const OFFERED = { ADE_ALL_PROVIDERS: "off" };
 
-/** A home whose PATH has an `agent` and an `agy` that only answer `--version`. */
+/** A home whose PATH has an `agent` and an `agy` that only answer `--version`, and `agent` with `usage.json` its limits. */
 function setUp() {
   const home = newHome();
   const bin = join(home, "fake-bin");
   mkdirSync(bin, { recursive: true });
   for (const name of ["agent", "agy"])
-    writeFileSync(join(bin, name), `#!/bin/sh\n[ "$1" = --version ] && echo "${name} 9.9.9" && exit 0\nexit 1\n`, {
-      mode: 0o755,
-    });
+    writeFileSync(
+      join(bin, name),
+      `#!/bin/sh\n[ "$1" = --version ] && echo "${name} 9.9.9" && exit 0\n[ "$1" = --account-usage ] && exec cat "${join(home, "usage.json")}"\nexit 1\n`,
+      { mode: 0o755 },
+    );
+  writeFileSync(join(home, "usage.json"), "[]");
   const env = { ...OFFERED, PATH: [bin, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(":") };
   const json = (name: string) => JSON.parse(readFileSync(join(home, ".agents", name), "utf8"));
   return { home, env, json };
@@ -68,33 +71,125 @@ test("Providers offers Agent and Antigravity only; API keys are added, ordered a
   ]);
   expect(statSync(join(home, ".agents", "accounts.json")).mode & 0o777).toBe(0o600);
   const openai = accounts.getByRole("group", { name: "OpenAI" });
-  await expect(openai.locator('[data-account="openai/openai"]')).toContainText("Used first");
+  const act = async (name: string, action: string) => {
+    await openai.getByRole("button", { name: `Actions for ${name}` }).click();
+    await page.getByRole("menuitem", { name: action, exact: true }).click();
+  };
   if (process.env.ADE_SHOTS) {
     await accounts.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(process.env.ADE_SHOTS, "agent-accounts.png") });
   }
-  await openai.getByRole("button", { name: "Move work up" }).click();
+  await act("work", "Move up");
   await expect.poll(names).toEqual(["work", "openai"]);
-  await expect(openai.locator('[data-account="openai/work"]')).toContainText("Used first");
   // SET-57: the default account goes first, whatever the order.
   const fallback = region.getByRole("combobox", { name: "Default account for openai" });
   await fallback.click();
   await page.getByRole("option", { name: "openai", exact: true }).click();
   // This choice is the first thing written to the settings, so the file may not be there yet.
   await expect(() => expect(json("settings.json").accounts?.default).toEqual({ openai: "openai" })).toPass();
-  await expect(openai.locator('[data-account="openai/openai"]')).toContainText("Used first");
-  await expect(openai.locator('[data-account="openai/work"]')).not.toContainText("Used first");
   await fallback.click();
   await page.getByRole("option", { name: "Account order", exact: true }).click();
-  await expect(openai.locator('[data-account="openai/work"]')).toContainText("Used first");
+  await expect.poll(() => json("settings.json").accounts.default).toEqual({});
   // The window lists the accounts and never the keys.
   expect(JSON.stringify(await invoke(page, "device_accounts", { change: null }))).not.toContain("fixture");
   await expect(page.locator("body")).not.toContainText("sk-first-fixture");
 
-  await openai.getByRole("button", { name: "Remove openai…" }).click();
+  await act("openai", "Remove…");
   expect(names()).toEqual(["work", "openai"]);
   await openai.getByRole("button", { name: "Remove openai", exact: true }).click();
   await expect.poll(names).toEqual(["work"]);
+  await quit();
+});
+
+test("Each account shows its limits, and the line on its bars sets when a thread leaves it", async ({ launch }) => {
+  const { home, env, json } = setUp();
+  const login = (name: string) => ({ name, type: "oauth", access: "a", refresh: "r", expires: 1 });
+  mkdirSync(join(home, ".agents"));
+  writeFileSync(
+    join(home, ".agents", "accounts.json"),
+    JSON.stringify({
+      anthropic: [{ name: "key", type: "api_key", key: "sk-fixture" }, login("work"), login("private")],
+      "github-copilot": [login("copilot")],
+    }),
+  );
+  const [hour, day] = [3_600_000, 86_400_000];
+  const row = (provider: string, name: string, known: object) => ({
+    provider,
+    name,
+    next: false,
+    windows: [],
+    read_at: null,
+    error: null,
+    spent: null,
+    ...known,
+  });
+  const windows = (session: number, week: number) => [
+    { window: "5h", used: session, resets_at: Date.now() + 2.2 * hour },
+    { window: "week", used: week, resets_at: Date.now() + 3.5 * day },
+  ];
+  writeFileSync(
+    join(home, "usage.json"),
+    JSON.stringify([
+      row("anthropic", "work", { next: true, windows: windows(42, 61), read_at: Date.now() - 12 * 60_000 }),
+      row("anthropic", "private", {
+        windows: windows(18, 93),
+        read_at: Date.now(),
+        error: "Usage request failed (429).",
+      }),
+      row("anthropic", "key", { spent: 12.4 }),
+      row("github-copilot", "copilot", { next: true }),
+    ]),
+  );
+  const { page, quit } = await launch(home, env);
+  const region = await openProviders(page);
+  const accounts = region.getByRole("region", { name: "Accounts" });
+  const of = (name: string) => accounts.locator(`[data-account$="/${name}"]`);
+  await expect(of("work")).toContainText("Next thread");
+  await expect(of("work").getByRole("progressbar", { name: "work Week" })).toHaveAttribute("aria-valuenow", "61");
+  await expect(of("work")).toContainText("read 12 min ago");
+  await expect(of("private")).toContainText("Past its line");
+  await expect(of("private")).toContainText("Usage request failed (429).");
+  await expect(of("key")).toContainText("After subscriptions");
+  await expect(of("key")).toContainText("$12.40 in 30 days");
+  await expect(of("copilot")).toContainText("No limits reported");
+  // The key is saved first, but no request goes to it while a subscription is left.
+  expect(await accounts.getByRole("group", { name: "Anthropic" }).locator("[data-account]").allTextContents()).toEqual([
+    expect.stringContaining("work"),
+    expect.stringContaining("private"),
+    expect.stringContaining("key"),
+  ]);
+
+  const line = accounts.getByRole("slider", { name: "Switch from private at" });
+  await expect(line).toHaveValue("90");
+  await line.focus();
+  for (let press = 0; press < 5; press += 1) await page.keyboard.press("ArrowRight");
+  // The first thing written to the settings, so the file may not be there yet.
+  await expect(() =>
+    expect(json("settings.json").accounts?.switch_at).toEqual({ anthropic: { private: 95 } }),
+  ).toPass();
+  await expect(line).toBeFocused();
+  await expect(of("private")).not.toContainText("Past its line");
+  await accounts.getByRole("button", { name: "Soonest reset" }).click();
+  await expect.poll(() => json("settings.json").accounts.start_on).toBe("soonest-reset");
+  // Only the order has a default account.
+  await expect(region.getByRole("combobox", { name: "Default account for anthropic" })).toHaveCount(0);
+  if (process.env.ADE_SHOTS) {
+    await accounts.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(process.env.ADE_SHOTS, "agent-account-limits.png") });
+  }
+
+  const bar = (await of("work").getByRole("progressbar", { name: "work Week" }).boundingBox())!;
+  const at = (percent: number) => [bar.x + (bar.width * percent) / 100, bar.y + bar.height / 2] as const;
+  await page.mouse.click(...at(30));
+  await expect(accounts.getByRole("slider", { name: "Switch from work at" })).toHaveValue("90");
+  await page.mouse.move(...at(90));
+  await page.mouse.down();
+  await page.mouse.move(...at(70), { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(() => json("settings.json").accounts.switch_at.anthropic.work).toBe(70);
+  await of("work").getByRole("button", { name: "Actions for work" }).click();
+  await page.getByRole("menuitem", { name: "Use the shared 90%" }).click();
+  await expect.poll(() => json("settings.json").accounts.switch_at.anthropic).toEqual({ private: 95 });
   await quit();
 });
 

@@ -13,10 +13,10 @@ import { ManagedBy } from "./managed-policy";
 
 const key = ["provider-routing"];
 const preferences = (change: RoutingEdit | null) => invoke<ProviderRouting>("provider_routing", { change });
-type Save = (field: string, value: string | null) => Promise<boolean>;
+export type Save = (field: string, value: string | null) => Promise<boolean>;
 type Group = "prune_sessions" | "accounts" | "subagents" | "headroom_env";
 
-function Field({
+export function Field({
   field,
   name,
   description,
@@ -137,7 +137,8 @@ function Environment({ names, disabled, save }: { names: string[]; disabled: boo
   );
 }
 
-export function SessionLimits({ group, locked = false }: { group: Group; locked?: boolean }) {
+/** One group of the CLI's limits and its writer. Writes run one after another, so none made during another is lost. */
+export function useSessionLimits(group: Group, locked: boolean) {
   const t = useTranslation();
   const client = useQueryClient();
   const query = useQuery({
@@ -146,17 +147,12 @@ export function SessionLimits({ group, locked = false }: { group: Group; locked?
     retry: false,
     enabled: platformContext().isDesktop,
   });
-  const [period, confirm] = useState<string>();
   const [error, warn] = useState("");
   const [pending, busy] = useState(false);
-  const writing = useRef(false);
-  const state = query.data;
-  if (!state?.limits) return null;
-  const data = state.limits;
-  const disabled = locked || pending || state.managed || state.locked.includes(group);
-  const save: Save = async (field, value) => {
-    if (disabled || writing.current) return false;
-    writing.current = true;
+  const last = useRef<Promise<unknown>>(Promise.resolve());
+  const managed = !!query.data && (query.data.managed || query.data.locked.includes(group));
+  const fixed = locked || managed;
+  const write: Save = async (field, value) => {
     busy(true);
     warn("");
     try {
@@ -167,10 +163,23 @@ export function SessionLimits({ group, locked = false }: { group: Group; locked?
       warn(t(String(reason)));
       return false;
     } finally {
-      writing.current = false;
       busy(false);
     }
   };
+  const save: Save = (field, value) => {
+    if (fixed) return Promise.resolve(false);
+    const saved = last.current.then(() => write(field, value));
+    last.current = saved;
+    return saved;
+  };
+  return { data: query.data?.limits, managed, fixed, disabled: fixed || pending, error, save };
+}
+
+export function SessionLimits({ group, locked = false }: { group: Group; locked?: boolean }) {
+  const t = useTranslation();
+  const { data, managed, disabled, error, save } = useSessionLimits(group, locked);
+  const [period, confirm] = useState<string>();
+  if (!data) return null;
   const section = (title: string, rows: ReactNode) => (
     <SettingsSection
       id={"agent-" + group}
@@ -178,7 +187,7 @@ export function SessionLimits({ group, locked = false }: { group: Group; locked?
       description={
         <>
           {t("Applies to new Agent CLI sessions on this device.")}
-          {(state.managed || state.locked.includes(group)) && <ManagedBy />}
+          {managed && <ManagedBy />}
         </>
       }
     >
@@ -191,10 +200,10 @@ export function SessionLimits({ group, locked = false }: { group: Group; locked?
     </SettingsSection>
   );
   const field = (
-    id: "concurrency" | "max_running" | "max_sessions" | "model" | "switch_at_percent" | "fallback_model",
+    id: "concurrency" | "max_running" | "max_sessions" | "model" | "fallback_model",
     name: string,
     description: string,
-    kind: "count" | "limit" | "percent" | "model",
+    kind: "count" | "limit" | "model",
   ) => (
     <Field
       key={id + data[id]}
@@ -305,12 +314,6 @@ export function SessionLimits({ group, locked = false }: { group: Group; locked?
       return section(
         t("Agent CLI account limits"),
         <>
-          {field(
-            "switch_at_percent",
-            t("Switch accounts at (%)"),
-            t("Use the fuller usage window. Enter 0 to disable switching or a percentage up to 100."),
-            "percent",
-          )}
           {choice(
             t("All accounts over the limit"),
             t("Choose the least used account, block the request or switch providers."),
@@ -326,7 +329,7 @@ export function SessionLimits({ group, locked = false }: { group: Group; locked?
             ),
             "model",
           )}
-          {Object.entries(data.accounts).map(([provider, names]) => {
+          {Object.entries(data.start_on === "order" ? data.accounts : {}).map(([provider, names]) => {
             const values = names.map((_, i) => String(i));
             return choice(
               t("Default account for {provider}", { provider }),

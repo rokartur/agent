@@ -24,6 +24,59 @@ export type AccountLimits_Serialize = {
 	resets_at: number,
 };
 
+/**  One row of `agent --account-usage`. */
+export type AccountUsage = AccountUsage_Serialize | AccountUsage_Deserialize;
+
+/**  One row of `agent --account-usage`. */
+export type AccountUsage_Deserialize = {
+	provider: string,
+	name: string,
+	/**  The next thread on this provider starts here. */
+	next: boolean,
+	windows: AccountWindow_Deserialize[],
+	/**  Unix milliseconds of the last answer that carried the windows. */
+	read_at?: number | null,
+	/**  Why the last read failed. */
+	error?: string | null,
+	/**  Dollars an API key spent on this device in the last 30 days, where the price is known. */
+	spent?: number | null,
+};
+
+/**  One row of `agent --account-usage`. */
+export type AccountUsage_Serialize = {
+	provider: string,
+	name: string,
+	/**  The next thread on this provider starts here. */
+	next: boolean,
+	windows: AccountWindow_Serialize[],
+	/**  Unix milliseconds of the last answer that carried the windows. */
+	read_at: number | null,
+	/**  Why the last read failed. */
+	error: string | null,
+	/**  Dollars an API key spent on this device in the last 30 days, where the price is known. */
+	spent: number | null,
+};
+
+export type AccountWindow = AccountWindow_Serialize | AccountWindow_Deserialize;
+
+export type AccountWindow_Deserialize = {
+	/**  "5h", "week" or "month". */
+	window: string,
+	/**  Percent. */
+	used: number | null,
+	/**  Unix milliseconds. */
+	resets_at?: number | null,
+};
+
+export type AccountWindow_Serialize = {
+	/**  "5h", "week" or "month". */
+	window: string,
+	/**  Percent. */
+	used: number | null,
+	/**  Unix milliseconds. */
+	resets_at: number | null,
+};
+
 /**  One project action: a script the actions menu, the palette and a `script.<id>.run` shortcut run. */
 export type Action = Action_Serialize | Action_Deserialize;
 
@@ -745,7 +798,10 @@ export type CliSessionLimits = {
 	model: string,
 	max_running: string,
 	max_sessions: string,
+	start_on: string,
 	switch_at_percent: string,
+	/**  Provider to account name to the percent it is left at instead of `switch_at_percent`. */
+	switch_at: { [key in string]: { [key in string]: number } },
 	when_all_over_limit: string,
 	fallback_model: string,
 	accounts: { [key in string]: string[] },
@@ -958,7 +1014,7 @@ export type DeviceAccount = {
 export type DeviceAccountEdit = { type: "login"; plugin: string; method: string; server: string; name: string; token: string; replace: boolean } | { type: "rotate"; name: string; server: string; token: string } | { type: "remove"; provider: string; name: string } | 
 /**  Saves an API key of a provider in `KEYS`. */
 { type: "key"; provider: string; name: string; key: string; replace: boolean } | 
-/**  Swaps the account with the one before (`up`) or after it: a provider's first account goes first. */
+/**  Swaps the account with the one of its kind, subscription or API key, before (`up`) or after it. */
 { type: "move"; provider: string; name: string; up: boolean };
 
 export type DeviceAccounts = {

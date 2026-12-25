@@ -495,11 +495,14 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         searchTerms: [msg("agents cli install sign in subscription api key models usage limit fallback")],
       },
       {
+        id: "agent-account-rules",
+        title: msg("Accounts and limits"),
+        searchTerms: [msg("accounts start_on switch_at_percent threshold soonest reset least used usage limit")],
+      },
+      {
         id: "agent-accounts",
         title: msg("Agent CLI account limits"),
-        searchTerms: [
-          msg("accounts switch_at_percent fallback_model when_all_over_limit default provider least-used block"),
-        ],
+        searchTerms: [msg("accounts fallback_model when_all_over_limit default provider least-used block")],
       },
       {
         id: "agent-headroom_env",

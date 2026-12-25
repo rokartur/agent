@@ -1,0 +1,59 @@
+/* One line across an account's bars marks the percent it is left at: a native range over the bars' column. */
+.account-limits {
+  --bar-start: 3.25rem;
+  --bar-end: 8.5rem;
+  position: relative;
+  display: grid;
+  row-gap: 0.375rem;
+  padding-top: 1rem;
+}
+.account-limit {
+  display: grid;
+  grid-template-columns: var(--bar-start) minmax(0, 1fr) var(--bar-end);
+  align-items: center;
+}
+.account-threshold {
+  position: absolute;
+  inset: 0 var(--bar-end) 0 var(--bar-start);
+  pointer-events: none;
+}
+.account-threshold output {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+}
+.account-threshold input {
+  -webkit-appearance: none;
+  appearance: none;
+  /* Half a thumb past each end, so the line stands on its percent. */
+  width: calc(100% + 1rem);
+  height: calc(100% - 0.875rem);
+  margin: 0.875rem -0.5rem 0;
+  background: transparent;
+}
+.account-threshold input::-webkit-slider-runnable-track {
+  height: 100%;
+}
+.account-threshold input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 1rem;
+  height: 100%;
+  border-radius: 0.25rem;
+  background: linear-gradient(var(--foreground), var(--foreground)) center / 2px 100% no-repeat;
+  cursor: ew-resize;
+  /* Only the line is grabbed: a click on a bar must not move it. */
+  pointer-events: auto;
+}
+.account-threshold input:disabled::-webkit-slider-thumb {
+  cursor: default;
+  pointer-events: none;
+}
+.account-threshold input:focus-visible {
+  outline: none;
+}
+.account-threshold input:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--focus-outline, var(--accent));
+}
+.account-threshold[data-shared] {
+  opacity: 0.6;
+}

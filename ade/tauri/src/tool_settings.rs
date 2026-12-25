@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-pub use device_accounts::{DeviceAccountEdit, DeviceAccounts};
+pub use device_accounts::{AccountUsage, DeviceAccountEdit, DeviceAccounts};
 pub(crate) use files::canonical;
 pub use found::FoundServer;
 pub use hooks::{HooksView, LspInput, LspRow, ToolHookInput};
@@ -477,13 +477,20 @@ pub(crate) fn saved_sign_in() -> crate::providers::Auth {
     }
 }
 
+fn accounts_unlocked(store: &std::sync::Mutex<ade_core::store::Store>) -> Result<(), String> {
+    let state = store.lock().unwrap();
+    if state.locked(&["providers"]) || state.locked(&["agents"]) { Err(state.policy.manages("provider accounts")) } else { Ok(()) }
+}
+
+/// Reads each account's limits. Agent CLI asks the providers itself and spaces those requests out.
+#[tauri::command]
+pub async fn account_usage(store: tauri::State<'_, std::sync::Mutex<ade_core::store::Store>>) -> Result<Vec<AccountUsage>, String> {
+    accounts_unlocked(&store)?;
+    blocking("Reading account limits", || device_accounts::usage(plugins::run_cli(&[device_accounts::USAGE_FLAG], std::time::Duration::from_secs(30)))).await
+}
+
 #[tauri::command]
 pub async fn device_accounts(store: tauri::State<'_, std::sync::Mutex<ade_core::store::Store>>, change: Option<DeviceAccountEdit>) -> Result<DeviceAccounts, String> {
-    {
-        let state = store.lock().unwrap();
-        if state.locked(&["providers"]) || state.locked(&["agents"]) {
-            return Err(state.policy.manages("provider accounts"));
-        }
-    }
+    accounts_unlocked(&store)?;
     blocking("Agent CLI accounts", move || device_accounts::edit(&home()?, change)).await
 }

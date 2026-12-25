@@ -389,6 +389,7 @@ macro_rules! all {
             tool_settings::tool_settings_set_native_web_search,
             tool_settings::provider_routing,
             tool_settings::device_accounts,
+            tool_settings::account_usage,
             tool_settings::tool_settings_set_trust,
             tool_settings::tool_settings_set_external_imports,
             file_preview::preview_stat,
