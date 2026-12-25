@@ -63,23 +63,6 @@ export function limitReading(limit: CardLimit, now: number, showUsed: boolean): 
   };
 }
 
-/** What a closed group shows: the general week when there is one, else its first windows. */
-export function groupSummary(readings: readonly Reading[]) {
-  const weekly = readings.find(({ limit }) => limit.weekly && !limit.scoped);
-  const shown = weekly ? [weekly] : readings.length > 3 ? readings.slice(0, 2) : readings;
-  return { weekly, shown, overflow: weekly ? 0 : readings.length - shown.length };
-}
-
-const compact = new Intl.NumberFormat("en", { maximumFractionDigits: 1, useGrouping: false });
-/** 850, 9.5k, 341k, 1m. */
-export function compactTokens(value: number): string {
-  if (!Number.isFinite(value)) return "0";
-  if (value < 1_000) return compact.format(Math.round(value));
-  if (value < 10_000) return `${compact.format(Math.round(value / 100) / 10)}k`;
-  if (value < 999_500) return `${compact.format(Math.round(value / 1_000))}k`;
-  return `${compact.format(Math.round(value / 100_000) / 10)}m`;
-}
-
 /** "18:30", "tomorrow at 18:30" or "24.12 18:30". */
 export function upcoming(at: number, now: number, time: (date: Date) => string, locale?: string): string {
   const date = new Date(at);

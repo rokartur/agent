@@ -4,8 +4,9 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator } from "@playwright/test";
-import { expect, invoke, newHome, readIndex, seedIndex, test, type Launch } from "./app";
+import { expect, invoke, newHome, readIndex, seedIndex, type Launch } from "./app";
 import { storedBlobs } from "./media-fixtures";
+import { attentionTest as test, byAttention } from "./sidebar-helpers";
 import { paintedTheme } from "./theme";
 
 const session = (cwd: string, id: string, updated: number, more: Record<string, unknown> = {}) => ({
@@ -332,7 +333,7 @@ test("with a draft, an open thread and a fresh one the list keeps its height and
   await app.quit();
 });
 
-test("a card stands where T3 Code's does: 83 px apart, the title 4 px under the top line, this machine below (BAR-26, BAR-63)", async ({
+test("cards stand 55 px apart, each a title over what the thread waits for or its project (BAR-26, BAR-63)", async ({
   launch,
 }) => {
   const { app } = await threeThreads(launch);
@@ -357,20 +358,20 @@ test("a card stands where T3 Code's does: 83 px apart, the title 4 px under the 
       card: Math.round(box(card).height),
       title: [Math.round(box(title).top - top), getComputedStyle(title).fontSize, getComputedStyle(title).lineHeight],
       meta: [Math.round(box(meta).top - top), Math.round(box(meta).height)],
-      machine: card.querySelector(".sb-environment")?.textContent?.trim() ?? "",
-      // ADE's own switches take no room: the list reaches the footer and Settled sits 8 px above it, 2 px inside.
+      below: meta.textContent?.trim() ?? "",
+      // Sort by attention is on, so ADE's row of switches (36 px) stands between the list and the footer.
       listToFooter: Math.round(footer.top - list.bottom),
       shelfToFooter: Math.round(footer.top - shelf.bottom),
       shelfInset: [Math.round(shelf.left - left), Math.round(left + scroller.clientWidth - shelf.right)],
     };
   });
-  expect(geometry.pitch).toEqual([83, 83]);
-  expect(geometry.card).toBe(78);
-  expect(geometry.title).toEqual([32, "14px", "20px"]);
-  expect(geometry.meta).toEqual([54, 16]);
-  expect(geometry.machine).not.toBe("");
-  expect(geometry.listToFooter).toBe(0);
-  expect(geometry.shelfToFooter).toBe(8);
+  expect(geometry.pitch).toEqual([55, 55]);
+  expect(geometry.card).toBe(50);
+  expect(geometry.title).toEqual([6, "14px", "20px"]);
+  expect(geometry.meta).toEqual([28, 16]);
+  expect(geometry.below).not.toBe("");
+  expect(geometry.listToFooter).toBe(36);
+  expect(geometry.shelfToFooter).toBe(44);
   expect(geometry.shelfInset).toEqual([10, 10]);
   await app.quit();
 });
@@ -453,6 +454,7 @@ test("BAR-27: pull request cards follow device style and both shelves keep their
     const style = async (value: boolean) => {
       await invoke(page, "sidebar_views_set_pref", { key: "pullRequestCards", value });
       await page.reload();
+      await byAttention(page);
       await expect(row).toBeVisible();
     };
     await style(true);

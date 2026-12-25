@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, invoke, newHome, seedIndex, test } from "./app";
+import { expect, invoke, newHome, seedIndex } from "./app";
 import { serve } from "./browser-helpers";
+import { attentionTest as test } from "./sidebar-helpers";
 
 function repository(cwd: string) {
   mkdirSync(cwd, { recursive: true });

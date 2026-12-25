@@ -19,17 +19,26 @@ import {
 import { PromptInputSelect, usePromptInput } from "@rokartur/ui/prompt-input";
 import { matchesKeyboardEvent, useHotkey } from "@tanstack/react-hotkeys";
 import { ParallelContext, type Parallel } from "./parallel-models";
-import { Fragment, useContext, useEffect, useRef } from "react";
+import { Fragment, useContext, useEffect, useRef, type ReactNode } from "react";
 import { useDevicePreferences } from "./settings-store";
 import { ChatGptPlanItems } from "./chatgpt-plan";
-import { ModelBrowser, useModelMenu } from "./model-picker";
+import { ModelBrowser, modelProvider, useModelMenu } from "./model-picker";
 import { orderedModels, recordModel, useModelPreferences } from "./model-preferences";
-import { Icon } from "./icon";
+import { Icon, SurfaceGlyph } from "./icon";
+import { brandOf, ProviderMark } from "./usage-mark";
 import type { ConfigOption } from "./ipc";
 
 /** The keys that step a picker to its next choice, as in the gpui ADE. */
 export const PICKER_SHORTCUTS: Record<string, string> = {
   mode: "mod+shift+a",
+};
+
+const FULL_ACCESS = new Set(["full-access", "bypassPermissions"]);
+const PICKER_ICONS: Record<string, (option: ConfigOption) => ReactNode> = {
+  thought_level: () => <SurfaceGlyph name="gauge" className="size-3.5" />,
+  mode: ({ current }) => (
+    <Icon name={FULL_ACCESS.has(current) ? "mode-full-access" : "mode-auto"} className="size-3.5" />
+  ),
 };
 
 type Agent = { name: string; command: readonly string[] };
@@ -419,7 +428,9 @@ function ModelControl({
         data-slot="prompt-input-select"
         className="flex h-7 min-w-0 items-center gap-1 rounded-full px-2 text-sm text-secondary hover:bg-surface-muted hover:text-foreground disabled:opacity-45"
       >
-        {models.starred.has(option.current) && <Icon name="star-fill" className="size-3 shrink-0" />}
+        {current && brandOf(modelProvider(current)) && (
+          <ProviderMark provider={modelProvider(current)} className="size-3.5" />
+        )}
         <span className="truncate">{name}</span>
       </MenuTrigger>
       <MenuContent
@@ -475,6 +486,7 @@ function WideControls({ agents, agent, config, chatgpt, onAgent, onOption, onEff
                 : undefined
             }
             key={option.id}
+            icon={PICKER_ICONS[option.category]?.(option)}
             label={option.name}
             heading={option.name}
             shortcut={PICKER_SHORTCUTS[option.category]}

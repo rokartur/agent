@@ -118,16 +118,11 @@ test("every thread runs on Agent: one model picker with Antigravity's models, an
         windows: [{ window: "7d", used: 3, resets_at: reset }],
         reached: false,
       });
-    // Off until the user turns it on, and never in the composer.
+    // Never in the composer.
     const card = page.getByRole("region", { name: "Thread details", exact: true });
     const usage = card.getByRole("region", { name: "Usage limits" });
     await expect(card).toBeVisible();
-    await expect(usage).toHaveCount(0);
     await expect(page.getByRole("form", { name: "Composer" })).not.toContainText("97%");
-    await card.getByRole("button", { name: "Customize thread details" }).click();
-    await page.getByRole("checkbox", { name: "Usage limits", exact: true }).click();
-    await page.getByRole("checkbox", { name: "Context window", exact: true }).click();
-    await page.keyboard.press("Escape");
     await expect(card.getByRole("button", { name: "Choose workspace, topic" })).toHaveText("Local checkout");
     const changes = card.getByRole("button", { name: /^Changes, vs main: / });
     await expect(changes).toContainText("+1,497-6");
@@ -137,20 +132,11 @@ test("every thread runs on Agent: one model picker with Antigravity's models, an
     await page.getByRole("checkbox", { name: "Machine load", exact: true }).click();
     await page.keyboard.press("Escape");
     await expect(load.getByRole("meter")).toHaveText([/^CPU\d+%$/, /^Memory.+ \/ .+B$/, /^Disk.+ \/ .+B$/]);
-    // Closed: the provider and its week. Open: a tile for each window. Below: the context.
     const context = card.getByRole("region", { name: "Context window" });
-    await expect(context.getByRole("meter", { name: "Context" })).toContainText("341k / 1m");
-    const group = usage.getByRole("button", { name: /Claude/ });
-    await expect(group).toHaveAttribute("aria-expanded", "false");
-    await expect(group).toContainText("Weekly");
-    await expect(group).toContainText("97%");
+    await expect(context.getByRole("meter", { name: "Context" })).toContainText("34%");
     await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
-    await card.screenshot({ path: test.info().outputPath("card-closed.png") });
-    await group.click();
     const tile = usage.getByRole("button", { name: /^Weekly: 97% left\. Under pace · 50% of the window left/ });
     await expect(tile).toBeVisible();
-    await expect(usage.locator("[data-pace-tick]")).toHaveCount(1);
-    await expect(group).not.toContainText("97%");
     expect((await tile.boundingBox())!.height).toBe(32);
     await page.mouse.move(0, 0);
     await page.waitForTimeout(400);

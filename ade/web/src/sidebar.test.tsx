@@ -124,9 +124,9 @@ describe("the sidebar", () => {
     expect(markup).toContain('aria-label="Sessions"');
     expect(markup).toMatch(/aria-label="New thread"[^>]*title="New session"/);
     expect(markup).toContain('aria-label="Search threads"');
-    expect(markup).toContain('aria-label="Group by project"');
+    expect(markup).toContain('aria-label="Sort by attention"');
     expect(markup).toContain('aria-label="Project scope"');
-    for (const name of ["Toggle main sidebar", "Go back", "Go forward", "Settings", "Pull requests", "Issues", "Usage"])
+    for (const name of ["Toggle main sidebar", "Settings", "Pull requests", "Issues", "Usage"])
       expect(markup).toContain(`aria-label="${name}"`);
     expect(markup).toContain('aria-label="Projects"');
     expect(markup).toContain('aria-label="Filters"');
@@ -196,28 +196,20 @@ describe("the sidebar", () => {
     expect(text(markup)).toContain("Do not lose this draft");
   });
 
-  it("lists pinned and active threads and folds Settled at the bottom (BAR-23, BAR-27)", () => {
+  it("groups threads by project without a bot, and says under a waiting one what it asks for", () => {
     const markup = render({
-      groups: [project([row("a", { section: "pinned" }), row("b", { section: "settled" }), row("c"), row("d")])],
-      infos: ["a", "b", "c", "d"].map((id) => info(id)),
-      current: "c",
+      groups: [
+        project([row("a", { section: "pinned" }), row("t", { status: "needs_you", state: "npm run db:reset" })]),
+        project([row("b", { project: "/work/site", project_label: "site" })], "/work/site", "site"),
+      ],
+      infos: ["a", "t", "b"].map((id) => info(id)),
+      current: "a",
     });
-    expect(markup).toContain('data-session="a"');
-    expect(markup).toContain('data-session="c"');
-    expect(markup).toContain('data-session="d"');
-    expect(markup).not.toContain('data-session="b"');
-    expect(markup).toContain('data-testid="sidebar-settled-shelf-toggle"');
+    expect(markup).toContain('<span class="sb-folder-name">repo</span>');
+    expect(markup).toContain('<span class="sb-folder-name">site</span>');
     expect(markup).toMatch(/data-session="a"[^>]*data-section="pinned"/);
-  });
-
-  it("keeps a working thread that is open in sight under the folded Working shelf (thread.e2e.ts)", () => {
-    const markup = render({
-      groups: [project([row("t", { status: "working", state: "Working" }), row("u")])],
-      infos: [info("t"), info("u")],
-      current: "t",
-    });
-    expect(markup).toContain('data-testid="sidebar-working-shelf-toggle"');
-    expect(markup).toMatch(/data-session="t"[\s\S]*Working/);
+    expect(markup).toContain('<span class="sb-project">npm run db:reset</span>');
+    expect(count(markup, 'class="sb-project"')).toBe(1);
   });
 
   it("groups active threads into project folders in the boring sidebar (BAR-55)", () => {

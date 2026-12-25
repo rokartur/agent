@@ -61,8 +61,6 @@ export type ListProps = {
   sweeping?: string[];
   dropTarget?: string | null;
   projectIcon: (project: string) => string | null;
-  /** This machine's name, for the bottom line of a local thread. */
-  machine?: string | null;
   /** ADE's toggle under a parent: its crew or its folded children. */
   childToggle: (row: ThreadRow) => string | null;
   handlers: RowHandlers;
@@ -95,9 +93,9 @@ export type ListProps = {
 
 const ESTIMATES: Record<Item["kind"], number> = {
   // A card inside its 2 px padding, as T3 Code's `py-0.5` item.
-  row: 82,
+  row: 54,
   divider: 9,
-  boundary: 24,
+  boundary: 32,
   group: 30,
   folder: 30,
   more: 26,
@@ -505,7 +503,7 @@ function ItemView({ item, index, props }: { item: Item; index: number; props: Li
     case "divider":
       return <div className="sb-divider" data-testid="sidebar-draft-divider" role="separator" />;
     case "boundary":
-      return <Boundary label={item.label} target={target} />;
+      return <Boundary label={item.label} count={item.count} target={target} />;
     case "spacer":
       return null;
     case "shelf":
@@ -588,7 +586,6 @@ function ItemView({ item, index, props }: { item: Item; index: number; props: Li
           renaming={props.renaming === row.id}
           woke={props.woke.has(row.id)}
           projectIcon={props.projectIcon(row.project)}
-          machine={props.machine}
           tint={prefs.groupTint ? (group?.color ?? null) : null}
           lastInGroup={lastInGroup}
           childToggle={props.childToggle(row)}

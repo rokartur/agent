@@ -35,7 +35,6 @@ import { HostWarnings, useLocalPressure } from "./host-pressure";
 import { Icon, IconButton, ToolbarGlyph } from "./icon";
 import {
   addProject as addFolder,
-  deviceName,
   dropSession,
   fileSessions,
   forceStopTurn,
@@ -165,8 +164,8 @@ export { STATUS_LABELS };
 
 const mac = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
 
-/** The list core gives first: sorted by attention, nothing folded, no search. */
-export const INITIAL_VIEW: View = { by_project: false, folded: [], crew_shown: [], query: "" };
+/** The list core gives first: by project, nothing folded, no search. */
+export const INITIAL_VIEW: View = { by_project: true, folded: [], crew_shown: [], query: "" };
 
 /** The bots a search names, so their sessions are found by it; none without a search. */
 const botsNamed = (bots: readonly { id: string; name: string }[] | undefined, query = "") => {
@@ -376,14 +375,7 @@ export function Sidebar(props: Props) {
   useEffect(() => {
     if (known !== undefined && known !== hadBots) setBotPrefs({ any: known });
   }, [known, hadBots]);
-  // With bots, the projects lead: each lists its bots, then its sessions. The user can still sort by attention.
-  // Without one the list is as it always was.
-  const [view, setView] = useState<View>({ ...INITIAL_VIEW, by_project: hasBots });
-  const [ledByBots, setLedByBots] = useState(hasBots);
-  if (ledByBots !== hasBots) {
-    setLedByBots(hasBots);
-    setView({ ...view, by_project: hasBots });
-  }
+  const [view, setView] = useState<View>(INITIAL_VIEW);
   const byProject = !!view.by_project;
   const [onlyNew, setOnlyNew] = useState(false);
   const unread = hasBots && onlyNew;
@@ -440,8 +432,6 @@ export function Sidebar(props: Props) {
   const listing = useQuery({ queryKey: ["sidebar", asked], queryFn: () => sidebar(asked), refetchInterval: 60_000 });
   const generator = useTextGenerators().data?.default;
   const folders = useQuery({ queryKey: ["projects"], queryFn: projects });
-  // T3 Code's environment label: a local thread names this machine.
-  const machine = useQuery({ queryKey: ["device-name"], queryFn: deviceName, staleTime: Infinity }).data ?? null;
   const [now, setNow] = useNow(60_000);
   const [picked, setPicked] = useState<string[]>([]);
   const [chips, setChips] = useState(false);
@@ -1782,75 +1772,77 @@ export function Sidebar(props: Props) {
               : "No threads yet";
 
   const search = (
-    <>
-      <div className="session-search">
-        <label>
-          <ToolbarGlyph name="search" className="size-4 shrink-0" />
-          <input
-            ref={searchField}
-            type="search"
-            aria-label="Search threads"
-            placeholder="Search"
-            value={view.query}
-            onChange={(event) => setView({ ...view, query: event.target.value })}
-          />
-          {view.query && (
-            <button
-              type="button"
-              aria-label="Clear thread search"
-              className="sb-search-clear"
-              onClick={() => {
-                setView({ ...view, query: "" });
-                searchField.current?.focus();
-              }}
-            >
-              <Icon name="close" className="size-3" />
-            </button>
-          )}
-        </label>
-        {!empty && (
-          <ProjectScopeMenu
-            projects={scopeProjects}
-            scope={prefs.projectScope}
-            environments={environments}
-            hiddenEnvironments={prefs.hiddenEnvironments}
-            onScope={(scope) => void setPref("projectScope", scope)}
-            onToggleScope={(project) => void setPref("projectScope", toggled(prefs.projectScope, project))}
-            onPin={(project, pinned) =>
-              void run(async () => {
-                await setProject(project, { pinned });
-                await client.invalidateQueries({ queryKey: ["projects"] });
-              })
-            }
-            onSettings={openProjectSettings}
-            onAddProject={addProject}
-            spaces={prefs.spaces}
-            onSpaces={(spaces) => void setPref("spaces", spaces)}
-            onEnvironments={(hidden) =>
-              void setPref("hiddenEnvironments", hidden).then(() => {
-                // Hiding every machine of the scoped projects shows all projects and remembers the scope (T3).
-                const visible = (project: string) =>
-                  (scopeProjects.find((each) => each.path === project)?.environments ?? [LOCAL_ENVIRONMENT]).some(
-                    (machine) => !hidden.includes(machine),
-                  );
-                if (prefs.projectScope.length && !prefs.projectScope.some(visible)) {
-                  void setPref("rememberedScope", prefs.projectScope);
-                  void setPref("projectScope", []);
-                } else if (!prefs.projectScope.length && prefs.rememberedScope.some(visible)) {
-                  void setPref("projectScope", prefs.rememberedScope);
-                  void setPref("rememberedScope", []);
-                }
-              })
-            }
-          />
-        )}
-        <Tool
-          label="New thread"
-          title="New session"
-          icon="square-pen"
-          onClick={(event) => props.startThread(event.shiftKey)}
+    <div className="session-search" data-tauri-drag-region>
+      <label>
+        <ToolbarGlyph name="search" className="size-4 shrink-0" />
+        <input
+          ref={searchField}
+          type="search"
+          aria-label="Search threads"
+          placeholder="Search"
+          value={view.query}
+          onChange={(event) => setView({ ...view, query: event.target.value })}
         />
-      </div>
+        {view.query && (
+          <button
+            type="button"
+            aria-label="Clear thread search"
+            className="sb-search-clear"
+            onClick={() => {
+              setView({ ...view, query: "" });
+              searchField.current?.focus();
+            }}
+          >
+            <Icon name="close" className="size-3" />
+          </button>
+        )}
+      </label>
+      {!empty && (
+        <ProjectScopeMenu
+          projects={scopeProjects}
+          scope={prefs.projectScope}
+          environments={environments}
+          hiddenEnvironments={prefs.hiddenEnvironments}
+          onScope={(scope) => void setPref("projectScope", scope)}
+          onToggleScope={(project) => void setPref("projectScope", toggled(prefs.projectScope, project))}
+          onPin={(project, pinned) =>
+            void run(async () => {
+              await setProject(project, { pinned });
+              await client.invalidateQueries({ queryKey: ["projects"] });
+            })
+          }
+          onSettings={openProjectSettings}
+          onAddProject={addProject}
+          spaces={prefs.spaces}
+          onSpaces={(spaces) => void setPref("spaces", spaces)}
+          onEnvironments={(hidden) =>
+            void setPref("hiddenEnvironments", hidden).then(() => {
+              // Hiding every machine of the scoped projects shows all projects and remembers the scope (T3).
+              const visible = (project: string) =>
+                (scopeProjects.find((each) => each.path === project)?.environments ?? [LOCAL_ENVIRONMENT]).some(
+                  (machine) => !hidden.includes(machine),
+                );
+              if (prefs.projectScope.length && !prefs.projectScope.some(visible)) {
+                void setPref("rememberedScope", prefs.projectScope);
+                void setPref("projectScope", []);
+              } else if (!prefs.projectScope.length && prefs.rememberedScope.some(visible)) {
+                void setPref("projectScope", prefs.rememberedScope);
+                void setPref("rememberedScope", []);
+              }
+            })
+          }
+        />
+      )}
+      <Tool
+        label="New thread"
+        title="New session"
+        icon="square-pen"
+        onClick={(event) => props.startThread(event.shiftKey)}
+      />
+    </div>
+  );
+  const narrowing = (
+    <>
       {!empty && (
         <SpaceBar
           spaces={prefs.spaces}
@@ -1950,12 +1942,13 @@ export function Sidebar(props: Props) {
         if (event.dataTransfer.types.includes("Files")) event.preventDefault();
       }}
     >
-      <HeaderControls panel={panel} back={back} forward={forward} />
-      {search}
+      <HeaderControls panel={panel} back={back} forward={forward}>
+        {search}
+      </HeaderControls>
+      {narrowing}
       {!botsOn && notes}
       <SidebarList
         items={items}
-        machine={machine}
         mode={byProject ? "folders" : "inbox"}
         prefs={prefs}
         // A bots' page covers the thread that is open under it.
@@ -2050,7 +2043,7 @@ export function Sidebar(props: Props) {
       />
       <div
         className="sidebar-extra"
-        data-active={chips || hasFilter(view) || !!view.show_archived || !!view.show_hidden || byProject !== hasBots}
+        data-active={chips || hasFilter(view) || !!view.show_archived || !!view.show_hidden || !byProject}
       >
         <IconButton
           label={byProject ? "Sort by attention" : "Group by project"}

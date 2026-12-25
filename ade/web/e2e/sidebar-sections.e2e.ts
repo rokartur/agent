@@ -2,8 +2,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { expect, invoke, newHome, seedIndex, seedSession, test } from "./app";
+import { expect, invoke, newHome, seedIndex, seedSession } from "./app";
 import {
+  attentionTest as test,
   dragRow,
   lastRecord,
   listed,
@@ -19,7 +20,7 @@ import {
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "Sessions" });
 const row = (page: Page, id: string) => page.locator(`[data-session="${id}"]`);
 
-test("BAR-01 hiding the sidebar moves history to the title bar without losing navigation", async ({ launch }) => {
+test("BAR-01 the title bar's history works with the sidebar hidden and shown", async ({ launch }) => {
   const { app, row } = await threeThreads(launch);
   const { page } = app;
   const chat = page.getByTestId("chat");
@@ -33,8 +34,9 @@ test("BAR-01 hiding the sidebar moves history to the title bar without losing na
   await bar.getByRole("button", { name: "Go forward" }).click();
   await expect(chat).toHaveAttribute("data-thread", "b");
   await page.keyboard.press("ControlOrMeta+b");
-  await expect(sidebar(page).getByRole("button", { name: "Go back" })).toBeVisible();
-  await expect(bar.getByRole("button", { name: "Go back" })).toHaveCount(0);
+  await expect(sidebar(page)).toBeVisible();
+  await bar.getByRole("button", { name: "Go back" }).click();
+  await expect(chat).toHaveAttribute("data-thread", "a");
   await app.quit();
 });
 

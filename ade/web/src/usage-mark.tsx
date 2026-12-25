@@ -14,8 +14,8 @@ const BRAND: Record<string, string> = {
 };
 
 export function brandOf(provider: string): string | undefined {
-  const name = BRAND[provider] ?? (provider.startsWith("claude") ? "claude" : undefined);
-  return name && name in brands ? name : undefined;
+  const name = BRAND[provider] ?? (provider.startsWith("claude") ? "claude" : provider);
+  return name in brands ? name : undefined;
 }
 
 export function ProviderMark({ provider, className }: { provider: string; className?: string }) {

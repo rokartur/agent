@@ -1,4 +1,4 @@
-/* The settings page in T3 Code's geometry: a 15rem navigation that folds to a 3.5rem icon rail under 48rem, a 3rem
+/* The settings page in T3 Code's geometry: a 15rem navigation that folds to a 3.5rem icon rail under 47rem, a 3rem
    header with the breadcrumb, and a column of at most 56rem whose sections are a 16px semibold title over a rounded
    group of rows split by a hairline. The measures are adapted from T3 Code, apps/web/src/components/settings/
    (SettingsSidebarNav.tsx, settingsLayout.tsx, SettingsGroup.tsx, AdvancedSettings.tsx, SettingInheritance.tsx,
@@ -7,6 +7,7 @@
 .settings-page {
   --settings-primary: var(--window-primary, var(--system-accent));
   --settings-hairline: color-mix(in srgb, var(--border) 50%, transparent);
+  container: settings / inline-size;
   position: relative;
   display: flex;
   min-width: 0;
@@ -187,7 +188,7 @@
 .settings-nav-compact {
   display: none;
 }
-@media (width < 48rem) {
+@container settings (width < 47rem) {
   .settings-nav {
     width: 3.5rem;
   }

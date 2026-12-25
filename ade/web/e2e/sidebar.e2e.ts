@@ -40,7 +40,6 @@ test("three picked sessions archive with one action and one undo restores all th
   const app = await launch(home);
   const before = filed(home);
   await expect(app.page.locator('[data-session="a"]')).toBeVisible();
-  await sidebarSwitch(app.page, "Group by project");
   const row = (id: string) => app.page.locator(`[data-session="${id}"]`);
   await expect(row("b")).toBeVisible();
   await row("a").click({ modifiers: ["ControlOrMeta"] });
@@ -106,7 +105,6 @@ test("New session in a project's menu makes a session in its folder and shows it
   const home = newHome();
   seedIndex(home, [session(home, "a", 1)]);
   const app = await launch(home);
-  await sidebarSwitch(app.page, "Group by project");
   await app.page.getByRole("button", { name: `${basename(home)} project` }).click({ button: "right" });
   await app.page.getByRole("menuitem", { name: "New session", exact: true }).click();
   const chat = app.page.getByTestId("chat");
@@ -156,7 +154,6 @@ test("BAR-67 New session in a worktree runs the approved setup script in a workt
   git("commit", "-q", "-m", "init");
   seedIndex(home, [session(home, "a", 1, { cwd: repo })]);
   const app = await launch(home);
-  await sidebarSwitch(app.page, "Group by project");
   const chat = app.page.getByTestId("chat");
   const setup = app.page.getByRole("dialog", { name: "Run the worktree setup script?" });
   const ask = async () => {
@@ -184,9 +181,7 @@ test("BAR-67 New session in a worktree runs the approved setup script in a workt
   const row = app.page.locator(`[data-session="${await chat.getAttribute("data-thread")}"]`);
   try {
     await expect(notices).toContainText(["Running the setup script"]);
-    // Compact project rows omit the metadata line. Check the step on the full card too.
-    await sidebarSwitch(app.page, "Sort by attention");
-    await expect(row.locator(".sb-state")).toHaveText("Running the setup script");
+    await expect(row.locator(".sb-project")).toHaveText("Running the setup script");
     await expect(notices.first()).toHaveText(
       (await row.locator(".sb-title").innerText()) + ": Running the setup script",
     );
@@ -241,7 +236,6 @@ test("failed setup keeps stdout, stderr, exit code and the unsent draft after re
   git("commit", "-q", "-m", "init");
   seedIndex(home, [session(repo, "original", 1)]);
   const first = await launch(home);
-  await sidebarSwitch(first.page, "Group by project");
   await first.page.getByRole("button", { name: "work project" }).click({ button: "right" });
   await first.page.getByRole("menuitem", { name: "New session in a worktree" }).click();
   await first.page.getByRole("button", { name: "Run setup" }).click();

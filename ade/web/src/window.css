@@ -115,12 +115,6 @@
 .window-history {
   margin-inline-end: 0.21px;
 }
-.window-name {
-  font: 600 14px/20px var(--window-font);
-  margin-left: 12px;
-  flex: 1;
-  white-space: nowrap;
-}
 .window-tool {
   display: inline-flex;
   flex: none;
@@ -175,34 +169,53 @@
 .session-search {
   position: relative;
   display: flex;
-  flex: 0 0 48px;
-  align-items: center;
-  padding: 0 8px;
-  color: color-mix(in oklab, var(--text-muted) 80%, transparent);
-}
-.session-search label {
-  display: flex;
-  min-width: 0;
-  height: 32px;
   flex: 1;
+  min-width: 0;
   align-items: center;
-  gap: 8px;
-  border-radius: 8px;
-  padding: 0 12px 0 8px;
+  justify-content: flex-end;
+  gap: 4px;
+  color: var(--text-secondary);
 }
-.session-search label:hover,
-.session-search label:focus-within {
+.session-search > label {
+  position: relative;
+  display: flex;
+  min-width: 28px;
+  height: 28px;
+  flex: 0 1 28px;
+  align-items: center;
+  overflow: hidden;
+  border-radius: 8px;
+}
+.session-search > label > span {
+  position: absolute;
+  left: 6px;
+  pointer-events: none;
+}
+/* An icon until it is used: the field opens over the room the title bar leaves. */
+.session-search > label:is(:focus-within, :has(input:not(:placeholder-shown))) {
+  flex-grow: 1;
+}
+.session-search > label:hover,
+.session-search > label:focus-within {
   background: var(--surface-muted);
 }
-.session-search input {
+/* At 256 px the title bar has room for three letters: while it is typed in, the field covers the buttons after it. */
+.session-search > label:focus-within {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+}
+.session-search > label > input {
   flex: 1;
   min-width: 0;
+  height: 100%;
+  padding-left: 28px;
   font: 500 14px/21px var(--window-font);
   background: transparent;
   color: var(--foreground);
   outline: none;
 }
-.session-search input::placeholder {
+.session-search > label > input::placeholder {
   color: var(--text-muted);
 }
 .sidebar-empty {
@@ -336,6 +349,12 @@
 }
 .thread-details-item {
   position: relative;
+}
+.thread-details-group .thread-details-section {
+  padding: 0;
+}
+.thread-location [role="group"] {
+  border-color: transparent;
 }
 /* The grip stays out of the flow in the card's left gutter, and shows for the block under the pointer. */
 .thread-details-grip {

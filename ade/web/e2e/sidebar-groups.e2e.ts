@@ -1,8 +1,17 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { expect, newHome, seedIndex, test } from "./app";
-import { dragRow, listed, rowMenu, seedPrefs, session, sidebarOf, unfold } from "./sidebar-helpers";
+import { expect, newHome, seedIndex, test as projectTest } from "./app";
+import {
+  attentionTest as test,
+  dragRow,
+  listed,
+  rowMenu,
+  seedPrefs,
+  session,
+  sidebarOf,
+  unfold,
+} from "./sidebar-helpers";
 
 function setup(urgent = false) {
   const home = newHome();
@@ -242,7 +251,7 @@ test("BAR-50: a session row opens settings for its own project", async ({ launch
   }
 });
 
-test("BAR-11: a repository override groups host sessions without changing their folders", async ({ launch }) => {
+projectTest("BAR-11: a repository override groups host sessions without changing their folders", async ({ launch }) => {
   const home = newHome();
   const local = join(home, "local", "src");
   const remote = join(home, "remote");
@@ -278,8 +287,6 @@ test("BAR-11: a repository override groups host sessions without changing their 
   const { page } = app;
   try {
     await expect(page.locator('[data-session="a"]')).toBeVisible();
-    await page.locator(".sidebar-tools").hover();
-    await page.getByRole("button", { name: "Group by project", exact: true }).click();
     const folder = (path: string) => page.locator(`.sb-folder[data-project=${JSON.stringify(path)}]`);
     await expect(folder(local)).toBeVisible();
     await expect(folder(other)).toBeVisible();

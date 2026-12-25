@@ -56,6 +56,7 @@ import {
 } from "./panel-tabs";
 import { OpenFilePath, CloseTerminalDialog, DockView, focusedGroup, focusTab, title } from "./dock";
 import { BranchMenu } from "./branch-menu";
+import type { IconName } from "../icons";
 import { Icon, ToolbarGlyph } from "./icon";
 import { useAppearance } from "./appearance";
 import { threadCanvas } from "./thread-canvas";
@@ -1427,6 +1428,45 @@ export function WorkspacePage() {
         </div>
       </>
     );
+  /** Where Settings and the bots' page start: beside the threads while they show. */
+  const beside = panel.shown && !panel.compact ? panel.width + 1 : 0;
+  const panelItems: { label: string; icon: IconName; onSelect: () => void }[] = [];
+  if (chat) {
+    panelItems.push({ label: "Browser", icon: "globe", onSelect: () => openBrowser() });
+    if (!chat.side_parent && !chat.private)
+      panelItems.push({
+        label: "Side chat",
+        icon: "message-circle",
+        onSelect: () => {
+          const actions = threadActions.current;
+          if (actions?.id === chat.id) actions.sideChat();
+          else setStartError("Open the conversation and try again.");
+        },
+      });
+    panelItems.push(
+      {
+        label: "Terminal",
+        icon: "square-terminal",
+        onSelect: () =>
+          setWorkspace((old) => old && addTerminal(old, chat.id + "-" + Date.now().toString(36), "right")),
+      },
+      { label: "Files", icon: "folder", onSelect: () => run("ade::ShowFiles") },
+    );
+    if (localProject(chat) && !chat.remote_host && !chat.remote_cwd)
+      panelItems.push(
+        { label: "Diff", icon: "git-branch", onSelect: () => openConversationPanel("review_diff") },
+        { label: "Pull request", icon: "git-pull-request", onSelect: () => openConversationPanel("pull_request") },
+        { label: "Linked items", icon: "external-link", onSelect: () => openConversationPanel("linked_items") },
+        { label: "Issues", icon: "info", onSelect: () => setPage("issues") },
+      );
+    panelItems.push({ label: "Subagents", icon: "bot", onSelect: () => openConversationPanel("subagents") });
+    if (phones) panelItems.push({ label: "Device", icon: "cpu", onSelect: openDevice });
+    panelItems.push({
+      label: "Overview",
+      icon: "file-text",
+      onSelect: () => setWorkspace((old) => old && showTab(old, { kind: "overview" })),
+    });
+  }
   const browserCovered =
     mcpOpen ||
     !!closing ||
@@ -1579,7 +1619,7 @@ export function WorkspacePage() {
           {(!panel.shown || panel.compact) && (
             <Tool label="Toggle main sidebar" icon="panel-left-open" onClick={panel.toggle} />
           )}
-          {!panel.shown && !panel.compact && <HistoryControls back={back} forward={forward} />}
+          {!panel.compact && <HistoryControls back={back} forward={forward} />}
           {!chat && !!list.data?.length && <span className="text-xs text-muted">No active thread</span>}
           {chat && (
             <ThreadHeading
@@ -1633,6 +1673,16 @@ export function WorkspacePage() {
               toggleDock("right");
               requestAnimationFrame(() => focusTab("chat"));
             }}
+            emptyPanel={
+              <div className="mx-auto flex w-full max-w-64 flex-col gap-0.5 self-center p-4">
+                {panelItems.map((item) => (
+                  <Button key={item.label} variant="ghost" className="justify-start" onClick={item.onSelect}>
+                    <Icon data-icon="inline-start" name={item.icon} className="size-4 text-muted" />
+                    {item.label}
+                  </Button>
+                ))}
+              </div>
+            }
             panelMenu={
               chat && (
                 <DropdownMenuRoot open={panelMenu} onOpenChange={setPanelMenu}>
@@ -1676,43 +1726,7 @@ export function WorkspacePage() {
                         </div>
                       )
                     }
-                    items={[
-                      { label: "Browser", onSelect: () => openBrowser() },
-                      ...(!chat.side_parent && !chat.private
-                        ? [
-                            {
-                              label: "Side chat",
-                              onSelect: () => {
-                                const actions = threadActions.current;
-                                if (actions?.id === chat.id) actions.sideChat();
-                                else setStartError("Open the conversation and try again.");
-                              },
-                            },
-                          ]
-                        : []),
-                      {
-                        label: "Terminal",
-                        onSelect: () =>
-                          setWorkspace(
-                            (old) => old && addTerminal(old, chat.id + "-" + Date.now().toString(36), "right"),
-                          ),
-                      },
-                      { label: "Files", onSelect: () => run("ade::ShowFiles") },
-                      ...(localProject(chat) && !chat.remote_host && !chat.remote_cwd
-                        ? [
-                            { label: "Diff", onSelect: () => openConversationPanel("review_diff") },
-                            { label: "Pull request", onSelect: () => openConversationPanel("pull_request") },
-                            { label: "Linked items", onSelect: () => openConversationPanel("linked_items") },
-                            { label: "Issues", onSelect: () => setPage("issues") },
-                          ]
-                        : []),
-                      { label: "Subagents", onSelect: () => openConversationPanel("subagents") },
-                      ...(phones ? [{ label: "Device", onSelect: openDevice }] : []),
-                      {
-                        label: "Overview",
-                        onSelect: () => setWorkspace((old) => old && showTab(old, { kind: "overview" })),
-                      },
-                    ]}
+                    items={panelItems}
                   />
                 </DropdownMenuRoot>
               )
@@ -2048,7 +2062,7 @@ export function WorkspacePage() {
           role="region"
           aria-label="Bots"
           className="fixed top-[52px] right-0 bottom-0 z-20 flex bg-background"
-          style={{ left: panel.shown && !panel.compact ? panel.width + 1 : 0 }}
+          style={{ left: beside }}
         >
           <Suspense fallback={<p role="status">Opening…</p>}>
             <BotsPages
@@ -2065,7 +2079,10 @@ export function WorkspacePage() {
       )}
       {page && (
         // Over the panes rather than in their place: the tabs' content, a terminal's program included, stays alive.
-        <div className="fixed inset-x-0 top-[52px] bottom-0 z-20 flex bg-background">
+        <div
+          className="fixed top-[52px] right-0 bottom-0 z-20 flex bg-background"
+          style={{ left: page === "settings" ? beside : 0 }}
+        >
           <Suspense fallback={<p role="status">Opening…</p>}>
             {page === "settings" && (
               <SettingsPage

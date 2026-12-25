@@ -1,4 +1,4 @@
-// The settings navigation: the search field over the sections in their groups, and under 48rem an icon rail whose
+// The settings navigation: the search field over the sections in their groups, and under 47rem an icon rail whose
 // search opens over the page. `/` and mod+f focus the search, the arrows move over the sections and the results.
 // Adapted from T3 Code, apps/web/src/components/settings/SettingsSidebarNav.tsx at
 // 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
@@ -9,11 +9,12 @@ import { Kbd } from "@rokartur/ui/kbd";
 import { HotkeysProvider, useHotkeys } from "@tanstack/react-hotkeys";
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
 } from "react";
 import { useTranslation } from "./internationalization";
 import { SettingsIcon } from "./settings-icons";
@@ -21,8 +22,8 @@ import { escapeStep, searchKeyAction, searchShortcut, sectionFocusTarget } from 
 import { searchSettings, type SettingsSearchItem } from "./settings-search";
 import { sectionLabel, type SettingsNavGroup, type SettingsSectionMeta } from "./settings-sections";
 
-/** Under this width the navigation is an icon rail. */
-const NARROW = "(width < 48rem)";
+/** Under this width of the page the navigation is an icon rail. A 1024 px window leaves it 767 px beside the threads. */
+const NARROW_REM = 47;
 
 /** A dialog, a menu or a list that keeps its own keys while it is open; the Labs warning is part of the page. */
 export const SETTINGS_POPUPS =
@@ -34,18 +35,21 @@ export const SETTINGS_POPUPS =
  */
 const KEEPS_SEARCH_SHORTCUTS = `${SETTINGS_POPUPS}, [data-keybinding-capture]`;
 
-function subscribeNarrow(changed: () => void) {
-  const query = window.matchMedia(NARROW);
-  query.addEventListener("change", changed);
-  return () => query.removeEventListener("change", changed);
-}
-
-export function useNarrowSettings() {
-  return useSyncExternalStore(
-    subscribeNarrow,
-    () => window.matchMedia(NARROW).matches,
-    () => false,
-  );
+function useNarrowSettings(nav: RefObject<HTMLElement | null>) {
+  const [narrow, setNarrow] = useState(false);
+  useLayoutEffect(() => {
+    const page = nav.current?.closest(".settings-page");
+    if (!page) return;
+    const measure = () => {
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      setNarrow(page.clientWidth < NARROW_REM * rem);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(page);
+    return () => observer.disconnect();
+  }, [nav]);
+  return narrow;
 }
 
 export interface SettingsNavProps {
@@ -71,12 +75,12 @@ export function SettingsNav(props: SettingsNavProps) {
 
 function Navigation({ mcpErrors = 0, groups, sections, items, current, open }: SettingsNavProps) {
   const t = useTranslation();
-  const narrow = useNarrowSettings();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [compactOpen, setCompactOpen] = useState(false);
   const [focusRequest, setFocusRequest] = useState(0);
   const nav = useRef<HTMLElement>(null);
+  const narrow = useNarrowSettings(nav);
   const input = useRef<HTMLInputElement>(null);
   /** Whether the highlighted result moved by the keyboard, so it scrolls into view; the pointer does not scroll. */
   const follow = useRef(false);

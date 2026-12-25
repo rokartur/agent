@@ -3,10 +3,10 @@ export type Line = (typeof lines)[number];
 export type StoredLayout = Record<string, string[] | string>;
 export type Layout = Record<Line, string[]> & StoredLayout;
 export const defaults: Layout = {
-  top: ["projectIcon", "projectName", "spacer", "time"],
-  middle: ["title"],
-  bottom: ["environment:wide", "spacer", "terminals", "subagents", "pullRequest", "issues", "agents"],
-  hidden: ["branch:wide"],
+  top: ["title", "time"],
+  middle: ["projectIcon", "projectName", "spacer", "environment:wide"],
+  bottom: [],
+  hidden: ["branch:wide", "terminals", "subagents", "pullRequest", "issues", "agents"],
 };
 export function itemId(token: string) {
   return token.split(":")[0]!;

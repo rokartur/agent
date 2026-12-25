@@ -19,7 +19,7 @@ test("a short window shows less, once each height is known", () => {
 });
 
 test("neighbors of one group share a section, and one moved away starts another", () => {
-  expect(runsOf(defaults).map((run) => run.items.length)).toEqual([4, 4, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+  expect(runsOf(defaults).map((run) => run.items.length)).toEqual([2, 6, 1, 1, 1, 1, 1, 4]);
   expect(runsOf(["environment", "tasks", "scripts"]).map((run) => run.items)).toEqual([
     ["environment"],
     ["tasks"],

@@ -7,9 +7,9 @@ import { expect, invoke, newHome, readIndex, seedIndex, seedSession, test, works
 test("the sidebar header uses the sidebar theme without a decorative banner", async ({ launch }) => {
   const app = await launch(newHome());
   const header = app.page.locator(".sidebar-header");
-  await expect(header.locator(".window-name")).toHaveText("Agent");
-  await expect(header.getByRole("button", { name: "Go back" })).toBeVisible();
-  await expect(header.getByRole("button", { name: "Go forward" })).toBeVisible();
+  for (const name of ["Toggle main sidebar", "New thread"])
+    await expect(header.getByRole("button", { name, exact: true })).toBeVisible();
+  await expect(header.getByRole("searchbox", { name: "Search threads" })).toBeVisible();
   await expect(header.locator(".night-sky, :scope > svg")).toHaveCount(0);
   const sidebar = app.page.getByRole("complementary", { name: "Sessions" });
   for (const colorScheme of ["dark", "light"] as const) {
@@ -18,7 +18,6 @@ test("the sidebar header uses the sidebar theme without a decorative banner", as
     await expect(header).toHaveCSS("background-image", "none");
     await expect(header).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     const foreground = await sidebar.evaluate((el) => getComputedStyle(el).color);
-    await expect(header.locator(".window-name")).toHaveCSS("color", foreground);
     await expect(header.getByRole("button", { name: "Toggle main sidebar" })).toHaveCSS("color", foreground);
   }
   await app.quit();
@@ -53,7 +52,7 @@ test("the projectless workspace follows the desktop window and switches to an ov
   const start = page.getByRole("button", { name: "Start without a project" });
   await expect(start).toBeVisible();
   await expect(sidebar.getByRole("button", { name: "New thread", exact: true })).toBeEnabled();
-  await expect(sidebar.getByRole("button", { name: "Go back" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Go back" })).toBeDisabled();
   const cdp = await page.context().newCDPSession(page);
   const size = (width: number) =>
     cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 780, deviceScaleFactor: 2, mobile: false });
@@ -144,7 +143,7 @@ test("a blank scratch session is not listed as a conversation until it has conte
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Do not lose this draft");
   await sidebar.getByRole("button", { name: "New thread", exact: true }).click();
   await expect(sidebar.getByText("New session", { exact: true })).toHaveCount(1);
-  await sidebar.getByRole("button", { name: "Go back" }).click();
+  await page.getByRole("button", { name: "Go back" }).click();
   await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", origin!);
   await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("Do not lose this draft");
   await app.quit();

@@ -162,7 +162,7 @@ const presets: Parse<SnoozePresetSetting[]> = (value) =>
 const shelves: Parse<Shelves> = (value) => {
   if (!value || typeof value !== "object") return undefined;
   const each = value as Record<string, unknown>;
-  return { working: each.working === true, snoozed: each.snoozed === true, settled: each.settled === true };
+  return { working: each.working !== false, snoozed: each.snoozed === true, settled: each.settled === true };
 };
 const groups: Parse<ThreadGroup[]> = (value) =>
   Array.isArray(value)
@@ -234,7 +234,7 @@ const SPEC: { [K in Field]: [string, Parse<SidebarPrefs[K]>, SidebarPrefs[K]] } 
   rememberedScope: ["rememberedProjectScope", strings, []],
   spaces: ["projectSpaces", spaces, []],
   hiddenEnvironments: ["hiddenEnvironments", strings, []],
-  shelves: ["shelvesExpanded", shelves, { working: false, snoozed: false, settled: false }],
+  shelves: ["shelvesExpanded", shelves, { working: true, snoozed: false, settled: false }],
   collapsedFolders: ["collapsedProjectFolders", strings, []],
   projectOrder: ["projectOrder", strings, []],
   groups: ["threadGroups", groups, []],
@@ -446,6 +446,7 @@ export const isRunning = (status: Status) => status === "working" || status === 
 /** What T3's Working shelf takes: running, or waiting on a pull request. Waiting on the user is not working. */
 export const isWorking = (status: Status) => status === "working" || status === "starting" || status === "waiting";
 const ATTENTION: Status[] = ["needs_you", "failed", "done"];
+const needsYou = (row: ThreadRow) => ATTENTION.includes(row.status) || !!row.info?.unread;
 
 /** The rows core lists, with the state `sidebar_views_state` keeps beside them. */
 export function threadRows(groups: SidebarGroup[], infos: SessionView[]): ThreadRow[] {
@@ -703,7 +704,13 @@ export type ShelfKey = "working" | "snoozed" | "settled" | "hidden" | "archived"
 export type Item =
   | { kind: "row"; key: string; row: ThreadRow; section: ListSection; depth: number; group?: string; folder?: string }
   | { kind: "divider"; key: string }
-  | { kind: "boundary"; key: string; label: "Pinned" | "Active"; section: "pinned" | "active" }
+  | {
+      kind: "boundary";
+      key: string;
+      label: "Pinned" | "Needs you" | "Idle";
+      section: "pinned" | "active";
+      count: number;
+    }
   | {
       kind: "group";
       key: string;
@@ -885,9 +892,17 @@ export function buildItems(parts: Partition, options: BuildOptions): Item[] {
     return items;
   }
 
-  if (options.dragging) items.push({ kind: "boundary", key: "boundary:pinned", label: "Pinned", section: "pinned" });
+  const shelf = (key: ShelfKey, count: number, expanded: boolean) =>
+    items.push({ kind: "shelf", key: `shelf:${key}`, shelf: key, label: SHELF_LABELS[key], count, expanded });
+  if (pinned.length || options.dragging)
+    items.push({
+      kind: "boundary",
+      key: "boundary:pinned",
+      label: "Pinned",
+      section: "pinned",
+      count: pinned.length,
+    });
   pushSection(pinned, "pinned");
-  if (options.dragging) items.push({ kind: "boundary", key: "boundary:active", label: "Active", section: "active" });
   if (folders) {
     for (const folder of folders) {
       const collapsed = prefs.collapsedFolders.includes(folder.project);
@@ -927,16 +942,34 @@ export function buildItems(parts: Partition, options: BuildOptions): Item[] {
         });
     }
   } else {
-    pushSection(active, "active");
+    // A group stays whole: one member that needs the user takes it to Needs you.
+    const urgentGroups = new Set(active.filter(needsYou).map(groupId));
+    const urgent = (row: ThreadRow) => {
+      const group = groupId(row);
+      return needsYou(row) || (group !== null && groupsById.has(group) && urgentGroups.has(group));
+    };
+    const needing = active.filter(urgent);
+    const idle = active.filter((row) => !urgent(row));
+    if (needing.length) {
+      items.push({
+        kind: "boundary",
+        key: "boundary:needs-you",
+        label: "Needs you",
+        section: "active",
+        count: needing.length,
+      });
+      pushSection(needing, "active");
+    }
+    if (working.length) {
+      shelf("working", working.length, prefs.shelves.working);
+      pushSection(prefs.shelves.working ? working : routeOnly(working), "working");
+    }
+    if (idle.length || options.dragging)
+      items.push({ kind: "boundary", key: "boundary:active", label: "Idle", section: "active", count: idle.length });
+    pushSection(idle, "active");
   }
 
   items.push({ kind: "spacer", key: "spacer" });
-  const shelf = (key: ShelfKey, count: number, expanded: boolean) =>
-    items.push({ kind: "shelf", key: `shelf:${key}`, shelf: key, label: SHELF_LABELS[key], count, expanded });
-  if (working.length && options.workingShelf && !options.boring) {
-    shelf("working", working.length, prefs.shelves.working);
-    pushSection(prefs.shelves.working ? working : routeOnly(working), "working");
-  }
   if (snoozed.length) {
     shelf("snoozed", snoozed.length, prefs.shelves.snoozed);
     pushSection(prefs.shelves.snoozed ? snoozed : routeOnly(snoozed), "snoozed");

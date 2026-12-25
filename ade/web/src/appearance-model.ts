@@ -58,7 +58,7 @@ export const DEFAULT_SETTINGS: Settings = {
   chatWidth: "comfortable",
   htmlPreviewWidth: "chat",
   sharedPanelWidth: false,
-  persistComposerContextStrip: false,
+  persistComposerContextStrip: true,
   panelAnimationMs: 0,
   environmentIdentification: "artwork",
   reducedMotion: "system",

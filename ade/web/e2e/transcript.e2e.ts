@@ -610,36 +610,23 @@ test("a later prompt stays under the top until a scroll lets go; the pill then f
   await app.quit();
 });
 
-test("the error that ended the last turn shows over the thread until it is dismissed (CHAT-62)", async ({ launch }) => {
+test("the error that ended the last turn shows once, as its row in the thread (CHAT-62)", async ({ launch }) => {
   const home = newHome();
   seedIndex(home, [session(home, "t", 1)]);
-  const failure = `Provider turn failed. ${"The upstream service closed the connection before the response ended. ".repeat(3)}`;
   seedSession(
     home,
     "t",
     records([
       prompt("Go"),
       { type: "turn_start" },
-      { type: "error", text: failure.trim() },
+      { type: "error", text: "Provider turn failed." },
       { type: "turn_end", stop_reason: "error", tokens: null },
     ]),
   );
   const app = await launch(home);
   const thread = app.page.getByTestId("chat");
-  const banner = thread.locator("[data-turn-error]");
-  await expect(banner).toContainText("Provider turn failed.");
-  // The row is the alert; the banner repeats it without a second announcement.
-  await expect(banner.getByRole("alert")).toHaveCount(0);
-  // As T3 Code's ThreadErrorBanner in its chat-banner-lane: on the composer's axis, a long message as wide as
-  // min(48rem, the lane less 2rem).
-  const composer = (await thread.locator('.composer-wrap [data-slot="prompt-input"]').boundingBox())!;
-  const shown = (await banner.boundingBox())!;
-  const lane = (await banner.locator("xpath=..").boundingBox())!;
-  expect(Math.abs(shown.x + shown.width / 2 - (composer.x + composer.width / 2))).toBeLessThanOrEqual(1);
-  expect(Math.abs(shown.width - Math.min(768, lane.width - 32))).toBeLessThanOrEqual(1);
-  await banner.getByRole("button", { name: "Dismiss error" }).click();
-  await expect(banner).toHaveCount(0);
   await expect(thread.locator('[data-row="banner"]')).toContainText("Provider turn failed.");
+  await expect(thread.getByText("Provider turn failed.")).toHaveCount(1);
   await app.quit();
 });
 
@@ -811,14 +798,12 @@ test("Retry on the error that ended the last turn sends its prompt again, and is
   const app = await launch(home);
   const chat = app.page.getByTestId("chat");
   const retry = chat.locator('[data-row="banner"]').getByRole("button", { name: "Retry" });
-  await expect(chat.locator("[data-turn-error]")).toContainText("Provider turn failed.");
   await retry.click();
   await expect.poll(() => prompts(home, "t")).toEqual(["Go", "Go"]);
   await expect(chat.locator('[data-row="user"]')).toHaveText([/Go/, /Go/]);
   await expect(chat.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
-  // The error no longer ended the last turn: no Retry, no banner over the thread, and the row stays in the history.
+  // The error no longer ended the last turn: no Retry, and the row stays in the history.
   await expect(retry).toHaveCount(0);
-  await expect(chat.locator("[data-turn-error]")).toHaveCount(0);
   await expect(chat.locator('[data-row="banner"]')).toContainText("Provider turn failed.");
   await app.quit();
 });

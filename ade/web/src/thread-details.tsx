@@ -10,7 +10,7 @@ const Lineage = lazy(async () => ({ default: (await import("./side-chat-list")).
 const SideChats = lazy(async () => ({ default: (await import("./side-chat-list")).SideChats }));
 const ThreadLinks = lazy(async () => ({ default: (await import("./thread-links")).ThreadLinks }));
 import { isScratch } from "./navigation";
-import { OpenInPicker, openWith } from "./external-editor";
+import { OpenInPicker } from "./external-editor";
 import { DetailsItems } from "./thread-details-items";
 import { items as labels, useDetailsItems, type Item } from "./thread-details-prefs";
 import { DetailsBlocks } from "./thread-details-blocks";
@@ -75,16 +75,11 @@ export function ThreadDetails({
   const host = session.command.indexOf("--on");
   const remote = host >= 0;
   const name = useQuery({ queryKey: ["device-name"], queryFn: deviceName, staleTime: Infinity, enabled: !remote });
-  const [problem, setProblem] = useState("");
   const first = useRef<HTMLButtonElement>(null);
   const manual = useRef(!inline);
   useEffect(() => {
     if (manual.current) first.current?.focus();
   }, []);
-  const folder = () => {
-    setProblem("");
-    void openWith({ session: session.id, editor: "file-manager" }).catch((error: unknown) => setProblem(String(error)));
-  };
   const prefs = useDetailsItems();
   const card = useRef<HTMLElement | null>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -105,6 +100,11 @@ export function ThreadDetails({
       </button>
     </>
   );
+  const openIn = (displayMode: "panel" | "toolbar") =>
+    (!remote || session.remote_cwd) && <OpenInPicker session={session.id} remote={remote} displayMode={displayMode} />;
+  const shown = prefs.order.filter(
+    (item) => item === "gitActions" || (prefs.visible(item) && !hiddenAt(density, item)),
+  );
   const render = (item: Item) => {
     switch (item) {
       case "environment":
@@ -120,26 +120,15 @@ export function ThreadDetails({
               {remote ? <ToolbarGlyph name="server" /> : <Glyph name="laptop" className="text-muted" />}
               <span className="truncate">{remote ? session.command[host + 1] : name.data || "This device"}</span>
             </button>
-            <div className="thread-details-tools">
-              {!remote && (
-                <button
-                  type="button"
-                  className="thread-location-folder"
-                  onClick={folder}
-                  title={session.cwd}
-                  aria-label="Open folder"
-                >
-                  <ToolbarGlyph name="folder" className="size-4" />
-                </button>
-              )}
-              {tools}
-            </div>
+            <div className="thread-details-tools">{tools}</div>
+            {shown.includes("openIn") && openIn("toolbar")}
           </div>
         );
       case "workspace":
         return !remote && workspaceControls;
       case "openIn":
-        return (!remote || session.remote_cwd) && <OpenInPicker session={session.id} remote={remote} />;
+        // The machine's row has the button while it shows.
+        return !shown.includes("environment") && openIn("panel");
       case "scripts":
         return (
           !remote && (
@@ -175,7 +164,7 @@ export function ThreadDetails({
                 ))}
               <button className="thread-action w-full" type="button" onClick={editScript}>
                 <ToolbarGlyph name="plus" className="size-4" />
-                Add project script
+                Add action
               </button>
             </div>
           )
@@ -254,9 +243,6 @@ export function ThreadDetails({
         return !remote && <ThreadLoad />;
     }
   };
-  const shown = prefs.order.filter(
-    (item) => item === "gitActions" || (prefs.visible(item) && !hiddenAt(density, item)),
-  );
   const [empty, setEmpty] = useState(false);
   useLayoutEffect(() => {
     const element = content.current;
@@ -331,11 +317,6 @@ export function ThreadDetails({
               )}
               {remote && (
                 <p className="px-4.5 pb-2 text-xs text-secondary">Open this folder on its host to edit local files.</p>
-              )}
-              {problem && (
-                <p role="alert" className="px-4.5 pb-2 text-danger">
-                  {problem}
-                </p>
               )}
             </div>
           </section>

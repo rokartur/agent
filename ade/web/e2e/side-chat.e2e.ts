@@ -6,7 +6,7 @@
 //   it was set to. So a test reads what a fork or a side chat really started from.
 // - Repositories are real ones under the test's home, and so are the worktrees and their setup scripts.
 // - A session server's copies are in `side-chat-serve.e2e.ts`.
-import { seedPrefs, sidebarOf, rowMenu } from "./sidebar-helpers";
+import { byAttention, seedPrefs, sidebarOf, rowMenu } from "./sidebar-helpers";
 import type { Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -765,6 +765,7 @@ test("BAR-61 the first fork groups its source, side chats stay separate and remo
   expect(sidebarOf(home, "side2").group).toBeUndefined();
   await app.quit();
   const next = await launch(home);
+  await byAttention(next.page);
   await expect(next.page.locator(".sb-group")).toContainText("Source");
   await rowMenu(next.page, "fork1", "Organize", "Remove from group");
   await expect.poll(() => sidebarOf(home, "fork1").groupRemoved).toBe(true);

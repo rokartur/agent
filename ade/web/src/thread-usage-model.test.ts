@@ -1,13 +1,5 @@
 import { expect, test } from "vitest";
-import {
-  cardLimit,
-  compactTokens,
-  groupSummary,
-  limitReading,
-  machineBytes,
-  spacePercent,
-  upcoming,
-} from "./thread-usage-model";
+import { cardLimit, limitReading, machineBytes, spacePercent, upcoming } from "./thread-usage-model";
 
 const DAY = 86_400_000;
 const now = Date.UTC(2026, 11, 22, 12);
@@ -32,27 +24,7 @@ test("a reading fills with what is left and marks the time left; with used shown
   expect(read("7d", 3, now - DAY)).toBeNull();
 });
 
-test("a closed group shows the general week, else at most three windows", () => {
-  const readings = (...windows: string[]) => windows.map((window) => read(window, 10, now + 1000)!);
-  const ids = (...windows: string[]) => {
-    const { weekly, shown, overflow } = groupSummary(readings(...windows));
-    return [!!weekly, shown.map(({ limit }) => limit.id), overflow];
-  };
-  expect(ids("5h", "7d", "7d fable")).toEqual([true, ["7d"], 0]);
-  expect(ids("5h", "month")).toEqual([false, ["5h", "month"], 0]);
-  expect(ids("5h", "month", "1h", "2h")).toEqual([false, ["5h", "month"], 2]);
-});
-
-test("tokens and reset times are short", () => {
-  expect([850, 9_460, 340_900, 999_499, 999_500, 1_000_000, 1_250_000].map(compactTokens)).toEqual([
-    "850",
-    "9.5k",
-    "341k",
-    "999k",
-    "1m",
-    "1m",
-    "1.3m",
-  ]);
+test("reset times are short", () => {
   const time = () => "18:30";
   expect(upcoming(now + 1000, now, time)).toBe("18:30");
   expect(upcoming(now + DAY, now, time)).toBe("tomorrow at 18:30");

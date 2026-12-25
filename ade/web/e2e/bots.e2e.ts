@@ -323,9 +323,7 @@ test("a new bot takes a role's figure until one is chosen", async ({ launch }) =
   const { page, quit } = await launch(home, env);
   await showBots(page);
   await paintedTheme(page, "dark");
-  // Until the first bot the sessions keep the order they always had.
   const threads = page.getByRole("complementary", { name: "Sessions" });
-  await expect(threads.getByRole("button", { name: "Group by project", includeHidden: true })).toBeAttached();
   await expect(threads.getByText("No bots yet")).toBeVisible();
   await threads.getByRole("button", { name: "Make the first one" }).click();
   await expect(page.getByRole("region", { name: "New bot" })).toBeVisible();
@@ -347,10 +345,6 @@ test("a new bot takes a role's figure until one is chosen", async ({ launch }) =
   await form.getByRole("button", { name: "Make the bot" }).click();
   await expect(page.getByRole("region", { name: "ship", exact: true })).toBeVisible();
   expect((await view(page)).bots[0]).toMatchObject({ name: "ship", avatar: avatarOf("ghost", "teal") });
-  await expect(
-    threads.getByRole("button", { name: "Sort by attention", includeHidden: true }),
-    "the projects lead now",
-  ).toBeAttached();
   await quit();
 });
 
@@ -994,8 +988,6 @@ test("a new bot of a project starts from a role, a wish or the repository, with 
   ]);
   const { page, quit } = await launch(home, env);
   await showBots(page);
-  // With the first bot the projects lead by themselves.
-  await page.getByRole("button", { name: "Group by project", includeHidden: true }).dispatchEvent("click");
   const newInProject = async () => {
     await page
       .getByRole("complementary", { name: "Sessions" })

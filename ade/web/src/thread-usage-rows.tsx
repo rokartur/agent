@@ -1,27 +1,17 @@
-// The usage and context rows of the thread details card: a provider that opens to a tile for each window, and a label,
-// bar and value in one line. Markup, sizes and behavior are ported from T3 Code (ThreadDetailsUsage.tsx,
-// ThreadDetailsSection.tsx and ThreadDetailsControl.tsx at 146d4b69). Copyright (c) 2026 T3 Tools Inc. MIT license in
-// public/licenses/t3-code-MIT.txt. The trending glyph is Lucide's (public/licenses/lucide-static.txt).
-import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
+// The usage and context rows of the thread details card: a window's name and what is left of it, and a label, bar and
+// value in one line. Ported from T3 Code (ThreadDetailsUsage.tsx, ThreadDetailsSection.tsx and ThreadDetailsControl.tsx
+// at 146d4b69, public/licenses/t3-code-MIT.txt) as refurnish draws it (public/licenses/refurnish-MIT.txt).
 import { TooltipContent, TooltipRoot, TooltipTrigger } from "@rokartur/ui/tooltip";
 import { cn } from "cn";
 import { useEffect, useState, type ReactNode } from "react";
-import { ToolbarGlyph } from "./icon";
+import { Icon } from "./icon";
 import { useLocale } from "./internationalization";
 import { useDevicePreferences } from "./settings-store";
-import { ProviderMark } from "./usage-mark";
-import {
-  DEFAULT_PREFERENCES,
-  formatResetsIn,
-  providerLabel,
-  readPreferences,
-  savePreferences,
-  type Pace,
-} from "./usage-model";
-import { groupSummary, limitReading, upcoming, type CardLimit, type Reading, type Tone } from "./thread-usage-model";
+import { ROW } from "./thread-details-section";
+import { DEFAULT_PREFERENCES, formatResetsIn, readPreferences, savePreferences, type Pace } from "./usage-model";
+import { limitReading, upcoming, type CardLimit, type Reading, type Tone } from "./thread-usage-model";
 
 const PACE: Record<Pace, string> = { ahead: "Ahead of pace", on: "On pace", under: "Under pace" };
-const MARK_COLOR: Record<string, string> = { anthropic: "text-[#d97757]", antigravity: "text-[#5b87bf]" };
 const HOVER = "hover:bg-black/[0.035] focus-visible:[--focus-outline-offset:-2px] dark:hover:bg-white/[0.08]";
 const valueColor = (tone: Tone) =>
   tone === "error" ? "text-danger" : tone === "warning" ? "text-warning" : "text-foreground";
@@ -45,103 +35,36 @@ export function DetailsSection({ label, children }: { label: string; children: R
   );
 }
 
-const COLLAPSED = "ade:thread-details:collapsed-limits:";
-function readCollapsed(id: string): boolean | null {
-  try {
-    const value = localStorage.getItem(COLLAPSED + id);
-    return value === null ? null : value === "1";
-  } catch {
-    return null;
-  }
-}
-function saveCollapsed(id: string, collapsed: boolean) {
-  try {
-    localStorage.setItem(COLLAPSED + id, collapsed ? "1" : "0");
-  } catch {
-    // A blocked store keeps the choice while the card stays open.
-  }
-}
-
-/** One account's limits. `id` is what the open state is kept by; `account` names a source other than the agent. */
-export function LimitGroup({
-  id,
-  provider,
+/** One account's limits, a row for each window. `account` names a source other than the agent. */
+export function LimitRows({
   account,
   limits,
   openUsage,
 }: {
-  id: string;
-  provider: string;
   account?: string;
   limits: readonly CardLimit[];
   openUsage?: () => void;
 }) {
   const now = useMinute();
   const { usageLimitsShowUsed: showUsed } = useDevicePreferences();
-  const [saved, setSaved] = useState(() => readCollapsed(id));
-  const readings = limits.map((limit) => limitReading(limit, now, showUsed)).filter((reading) => reading !== null);
-  if (!readings.length) return null;
-  const { weekly, shown, overflow } = groupSummary(readings);
-  const open = !(saved ?? !!weekly);
-  return (
-    <Collapsible
-      open={open}
-      onOpenChange={(next: boolean) => {
-        setSaved(!next);
-        saveCollapsed(id, !next);
-      }}
-      className="min-w-0"
-    >
-      <CollapsibleTrigger
-        className={cn(
-          "group/limits flex h-8 w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium whitespace-nowrap text-foreground/80 outline-none transition-[scale] active:scale-[0.97]",
-          HOVER,
-        )}
-      >
-        <ProviderMark provider={provider} className={cn("size-4 shrink-0", MARK_COLOR[provider])} />
-        <span className="flex min-w-0 items-baseline gap-1.5">
-          <span className="truncate">{providerLabel(provider)}</span>
-          {weekly && !open && <span className="truncate text-xs font-normal text-muted">{weekly.limit.label}</span>}
-          {account && <span className="truncate text-xs font-normal text-muted">{account}</span>}
-        </span>
-        <span className="ms-auto flex shrink-0 items-center gap-2">
-          {!open && (
-            <span className={cn("flex items-center text-xs tabular-nums", weekly ? "gap-1.5" : "gap-3")}>
-              {shown.map(({ limit, displayed, tone }) => (
-                <span key={limit.id} className={valueColor(tone)}>
-                  {!weekly && <span className="sr-only">{limit.label} </span>}
-                  {displayed}%
-                </span>
-              ))}
-              {overflow > 0 && <span className="text-muted">+{overflow}</span>}
-              <span className="sr-only">{showUsed ? "Used" : "Left"}</span>
-            </span>
-          )}
-          <ToolbarGlyph
-            name="chevron-down"
-            className={cn("size-4 transition-transform motion-reduce:transition-none", !open && "-rotate-90")}
-          />
-        </span>
-      </CollapsibleTrigger>
-      <CollapsiblePanel className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-200 motion-reduce:transition-none data-ending-style:h-0 data-starting-style:h-0">
-        <div className="mx-px flex flex-wrap gap-x-3 gap-y-1 px-2.5 pt-0.5">
-          {readings.map((reading) => (
-            <LimitTile
-              key={reading.limit.id}
-              reading={reading}
-              now={now}
-              showUsed={showUsed}
-              account={account}
-              openUsage={openUsage}
-            />
-          ))}
-        </div>
-      </CollapsiblePanel>
-    </Collapsible>
-  );
+  return limits.map((limit) => {
+    const reading = limitReading(limit, now, showUsed);
+    return (
+      reading && (
+        <LimitRow
+          key={limit.id}
+          reading={reading}
+          now={now}
+          showUsed={showUsed}
+          account={account}
+          openUsage={openUsage}
+        />
+      )
+    );
+  });
 }
 
-function LimitTile({
+function LimitRow({
   reading,
   now,
   showUsed,
@@ -155,14 +78,14 @@ function LimitTile({
   openUsage?: () => void;
 }) {
   const { time, formattingLocale } = useLocale();
-  const { limit, displayed, tick, timeLeft, resetsAt, pace, ahead, tone } = reading;
-  const value = `${displayed}% ${showUsed ? "used" : "left"}`;
+  const { limit, displayed, timeLeft, resetsAt, pace, tone } = reading;
+  const unit = showUsed ? "used" : "left";
+  const value = `${displayed}% ${unit}`;
   const details = [
     account,
     pace && timeLeft !== null && `${PACE[pace]} · ${timeLeft}% of the window left`,
     resetsAt !== null && `Resets ${formatResetsIn(resetsAt, now)} · ${upcoming(resetsAt, now, time, formattingLocale)}`,
   ].filter((detail) => !!detail);
-  const wide = limit.label.length > 9 || limit.label.includes("·");
   return (
     <TooltipRoot>
       <TooltipTrigger>
@@ -175,36 +98,15 @@ function LimitTile({
             openUsage();
           }}
           aria-label={[`${limit.label}: ${value}`, ...details].join(". ")}
-          className={cn(
-            "relative isolate flex min-h-8 min-w-[min(7rem,100%)] grow items-center justify-between gap-1 rounded-md px-2 py-1 text-left text-foreground/80 outline-none hover:text-foreground active:bg-black/[0.06] dark:active:bg-white/[0.12]",
-            HOVER,
-            !openUsage && "cursor-default",
-            wide ? "basis-full" : "basis-[45%]",
-          )}
+          className={cn(ROW, !openUsage && "cursor-default")}
         >
-          <span
-            aria-hidden
-            className="pointer-events-none absolute inset-0 -z-10 overflow-hidden rounded-[inherit] bg-foreground/[0.035] dark:bg-foreground/[0.055]"
-          >
-            <span
-              className={cn(
-                "absolute inset-y-0 start-0",
-                tone === "error" ? "bg-danger/15" : tone === "warning" ? "bg-warning/15" : "bg-foreground/10",
-              )}
-              style={{ width: `${displayed}%` }}
-            />
-            {tick !== null && (
-              <span
-                data-pace-tick
-                className="absolute inset-y-0 w-px border-y-5 border-foreground/50"
-                style={{ insetInlineStart: `clamp(3px, ${tick}%, calc(100% - 4px))` }}
-              />
-            )}
+          <Icon name={limit.weekly ? "calendar" : "clock"} className="size-4 shrink-0 text-muted" />
+          <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+            <span className="truncate">{limit.label}</span>
+            {account && <span className="truncate text-xs font-normal text-muted">{account}</span>}
           </span>
-          <span className="min-w-0 wrap-anywhere">{limit.label}</span>
-          <span className={cn("inline-flex shrink-0 items-center gap-0.5 font-medium tabular-nums", valueColor(tone))}>
-            {ahead && <TrendingUp />}
-            {displayed}%
+          <span className="shrink-0 font-normal text-muted tabular-nums">
+            <span className={cn("font-medium", valueColor(tone))}>{displayed}%</span> {unit}
           </span>
         </button>
       </TooltipTrigger>
@@ -230,33 +132,16 @@ export function RowTooltip({
   );
 }
 
-function TrendingUp() {
-  return (
-    <svg
-      aria-hidden
-      viewBox="0 0 24 24"
-      className="size-3"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M16 7h6v6" />
-      <path d="m22 7-8.5 8.5-5-5L2 17" />
-    </svg>
-  );
-}
-
 /** Rows whose labels, bars and values line up. */
 export function UsageRows({ children }: { children: ReactNode }) {
-  return <div className="grid grid-cols-[auto_minmax(1.5rem,1fr)_auto] gap-x-3 text-xs">{children}</div>;
+  return <div className="grid grid-cols-[auto_minmax(1.5rem,1fr)_auto] gap-x-3 text-[13px]">{children}</div>;
 }
 
 const nearlyFull = (percent: number): Tone => (percent >= 90 ? "error" : percent >= 80 ? "warning" : null);
 
 /** One label, bar and value inside `UsageRows`. Without a `tone` the bar takes the one of how full it is. */
 export function UsageRow({
+  icon,
   label,
   percent,
   value,
@@ -264,6 +149,7 @@ export function UsageRow({
   details,
   tone = nearlyFull(percent),
 }: {
+  icon?: ReactNode;
   label: string;
   percent: number;
   value: string;
@@ -283,11 +169,14 @@ export function UsageRow({
           aria-valuenow={percent}
           aria-valuetext={[title, ...details].join(". ")}
           className={cn(
-            "col-span-3 grid h-6 cursor-default grid-cols-subgrid items-center rounded-lg px-2.5 font-normal outline-none",
+            "col-span-3 grid h-8 cursor-default grid-cols-subgrid items-center rounded-lg px-2.5 font-normal outline-none",
             HOVER,
           )}
         >
-          <span className="max-w-28 truncate text-muted">{label}</span>
+          <span className="flex max-w-32 items-center gap-2.5 font-medium text-foreground/80">
+            {icon}
+            <span className="truncate">{label}</span>
+          </span>
           <span className="relative h-[3px] rounded-full bg-muted/30 dark:bg-muted/20 forced-colors:outline">
             {percent > 0 && (
               <span

@@ -2,8 +2,11 @@ import { useEffect } from "react";
 import { onRecords } from "./live";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { sessionAction, sidebar } from "./ipc";
-import { openRequest, type LiveThread } from "./thread";
-import { TranscriptNow, TranscriptStatusLine } from "./transcript-status";
+import { callsOf, openRequest, type LiveThread, type Row } from "./thread";
+import { ActivityPill } from "./activity-pill";
+import { Icon } from "./icon";
+import { kindIcon } from "./tool-preview";
+import { TurnClock } from "./transcript-status";
 
 // Observe the unfiltered sidebar query held by the workspace, including rows in folded shelves.
 const view = { by_project: false, folded: [], query: "" };
@@ -44,18 +47,29 @@ export function ThreadNow({ id, current, connected }: { id: string; current: Liv
   if (thread.offline) return null;
   return (
     <>
-      {connected && goal.data && (
-        <TranscriptStatusLine label={`Goal ${goal.data.status}`} detail={goal.data.objective} />
-      )}
-      {request ? (
-        <TranscriptStatusLine
-          label={request.kind === "permission" ? "Waiting for approval" : "Waiting for your answer"}
-        />
-      ) : working && last?.kind === "footer" && last.ended === null ? (
-        <TranscriptNow since={last.started} />
+      {connected && goal.data && <ActivityPill label={`Goal ${goal.data.status}`} detail={goal.data.objective} />}
+      {/* An open request has a pill of its own, on the composer. */}
+      {request ? null : working && last?.kind === "footer" && last.ended === null ? (
+        <ActivityPill icon="loader" label="Working" detail={<TurnClock since={last.started} />}>
+          <RecentCalls rows={thread.rows.slice(last.start)} />
+        </ActivityPill>
       ) : !working && waiting.data && !thread.failed ? (
-        <TranscriptStatusLine label="Waiting for background work" />
+        <ActivityPill icon="clock" label="Waiting for background work" />
       ) : null}
     </>
   );
+}
+
+const RECENT = 5;
+
+/** The turn's last tool calls, the newest at the end, beside the label. */
+function RecentCalls({ rows }: { rows: Row[] }) {
+  const calls = rows.flatMap(callsOf).slice(-RECENT);
+  if (!calls.length) return <p className="activity-pill-row text-muted">No tool calls yet</p>;
+  return calls.map((call) => (
+    <div key={call.id} className="activity-pill-row">
+      <Icon name={kindIcon(call.kind)} className="size-3.5 text-muted" />
+      <span className={call.status === "failed" ? "text-danger" : undefined}>{call.title}</span>
+    </div>
+  ));
 }

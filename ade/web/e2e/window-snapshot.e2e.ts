@@ -695,7 +695,7 @@ test("VOX-12: a snapshot never enters a remote draft, it opens a separate local 
     await expect(attached(page, /snapshot-\d+\.png/)).toHaveCount(1);
     await expect(attached(page, /snapshot-\d+\.md/)).toHaveCount(1);
     await expect(chat).not.toHaveAttribute("data-thread", "capture");
-    await page.getByRole("complementary", { name: "Sessions" }).getByRole("button", { name: "Go back" }).click();
+    await page.getByRole("button", { name: "Go back" }).click();
     await expect(chat).toHaveAttribute("data-thread", "capture");
     await expect(attached(page, /snapshot-\d+\.(png|md)/)).toHaveCount(0);
   } finally {

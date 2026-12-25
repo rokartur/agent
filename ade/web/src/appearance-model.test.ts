@@ -33,7 +33,7 @@ const env = (patch: Partial<Env> = {}): Env => ({
 });
 
 describe("A-01 defaults", () => {
-  test("an empty or unknown value is the defaults T3 Code ships", () => {
+  test("an empty or unknown value is the defaults", () => {
     expect(normalizeSettings(undefined)).toEqual(DEFAULT_SETTINGS);
     expect(normalizeSettings("x")).toEqual(DEFAULT_SETTINGS);
     expect(normalizeSettings([])).toEqual(DEFAULT_SETTINGS);
@@ -43,7 +43,7 @@ describe("A-01 defaults", () => {
       glass: 80,
       chatWidth: "comfortable",
       sharedPanelWidth: false,
-      persistComposerContextStrip: false,
+      persistComposerContextStrip: true,
       panelAnimationMs: 0,
       environmentIdentification: "artwork",
       fontSizeInterface: 16,
@@ -74,19 +74,19 @@ describe("the background of an empty session", () => {
 });
 
 describe("A-11 composer context", () => {
-  test("the branch and worktree controls stay under a started thread's composer only when the save says so", () => {
+  test("the branch and worktree controls stay under a started thread's composer unless the save says otherwise", () => {
     expect(normalizeSettings({ persistComposerContextStrip: true }).persistComposerContextStrip).toBe(true);
     expect(normalizeSettings({ persistComposerContextStrip: false }).persistComposerContextStrip).toBe(false);
-    // A save from before the setting, and one that holds anything but a boolean: off, as T3 Code ships it.
-    expect(normalizeSettings({ sharedPanelWidth: true }).persistComposerContextStrip).toBe(false);
+    // A save from before the setting, and one that holds anything but a boolean: on.
+    expect(normalizeSettings({ sharedPanelWidth: true }).persistComposerContextStrip).toBe(true);
     for (const bad of ["true", 1, null, {}, [], NaN])
-      expect(normalizeSettings({ persistComposerContextStrip: bad }).persistComposerContextStrip).toBe(false);
+      expect(normalizeSettings({ persistComposerContextStrip: bad }).persistComposerContextStrip).toBe(true);
   });
 
   test("it is written and read back with the other settings", () => {
-    const text = writeStored({ settings: { ...DEFAULT_SETTINGS, persistComposerContextStrip: true }, themes: [] }, {});
-    expect(JSON.parse(text).settings.persistComposerContextStrip).toBe(true);
-    expect(readStored(text).settings).toEqual({ ...DEFAULT_SETTINGS, persistComposerContextStrip: true });
+    const text = writeStored({ settings: { ...DEFAULT_SETTINGS, persistComposerContextStrip: false }, themes: [] }, {});
+    expect(JSON.parse(text).settings.persistComposerContextStrip).toBe(false);
+    expect(readStored(text).settings).toEqual({ ...DEFAULT_SETTINGS, persistComposerContextStrip: false });
   });
 });
 

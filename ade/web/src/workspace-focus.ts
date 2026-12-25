@@ -49,7 +49,7 @@ export function useWorkspaceFocus() {
     const overlay = document.querySelector<HTMLElement>(settings);
     const order =
       overlay && visible(overlay)
-        ? [".settings-nav", ".settings-main"]
+        ? [sidebar, ".settings-nav", ".settings-main"]
         : [sidebar, conversation, composer, '[data-tab-content]:not([data-tab-content="chat"])'];
     const stops = order
       .flatMap((selector) => Array.from(document.querySelectorAll<HTMLElement>(selector)))

@@ -232,6 +232,8 @@ test.describe("color scheme and themes", () => {
 
   test("a pointer left over a theme does not try it on when a dialog closes over it", async ({ session }) => {
     const { page } = session;
+    // The card that is brought in must not move Ocean to another row.
+    await page.setViewportSize({ width: 1440, height: 900 });
     await choose(page, "Color scheme", "Light");
     const ocean = card(page, "ocean");
     const under = () =>
@@ -688,14 +690,14 @@ test.describe("layout", () => {
     await expect(backdrop).toHaveCount(0);
   });
 
-  test("composer context: off as shipped and behind Advanced, switched by pointer and by keyboard, undone, kept and reset", async ({
+  test("composer context: on as shipped and behind Advanced, switched by pointer and by keyboard, undone, kept and reset", async ({
     session,
   }) => {
     let { page } = session;
     const keep = () =>
       appearance(page).getByRole("switch", { name: "Keep composer context visible in active threads", exact: true });
     const kept = async () => (await saved(page))?.settings.persistComposerContextStrip;
-    // T3 Code ships it off, and nothing is saved before the first change.
+    // Nothing is saved before the first change.
     expect(await kept()).toBeUndefined();
     await expect(keep()).toBeHidden();
     await advanced(page, "Layout and motion").click();
@@ -704,38 +706,38 @@ test.describe("layout", () => {
     await expect(
       row.getByText("Keep branch and worktree controls below the composer after a thread starts.", { exact: true }),
     ).toBeVisible();
-    await expect(keep()).toHaveAttribute("aria-checked", "false");
+    await expect(keep()).toHaveAttribute("aria-checked", "true");
 
     await keep().click();
-    await expect(keep()).toHaveAttribute("aria-checked", "true");
-    expect(await kept()).toBe(true);
+    await expect(keep()).toHaveAttribute("aria-checked", "false");
+    expect(await kept()).toBe(false);
 
     // By keyboard, and each change is a step undo and redo walk.
     await keep().focus();
     await page.keyboard.press("Space");
-    await expect(keep()).toHaveAttribute("aria-checked", "false");
-    expect(await kept()).toBe(false);
+    await expect(keep()).toHaveAttribute("aria-checked", "true");
+    expect(await kept()).toBe(true);
     const mod = await modifier(page);
     await page.keyboard.press(`${mod}+KeyZ`);
-    await expect(keep()).toHaveAttribute("aria-checked", "true");
-    await page.keyboard.press(`${mod}+KeyZ`);
     await expect(keep()).toHaveAttribute("aria-checked", "false");
+    await page.keyboard.press(`${mod}+KeyZ`);
+    await expect(keep()).toHaveAttribute("aria-checked", "true");
     await page.keyboard.press(`${mod}+Shift+KeyZ`);
-    await expect(keep()).toHaveAttribute("aria-checked", "true");
-    expect(await kept()).toBe(true);
-
-    page = await session.restart();
-    expect(await kept()).toBe(true);
-    await expect(keep()).toBeHidden();
-    await advanced(page, "Layout and motion").click();
-    await expect(keep()).toHaveAttribute("aria-checked", "true");
-
-    await appearance(page).getByRole("button", { name: "Reset layout and motion" }).click();
     await expect(keep()).toHaveAttribute("aria-checked", "false");
     expect(await kept()).toBe(false);
-    await appearance(page).getByRole("button", { name: "Undo" }).click();
+
+    page = await session.restart();
+    expect(await kept()).toBe(false);
+    await expect(keep()).toBeHidden();
+    await advanced(page, "Layout and motion").click();
+    await expect(keep()).toHaveAttribute("aria-checked", "false");
+
+    await appearance(page).getByRole("button", { name: "Reset layout and motion" }).click();
     await expect(keep()).toHaveAttribute("aria-checked", "true");
     expect(await kept()).toBe(true);
+    await appearance(page).getByRole("button", { name: "Undo" }).click();
+    await expect(keep()).toHaveAttribute("aria-checked", "false");
+    expect(await kept()).toBe(false);
   });
 
   test("chat width reaches the conversation and the composer", async ({ session }) => {

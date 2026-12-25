@@ -164,7 +164,7 @@ test("CHAT-62 /goal keeps working after a turn, pauses mid-stream, resumes and r
     for (const turn of model.requests.slice(-2))
       expect(JSON.stringify(turn.messages.at(-1))).toContain("Continue working toward the goal: " + objective);
     await expect(line.filter({ hasText: "Goal active" })).toContainText(objective);
-    await expect(line.filter({ hasText: "Working for" })).toHaveCount(1);
+    await expect(line.filter({ hasText: "Working" })).toHaveCount(1);
     await status("Goal (active): " + objective);
     await expect(goal.locator("pre")).toContainText(/Tokens used: [1-9]/);
     await capture(page, "goal-active");

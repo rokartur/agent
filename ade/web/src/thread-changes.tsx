@@ -48,7 +48,7 @@ export function ThreadChanges({ session, open }: { session: string; open: () => 
       <Icon name="file-text" className="size-4 shrink-0 text-muted" />
       <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
         <span className="shrink-0">Changes</span>
-        <span className="truncate font-normal text-muted">{base}</span>
+        {data.base !== null && <span className="truncate font-normal text-muted">{base}</span>}
         <span className="ms-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums">
           <span className={total.additions ? ADDED : "text-muted"}>+{short(total.additions)}</span>
           <span className={total.deletions ? REMOVED : "text-muted"}>-{short(total.deletions)}</span>

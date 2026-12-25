@@ -429,7 +429,7 @@ test("CHAT-19: Stop during cold launch holds the next prompt until Resume", asyn
   await composer.fill("hold");
   await composer.press("Enter");
   await expect(thread.getByRole("button", { name: "Stop" })).toBeVisible();
-  await expect(app.page.locator('[data-session="t"]')).toContainText("Working");
+  await expect(app.page.locator('[data-session="t"]').getByRole("img", { name: "Working" })).toBeVisible();
   await composer.fill("next");
   await composer.press("Enter");
   await expect(thread.getByRole("list", { name: "Queued messages" })).toHaveText(/next/);
@@ -1102,7 +1102,8 @@ for (const git of [true, false]) {
     await field.press("Enter");
     await expect(thread.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
     const workspace = thread.locator(".composer-meta").getByRole("button", { name: /^Choose workspace/ });
-    await expect(workspace).toHaveCount(0);
+    if (git) await expect(workspace).toHaveAccessibleName("Choose workspace, pear");
+    else await expect(workspace).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+Comma");
     const settings = page.getByRole("region", { name: "Settings" });
     await settings
@@ -1112,8 +1113,7 @@ for (const git of [true, false]) {
     await settings.getByRole("region", { name: "Layout and motion", exact: true }).locator("summary").click();
     await settings.getByRole("switch", { name: "Keep composer context visible in active threads" }).click();
     await settings.locator(".settings-close").click();
-    if (git) await expect(workspace).toHaveAccessibleName("Choose workspace, pear");
-    else await expect(workspace).toHaveCount(0);
+    await expect(workspace).toHaveCount(0);
     await expect(thread.getByRole("alert")).toHaveCount(0);
     await app.quit();
   });
@@ -1281,12 +1281,12 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   await expect(option("Plan")).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
   await expect(field).toHaveValue("keep me");
-  for (const [button, size] of [
-    [compact, 28],
-    [thread.locator(".composer-primary").last(), 32],
+  for (const [button, width, height] of [
+    [compact, 28, 24],
+    [thread.locator(".composer-primary").last(), 32, 32],
   ] as const) {
-    await expect(button).toHaveCSS("width", size + "px");
-    await expect(button).toHaveCSS("height", size + "px");
+    await expect(button).toHaveCSS("width", width + "px");
+    await expect(button).toHaveCSS("height", height + "px");
   }
   await app.quit();
 });

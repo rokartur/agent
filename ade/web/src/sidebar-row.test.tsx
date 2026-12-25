@@ -13,7 +13,6 @@ import {
   GroupHeader,
   MoreButton,
   ProjectMark,
-  rowStatus,
   ShelfHeader,
   ThreadCard,
   type RowHandlers,
@@ -139,19 +138,17 @@ describe("a thread's status (BAR-26)", () => {
     }
   });
 
-  it("names what the thread waits on, as T3 Code's top-right slot", () => {
-    const label = (status: Row["status"], woke = false) => rowStatus(thread("a", { status }), woke)?.label ?? null;
-    expect(label("working")).toBe("Working");
-    expect(label("starting")).toBe("Starting");
-    expect(label("waiting")).toBe("Waiting");
-    expect(label("needs_you")).toBe("Needs you");
-    expect(label("failed")).toBe("Failed");
-    expect(label("done")).toBe("Done");
-    expect(label("idle")).toBeNull();
-    expect(label("asleep")).toBeNull();
-    expect(label("idle", true)).toBe("Woke");
-    // A turn that fails or needs the user outranks the wake that let it back.
-    expect(label("failed", true)).toBe("Failed");
+  it("shows a wake in the glyph's place, unless the turn runs, failed or needs the user", () => {
+    const woke = (status: Row["status"]) => card(thread("a", { status }), { woke: true }).includes('aria-label="Woke"');
+    expect(woke("idle")).toBe(true);
+    expect(woke("done")).toBe(true);
+    expect(woke("failed")).toBe(false);
+    expect(woke("working")).toBe(false);
+  });
+
+  it("says on the second line what the thread waits for, else its project", () => {
+    expect(text(card(thread("a", { status: "needs_you", state: "npm run db:reset" })))).toContain("npm run db:reset");
+    expect(text(card(thread("a", { status: "needs_you", state: "Needs you" })))).toContain("repo");
   });
 
   it("counts time as core does: now, minutes, hours, days", () => {
@@ -179,11 +176,10 @@ describe("a thread's card (BAR-26, BAR-63)", () => {
     expect(card(thread("a"), { handlers: active })).toContain('aria-label="High resource use"');
     expect(card(thread("b"), { handlers: active })).not.toContain('aria-label="High resource use"');
   });
-  it("puts the status in the time's place while there is one", () => {
+  it("shows the status and the time together", () => {
     const markup = card(thread("a", { status: "working", ago: "1m" }));
-    expect(text(markup)).toContain("Working");
     expect(markup).toContain('data-status="working"');
-    expect(markup).not.toContain(">1m<");
+    expect(text(markup)).toContain("1m");
   });
 
   it("marks a picked row pressed and leaves the open one current", () => {
@@ -194,7 +190,6 @@ describe("a thread's card (BAR-26, BAR-63)", () => {
 
   it("offers Snooze and Settle on hover in Active, Un-settle in Settled and Wake in Snoozed", () => {
     expect(buttons(card(thread("a")))).toEqual(["Snooze thread", "Settle thread"]);
-    expect(text(card(thread("a")))).toContain("Settle");
     expect(buttons(card(thread("a", { section: "settled" }), { section: "settled" }))).toEqual(["Un-settle thread"]);
     expect(
       buttons(
@@ -209,7 +204,7 @@ describe("a thread's card (BAR-26, BAR-63)", () => {
     const snoozed = thread("a", { section: "snoozed" }, { sidebar: { snoozedUntil: INDEFINITE_SNOOZE_UNTIL } });
     expect(text(card(snoozed, { section: "snoozed" }))).toContain("Until woken");
     const woke = card(thread("a"), { woke: true });
-    expect(text(woke)).toContain("Woke");
+    expect(woke).toContain('aria-label="Woke"');
     expect(buttons(woke)).toContain("Woke from snooze");
   });
 
@@ -243,14 +238,8 @@ describe("a thread's card (BAR-26, BAR-63)", () => {
     expect(card(thread("a", { section: "settled" }), { section: "settled" })).toContain('data-section="settled"');
   });
 
-  it("names this machine on a local thread's bottom line, the host on an attached one, and the agent", () => {
-    const local = card(thread("a", { agent: "codex" }), { machine: "artur’s Mac Studio" });
-    expect(text(local)).toContain("artur’s Mac Studio");
-    expect(local).toContain('title="codex"');
-    const attached = card(thread("a", {}, { host: "studio" }), { machine: "artur’s Mac Studio" });
-    expect(text(attached)).toContain("studio");
-    expect(text(attached)).not.toContain("Mac Studio");
-    // Before the machine's name is known the line keeps its height with nothing on it.
+  it("names the machine only on a thread from another one", () => {
+    expect(text(card(thread("a", {}, { host: "studio" })))).toContain("studio");
     expect(card(thread("a"))).not.toContain("sb-environment");
   });
 
@@ -422,7 +411,7 @@ describe("headings", () => {
   });
 
   it("the drag boundaries and the paging button", () => {
-    expect(text(html(<Boundary label="Pinned" target={false} />))).toBe("Pinned");
+    expect(text(html(<Boundary count={3} label="Pinned" target={false} />))).toBe("Pinned 3");
     expect(buttons(html(<MoreButton label="Show 25 more" onClick={noop} />))).toEqual(["Show 25 more"]);
   });
 });

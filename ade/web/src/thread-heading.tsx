@@ -78,7 +78,7 @@ export function ThreadHeading({ session, menu, inline, create, actions, children
   };
   const title = (
     <SessionHover session={session}>
-      <h2 className="min-w-0 truncate" dir="auto">
+      <h2 className="min-w-[1ch] truncate" dir="auto">
         {name}
       </h2>
     </SessionHover>

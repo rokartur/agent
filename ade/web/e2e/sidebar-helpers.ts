@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { expect, newHome, readIndex, seedIndex, type Launch } from "./app";
+import { expect, newHome, readIndex, seedIndex, test, type Launch } from "./app";
 
 /** An index record of a session in `cwd`; `updated` orders the list, newest first. */
 export const session = (cwd: string, id: string, updated: number, more: Record<string, unknown> = {}) => ({
@@ -13,6 +13,23 @@ export const session = (cwd: string, id: string, updated: number, more: Record<s
   updated,
   command: [],
   ...more,
+});
+
+/** Lists the threads by attention, the view with the shelves and the groups. A start and a reload list by project. */
+export const byAttention = (page: Page) =>
+  page
+    .getByRole("button", { name: "Sort by attention", includeHidden: true })
+    .evaluate((button: HTMLButtonElement) => button.click());
+
+/** `test` for the suites about that view: every launch shows it. */
+export const attentionTest = test.extend<{ launch: Launch }>({
+  launch: async ({ launch }, use) => {
+    await use(async (...args) => {
+      const app = await launch(...args);
+      await byAttention(app.page);
+      return app;
+    });
+  },
 });
 
 /** Settings of the window store (`~/.agents/app/settings.json`), merged into what is there. */

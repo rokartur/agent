@@ -9,7 +9,7 @@ import { platformContext } from "./keys-context";
 import { useDevicePreferences } from "./settings-store";
 import { limitDisplay } from "./usage-model";
 import type { CardLimit } from "./thread-usage-model";
-import { LimitGroup } from "./thread-usage-rows";
+import { LimitRows } from "./thread-usage-rows";
 
 function useSources() {
   return useQuery({
@@ -134,7 +134,7 @@ export function UsageProviders() {
   );
 }
 
-type ThreadQuota = { instance?: string; provider?: string; openUsage?: () => void };
+type ThreadQuota = { instance?: string; openUsage?: () => void };
 
 const LENGTH: Record<string, string> = { session: "5h", weekly: "7d" };
 function quotaLimit(row: QuotaAccount["windows"][number]): CardLimit {
@@ -149,19 +149,19 @@ function quotaLimit(row: QuotaAccount["windows"][number]): CardLimit {
 }
 
 /** Every source on the usage page; with an `instance`, only that account's rows, as the thread details card draws them. */
-export function QuotaLimits({ instance, provider, openUsage }: ThreadQuota) {
+export function QuotaLimits({ instance, openUsage }: ThreadQuota) {
   const sources = useSources();
   return (
     <>
       {!instance && <UsageHubLimits />}
       {sources.data?.map((source) => (
-        <SourceLimits key={source.id} source={source} instance={instance} provider={provider} openUsage={openUsage} />
+        <SourceLimits key={source.id} source={source} instance={instance} openUsage={openUsage} />
       ))}
     </>
   );
 }
 
-function SourceLimits({ source, instance, provider, openUsage }: ThreadQuota & { source: QuotaSource }) {
+function SourceLimits({ source, instance, openUsage }: ThreadQuota & { source: QuotaSource }) {
   const { usageLimitsShowUsed } = useDevicePreferences();
   const query = useQuery({
     queryKey: ["quota-read", source.id],
@@ -185,10 +185,8 @@ function SourceLimits({ source, instance, provider, openUsage }: ThreadQuota & {
     return query.data
       .filter((account) => account.providerInstanceId === instance)
       .map((account) => (
-        <LimitGroup
+        <LimitRows
           key={account.id}
-          id={`${source.id}:${account.id}`}
-          provider={provider ?? instance}
           account={account.label}
           limits={account.windows.map(quotaLimit)}
           openUsage={openUsage}

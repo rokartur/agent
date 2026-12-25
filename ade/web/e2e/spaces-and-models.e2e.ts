@@ -141,16 +141,10 @@ test("a scope saved as a space narrows the sidebar in one click and survives a r
   const usage = card.getByRole("region", { name: "Usage limits" });
   const pace = card.getByRole("region", { name: "Speed and cache" });
   await expect(card).toBeVisible();
-  await expect(usage).toHaveCount(0);
   await expect(pace).toHaveCount(0);
   await card.getByRole("button", { name: "Customize thread details" }).click();
-  await page.getByRole("checkbox", { name: "Usage limits", exact: true }).click();
   await page.getByRole("checkbox", { name: "Speed and cache", exact: true }).click();
   await page.keyboard.press("Escape");
-  const group = usage.getByRole("button", { expanded: false });
-  await expect(group).toContainText("Weekly");
-  await expect(group).toContainText("20%");
-  await group.click();
   await expect(usage.getByRole("button", { name: /^Session: 58% left/ })).toBeVisible();
   await expect(usage.getByRole("button", { name: /^Weekly: 20% left/ })).toBeVisible();
   await expect(pace).toContainText("50 tok/s");

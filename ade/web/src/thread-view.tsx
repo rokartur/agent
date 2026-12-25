@@ -32,7 +32,6 @@ import { FindBar } from "./find-bar";
 import { Icon } from "./icon";
 import { PanelText } from "./panel-text";
 import { pushHooks } from "./push-hooks";
-import { PushHooks } from "./push-hooks-view";
 import { secretOutcome, secretRequest } from "./secret-request";
 import { sessions, type Tokens } from "./ipc";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -50,6 +49,7 @@ import { ReadAloudButton } from "./read-aloud-bar";
 import {
   findMatches,
   mentions,
+  openRequest,
   promptComments,
   type Call,
   type Mention,
@@ -72,7 +72,6 @@ import {
   isCurrent,
   isRunning,
   shellResult,
-  lastTurnError,
   openingRow,
   pinMode,
   promptsBefore,
@@ -100,7 +99,8 @@ import {
   type Picked,
 } from "./transcript-selection";
 import { transcriptPreferences, useDevicePreferences } from "./settings-store";
-import { duration, TurnErrorBanner, workingFor } from "./transcript-status";
+import { duration, workingFor } from "./transcript-status";
+import { Code, isDiff, kindIcon, ToolPreview } from "./tool-preview";
 import { widgetOfCall } from "./widgets-call";
 import { WidgetCallCard } from "./widgets-card";
 
@@ -182,9 +182,6 @@ type Props = {
    * as any later one; rows empty before are only not read yet, and the history that comes holds nothing. */
   loaded?: boolean;
 };
-
-/** Errors closed with "Dismiss error" stay closed for this window, by session and row. */
-const dismissedErrors = new Set<string>();
 
 /** A session's transcript: a virtualized list that follows new output while it is scrolled to the end. */
 export function ThreadView(props: Props) {
@@ -298,6 +295,7 @@ export function ThreadView(props: Props) {
   );
   const list = shown.rows;
   const running = useMemo(() => runningFrom(rows), [rows]);
+  const asked = openRequest(rows);
   const final = useMemo(() => finalReplies(rows, running), [rows, running]);
   const matches = useMemo(() => (find ? findMatches(list, find.query) : []), [list, find?.query]);
   const current = find ? matches[find.at] : undefined;
@@ -671,11 +669,6 @@ export function ThreadView(props: Props) {
       }))
     : [];
 
-  // CHAT-62: the error that ended the last turn, until it is dismissed.
-  const [, setDismissals] = useState(0);
-  const error = lastTurnError(rows);
-  const showError = error !== null && !dismissedErrors.has(`${session}:${error.id}`);
-
   // The agent's reports about Agent, each a row of the turn it was filed in, as T3 Code draws FeedbackRequestCard. They
   // sit outside every reply's `data-cite-source` and find skips them, so no quote, match or reading takes their text.
   const feedback = useFeedbackRequests(session);
@@ -798,7 +791,7 @@ export function ThreadView(props: Props) {
                       session={session}
                       openBrowser={openBrowser}
                       row={row}
-                      questionPending={row.kind === "question" && row.answer === null && at >= running}
+                      pending={(row.kind === "question" && row.answer === null && at >= running) || row === asked}
                       streaming={item.index === streamed}
                       streamingMode={streamingMode}
                       markdown={markdown}
@@ -846,15 +839,6 @@ export function ThreadView(props: Props) {
           frame={{ top: -viewport.top, height: window.innerHeight }}
           onPick={showRow}
         />
-        {showError && (
-          <TurnErrorBanner
-            text={error.text}
-            onDismiss={() => {
-              dismissedErrors.add(`${session}:${error.id}`);
-              setDismissals((count) => count + 1);
-            }}
-          />
-        )}
         {find && (
           <FindBar
             label="Find in thread"
@@ -1291,7 +1275,8 @@ type RowProps = Pick<Props, "allowLocalImages" | "cwd" | "session" | "openBrowse
   expanded: boolean;
   inlineDiffs: boolean;
   openKeys: string;
-  questionPending: boolean;
+  /** Its request waits over the composer, with all it asks. */
+  pending: boolean;
   toggle: (key: string) => void;
   folded: boolean;
   onFold?: (id: number) => void;
@@ -1352,7 +1337,7 @@ const RowView = memo(function RowView({
   expanded,
   inlineDiffs,
   openKeys,
-  questionPending,
+  pending,
   toggle,
   folded,
   onFold,
@@ -1568,6 +1553,13 @@ const RowView = memo(function RowView({
         </Card>
       );
     case "permission":
+      if (pending)
+        return (
+          <div className="flex items-center gap-2.5 px-1.5 py-0.5 text-sm">
+            <Icon name="triangle-alert" className="size-4 shrink-0 text-warning" />
+            Approval requested
+          </div>
+        );
       return (
         <Card>
           <CardHead icon="triangle-alert" iconClass="text-warning">
@@ -1579,7 +1571,7 @@ const RowView = memo(function RowView({
         </Card>
       );
     case "question": {
-      if (questionPending)
+      if (pending)
         return (
           <div className="flex items-center gap-2.5 px-1.5 py-0.5 text-sm">
             <Icon name="message-circle" className="size-4 shrink-0 text-secondary" />
@@ -1985,20 +1977,6 @@ function contentText(call: Call) {
     .join("");
 }
 
-function kindIcon(kind: string): IconName {
-  const icons: { [kind: string]: IconName } = {
-    read: "file-text",
-    edit: "replace",
-    delete: "delete",
-    move: "arrow-right",
-    search: "search",
-    execute: "square-terminal",
-    fetch: "globe",
-    think: "bot",
-  };
-  return icons[kind] ?? "settings-2";
-}
-
 function Disclosure({
   open,
   label,
@@ -2069,34 +2047,6 @@ function CallDetail({ call, onOpenDiff }: { call: Call; onOpenDiff?: (path: stri
         </p>
       )}
     </div>
-  );
-}
-
-function isDiff(item: unknown): item is Diff {
-  return (item as { type?: string }).type === "diff";
-}
-
-/** What a permission request is about: the command it runs or the diffs it makes. */
-function ToolPreview({ tool }: { tool: unknown }) {
-  const { content, rawInput } = (tool ?? {}) as { content?: unknown[]; rawInput?: { command?: unknown } };
-  const command = rawInput?.command;
-  const hooks = pushHooks(tool);
-  return (
-    <>
-      {hooks && <PushHooks hooks={hooks} />}
-      {typeof command === "string" && <Code>{`$ ${command}`}</Code>}
-      {(content ?? []).filter(isDiff).map((diff, ix) => (
-        <DiffPreview key={ix} diff={diff} />
-      ))}
-    </>
-  );
-}
-
-function Code({ children }: { children: string }) {
-  return (
-    <pre className="overflow-x-auto rounded-md bg-surface-muted p-2 font-mono text-xs whitespace-pre-wrap">
-      {children}
-    </pre>
   );
 }
 

@@ -1,4 +1,4 @@
-import { unfold } from "./sidebar-helpers";
+import { byAttention, unfold } from "./sidebar-helpers";
 import type { Page } from "@playwright/test";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -591,6 +591,7 @@ test("CHAT-62 BAR-29 /tasks inspects and stops a running background terminal aft
   await allow.click();
   await expect(replies(page).last()).toContainText("Report started.");
   await expect.poll(() => existsSync(pidFile)).toBe(true);
+  await byAttention(page);
   await unfold(page.getByTestId("sidebar-working-shelf-toggle"));
   await expect(chat(page).locator("[data-status-line]")).toHaveText("Waiting for background work");
   const thread = await chat(page).getAttribute("data-thread");

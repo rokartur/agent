@@ -8,7 +8,7 @@ it("keeps all 17 entries, appends the missing ones, and preserves future IDs and
   });
   expect(prefs.order).toHaveLength(17);
   expect(prefs.order.slice(0, 3)).toEqual(["context", "usage", "environment"]);
-  expect(prefs.encode(defaults).slice(0, 5)).toEqual(["unknown", "environment", "workspace", "future", "openIn"]);
+  expect(prefs.encode(defaults).slice(0, 5)).toEqual(["unknown", "environment", "openIn", "future", "workspace"]);
   expect(prefs.flags).toMatchObject({ future: false, unknown: true });
   expect(prefs.visible("context")).toBe(true);
 });
@@ -21,13 +21,6 @@ it("respects legacy usage, gives explicit item preferences priority and tolerate
   const prefs = readDetails({ threadDetailsItems: { environment: 0, usage: "no" }, threadDetailsOrder: 42 });
   expect(prefs.order).toEqual(defaults);
   expect(prefs.visible("environment")).toBe(true);
-  expect(prefs.visible("usage")).toBe(false);
-  expect(prefs.order.filter((id) => !prefs.visible(id))).toEqual([
-    "gitActions",
-    "tasks",
-    "usage",
-    "context",
-    "machineLoad",
-    "pace",
-  ]);
+  expect(prefs.visible("usage")).toBe(true);
+  expect(prefs.order.filter((id) => !prefs.visible(id))).toEqual(["gitActions", "tasks", "machineLoad", "pace"]);
 });

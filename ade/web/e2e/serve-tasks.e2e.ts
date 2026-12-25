@@ -7,7 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Page } from "@playwright/test";
 import { capture, chat, dialog, input, openSource, prompts, replies, submit } from "./serve-command-fixture";
 import { expect, test, type Shared } from "./serve-fixture";
-import { seedPrefs, sidebarOf, unfold } from "./sidebar-helpers";
+import { byAttention, seedPrefs, sidebarOf, unfold } from "./sidebar-helpers";
 
 const childPrompt = "Count this season's Bartlett pears.";
 const childAnswer = "The Bartlett report is in progress.";
@@ -344,6 +344,7 @@ test("BAR-29 /tasks inspects and cancels a schedule without affecting a running 
     await expect
       .poll(() => model.requests.some((request) => JSON.stringify(request.messages[0]?.content).includes(childPrompt)))
       .toBe(true);
+    await byAttention(page);
     await unfold(page.getByTestId("sidebar-working-shelf-toggle"));
     await expect(page.locator(`[data-session="${id}"]`)).toHaveAttribute("data-section", "working");
     const before = server.history();

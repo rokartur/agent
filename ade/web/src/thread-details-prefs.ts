@@ -9,13 +9,13 @@ import { notify } from "./add-project-toasts";
 
 export const items = {
   environment: "Environment",
-  workspace: "Local checkout or worktree",
   openIn: "Open in editor",
-  scripts: "Project scripts",
+  workspace: "Local checkout or worktree",
   branch: "Branch and pull request",
   gitActions: "Git actions",
   repositories: "Repositories",
   changes: "Changes",
+  scripts: "Project actions",
   servers: "Servers",
   automations: "Automations",
   lineage: "Lineage",
@@ -28,7 +28,7 @@ export const items = {
 } as const;
 export type Item = keyof typeof items;
 export const defaults = Object.keys(items) as Item[];
-const hidden = new Set<Item>(["gitActions", "tasks", "usage", "context", "machineLoad", "pace"]);
+const hidden = new Set<Item>(["gitActions", "tasks", "machineLoad", "pace"]);
 const known = (key: string): key is Item => Object.hasOwn(items, key);
 
 export function readDetails(raw: Record<string, unknown>) {

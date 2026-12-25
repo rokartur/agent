@@ -48,18 +48,19 @@ export function HeaderControls({
   panel,
   back,
   forward,
+  children,
 }: {
   panel: SidePanel;
   back?: () => void;
   forward?: () => void;
+  children: ReactNode;
 }) {
   return (
     <div className="sidebar-header" data-tauri-drag-region>
       <Tool label="Toggle main sidebar" icon="panel-left-close" onClick={panel.toggle} />
-      <span className="window-name" data-tauri-drag-region>
-        Agent
-      </span>
-      <HistoryControls back={back} forward={forward} />
+      {/* The window's title bar has them on a wide window. */}
+      {panel.compact && <HistoryControls back={back} forward={forward} />}
+      {children}
     </div>
   );
 }

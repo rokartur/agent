@@ -1,7 +1,13 @@
-import { openSource, replies, submit } from "./serve-command-fixture";
+import { openSource as openByProject, replies, submit } from "./serve-command-fixture";
 import { expect, test } from "./serve-fixture";
 import { invoke, readIndex, seedIndex } from "./app";
-import { lastRecord, rowMenu, seedPrefs, session, sidebarOf, unfold } from "./sidebar-helpers";
+import { byAttention, lastRecord, rowMenu, seedPrefs, session, sidebarOf, unfold } from "./sidebar-helpers";
+
+const openSource = async (...args: Parameters<typeof openByProject>) => {
+  const opened = await openByProject(...args);
+  await byAttention(opened.page);
+  return opened;
+};
 
 test("BAR-29 BAR-37 BAR-40 a working turn can be snoozed but not archived, and the ninth option is refused", async ({
   shared,
@@ -114,6 +120,7 @@ test("BAR-36 Never stays checked after both the server and the app restart", asy
   await app.quit();
   await shared.stopServer();
   const next = await shared.open();
+  await byAttention(next.page);
   await expect(next.page.getByTestId("chat")).toHaveAttribute("data-thread", id);
   await expect(replies(next.page).last()).toContainText("Original answer.");
   await next.page.getByRole("button", { name: /^Thread actions for / }).click();

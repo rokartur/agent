@@ -67,31 +67,6 @@ export const STATUS_LABELS: Record<Status, string> = {
   asleep: "Asleep",
 };
 
-export type RowStatus = {
-  label: string;
-  tone: "info" | "muted" | "attention" | "error" | "success";
-  status: Status | "woke";
-};
-
-/** The label that takes the time's place, as T3's `resolveThreadStatusPresentation`; null leaves the time. */
-export function rowStatus(row: Pick<ThreadRow, "status">, woke: boolean): RowStatus | null {
-  switch (row.status) {
-    case "working":
-      return { label: "Working", tone: "info", status: "working" };
-    case "starting":
-      return { label: "Starting", tone: "info", status: "starting" };
-    case "waiting":
-      return { label: "Waiting", tone: "muted", status: "waiting" };
-    case "needs_you":
-      return { label: "Needs you", tone: "attention", status: "needs_you" };
-    case "failed":
-      return { label: "Failed", tone: "error", status: "failed" };
-  }
-  if (woke) return { label: "Woke", tone: "info", status: "woke" };
-  if (row.status === "done") return { label: "Done", tone: "success", status: "done" };
-  return null;
-}
-
 /** `now`, `5m`, `3h`, `2d`: core's `ago`, for times the client keeps. */
 export function compactAgo(at: number, now: number) {
   const minutes = Math.max(0, Math.floor((now - at) / 60_000));
@@ -109,7 +84,7 @@ export function StatusGlyph({ status }: { status: Status }) {
     working: <Spinner />,
     starting: ring("sb-tone-strong"),
     needs_you: dot("sb-tone-warning"),
-    done: dot("sb-tone-success"),
+    done: dot("sb-tone-strong"),
     failed: dot("sb-tone-danger"),
     waiting: <Icon name="bell" className="size-3.5" />,
     idle: ring("sb-tone-muted"),
@@ -311,8 +286,6 @@ export type ThreadCardProps = {
   renaming: boolean;
   woke: boolean;
   projectIcon?: string | null;
-  /** This machine's name, which a local thread's bottom line shows as T3 Code's environment label. */
-  machine?: string | null;
   /** The group's color behind an outline row (`sidebarThreadGroupTint`). */
   tint?: string | null;
   lastInGroup?: boolean;
@@ -331,27 +304,23 @@ export type ThreadCardProps = {
 export function ThreadCard(props: ThreadCardProps) {
   const { row, section, variant, handlers, current } = props;
   const info = row.info;
-  const status = rowStatus(row, props.woke);
+  // A turn that runs, failed or needs the user outranks the wake that let it back.
+  const woke = props.woke && (row.status === "idle" || row.status === "asleep" || row.status === "done");
   const unsentDraft = !!info?.draft && !row.draft;
   const pinned = section === "pinned" || row.section === "pinned";
   const recede = recedes(row, { current, picked: props.picked, woke: props.woke });
-  const environment = info?.host ?? props.machine ?? null;
   const time =
     section === "snoozed"
       ? snoozeWakeLabel(info?.sidebar.snoozedUntil, props.now)
       : section === "settled" && typeof info?.sidebar.settledAt === "string"
         ? compactAgo(Date.parse(info.sidebar.settledAt), props.now)
         : row.ago;
-  const label = status ? (
-    <span className={cn("sb-status", `sb-tone-${status.tone}`)}>
-      {status.status === "woke" ? <Icon name="bell" className="size-3" /> : <StatusGlyph status={status.status} />}
-      {status.label}
+  const glyph = woke ? (
+    <span role="img" aria-label="Woke" className="sb-glyph sb-tone-info">
+      <Icon name="bell" className="size-3" />
     </span>
   ) : (
-    <span className="sb-time">
-      <StatusGlyph status={row.status} />
-      {time}
-    </span>
+    <StatusGlyph status={row.status} />
   );
   const sweep = (action: SweepAction) => (event: PointerEvent) => {
     if (event.button === 0) handlers.onSweepStart(row.id, action, event);
@@ -414,7 +383,6 @@ export function ThreadCard(props: ThreadCardProps) {
         onClick={stopped(() => handlers.onSettle(row.id))}
       >
         <Icon name="check" className="size-3.5" />
-        {variant === "card" && <span>Settle</span>}
       </button>
     </>
   );
@@ -451,23 +419,21 @@ export function ThreadCard(props: ThreadCardProps) {
       <Icon name="triangle-alert" className="size-3.5 text-warning" />
     </span>
   );
-  const meta = (
-    <>
-      {pressureMark}
-      {environment && (
-        <span className="sb-environment">
-          <Icon name="hard-drive" className="size-3.5" />
-          <span className="truncate">{environment}</span>
-        </span>
-      )}
-      {extraState && <span className="sb-state">{extraState}</span>}
-      <span className="sb-spacer" />
-      <AgentMark agent={row.agent} accent={row.info?.sidebar.agentAccent} />
-    </>
+  const environment = info?.host && (
+    <span className="sb-environment" title={info.host}>
+      <Icon name="hard-drive" className="size-3.5" />
+      <span className="truncate">{info.host}</span>
+    </span>
+  );
+  // What the thread waits for or failed on, else where it belongs.
+  const context = (
+    <span className="sb-project">
+      {extraState ?? (props.bot ? `${props.bot.name} · ${row.project_label}` : row.project_label)}
+    </span>
   );
   const slot = (
     <span className="sb-slot" data-controls={controls ? "true" : undefined}>
-      <span className="sb-slot-label">{label}</span>
+      <span className="sb-slot-label sb-time">{time}</span>
       {controls && <span className="sb-controls">{controls}</span>}
     </span>
   );
@@ -550,7 +516,7 @@ export function ThreadCard(props: ThreadCardProps) {
       </div>
     ) : null;
   if (variant !== "card") {
-    const multiline = variant === "outline" || !!props.multiline || !!review;
+    const multiline = variant === "outline" || !!props.multiline || !!review || !!extraState;
     return wrap(
       <div
         {...surface}
@@ -558,138 +524,128 @@ export function ThreadCard(props: ThreadCardProps) {
         className={cn("sb-row", multiline ? "sb-row-two" : "sb-row-one", variant === "folder" && "sb-row-folder")}
       >
         <div className="sb-line">
+          {glyph}
           {draftMark}
           {props.bot && <BotMark bot={props.bot} />}
           {pin}
+          {pressureMark}
           {title}
           {slot}
         </div>
-        {multiline && <div className="sb-line sb-meta">{meta}</div>}
+        {multiline && (
+          <div className="sb-line sb-meta">
+            {context}
+            <span className="sb-spacer" />
+            {environment}
+          </div>
+        )}
         {review}
       </div>,
     );
   }
-  if (props.rowLayout && Object.keys(props.rowLayout).length) {
-    const layout = resolveLayout(props.rowLayout);
-    const refs = (kind: string) =>
-      info?.links
-        .filter(([type]) => type === kind)
-        .map(([, number]) => "#" + number)
-        .join(", ");
-    const terminals = info?.sidebar.terminalCount;
-    const content = (token: string): ReactNode => {
-      const compact = token.endsWith(":compact");
-      switch (itemId(token)) {
-        case "title":
-          return <span className={cn("min-w-0 flex-1", token === "title:wrap" && "sb-wrap-title")}>{title}</span>;
-        case "time":
-          return slot;
-        case "spacer":
-          return <span className="sb-spacer" />;
-        case "projectIcon":
-          return <ProjectMark label={row.project_label} icon={props.projectIcon} scratch={row.monogram === null} />;
-        case "projectName":
-          return <span className="sb-project">{row.project_label}</span>;
-        case "agents":
-          return <AgentMark agent={row.agent} accent={info?.sidebar.agentAccent} />;
-        case "environment":
-          return (
-            environment && (
-              <span className="sb-environment" title={environment}>
-                <Icon name="hard-drive" className="size-3.5" />
-                {!compact && <span className="truncate">{environment}</span>}
-              </span>
-            )
-          );
-        case "branch":
-          return (
-            info?.branch && (
-              <span className="sb-environment" title={info.branch}>
-                <Icon name="git-branch" className="size-3.5" />
-                {!compact && <span className="truncate">{info.branch}</span>}
-              </span>
-            )
-          );
-        case "terminals":
-          return (
-            typeof terminals === "number" &&
-            terminals > 0 && (
-              <span className="inline-flex items-center gap-1">
-                <Icon name="square-terminal" className="size-3" />
-                {terminals}
-              </span>
-            )
-          );
-        case "subagents":
-          return row.childCount > 0 && <span>{row.childCount} subagents</span>;
-        case "pullRequest":
-          return review ?? refs("pr");
-        case "issues":
-          return refs("issue");
-      }
-    };
-    return wrap(
-      <div {...surface} data-testid="sidebar-row-card" className="sb-row sb-card">
-        {lines.map((line) => {
-          if (line === "hidden") return null;
-          const nodes = layout[line].map((token) => ({ token, node: content(token) }));
-          if (
-            line !== "top" &&
-            !layout.keep?.includes(line) &&
-            !nodes.some(({ token, node }) => token !== "spacer" && node)
+  const custom = !!props.rowLayout && Object.keys(props.rowLayout).length > 0;
+  const layout = resolveLayout(props.rowLayout ?? {});
+  const refs = (kind: string) =>
+    info?.links
+      .filter(([type]) => type === kind)
+      .map(([, number]) => "#" + number)
+      .join(", ");
+  const terminals = info?.sidebar.terminalCount;
+  const content = (token: string): ReactNode => {
+    const compact = token.endsWith(":compact");
+    switch (itemId(token)) {
+      case "title":
+        return <span className={cn("min-w-0 flex-1", token === "title:wrap" && "sb-wrap-title")}>{title}</span>;
+      case "time":
+        return slot;
+      case "spacer":
+        return <span className="sb-spacer" />;
+      case "projectIcon":
+        return props.bot ? (
+          <BotMark bot={props.bot} />
+        ) : (
+          <ProjectMark label={row.project_label} icon={props.projectIcon} scratch={row.monogram === null} />
+        );
+      case "projectName":
+        return context;
+      case "agents":
+        return <AgentMark agent={row.agent} accent={info?.sidebar.agentAccent} />;
+      case "environment":
+        return compact && info?.host ? (
+          <span className="sb-environment" title={info.host}>
+            <Icon name="hard-drive" className="size-3.5" />
+          </span>
+        ) : (
+          environment
+        );
+      case "branch":
+        return (
+          info?.branch && (
+            <span className="sb-environment" title={info.branch}>
+              <Icon name="git-branch" className="size-3.5" />
+              {!compact && <span className="truncate">{info.branch}</span>}
+            </span>
           )
-            return null;
-          return (
-            <div
-              key={line}
-              data-row-line={line}
-              className={cn(
-                "sb-line",
-                line === "top" ? "sb-top" : "sb-meta",
-                layout[line].some((t) => itemId(t) === "title") && "sb-title-line",
-              )}
-            >
-              {line === "top" && (
-                <>
-                  {draftMark}
-                  {pin}
-                  {pressureMark}
-                </>
-              )}
-              {nodes.map(({ node, token }, index) => (
-                <Fragment key={token + index}>{node}</Fragment>
-              ))}
-              {line === "top" && layout.hidden.some((t) => itemId(t) === "time") && controls && (
-                <span className="sb-slot" data-controls="true">
-                  <span className="sb-controls">{controls}</span>
-                </span>
-              )}
-            </div>
-          );
-        })}
-      </div>,
-    );
-  }
+        );
+      case "terminals":
+        return (
+          typeof terminals === "number" &&
+          terminals > 0 && (
+            <span className="inline-flex items-center gap-1">
+              <Icon name="square-terminal" className="size-3" />
+              {terminals}
+            </span>
+          )
+        );
+      case "subagents":
+        return row.childCount > 0 && <span>{row.childCount} subagents</span>;
+      case "pullRequest":
+        return review ?? refs("pr");
+      case "issues":
+        return refs("issue");
+    }
+  };
   return wrap(
     <div {...surface} data-testid="sidebar-row-card" className="sb-row sb-card">
-      <div className="sb-line sb-top">
-        <div className="sb-top-items">
-          {draftMark}
-          {props.bot ? (
-            <BotMark bot={props.bot} />
-          ) : (
-            <ProjectMark label={row.project_label} icon={props.projectIcon} scratch={row.monogram === null} />
-          )}
-          {pin}
-          <span className="sb-project">
-            {props.bot ? `${props.bot.name} · ${row.project_label}` : row.project_label}
-          </span>
-        </div>
-        {slot}
-      </div>
-      <div className="sb-line sb-title-line">{title}</div>
-      <div className="sb-line sb-meta">{meta}</div>
-      {review}
+      {lines.map((line) => {
+        if (line === "hidden") return null;
+        const nodes = layout[line].map((token) => ({ token, node: content(token) }));
+        if (
+          line !== "top" &&
+          !layout.keep?.includes(line) &&
+          !nodes.some(({ token, node }) => token !== "spacer" && node)
+        )
+          return null;
+        return (
+          <div
+            key={line}
+            data-row-line={line}
+            className={cn(
+              "sb-line",
+              line === "top" ? "sb-top" : "sb-meta",
+              layout[line].some((t) => itemId(t) === "title") && "sb-title-line",
+            )}
+          >
+            {line === "top" && (
+              <>
+                {glyph}
+                {draftMark}
+                {pin}
+                {pressureMark}
+              </>
+            )}
+            {nodes.map(({ node, token }, index) => (
+              <Fragment key={token + index}>{node}</Fragment>
+            ))}
+            {line === "top" && layout.hidden.some((t) => itemId(t) === "time") && controls && (
+              <span className="sb-slot" data-controls="true">
+                <span className="sb-controls">{controls}</span>
+              </span>
+            )}
+          </div>
+        );
+      })}
+      {!custom && review}
     </div>,
   );
 }
@@ -745,14 +701,11 @@ export function DraftRow({
         }}
       >
         {label !== row.title && <span className="sr-only">{row.title}</span>}
-        <div className="sb-line sb-top">
-          <div className="sb-top-items">
-            <span className="sb-pen" aria-hidden>
-              <Icon name="pencil" className="size-3" />
-            </span>
-            <ProjectMark label={row.project_label} icon={projectIcon} scratch={row.monogram === null} />
-            <span className="sb-project">{row.project_label}</span>
-          </div>
+        <div className="sb-line">
+          <span className="sb-glyph sb-pen" aria-hidden>
+            <Icon name="pencil" className="size-3" />
+          </span>
+          <span className="sb-title">{label}</span>
           <span className="sb-slot" data-controls="true">
             <span className="sb-slot-label" />
             <span className="sb-controls">
@@ -768,8 +721,9 @@ export function DraftRow({
             </span>
           </span>
         </div>
-        <div className="sb-line sb-title-line">
-          <span className="sb-title">{label}</span>
+        <div className="sb-line sb-meta">
+          <ProjectMark label={row.project_label} icon={projectIcon} scratch={row.monogram === null} />
+          <span className="sb-project">{row.project_label}</span>
         </div>
       </div>
     </div>
@@ -815,7 +769,6 @@ export function ShelfHeader({
       onClick={onToggle}
     >
       <span className="sb-shelf-label">{label}</span>
-      <span aria-hidden className="sb-rule sb-rule-hidden" />
       <span className="sb-count">{count}</span>
       <Chevron expanded={expanded} />
     </button>
@@ -954,12 +907,12 @@ export function GroupHeader(props: {
   );
 }
 
-/** Where Pinned ends and Active starts, shown while a row is dragged. */
-export function Boundary({ label, target }: { label: string; target: boolean }) {
+/** A section that does not fold: Pinned, Needs you or Idle. */
+export function Boundary({ label, count, target }: { label: string; count: number; target: boolean }) {
   return (
     <div className="sb-boundary" data-drop={target ? "true" : undefined}>
       <span>{label}</span>
-      <span aria-hidden className="sb-rule" />
+      {count > 0 && <span className="sb-count">{count}</span>}
     </div>
   );
 }

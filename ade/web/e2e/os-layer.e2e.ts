@@ -70,7 +70,7 @@ test("OPS-17: the sockets of a home with a long path still take a status", async
     env: { ...process.env, HOME: home, USERPROFILE: home },
   });
   expect(sent.status, sent.stderr).toBe(0);
-  await expect(row.locator(".sb-state")).toHaveText("Collecting pears");
+  await expect(row.locator(".sb-project")).toHaveText("Collecting pears");
   // The socket of `agent app` sits in the temporary folder, which moves to /tmp on macOS and Linux.
   if (process.platform === "win32") {
     const folder = readdirSync(join(home, "tmp")).find((name) => name.startsWith("agent-app-"));

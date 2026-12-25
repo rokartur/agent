@@ -210,6 +210,12 @@ main header button[aria-pressed="true"] {
 .welcome button:hover {
   background: var(--surface-muted);
 }
+/* Neutral, so that no accent here reads as the action to take. */
+.composer-wrap,
+.activity-pill {
+  --composer-stop: #d64545;
+  --focus-outline: color-mix(in srgb, var(--foreground) 45%, transparent);
+}
 .composer-wrap {
   padding: 8px 0 24px;
   width: var(--content-width);
@@ -218,10 +224,16 @@ main header button[aria-pressed="true"] {
 .chat-body[data-empty="true"] .composer-wrap {
   padding: 0;
 }
+/* One line: the add button, the field, the send group. A draft of several lines or with files takes the whole first row
+   and leaves the buttons the second. The grid places by row, since the kit keeps the field before the footer. */
 .composer-wrap [data-slot="prompt-input"] {
+  z-index: 1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: end;
   flex: none;
   gap: 0;
-  padding: 4px 4px 8px;
+  padding: 6px;
   border: 1px solid var(--composer-outline);
   border-radius: 16px;
   background: color-mix(in oklab, var(--surface-raised) var(--appearance-glass, 80%), transparent);
@@ -241,37 +253,65 @@ main header button[aria-pressed="true"] {
 :root[data-high-contrast="true"] .composer-wrap [data-slot="prompt-input"]:focus-within {
   border-color: var(--foreground);
 }
+.composer-wrap [data-slot="prompt-input"] > * {
+  grid-column: 1 / -1;
+}
 .composer-wrap [data-slot="prompt-input-body"] {
+  grid-area: 3 / 2 / auto / 3;
+  align-self: center;
   background: transparent;
   box-shadow: none;
-  padding: 8px 8px 4px;
+  padding: 0 4px;
+}
+.composer-wrap [data-slot="prompt-input-body"][data-layout="expanded"] {
+  grid-column: 1 / -1;
+  padding: 4px 4px 6px;
 }
 .composer-wrap [data-slot="prompt-input-textarea"] {
   padding: 4px;
   font: 400 14px/22.75px var(--window-font, system-ui);
-  min-height: 54px;
+  /* The kit measures the draft against one line: a taller field would always count as several. */
+  min-height: calc(1lh + 8px);
   letter-spacing: normal;
-}
-@media (width < 640px) {
-  /* Let one line measure as one line, even after a wide two-line editor is resized. */
-  .composer-wrap [data-slot="prompt-input-textarea"] {
-    min-height: calc(1lh + 8px);
-  }
 }
 .composer-wrap [data-slot="prompt-input-textarea"]::placeholder {
   color: var(--text-muted);
 }
 .composer-wrap [data-slot="prompt-input-footer"] {
-  padding: 0 4px;
-  min-height: 32px;
+  display: contents;
+}
+.composer-wrap [data-slot="prompt-input-tools"] {
+  grid-area: 3 / 1;
 }
 .composer-wrap [data-slot="prompt-input-actions"] {
+  grid-area: 3 / 3;
   gap: 8px;
 }
+.composer-wrap
+  [data-slot="prompt-input-body"][data-layout="expanded"]
+  ~ [data-slot="prompt-input-footer"]
+  > :is([data-slot="prompt-input-tools"], [data-slot="prompt-input-actions"]) {
+  grid-row: 4;
+}
+.composer-send-group {
+  display: flex;
+  align-items: center;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+.composer-send-group:empty {
+  display: none;
+}
+.composer-send-group button {
+  width: 32px;
+  height: 32px;
+  border-radius: 12px;
+}
 .composer-wrap [data-slot="prompt-input-add"] {
-  width: 28px;
-  height: 28px;
-  color: var(--text-muted);
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  color: color-mix(in srgb, var(--foreground) 80%, transparent);
 }
 .composer-wrap [data-slot="prompt-input-add"] > svg {
   display: none;
@@ -311,12 +351,53 @@ main header button[aria-pressed="true"] {
   background: linear-gradient(150deg, #0b0c2b 30%, #27245c 75%, #9f96ea);
   opacity: 0.6;
 }
+/* Where the thread runs and how, under the field: the workspace on the left, the pickers on the right. It reaches under
+   the field's rounded corners. The wrap spaces its children by 8px. */
+.composer-tray {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-top: -26px;
+  padding: 23px 8px 5px 7px;
+  border: 1px solid var(--composer-outline);
+  border-top: 0;
+  border-radius: 0 0 16px 16px;
+  background: color-mix(in srgb, var(--background) 95%, var(--foreground));
+}
+.composer-tray:not(:has(button, [role="button"])) {
+  display: none;
+}
+.composer-pickers {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  margin-inline-start: auto;
+}
 .composer-meta {
   display: flex;
-  justify-content: flex-end;
-  padding-right: 8px;
+  flex: 1 1 0;
+  align-items: center;
+  min-width: 0;
 }
-.composer-meta button {
+/* The menus of the tray open inside it: these rules are for the buttons that stand on it. */
+.composer-meta :is(button, button > span:not([aria-hidden])):not(:where([data-slot$="-content"] *)) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-rack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.composer-rack:empty {
+  display: none;
+}
+.composer-meta button:not(:where([data-slot$="-content"] *)) {
   height: 24px;
   padding: 0 7px;
   font: 400 12px/16px var(--window-font, system-ui);
@@ -336,19 +417,18 @@ main header button[aria-pressed="true"] {
     padding-bottom: 6px;
   }
 }
+.composer-pickers button:not(:where([data-slot$="-content"] *)),
 .composer-wrap [data-slot="prompt-input-select"] {
   color: var(--text-secondary);
   font-size: 12px;
   gap: 6px;
-  padding-inline: 8px;
+  height: 24px;
+  padding-inline: 7px;
+  border-radius: 6px;
+  font-weight: 400;
   max-width: min(200px, 48cqw);
 }
-.composer-wrap [data-slot="prompt-input-select"]::after {
-  content: "";
-  width: 5px;
-  height: 5px;
-  border: solid currentColor;
-  border-width: 0 1px 1px 0;
-  transform: translateY(-1px) rotate(45deg);
-  opacity: 0.7;
+/* The tray's pickers are words, as the workspace beside them. */
+.composer-pickers button:not(:where([data-slot$="-content"] *)) > svg:last-child:not(:first-child) {
+  display: none;
 }

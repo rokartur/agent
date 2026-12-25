@@ -11,7 +11,7 @@ import { browserServers, stopBrowserServer, type LocalServer } from "./browser-i
 import { openLink, type SessionInfo } from "./ipc";
 import { AUTOMATIONS_KEY, automationsView, enableTask, runTask, type Task } from "./automations-ipc";
 import { describeTrigger, relativeTime } from "./automations-model";
-import { Icon } from "./icon";
+import { Icon, SurfaceGlyph } from "./icon";
 import {
   Glyph,
   IconAction,
@@ -25,7 +25,6 @@ import {
   TitledSection,
 } from "./thread-details-section";
 import { useDetailsSource } from "./thread-details-source";
-import { compactTokens } from "./thread-usage-model";
 import { DetailsSection, UsageRow, UsageRows } from "./thread-usage-rows";
 
 const SERVERS_SHOWN = 4;
@@ -195,9 +194,10 @@ export function DetailsContext({ id }: { id: string }) {
     <DetailsSection label="Context window">
       <UsageRows>
         <UsageRow
+          icon={<SurfaceGlyph name="gauge" className="size-4 text-muted" />}
           label="Context"
           percent={percent}
-          value={`${compactTokens(usage.used)} / ${compactTokens(usage.size)}`}
+          value={`${percent}%`}
           title={`Context: ${percent}% used`}
           details={[`${usage.used.toLocaleString()} of ${usage.size.toLocaleString()} tokens`]}
         />
@@ -214,7 +214,7 @@ export function DetailsPace({ id }: { id: string }) {
   if (speed === null && cache === null) return null;
   const row = (label: string, value: string, title: string) => (
     <Tip label={title}>
-      <div className="flex h-6 items-center justify-between gap-3 rounded-lg px-2.5 text-xs hover:bg-black/[0.035] dark:hover:bg-white/[0.08]">
+      <div className="flex h-8 items-center justify-between gap-3 rounded-lg px-2.5 text-[13px] hover:bg-black/[0.035] dark:hover:bg-white/[0.08]">
         <span className="font-normal text-muted">{label}</span>
         <span className="tabular-nums">{value}</span>
       </div>

@@ -290,7 +290,7 @@ export function OpenInPicker({
             aria-label="Choose editor"
             className={cn(
               "flex items-center justify-center self-stretch rounded-s-none rounded-e-lg border-0 bg-transparent p-0 dark:bg-transparent",
-              panel ? "min-h-8 w-8" : "min-h-0 w-6",
+              panel ? "min-h-8 w-8" : "min-h-0! w-6",
               HOVER,
             )}
           >

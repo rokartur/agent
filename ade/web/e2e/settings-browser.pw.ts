@@ -1266,7 +1266,7 @@ test.describe("the settings page in a browser", () => {
     }
   });
 
-  test("under 48rem the navigation is a rail of icons whose search opens over the page; Escape folds it step by step", async ({
+  test("under 47rem the navigation is a rail of icons whose search opens over the page; Escape folds it step by step", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 700, height: 800 });

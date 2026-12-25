@@ -17,6 +17,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { flushSync } from "react-dom";
+import "./activity-pill.css";
 import { Icon, ToolbarGlyph } from "./icon";
 import "./question-form.css";
 import { questionDrafts, type Address } from "./question-drafts";
@@ -461,6 +462,118 @@ function Form({
     });
   };
 
+  // Under a written answer the buttons sit in its field's frame; without a field they close the panel.
+  const typed = !!question?.typed && answerable;
+  const answer = (
+    <>
+      {custom && <AnswerFiles uploads={uploads} index={index} disabled={busy} />}
+      {question && answerable && question.typed && (
+        <Answer
+          // A field of its own per question: a secret's is uncontrolled.
+          key={question.id}
+          ref={field}
+          question={question}
+          draft={draft!}
+          secret={secrets.current.get(question.id) ?? ""}
+          error={fieldError}
+          describedBy={collapsed ? undefined : textId}
+          disabled={busy}
+          onType={(text) => type(question, text)}
+          onKeyDown={onFieldKey}
+        />
+      )}
+      {question && draft!.aside && (
+        <p className="px-3 pb-1 text-xs text-secondary">
+          Your typed text was set aside.{" "}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => change(question, restore(draft!))}
+            className="rounded-sm font-medium text-foreground underline underline-offset-2"
+          >
+            Use it instead
+          </button>
+        </p>
+      )}
+      {failure && (
+        <p role="alert" className={cn("px-3 pb-2 text-xs", DANGER)}>
+          {failure}
+        </p>
+      )}
+      <div className="question-actions flex flex-wrap items-center justify-end gap-1.5 px-1 pt-1">
+        <div className="me-auto flex flex-wrap items-center gap-1">
+          {custom && <AnswerFileButton uploads={uploads} index={index} disabled={busy} onOpen={clearTimer} />}
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => send(DECLINE, "The question was not declined.")}
+          >
+            Decline
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            aria-label="Dismiss question without answering"
+            title="Dismiss question without answering"
+            disabled={busy}
+            onClick={() => send(CANCEL, "The question was not dismissed.")}
+            className="size-7 p-0 text-secondary"
+          >
+            <Icon name="close" className="size-3.5" />
+          </Button>
+          {custom && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={switchEditor}
+              aria-label={following ? "Return to the answer" : "Write a follow-up"}
+              title={following ? "Return to the answer" : "Write a follow-up"}
+              className="size-7 p-0 text-secondary"
+            >
+              <ToolbarGlyph name={following ? "arrow-left" : "message-square-dashed"} className="size-4" />
+            </Button>
+          )}
+        </div>
+        {controlsSlot && editor && <div ref={controls} data-question-controls="" className="flex items-center gap-1" />}
+        {index > 0 && (
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => show(index - 1)}>
+            Previous
+          </Button>
+        )}
+        {answerable && !reviewing && (
+          <Button
+            size="sm"
+            variant="primary"
+            aria-label={primary}
+            className="question-submit"
+            disabled={busy || blocked || incomplete}
+            onClick={() => advance(last)}
+          >
+            {primary.startsWith("Submit answer") ? "Submit" : primary}
+          </Button>
+        )}
+        {editor && onStop && (
+          <Button
+            size="sm"
+            variant="primary"
+            type="button"
+            className="question-stop size-7 p-0"
+            aria-label="Stop"
+            title="Stop generation"
+            disabled={busy}
+            onClick={onStop}
+          >
+            <span aria-hidden className="size-2.5 rounded-[2px] bg-current" />
+          </Button>
+        )}
+      </div>
+    </>
+  );
+
   return (
     <section
       ref={root}
@@ -549,50 +662,13 @@ function Form({
       aria-busy={busy}
       className="flex w-full shrink-0 flex-col text-foreground"
     >
-      <div className="relative mx-[22px] -mb-[17px] rounded-t-[16px] border border-border bg-surface-raised px-[3px] pt-[3px] pb-5 text-xs/4">
-        <div className="flex min-h-6 items-center">
-          <button
-            type="button"
-            aria-expanded={!collapsed}
-            aria-controls={panelId}
-            title={toggle}
-            onClick={() => {
-              edited.current = true;
-              setCollapsed(!collapsed);
-            }}
-            className="flex min-h-6 min-w-0 flex-1 items-center gap-1 rounded-xl px-4 py-1.5 text-start hover:bg-foreground/5"
-          >
-            <span
-              dir="auto"
-              className={cn("min-w-0 text-secondary", collapsed ? "max-w-1/2 truncate" : "wrap-anywhere")}
-            >
-              {header}
-            </span>
-            {collapsed && question && (
-              <>
-                <span aria-hidden className="flex-none text-muted">
-                  ·
-                </span>
-                <span className="min-w-0 flex-1 truncate text-secondary">{question.text}</span>
-              </>
-            )}
-            <span className="flex-1" />
-            {questions.length > 1 && !reviewing && (
-              <span className="min-w-6 flex-none text-center font-medium text-secondary tabular-nums">
-                {index + 1}/{questions.length}
-              </span>
-            )}
-            <span aria-hidden className="grid size-6 flex-none place-items-center text-secondary">
-              <Icon name="chevron-down" className={cn("size-3.5", collapsed && "rotate-180")} />
-            </span>
-          </button>
-        </div>
+      <div className="activity-pill mb-2" data-wide="" data-open={collapsed ? undefined : ""}>
         {questions.length > 1 && (
           <span className="sr-only" aria-live="polite">
             {reviewing ? "Review your answers" : `Question ${index + 1} of ${questions.length}`}
           </span>
         )}
-        <div id={panelId} hidden={collapsed}>
+        <div id={panelId} hidden={collapsed} className="activity-pill-panel">
           {/* A new question starts at the top, not at the last one's scroll offset. */}
           <ScrollArea
             key={question?.id ?? ""}
@@ -600,7 +676,7 @@ function Form({
             label="Question and its options"
             maxHeight="min(24rem, 40dvh)"
           >
-            <div className="wrap-anywhere ps-[22px] pe-4 pb-1">
+            <div className="wrap-anywhere ps-2.5 pe-1.5">
               {context && !reviewing && question?.text !== context && (
                 <div className={cn("pt-0.5", question ? "text-secondary" : "text-foreground/85")}>
                   <Markdown text={context} smooth={false} />
@@ -739,117 +815,34 @@ function Form({
               )}
             </div>
           </ScrollArea>
+          {!typed && answer}
         </div>
+        <button
+          type="button"
+          data-status-line=""
+          aria-expanded={!collapsed}
+          aria-controls={panelId}
+          title={toggle}
+          onClick={() => {
+            edited.current = true;
+            setCollapsed(!collapsed);
+          }}
+          className="activity-pill-summary"
+        >
+          <Icon name="message-circle" className="size-3.5 text-muted" />
+          <span dir="auto" className="activity-pill-label">
+            {header}
+          </span>
+          {collapsed && question && <span className="activity-pill-detail">{question.text}</span>}
+          {questions.length > 1 && !reviewing && (
+            <span className="flex-none text-muted tabular-nums">
+              {index + 1}/{questions.length}
+            </span>
+          )}
+          <Icon name="chevron-down" className={cn("size-3 text-muted", collapsed && "rotate-180")} />
+        </button>
       </div>
-      <div className="question-composer relative rounded-2xl border px-1 pt-1 pb-2">
-        {custom && <AnswerFiles uploads={uploads} index={index} disabled={busy} />}
-        {question && answerable && question.typed && (
-          <Answer
-            // A field of its own per question: a secret's is uncontrolled.
-            key={question.id}
-            ref={field}
-            question={question}
-            draft={draft!}
-            secret={secrets.current.get(question.id) ?? ""}
-            error={fieldError}
-            describedBy={collapsed ? undefined : textId}
-            disabled={busy}
-            onType={(text) => type(question, text)}
-            onKeyDown={onFieldKey}
-          />
-        )}
-        {question && draft!.aside && (
-          <p className="px-3 pb-1 text-xs text-secondary">
-            Your typed text was set aside.{" "}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => change(question, restore(draft!))}
-              className="rounded-sm font-medium text-foreground underline underline-offset-2"
-            >
-              Use it instead
-            </button>
-          </p>
-        )}
-        {failure && (
-          <p role="alert" className={cn("px-3 pb-2 text-xs", DANGER)}>
-            {failure}
-          </p>
-        )}
-        <div className="question-actions flex flex-wrap items-center justify-end gap-1.5 px-1 pt-1">
-          <div className="me-auto flex flex-wrap items-center gap-1">
-            {custom && <AnswerFileButton uploads={uploads} index={index} disabled={busy} onOpen={clearTimer} />}
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => send(DECLINE, "The question was not declined.")}
-            >
-              Decline
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              aria-label="Dismiss question without answering"
-              title="Dismiss question without answering"
-              disabled={busy}
-              onClick={() => send(CANCEL, "The question was not dismissed.")}
-              className="size-7 p-0 text-secondary"
-            >
-              <Icon name="close" className="size-3.5" />
-            </Button>
-            {custom && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onClick={switchEditor}
-                aria-label={following ? "Return to the answer" : "Write a follow-up"}
-                title={following ? "Return to the answer" : "Write a follow-up"}
-                className="size-7 p-0 text-secondary"
-              >
-                <ToolbarGlyph name={following ? "arrow-left" : "message-square-dashed"} className="size-4" />
-              </Button>
-            )}
-          </div>
-          {controlsSlot && editor && (
-            <div ref={controls} data-question-controls="" className="flex items-center gap-1" />
-          )}
-          {index > 0 && (
-            <Button size="sm" variant="secondary" disabled={busy} onClick={() => show(index - 1)}>
-              Previous
-            </Button>
-          )}
-          {answerable && !reviewing && (
-            <Button
-              size="sm"
-              variant="primary"
-              aria-label={primary}
-              className="question-submit"
-              disabled={busy || blocked || incomplete}
-              onClick={() => advance(last)}
-            >
-              {primary.startsWith("Submit answer") ? "Submit" : primary}
-            </Button>
-          )}
-          {editor && onStop && (
-            <Button
-              size="sm"
-              variant="primary"
-              type="button"
-              className="question-stop size-7 p-0"
-              aria-label="Stop"
-              title="Stop generation"
-              disabled={busy}
-              onClick={onStop}
-            >
-              <span aria-hidden className="size-2.5 rounded-[2px] bg-current" />
-            </Button>
-          )}
-        </div>
-      </div>
+      {typed && <div className="question-composer relative rounded-2xl border px-1 pt-1 pb-2">{answer}</div>}
     </section>
   );
 }

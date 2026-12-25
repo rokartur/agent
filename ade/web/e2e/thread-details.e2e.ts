@@ -43,16 +43,16 @@ test("inline details follow the available chat area without stealing focus, the 
     await expect(toggle).toHaveAttribute("aria-pressed", String(open));
     if (open) {
       await expect(details).toBeVisible();
-      expect(await details.boundingBox()).toMatchObject({ x: w - 292, y: 64, width: 280, height: 116 });
-      await expect(details.getByRole("button", { name: "Add project script" })).toBeVisible();
+      expect(await details.boundingBox()).toMatchObject({ x: w - 292, y: 64, width: 280, height: 103 });
+      await expect(details.getByRole("button", { name: "Add action" })).toBeVisible();
     } else await expect(details).toBeHidden();
     await expect(draft).toHaveValue("Unsent idea");
     await expect(draft).toBeFocused();
   }
   await toggle.click();
   await expect(details).toBeVisible();
-  expect(await details.boundingBox()).toMatchObject({ x: 808, y: 60, width: 280, height: 116 });
-  await details.getByRole("button", { name: "Add project script" }).click();
+  expect(await details.boundingBox()).toMatchObject({ x: 808, y: 60, width: 280, height: 103 });
+  await details.getByRole("button", { name: "Add action" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toBeHidden();
@@ -105,11 +105,11 @@ test("CHAT-78 CHAT-79: all seventeen items, drag order, restore defaults and ret
     "environment",
     "workspace",
     "openIn",
-    "scripts",
     "branch",
     "gitActions",
     "repositories",
     "changes",
+    "scripts",
     "servers",
     "automations",
     "lineage",
@@ -134,12 +134,12 @@ test("CHAT-78 CHAT-79: all seventeen items, drag order, restore defaults and ret
     )
     .toBe(true);
   await options.nth(3).dragTo(options.first(), { timeout: 4000 });
-  await expect.poll(ids).toEqual(["scripts", "environment", "workspace", "openIn", ...initial.slice(4)]);
+  await expect.poll(ids).toEqual(["branch", "environment", "workspace", "openIn", ...initial.slice(4)]);
   await page.getByRole("checkbox", { name: "Environment", exact: true }).click();
   await expect.poll(() => prefs(home).sidebar.threadDetailsItems).toMatchObject({ environment: false, newer: false });
   await expect
     .poll(() => prefs(home).sidebar.threadDetailsOrder.slice(0, 3))
-    .toEqual(["scripts", "newer", "environment"]);
+    .toEqual(["branch", "newer", "environment"]);
   await page.keyboard.press("Escape");
   await details(page).getByRole("button", { name: "Close thread details" }).click({ timeout: 3000 });
   await expect.poll(() => shownHere(page)).toBe(false);
@@ -150,19 +150,18 @@ test("CHAT-78 CHAT-79: all seventeen items, drag order, restore defaults and ret
   await expect(details(next.page)).toBeHidden();
   await toggleDetails(next.page).click();
   await expect.poll(() => shownHere(next.page)).toBe(true);
-  await expect(details(next.page).getByRole("button", { name: "Open folder" })).toHaveCount(0);
   await details(next.page).getByRole("button", { name: "Customize thread details" }).click();
-  await expect(next.page.locator("[data-details-option]").first()).toHaveAttribute("data-details-option", "scripts");
+  await expect(next.page.locator("[data-details-option]").first()).toHaveAttribute("data-details-option", "branch");
   await next.page.getByRole("button", { name: "Reset to defaults", exact: true }).click();
   await expect
     .poll(() => prefs(home).sidebar.threadDetailsOrder.slice(0, 3))
-    .toEqual(["environment", "newer", "workspace"]);
+    .toEqual(["environment", "newer", "openIn"]);
   await expect
     .poll(() => prefs(home).sidebar.threadDetailsItems)
     .toMatchObject({
       newer: false,
       environment: true,
-      usage: false,
+      usage: true,
       machineLoad: false,
     });
 });
@@ -221,11 +220,10 @@ test("CHAT-81 CHAT-82: recorded limits beside the context ring and live detail r
   await expect(page.getByRole("form", { name: "Composer" })).not.toContainText("42%");
   await toggleDetails(page).click();
   const region = (name: string) => details(page).getByRole("region", { name, exact: true });
-  // No weekly window here, so the group starts open, as in T3 Code.
   await expect(region("Usage limits").getByRole("button", { name: /^Session: 58% left\. .*Resets in / })).toBeVisible();
   await expect(region("Tasks")).toContainText("Run a build");
   await expect(region("Automations")).toContainText("Morning task");
-  await expect(region("Context window").getByRole("meter")).toContainText("20k / 200k");
+  await expect(region("Context window").getByRole("meter")).toContainText("10%");
   await expect(region("Machine load").getByRole("meter")).toHaveCount(3);
   await expect(region("Lineage")).toContainText("Source fork");
   await expect(region("Side chats")).toContainText("Related chat");
@@ -347,10 +345,10 @@ test("CHAT-79: the device settings and the thread card share the order when movi
   const file = join(home, ".agents", "app", "settings.json");
   await expect
     .poll(() => existsSync(file) && prefs(home).sidebar?.threadDetailsOrder?.slice(0, 2))
-    .toEqual(["workspace", "environment"]);
+    .toEqual(["openIn", "environment"]);
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-details-option]")).toHaveCount(0, { timeout: 3000 });
   await page.keyboard.press("Escape");
   await details(page).getByRole("button", { name: "Customize thread details" }).click({ timeout: 3000 });
-  await expect(page.locator("[data-details-option]").first()).toHaveAttribute("data-details-option", "workspace");
+  await expect(page.locator("[data-details-option]").first()).toHaveAttribute("data-details-option", "openIn");
 });

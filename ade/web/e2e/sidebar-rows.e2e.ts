@@ -6,8 +6,17 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { expect, newHome, readIndex, seedIndex, test, workspaceViewport } from "./app";
-import { dragRow, listed, recordCopies, seedPrefs, session, threeThreads, unfold } from "./sidebar-helpers";
+import { expect, newHome, readIndex, seedIndex, workspaceViewport } from "./app";
+import {
+  attentionTest as test,
+  dragRow,
+  listed,
+  recordCopies,
+  seedPrefs,
+  session,
+  threeThreads,
+  unfold,
+} from "./sidebar-helpers";
 import { paintedTheme } from "./theme";
 
 /** A computed colour's alpha: 1 when opaque. */
@@ -170,9 +179,10 @@ test("F2 renames the focused thread and Escape keeps its title without writing i
   await expect(field).toHaveCSS("height", "20px");
   const card = (await row("b").boundingBox())!;
   const input = (await field.boundingBox())!;
-  expect(input.x - card.x).toBe(10);
-  expect(input.y - card.y).toBe(32);
-  expect(card.width - input.width).toBe(20);
+  expect(input.x - card.x).toBe(30);
+  expect(input.y - card.y).toBe(6);
+  // The status glyph before the field, the row's buttons after it.
+  expect(card.width - input.width).toBe(92);
   await field.fill("Not kept");
   await field.dispatchEvent("keydown", { key: "Enter", isComposing: true });
   await expect(field).toBeFocused();

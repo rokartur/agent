@@ -34,7 +34,7 @@ test("CLI-13: status follows the working directory, including nested worktrees",
   ] as const) {
     const sent = status([text], explicit);
     expect(sent.status, sent.stderr).toBe(0);
-    for (const n of [0, 1]) await expect(row(n).locator(".sb-state")).toHaveText(expected);
+    for (const n of [0, 1]) await expect(row(n).locator(".sb-project")).toHaveText(expected);
     await expect(row(2)).not.toContainText(expected);
   }
   await app.quit();

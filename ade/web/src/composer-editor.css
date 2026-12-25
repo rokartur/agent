@@ -192,14 +192,17 @@
   border-color: color-mix(in srgb, var(--color-danger, #d33) 70%, transparent);
 }
 
-/* The primary action keeps the size the send button had: 32 px, round. */
 .composer-primary {
   display: inline-grid;
   place-items: center;
   flex: none;
   width: 32px;
   height: 32px;
-  border-radius: 50%;
+}
+.composer-primary:is([data-mode="stop"], [data-composer-stop]) {
+  border-color: transparent;
+  background: var(--composer-stop);
+  color: white;
 }
 .composer-collapsed {
   display: flex;
@@ -211,12 +214,6 @@
   padding: 4px 4px 4px 12px;
   text-align: start;
   cursor: text;
-}
-
-/* Below 620 px the pickers fold into one menu; the composer measures itself, so a narrow pane in a wide window folds
-   too. */
-.composer-wrap [data-slot="prompt-input-footer"][data-compact] [data-slot="prompt-input-tools"] {
-  flex-wrap: nowrap;
 }
 
 /* The first lines of the paste whose tag the caret is at, over the field. A low window has no room for it. */

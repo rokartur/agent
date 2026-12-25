@@ -307,17 +307,6 @@ export function retryOf(rows: readonly Row[], ix: number) {
   return null;
 }
 
-/** The error that ended the last turn, for the banner over the thread: the last error row after the last prompt. */
-export function lastTurnError(rows: readonly Row[]) {
-  if (runningFrom(rows) < rows.length) return null;
-  for (let ix = rows.length - 1; ix >= 0; ix--) {
-    const row = rows[ix];
-    if (row.kind === "user") return null;
-    if (row.kind === "banner" && isCurrent(row) && !row.rateLimit) return row;
-  }
-  return null;
-}
-
 /** A quote of `text` from row `ix`, as `> ` lines. */
 export function citationOf(session: string, rows: readonly Row[], ix: number, text: string): Citation {
   return {

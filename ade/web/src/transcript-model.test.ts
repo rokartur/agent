@@ -5,7 +5,6 @@ import {
   citationOf,
   feedbackPlaces,
   forkTurns,
-  lastTurnError,
   openingRow,
   pinMode,
   promptsBefore,
@@ -309,9 +308,6 @@ describe("actions on a reply (CHAT-54, CHAT-65, CHAT-69)", () => {
     expect(retryOf([...rows, user("two")], 2)).toBeNull();
     expect(retryOf([...rows, footer(3, null)], 2)).toBeNull();
     expect(retryOf([banner("before")], 0)).toBeNull();
-    expect(lastTurnError(rows)).toBe(rows[2]);
-    expect(lastTurnError([...rows, user("two")])).toBeNull();
-    expect(lastTurnError([user("x"), { ...banner("slow down"), rateLimit: true } as Row])).toBeNull();
   });
 
   test("a citation quotes each line and names its row and turns", () => {

@@ -1780,6 +1780,8 @@ export function Composer({
     return () => observer.disconnect();
   }, []);
   const narrow = useNarrowView();
+  const [tray, setTray] = useState<HTMLElement | null>(null);
+  const [rack, setRack] = useState<HTMLElement | null>(null);
   const expand = () => {
     flushSync(() => setFocusedWithin(true));
     const field = messageField();
@@ -1830,7 +1832,7 @@ export function Composer({
       style={
         {
           display: hidden ? "none" : undefined,
-          "--attach-icon": 'url("' + toolbar.paperclip + '")',
+          "--attach-icon": 'url("' + toolbar.plus + '")',
           ...(request ? { maxHeight: "85%", overflowY: "auto", overscrollBehavior: "contain" } : {}),
         } as React.CSSProperties
       }
@@ -1852,7 +1854,7 @@ export function Composer({
         </div>
       )}
       {problem && !panel && (
-        <p role="alert" className="text-sm break-words text-danger">
+        <p role="alert" className="activity-note break-words text-danger">
           {problem}
         </p>
       )}
@@ -1883,12 +1885,12 @@ export function Composer({
         </div>
       )}
       {notice && (
-        <p role="status" data-composer-notice="" className="text-sm break-words text-secondary">
+        <p role="status" data-composer-notice="" className="activity-note break-words">
           {notice}
         </p>
       )}
       {saveError && (
-        <p role="alert" className="text-sm break-words text-danger">
+        <p role="alert" className="activity-note break-words text-danger">
           {saveError}
           <Button
             size="sm"
@@ -2001,6 +2003,7 @@ export function Composer({
       />
       <HostQueue session={id} />
       {fresh.banner}
+      <div ref={setRack} className="composer-rack" />
       {stashed.length > 0 && (
         <div data-slot="composer-dock" className="composer-dock">
           <StashBadge count={stashed.length} open={stashOpen} onToggle={() => setStashOpen((open) => !open)} />
@@ -2252,8 +2255,28 @@ export function Composer({
           onRestoreStash={restoreStash}
           onExpand={expand}
           report={report}
+          tray={tray}
+          rack={rack}
         />
       </PromptInput>
+      <div className="composer-tray">
+        {showsContextRow({
+          content: !!workspaceControls || (missingAgent && !!providers),
+          pristine,
+          persist: persistContextRow,
+        }) && (
+          <div className="composer-meta">
+            {workspaceControls}
+            {missingAgent && providers && (
+              <button type="button" onClick={providers} title="Configure an agent before selecting permissions">
+                <ToolbarGlyph name="shield" className="size-3" />
+                Permissions
+              </button>
+            )}
+          </div>
+        )}
+        <div ref={setTray} className="composer-pickers" />
+      </div>
       {!!background.length && (
         <ComposerBackground
           rows={background}
@@ -2268,26 +2291,15 @@ export function Composer({
           }}
         />
       )}
-      {showsContextRow({
-        content: !!workspaceControls || (missingAgent && !!providers),
-        pristine,
-        persist: persistContextRow,
-      }) && (
-        <div className="composer-meta flex-wrap gap-1">
-          {workspaceControls}
-          {missingAgent && providers && (
-            <button type="button" onClick={providers} title="Configure an agent before selecting permissions">
-              <ToolbarGlyph name="shield" className="size-3" />
-              Permissions
-            </button>
-          )}
-        </div>
-      )}
     </div>
   );
 }
 
 type SurfaceProps = {
+  /** Where the pickers show: the tray under the field, outside the form. */
+  tray: HTMLElement | null;
+  /** Where a running recording shows: the row of pills over the field. */
+  rack: HTMLElement | null;
   claudeSteer: boolean;
   /** Where the composer reads the form's shared state from, outside the form. */
   handle: RefObject<Prompt | null>;
@@ -2357,6 +2369,8 @@ type SurfaceProps = {
 
 /** What the form shows: the field with its chips, the footer with the pickers and the buttons, or the folded row. */
 function Surface({
+  tray,
+  rack,
   handle,
   scope,
   dictation,
@@ -2606,8 +2620,8 @@ function Surface({
           {over}
         </p>
       )}
-      <PromptInputFooter hidden={collapsed} data-compact={compact ? "" : undefined}>
-        <PromptInputTools className="flex-wrap">
+      <PromptInputFooter hidden={collapsed}>
+        <PromptInputTools>
           <ComposerAddMenu sessionId={id} remote={remote}>
             {mentionableAttachments(files).map((file) => (
               <MenuItem
@@ -2629,12 +2643,8 @@ function Surface({
               </MenuItem>
             ))}
           </ComposerAddMenu>
-          {!answering && pickers}
         </PromptInputTools>
         <PromptInputActions>
-          {usage && usage.size > 0 && (
-            <PromptInputContextUsage used={usage.used} limit={usage.size} cost={cost ?? undefined} />
-          )}
           {working && served && <MidTurn id={id} report={report} />}
           {missingAgent && providers && (
             <button className="provider-settings" type="button" onClick={providers}>
@@ -2642,10 +2652,23 @@ function Surface({
               Open provider settings
             </button>
           )}
-          {!answering && <DictationControls ref={dictation} acceptsAudio={acceptsAudio} />}
-          {!collapsed && primary}
+          <div className="composer-send-group">
+            {!answering && <DictationControls ref={dictation} acceptsAudio={acceptsAudio} rack={rack} />}
+            {!collapsed && primary}
+          </div>
         </PromptInputActions>
       </PromptInputFooter>
+      {!answering &&
+        tray &&
+        createPortal(
+          <span hidden={collapsed} className="contents">
+            {pickers}
+            {usage && usage.size > 0 && (
+              <PromptInputContextUsage used={usage.used} limit={usage.size} cost={cost ?? undefined} />
+            )}
+          </span>,
+          tray,
+        )}
       {/* Moved, not drawn twice: the pickers' keys and the recording have one owner. */}
       {slot.host &&
         createPortal(

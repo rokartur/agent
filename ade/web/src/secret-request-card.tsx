@@ -2,7 +2,8 @@ import { Button } from "@rokartur/ui/button";
 import { cn } from "cn";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { notify } from "./add-project-toasts";
-import { Icon, ToolbarGlyph } from "./icon";
+import { ActivityPill } from "./activity-pill";
+import { Icon } from "./icon";
 import { openLink } from "./ipc";
 import { DECLINE } from "./question";
 import { acceptPastedKey, type SecretField, type SecretRequest } from "./secret-request";
@@ -91,77 +92,78 @@ export function SecretRequestCard({
       autoComplete="off"
       aria-label={request.label}
       onSubmit={submit}
-      className="flex min-w-0 shrink-0 flex-col gap-2 rounded-xl border border-border p-3 text-sm"
+      className="mx-auto flex max-w-full shrink-0 flex-col"
     >
-      <div className="flex min-w-0 items-center gap-2">
-        <ToolbarGlyph name="shield" className="size-4 text-warning" />
-        <strong className="min-w-0 flex-1 font-medium wrap-anywhere">
-          <bdi>{request.label}</bdi>
-        </strong>
-      </div>
-      <p className="whitespace-pre-line text-secondary select-text wrap-anywhere">{reason}</p>
-      {request.url && (
-        <a
-          href={request.url}
-          title={request.url}
-          className="self-start text-primary underline wrap-anywhere"
-          onClick={(event) => {
-            event.preventDefault();
-            void openLink(session, request.url).catch(() =>
-              notify({ type: "warning", title: "Could not open this link." }),
-            );
-          }}
-        >
-          Open {new URL(request.url).host}
-        </a>
-      )}
-      {fields.map((field) => (
-        <SecretInput
-          key={field.name}
-          field={field}
-          hideLabel={request.single}
-          disabled={busy}
-          invalid={!!error}
-          describedBy={described}
-          onInput={(value) => mark(field.name, value)}
-          node={(node) => {
-            if (node) nodes.current.set(field.name, node);
-            else nodes.current.delete(field.name);
-          }}
-        />
-      ))}
-      <p id={`${id}-privacy`} className="text-xs text-secondary">
-        {PRIVACY}
-      </p>
-      {error && (
-        <p id={`${id}-error`} role="alert" className="text-xs text-danger">
-          {error}
-        </p>
-      )}
-      <div className="flex flex-wrap items-center justify-end gap-1.5">
-        {request.references && (
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="me-auto"
-            disabled={busy}
-            onClick={() => {
-              setReference(!reference);
-              setFilled({});
-              setError("");
-            }}
-          >
-            {reference ? "Enter the value" : "Use 1Password"}
-          </Button>
-        )}
-        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void send(false)}>
-          Decline
-        </Button>
-        <Button type="submit" size="sm" variant="primary" disabled={busy || !ready}>
-          {busy ? "Saving…" : "Save securely"}
-        </Button>
-      </div>
+      <ActivityPill icon="eye-off" label="Waiting for a secret" fixed wide>
+        <div className="flex min-w-0 flex-col gap-2 px-1 text-[13px]/5">
+          <strong className="font-medium wrap-anywhere">
+            <bdi>{request.label}</bdi>
+          </strong>
+          <p className="whitespace-pre-line text-secondary select-text wrap-anywhere">{reason}</p>
+          {request.url && (
+            <a
+              href={request.url}
+              title={request.url}
+              className="self-start text-primary underline wrap-anywhere"
+              onClick={(event) => {
+                event.preventDefault();
+                void openLink(session, request.url).catch(() =>
+                  notify({ type: "warning", title: "Could not open this link." }),
+                );
+              }}
+            >
+              Open {new URL(request.url).host}
+            </a>
+          )}
+          {fields.map((field) => (
+            <SecretInput
+              key={field.name}
+              field={field}
+              hideLabel={request.single}
+              disabled={busy}
+              invalid={!!error}
+              describedBy={described}
+              onInput={(value) => mark(field.name, value)}
+              node={(node) => {
+                if (node) nodes.current.set(field.name, node);
+                else nodes.current.delete(field.name);
+              }}
+            />
+          ))}
+          <p id={`${id}-privacy`} className="text-xs text-secondary">
+            {PRIVACY}
+          </p>
+          {error && (
+            <p id={`${id}-error`} role="alert" className="text-xs text-danger">
+              {error}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            {request.references && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="me-auto"
+                disabled={busy}
+                onClick={() => {
+                  setReference(!reference);
+                  setFilled({});
+                  setError("");
+                }}
+              >
+                {reference ? "Enter the value" : "Use 1Password"}
+              </Button>
+            )}
+            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void send(false)}>
+              Decline
+            </Button>
+            <Button type="submit" size="sm" variant="primary" disabled={busy || !ready}>
+              {busy ? "Saving…" : "Save securely"}
+            </Button>
+          </div>
+        </div>
+      </ActivityPill>
     </form>
   );
 }

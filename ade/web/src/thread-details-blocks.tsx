@@ -6,16 +6,20 @@ import { useRef, useState, type ReactNode } from "react";
 import { Glyph } from "./thread-details-section";
 import { items as labels, moveItem, type Item } from "./thread-details-prefs";
 
-type Group = "workspace" | "versionControl";
+type Group = "machine" | "checkout" | "usage";
 const GROUP: Partial<Record<Item, Group>> = {
-  environment: "workspace",
-  workspace: "workspace",
-  openIn: "workspace",
-  scripts: "workspace",
-  branch: "versionControl",
-  gitActions: "versionControl",
-  repositories: "versionControl",
-  changes: "versionControl",
+  environment: "machine",
+  openIn: "machine",
+  workspace: "checkout",
+  branch: "checkout",
+  gitActions: "checkout",
+  repositories: "checkout",
+  changes: "checkout",
+  scripts: "checkout",
+  usage: "usage",
+  context: "usage",
+  machineLoad: "usage",
+  pace: "usage",
 };
 
 /** Runs of neighbors that share a section. */

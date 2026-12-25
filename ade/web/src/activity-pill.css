@@ -1,0 +1,123 @@
+/* What goes on in a thread and what it asks for, over the composer, after refurnish's `ComposerActivityPill` (MIT,
+   public/licenses/refurnish-MIT.txt). Its content opens above its label, so the label stays where it was. */
+.activity-pill,
+.activity-note {
+  align-self: center;
+  max-width: min(100%, 36rem);
+  min-width: 0;
+  background: color-mix(in srgb, var(--foreground) 4.6%, var(--background));
+  /* Muted text has a contrast of 4.31 on this surface in the light theme. */
+  --text-muted: var(--text-secondary);
+  color: var(--foreground);
+  font: 400 12px/18px var(--window-font, system-ui);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--foreground) 10%, transparent),
+    0 2px 8px rgb(0 0 0 / 7%);
+}
+.activity-pill {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  margin-inline: auto;
+  overflow: clip;
+  border-radius: 16px;
+}
+.activity-pill[data-open] {
+  width: min(100%, 26rem);
+  border-radius: 18px;
+}
+.activity-pill[data-wide][data-open] {
+  width: min(100%, 36rem);
+}
+.activity-pill-panel {
+  min-width: 0;
+  margin-inline: 10px;
+  padding-block: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--foreground) 9%, transparent);
+}
+.activity-pill-summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  padding-inline: 13px;
+}
+button.activity-pill-summary {
+  --focus-outline-offset: -2px;
+  border-radius: 16px;
+}
+button.activity-pill-summary:hover {
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+.activity-pill-label {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activity-pill-detail {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activity-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  height: 28px;
+  padding-inline: 4px;
+}
+.activity-pill-row > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The answers of a request: equal, quiet buttons; none of them reads as the one to press. */
+.activity-pill-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.activity-pill-choices > button {
+  flex: 1 1 0;
+  min-width: max-content;
+  min-height: 28px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+  color: var(--foreground);
+  font-size: 12px;
+}
+.activity-pill-choices > button:enabled:hover {
+  border-color: color-mix(in srgb, var(--foreground) 19%, transparent);
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+}
+/* A sentence about the last action: as wide as its words, on the pill's surface. */
+.activity-note {
+  padding: 7px 13px;
+  border-radius: 16px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .activity-pill,
+  .activity-note {
+    transition:
+      opacity 150ms ease,
+      transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  @starting-style {
+    .activity-pill,
+    .activity-note {
+      opacity: 0;
+      transform: translateY(3px) scale(0.96);
+    }
+  }
+}

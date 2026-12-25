@@ -5,7 +5,7 @@
 import { chromium, devices, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import type { ClientAccessView, PairingTicket_Serialize } from "../src/client-access-bindings";
 import { expect, invoke, newHome, seedIndex, test, type Launch } from "./app";
-import { dragRow, lastRecord, listed, session, sidebarOf, unfold } from "./sidebar-helpers";
+import { byAttention, dragRow, lastRecord, listed, session, sidebarOf, unfold } from "./sidebar-helpers";
 
 const phones: Browser[] = [];
 test.afterEach(async () => {
@@ -37,6 +37,7 @@ async function start(launch: Launch, records: (home: string) => unknown[]) {
   const home = newHome();
   seedIndex(home, records(home));
   const app = await launch(home);
+  await byAttention(app.page);
   await invoke(app.page, "client_access_enable", { enabled: true });
   return { home, app };
 }
@@ -167,6 +168,7 @@ test("an order made on one device shows on the others, and two at once end in on
   const before = await listed(app.page);
   await app.quit();
   const again = await launch(home);
+  await byAttention(again.page);
   await expect.poll(() => listed(again.page)).toEqual(before);
   await again.quit();
 });

@@ -1,6 +1,5 @@
-/* The sidebar's list, at T3 Code 0.1.18's geometry (6517, MIT): 8px card padding inside a 10px row inset, a card of
-   a 20px top line, a 20px title 4px below it and a 16px bottom line 2px below that, 2px around each card and 1px
-   between items, shelves 32px tall. Its tones are T3's `[data-app-sidebar]` ones (`apps/web/src/index.css`): in light
+/* The sidebar's list, as refurnish (MIT) draws T3 Code's: a row is a status glyph, the title and the time on 20px, and
+   what it waits for on 16px under the title. Its tones are T3's `[data-app-sidebar]` ones (`apps/web/src/index.css`): in light
    a row hovers at zinc-25 and the open or picked one is white inside a 70 % border ring; in dark they sit at 8 %,
    11 % and 7 % of the foreground; the project, the time and the bottom line take the secondary label colour. */
 .session-list {
@@ -160,8 +159,7 @@
   }
 }
 .sb-card {
-  padding: var(--sb-inset) var(--sb-row-inset);
-  gap: 0;
+  padding: 0.375rem var(--sb-row-inset);
 }
 .sb-row-one {
   justify-content: center;
@@ -192,27 +190,11 @@
   min-width: 0;
   height: 1.25rem;
 }
-.sb-top {
-  font-size: 0.75rem;
-  line-height: 1rem;
-  color: var(--sb-label);
-}
-.sb-top-items {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: 0.375rem;
-  min-width: 0;
-  overflow-x: clip;
-}
 .sb-project {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.sb-title-line {
-  margin-top: 0.25rem;
 }
 .sb-title {
   flex: 100 1 0;
@@ -236,11 +218,14 @@
   color: var(--sb-label);
   overflow-x: clip;
 }
+/* Under the title, past the status glyph and its gap. */
+.sb-row > .sb-meta {
+  padding-inline-start: 1.25rem;
+}
 .sb-spacer {
   flex: 1 1 0;
   min-width: 0;
 }
-.sb-state,
 .sb-environment {
   display: inline-flex;
   align-items: center;
@@ -278,7 +263,9 @@ button.sb-pin:focus-visible {
   --focus-outline-offset: -1px;
 }
 .sb-rename {
+  display: block;
   flex: 1 1 0;
+  width: 100%;
   min-width: 0;
   height: 1.25rem;
   padding: 0 0.25rem;
@@ -315,7 +302,10 @@ button.sb-pin:focus-visible {
   gap: 0.25rem;
   white-space: nowrap;
 }
+/* Out of the flow until they show, so a title takes their room. */
 .sb-controls {
+  position: absolute;
+  inset-inline-end: 0;
   display: inline-flex;
   align-items: center;
   visibility: hidden;
@@ -327,6 +317,7 @@ button.sb-pin:focus-visible {
 }
 .sb-row:is(:hover, :focus-within) .sb-controls,
 .sb-row[data-sweeping="true"] .sb-controls {
+  position: static;
   visibility: visible;
   opacity: 1;
 }
@@ -357,12 +348,6 @@ button.sb-pin:focus-visible {
   gap: 0.25rem;
   color: var(--sb-label);
   font-variant-numeric: tabular-nums;
-}
-.sb-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  font-weight: 500;
 }
 .sb-tone-info {
   color: var(--info);
@@ -396,8 +381,8 @@ button.sb-pin:focus-visible {
 }
 .sb-dot,
 .sb-ring {
-  width: 0.5rem;
-  height: 0.5rem;
+  width: 0.4375rem;
+  height: 0.4375rem;
   border-radius: 999px;
 }
 .sb-dot {
@@ -672,14 +657,6 @@ button.sb-pin:focus-visible {
 .sb-shelf-label {
   flex: none;
 }
-.sb-rule {
-  flex: 1 1 auto;
-  height: 1px;
-  background: var(--border);
-}
-.sb-rule-hidden {
-  opacity: 0;
-}
 /* A folder's count is drawn, not written: its button is named after the project alone, so the count has an empty name. */
 .sb-count[data-count]::after {
   content: attr(data-count) / "";
@@ -690,12 +667,14 @@ button.sb-pin:focus-visible {
   font-size: 0.6875rem;
   font-variant-numeric: tabular-nums;
 }
+.sb-boundary .sb-count,
 .sb-shelf .sb-count {
   color: inherit;
   font-size: 0.75rem;
   font-weight: 400;
 }
 .sb-shelf .sb-chevron {
+  margin-inline-start: auto;
   width: 0.75rem;
   height: 0.75rem;
   color: inherit;
@@ -718,10 +697,11 @@ button.sb-pin:focus-visible {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  height: 1.5rem;
-  padding-inline: 0.5rem;
+  height: 2rem;
+  padding-inline: var(--sb-row-inset);
   color: var(--sb-muted);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
+  font-weight: 500;
 }
 .sb-more {
   display: block;

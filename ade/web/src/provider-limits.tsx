@@ -3,10 +3,11 @@
 // sends the stopped prompt once more by itself only when its turn did nothing that could happen twice and no new draft
 // waits; otherwise it asks here first. That send goes past the composer, so the draft there stays as it is, and a send
 // that fails says why and is never retried. The banner reads only this session's records and the limits the window saw.
-import { AlertContent, AlertDescription, AlertDismiss, AlertIcon, AlertRoot, AlertTitle } from "@rokartur/ui/alert";
+import { AlertContent, AlertDescription, AlertIcon, AlertRoot, AlertTitle } from "@rokartur/ui/alert";
 import { Button } from "@rokartur/ui/button";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { ActivityPill } from "./activity-pill";
 import { ChatGptUsageButton } from "./chatgpt-plan";
 import { useTranslation } from "./internationalization";
 import { sendPrompt, switchAgent } from "./ipc";
@@ -276,76 +277,83 @@ export function LimitBanner({
   );
   const waiting = suggestion.type === "wait" || suggestion.type === "stop" ? suggestionText(suggestion, now) : "";
   const lines = [
-    reset ? `${who} · ${reset}` : who,
     limits.agent_cli ? "Agent CLI moves to another of its accounts itself; /account in the session picks one." : "",
     waiting,
     running ? "A switch waits for the turn to end." : "",
     note,
   ].filter(Boolean);
   return (
-    <AlertRoot tone="danger" open onDismiss={onDismiss} aria-label="Usage limit reached">
-      <AlertIcon />
-      <AlertContent>
-        <AlertTitle>{limits.chatgpt ? t("ChatGPT usage limit reached") : "Usage limit reached"}</AlertTitle>
-        <AlertDescription>{lines.join(" ")}</AlertDescription>
-        {limits.limits && limits.limits.windows.length > 0 && (
-          <div className="mt-2 max-w-sm">
-            <LimitBars limits={limits.limits} now={now} />
-          </div>
-        )}
-        {recovery}
-        {(limits.chatgpt ||
-          suggestion.type === "switch_account" ||
-          suggestion.type === "switch_agent" ||
-          suggestion.type === "switch_model" ||
-          others.length > 0) && (
-          <div className="mt-2 flex flex-wrap gap-2">
-            {limits.chatgpt && <ChatGptUsageButton variant="secondary" />}
-            {suggestion.type === "switch_account" && (
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={busy || running}
-                onClick={() => onSwitchAccount(suggestion.account)}
-              >
-                {suggestionText(suggestion, now)}
-              </Button>
-            )}
-            {suggestion.type === "switch_model" && onSwitchModel && (
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={busy || running}
-                onClick={() => onSwitchModel(suggestion.model)}
-              >
-                {suggestionText(suggestion, now)}
-              </Button>
-            )}
-            {suggestion.type === "switch_agent" && (
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={busy || running}
-                onClick={() => onSwitchAgent(suggestion.name, suggestion.command)}
-              >
-                {suggestionText(suggestion, now)}
-              </Button>
-            )}
-            {others.map((account) => (
-              <Button
-                key={account.name}
-                size="sm"
-                variant="secondary"
-                disabled={busy || running}
-                onClick={() => onSwitchAccount(account.name)}
-              >
-                {`Switch to ${accountLabel(account.name)}`}
-              </Button>
-            ))}
-          </div>
-        )}
-      </AlertContent>
-      <AlertDismiss />
-    </AlertRoot>
+    <div role="alert" aria-label="Usage limit reached" className="flex flex-none flex-col pb-1">
+      <ActivityPill
+        icon="circle-alert"
+        iconClass="text-danger"
+        label={limits.chatgpt ? t("ChatGPT usage limit reached") : "Usage limit reached"}
+        detail={reset ? `${who} · ${reset}` : who}
+        defaultOpen
+      >
+        <div className="px-1">
+          <p className="text-secondary">{lines.join(" ")}</p>
+          {limits.limits && limits.limits.windows.length > 0 && (
+            <div className="mt-2">
+              <LimitBars limits={limits.limits} now={now} />
+            </div>
+          )}
+          {recovery}
+          {(limits.chatgpt ||
+            suggestion.type === "switch_account" ||
+            suggestion.type === "switch_agent" ||
+            suggestion.type === "switch_model" ||
+            others.length > 0) && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {limits.chatgpt && <ChatGptUsageButton variant="secondary" />}
+              {suggestion.type === "switch_account" && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={busy || running}
+                  onClick={() => onSwitchAccount(suggestion.account)}
+                >
+                  {suggestionText(suggestion, now)}
+                </Button>
+              )}
+              {suggestion.type === "switch_model" && onSwitchModel && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={busy || running}
+                  onClick={() => onSwitchModel(suggestion.model)}
+                >
+                  {suggestionText(suggestion, now)}
+                </Button>
+              )}
+              {suggestion.type === "switch_agent" && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={busy || running}
+                  onClick={() => onSwitchAgent(suggestion.name, suggestion.command)}
+                >
+                  {suggestionText(suggestion, now)}
+                </Button>
+              )}
+              {others.map((account) => (
+                <Button
+                  key={account.name}
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy || running}
+                  onClick={() => onSwitchAccount(account.name)}
+                >
+                  {`Switch to ${accountLabel(account.name)}`}
+                </Button>
+              ))}
+            </div>
+          )}
+          <Button size="sm" variant="ghost" className="mt-2" onClick={onDismiss}>
+            Dismiss
+          </Button>
+        </div>
+      </ActivityPill>
+    </div>
   );
 }

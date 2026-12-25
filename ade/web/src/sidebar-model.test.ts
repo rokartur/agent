@@ -144,7 +144,7 @@ describe("device preferences", () => {
       hideTagged: false,
       hiddenNavigation: [],
       projectScope: [],
-      shelves: { working: false, snoozed: false, settled: false },
+      shelves: { working: true, snoozed: false, settled: false },
     });
     expect(prefs.snoozePresets).toEqual(DEFAULT_SNOOZE_PRESETS);
   });
@@ -431,11 +431,13 @@ describe("the list's rows", () => {
 describe("the flat list a virtual list draws", () => {
   const base = { now: NOW, workingShelf: true, boring: false, threadSort: "updated_at" as const };
 
-  it("lists drafts above a divider, then Pinned and Active, then the folded Working, Snoozed and Settled shelves", () => {
+  it("lists drafts, Pinned, Needs you, Working and Idle, then the folded Snoozed and Settled shelves", () => {
     const rows = [
       { ...thread("d"), draft: true },
       thread("p", { section: "pinned" }),
       thread("a"),
+      thread("n", { status: "needs_you" }),
+      thread("u", {}, { unread: true }),
       thread("w", { status: "working" }),
       thread("s", { section: "snoozed" }),
       thread("t", { section: "settled" }),
@@ -444,16 +446,22 @@ describe("the flat list a virtual list draws", () => {
     expect(items.map((item) => item.key)).toEqual([
       "row:d",
       "divider:drafts",
+      "boundary:pinned",
       "row:p",
+      "boundary:needs-you",
+      "row:n",
+      "row:u",
+      "shelf:working",
+      "row:w",
+      "boundary:active",
       "row:a",
       "spacer",
-      "shelf:working",
       "shelf:snoozed",
       "shelf:settled",
     ]);
     const shelves = items.filter((item) => item.kind === "shelf");
     expect(shelves.map((item) => item.kind === "shelf" && [item.shelf, item.count, item.expanded])).toEqual([
-      ["working", 1, false],
+      ["working", 1, true],
       ["snoozed", 1, false],
       ["settled", 1, false],
     ]);
@@ -462,7 +470,7 @@ describe("the flat list a virtual list draws", () => {
   it("keeps the open thread listed under its folded shelf", () => {
     const rows = [thread("a"), thread("t", { section: "settled" })];
     const items = buildItems(partition(rows, base), { ...base, prefs: DEFAULT_PREFS, current: "t" });
-    expect(items.map((item) => item.key)).toEqual(["row:a", "spacer", "shelf:settled", "row:t"]);
+    expect(items.map((item) => item.key)).toEqual(["boundary:active", "row:a", "spacer", "shelf:settled", "row:t"]);
   });
 
   it("pages Settled by 10, then 25 more", () => {
@@ -485,22 +493,17 @@ describe("the flat list a virtual list draws", () => {
   it("shows nothing but the empty state when no thread is listed, and Settled always otherwise", () => {
     expect(buildItems(partition([], base), { ...base, prefs: DEFAULT_PREFS, current: undefined })).toEqual([]);
     const only = buildItems(partition([thread("a")], base), { ...base, prefs: DEFAULT_PREFS, current: undefined });
-    expect(only.map((item) => item.key)).toEqual(["row:a", "spacer", "shelf:settled"]);
+    expect(only.map((item) => item.key)).toEqual(["boundary:active", "row:a", "spacer", "shelf:settled"]);
   });
 
-  it("marks where Pinned ends and Active starts only while a row is dragged", () => {
-    const rows = [thread("p", { section: "pinned" }), thread("a")];
-    const still = buildItems(partition(rows, base), { ...base, prefs: DEFAULT_PREFS, current: undefined });
-    expect(still.some((item) => item.kind === "boundary")).toBe(false);
-    const dragging = buildItems(partition(rows, base), {
-      ...base,
-      prefs: DEFAULT_PREFS,
-      current: undefined,
-      dragging: true,
-    });
-    expect(
-      dragging.filter((item) => item.kind === "boundary").map((item) => item.kind === "boundary" && item.label),
-    ).toEqual(["Pinned", "Active"]);
+  it("shows an empty Pinned and Idle to drop on while a row is dragged", () => {
+    const rows = [thread("n", { status: "needs_you" })];
+    const labels = (dragging: boolean) =>
+      buildItems(partition(rows, base), { ...base, prefs: DEFAULT_PREFS, current: undefined, dragging }).flatMap(
+        (item) => (item.kind === "boundary" ? [item.label] : []),
+      );
+    expect(labels(false)).toEqual(["Needs you"]);
+    expect(labels(true)).toEqual(["Pinned", "Needs you", "Idle"]);
   });
 
   it("puts a thread group's members together under its heading, and a folded group shows its most urgent status", () => {
@@ -523,6 +526,8 @@ describe("the flat list a virtual list draws", () => {
     const keys = items.map((item) => item.key);
     expect(keys.indexOf("group:g1")).toBeLessThan(keys.indexOf("row:g-old"));
     expect(keys.indexOf("row:g-new") - keys.indexOf("row:g-old")).toBe(1);
+    // The member that needs the user takes the whole group to Needs you.
+    expect(keys.indexOf("row:g-new")).toBeLessThan(keys.indexOf("boundary:active"));
     expect(groupUrgency(rows.filter((each) => each.info?.sidebar.group === "g1"))).toBe("needs_you");
     const folded = { ...prefs, groups: [{ ...prefs.groups[0]!, collapsed: true }] };
     const foldedItems = buildItems(partition(rows, { ...base, groups: folded.groups }), {
@@ -555,7 +560,7 @@ describe("the flat list a virtual list draws", () => {
     const parts = partition(rows, { ...base, groups });
     expect(ids(parts.pinned)).toEqual(["p", "q1", "q2"]);
     const keys = buildItems(parts, { ...base, prefs, current: undefined }).map((item) => item.key);
-    expect(keys.slice(0, 4)).toEqual(["row:p", "group:g", "row:q1", "row:q2"]);
+    expect(keys.slice(1, 5)).toEqual(["row:p", "group:g", "row:q1", "row:q2"]);
   });
 
   it("in the boring sidebar lists Active by project folder, six per folder, without a Working shelf", () => {
@@ -571,7 +576,7 @@ describe("the flat list a virtual list draws", () => {
     const prefs = { ...DEFAULT_PREFS, boring: true };
     const items = buildItems(partition(rows, boring), { ...boring, prefs, current: undefined });
     const keys = items.map((item) => item.key);
-    expect(keys[0]).toBe("row:p");
+    expect(keys[1]).toBe("row:p");
     expect(keys).toContain("folder:/work/repo");
     expect(keys).toContain("folder:/work/other");
     expect(keys).not.toContain("shelf:working");
@@ -584,7 +589,7 @@ describe("the flat list a virtual list draws", () => {
     const prefs = { ...DEFAULT_PREFS, hideTagged: true, hiddenTags: ["bot"] };
     const rows = [thread("a"), thread("b", {}, { sidebar: { tags: ["bot"] } })];
     const items = buildItems(partition(rows, base), { ...base, prefs, current: undefined });
-    expect(items.map((item) => item.key)).toEqual(["row:a", "spacer", "shelf:settled"]);
+    expect(items.map((item) => item.key)).toEqual(["boundary:active", "row:a", "spacer", "shelf:settled"]);
     const searched = buildItems(partition(rows, base), { ...base, prefs, current: undefined, query: "b" });
     expect(searched.map((item) => item.key)).toContain("row:b");
   });
@@ -608,9 +613,9 @@ describe("thread.next and thread.previous", () => {
   it("walks the drafts, Pinned, Active and the open shelves in the list's order, round at both ends", () => {
     const items = buildItems(partition(rows, base), { ...base, prefs: opened, current: "a" });
     const order = traversalOrder(items, false);
-    expect(order).toEqual(["d", "p", "a", "b", "w", "s", "t"]);
+    expect(order).toEqual(["d", "p", "w", "a", "b", "s", "t"]);
     expect(adjacentThread(order, "a", "next")).toBe("b");
-    expect(adjacentThread(order, "a", "previous")).toBe("p");
+    expect(adjacentThread(order, "a", "previous")).toBe("w");
     expect(adjacentThread(order, "t", "next")).toBe("d");
     expect(adjacentThread(order, "d", "previous")).toBe("t");
   });
@@ -628,7 +633,8 @@ describe("thread.next and thread.previous", () => {
   });
 
   it("skips what a folded shelf, group or folder hides, but not the open thread it keeps", () => {
-    const folded = buildItems(partition(rows, base), { ...base, prefs: DEFAULT_PREFS, current: "s" });
+    const shelves = { working: false, snoozed: false, settled: false };
+    const folded = buildItems(partition(rows, base), { ...base, prefs: { ...DEFAULT_PREFS, shelves }, current: "s" });
     expect(traversalOrder(folded, false)).toEqual(["d", "p", "a", "b", "s"]);
 
     const prefs = {
@@ -671,7 +677,7 @@ describe("thread.next and thread.previous", () => {
 
   it("leaves the drafts out while a search is open, as T3's search hides them", () => {
     const items = buildItems(partition(rows, base), { ...base, prefs: opened, current: "a" });
-    expect(traversalOrder(items, true)).toEqual(["p", "a", "b", "w", "s", "t"]);
+    expect(traversalOrder(items, true)).toEqual(["p", "w", "a", "b", "s", "t"]);
   });
 
   it("starts a crew member the list folds away from its coordinator's row", () => {

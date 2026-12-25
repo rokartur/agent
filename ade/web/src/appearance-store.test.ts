@@ -362,21 +362,21 @@ describe("subscribers", () => {
     expect(heard).toBe(1);
   });
 
-  test("A-11 keeping the composer's context is one stored change, heard once and taken back by one undo", () => {
+  test("A-11 hiding the composer's context is one stored change, heard once and taken back by one undo", () => {
     const { store, storage } = make();
     let heard = 0;
     store.subscribe(() => heard++);
-    expect(store.getState().shown.persistComposerContextStrip).toBe(false);
-    store.update({ persistComposerContextStrip: true });
-    expect(heard).toBe(1);
     expect(store.getState().shown.persistComposerContextStrip).toBe(true);
-    expect(JSON.parse(storage.data.get(STORAGE_KEY)!).settings.persistComposerContextStrip).toBe(true);
-    store.undo();
+    store.update({ persistComposerContextStrip: false });
+    expect(heard).toBe(1);
     expect(store.getState().shown.persistComposerContextStrip).toBe(false);
     expect(JSON.parse(storage.data.get(STORAGE_KEY)!).settings.persistComposerContextStrip).toBe(false);
-    store.update({ persistComposerContextStrip: true, chatWidth: "wide" });
+    store.undo();
+    expect(store.getState().shown.persistComposerContextStrip).toBe(true);
+    expect(JSON.parse(storage.data.get(STORAGE_KEY)!).settings.persistComposerContextStrip).toBe(true);
+    store.update({ persistComposerContextStrip: false, chatWidth: "wide" });
     store.reset(["persistComposerContextStrip"]);
-    expect(store.getState().settings).toMatchObject({ persistComposerContextStrip: false, chatWidth: "wide" });
+    expect(store.getState().settings).toMatchObject({ persistComposerContextStrip: true, chatWidth: "wide" });
   });
 
   test("the snapshot is the same object until something changes (useSyncExternalStore needs that)", () => {

@@ -73,6 +73,8 @@ type Props = {
   threadNotice?: ReactNode;
   maximized?: boolean;
   panelMenu?: ReactNode;
+  /** What the right panel shows while no tab is open in it. */
+  emptyPanel?: ReactNode;
   panelControls?: ReactNode;
   panelWidth?: ReturnType<typeof usePanelWidth>;
   closeSheet?: () => void;
@@ -92,6 +94,7 @@ export function DockView({
   threadNotice,
   maximized = false,
   panelMenu,
+  emptyPanel,
   panelControls,
   panelWidth,
   closeSheet,
@@ -169,6 +172,7 @@ export function DockView({
         <NodeView
           panelControls={side === "right" ? panelControls : undefined}
           panelMenu={side === "right" ? panelMenu : undefined}
+          emptyPanel={side === "right" ? emptyPanel : undefined}
           node={dock.node}
           {...{ workspace, change, place, popOut, commands, startDrag }}
         />
@@ -300,6 +304,7 @@ function GroupView({
   commands,
   startDrag,
   panelMenu,
+  emptyPanel,
   panelControls,
 }: NodeProps & { group: Group }) {
   const threadWindows = useDevicePreferences().threadPopoutWindowsEnabled && platformContext().isDesktop;
@@ -541,8 +546,11 @@ function GroupView({
         {rightHeader && panelMenu}
         {rightHeader && panelControls}
       </div>
-      <div data-slot={group.id} className="min-h-0 flex-1 bg-surface-raised">
-        {!shown && <p className="p-4 text-sm text-secondary">Drop a tab here.</p>}
+      <div
+        data-slot={group.id}
+        className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto bg-surface-raised"
+      >
+        {!shown && (emptyPanel ?? <p className="p-4 text-sm text-secondary">Drop a tab here.</p>)}
       </div>
     </section>
   );

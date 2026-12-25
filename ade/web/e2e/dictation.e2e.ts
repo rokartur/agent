@@ -27,8 +27,8 @@ test("the mic records, shows the words heard so far, and puts them into the draf
   await expect(mic).toBeVisible();
   await expect(mic).toHaveAttribute("title", /^Start voice input \((⌘|Ctrl)\+Shift\+D\)$/);
   await expect(mic).toHaveAttribute("aria-pressed", "false");
-  // T3 Code's composer buttons are 28 px.
-  expect(await mic.boundingBox()).toMatchObject({ width: 28, height: 28 });
+  // The size of the send button it shares a group with.
+  expect(await mic.boundingBox()).toMatchObject({ width: 32, height: 32 });
   await expect(voice).toHaveAttribute("data-voice", "idle");
 
   await draft.fill("First. Last.");

@@ -48,9 +48,10 @@ export function inspect(target: Element, doc: Document = document): Picked {
   match(own.color, "text");
   if (parseFloat(own.borderTopWidth) > 0) match(own.borderTopColor, "border");
   for (let node: Element | null = target; node; node = node.parentElement) {
-    const color = getComputedStyle(node).backgroundColor;
-    if (!transparent(color)) {
-      match(color, "background");
+    const { color, backgroundColor } = getComputedStyle(node);
+    // An icon is a mask over `currentColor`: the surface is behind it.
+    if (!transparent(backgroundColor) && backgroundColor !== color) {
+      match(backgroundColor, "background");
       break;
     }
   }
