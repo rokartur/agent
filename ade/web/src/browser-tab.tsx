@@ -256,6 +256,8 @@ export function BrowserTab({
   const [manualReload, setManualReload] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
   const addressField = useRef<HTMLInputElement>(null);
+  /** Whether the user typed in the address field since they last left a page. */
+  const addressTyped = useRef(false);
   const findField = useRef<HTMLInputElement>(null);
   const ownQueue = useRef(Promise.resolve());
   const pending = agent ? agentQueue(agent.tab) : ownQueue;
@@ -400,7 +402,7 @@ export function BrowserTab({
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [next, leaving]);
   const home = () => {
-    const left = address;
+    addressTyped.current = false;
     setLeaving(true);
     enqueue(async () => {
       try {
@@ -412,7 +414,8 @@ export function BrowserTab({
       setOpened(false);
       setState(null);
       // What the user has typed since they left the page is the next address, not the last one's.
-      setAddress((typed) => (document.activeElement === addressField.current && typed !== left ? typed : ""));
+      const keep = document.activeElement === addressField.current && addressTyped.current;
+      setAddress((typed) => (keep ? typed : ""));
       setFinding(false);
       setQuery("");
       setFound(null);
@@ -968,11 +971,14 @@ export function BrowserTab({
               autoCorrect="off"
               value={address}
               onChange={(event) => setAddress(event.target.value)}
+              // The same address pasted over itself is an input, but no change to React.
+              onInput={() => (addressTyped.current = true)}
               onFocus={(event) => event.currentTarget.select()}
               onKeyDown={(event) => {
                 if (event.key !== "Escape") return;
                 event.preventDefault();
                 setAddress(state?.shown ?? "");
+                addressTyped.current = false;
                 if (opened) act({ kind: "focus" });
                 else event.currentTarget.blur();
               }}
