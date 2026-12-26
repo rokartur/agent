@@ -100,6 +100,18 @@ A computer with more than 32 GiB of sessions that the new release has to convert
 
 The app never installs an older version. To go back, [choose a version](features.md#choose-a-version) of the CLI.
 
+## Move from the old app
+
+Agent 0.1.138 and earlier cannot update to the new app by itself. Install it by hand once; after that it updates itself.
+
+1. Quit the old app.
+2. Download the package for your system from the [releases page](https://github.com/rokartur/agent/releases): `ADE-macos-arm64.zip`, `ADE-windows-x86_64.zip` or `ADE-linux-x86_64.tar.gz`. A beta is marked **Pre-release**.
+3. Unpack it. On macOS, move `Agent.app` to **Applications** and replace the old one. On Windows and Linux, put the `ADE` folder where you keep apps and start `ade-tauri` in it. Delete the old `Agent` folder when you no longer need it.
+
+Your data stays in `~/.agents/app`, and the new app opens it from there: sessions with their history and drafts, settings, keyboard shortcuts, light or dark mode, and the window layout. Terminal tabs do not reopen. A theme you imported in the old app has to be imported again.
+
+To go back, quit the new app and start the old one. It opens the same sessions, also the ones you made in the new app, and the same settings. The window layout goes back to the default, and the thread details card shows again if you had hidden it. Do not run both at once.
+
 ## Schedule a task
 
 Open **Settings → Scheduled tasks** and choose **New task**. A one-time task uses the local date and time. Recurring schedules follow the clock on the computer running Agent. If Agent is closed when a task is due, it runs once when Agent next opens, even if several intervals passed.

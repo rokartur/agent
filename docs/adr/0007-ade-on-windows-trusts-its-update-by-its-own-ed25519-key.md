@@ -29,3 +29,13 @@ The cost: a second implementation of the signature beside ring, held to the RFC'
 - OpenSSL in the release job, as the zip signature was made: `openssl pkeyutl` reads the key from a file, LibreSSL, macOS's `openssl`, cannot sign raw Ed25519 input, and the shell recipe behind the manifest was checked only by a copy of itself in the Rust test.
 - A signature per file instead of one manifest: nothing would notice a file added to the folder or one left out of it.
 - Tauri's updater: a second key and signature format, and on Windows it updates from tauri's NSIS installer, whose bundler copies files CEF 154 no longer ships (tauri-apps/tauri#16702).
+
+## Note, 2026-12-26: the gpui app does not update itself into the Tauri build
+
+Agent 0.1.138, the last gpui build tried, looks only for `Agent.zip` and `Agent-windows-x86_64.zip`, and on Windows it swaps three named files. The Tauri build ships as `ADE-*`, on Windows a whole folder with CEF beside the exe. A bridge would publish the package under the old names too and teach a last gpui release the folder layout, for an app that is being removed. So the user installs the Tauri build by hand once, and every update after that is checked as above. The first download is trusted as any first download is: by the release page over HTTPS, and on macOS by Gatekeeper. Both apps read the same `~/.agents/app`; the trial there and back is in `plans/ade-t3-evidence/update-from-0.1.138.md`, and the steps for the user are in `docs/desktop.md`.
+
+## Note, 2026-12-26: updates stay full downloads
+
+An update downloads the whole package: 169 MB on Linux and 191 MB on Windows in v0.1.138. Agent's own exe is 9.7 MB of the Windows zip; almost all of the rest is CEF, which changes only when the pinned CEF does. The download runs in the background and the app stays usable, so the size costs traffic, not waiting. That traffic is real: December had about three releases a day. There are no delta updates in the beta: a binary patch needs one patch per older version, a second format to sign and a full download as the fallback.
+
+If the traffic becomes a problem, the first step is not a binary patch. `update-manifest` already lists every file with its SHA-256, so Agent can copy the files that match from the installed folder and download only the others, about 10 MB when CEF is the same. The signature and the check of the whole folder stay as they are. macOS has no such manifest and needs one first.
