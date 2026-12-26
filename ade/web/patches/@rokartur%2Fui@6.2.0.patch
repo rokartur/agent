@@ -1,26 +1,60 @@
 diff --git a/components/ui/diff-review.tsx b/components/ui/diff-review.tsx
-index 4f83f02..95a34f6 100644
+index 4f83f021060993ecef547f6d5fe8e7909dbcba5a..95a34f60997d052a2866152f64bbc5521eda6eb0 100644
 --- a/components/ui/diff-review.tsx
 +++ b/components/ui/diff-review.tsx
-@@ -92,2 +92,3 @@ export type DiffComment = {
+@@ -90,6 +90,7 @@ export type DiffComment = {
+   text: string;
+   createdAt: number;
    author: { name: string; image?: string };
 +  readOnly?: boolean;
  };
-@@ -1611,3 +1612,3 @@ function CommentItem({
+ 
+ export type DiffDecideEvent = {
+@@ -1609,7 +1610,7 @@ function CommentItem({
+         <p className="mt-0.5 text-sm whitespace-pre-wrap wrap-anywhere text-foreground">{comment.text}</p>
+         <SendState status={status} onRetry={onRetry} />
        </div>
 -      <span className="-my-1 flex shrink-0 items-start opacity-0 transition-opacity duration-(--duration-fast) ease-standard group-hover/comment:opacity-100 group-focus-within/comment:opacity-100 pointer-coarse:opacity-100">
 +      {comment.readOnly ? null : <span className="-my-1 flex shrink-0 items-start opacity-0 transition-opacity duration-(--duration-fast) ease-standard group-hover/comment:opacity-100 group-focus-within/comment:opacity-100 pointer-coarse:opacity-100">
          <TooltipRoot>
-@@ -1628,3 +1629,3 @@ function CommentItem({
+           <TooltipTrigger>
+             <Button variant="ghost" size="sm" className={ICON_BUTTON} aria-label={`Edit comment: ${comment.text.slice(0, 40)}`} onClick={onEdit}>
+@@ -1626,7 +1627,7 @@ function CommentItem({
+           </TooltipTrigger>
+           <TooltipContent>Delete</TooltipContent>
          </TooltipRoot>
 -      </span>
 +      </span>}
      </li>
+   );
+ }
+diff --git a/components/ui/select.tsx b/components/ui/select.tsx
+index 118c11abc15f0fe46ffa2284f219abd8e39c4482..99216ae79c7479f9e0667807290025129055c7b7 100644
+--- a/components/ui/select.tsx
++++ b/components/ui/select.tsx
+@@ -163,8 +163,11 @@ export function SelectControl({ children, ...rootProps }: SelectControlProps) {
+       }}
+       onOpenChangeComplete={(open) => {
+         // Radix refocuses the trigger after the exit with a visible ring, after a pointer close too.
+-        if (!open)
+-          document.getElementById(state.controlId)?.focus({ preventScroll: true, focusVisible: true });
++        // Focus the user moved to another field while the list faded stays there.
++        const trigger = document.getElementById(state.controlId);
++        const active = document.activeElement;
++        if (!open && (!active || active === document.body || active === trigger || active.closest('[role="listbox"]')))
++          trigger?.focus({ preventScroll: true, focusVisible: true });
+         rootProps.onOpenChangeComplete?.(open);
+       }}
+     >
 diff --git a/types/components/ui/diff-review.d.ts b/types/components/ui/diff-review.d.ts
-index afbded3..0b7f03d 100644
+index afbded3cfc1d32a0c06c874c5040686464b0de5b..0b7f03de443c65a5d565db573c057c00856efee5 100644
 --- a/types/components/ui/diff-review.d.ts
 +++ b/types/components/ui/diff-review.d.ts
-@@ -33,2 +33,3 @@ export type DiffComment = {
+@@ -31,6 +31,7 @@ export type DiffComment = {
+         name: string;
+         image?: string;
      };
 +    readOnly?: boolean;
  };
+ export type DiffDecideEvent = {
+     decision: DiffDecision | "pending";
