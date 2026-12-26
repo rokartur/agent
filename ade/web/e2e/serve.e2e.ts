@@ -160,14 +160,17 @@ test("NAV-04 NAV-05: title, progress, approval and spoken tool detail follow the
   await expect(status).toHaveText("Needs approval");
   await expect(page).toHaveTitle(/\(Needs approval\)/);
   await expect(chat(page).locator("[data-turn-detail]")).toContainText(/Bash|approved|receipt/);
-  // A busy window gets the rest of the turn at once and never draws it at work.
+  // A slow window gets the rest of the turn in one go and never draws it at work.
   await page.evaluate(() => {
-    const send = window.fetch;
-    window.fetch = ((...request: Parameters<typeof fetch>) => {
-      const sent = send(...request);
-      if (String(request[0]).endsWith("/answer")) for (const end = Date.now() + 2000; Date.now() < end;);
-      return sent;
-    }) as typeof fetch;
+    type Tauri = { __TAURI_INTERNALS__: { callbacks: Map<number, (data: unknown) => void> } };
+    const { callbacks } = (window as unknown as Tauri).__TAURI_INTERNALS__;
+    for (const [id, run] of callbacks) {
+      const held: unknown[] = [];
+      callbacks.set(id, (data) => {
+        held.push(data);
+        setTimeout(() => held.splice(0).forEach((late) => run(late)), 1000);
+      });
+    }
   });
   await chat(page).getByRole("button", { name: "Allow once" }).click();
   await expect(replies(page)).toContainText([/Saved receipt/]);
