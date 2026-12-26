@@ -100,6 +100,51 @@ test("a merge asks first: Escape sends nothing, Confirm merges with the method p
   await app.quit();
 });
 
+test("FORGE-09: Merge stack merges three layers bottom first, once GitHub has worked out the last of them", async ({
+  launch,
+}) => {
+  const layer = (number: number, headRefName: string, baseRefName: string, mergeStateStatus = "CLEAN") => ({
+    ...pr(number, `Part ${number}`),
+    headRefName,
+    baseRefName,
+    mergeStateStatus,
+  });
+  const answers = (last: string): Answer[] => [
+    ["pr list", [layer(7, "one", "main"), layer(8, "two", "one"), layer(9, "three", "two")]],
+    ["pr view 7", layer(7, "one", "main")],
+    ["pr view 8", layer(8, "two", "one")],
+    ["pr view 9", layer(9, "three", "two", last)],
+    ["pr diff", DIFF],
+    ["api graphql", THREADS],
+    ["pr edit", ""],
+    ["pr merge", ""],
+  ];
+  const { home, env, calls } = ghHome(answers("UNKNOWN"));
+  const app = await launch(home, env);
+  const page = await openPage(app);
+  await page.getByRole("button", { name: /#9 Part 9/ }).click();
+  await page.getByRole("button", { name: "3/3", exact: true }).click();
+  await app.page.getByRole("button", { name: "Merge stack" }).click();
+  const ask = app.page.getByRole("alertdialog", { name: "Merge 3 pull requests?" });
+  await expect(ask).toContainText("#7, #8, #9");
+  const looked = () => calls().filter((call) => call.startsWith("pr view 9")).length;
+  const before = looked();
+  await ask.getByRole("button", { name: "Confirm" }).click();
+  await expect.poll(looked).toBeGreaterThan(before);
+  const writes = () => calls().filter((call) => /^pr (?:merge|edit)/.test(call));
+  expect(writes(), "nothing merges before every layer is known").toEqual([]);
+  record(join(home, "bin"), answers("CLEAN"));
+  await expect(app.page.getByRole("status", { name: "Result" })).toHaveText("Merged #7, #8, #9.", { timeout: 15_000 });
+  expect(writes()).toEqual([
+    "pr merge 7 --squash --match-head-commit=oid7",
+    "pr edit 8 --base=main",
+    "pr merge 8 --squash --match-head-commit=oid8",
+    "pr edit 9 --base=main",
+    "pr merge 9 --squash --match-head-commit=oid9",
+  ]);
+  await app.quit();
+});
+
 test("a Shift-drag selects rows, Escape clears them, and Close selected asks once for all", async ({ launch }) => {
   const { home, env, calls } = ghHome(ANSWERS);
   const app = await launch(home, env);

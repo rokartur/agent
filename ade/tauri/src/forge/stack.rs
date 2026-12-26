@@ -3,6 +3,7 @@
 //! touches the local checkout or force-pushes: a layer that is blocked or conflicts stops the run and is named.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use ade_core::forge;
 use serde::{Deserialize, Serialize};
@@ -49,6 +50,23 @@ pub fn layers(open: &[Value], number: u64, action: ForgeStackAction) -> Vec<u64>
     }
 }
 
+/// Why layer `number` cannot merge at commit `head`, the one the person confirmed. GitHub works that out anew after each
+/// change of the base and says UNKNOWN until then.
+fn check(cli: &Cli, dir: &Path, number: &str, head: &str) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let now = loop {
+        let now = cli.json(Program::Gh, dir, &["pr", "view", number, "--json", LAYER])?;
+        if now["mergeStateStatus"] != "UNKNOWN" || Instant::now() > deadline {
+            break now;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    };
+    if now["headRefOid"] != head {
+        return Err("new commits were pushed since you confirmed.".to_string());
+    }
+    forge::blocked_reason(&now).map_or(Ok(()), Err)
+}
+
 pub fn run(cli: &Cli, dir: &Path, number: u64, action: ForgeStackAction, method: &str, confirm: Option<&str>) -> Result<ForgeStackOutcome, String> {
     if !["squash", "merge", "rebase"].contains(&method) {
         return Err(format!("No merge method {method}"));
@@ -87,61 +105,51 @@ pub fn run(cli: &Cli, dir: &Path, number: u64, action: ForgeStackAction, method:
         outcome.confirm = asked.confirm;
         return Ok(outcome);
     }
-    // The branch the bottom layer merges into: each next layer is pointed at it once the one under it is merged.
-    let trunk = text(&of(order[0])["baseRefName"]);
-    for (at, n) in order.iter().enumerate() {
-        let id = n.to_string();
-        let stopped = |outcome: &mut ForgeStackOutcome, why: String| {
-            outcome.layers[at].result = "blocked".to_string();
-            outcome.layers[at].detail = why.clone();
-            let finished: Vec<String> = outcome.layers[..at].iter().map(|layer| format!("#{}", layer.number)).collect();
-            let before = match finished.len() {
-                0 => format!("Nothing was {verb}d."),
-                1 => format!("{} is already {verb}d and stays so.", finished[0]),
-                _ => format!("{} are already {verb}d and stay so.", finished.join(", ")),
-            };
-            outcome.message = format!("Stopped at #{n}: {why} {before} Nothing was force-pushed. Fix #{n}, then run it again.");
+    let _awake = ade_core::awake::hold().map_err(|error| eprintln!("ade: {error}"));
+    let stopped = |mut outcome: ForgeStackOutcome, at: usize, why: String| {
+        let finished: Vec<String> = outcome.layers.iter().filter(|layer| layer.result != "waiting").map(|layer| format!("#{}", layer.number)).collect();
+        let before = match finished.len() {
+            0 => format!("Nothing was {verb}d."),
+            1 => format!("{} is already {verb}d and stays so.", finished[0]),
+            _ => format!("{} are already {verb}d and stay so.", finished.join(", ")),
         };
-        match action {
-            ForgeStackAction::Merge => {
-                if at > 0 {
-                    // GitHub retargets a layer when the branch under it is deleted; naming the base here covers the case it is kept.
-                    if let Err(error) = cli.text(Program::Gh, dir, &["pr", "edit", &id, &format!("--base={trunk}")], WRITE) {
-                        stopped(&mut outcome, error);
-                        return Ok(outcome);
-                    }
-                }
-                let now = match cli.json(Program::Gh, dir, &["pr", "view", &id, "--json", LAYER]) {
-                    Ok(now) => now,
-                    Err(error) => {
-                        stopped(&mut outcome, error);
-                        return Ok(outcome);
-                    }
-                };
-                if at == 0 && text(&now["headRefOid"]) != heads[0] {
-                    stopped(&mut outcome, "new commits were pushed since you confirmed.".to_string());
-                    return Ok(outcome);
-                }
-                if let Some(why) = forge::blocked_reason(&now) {
-                    stopped(&mut outcome, why);
-                    return Ok(outcome);
-                }
-                let matched = format!("--match-head-commit={}", text(&now["headRefOid"]));
-                if let Err(error) = cli.text(Program::Gh, dir, &["pr", "merge", &id, &format!("--{method}"), &matched], WRITE) {
-                    stopped(&mut outcome, error);
-                    return Ok(outcome);
-                }
-                outcome.layers[at].result = "merged".to_string();
-            }
-            ForgeStackAction::Rebase => {
-                if let Err(error) = cli.text(Program::Gh, dir, &["pr", "update-branch", &id, "--rebase"], WRITE) {
-                    let why = if error.to_lowercase().contains("conflict") { format!("it conflicts with {}.", text(&of(*n)["baseRefName"])) } else { error };
-                    stopped(&mut outcome, why);
-                    return Ok(outcome);
-                }
-                outcome.layers[at].result = "rebased".to_string();
+        let n = order[at];
+        outcome.message = format!("Stopped at #{n}: {why} {before} Nothing was force-pushed. Fix #{n}, then run it again.");
+        outcome.layers[at].result = "blocked".to_string();
+        outcome.layers[at].detail = why;
+        Ok(outcome)
+    };
+    let ids: Vec<String> = order.iter().map(u64::to_string).collect();
+    if action == ForgeStackAction::Merge {
+        for (at, id) in ids.iter().enumerate() {
+            if let Err(why) = check(cli, dir, id, &heads[at]) {
+                return stopped(outcome, at, why);
             }
         }
+    }
+    // The branch the bottom layer merges into: each next layer is pointed at it once the one under it is merged.
+    let trunk = text(&of(order[0])["baseRefName"]);
+    let merge = |at: usize| {
+        if at > 0 {
+            // GitHub retargets a layer when the branch under it is deleted; naming the base here covers the case it is kept.
+            cli.text(Program::Gh, dir, &["pr", "edit", &ids[at], &format!("--base={trunk}")], WRITE)?;
+            check(cli, dir, &ids[at], &heads[at])?;
+        }
+        cli.text(Program::Gh, dir, &["pr", "merge", &ids[at], &format!("--{method}"), &format!("--match-head-commit={}", heads[at])], WRITE)
+    };
+    let rebase = |at: usize| {
+        cli.text(Program::Gh, dir, &["pr", "update-branch", &ids[at], "--rebase"], WRITE)
+            .map_err(|error| if error.to_lowercase().contains("conflict") { format!("it conflicts with {}.", text(&of(order[at])["baseRefName"])) } else { error })
+    };
+    for at in 0..order.len() {
+        let done = match action {
+            ForgeStackAction::Merge => merge(at),
+            ForgeStackAction::Rebase => rebase(at),
+        };
+        if let Err(why) = done {
+            return stopped(outcome, at, why);
+        }
+        outcome.layers[at].result = format!("{verb}d");
     }
     outcome.done = true;
     outcome.message = match action {

@@ -43,6 +43,7 @@ impl Lab {
     }
 
     /// A fake `program`: each answer is (the start of its arguments, its stdout, its exit status). Stdin is logged too.
+    /// A file `<program>-answer-<at>.<n>` holds the answer to the nth such call alone.
     pub(super) fn fake(&self, program: &str, answers: &[(&str, &str, i32)]) {
         let log = self.bin.join(format!("{program}.log"));
         let mut script = format!(
@@ -55,7 +56,11 @@ impl Lab {
             let file = self.bin.join(format!("{program}-answer-{at}"));
             std::fs::write(&file, reply).unwrap();
             let out = if *status == 0 { String::new() } else { " >&2".to_string() };
-            script.push_str(&format!("case \"$*\" in '{args}'*) cat '{}'{out}; exit {status};; esac\n", file.display()));
+            script.push_str(&format!(
+                "case \"$*\" in '{args}'*) each='{}'; nth=\"$each.$(grep -cF -- '{args}' '{}')\"; [ -e \"$nth\" ] && each=$nth; cat \"$each\"{out}; exit {status};; esac\n",
+                file.display(),
+                log.display()
+            ));
         }
         script.push_str("echo \"no answer for $*\" >&2; exit 1\n");
         let path = self.bin.join(program);
@@ -964,13 +969,52 @@ fn merge_stack_merges_the_picked_layer_and_those_below_it_bottom_first() {
 fn a_blocked_layer_stops_the_stack_and_is_named() {
     let mut blocked = pr_json(2, "b", "a");
     (blocked["mergeStateStatus"], blocked["reviewDecision"]) = (json!("BLOCKED"), json!("CHANGES_REQUESTED"));
-    let lab = stack_lab(blocked);
-    let done = confirmed(|confirm| stack::run(&lab.cli(), &lab.repo, 3, ForgeStackAction::Merge, "merge", confirm), stack_token);
-    assert!(!done.done);
-    assert_eq!(done.message, "Stopped at #2: A reviewer requested changes. #1 is already merged and stays so. Nothing was force-pushed. Fix #2, then run it again.");
-    let results: Vec<(u64, &str)> = done.layers.iter().map(|layer| (layer.number, layer.result.as_str())).collect();
-    assert_eq!(results, [(1, "merged"), (2, "blocked"), (3, "waiting")]);
-    assert!(!lab.calls("gh").iter().any(|call| call.starts_with("pr merge 2") || call.starts_with("pr merge 3")));
+    let lab = stack_lab(blocked.clone());
+    let stopped = |lab: &Lab| {
+        let done = confirmed(|confirm| stack::run(&lab.cli(), &lab.repo, 3, ForgeStackAction::Merge, "merge", confirm), stack_token);
+        assert!(!done.done);
+        let merges = lab.calls("gh").into_iter().filter(|call| call.starts_with("pr merge")).count();
+        (done.message, done.layers.into_iter().map(|layer| (layer.number, layer.result)).collect::<Vec<_>>(), merges)
+    };
+    let results = |first: &str| vec![(1, first.to_string()), (2, "blocked".to_string()), (3, "waiting".to_string())];
+    // Known before the first merge, so nothing is merged.
+    let message = "Stopped at #2: A reviewer requested changes. Nothing was merged. Nothing was force-pushed. Fix #2, then run it again.";
+    assert_eq!(stopped(&lab), (message.to_string(), results("waiting"), 0));
+    // Blocked only once its base is the trunk: the second look, after the merge under it.
+    let lab = stack_lab(pr_json(2, "b", "a"));
+    std::fs::write(lab.bin.join("gh-answer-2.2"), blocked.to_string()).unwrap();
+    let message = "Stopped at #2: A reviewer requested changes. #1 is already merged and stays so. Nothing was force-pushed. Fix #2, then run it again.";
+    assert_eq!(stopped(&lab), (message.to_string(), results("merged"), 1));
+}
+
+#[test]
+fn merge_stack_waits_for_github_after_a_change_of_the_base_and_keeps_the_computer_awake() {
+    let lab = stack_lab(pr_json(2, "b", "a"));
+    let mut unknown = pr_json(2, "b", "main");
+    unknown["mergeStateStatus"] = json!("UNKNOWN");
+    std::fs::write(lab.bin.join("gh-answer-2.2"), unknown.to_string()).unwrap();
+    let looks = || lab.calls("gh").iter().filter(|call| call.starts_with("pr view 2")).count();
+    let done = std::thread::scope(|scope| {
+        let done = scope.spawn(|| confirmed(|confirm| stack::run(&lab.cli(), &lab.repo, 3, ForgeStackAction::Merge, "squash", confirm), stack_token));
+        soon("GitHub is asked after the change", || looks() == 2);
+        if cfg!(target_os = "macos") {
+            let caffeinate = std::process::Command::new("pgrep").args(["-P", &std::process::id().to_string(), "caffeinate"]).output().unwrap();
+            assert!(caffeinate.status.success(), "the computer stays awake");
+        }
+        done.join().unwrap()
+    });
+    assert!(done.done && done.message == "Merged #1, #2, #3.", "{}", done.message);
+    assert_eq!(looks(), 3);
+}
+
+#[test]
+fn merge_stack_takes_no_commit_pushed_after_the_yes() {
+    let mut pushed = pr_json(3, "c", "b");
+    pushed["headRefOid"] = json!("oid3b");
+    let lab = stack_lab(pr_json(2, "b", "a"));
+    std::fs::write(lab.bin.join("gh-answer-3.1"), pushed.to_string()).unwrap();
+    let done = confirmed(|confirm| stack::run(&lab.cli(), &lab.repo, 3, ForgeStackAction::Merge, "squash", confirm), stack_token);
+    assert_eq!(done.message, "Stopped at #3: new commits were pushed since you confirmed. Nothing was merged. Nothing was force-pushed. Fix #3, then run it again.");
 }
 
 #[test]
