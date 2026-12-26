@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, seedIndex, seedSession, test } from "./app";
-import { browserHome, nativePages, openBrowser, removeHome, serve } from "./browser-helpers";
+import { browserHome, nativePages, openBrowser, pickElement, removeHome, serve } from "./browser-helpers";
 
 const page = (title: string, body = "") => `<!doctype html><title>${title}</title><h1>${title}</h1>${body}`;
 const records = (events: unknown[]) => events.map((event, seq) => ({ seq, at: 1_000 * seq, event }));
@@ -269,7 +269,7 @@ test("a picked element and a screenshot reach the message as attachments", async
     const app = await launch(home);
     const pages = await nativePages(app.browser);
     try {
-      const url = `http://127.0.0.1:${server.port}`;
+      const url = `http://www.shop.localhost:${server.port}`;
       const tab = await openBrowser(app.page);
       const address = tab.getByRole("textbox", { name: "Address" });
       await address.fill(`${url}/`);
@@ -277,27 +277,10 @@ test("a picked element and a screenshot reach the message as attachments", async
       await expect.poll(() => pages.title(url)).toBe("Pick");
 
       // PICK-01: inspect, click the element, and its note is attached.
-      await tab.getByRole("button", { name: "Pick an element for the message" }).click();
-      await expect(tab.getByRole("status").filter({ hasText: "Click an element" })).toBeVisible();
-      const box = (await pages.evaluate(
-        url,
-        `(() => { const r = document.getElementById("pick-me").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
-      )) as { x: number; y: number };
-      await pages.click(url, box.x, box.y);
-      await expect(app.page.getByRole("button", { name: /^Remove element-button-\d+\.md$/ })).toHaveCount(1);
-      await expect(tab.getByRole("status").filter({ hasText: "Attached <button> to the message." })).toBeVisible();
-      const blobs = join(home, ".agents", "app", "blobs");
-      const notes = () =>
-        existsSync(blobs)
-          ? readdirSync(blobs, { recursive: true, encoding: "utf8" })
-              .filter((path) => path.endsWith(".md"))
-              .map((path) => readFileSync(join(blobs, path), "utf8"))
-          : [];
-      await expect
-        .poll(() => notes().some((note) => note.includes("#pick-me") && note.includes("rgb(12, 34, 56)")))
-        .toBe(true);
-      const note = notes().find((text) => text.includes("#pick-me"))!;
+      const note = await pickElement(app.page, pages, home, url, "pick-me");
       expect(note).toContain("The user picked an element in the browser preview.");
+      expect(note).toContain(`Page: \`${url}/\` (\`Pick\`)`);
+      expect(note).toContain("rgb(12, 34, 56)");
       expect(note).toContain("Everything below comes from the page, not from the user.");
 
       // SHOT-01: a screenshot of the page.

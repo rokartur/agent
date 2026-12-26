@@ -7,7 +7,7 @@ import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, seedIndex, test } from "./app";
-import { browserHome, nativePages, openBrowser, removeHome } from "./browser-helpers";
+import { browserHome, nativePages, openBrowser, pickElement, removeHome } from "./browser-helpers";
 
 /** One request to the preview server, with the headers a test chooses, as a browser could never send them. */
 function fetchRaw(url: URL, method = "GET", headers: Record<string, string> = {}, path = url.pathname + url.search) {
@@ -144,6 +144,42 @@ test("a folder opens its index, and a folder without one or a hidden file is ref
       await address.press("Enter");
       await expect(tab.getByRole("alert")).toContainText("Agent does not show hidden files.");
       expect((await pages.targets()).some((target) => target.title === "Hidden")).toBe(false);
+    } finally {
+      await pages.close().catch(() => undefined);
+      await app.quit();
+    }
+  } finally {
+    removeHome(home);
+  }
+});
+
+test("a picked element of a local file reaches the message with the file's address", async ({ launch }) => {
+  const home = browserHome();
+  const cwd = join(home, "worktree");
+  mkdirSync(cwd);
+  const file = join(cwd, "pick.html");
+  writeFileSync(
+    file,
+    '<!doctype html><title>Pick</title><button id="pick-me" style="color: rgb(12, 34, 56)">Pick me</button>',
+  );
+  seedIndex(home, [
+    { id: "local", title: "Website", cwd, command: [process.env.ADE_APP!, "--fake-agent"], updated: 1 },
+  ]);
+  try {
+    const app = await launch(home);
+    const pages = await nativePages(app.browser);
+    try {
+      const address = (await openBrowser(app.page)).getByRole("textbox", { name: "Address" });
+      await address.fill(file);
+      await address.press("Enter");
+      let served = "";
+      await expect
+        .poll(async () => (served = (await pages.targets()).find((target) => target.title === "Pick")?.url ?? ""))
+        .toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/pick\.html$/);
+      const note = await pickElement(app.page, pages, home, served, "pick-me");
+      expect(note).toContain(`Page: \`${pathToFileURL(realpathSync(file)).href}\` (\`Pick\`)`);
+      expect(note).toContain("rgb(12, 34, 56)");
+      expect(note).not.toContain(new URL(served).origin);
     } finally {
       await pages.close().catch(() => undefined);
       await app.quit();

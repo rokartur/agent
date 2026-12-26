@@ -4,7 +4,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createServer as createHttpServer, type RequestListener } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -191,6 +191,36 @@ export async function nativePages(browser: Browser) {
     },
     close: () => devtools.detach(),
   };
+}
+
+/** Picks the element `id` of the page at `prefix`, as the user would, and returns the note the message got. */
+export async function pickElement(
+  app: Page,
+  pages: Awaited<ReturnType<typeof nativePages>>,
+  home: string,
+  prefix: string,
+  id: string,
+): Promise<string> {
+  const tab = app.getByTestId("browser");
+  await tab.getByRole("button", { name: "Pick an element for the message" }).click();
+  await expect(tab.getByRole("status").filter({ hasText: "Click an element" })).toBeVisible();
+  const box = (await pages.evaluate(
+    prefix,
+    `(() => { const r = document.getElementById("${id}").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+  )) as { x: number; y: number };
+  await pages.click(prefix, box.x, box.y);
+  await expect(app.getByRole("button", { name: /^Remove element-button-\d+\.md$/ })).toHaveCount(1);
+  await expect(tab.getByRole("status").filter({ hasText: "Attached <button> to the message." })).toBeVisible();
+  const blobs = join(home, ".agents", "app", "blobs");
+  let note: string | undefined;
+  await expect
+    .poll(() => {
+      const paths = existsSync(blobs) ? readdirSync(blobs, { recursive: true, encoding: "utf8" }) : [];
+      const notes = paths.filter((path) => path.endsWith(".md")).map((path) => readFileSync(join(blobs, path), "utf8"));
+      return (note = notes.find((text) => text.includes(`#${id}`)));
+    })
+    .toBeDefined();
+  return note!;
 }
 
 /** A port on 127.0.0.1 that nothing listens on now. */
