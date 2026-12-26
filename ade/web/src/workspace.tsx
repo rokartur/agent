@@ -1320,7 +1320,7 @@ export function WorkspacePage() {
       await writer.flush();
       const label = await popOut(tab, tab.kind === "lane" ? (owner?.title ?? "Lane") : title(tab), owner?.id ?? null);
       if (thread && owner && detached.current.get(tabKey(tab)) === origin) {
-        popupTerminals.current.set(tabKey(tab), hostThreadTerminal(label, owner.id, owner.cwd));
+        popupTerminals.current.set(tabKey(tab), hostThreadTerminal(label, owner));
         setPoppedOut((old) => new Map(old).set(owner.id, label));
       }
     } catch (error) {
