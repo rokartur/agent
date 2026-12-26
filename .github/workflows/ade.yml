@@ -57,6 +57,9 @@ jobs:
         run: |
           cargo fmt --check
           cargo clippy --all-targets --locked -- -D warnings
+      # ade_core::ports reads a worktree's servers from lsof, which the runner's list of tools does not name.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lsof
       - if: matrix.task == 'test'
         run: cargo test --locked
       # Ghostty's sources and Zig caches are half the saved target (about 490 MB); the crate links only ghostty-install.
