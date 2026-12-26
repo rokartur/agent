@@ -54,6 +54,23 @@ test("a long Unix home keeps single-instance handoff and session storage through
   expect(await reopened.quit()).toBe(0);
 });
 
+test("the appearance kept by Agent 0.1.138 shows, and a choice made here wins over it", async ({ launch }) => {
+  const home = newHome();
+  mkdirSync(join(home, ".agents", "app"), { recursive: true });
+  writeFileSync(join(home, ".agents", "app", "settings.json"), '{ "appearance": "dark" }');
+  const app = await launch(home);
+  const root = app.page.locator("html");
+  await app.page.emulateMedia({ colorScheme: "light" });
+  await expect(root).toHaveAttribute("data-theme", "dark");
+  await show(app.page, "/settings/appearance");
+  const scheme = app.page.getByRole("group", { name: "Color scheme", exact: true });
+  await scheme.getByRole("button", { name: "Light" }).click();
+  await expect(root).toHaveAttribute("data-theme", "light");
+  await app.page.reload();
+  await expect(root).toHaveAttribute("data-theme", "light");
+  await app.quit();
+});
+
 /** A successful quit can close CDP before Playwright gets the key-up or mouse-up acknowledgement. */
 async function expectQuit(app: Awaited<ReturnType<Launch>>, action: () => Promise<void>) {
   const exited = once(app.process, "exit");

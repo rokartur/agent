@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use ade_core::store::Store;
+use ade_core::store::{Appearance, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -476,8 +476,16 @@ pub fn start(app: &AppHandle) {
 /// The themes published for this computer and the one set for its windows.
 #[tauri::command]
 pub fn themes(store: State<Mutex<Store>>) -> Result<Themes, String> {
-    let root = store.lock().unwrap().root.clone();
-    read(&root)
+    let (root, chosen) = {
+        let store = store.lock().unwrap();
+        (store.root.clone(), store.settings(None).appearance)
+    };
+    let mut themes = read(&root)?;
+    // Agent 0.1.138 kept the mode in settings.json. With no time of its own, a window takes it once.
+    if themes.selection.appearance.is_none() && chosen != Appearance::System {
+        themes.selection.appearance = serde_json::to_value(chosen).ok().and_then(|mode| mode.as_str().map(str::to_owned));
+    }
+    Ok(themes)
 }
 
 /// The bytes of a published theme's background, for the window to make an image of.
