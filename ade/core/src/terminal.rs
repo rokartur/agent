@@ -575,11 +575,7 @@ fn open_log(path: &Path) -> Option<File> {
     options.create(true).append(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let file = options.open(path).ok()?;
-    // The mode above is a new file's only; an older build made this one readable by others.
-    #[cfg(unix)]
-    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600)).ok()?;
-    Some(file)
+    options.open(path).ok()
 }
 
 /// Deletes the output in `dir` of every terminal not in `kept`.
