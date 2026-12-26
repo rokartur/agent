@@ -383,6 +383,8 @@ A terminal can move between windows without restarting its shell. Browser pages 
 
 A program that asks for the kitty keyboard protocol gets it, so Shift+Enter starts a new line in Codex and Neovim tells Ctrl+I from Tab. The keys that copy, paste and scroll the output stay with Agent.
 
+A program that uses the mouse, such as Vim with `mouse=a`, gets your clicks and drags. To select text there, hold Option on macOS or Shift on Windows and Linux.
+
 ### Use the look of Ghostty
 
 If this computer has a Ghostty config, terminals take its colors and font, light and dark themes included. What you choose in **Settings → Appearance** wins over it:

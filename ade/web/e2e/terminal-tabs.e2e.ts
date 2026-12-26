@@ -125,6 +125,28 @@ test("TERM-05: navigate retained output, select and copy it, then send Tab and B
   expect(await app.quit()).toBe(0);
 });
 
+test("TERM-05: Option on macOS and Shift elsewhere select text over a program that takes the mouse", async ({
+  launch,
+}) => {
+  test.skip(process.platform === "win32", "Uses a POSIX shell");
+  const { app, page, shells } = await open(launch);
+  const mac = process.platform === "darwin";
+  await page.evaluate(() => navigator.clipboard.writeText("nothing"));
+  await page.keyboard.type("clear; printf 'select-%s\\033[?1000h\\033[?1006h' me; cat\n");
+  await expect(shells.locator(".xterm.enable-mouse-events")).toHaveCount(1);
+  const screen = (await shells.locator(".xterm-screen").boundingBox())!;
+  await page.keyboard.down(mac ? "Alt" : "Shift");
+  // From the right: the sidebar's resize handle covers the start of the first column.
+  await page.mouse.move(screen.x + screen.width / 2, screen.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(screen.x + 1, screen.y + 8, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up(mac ? "Alt" : "Shift");
+  await page.keyboard.press((mac ? "Meta+" : "Control+Shift+") + "c");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("select-me");
+  expect(await app.quit()).toBe(0);
+});
+
 test("TERM-07: shell override accepts a spaced path and preserves the user's fish flags", async ({ launch }) => {
   test.skip(process.platform === "win32", "Uses a POSIX shell script");
   const home = newHome();
