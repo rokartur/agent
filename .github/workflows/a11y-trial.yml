@@ -1,0 +1,110 @@
+name: a11y-trial
+on:
+  push:
+    branches: [ci/beta-a11y]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: a11y-trial
+  cancel-in-progress: true
+jobs:
+  readers:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { reader: orca, os: ubuntu-24.04, run: "51945190898" }
+          - { reader: voiceover, os: macos-latest, run: "51945190898" }
+          - { reader: nvda, os: windows-latest, run: "51941054698" }
+          - { reader: narrator, os: windows-latest, run: "51941054698" }
+    name: ${{ matrix.reader }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: ade/web
+    env:
+      ADE_READER_OUT: ${{ github.workspace }}/reader-out
+    steps:
+      - if: runner.os == 'Windows'
+        working-directory: .
+        run: git config --system core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-app-${{ matrix.os }}
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+      - working-directory: .
+        run: tar -xzf e2e-app.tar.gz && rm e2e-app.tar.gz && mkdir -p reader-out
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libxdo-dev xvfb xclip pulseaudio pulseaudio-utils xdotool gsettings-desktop-schemas libglib2.0-bin libnss3 libgbm1 libasound2t64 libxss1 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 orca speech-dispatcher at-spi2-core openbox imagemagick dbus-x11 dconf-gsettings-backend
+          ls /usr/lib/speech-dispatcher-modules || true
+      - run: echo "//npm.pkg.github.com/:_authToken=$PACKAGES_TOKEN" > ~/.npmrc
+        env:
+          PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+      - run: bun install --frozen-lockfile
+      - name: Orca
+        if: matrix.reader == 'orca'
+        working-directory: ade
+        run: |
+          dpkg -s orca speech-dispatcher | grep -E '^(Package|Version)'
+          (. /etc/os-release; echo "$PRETTY_NAME")
+          sudo chown root:root dist/tauri/ADE/chrome-sandbox
+          sudo chmod 4755 dist/tauri/ADE/chrome-sandbox
+          export ADE_APP=$PWD/dist/tauri/ADE/ade-tauri HOME=$(mktemp -d)
+          xvfb-run -a -s "-screen 0 1280x800x24 -noreset" dbus-run-session -- scripts/a11y/linux.sh
+      - name: VoiceOver
+        if: matrix.reader == 'voiceover'
+        working-directory: ade
+        run: |
+          sw_vers; csrutil status
+          npx --yes @guidepup/setup setup --ci || echo "::warning::guidepup setup failed"
+          ls -la /private/var/db/Accessibility/ || true
+          /System/Library/CoreServices/VoiceOver.app/Contents/MacOS/VoiceOverStarter
+          sleep 8
+          pgrep -lf VoiceOver
+          python3 scripts/a11y/voiceover.py & poll=$!
+          sleep 3
+          export ADE_APP=$PWD/dist/tauri/Agent.app/Contents/MacOS/ade-tauri
+          code=0
+          (cd web; bun run e2e readers.e2e.ts) || code=$?
+          kill $poll; exit $code
+      - name: NVDA
+        if: matrix.reader == 'nvda'
+        working-directory: ade
+        run: |
+          powershell -NoProfile -Command "(Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version | Out-String).Trim()"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/nvda.exe" https://download.nvaccess.org/releases/stable/nvda_2026.3.3.exe
+          portable=$(cygpath -w "$RUNNER_TEMP/nvda")
+          powershell -NoProfile -Command "Start-Process -Wait -FilePath '$(cygpath -w "$RUNNER_TEMP/nvda.exe")' -ArgumentList '--create-portable-silent','--portable-path=$portable','--minimal'"
+          mkdir -p "$RUNNER_TEMP/nvda/userConfig"
+          printf '[general]\n\tshowWelcomeDialogAtStartup = False\n\tsaveConfigurationOnExit = False\n\tplayStartAndExitSounds = False\n[update]\n\tautoCheck = False\n\taskedAllowUsageStats = True\n[speech]\n\tsynth = silence\n' > "$RUNNER_TEMP/nvda/userConfig/nvda.ini"
+          powershell -NoProfile -Command "Start-Process -FilePath '$portable\\nvda.exe' -ArgumentList '--log-level=12','--log-file=$(cygpath -w "$ADE_READER_OUT")\\nvda.log'"
+          sleep 12
+          export ADE_APP=$(cygpath -w "$PWD/dist/tauri/ADE/ade-tauri.exe")
+          cd web; bun run e2e readers.e2e.ts
+      - name: Narrator
+        if: matrix.reader == 'narrator'
+        working-directory: ade
+        run: |
+          powershell -NoProfile -Command "(Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version | Out-String).Trim(); (Get-Item C:\\Windows\\System32\\Narrator.exe).VersionInfo.ProductVersion"
+          powershell -NoProfile -Command "Start-Process Narrator.exe; Start-Sleep 12; Get-Process Narrator | Format-Table Id,SessionId,MainWindowTitle; Get-ChildItem HKCU:\\Software\\Microsoft\\Narrator -Recurse; Get-ItemProperty HKCU:\\Software\\Microsoft\\Narrator"
+          powershell -NoProfile -File scripts/a11y/shot.ps1 "$(cygpath -w "$ADE_READER_OUT")\\start.png"
+          powershell -NoProfile -STA -File scripts/a11y/narrator.ps1
+          export ADE_READER_ASK=1 ADE_APP=$(cygpath -w "$PWD/dist/tauri/ADE/ade-tauri.exe")
+          cd web; bun run e2e readers.e2e.ts
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reader-${{ matrix.reader }}
+          path: reader-out
+          retention-days: 7
