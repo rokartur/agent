@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { DevicePreferences } from "./settings-store";
 import type { SessionRecord } from "./ipc";
 import { onRecords } from "./live";
@@ -48,17 +48,7 @@ export function useTurnDetail(id: string, level: Level) {
 
 export function useBackgroundSpeech() {
   const [speech, setSpeech] = useState("");
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-    },
-    [],
-  );
-  const announce = useCallback((message: string) => {
-    if (timer.current) clearTimeout(timer.current);
-    setSpeech("");
-    timer.current = setTimeout(() => setSpeech(message), 50);
-  }, []);
+  // VoiceOver, Narrator and Orca skip words equal to the last ones, so a repeat ends with a no-break space.
+  const announce = useCallback((text: string) => setSpeech((last) => (last === text ? text + "\u00a0" : text)), []);
   return { speech, announce };
 }

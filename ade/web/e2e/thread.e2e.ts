@@ -381,8 +381,13 @@ test("a turn's start and end are announced through the chat's live region", asyn
   // Every text the region takes, since a fast turn passes "working" before a poll would see it.
   await region.evaluate((element) => {
     const said: string[] = [];
-    (window as unknown as { said: string[] }).said = said;
-    new MutationObserver(() => said.push(element.textContent ?? "")).observe(element, {
+    const times: number[] = [];
+    Object.assign(window, { said, times });
+    const note = () => {
+      said.push(element.textContent ?? "");
+      times.push(performance.now());
+    };
+    new MutationObserver(note).observe(element, {
       childList: true,
       characterData: true,
       subtree: true,
@@ -393,6 +398,8 @@ test("a turn's start and end are announced through the chat's live region", asyn
   await composer.press("Enter");
   const said = () => app.page.evaluate(() => (window as unknown as { said: string[] }).said);
   await expect.poll(said).toEqual(["Agent working", "Agent done"]);
+  // Only the region speaks: a log is live by itself, so a reader would say each change of the thread too.
+  await expect.soft(thread.getByRole("log", { name: "Thread" })).toHaveAttribute("aria-live", "off");
 
   // A busy window gets a whole turn at once and never draws it at work.
   await app.page.evaluate(() => {
@@ -406,6 +413,12 @@ test("a turn's start and end are announced through the chat's live region", asyn
   await composer.fill("hello again");
   await composer.press("Enter");
   await expect.poll(said).toEqual(["Agent working", "Agent done", "Agent working", "Agent done"]);
+  // A reader that comes to the region late still finds the text it was called for.
+  const held = await app.page.evaluate(() => {
+    const { times } = window as unknown as { times: number[] };
+    return Math.min(...times.slice(1).map((time, i) => time - times[i]!));
+  });
+  expect(held).toBeGreaterThan(400);
   await app.quit();
 });
 
