@@ -240,6 +240,7 @@ pub fn term_open(
     agent_session: Option<String>,
     history: Option<History>,
 ) -> Result<(), String> {
+    let restore = history.as_ref().is_some_and(|history| history.restore);
     // A tab whose id cannot name a file keeps its output in memory only.
     let history = history.filter(|history| plain_name(&history.tab));
     let key = (window.label().to_owned(), id);
@@ -368,13 +369,10 @@ pub fn term_open(
     });
     let dir = history_dir(&window);
     std::thread::spawn(move || {
-        let mut kept = history.map(|history| {
-            let mut kept = ade_core::terminal::Scrollback::open(&dir, &history.tab);
-            if history.restore {
-                let _ = output.send(InvokeResponseBody::Raw(kept.restore()));
-            }
-            kept
-        });
+        let mut kept = history.map(|history| ade_core::terminal::Scrollback::open(&dir, &history.tab));
+        if restore {
+            let _ = output.send(InvokeResponseBody::Raw(kept.as_mut().map(|kept| kept.restore()).unwrap_or_default()));
+        }
         let mut last = Instant::now() - FRAME;
         while let Ok(first) = batches.recv() {
             let (mut batch, mut ended) = match first {
