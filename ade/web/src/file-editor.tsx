@@ -2,7 +2,7 @@ import { Button } from "@rokartur/ui/button";
 import { languages } from "@codemirror/language-data";
 import { LanguageDescription } from "@codemirror/language";
 import { Compartment, EditorState, findClusterBreak, type Text } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 import { useEffect, useRef, useState } from "react";
 import { editorAppearance } from "./editor-appearance";
@@ -10,7 +10,7 @@ import { recoveryWriter } from "./editor-drafts";
 import { openRemoteDraft } from "./file-remote-drafts";
 import { sourceReview } from "./file-comments";
 import { FileReview } from "./file-review";
-import { fileBlame, readEditorDraft, readTextFile, writeTextFile } from "./ipc";
+import { fileBlame, formatFile, readEditorDraft, readTextFile, writeTextFile } from "./ipc";
 
 import type { OpenFile } from "./files-tab";
 
@@ -159,6 +159,33 @@ export function FileEditor({
     }
   };
 
+  // Only on Mod+S: autosave runs while the user types, and the formatter would move text under the caret.
+  const saveAndFormat = async () => {
+    const open = editor.current;
+    await save();
+    if (remote || !open || open.dirty || open.blocked || open.saving) return;
+    setError(null);
+    let failure = "";
+    // Holding `saving` keeps the watcher's reread and the autosave out until the formatted text is in.
+    open.saving = formatFile(session, path)
+      .then(async (ran) => {
+        const disk = ran ? await readTextFile(session, path) : open.saved;
+        if (editor.current !== open || disk === null || disk === open.saved) return;
+        if (open.dirty) open.saved = disk;
+        else showDisk(disk);
+      })
+      .catch((failed: unknown) => {
+        failure = String(failed);
+      })
+      .finally(() => {
+        open.saving = null;
+      });
+    await open.saving;
+    // Keys typed meanwhile win over the formatting.
+    await (open.dirty ? save() : reread());
+    if (failure && editor.current === open) setError(failure);
+  };
+
   /** Takes the disk's text when the editor holds nothing unsaved; with unsaved text, marks the conflict. */
   const reading = useRef(0);
   const reread = async () => {
@@ -200,7 +227,13 @@ export function FileEditor({
     open.saved = disk;
     open.crlf = disk.includes("\r\n");
     open.loading = true;
-    open.view.dispatch({ changes: { from: 0, to: open.view.state.doc.length, insert: disk } });
+    const { doc, selection } = open.view.state;
+    const caret = doc.lineAt(selection.main.head);
+    const next = open.view.state.toText(disk);
+    open.view.dispatch({
+      changes: { from: 0, to: doc.length, insert: next },
+      selection: { anchor: sourcePosition(next, caret.number, selection.main.head - caret.from + 1) },
+    });
     open.loading = false;
     open.dirty = false;
     open.blocked = false;
@@ -245,6 +278,7 @@ export function FileEditor({
           state: EditorState.create({
             doc: previous ?? text ?? "",
             extensions: [
+              keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (void saveAndFormat(), true) }]),
               basicSetup,
               appearance.extension,
               wrapping.of(wrap ? EditorView.lineWrapping : []),

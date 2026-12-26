@@ -8,14 +8,15 @@
 //!   "scripts": { "setup": "bun install", "cleanup": "docker compose down" },
 //!   "worktree": { "shared": ["node_modules"], "branchPrefix": "ade/", "startFrom": "origin/main", "sparse": ["app"], "submodules": "init" },
 //!   "commands": [{ "name": "dev", "command": "bun dev" }],
-//!   "tabs": ["dev"]
+//!   "tabs": ["dev"],
+//!   "format": "prettier --write"
 //! }
 //! ```
 //!
 //! Each key goes through the settings lookup (`store::resolve`): a project's override or `settings.json` sets it
 //! first. Without `scripts.setup`, the scripts of a T3 Code `t3.json` marked `runOnWorktreeCreate` run instead.
 //! `commands` and `tabs` come from the repo alone: `commands` fill the new tab menu, `tabs` name the ones a folder's
-//! first terminals run.
+//! first terminals run. `format` runs on a file the editor saved with Mod+S, its path appended.
 //! `.worktreeinclude` at the repo root lists, in `.gitignore` syntax, the ignored files copied into each new worktree.
 
 use std::collections::VecDeque;
@@ -114,6 +115,8 @@ pub struct ProjectFile {
     pub commands: Vec<QuickCommand>,
     /// The commands `tabs` of `agent.json` names, opened as a folder's first terminals.
     pub tabs: Vec<QuickCommand>,
+    /// `format` of `agent.json`: run on a file the editor saved, its path appended; empty for none.
+    pub format: String,
     /// Every project action with its roles: `scripts` of `t3.json`, then `commands` of `agent.json`.
     pub actions: Vec<plan::Action>,
     /// What was left out of `actions` and why.
@@ -136,6 +139,8 @@ struct RepoOnly {
     commands: Vec<QuickCommand>,
     #[serde(default)]
     tabs: Vec<String>,
+    #[serde(default)]
+    format: String,
 }
 
 impl ProjectFile {
@@ -179,6 +184,7 @@ impl ProjectFile {
             cleanup_file: source("/scripts/cleanup"),
             commands,
             tabs,
+            format: repo_only.format,
             actions,
             action_warnings,
             setup_in_background: false,

@@ -168,9 +168,11 @@ An agent in a trusted session on this computer gets tools for the same hosts:
 
 The tools are limited to the current session and project. They are unavailable in private, remote and child sessions.
 
-## Add files to a project
+## Add files and format them
 
 Drag files or folders from Finder or Explorer onto the **Files** tree. They are copied into the folder under the pointer, or into the project's folder when you drop them on empty space. A folder opens when you hold a drag over it. A file that is already there is never replaced: the tree names what it left out. Links are not copied.
+
+To format a file when you save it with `Mod+S`, set `"format"` in the project's `agent.json`, for example `"format": "prettier --write"`. Agent appends the file's path to the command. Approve the command in **Settings → Projects → Project scripts** before it runs. Saving after a pause does not format. If the formatter fails, the file stays saved and the editor shows its error.
 
 ## Review and merge a pull request
 

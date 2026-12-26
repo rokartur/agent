@@ -376,6 +376,9 @@ export const writeTextFile = (id: string, path: string, expected: string | null,
 export const importFiles = (id: string, folder: string, sources: string[]) =>
   invoke<string[]>("import_files", { id, folder, sources });
 
+/** Runs the project's approved `format` command on a saved file; false when the project has none. */
+export const formatFile = (id: string, path: string) => invoke<boolean>("format_file", { id, path });
+
 export const readEditorDraft = (id: string, path: string) =>
   invoke<EditorDraft | null>("read_editor_draft", { id, path });
 

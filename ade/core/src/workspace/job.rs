@@ -646,6 +646,7 @@ pub fn approval_status(root: &Path, repo: &Path, layers: &Layers) -> Result<Vec<
     };
     add("setup", "Setup", &project.scripts.setup, project.setup_file)?;
     add("cleanup", "Cleanup", &project.scripts.cleanup, project.cleanup_file)?;
+    add("format", "Format on save", &project.format, "agent.json")?;
     for action in project.actions.iter().filter(|action| action.run_on_settle) {
         add("settle", &action.name, &action.command, &action.source)?;
     }
@@ -1163,9 +1164,10 @@ mod tests {
     fn approval_status_follows_the_text_and_a_revoked_script_asks_again() {
         let repo = repo("wt-approval");
         let root = app_root(&repo);
-        project(&repo, serde_json::json!({"scripts": {"setup": "bun install", "cleanup": "docker compose down"}}));
+        project(&repo, serde_json::json!({"scripts": {"setup": "bun install", "cleanup": "docker compose down"}, "format": "fmt"}));
         let status = approval_status(&root, &repo, &Layers::default()).unwrap();
-        assert_eq!(status.iter().map(|s| (s.kind.as_str(), s.approved)).collect::<Vec<_>>(), [("setup", false), ("cleanup", false)]);
+        assert_eq!(status.iter().map(|s| (s.kind.as_str(), s.approved)).collect::<Vec<_>>(), [("setup", false), ("cleanup", false), ("format", false)]);
+        approve_current(&root, &repo, &Layers::default(), "fmt").unwrap();
         assert_eq!(status[0].file, "agent.json");
         approve_current(&root, &repo, &Layers::default(), "bun install").unwrap();
         assert!(approval_status(&root, &repo, &Layers::default()).unwrap()[0].approved);

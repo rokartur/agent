@@ -149,6 +149,7 @@
     "allow-unwatch-files",
     "allow-write-text-file",
     "allow-import-files",
+    "allow-format-file",
     "allow-read-editor-draft",
     "allow-save-editor-draft",
     "allow-search-files",

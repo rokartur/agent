@@ -237,6 +237,37 @@ fn copy_new(from: &Path, to: &Path) -> std::io::Result<bool> {
     }
 }
 
+/// Runs `format` of the project's `agent.json` on `path`, once the user approved its text. False when there is none.
+#[tauri::command]
+pub async fn format_file(store: State<'_, Mutex<Store>>, id: String, path: String) -> Result<bool, String> {
+    let (cwd, root, layers) = {
+        let store = store.lock().unwrap();
+        let session = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+        (local_folder(&session)?, store.root.clone(), store.layers(&session.project))
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let file = inside(&cwd, &path)?;
+        let repo = ade_core::workspace::repo_of(&cwd).unwrap_or_else(|_| cwd.clone());
+        let command = ade_core::workspace::ProjectFile::read(&repo, &layers)?.format;
+        if command.is_empty() {
+            return Ok(false);
+        }
+        if !ade_core::workspace::approved(&root, &repo, &command)? {
+            return Err(format!("Format on save did not run: approve `{command}` in Settings, Projects, Project scripts."));
+        }
+        let mut shell = std::process::Command::new("sh");
+        shell.arg("-c").arg(format!("{command} \"$1\"")).arg("format").arg(&file).current_dir(&cwd);
+        let output = ade_core::workspace::run(shell, None, std::time::Duration::from_secs(60))?;
+        if !output.status.success() {
+            let said = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("`{command}` failed: {}", said.lines().last().unwrap_or("no output")));
+        }
+        Ok(true)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 enum DraftLocation {
     Memory(store::PrivateEditorDrafts),
     Disk(PathBuf),
