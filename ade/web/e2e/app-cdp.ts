@@ -112,9 +112,9 @@ export async function pageTargets(port: number) {
 }
 
 export async function connectApp(child: ChildProcess, port: number, endpoint: string) {
-  // CEF can open the first window after Playwright enumerates its targets. In that case
-  // reconnect to the very same browser endpoint, after the navigation to ADE.
-  for (let attempt = 0; attempt < 2; attempt++) {
+  // CEF can open the first window, or move it to ADE's page, after the runner lists its targets. In that case
+  // reconnect to the very same browser endpoint.
+  for (const until = Date.now() + 30_000; Date.now() < until;) {
     const browser = await chromium.connectOverCDP(endpoint, { timeout: 15_000 });
     let connected = false;
     try {

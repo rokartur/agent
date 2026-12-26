@@ -253,21 +253,18 @@ test("CFG-21: the palette's Broadcast mode shows in the title bar and masks Sett
 
   await reply.selectText();
   // The copy ends here, so the test leaves this computer's clipboard alone.
-  const copied = page.evaluate(
-    () =>
-      new Promise<string>((done) =>
-        window.addEventListener(
-          "copy",
-          (event) => {
-            event.preventDefault();
-            done(event.clipboardData!.getData("text/plain") || String(getSelection()));
-          },
-          { once: true },
-        ),
-      ),
+  await page.evaluate(() =>
+    window.addEventListener(
+      "copy",
+      (event) => {
+        event.preventDefault();
+        document.body.dataset.copied = event.clipboardData!.getData("text/plain") || String(getSelection());
+      },
+      { once: true },
+    ),
   );
   await page.keyboard.press("ControlOrMeta+c");
-  expect((await copied).trim()).toBe(text);
+  await expect.poll(() => page.evaluate(() => document.body.dataset.copied?.trim())).toBe(text);
 
   await page.keyboard.press("ControlOrMeta+Comma");
   const settings = page.getByRole("region", { name: "Settings", exact: true });
