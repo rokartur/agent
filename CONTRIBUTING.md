@@ -55,11 +55,13 @@ The runner accepts Playwright filters and prints the directory containing the te
 
 ### Bundled Chromium updates
 
-The CEF updates workflow checks the ADE lockfile against cef-rs releases and the
-desktop Chromium stable channels every day. Triage each desktop security
-release within one day and ship the patched CEF build within seven calendar
-days of the Chromium release. If upstream has no patched build, record the
-blocker and affected platforms in the update issue and check upstream daily.
+The CEF updates workflow checks the ADE lockfile against cef-rs releases, and
+the CEF build in the package, `cef_build` in `ade/scripts/package-tauri.sh`,
+against newer builds of its branch and the desktop Chromium stable channels
+every day. Triage each desktop security release within one day and ship the
+patched CEF build within seven calendar days of the Chromium release. If
+upstream has no patched build, record the blocker and affected platforms in the
+update issue and check upstream daily.
 
 ## Pull requests
 

@@ -1,10 +1,7 @@
-"""Print an update issue body if the locked CEF or its Chromium is behind upstream."""
-import hashlib
-import io
+"""Print an update issue body if the locked CEF, the CEF build in the package or its Chromium is behind upstream."""
 import json
 import os
 import re
-import tarfile
 import tomllib
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -24,16 +21,11 @@ def version(text):
 
 
 def main():
-    lock = Path(__file__).resolve().parents[1] / "Cargo.lock"
-    packages = tomllib.loads(lock.read_text())["package"]
-    pin = next(package for package in packages if package["name"] == "cef-dll-sys")
-    crate = pin["version"]
-    archive = fetch(f"https://static.crates.io/crates/cef-dll-sys/cef-dll-sys-{crate}.crate")
-    if hashlib.sha256(archive).hexdigest() != pin["checksum"]:
-        raise ValueError("the CEF crate does not match Cargo.lock")
-    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-        bindings = tar.extractfile(f"cef-dll-sys-{crate}/src/bindings/x86_64_unknown_linux_gnu.rs").read()
-    chromium = re.search(rb'const CEF_VERSION:.*?chromium-([\d.]+)', bindings)[1].decode()
+    ade = Path(__file__).resolve().parents[1]
+    packages = tomllib.loads((ade / "Cargo.lock").read_text())["package"]
+    crate = next(package["version"] for package in packages if package["name"] == "cef-dll-sys")
+    build = re.search(r"^cef_build=(.+)$", (ade / "scripts/package-tauri.sh").read_text(), re.MULTILINE)[1]
+    branch, chromium = build.split(".")[0], build.split("chromium-")[1]
     refs = json.loads(fetch("https://api.github.com/repos/tauri-apps/cef-rs/git/matching-refs/tags/cef-v"))
     tags = [ref["ref"].split("cef-v")[-1] for ref in refs]
     latest = max((tag for tag in tags if re.fullmatch(r"\d+\.\d+\.\d+\+\d+\.\d+\.\d+", tag)),
@@ -41,13 +33,20 @@ def main():
     notices = []
     if tuple(version(p) for p in latest.split("+")) > tuple(version(p) for p in crate.split("+")):
         notices.append(f"- cef-rs released [cef-v{latest}](https://github.com/tauri-apps/cef-rs/releases/tag/cef-v{latest}).")
+    index = json.loads(fetch("https://cef-builds.spotifycdn.com/index.json"))
+    published = set.intersection(*({release["cef_version"] for release in index[platform]["versions"]}
+                                   for platform in ("linux64", "macosarm64", "windows64")))
+    newest = max((release for release in published if release.startswith(f"{branch}.")),
+                 key=lambda release: version(release.split("chromium-")[1]))
+    if newest != build:
+        notices.append(f"- CEF published {newest}: set it as `cef_build` in ade/scripts/package-tauri.sh, with its checksums.")
     for platform in ("Linux", "Mac", "Windows"):
         url = f"https://chromiumdash.appspot.com/fetch_releases?channel=Stable&platform={platform}&num=1"
         stable = json.loads(fetch(url))[0]["version"]
         if version(stable) > version(chromium):
             notices.append(f"- {platform} stable reached [{stable}]({url}).")
     if notices:
-        print(f"ADE bundles CEF from cef-dll-sys {crate}, with Chromium {chromium}.\n")
+        print(f"ADE compiles against cef-dll-sys {crate} and ships CEF {build}.\n")
         print("\n".join(notices))
         print("\nCheck the desktop security release notes and update the locked runtime and CEF build.")
 

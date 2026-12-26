@@ -17,8 +17,17 @@ update_key=${ADE_UPDATE_SIGNING_KEY-}
 unset ADE_UPDATE_SIGNING_KEY
 cd "$(dirname "$0")/.."
 
+# The newest CEF of the branch tauri-runtime-cef links, for Chromium's security fixes: cef-dll-sys compiles against an
+# older build, and its download-cef cannot unpack CEF's .tar.xz archives. A branch keeps one API and one set of exports.
+cef_build=156.0.35+gee5e2fa+chromium-156.0.8078.149
+
 platform=$(uname -s)
 release=target/release
+case "$platform" in
+    Darwin) cef=~/Library/Caches/tauri-cef ;;
+    Linux) cef=~/.cache/tauri-cef ;;
+    *) cef=$(cygpath "$LOCALAPPDATA")/tauri-cef ;;
+esac
 if [ "$#" -gt 0 ]; then
     if [ "$#" -ne 2 ] || [ "$1" != --target ] || [ "$2" != x86_64-pc-windows-msvc ]; then
         echo "usage: scripts/package-tauri.sh [--target x86_64-pc-windows-msvc]" >&2
@@ -26,20 +35,28 @@ if [ "$#" -gt 0 ]; then
     fi
     platform=WindowsCross
     release=target/$2/release
-    # A cargo-xwin build stores CEF under OUT_DIR instead of the native cache.
-    # Only use a complete payload matching the DLL and manifest staged with the exe.
-    crate=$(cargo tree --locked -p cef-dll-sys --depth 0 --prefix none --target "$2")
-    cef_version=${crate##*+}
-    for path in "$release"/build/cef-dll-sys{/,-}*/out/cef_windows_x86_64; do
-        if [ -f "$path/archive.json" ] && grep -Fq "cef_binary_${cef_version}+" "$path/archive.json" &&
-           cmp -s "$path/archive.json" "$release/archive.json" && cmp -s "$path/libcef.dll" "$release/libcef.dll"; then
-            payload=$path
-            break
-        fi
-    done
-    : "${payload:?Cannot find the matching Windows CEF runtime in the target directory}"
     test -s "$release/ade-tauri.exe"
 fi
+
+# Sets $payload to $cef_build for $1, CEF's name of the platform, downloaded once and only with the SHA-256 $2.
+fetch_cef() {
+    payload=$cef/$cef_build/$1
+    [ -d "$payload" ] && return
+    mkdir -p "$cef/$cef_build"
+    local part
+    part=$(mktemp -d "$cef/$cef_build/part.XXXXXX")
+    curl -fsSL --retry 3 -o "$part/cef.tar.xz" "https://cef-builds.spotifycdn.com/cef_binary_${cef_build//+/%2B}_$1_minimal.tar.xz"
+    echo "$2  $part/cef.tar.xz" | sha256sum -c - > /dev/null
+    mkdir "$part/cef"
+    # Git Bash's tar may have no xz to call; macOS's reads .tar.xz itself.
+    if command -v cygpath > /dev/null; then
+        7z x -so "$part/cef.tar.xz" | tar -xf - -C "$part/cef" --strip-components 1
+    else
+        tar -xJf "$part/cef.tar.xz" -C "$part/cef" --strip-components 1
+    fi
+    mv "$part/cef" "$payload"
+    rm -r "$part"
+}
 
 out=dist/tauri
 rm -rf "$out"
@@ -49,6 +66,10 @@ case "$platform" in
     Darwin)
         installed=$out/Agent.app
         ditto target/release/bundle/macos/Agent.app "$installed"
+        fetch_cef macosarm64 0e5581353f2afa0dcc514a11e64a69e3b168da04d5e85d92b8c820b69847d6fd
+        framework="Chromium Embedded Framework.framework"
+        rm -r "$installed/Contents/Frameworks/$framework"
+        ditto "$payload/Release/$framework" "$installed/Contents/Frameworks/$framework"
         scripts/sign-tauri.sh "$installed"
         archive=$out/ADE-macos-arm64.zip
         ditto -c -k --keepParent "$installed" "$archive"
@@ -57,8 +78,7 @@ case "$platform" in
         installed=$out/ADE
         mkdir "$installed"
         cp "$release/ade-tauri.exe" "$installed/"
-        if [ "$platform" != WindowsCross ]; then cef=$(cygpath "$LOCALAPPDATA")/tauri-cef; fi
-        cef_target=cef_windows_x86_64
+        fetch_cef windows64 4220c0606d745d0b1e2f0e268dedb98843137e22466efde4e190094d9ea89699
         archive=$out/ADE-windows-x86_64.zip
         update_target=windows-x86_64
         ;;
@@ -66,24 +86,16 @@ case "$platform" in
         installed=$out/ADE
         mkdir "$installed"
         cp target/release/ade-tauri "$installed/"
-        cef=~/.cache/tauri-cef
-        cef_target=cef_linux_x86_64
+        fetch_cef linux64 97cfc0203daef493db706a177155d45ff086f6f34c6cf7dda9869c11f8cae663
         archive=$out/ADE-linux-x86_64.tar.gz
         update_target=linux-x86_64
         ;;
 esac
 
 if [ "$platform" != Darwin ]; then
-    # cef-dll-sys downloads the CEF version after + in its locked crate version.
-    # Other builds can leave newer and differently targeted libraries in the same cache.
-    if [ "$platform" != WindowsCross ]; then
-        crate=$(cargo tree --locked -p cef-dll-sys --depth 0 --prefix none)
-        cef_version=${crate##*+}
-        payload=$cef/$cef_version/$cef_target
-    fi
-    cp -a "$payload/." "$installed/"
+    cp -a "$payload"/{Release,Resources}/. "$installed/"
     # bootstrap*.exe launch an app built as a DLL; ade-tauri.exe is an exe that links libcef itself.
-    rm -rf "$installed"/{archive.json,cmake,CMakeLists.txt,include,libcef_dll,bootstrap.exe,bootstrapc.exe} "$installed"/*.lib
+    rm -f "$installed"/{bootstrap.exe,bootstrapc.exe} "$installed"/*.lib
     # CEF's Linux libcef.so carries its debug info: 1.4 GB of the 1.5 GB folder.
     [ -f "$installed/libcef.so" ] && strip --strip-unneeded "$installed/libcef.so"
     if [ -n "$update_key" ]; then

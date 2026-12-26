@@ -22,6 +22,7 @@ import hashlib
 import importlib.util
 import io
 import os
+import re
 import secrets
 import shutil
 import stat
@@ -637,14 +638,14 @@ class VerifyTest(TempTest):
         self.refused(self.folder, "is not a file", detached=detached)
 
 
-SHIMMED = ("bash", "dirname", "rm", "mkdir", "cp", "tar", "gzip", "zip", "wc", "du", "cut", "awk", "basename", "cmp", "grep")
+SHIMMED = ("bash", "dirname", "rm", "mkdir", "mktemp", "mv", "cp", "tar", "gzip", "zip", "wc", "du", "cut", "awk", "basename")
 
 
 @unittest.skipIf(os.name == "nt" or not all(shutil.which(name, path="/usr/bin:/bin") for name in SHIMMED), "needs a Unix shell and its tools")
 class PackageScriptTest(TempTest):
     """package-tauri.sh on a fake build for Linux, Windows cross from this machine and Windows in Git Bash."""
 
-    CEF = "154.4.2"
+    CEF = re.search(r"^cef_build=(.+)$", (HERE / "package-tauri.sh").read_text(), re.MULTILINE)[1]
 
     def sandbox(self, platform: str, python: str = "python3") -> tuple[Tree, Path]:
         tree = Tree(self.base, ("package-tauri.sh", "size.sh"))
@@ -666,18 +667,21 @@ class PackageScriptTest(TempTest):
 
         for name in SHIMMED:
             shim(name, f'exec {shutil.which(name, path="/usr/bin:/bin")} "$@"')
+        shim("sha256sum", f'exec {shutil.which("sha256sum")} "$@"')
+        shim("xz", f'exec {shutil.which("xz")} "$@"')
+        shim("curl", f'while [ "$1" != -o ]; do shift; done; exec cp "{tree.root}/cef.tar.xz" "$2"')
         shim(python, f'exec {sys.executable} "$@"')
         shim("uname", {"linux": "echo Linux", "cross": "echo Darwin", "mingw": "echo MINGW64_NT-10.0-20348"}[platform])
         shim(
             "cargo",
             'case " $* " in\n'
-            f'  *" tree "*) echo "cef-dll-sys v154.0.1+{self.CEF}" ;;\n'
             f'  *" pkgid "*) echo "path+file://{ade}/tauri#ade-tauri@0.1.150" ;;\n'
             '  *) echo "unexpected cargo $*" >&2; exit 1 ;;\n'
             "esac",
         )
         shim("strip", "exit 0")
-        shim("cygpath", 'echo "$HOME/AppData/Local"')
+        if platform == "mingw":
+            shim("cygpath", 'echo "$HOME/AppData/Local"')
         shim("7z", f'shift 3; exec {shutil.which("zip", path="/usr/bin:/bin")} -q -X -9 -r "$1" "$2"')
 
         def payload(dir: Path, names: dict[str, bytes]) -> None:
@@ -685,18 +689,16 @@ class PackageScriptTest(TempTest):
                 (dir / name).parent.mkdir(parents=True, exist_ok=True)
                 (dir / name).write_bytes(data)
 
-        build = {"archive.json": f'{{"name": "cef_binary_{self.CEF}+gabc+chromium-154.0.1_x"}}'.encode(), "CMakeLists.txt": b"x", "cmake/FindCEF.cmake": b"x", "include/cef.h": b"x", "libcef_dll/wrapper.cc": b"x"}
-        windows = {**build, "libcef.dll": b"dll" * 1000, "chrome_elf.dll": b"elf", "locales/en-US.pak": b"strings", "bootstrap.exe": b"x", "bootstrapc.exe": b"x", "libcef.lib": b"x"}
+        build = {"CMakeLists.txt": b"x", "include/cef.h": b"x", "Resources/locales/en-US.pak": b"strings"}
+        windows = {**build, **{f"Release/{name}": b"x" for name in ("libcef.dll", "chrome_elf.dll", "bootstrap.exe", "bootstrapc.exe", "libcef.lib")}}
         if platform == "linux":
-            payload(home / ".cache/tauri-cef" / self.CEF / "cef_linux_x86_64", {**build, "libcef.so": b"so" * 1000, "chrome-sandbox": b"sandbox", "locales/en-US.pak": b"strings", "locales/name with space.pak": b"spaced"})
-            payload(home / ".cache/tauri-cef/155.0.0/cef_linux_x86_64", {"libcef.so": b"a newer CEF another build left"})
+            payload(home / ".cache/tauri-cef" / self.CEF / "linux64", {**build, "Release/libcef.so": b"so", "Release/chrome-sandbox": b"sandbox", "Resources/locales/name with space.pak": b"spaced"})
             payload(ade / "target/release", {"ade-tauri": b"linux binary"})
         elif platform == "cross":
-            release = ade / "target/x86_64-pc-windows-msvc/release"
-            payload(release / "build/cef-dll-sys-0123abcd/out/cef_windows_x86_64", windows)
-            payload(release, {"ade-tauri.exe": b"windows binary", "archive.json": windows["archive.json"], "libcef.dll": windows["libcef.dll"]})
+            payload(home / "Library/Caches/tauri-cef" / self.CEF / "windows64", windows)
+            payload(ade / "target/x86_64-pc-windows-msvc/release", {"ade-tauri.exe": b"windows binary"})
         else:
-            payload(home / "AppData/Local/tauri-cef" / self.CEF / "cef_windows_x86_64", windows)
+            payload(home / "AppData/Local/tauri-cef" / self.CEF / "windows64", windows)
             payload(ade / "target/release", {"ade-tauri.exe": b"windows binary"})
         return tree, log
 
@@ -787,10 +789,30 @@ class PackageScriptTest(TempTest):
             ["ADE", "ADE/ade-tauri", "ADE/chrome-sandbox", "ADE/libcef.so", "ADE/locales", "ADE/locales/en-US.pak", "ADE/locales/name with space.pak"],
         )
         self.assertEqual(self.calls(log, "python3"), [], "no Python without a key")
-        self.assertEqual([call[0] for call in self.calls(log, "cargo")], ["tree"])
+        self.assertEqual(self.calls(log, "cargo"), [], "no version to sign")
         self.assertIn("download_mb", result.stdout)
         with self.assertRaises(tree.module.Refusal):
             tree.module.verify_package(archive, "0.1.150", "linux-x86_64", None)
+
+    def test_cef_is_downloaded_once_and_only_with_its_checksum(self) -> None:
+        tree, log = self.sandbox("linux")
+        script = tree.root / "ade/scripts/package-tauri.sh"
+        archive = tree.root / "ade/dist/tauri/ADE-linux-x86_64.tar.gz"
+        cached = tree.root / "home/.cache/tauri-cef" / self.CEF / "linux64"
+        with tarfile.open(tree.root / "cef.tar.xz", "w:xz") as download:
+            download.add(cached, "cef_binary")
+        shutil.rmtree(cached)
+        refused = self.package(tree, "linux", None)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("did NOT match", refused.stderr)
+        self.assertFalse(cached.exists() or archive.exists())
+        checksum = hashlib.sha256((tree.root / "cef.tar.xz").read_bytes()).hexdigest()
+        script.write_text(re.sub(r"(?<=fetch_cef linux64 )\w+", checksum, script.read_text()))
+        for _ in range(2):
+            result = self.package(tree, "linux", None)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("ADE/locales/name with space.pak", self.archive_names(archive))
+        self.assertEqual(len(self.calls(log, "curl")), 2, "the refused archive and the kept one")
 
     def test_a_key_agent_does_not_trust_stops_before_the_archive(self) -> None:
         tree, log = self.sandbox("linux")
