@@ -378,8 +378,6 @@ test("a turn's start and end are announced through the chat's live region", asyn
   const thread = app.page.getByTestId("chat");
   const region = thread.getByRole("status").first();
   await expect(region).toHaveText("");
-  // Only the region speaks: a log is live by itself, so a reader would say each change of the thread too.
-  await expect(thread.getByRole("log", { name: "Thread" })).toHaveAttribute("aria-live", "off");
   // Every text the region takes, since a fast turn passes "working" before a poll would see it.
   await region.evaluate((element) => {
     const said: string[] = [];
@@ -400,6 +398,8 @@ test("a turn's start and end are announced through the chat's live region", asyn
   await composer.press("Enter");
   const said = () => app.page.evaluate(() => (window as unknown as { said: string[] }).said);
   await expect.poll(said).toEqual(["Agent working", "Agent done"]);
+  // Only the region speaks: a log is live by itself, so a reader would say each change of the thread too.
+  await expect.soft(thread.getByRole("log", { name: "Thread" })).toHaveAttribute("aria-live", "off");
 
   // A busy window gets a whole turn at once and never draws it at work.
   await app.page.evaluate(() => {
