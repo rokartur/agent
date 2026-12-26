@@ -78,3 +78,38 @@ test("KEY-18/19: a stale local client, generation, session or PID cannot close t
   await expect.poll(() => stop.lines[0]).toEqual({ stopped: target });
   await expect.poll(() => shared.serving(server.pid)).toBe(false);
 });
+
+test("KEY-18: text that comes in while the exit hint shows stays in the field and takes the hint away", async ({
+  shared,
+}) => {
+  const { page } = await openSource(shared);
+  const field = input(page);
+  const hint = page.getByText("Press Ctrl+C again to exit", { exact: true });
+  // React draws from a message to itself. Held back, a redraw waits as it does on a busy computer.
+  const waiting = await page.evaluateHandle(() => {
+    const post = MessagePort.prototype.postMessage;
+    const held: MessagePort[] = [];
+    MessagePort.prototype.postMessage = function (this: MessagePort, ...args: unknown[]) {
+      if (args[0] === null) held.push(this);
+      else Reflect.apply(post, this, args);
+    };
+    return {
+      release() {
+        MessagePort.prototype.postMessage = post;
+        for (const port of held) port.postMessage(null);
+      },
+    };
+  });
+  await field.press("Control+c");
+  await expect(hint).toBeVisible();
+  // The redraw: narrow enough for the pickers to fold into one menu, which the app hears of with the next frame.
+  await field.evaluate((node) => {
+    node.closest<HTMLElement>(".composer-wrap")!.style.width = "500px";
+    return new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)));
+  });
+  await page.keyboard.insertText("Keep this draft");
+  await expect(hint).toHaveCount(0);
+  await waiting.evaluate(({ release }) => release());
+  await expect(page.getByRole("button", { name: "More composer controls" })).toBeVisible();
+  await expect(field).toHaveValue("Keep this draft");
+});

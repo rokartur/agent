@@ -2943,19 +2943,19 @@ function CommandInput({
           handling.current = false;
         });
     };
-    field.addEventListener("input", disarm);
     field.addEventListener("blur", disarm);
     field.addEventListener("keydown", deliver, true);
     form.addEventListener("submit", deliver, true);
     return () => {
       clearTimeout(timer);
-      field.removeEventListener("input", disarm);
       field.removeEventListener("blur", disarm);
       field.removeEventListener("keydown", deliver, true);
       form.removeEventListener("submit", deliver, true);
     };
   }, [prompt.textareaRef]);
-  return exitHint ? (
+  // Text ends the hint here. A state set in a native `input` listener has React draw before its own `onChange`, over the
+  // text that has just come in.
+  return exitHint && !prompt.text ? (
     <p role="status" className="text-sm text-secondary">
       Press Ctrl+C again to exit
     </p>
