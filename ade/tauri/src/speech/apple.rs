@@ -105,43 +105,17 @@ pub(in crate::speech) fn start(events: Events, control: mpsc::Receiver<Control>)
     if !has_usage_description() {
         return Err(Failure::new("unavailable", NOT_BUNDLED));
     }
-    let (ready_tx, ready_rx) = mpsc::channel::<Result<(), Failure>>();
-
     std::thread::spawn(move || {
-        let Some(device) = cpal::default_host().default_input_device() else {
-            let _ = ready_tx.send(Err(Failure::new("microphone-missing", "No microphone input device is available.")));
-            return;
-        };
-        let supported = match device.default_input_config() {
-            Ok(config) => config,
-            Err(error) => {
-                let _ = ready_tx.send(Err(Failure::new("microphone-failed", error.to_string())));
-                return;
-            }
-        };
-        let sample_format = supported.sample_format();
-        let config: StreamConfig = supported.into();
-        let source_rate = config.sample_rate;
-
         let (tx, rx) = mpsc::channel::<WorkerMsg>();
-        let stream = match sample_format {
-            SampleFormat::F32 => build_stream::<f32>(&device, config, tx.clone()),
-            SampleFormat::I16 => build_stream::<i16>(&device, config, tx.clone()),
-            SampleFormat::U16 => build_stream::<u16>(&device, config, tx.clone()),
-            SampleFormat::I32 => build_stream::<i32>(&device, config, tx.clone()),
-            other => Err(format!("Unsupported microphone format: {other}")),
-        };
-        let stream = match stream {
-            Ok(stream) => stream,
-            Err(error) => {
-                let _ = ready_tx.send(Err(Failure::new("microphone-failed", error)));
+        // The first use waits in here until the user answers macOS about the microphone, so nobody waits for this thread.
+        let (stream, source_rate) = match open_microphone(&tx) {
+            Ok(opened) => opened,
+            Err(failure) => {
+                events.fail(failure);
+                events.send(DictationEvent::Stopped);
                 return;
             }
         };
-        if let Err(error) = stream.play() {
-            let _ = ready_tx.send(Err(Failure::new("microphone-failed", error.to_string())));
-            return;
-        }
         // What the page asks reaches the worker as one more message. A page that went away cancels.
         let forward = tx.clone();
         std::thread::spawn(move || {
@@ -156,11 +130,32 @@ pub(in crate::speech) fn start(events: Events, control: mpsc::Receiver<Control>)
                 }
             }
         });
-        let _ = ready_tx.send(Ok(()));
         run_session(stream, source_rate, status, tx, rx, events);
     });
+    Ok(())
+}
 
-    ready_rx.recv().map_err(|_| Failure::new("start-failed", "The dictation worker exited before starting."))?
+/// The running default microphone and its sample rate.
+fn open_microphone(tx: &mpsc::Sender<WorkerMsg>) -> Result<(cpal::Stream, u32), Failure> {
+    let failed = |error: String| Failure::new("microphone-failed", error);
+    let device = cpal::default_host().default_input_device().ok_or_else(|| Failure::new("microphone-missing", "No microphone input device is available."))?;
+    let supported = device.default_input_config().map_err(|error| failed(error.to_string()))?;
+    let sample_format = supported.sample_format();
+    let config: StreamConfig = supported.into();
+    let source_rate = config.sample_rate;
+    let stream = match sample_format {
+        SampleFormat::F32 => build_stream::<f32>(&device, config, tx.clone()),
+        SampleFormat::I16 => build_stream::<i16>(&device, config, tx.clone()),
+        SampleFormat::U16 => build_stream::<u16>(&device, config, tx.clone()),
+        SampleFormat::I32 => build_stream::<i32>(&device, config, tx.clone()),
+        other => Err(format!("Unsupported microphone format: {other}")),
+    };
+    let played = stream.and_then(|stream| stream.play().map(|()| stream).map_err(|error| error.to_string()));
+    // Core Audio does not name the cause when the user has just refused the microphone.
+    if is_microphone_denied() {
+        return Err(Failure::new("microphone-blocked", MICROPHONE_DENIED));
+    }
+    Ok((played.map_err(failed)?, source_rate))
 }
 
 fn build_stream<T>(device: &cpal::Device, config: StreamConfig, tx: mpsc::Sender<WorkerMsg>) -> Result<cpal::Stream, String>
