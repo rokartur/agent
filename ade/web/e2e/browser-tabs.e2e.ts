@@ -161,7 +161,8 @@ test("a tab's sound is muted by the browser itself and stays so (WIN-51, WEB-04,
       await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "web");
       const again = app.page.locator(`[data-browser-tab="${view}"]`);
       await expect(again).toHaveAttribute("data-browser-muted", "true");
-      expect(await pages.evaluate(url, tone("return !tone.paused && tone.currentTime > 0;"))).toBe(true);
+      // The tone loops every second, and its time is 0 at the turn.
+      await expect.poll(() => pages.evaluate(url, tone("return !tone.paused && tone.currentTime > 0;"))).toBe(true);
 
       // What the page does to its own element is its own: the speaker follows it, the mute does not.
       await pages.evaluate(url, tone("tone.muted = true;"));
