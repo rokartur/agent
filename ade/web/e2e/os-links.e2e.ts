@@ -8,7 +8,7 @@
 // folders of the test's home. Windows has one place for both, the user's registry, so that part runs on CI alone.
 import { execSync, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { chromium, type Page } from "@playwright/test";
 import { expect, invoke, pageTargets, sandboxEnv, test } from "./app";
 import { added, composer, desktopHome, FAST, front, sent, sessions } from "./desktop-fixtures";
@@ -78,6 +78,7 @@ function linuxSystem(home: string): System {
       await expect.poll(query, SOON).toBe(entry);
       const text = readFileSync(join(env.XDG_DATA_HOME, "applications", entry), "utf8");
       expect(text).toContain("NoDisplay=true\n");
+      expect(text).toContain(`Icon=${join(dirname(process.env.ADE_APP!), "icon.png")}\nTerminal`);
       expect(text).toContain(process.env.ADE_APP!);
     },
     // Not waited for: a generic xdg-open runs the app it starts as its own child.

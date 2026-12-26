@@ -10,6 +10,9 @@ use std::time::Duration;
 /// Its own file, not the name of an entry someone made for the app: a dock matches windows to those.
 #[cfg(any(target_os = "linux", test))]
 const ENTRY: &str = "com.rokartur.agent.links.desktop";
+/// Docks find the name and the icon of a window in the entry that has its class.
+#[cfg(any(target_os = "linux", test))]
+pub const WINDOW_CLASS: &str = "com.rokartur.agent";
 #[cfg(target_os = "linux")]
 const TOOL_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -52,10 +55,13 @@ fn run(program: &str, args: &[&str]) -> Result<(), String> {
 /// included, so a path is quoted only when it has to be.
 #[cfg(any(target_os = "linux", test))]
 fn entry(program: &Path, args: &[String]) -> String {
+    let icon = program.with_file_name("icon.png").to_string_lossy().replace('\\', r"\\").replace('\n', r"\n");
     let plain = program.to_string_lossy();
     let program = if plain.contains(|letter: char| letter.is_whitespace() || r#""'\><~|&;$*?#()`"#.contains(letter)) { crate::background::stay::exec_word(program) } else { plain.replace('%', "%%") };
     let args: String = args.iter().map(|arg| format!(" {arg}")).collect();
-    format!("[Desktop Entry]\nType=Application\nName=Agent\nExec={program}{args} %U\nTerminal=false\nNoDisplay=true\nStartupNotify=false\nMimeType=x-scheme-handler/agent;\n")
+    format!(
+        "[Desktop Entry]\nType=Application\nName=Agent\nExec={program}{args} %U\nIcon={icon}\nTerminal=false\nNoDisplay=true\nStartupNotify=false\nStartupWMClass={WINDOW_CLASS}\nMimeType=x-scheme-handler/agent;\n"
+    )
 }
 
 #[cfg(test)]
@@ -66,7 +72,7 @@ mod tests {
     fn the_entry_opens_links_hidden_from_the_menus_whatever_the_path() {
         assert_eq!(
             entry(Path::new("/opt/ADE/ade-tauri"), &[]),
-            "[Desktop Entry]\nType=Application\nName=Agent\nExec=/opt/ADE/ade-tauri %U\nTerminal=false\nNoDisplay=true\nStartupNotify=false\nMimeType=x-scheme-handler/agent;\n"
+            "[Desktop Entry]\nType=Application\nName=Agent\nExec=/opt/ADE/ade-tauri %U\nIcon=/opt/ADE/icon.png\nTerminal=false\nNoDisplay=true\nStartupNotify=false\nStartupWMClass=com.rokartur.agent\nMimeType=x-scheme-handler/agent;\n"
         );
         let exec = |path: &str, args: &[String]| entry(Path::new(path), args).lines().find_map(|line| line.strip_prefix("Exec=").map(str::to_string)).unwrap();
         assert_eq!(exec("/opt/100%/ade-tauri", &[]), "/opt/100%%/ade-tauri %U");
@@ -74,6 +80,7 @@ mod tests {
         assert_eq!(exec("/a $b/`c`/ade", &[]), r#""/a \\$b/\\`c\\`/ade" %U"#);
         // A line break in the path stays in its word and adds no line of its own to the entry.
         assert_eq!(exec("/a\nExec=evil/ade", &[]), r#""/a\nExec=evil/ade" %U"#);
+        assert_eq!(entry(Path::new("/a\nIcon=evil/ade"), &[]).lines().filter(|line| line.starts_with("Icon=")).collect::<Vec<_>>(), [r"Icon=/a\nIcon=evil/icon.png"]);
         assert!(ENTRY.ends_with(".desktop"));
     }
 }

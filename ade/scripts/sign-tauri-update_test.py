@@ -693,7 +693,7 @@ class PackageScriptTest(TempTest):
         windows = {**build, **{f"Release/{name}": b"x" for name in ("libcef.dll", "chrome_elf.dll", "bootstrap.exe", "bootstrapc.exe", "libcef.lib")}}
         if platform == "linux":
             payload(home / ".cache/tauri-cef" / self.CEF / "linux64", {**build, "Release/libcef.so": b"so", "Release/chrome-sandbox": b"sandbox", "Resources/locales/name with space.pak": b"spaced"})
-            payload(ade / "target/release", {"ade-tauri": b"linux binary"})
+            payload(ade, {"target/release/ade-tauri": b"linux binary", "tauri/icons/icon.png": b"icon"})
         elif platform == "cross":
             payload(home / "Library/Caches/tauri-cef" / self.CEF / "windows64", windows)
             payload(ade / "target/x86_64-pc-windows-msvc/release", {"ade-tauri.exe": b"windows binary"})
@@ -738,7 +738,7 @@ class PackageScriptTest(TempTest):
         archive = dist / "ADE-linux-x86_64.tar.gz"
         self.assertEqual(
             self.archive_names(archive),
-            ["ADE", "ADE/ade-tauri", "ADE/chrome-sandbox", "ADE/libcef.so", "ADE/locales", "ADE/locales/en-US.pak", "ADE/locales/name with space.pak", "ADE/update-manifest", "ADE/update-manifest.sig"],
+            ["ADE", "ADE/ade-tauri", "ADE/chrome-sandbox", "ADE/icon.png", "ADE/libcef.so", "ADE/locales", "ADE/locales/en-US.pak", "ADE/locales/name with space.pak", "ADE/update-manifest", "ADE/update-manifest.sig"],
         )
         self.assertIn("version 0.1.150\ntarget linux-x86_64\n", (dist / "ADE/update-manifest").read_text())
         self.assertTrue(tree.module.verify_package(archive, "0.1.150", "linux-x86_64", None).startswith("ok   "))
@@ -786,7 +786,7 @@ class PackageScriptTest(TempTest):
         archive = tree.root / "ade/dist/tauri/ADE-linux-x86_64.tar.gz"
         self.assertEqual(
             self.archive_names(archive),
-            ["ADE", "ADE/ade-tauri", "ADE/chrome-sandbox", "ADE/libcef.so", "ADE/locales", "ADE/locales/en-US.pak", "ADE/locales/name with space.pak"],
+            ["ADE", "ADE/ade-tauri", "ADE/chrome-sandbox", "ADE/icon.png", "ADE/libcef.so", "ADE/locales", "ADE/locales/en-US.pak", "ADE/locales/name with space.pak"],
         )
         self.assertEqual(self.calls(log, "python3"), [], "no Python without a key")
         self.assertEqual(self.calls(log, "cargo"), [], "no version to sign")

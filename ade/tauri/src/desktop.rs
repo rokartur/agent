@@ -20,6 +20,9 @@ mod scheme;
 #[cfg(any(target_os = "macos", test))]
 mod trackpad;
 
+#[cfg(target_os = "linux")]
+pub use scheme::WINDOW_CLASS;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};

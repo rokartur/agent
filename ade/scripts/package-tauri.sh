@@ -85,7 +85,7 @@ case "$platform" in
     Linux)
         installed=$out/ADE
         mkdir "$installed"
-        cp target/release/ade-tauri "$installed/"
+        cp target/release/ade-tauri tauri/icons/icon.png "$installed/"
         fetch_cef linux64 97cfc0203daef493db706a177155d45ff086f6f34c6cf7dda9869c11f8cae663
         archive=$out/ADE-linux-x86_64.tar.gz
         update_target=linux-x86_64
