@@ -1,4 +1,4 @@
-//! A retry ticket is local to this process. It contains neither a prompt nor
+//! A retry ticket outlives a restart in `limit-retries.json`. It contains neither a prompt nor
 //! credentials. A fresh check under the same store lock as send_prompt claims
 //! the original user message only if no intervening work makes replay unsafe.
 use super::{FailoverMode, Probes, Resend, Suggestion, failover};
@@ -11,10 +11,12 @@ use ade_core::{
     event::{Event, Record},
     store::{self, Section, SessionMeta, Store},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
-    sync::{Mutex, mpsc},
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+    sync::{Mutex, OnceLock, mpsc},
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -22,24 +24,65 @@ use tauri::{AppHandle, Emitter, Manager, State};
 const DELAYS: [u64; 3] = [2, 5, 15];
 
 #[derive(Default)]
-pub(crate) struct Queue(Mutex<HashMap<String, Job>>);
+pub(crate) struct Queue {
+    jobs: Mutex<HashMap<String, Job>>,
+    /// Holds the jobs that still wait; set by `restore`.
+    file: OnceLock<PathBuf>,
+}
 
+#[derive(Serialize, Deserialize)]
 struct Job {
     seq: u64,
     ticket: String,
     due: u64,
     attempt: usize,
     /// Dropping this sender wakes and retires the timer.
+    #[serde(skip)]
     timer: Option<mpsc::Sender<()>>,
     automatic: bool,
 }
 
 impl Queue {
     pub(crate) fn cancel(&self, id: &str) {
-        self.0.lock().unwrap().remove(id);
+        self.change(|jobs| jobs.remove(id));
     }
     fn clear_if(&self, id: &str, ticket: &str) {
-        self.0.lock().unwrap().retain(|key, job| key != id || job.ticket != ticket);
+        self.change(|jobs| jobs.retain(|key, job| key != id || job.ticket != ticket));
+    }
+    /// A claimed job leaves the file before its message goes, so a crash cannot send it twice.
+    fn change<T>(&self, change: impl FnOnce(&mut HashMap<String, Job>) -> T) -> T {
+        let mut jobs = self.jobs.lock().unwrap();
+        let waiting = |jobs: &HashMap<String, Job>| json!(jobs.iter().filter(|(_, job)| job.due > 0).collect::<BTreeMap<_, _>>());
+        let before = waiting(&jobs);
+        let result = change(&mut jobs);
+        let after = waiting(&jobs);
+        if before != after
+            && let Some(file) = self.file.get()
+            && let Err(error) = store::write_json(file, &after)
+        {
+            eprintln!("ade: the retries after a usage limit: {error}");
+        }
+        result
+    }
+}
+
+/// Takes up the retries that waited when the app closed. One whose session has moved on since is left out.
+pub(crate) fn restore(app: &AppHandle) {
+    let store = app.state::<Mutex<Store>>();
+    let store = store.lock().unwrap();
+    let sessions = app.state::<Sessions>();
+    let file = store.root.join("limit-retries.json");
+    let kept = store::read_json::<HashMap<String, Job>>(&file).unwrap_or_else(|error| {
+        eprintln!("ade: the retries after a usage limit: {error}");
+        None
+    });
+    let _ = sessions.recovery.file.set(file);
+    let automatic = preferences(&store)["autoResumeLimitedThreads"] == true;
+    for (id, job) in kept.unwrap_or_default() {
+        let Some(meta) = store.session(&id).filter(|_| automatic || !job.automatic) else { continue };
+        if sessions.records(&store, &meta).is_ok_and(|records| eligible(&meta, &records, job.seq).is_ok()) {
+            let _ = schedule(app, &sessions, &id, job);
+        }
     }
 }
 
@@ -59,7 +102,7 @@ pub fn limit_recovery_preferences(store: State<Mutex<Store>>, sessions: State<Se
         let value = value.ok_or("Choose whether the setting is enabled.")?;
         store.set_key(None, &["providers", &key], Some(json!(value)))?;
         if key == "autoResumeLimitedThreads" && !value {
-            sessions.recovery.0.lock().unwrap().retain(|_, job| !job.automatic);
+            sessions.recovery.change(|jobs| jobs.retain(|_, job| !job.automatic));
         }
     }
     Ok(preferences(&store))
@@ -97,12 +140,13 @@ fn eligible(meta: &SessionMeta, records: &[Record], seq: u64) -> Result<Resend, 
 /// Caller holds Store, with no other turn running.
 pub(crate) fn claim(store: &Store, sessions: &Sessions, meta: &SessionMeta, ticket: &str) -> Result<Resend, String> {
     let records = sessions.records(store, meta)?;
-    let mut jobs = sessions.recovery.0.lock().unwrap();
-    let job = jobs.get_mut(&meta.id).filter(|job| job.ticket == ticket && job.due > 0).ok_or("Auto-resume cancelled.")?;
-    let prompt = eligible(meta, &records, job.seq)?;
-    job.due = 0;
-    job.timer = None;
-    Ok(prompt)
+    sessions.recovery.change(|jobs| {
+        let job = jobs.get_mut(&meta.id).filter(|job| job.ticket == ticket && job.due > 0).ok_or("Auto-resume cancelled.")?;
+        let prompt = eligible(meta, &records, job.seq)?;
+        job.due = 0;
+        job.timer = None;
+        Ok(prompt)
+    })
 }
 
 // Sidebar rows use millisecond precision to decide whether a fresh failure
@@ -120,15 +164,18 @@ fn snooze(store: &mut Store, id: &str, due: u64) -> Result<(), String> {
 fn schedule(app: &AppHandle, sessions: &Sessions, id: &str, mut job: Job) -> Result<(), String> {
     let (tx, rx) = mpsc::channel();
     let ticket = job.ticket.clone();
-    let wait = Duration::from_millis(job.due.saturating_sub(store::now_ms()));
+    let due = job.due;
     job.timer = Some(tx);
     let handle = app.clone();
     let name = id.to_owned();
     std::thread::Builder::new()
         .name("limit-recovery".into())
         .spawn(move || {
-            if rx.recv_timeout(wait) != Err(mpsc::RecvTimeoutError::Timeout) {
-                return;
+            // In steps: the clock of one long wait stands still while a Mac sleeps.
+            while let left @ 1.. = due.saturating_sub(store::now_ms()) {
+                if rx.recv_timeout(Duration::from_millis(left.min(30_000))) != Err(mpsc::RecvTimeoutError::Timeout) {
+                    return;
+                }
             }
             let result = tauri::async_runtime::block_on(ipc::retry_limit(handle.clone(), name.clone(), ticket.clone()));
             if result.is_err() {
@@ -137,12 +184,12 @@ fn schedule(app: &AppHandle, sessions: &Sessions, id: &str, mut job: Job) -> Res
             }
         })
         .map_err(|_| "Could not schedule auto-resume.")?;
-    sessions.recovery.0.lock().unwrap().insert(id.to_owned(), job);
+    sessions.recovery.change(|jobs| jobs.insert(id.to_owned(), job));
     Ok(())
 }
 
 pub(crate) fn finished(app: &AppHandle, store: &mut Store, sessions: &Sessions, id: &str, reason: &str) {
-    let previous = sessions.recovery.0.lock().unwrap().remove(id);
+    let previous = sessions.recovery.change(|jobs| jobs.remove(id));
     if reason != "error" {
         return;
     }
@@ -184,14 +231,14 @@ pub async fn session_limit_recovery(app: AppHandle, id: String, seq: u64, action
             .ok_or("The usage limit changed.")?;
         let queue = &sessions.recovery;
         if action == "status" {
-            let jobs = queue.0.lock().unwrap();
+            let jobs = queue.jobs.lock().unwrap();
             let pending = jobs.get(&id).filter(|job| job.seq == seq && job.due > 0);
             return Ok(
                 json!({"due":pending.map_or(0,|job|job.due),"attempt":pending.map_or(0,|job|job.attempt),"reason":eligible(&meta,&records,seq).err(),"canSnooze":reset.saturating_mul(1000)>now}),
             );
         }
         if action == "cancel" {
-            queue.0.lock().unwrap().retain(|name, job| name != &id || job.seq != seq);
+            queue.change(|jobs| jobs.retain(|name, job| name != &id || job.seq != seq));
             return Ok(Value::Null);
         }
         if action == "snooze" {
@@ -215,7 +262,7 @@ pub async fn session_limit_recovery(app: AppHandle, id: String, seq: u64, action
                 return Ok(Value::Null);
             }
             "resume" => {
-                queue.0.lock().unwrap().insert(id.clone(), job);
+                queue.change(|jobs| jobs.insert(id.clone(), job));
             }
             _ => return Err("Choose a recovery action.".into()),
         }
@@ -279,10 +326,27 @@ mod tests {
     fn cancelling_a_retry_retires_its_timer_and_does_not_clear_a_replacement() {
         let queue = Queue::default();
         let (tx, rx) = mpsc::channel();
-        queue.0.lock().unwrap().insert("thread".into(), Job { seq: 2, ticket: "new".into(), due: 12, attempt: 1, timer: Some(tx), automatic: false });
+        queue.change(|jobs| jobs.insert("thread".into(), Job { seq: 2, ticket: "new".into(), due: 12, attempt: 1, timer: Some(tx), automatic: false }));
         queue.clear_if("thread", "old");
         assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Empty));
         queue.cancel("thread");
         assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    }
+    #[test]
+    fn the_file_holds_a_retry_only_while_it_waits() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("limit-retries.json");
+        let queue = Queue::default();
+        queue.file.set(file.clone()).unwrap();
+        let kept = || serde_json::from_slice::<HashMap<String, Job>>(&std::fs::read(&file).unwrap()).unwrap();
+        let job = || Job { seq: 2, ticket: "one".into(), due: 12, attempt: 1, timer: None, automatic: true };
+        queue.change(|jobs| jobs.insert("thread".into(), job()));
+        let saved = &kept()["thread"];
+        assert_eq!((saved.seq, saved.ticket.as_str(), saved.due, saved.attempt, saved.automatic), (2, "one", 12, 1, true));
+        queue.change(|jobs| jobs.get_mut("thread").unwrap().due = 0);
+        assert!(kept().is_empty(), "claimed");
+        queue.change(|jobs| jobs.insert("thread".into(), job()));
+        queue.cancel("thread");
+        assert!(kept().is_empty(), "cancelled");
     }
 }

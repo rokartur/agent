@@ -411,6 +411,7 @@ fn main() {
                     eprintln!("ade: {}", ade_core::log::redact(&error));
                 }
                 forge::resume(&handle);
+                providers::recovery::restore(&handle);
                 if features::phones()
                     && let Err(error) = devices::listen_agents(&handle)
                 {

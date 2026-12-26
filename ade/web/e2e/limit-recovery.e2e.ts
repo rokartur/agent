@@ -92,6 +92,39 @@ test("AGT-32: opt-in snooze and auto-resume after a known reset", async ({ launc
     await app.quit();
   }
 });
+test("AGT-32: a retry that waits outlives a restart and goes once, after the reset; a cancelled one does not", async ({
+  launch,
+}) => {
+  test.setTimeout(120_000);
+  const first = await open(launch, 20, true);
+  const { home } = first;
+  const { seq } = (await invoke(first.page, "session_limits", { id: SESSION })) as { seq: number };
+  await expect(first.button("Cancel auto-resume")).toBeVisible();
+  const status = { id: SESSION, seq, action: "status" };
+  const { due } = (await invoke(first.page, "session_limit_recovery", status)) as { due: number };
+  await first.app.quit();
+  expect(sentTo(home, "looks")).toEqual(["Inspect only"]);
+  const second = await launch(home);
+  await expect.poll(() => sentTo(home, "looks"), { timeout: 40_000 }).toEqual(["Inspect only", "Inspect only"]);
+  expect(Date.now()).toBeGreaterThanOrEqual(due);
+  await expect(second.page.getByText("Recovered.").first()).toBeVisible();
+  await second.quit();
+  const third = await launch(home);
+  await expect(third.page.getByText("Recovered.").first()).toBeVisible();
+  await delay(1500);
+  expect(sentTo(home, "looks")).toHaveLength(2);
+  await third.quit();
+
+  const stopped = await open(launch, 8, true);
+  await stopped.button("Cancel auto-resume").click();
+  await expect(stopped.button("Resume at reset")).toBeVisible();
+  await stopped.app.quit();
+  const after = await launch(stopped.home);
+  await expect(after.page.getByRole("alert", { name: "Usage limit reached", exact: true })).toBeVisible();
+  await delay(8300);
+  expect(sentTo(stopped.home, "looks")).toEqual(["Inspect only"]);
+  await after.quit();
+});
 test("AGT-32: no reset starts at two minutes, disabling the preference cancels it", async ({ launch }) => {
   const { app, page, banner, button } = await open(launch, 0, true);
   try {
