@@ -1327,15 +1327,15 @@ const HOLD_MS = 500;
 /** The last announcement; it changes only on a change of status worth saying, so the live region speaks once. */
 function useAnnouncement(status: TurnStatus, ended: number) {
   const [said, setSaid] = useState<Said>({ status, ended, text: "" });
-  const saidAt = useRef(0);
+  const shownAt = useRef(0);
+  // Counted from the draw: a busy window drew the text 235 ms after `setSaid`.
+  useEffect(() => {
+    shownAt.current = performance.now();
+  }, [said]);
   useEffect(() => {
     const next = nextSaid(said, status, ended);
     if (next === said) return;
-    const step = () => {
-      saidAt.current = performance.now();
-      setSaid(next);
-    };
-    const timer = setTimeout(step, saidAt.current + HOLD_MS - performance.now());
+    const timer = setTimeout(() => setSaid(next), shownAt.current + HOLD_MS - performance.now());
     return () => clearTimeout(timer);
   }, [said, status, ended]);
   return said.text;
