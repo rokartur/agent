@@ -86,7 +86,7 @@ const OutsideFilePreview = lazy(() => import("./outside-file"));
 
 export type ThreadActions = {
   id: string;
-  working: boolean;
+  working: () => boolean;
   sideChat: (opener?: Opener) => void;
   fork: () => void;
   find: () => void;
@@ -645,7 +645,7 @@ function SessionThread({
     if (!threadActions) return;
     const actions: ThreadActions = {
       id,
-      working: current.working,
+      working: () => current.working || !!composer.current?.busy(),
       sideChat: (at) =>
         canBranch
           ? void branch.sideChat(undefined, at)

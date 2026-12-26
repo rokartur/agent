@@ -260,10 +260,24 @@ test("branch shortcut copies the selected base and refuses a change during a tur
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   const field = chat.getByRole("textbox", { name: "Message", exact: true });
   await field.fill("running");
-  await field.press("Enter");
+  // The shortcut in the step that first shows Stop, before the app reports the turn running: Stop is the turn.
+  await field.evaluate(
+    (input: HTMLTextAreaElement, mac) =>
+      new Promise<void>((pressed) => {
+        const shown = new MutationObserver(() => {
+          if (!input.form!.querySelector('button[aria-label="Stop"]')) return;
+          shown.disconnect();
+          const key = { key: "G", code: "KeyG", shiftKey: true, metaKey: mac, ctrlKey: !mac };
+          input.dispatchEvent(new KeyboardEvent("keydown", { ...key, bubbles: true, cancelable: true }));
+          pressed();
+        });
+        shown.observe(input.form!, { subtree: true, childList: true, attributes: true });
+        input.form!.requestSubmit();
+      }),
+    process.platform === "darwin",
+  );
   const stop = chat.getByRole("button", { name: "Stop", exact: true });
   await expect(stop).toBeVisible();
-  await page.keyboard.press("ControlOrMeta+Shift+g");
   await expect(page.getByText("Wait for the current turn to finish before changing branches.")).toBeVisible();
   await expect(dialog).toHaveCount(0);
   expect(git("branch", "--show-current")).toBe("main");

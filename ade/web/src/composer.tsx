@@ -155,6 +155,8 @@ import { WorkspaceCompletion } from "./workspace-completion";
 const QuestionForm = lazy(async () => ({ default: (await import("./question-form")).QuestionForm }));
 
 export type ComposerHandle = {
+  /** Whether Stop shows: from the send on, before the session reports its turn. */
+  busy: () => boolean;
   effort: (direction: -1 | 0 | 1) => void;
   editPrompt: (text: string) => void;
   /** Focuses the message field, not a field of an open question form, without scrolling the thread. */
@@ -594,7 +596,8 @@ export function Composer({
   );
   const fresh = useFreshStart(id, draftFresh, onSession, () => withField((field) => field.focus()), report);
   // What the handle does with what is defined further down, as it is on the latest render.
-  const acts = useRef<Pick<ComposerHandle, "cite" | "retry" | "effort">>({
+  const acts = useRef<Pick<ComposerHandle, "busy" | "cite" | "retry" | "effort">>({
+    busy: () => false,
     cite: () => false,
     retry: async () => false,
     effort: () => {},
@@ -602,6 +605,7 @@ export function Composer({
   useImperativeHandle(
     ref,
     () => ({
+      busy: () => acts.current.busy(),
       effort: (direction) => acts.current.effort(direction),
       cite: (citation, as) => acts.current.cite(citation, as),
       retry: (again, nth, attachments) => acts.current.retry(again, nth, attachments),
@@ -1335,6 +1339,7 @@ export function Composer({
     return true;
   };
   acts.current = {
+    busy: () => busy,
     cite,
     retry: retryPrompt,
     effort(direction) {

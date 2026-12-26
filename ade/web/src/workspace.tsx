@@ -678,7 +678,9 @@ export function WorkspacePage() {
     // The stream updates before the sidebar has refetched its row.
     const active = threadActions.current;
     const running =
-      active?.id === source.id ? active.working : state === "working" || state === "starting" || state === "needs_you";
+      active?.id === source.id
+        ? active.working()
+        : state === "working" || state === "starting" || state === "needs_you";
     if (intent === "base" && running) {
       setStartError("Wait for the current turn to finish before changing branches.");
       return;
