@@ -3897,6 +3897,7 @@ mod tests {
                 .register::<crate::projects::ProjectEntry>()
                 .register::<ade_core::projects::Form>()
                 .register::<ade_core::activity::Entry>()
+                .register::<ade_core::ghostty::GhosttyLook>()
                 .register::<crate::review::ReviewComment>(),
         );
         // The `_Serialize` shapes are what Rust sends; serde defaults make the `_Deserialize` ones looser.

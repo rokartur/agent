@@ -595,6 +595,15 @@ export function terminalFontOf(settings: Settings): { family: string; size: numb
   };
 }
 
+/** Which parts of the terminal's look the user chose in the app. The user's Ghostty config fills in the others. */
+export function terminalChoices(settings: Settings, effective: Effective) {
+  return {
+    family: !!settings.fontFamilyCode || (settings.separateFonts && !!settings.fontFamilyTerminal),
+    size: settings.separateFonts || settings.fontSizeCode !== DEFAULT_SETTINGS.fontSizeCode,
+    colors: effective.themeId !== DEFAULT_THEME_ID || effective.highContrast || effective.forcedColors,
+  };
+}
+
 // ---- the rows of the page a link can ask for -------------------------------------------------------------------
 
 /**

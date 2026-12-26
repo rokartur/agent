@@ -9,6 +9,7 @@ import type {
   Card_Serialize as Card,
   Changes,
   FileListing,
+  GhosttyLook,
   Form,
   ForgeAction,
   ForgeItem_Serialize as ForgeItem,
@@ -409,6 +410,10 @@ export const writeTerminal = (id: number, data: string) => invoke("term_write", 
 
 /** Deletes the output every terminal tab but `tabs` kept on disk. */
 export const forgetTerminals = (tabs: string[]) => invoke("term_forget", { tabs });
+
+export type { GhosttyLook };
+/** The colors and font of the user's Ghostty config, null without one. */
+export const ghosttyLook = () => invoke<GhosttyLook | null>("ghostty_look");
 
 export const settleTerminals = (ids: number[]) => invoke<number[]>("term_settle", { ids });
 export const closeTerminal = (id: number) => invoke("term_close", { id });

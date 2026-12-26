@@ -18,7 +18,7 @@ import {
   writeTerminal,
   type SessionInfo,
 } from "./ipc";
-import { terminalAppearance, terminalFont, watchTerminalAppearance } from "./terminal-appearance";
+import { loadGhostty, terminalAppearance, terminalFont, watchTerminalAppearance } from "./terminal-appearance";
 import { keyForApp, kittyFlags } from "./terminal-keys";
 import { linksInBuffer } from "./terminal-links";
 import { followTerminal, publishTerminal } from "./terminal-popout";
@@ -54,7 +54,10 @@ if (typeof window !== "undefined")
   });
 /** xterm, its addons and styles (terminal-xterm.ts): they load with the first terminal shown, not with the window. */
 let xterm: typeof import("./terminal-xterm") | undefined;
-const loadXterm = async () => (xterm ??= await import("./terminal-xterm"));
+const loadXterm = async () => {
+  const [loaded] = await Promise.all([import("./terminal-xterm"), loadGhostty()]);
+  return (xterm ??= loaded);
+};
 // Consume once on the very first PTY. Moving a tab or restarting a completed
 // script must never run the repository command again without a new approval.
 const prepared = new Map<string, { cwd: string; command: string[]; started?: () => void }>();
@@ -117,7 +120,8 @@ type TerminalProps = {
  * changes the PTY's row count solely because the original window first measured a fallback font. xterm itself loads
  * meanwhile (`loadXterm`). */
 export function TerminalView(props: TerminalProps) {
-  const [measured, setMeasured] = useState(() => document.fonts.check(terminalFont()));
+  // Before xterm has loaded, the font of the user's Ghostty config is not known either.
+  const [measured, setMeasured] = useState(() => xterm !== undefined && document.fonts.check(terminalFont()));
   const [loaded, setLoaded] = useState(() => xterm !== undefined);
   const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
@@ -126,7 +130,9 @@ export function TerminalView(props: TerminalProps) {
     const ready = () => {
       if (active) setMeasured(true);
     };
-    void document.fonts.load(terminalFont()).then(ready, ready);
+    void loadGhostty()
+      .then(() => document.fonts.load(terminalFont()))
+      .then(ready, ready);
     return () => {
       active = false;
     };

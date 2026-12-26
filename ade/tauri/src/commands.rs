@@ -156,6 +156,7 @@ macro_rules! all {
             term::term_write,
             term::term_settle,
             term::term_forget,
+            term::ghostty_look,
             term::term_close,
             term::term_resize,
             os::take_opened,

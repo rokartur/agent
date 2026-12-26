@@ -214,6 +214,12 @@ pub async fn term_forget(window: Window, tabs: Vec<String>) -> Result<(), String
     ade_core::terminal::forget_scrollback(&history_dir(&window), &tabs).map_err(|error| error.to_string())
 }
 
+/// The colors and font of the user's Ghostty, null without a config of it.
+#[tauri::command]
+pub async fn ghostty_look() -> Option<ade_core::ghostty::GhosttyLook> {
+    ade_core::ghostty::load()
+}
+
 /// Starts `command` in a PTY as terminal `id`, in `cwd` when given; its output goes to `output`, and to disk with
 /// `history`. An empty command is the user's login shell. When the program ends, after its last output, `exited` gets
 /// how: "Exited with code 0.".
