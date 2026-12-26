@@ -339,9 +339,13 @@ test("activity kind and order combine with search, and bulk actions respect hidd
   await app.page.getByRole("option", { name: "Failed" }).click();
   await expect(buttons).toHaveText([/CHARLIE/, /BRAVO/]);
   await page.getByRole("combobox", { name: "Order" }).click();
-  await app.page.getByRole("option", { name: "Oldest first" }).click();
-  await expect(buttons).toHaveText([/BRAVO/, /CHARLIE/]);
   const query = page.getByRole("searchbox", { name: "Filter activity" });
+  // On to the search while the list still fades: its end must not take the keyboard back.
+  await app.page.getByRole("option", { name: "Oldest first" }).click();
+  await query.focus();
+  await expect(app.page.getByRole("listbox")).toHaveCount(0);
+  await expect(query).toBeFocused();
+  await expect(buttons).toHaveText([/BRAVO/, /CHARLIE/]);
   await query.fill("alpha");
   await expect(page.getByText("No matching activity")).toBeVisible();
   await query.press("Escape");
