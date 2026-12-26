@@ -33,7 +33,9 @@ echo "Test display $display ($display_name), results in $run"
 export ADE_TEST_TRAFFIC_LIGHTS="$run/traffic-lights"
 swiftc "$ade/scripts/e2e-traffic-lights.swift" -o "$ADE_TEST_TRAFFIC_LIGHTS"
 : > "$ADE_TEST_POSITIONS"
-"$run/positions" "$ADE_APP" "$display" > "$ADE_TEST_POSITIONS" &
+export TMPDIR="$run/tmp"
+mkdir "$TMPDIR"
+"$run/positions" "$ADE_APP" "$display" "$TMPDIR" > "$ADE_TEST_POSITIONS" &
 monitor=$!
 trap 'kill "$monitor" 2>/dev/null || true' EXIT
 caffeinate -di bun run e2e --output="$run/results" "$@" 2>&1 | tee "$run/playwright.log"

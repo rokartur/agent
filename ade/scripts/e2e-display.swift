@@ -5,6 +5,8 @@ import Darwin
 let exe = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath().path
 let display = CGDirectDisplayID(CommandLine.arguments[2])!
 let screen = CGDisplayBounds(display)
+// updates.e2e.ts runs a copy of the app from the run's own temporary folder.
+let copies = URL(fileURLWithPath: CommandLine.arguments[3]).resolvingSymlinksInPath().path + "/"
 var recorded = Set<String>()
 guard display != kCGNullDirectDisplay, CGDisplayIsOnline(display) != 0, CGDisplayIsActive(display) != 0 else {
     FileHandle.standardError.write(Data("Test display \(display) is offline or inactive in macOS.\n".utf8))
@@ -18,7 +20,8 @@ if CommandLine.arguments.last == "--check" { exit(0) }
 while true {
     autoreleasepool {
         let own = NSWorkspace.shared.runningApplications.filter {
-            $0.executableURL?.resolvingSymlinksInPath().path == exe
+            guard let path = $0.executableURL?.resolvingSymlinksInPath().path else { return false }
+            return path == exe || path.hasPrefix(copies)
         }.map(\.processIdentifier)
         for pid in own {
             let app = AXUIElementCreateApplication(pid)
