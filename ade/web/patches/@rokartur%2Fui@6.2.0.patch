@@ -1,0 +1,26 @@
+diff --git a/components/ui/diff-review.tsx b/components/ui/diff-review.tsx
+index 4f83f02..95a34f6 100644
+--- a/components/ui/diff-review.tsx
++++ b/components/ui/diff-review.tsx
+@@ -92,2 +92,3 @@ export type DiffComment = {
+   author: { name: string; image?: string };
++  readOnly?: boolean;
+ };
+@@ -1611,3 +1612,3 @@ function CommentItem({
+       </div>
+-      <span className="-my-1 flex shrink-0 items-start opacity-0 transition-opacity duration-(--duration-fast) ease-standard group-hover/comment:opacity-100 group-focus-within/comment:opacity-100 pointer-coarse:opacity-100">
++      {comment.readOnly ? null : <span className="-my-1 flex shrink-0 items-start opacity-0 transition-opacity duration-(--duration-fast) ease-standard group-hover/comment:opacity-100 group-focus-within/comment:opacity-100 pointer-coarse:opacity-100">
+         <TooltipRoot>
+@@ -1628,3 +1629,3 @@ function CommentItem({
+         </TooltipRoot>
+-      </span>
++      </span>}
+     </li>
+diff --git a/types/components/ui/diff-review.d.ts b/types/components/ui/diff-review.d.ts
+index afbded3..0b7f03d 100644
+--- a/types/components/ui/diff-review.d.ts
++++ b/types/components/ui/diff-review.d.ts
+@@ -33,2 +33,3 @@ export type DiffComment = {
+     };
++    readOnly?: boolean;
+ };

@@ -143,6 +143,7 @@ for (const reviewer of ["codex", "claude"])
       const comment = page.locator("[data-slot=diff-review-comment]");
       await expect(comment).toContainText(note);
       await expect(comment).toBeInViewport();
+      await expect(comment.getByRole("button")).toHaveCount(0);
     }
     await expect(page.getByRole("button", { name: "Next" })).toBeDisabled();
     const afterReview = () =>

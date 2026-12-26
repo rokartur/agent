@@ -1133,6 +1133,7 @@ function Code({
             text: stop.note,
             createdAt: 0,
             author: { name: "Guide" },
+            readOnly: true,
           },
         ]
       : []),

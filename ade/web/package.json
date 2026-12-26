@@ -74,6 +74,7 @@
     "vitest": "^5.1.2"
   },
   "patchedDependencies": {
+    "@rokartur/ui@6.2.0": "patches/@rokartur%2Fui@6.2.0.patch",
     "@xterm/xterm@6.0.0": "patches/@xterm%2Fxterm@6.0.0.patch"
   }
 }
