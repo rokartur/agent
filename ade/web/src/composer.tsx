@@ -79,6 +79,7 @@ import { goalAdapter, goalMenu, parseGoal } from "./provider-goals";
 import { ComposerMenu } from "./composer-menu";
 import type { MentionSources } from "./composer-menu-items";
 import { branchMenu } from "./side-chat-model";
+import { notify } from "./add-project-toasts";
 import { mentionRanges } from "./composer-tokens";
 import { pullRequestDocument, pullRequestFileName, pullRequestOf } from "./composer-pull-request";
 import { nextToSend, type QueueState, type QueuedEntry } from "./composer-queue";
@@ -501,8 +502,10 @@ export function Composer({
     setProblem("");
     try {
       await setOption(id, option, value, confirmed);
+      return true;
     } catch (error) {
       report(error);
+      return false;
     }
   };
   const pickAgent = async (value: string) => {
@@ -1343,7 +1346,7 @@ export function Composer({
   acts.current = {
     cite,
     retry: retryPrompt,
-    effort(direction) {
+    async effort(direction) {
       const option = config.find((item) => item.category === "thought_level");
       if (
         !option ||
@@ -1364,10 +1367,8 @@ export function Composer({
         return;
       }
       const next = effortChoice(option, direction);
-      if (next) {
-        void select(option, next.value);
-        prompt.current.announce(`${option.name}: ${next.name || next.value}`);
-      }
+      if (next && (await select(option, next.value)))
+        notify({ id: "effort", type: "info", title: `${option.name}: ${next.name || next.value}` });
     },
   };
 
