@@ -338,9 +338,11 @@ export function WorkspacePage() {
     () =>
       onEveryRecord((batch) => {
         if (!batch.some(({ event }) => STATUS_EVENTS.has(event.type))) {
-          // A worktree setup step or completion can arrive without a change of turn.
-          if (batch.some(({ event }) => event.type === "notice"))
+          // A worktree setup step or completion and a renamed branch can arrive without a change of turn.
+          if (batch.some(({ event }) => event.type === "notice")) {
             void client.invalidateQueries({ queryKey: ["sidebar"] });
+            void client.invalidateQueries({ queryKey: ["sessions"] });
+          }
           return;
         }
         void client.invalidateQueries({ queryKey: ["sidebar"] });
@@ -357,6 +359,8 @@ export function WorkspacePage() {
             ({ event }) =>
               event.type === "title" ||
               event.type === "user" ||
+              event.type === "turn_end" ||
+              event.type === "notice" ||
               event.type === "workspace_changed" ||
               event.type === "transfer_changed",
           )

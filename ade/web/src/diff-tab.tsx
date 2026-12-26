@@ -179,6 +179,7 @@ export function DiffTab({
   const refreshAll = () => {
     setActionError(null);
     refresh.current?.request();
+    void queryClient.invalidateQueries({ queryKey: ["sessions"] });
   };
 
   useHotkey(

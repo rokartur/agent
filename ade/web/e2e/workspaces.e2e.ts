@@ -685,6 +685,13 @@ exec "$ADE_FIXTURE" --fake-agent
     await expect(chat.locator('[data-row="text"]')).toHaveText([/Done/]);
     const expected = mode === "manual" ? "ade/" + id : model ? generated : "t3/add-project-search-2";
     await expect.poll(current, { timeout: 10000 }).toBe(expected);
+    const shown = (branch: string) =>
+      page.getByRole("button", { name: "Choose workspace, " + branch, exact: true }).first();
+    await expect(shown(expected)).toBeVisible();
+    git("-C", path, "checkout", "-q", "--detach");
+    await page.getByRole("button", { name: "Refresh diff", exact: true }).click();
+    await expect(shown("Local")).toBeVisible();
+    git("-C", path, "checkout", "-q", expected);
     await draft.fill("Keep branch unchanged");
     await draft.press("Enter");
     await expect(chat.locator('[data-row="text"]')).toHaveCount(2);
