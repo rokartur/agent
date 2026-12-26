@@ -17,7 +17,7 @@ use objc2_foundation::{NSBundle, NSError, NSString};
 use objc2_speech::{SFSpeechAudioBufferRecognitionRequest, SFSpeechRecognitionResult, SFSpeechRecognitionTask, SFSpeechRecognizer, SFSpeechRecognizerAuthorizationStatus};
 
 use crate::speech::pcm::{RATE, rms_level};
-use crate::speech::{Control, DictationEvent, Events, Failure, SPEECH_BLOCKED, SPEECH_DENIED};
+use crate::speech::{Control, DictationEvent, Events, Failure, SPEECH_BLOCKED, SPEECH_DENIED, asked};
 
 const USAGE_DESCRIPTION_KEY: &str = "NSSpeechRecognitionUsageDescription";
 const NO_SPEECH_DOMAIN: &str = "kAFAssistantErrorDomain";
@@ -104,11 +104,28 @@ pub(in crate::speech) fn start(events: Events, control: mpsc::Receiver<Control>)
     if !has_usage_description() {
         return Err(Failure::new("unavailable", NOT_BUNDLED));
     }
+    listen(events, control, open_microphone, move |(stream, source_rate), tx, rx, events| run_session(stream, source_rate, status, tx, rx, events));
+    Ok(())
+}
+
+/// Runs a recording on a thread of its own, from `open` on: the first use waits in there until the user answers macOS
+/// about the microphone, and the window must live on meanwhile.
+fn listen<M>(
+    events: Events,
+    control: mpsc::Receiver<Control>,
+    open: impl FnOnce(&mpsc::Sender<WorkerMsg>) -> Result<M, Failure> + Send + 'static,
+    run: impl FnOnce(M, mpsc::Sender<WorkerMsg>, mpsc::Receiver<WorkerMsg>, Events) + Send + 'static,
+) {
     std::thread::spawn(move || {
         let (tx, rx) = mpsc::channel::<WorkerMsg>();
-        // The first use waits in here until the user answers macOS about the microphone, so nobody waits for this thread.
-        let (stream, source_rate) = match open_microphone(&tx) {
-            Ok(opened) => opened,
+        let opened = open(&tx);
+        // Ended before it began: macOS must not ask about Speech Recognition for it.
+        if asked(&control, Duration::ZERO).is_some() {
+            events.send(DictationEvent::Stopped);
+            return;
+        }
+        let microphone = match opened {
+            Ok(microphone) => microphone,
             Err(failure) => {
                 events.fail(failure);
                 events.send(DictationEvent::Stopped);
@@ -129,9 +146,8 @@ pub(in crate::speech) fn start(events: Events, control: mpsc::Receiver<Control>)
                 }
             }
         });
-        run_session(stream, source_rate, status, tx, rx, events);
+        run(microphone, tx, rx, events);
     });
-    Ok(())
 }
 
 /// The running default microphone and its sample rate.
@@ -371,6 +387,34 @@ impl Resampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_does_not_wait_for_the_answer_about_the_microphone() {
+        let (events, seen) = crate::speech::tests::recorded();
+        let (_ask, control) = mpsc::channel();
+        let (answer, answered) = mpsc::channel::<()>();
+        let refuse = move |_: &mpsc::Sender<WorkerMsg>| {
+            answered.recv_timeout(Duration::from_secs(5)).map_err(|_| Failure::new("start-failed", "The start waited for the answer."))?;
+            Err::<(), _>(Failure::new("microphone-blocked", MICROPHONE_DENIED))
+        };
+        listen(events, control, refuse, |_, _, _, _| panic!("there is no microphone"));
+        answer.send(()).unwrap();
+        let blocked = DictationEvent::Error { code: "microphone-blocked".into(), message: MICROPHONE_DENIED.into() };
+        assert_eq!(crate::speech::tests::until_stopped(&seen), [blocked, DictationEvent::Stopped]);
+    }
+
+    #[test]
+    fn a_recording_discarded_before_the_answer_never_begins() {
+        let (events, seen) = crate::speech::tests::recorded();
+        let (ask, control) = mpsc::channel();
+        let (answer, answered) = mpsc::channel::<()>();
+        let begun = events.clone();
+        let allow = move |_: &mpsc::Sender<WorkerMsg>| answered.recv_timeout(Duration::from_secs(5)).map_err(|_| Failure::new("start-failed", "The start waited for the answer."));
+        listen(events, control, allow, move |(), _, _, _| begun.send(DictationEvent::Transcribing));
+        ask.send(Control::Cancel).unwrap();
+        answer.send(()).unwrap();
+        assert_eq!(crate::speech::tests::until_stopped(&seen), [DictationEvent::Stopped]);
+    }
 
     #[test]
     fn resampling_keeps_the_length_in_time() {
