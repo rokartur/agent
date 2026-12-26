@@ -1802,6 +1802,16 @@ export function Composer({
     field.setSelectionRange(field.value.length, field.value.length);
   };
 
+  // The card of a request takes the focus with it as it closes, and VoiceOver says no status while nothing has it. On a
+  // phone the field would bring up the keyboard.
+  const asked = !!request;
+  const hadCard = useRef(false);
+  useLayoutEffect(() => {
+    if (hadCard.current && document.activeElement === document.body && !matchMedia("(pointer: coarse)").matches)
+      messageField()?.focus({ preventScroll: true });
+    hadCard.current = asked;
+  }, [asked]);
+
   // A question stays on screen while the session is offline: the answer being written is only here, and sending it says
   // why it did not go out.
   const hidden = offline && request?.kind !== "question";

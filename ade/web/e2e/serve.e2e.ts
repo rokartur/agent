@@ -162,6 +162,8 @@ test("NAV-04 NAV-05: title, progress, approval and spoken tool detail follow the
   await expect(chat(page).locator("[data-turn-detail]")).toContainText(/Bash|approved|receipt/);
   await chat(page).getByRole("button", { name: "Allow once" }).click();
   await expect(replies(page)).toContainText([/Saved receipt/]);
+  // VoiceOver says no status while nothing in the page has the focus, and the answered card had it.
+  await expect(message(page)).toBeFocused();
   await expect(chat(page).locator("[data-turn-detail]")).toContainText("Saved receipt");
   await expect(page).not.toHaveTitle(/Needs approval|Working/);
 });

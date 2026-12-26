@@ -31,6 +31,7 @@ test("PKEY-02: no early approval, immediate refusal, keyboard permits once and f
   const settled = async (count: number) => {
     await expect.poll(() => server.observer.lines.filter((row) => row.turn === "end")).toHaveLength(count + 1);
     await expect(once).toHaveCount(0);
+    await expect(input(page)).toBeFocused();
     expect(server.observer.lines.filter((row) => row.resolved)).toHaveLength(count);
   };
   // Capture the first layout synchronously. Waiting for the test driver to see

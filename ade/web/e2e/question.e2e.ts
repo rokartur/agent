@@ -542,6 +542,7 @@ test("SES-01: an answer uses the composer while the draft and follow-up stay sep
   await expect(form).toHaveAttribute("data-question", "q1");
   await form.getByRole("button", { name: "Decline" }).click();
   await expect(form).toHaveCount(0);
+  await expect(composer).toBeFocused();
   await expect(composer).toHaveValue("Save this as a separate draft.");
   expect(answers(home)).toEqual([{ form: "ask-cli", result: { action: "decline" } }]);
   expect(await app.quit()).toBe(0);
