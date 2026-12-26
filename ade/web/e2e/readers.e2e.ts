@@ -49,6 +49,22 @@ async function front(page: Page, pid: number) {
   await page.bringToFront();
   await delay(4_000);
 }
+/** macOS asks once whether the runner may use the local network, and the question takes the focus. */
+async function dismiss(pid: number) {
+  if (process.platform !== "darwin") return;
+  const answer = run("osascript", [
+    "-e",
+    `tell application "System Events"
+      if not (exists process "UserNotificationCenter") then return "no question"
+      if not (exists window 1 of process "UserNotificationCenter") then return "no question"
+      click button 1 of window 1 of process "UserNotificationCenter"
+      delay 1
+      set frontmost of (first process whose unix id is ${pid}) to true
+      return "answered the system's question"
+    end tell`,
+  ]);
+  if (answer !== "no question") note(answer);
+}
 async function heard(label: string, wait = 6_000) {
   await delay(wait);
   if (process.env.ADE_READER_ASK) note(`asked after ${label}: ` + powershell("narrator.ps1"));
@@ -171,53 +187,36 @@ plain("probe", async ({ launch }) => {
   await front(page, app.process.pid!);
   const terminal = page.getByRole("button", { name: "New terminal", exact: true });
   await page.evaluate(() => {
-    for (const name of ["old", "swap", "gap", "expire", "additions", "pair-0", "pair-1"]) {
-      const region = document.createElement(name === "old" ? "p" : "div");
+    for (const name of ["child", "atomic", "text"]) {
+      const region = document.createElement(name === "text" ? "p" : "div");
       region.id = "probe-" + name;
       region.className = "sr-only";
       region.ariaLive = "polite";
-      if (name === "old") region.ariaAtomic = "true";
-      if (name === "additions") region.setAttribute("aria-relevant", "additions");
+      if (name !== "child") region.ariaAtomic = "true";
       document.querySelector("main")!.prepend(region);
     }
   });
   await delay(3_000);
   for (const [variant, words] of [
-    ["old", "Alpha done"],
-    ["swap", "Bravo done"],
-    ["gap", "Charlie done"],
-    ["expire", "Delta done"],
-    ["additions", "Echo done"],
-    ["pair", "Foxtrot done"],
+    ["child", "Alpha done"],
+    ["atomic", "Bravo done"],
+    ["text", "Charlie done"],
   ] as const)
     for (const turn of [1, 2, 3]) {
+      await dismiss(app.process.pid!);
       await terminal.focus();
       await delay(3_500);
       await input(page).focus();
       await delay(3_500);
       note(`PROBE ${variant} ${turn}: ${words}`);
       await page.evaluate(
-        async ([variant, words, turn]) => {
-          const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
-          const region = document.getElementById("probe-" + (variant === "pair" ? `pair-${turn % 2}` : variant))!;
+        ([variant, words, turn]) => {
+          const region = document.getElementById("probe-" + variant)!;
           const child = document.createElement("p");
-          child.textContent = words;
-          if (variant === "old") {
-            region.textContent = "";
-            await wait(50);
-            region.textContent = words;
-          } else if (variant === "swap") region.replaceChildren(child);
-          else if (variant === "gap") {
-            region.replaceChildren();
-            await wait(500);
-            region.replaceChildren(child);
-          } else if (variant === "pair") {
-            document.getElementById(`probe-pair-${1 - (turn % 2)}`)!.replaceChildren();
-            region.replaceChildren(child);
-          } else {
-            region.append(child);
-            setTimeout(() => child.remove(), 1_000);
-          }
+          const text = turn % 2 ? words : words + "\u00a0";
+          child.textContent = text;
+          if (variant === "text") region.textContent = text;
+          else region.replaceChildren(child);
         },
         [variant, words, turn] as const,
       );
