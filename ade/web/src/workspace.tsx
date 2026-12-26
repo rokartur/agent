@@ -242,7 +242,8 @@ export function WorkspacePage() {
   const [choosing, setChoosing] = useState(false);
   const [startError, setStartError] = useState("");
   const opening = useRef(false);
-  const focusAfterVisit = useRef(false);
+  // The id of the thread whose composer takes the focus once it is here; true for whichever thread comes next.
+  const focusAfterVisit = useRef<string | boolean>(false);
   const showConversation = () => {
     focusAfterVisit.current = panel.compact && panel.shown;
     panel.closeMobile();
@@ -1270,6 +1271,8 @@ export function WorkspacePage() {
       const front = removeTab(old, "lane:" + id);
       return showTab(panelSheet ? setDock(front, "right", { open: false }) : front, { kind: "chat" });
     });
+    // The next frame can come before the thread's records, and until they load it has no composer to focus.
+    focusAfterVisit.current = id;
     requestAnimationFrame(() => focusTab("chat"));
   };
   const mention = (owner: string, path: string) => {
@@ -1801,7 +1804,9 @@ export function WorkspacePage() {
                     takeFocus={
                       tab.kind === "chat" && visible
                         ? () => {
-                            if (!focusAfterVisit.current || panel.shown || page || !chat) return false;
+                            const due = focusAfterVisit.current;
+                            const covered = (panel.compact && panel.shown) || page;
+                            if (!chat || covered || (due !== true && due !== chat.id)) return false;
                             focusAfterVisit.current = false;
                             return true;
                           }
