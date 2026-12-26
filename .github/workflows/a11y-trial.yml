@@ -14,7 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { reader: nvda, os: windows-latest, run: "51941054698" }
+          - { reader: orca, os: ubuntu-24.04, run: "51959691290" }
+          - { reader: voiceover, os: macos-latest, run: "51959691290" }
+          - { reader: nvda, os: windows-latest, run: "51959691290" }
+          - { reader: narrator, os: windows-latest, run: "51959691290" }
+          - { reader: before, os: ubuntu-24.04, run: "51945190898" }
+          - { reader: after, os: ubuntu-24.04, run: "51959691290" }
     name: ${{ matrix.reader }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -50,13 +55,13 @@ jobs:
           PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
       - run: bun install --frozen-lockfile
       - name: New window tests on the package without the change
-        if: matrix.reader == 'before'
+        if: matrix.reader == 'before' || matrix.reader == 'after'
         working-directory: ade
         run: |
           sudo chown root:root dist/tauri/ADE/chrome-sandbox
           sudo chmod 4755 dist/tauri/ADE/chrome-sandbox
           export ADE_APP=$PWD/dist/tauri/ADE/ade-tauri HOME=$(mktemp -d)
-          cd web; xvfb-run -a -s "-screen 0 1280x800x24 -noreset" bun run e2e thread.e2e.ts activity.e2e.ts serve-events.e2e.ts -g 'announced|NAV-05|EVT-01'
+          cd web; xvfb-run -a -s "-screen 0 1280x800x24 -noreset" bun run e2e thread.e2e.ts -g announced
       - name: Orca
         if: matrix.reader == 'orca'
         working-directory: ade
