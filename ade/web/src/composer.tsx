@@ -2933,7 +2933,8 @@ function CommandInput({
       const direct = text.trim() === "/detach" || text.trim() === "/voice";
       if (!isCommand(text) || prompt.files.length || (!working && !direct) || waitsForTurn(text, commands)) return;
       if (event instanceof KeyboardEvent) {
-        if (event.isComposing || event.key !== "Enter" || event.shiftKey || event.altKey) return;
+        // The focus can come back here while Enter is still held from the answer to a request.
+        if (event.isComposing || event.repeat || event.key !== "Enter" || event.shiftKey || event.altKey) return;
         if (
           !event.metaKey &&
           !event.ctrlKey &&

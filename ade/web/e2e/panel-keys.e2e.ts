@@ -77,6 +77,29 @@ test("PKEY-02: no early approval, immediate refusal, keyboard permits once and f
   }
 });
 
+test("PKEY-02: Enter held on an approval does not run the command that waits in the message", async ({ shared }) => {
+  const { page } = await openSource(shared);
+  const once = chat(page).getByRole("button", { name: "Allow once", exact: true });
+  shared.model.replies.push({
+    tool: { id: "held", name: "Bash", input: { command: "echo approved >> receipt.txt" } },
+  });
+  const finish = shared.model.pause({ text: "Written." });
+  await submit(page, "Write a receipt.");
+  await expect(once).toBeVisible();
+  await input(page).fill("/help ");
+  await once.focus();
+  await page.waitForTimeout(425);
+  await page.keyboard.down("Enter");
+  await expect(input(page)).toBeFocused();
+  // The same key pressed again without a release is its repeat.
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  finish();
+  await expect(replies(page).last()).toContainText("Written.");
+  await expect(input(page)).toHaveValue("/help ");
+  await expect(dialog(page, "/help")).toHaveCount(0);
+});
+
 test("PKEY-31: letters answer a permission, and Tab or 4 gives the agent a note with the answer", async ({
   shared,
 }) => {
