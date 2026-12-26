@@ -115,6 +115,8 @@ export function UpdateEverything({ prepareRestart }: { prepareRestart: () => Pro
   const jobs = useRef(new Set<string>());
   // Each check has a number: one that was closed answers into nothing.
   const round = useRef(0);
+  // What the last check found. A closed one holds its computers until its jobs end, so the next one waits for it.
+  const computers = useRef<Promise<Pick<Findings, "hosts" | "notices">>>(Promise.resolve({ hosts: [], notices: [] }));
   const restarting = useRef(false);
 
   /** Runs `action` on `host`, asking here what `ssh` asks; resolves with its last words and rejects with why it failed.
@@ -128,6 +130,7 @@ export function UpdateEverything({ prepareRestart }: { prepareRestart: () => Pro
       if (dropped()) void environmentJobCancel(job).catch(() => {});
       try {
         const end = await followJob(job, (state) => {
+          if (dropped()) return;
           const line = state.lines.findLast((each) => each.text.trim())?.text;
           if (line) said(line);
           setAsked((known) => [
@@ -179,11 +182,14 @@ export function UpdateEverything({ prepareRestart }: { prepareRestart: () => Pro
         notices: view.notices,
       };
     };
+    computers.current = computers.current
+      .then(hosts)
+      .catch((error: unknown) => ({ hosts: [], notices: [errorText(error)] }));
     const [app, cli, providers, found] = await Promise.all([
       or(checkForUpdates()),
       or(checkCliUpdate()),
       or(providerReleases(t)),
-      hosts().catch((error: unknown) => ({ hosts: [], notices: [errorText(error)] })),
+      computers.current,
     ]);
     // What the computers said is kept, so the pill in the sidebar knows it too.
     void client.invalidateQueries({ queryKey: ["environments"] });
@@ -298,6 +304,7 @@ export function UpdateEverything({ prepareRestart }: { prepareRestart: () => Pro
     setOpen(false);
     if (phase !== "checking") return;
     round.current += 1;
+    setAsked([]);
     setPhase("ready");
     for (const job of jobs.current) void environmentJobCancel(job).catch(() => {});
   };

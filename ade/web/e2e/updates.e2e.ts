@@ -689,7 +689,8 @@ test.describe("with other computers", () => {
     const secret = dialog.locator('input[type="password"]');
     /** Trusts and unlocks what `ssh` asks about until the dialog says `title`. */
     const answerUntil = async (title: string) => {
-      const ended = dialog.getByText(title);
+      // The whole title: the one before it fades out under the new one.
+      const ended = dialog.getByRole("heading", { name: title, exact: true });
       for (let step = 0; step < 12; step++) {
         await expect(ended.or(trust).or(secret).first()).toBeVisible({ timeout: 60_000 });
         if (await ended.isVisible()) return;
@@ -722,9 +723,21 @@ test.describe("with other computers", () => {
     // Closed on a question, its checks end, and the next one is not in their way.
     await about.getByRole("button", { name: "Update everything…" }).click();
     await expect(trust).toBeVisible({ timeout: 30_000 });
+    // On a busy computer the checks outlive the window for a while. Their question must not come back with it.
+    await app.page.evaluate(() => {
+      const send = window.fetch;
+      window.fetch = (async (...request: Parameters<typeof fetch>) => {
+        if (String(request[0]).endsWith("/environment_job_cancel")) await new Promise((late) => setTimeout(late, 2000));
+        return send(...request);
+      }) as typeof fetch;
+    });
+    writeFileSync(hold, "");
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toHaveCount(0);
     await about.getByRole("button", { name: "Update everything…" }).click();
+    await expect(dialog).toContainText("Checking for updates…");
+    expect(await trust.count()).toBe(0);
+    rmSync(hold);
     await answerUntil("Update 2 computers?");
     expect((await dialog.locator("details li").allTextContents()).join("\n")).toMatch(
       /^beta: Cannot check for updates: GitHub answered 403\.$/,
