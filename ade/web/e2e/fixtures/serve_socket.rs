@@ -15,13 +15,16 @@ fn main() -> io::Result<()> {
         return relay(Path::new(&path), Path::new(&target), legacy.as_ref().and_then(|arg| arg.to_str()));
     }
     let mut writer = local_socket::connect(Path::new(&path))?;
-    let reader = writer.try_clone()?;
+    let mut reader = io::BufReader::new(writer.try_clone()?);
     std::thread::spawn(move || {
         let _ = io::copy(&mut io::stdin().lock(), &mut writer);
         let _ = writer.shutdown(Shutdown::Both);
     });
-    for line in io::BufReader::new(reader).lines() {
-        println!("{}", line?);
+    // Each line keeps its own end: a server that quits inside a line leaves a part, which must not look like a whole one.
+    let mut line = String::new();
+    while reader.read_line(&mut line)? > 0 {
+        print!("{line}");
+        line.clear();
     }
     Ok(())
 }
