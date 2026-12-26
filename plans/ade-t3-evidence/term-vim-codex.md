@@ -4,11 +4,11 @@ Wiersze: TERM-04, TERM-05, TERM-08, TERM-09
 
 Data: 2026-12-26
 
-Rewizja: gałąź `ade-terminal` do `20a84a3d` na `main` `215691b7`. Próba: paczka debug sprzed rebase, drzewo `da7eb70b`, ten sam kod terminala. MacBook Pro M1 Max, macOS 27.3.1, układ polski programisty. Vim 9.1, Neovim 0.13.0, codex 0.180.0 z atrapą dostawcy modelu w pustym HOME, bez konta i sieci.
+Rewizja: gałąź `ade-terminal` na `main` `801954bf`; przebiegi CI na starszych `37bbd230` i `215691b7`. Próba: paczka debug sprzed rebase, drzewo `da7eb70b`, ten sam kod terminala. MacBook Pro M1 Max, macOS 27.3.1, układ polski programisty. Vim 9.1, Neovim 0.13.0, codex 0.180.0 z atrapą dostawcy modelu w pustym HOME, bez konta i sieci.
 
 Test: Próbę prowadził jednorazowy skrypt Playwright na oknie CEF z prawdziwym PTY. Zwykłe klawisze i mysz szły przez CDP. Martwe klawisze i litery z Option szły jako zdarzenia NSEvent z kodem klawisza do widoku strony, przez NSTextInputContext i układ klawiatury systemu, jak z klawiatury. Okno stało za innymi oknami i miało własny schowek. Wynik czytano z plików, które zapisał vim lub powłoka, ze schowka i ze zrzutów ekranu.
 
-Wynik: Próba przeszła. Znalazła jeden błąd: na macOS nie dało się zaznaczyć tekstu nad programem, który przejmuje mysz. Jest naprawiony (`da498cd5`).
+Wynik: Próba przeszła. Znalazła jeden błąd: na macOS nie dało się zaznaczyć tekstu nad programem, który przejmuje mysz. Jest naprawiony (commit „select terminal text over a program that takes the mouse”).
 
 ## Próba
 
@@ -35,7 +35,9 @@ Każdy nowy test pada na paczce `main` `e95c620e` i przechodzi na tej gałęzi.
 | `terminal-restart` (TERM-04), ConPTY | sprawdzone na macOS odpowiednikiem, który udaje start ConPTY | pominięty | pominięty | przeszedł |
 | `terminal-tabs` (TERM-05), zaznaczanie nad programem z myszą | schowek bez zmian | przeszedł, Option | przeszedł, Shift | pominięty, używa powłoki POSIX |
 
-Całość dla `20a84a3d`: filtr `terminal` na macOS 30 przeszło i 1 pominięty, na Ubuntu 29 i 2, na Windows 10 i 21 (przebieg 51992198262). Testy terminala z `window.e2e.ts`: na macOS i Ubuntu 13 z 13, na Windows 5 i 8 pominiętych (przebieg 51992527677). Rust `ade-core` i `ade-tauri`: 2498 z 2498. Vitest: 3166 przeszło, 2 pominięte.
+Całość na Bonkerze, który od `main` `37bbd230` zastępuje Playwrighta: filtr `terminal` na macOS 30 przeszło i 1 pominięty, na Ubuntu 29 i 2, na Windows 10 i 21 (przebieg 51999822039). Testy terminala z `window.e2e.ts`: na macOS 13 z 13. Na Ubuntu 13 z 13 i na Windows 5 oraz 8 pominiętych, tam jeszcze na Playwrighcie (przebieg 51992527677). Rust `ade-core` i `ade-tauri`: 2499 z 2499. Vitest: 3169 przeszło, 2 pominięte.
+
+`terminal-kitty` raz padł na macOS. Bonker klika w pierwszych klatkach nowego okna, gdy terminal go jeszcze nie wypełnia, i w 2 z 40 prób kliknięcie zabrało mu fokus. Test czeka teraz na fokus, który okno nadaje samo: 40 z 40 prób, potem 12 z 12 na macOS i 5 z 5 na Ubuntu (przebieg 52003789187). Tak samo klikają cztery starsze testy: trzy w `terminal-tabs.e2e.ts` i „a detached terminal keeps the shell” w `window.e2e.ts`. W tych przebiegach żaden nie padł.
 
 ## Pomiary
 
