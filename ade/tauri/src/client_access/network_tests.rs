@@ -190,7 +190,8 @@ fn it_follows_the_address_and_never_opens_a_network_the_owner_did_not_allow() {
     };
     // Back on the allowed one it opens by itself, and leaving it closes the port and cancels the links to it.
     addresses.set(&[lease, HERE]);
-    waits_for(true);
+    // The port answers a moment before a link to it can be made.
+    eventually("the address did not open", || lab.context.access.lock().unwrap().open_at(&origin(HERE.ip, port)));
     code(&lab, &[Scope::Read], Some(&origin(HERE.ip, port)));
     addresses.set(&[lease]);
     waits_for(false);

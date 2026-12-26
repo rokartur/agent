@@ -127,9 +127,10 @@ impl Drop for Network {
 impl Shared {
     /// Brings the listeners in line with this computer's addresses. Whether what the settings show changed.
     fn follow(&self) -> bool {
+        // Locked before the look: a turn that looked earlier would undo what a later one opened.
+        let mut open = self.open.lock().unwrap();
         let seen = (self.read)();
         let allowed = self.context.access.lock().unwrap().networks().to_vec();
-        let mut open = self.open.lock().unwrap();
         let mut left = Vec::new();
         for mut listening in std::mem::take(&mut open.servers) {
             if listening.stays(&seen, &allowed) { open.servers.push(listening) } else { left.push(listening.network) }
