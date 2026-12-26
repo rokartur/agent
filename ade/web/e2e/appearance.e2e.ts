@@ -1590,8 +1590,8 @@ async function arrives(session: Session, selector: string) {
   return { seen, picture, first, frames };
 }
 
-/** The largest difference of one color channel between two pictures. The same prompt drawn twice can differ by two of
- * 255 in a few pixels at the antialiased edge of its rounded corners, which nobody can see. */
+/** How many pixels of two pictures differ. The same prompt drawn twice is not always the same picture: on GitHub's
+ * Windows and Ubuntu 10 pixels at the edge of its round button differ by up to 17 of 255, which nobody can see. */
 async function paintedApart(page: Page, one: Buffer, other: Buffer) {
   return await page.evaluate(
     async (pictures) => {
@@ -1604,8 +1604,10 @@ async function paintedApart(page: Page, one: Buffer, other: Buffer) {
           return context.getImageData(0, 0, image.width, image.height);
         }),
       );
-      if (a!.width !== b!.width || a!.height !== b!.height) return 255;
-      return a!.data.reduce((most, value, ix) => Math.max(most, Math.abs(value - b!.data[ix]!)), 0);
+      if (a!.width !== b!.width || a!.height !== b!.height) return a!.data.length;
+      const apart = new Set<number>();
+      a!.data.forEach((value, ix) => Math.abs(value - b!.data[ix]!) > 2 && apart.add(ix >> 2));
+      return apart.size;
     },
     [one, other].map((picture) => picture.toString("base64")),
   );
@@ -1772,7 +1774,7 @@ test.describe("a theme cannot stand in front of what Agent asks", () => {
       expect(
         await paintedApart(page, hostile.picture, control.picture),
         "the approval is painted as without the CSS",
-      ).toBeLessThanOrEqual(2);
+      ).toBeLessThanOrEqual(40);
 
       // A real click on the real button, and the agent has the answer that was clicked.
       await approval(page).getByRole("button", { name: "Allow", exact: true }).click();
@@ -1827,7 +1829,7 @@ test.describe("a theme cannot stand in front of what Agent asks", () => {
     expect(
       await paintedApart(page, hostile.picture, control.picture),
       "the question is painted as without the CSS",
-    ).toBeLessThanOrEqual(2);
+    ).toBeLessThanOrEqual(40);
 
     // The secret is typed into the real field and reaches the agent, and nobody else.
     const field = form.locator('input[type="password"]');
