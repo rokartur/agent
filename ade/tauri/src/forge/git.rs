@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -274,7 +275,7 @@ pub fn act_for_session(cli: &Cli, dir: &Path, settings: &ForgeSettings, action: 
             }
             match push_branch(cli, dir, on_push) {
                 Ok(pushed) => Ok(ForgeOutcome::done(format!("Committed {made} and pushed {pushed}."))),
-                Err(error) if error == CANCELLED => Ok(ForgeOutcome::done(format!("Push cancelled. The commit {made} is kept. A push the remote already accepted is not undone."))),
+                Err(error) if AFTER_CANCEL.contains(&error.as_str()) => Ok(ForgeOutcome::done(format!("{error} The commit {made} is kept."))),
                 Err(error) => Err(format!("The commit {made} is kept, but the push failed: {error}")),
             }
         }
@@ -291,7 +292,7 @@ pub fn act_for_session(cli: &Cli, dir: &Path, settings: &ForgeSettings, action: 
             }
             match push_branch(cli, dir, on_push) {
                 Ok(pushed) => Ok(ForgeOutcome::done(format!("Pushed {pushed}."))),
-                Err(error) if error == CANCELLED => Ok(ForgeOutcome::done("Push cancelled. Your commits are kept. A push the remote already accepted is not undone.")),
+                Err(error) if AFTER_CANCEL.contains(&error.as_str()) => Ok(ForgeOutcome::done(format!("{error} Your commits are kept."))),
                 Err(error) => Err(format!("The push failed and your commits are kept: {error}")),
             }
         }
@@ -320,6 +321,25 @@ fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
+/// What a push that Cancel stopped left on the remote.
+const AFTER_CANCEL: [&str; 3] = [NOT_PUSHED, PUSHED, UNKNOWN];
+const NOT_PUSHED: &str = "Push cancelled.";
+const PUSHED: &str = "Too late to cancel: the remote already has the push.";
+const UNKNOWN: &str = "Push cancelled, but the remote did not say whether it already has it.";
+
+/// Asks the remote whether it took the push before Cancel stopped it. Git was stopped before it noted that here, so it
+/// is noted now.
+fn after_cancel(cli: &Cli, dir: &Path, branch: &str) -> &'static str {
+    let full = format!("refs/heads/{branch}");
+    let (Some(head), Ok(remote)) = (git_ok(cli, dir, &["rev-parse", &full]), cli.text(Program::Git, dir, &["ls-remote", "origin", &full], Duration::from_secs(5))) else { return UNKNOWN };
+    if !remote.lines().any(|line| line == format!("{head}\t{full}")) {
+        return NOT_PUSHED;
+    }
+    _ = git(cli, dir, &["update-ref", &format!("refs/remotes/origin/{branch}"), &head]);
+    _ = git(cli, dir, &["branch", "--quiet", &format!("--set-upstream-to=origin/{branch}"), branch]);
+    PUSHED
+}
+
 /// Pushes the current branch to `origin` under its own name; Cancel stops it. Never a force push.
 fn push_branch(cli: &Cli, dir: &Path, on_push: &dyn Fn(&str)) -> Result<String, String> {
     push_branch_with(cli, dir, &[], on_push)
@@ -342,9 +362,11 @@ fn push_branch_with(cli: &Cli, dir: &Path, config: &[String], on_push: &dyn Fn(&
     let args: Vec<&str> = config.iter().map(String::as_str).chain(["push", "--set-upstream", "origin", &refspec]).collect();
     let pushed = pushing.text(Program::Git, dir, &args, TRANSFER);
     pushes().lock().unwrap().remove(dir);
-    pushed?;
-    on_push(&branch);
-    Ok(branch)
+    let pushed = pushed.map_err(|error| if error == CANCELLED { after_cancel(cli, dir, &branch).to_string() } else { error });
+    if pushed.is_ok() || pushed == Err(PUSHED.to_string()) {
+        on_push(&branch);
+    }
+    pushed.map(|_| branch)
 }
 
 fn publish(cli: &Cli, dir: &Path, settings: &ForgeSettings, (provider, name, private): (Provider, &str, bool), confirm: Option<&str>, on_push: &dyn Fn(&str)) -> Result<ForgeOutcome, String> {
@@ -379,7 +401,9 @@ fn publish(cli: &Cli, dir: &Path, settings: &ForgeSettings, (provider, name, pri
             if git_ok(cli, dir, &["remote", "get-url", "origin"]).is_none() && !url.is_empty() {
                 git(cli, dir, &["remote", "add", "origin", &format!("{url}.git")])?;
             }
-            push_branch(cli, dir, on_push).map_err(|error| format!("The repository {name} was created, but the push failed: {error}"))?;
+            push_branch(cli, dir, on_push).map_err(|error| {
+                if AFTER_CANCEL.contains(&error.as_str()) { format!("The repository {name} was created. {error}") } else { format!("The repository {name} was created, but the push failed: {error}") }
+            })?;
             Ok(ForgeOutcome::made(format!("Published {name}."), url))
         }
         other => Err(format!("Agent cannot publish to {} yet. Create the repository on the host and add it with `git remote add origin <url>`; nothing was changed.", other.label())),
@@ -402,7 +426,7 @@ pub(super) fn push_for_pr(cli: &Cli, dir: &Path, now: &ForgeGitStatus, confirm: 
     }
     match push_branch(cli, dir, on_push) {
         Ok(_) => Ok(None),
-        Err(error) if error == CANCELLED => Ok(Some(ForgeOutcome::done("Push cancelled, so no pull request was opened. Your commits are kept."))),
+        Err(error) if AFTER_CANCEL.contains(&error.as_str()) => Ok(Some(ForgeOutcome::done(format!("{error} No pull request was opened, and your commits are kept.")))),
         Err(error) => Err(format!("The push failed, so no pull request was opened: {error}")),
     }
 }
@@ -413,7 +437,7 @@ pub(super) fn push_without_hooks(cli: &Cli, dir: &Path, now: &ForgeGitStatus, on
         return Ok(false);
     }
     let config = super::push_hooks::off(cli, dir)?;
-    push_branch_with(cli, dir, &config, on_push).map_err(|error| if error == CANCELLED { error } else { format!("The push failed, so no pull request was opened: {error}") })?;
+    push_branch_with(cli, dir, &config, on_push).map_err(|error| if AFTER_CANCEL.contains(&error.as_str()) { error } else { format!("The push failed, so no pull request was opened: {error}") })?;
     Ok(true)
 }
 

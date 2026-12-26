@@ -2,6 +2,7 @@
 //! or profile is touched. A fake answers by the start of its arguments and logs every call beside itself.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -85,6 +86,14 @@ impl Lab {
         assert!(std::process::Command::new("cp").args([at("curl.script"), at("curl")]).status().unwrap().success());
     }
 
+    /// A shell script at `path`, copied into place as `fake` does.
+    fn script(&self, path: &Path, text: &str) {
+        let from = self.bin.join("script");
+        std::fs::write(&from, format!("#!/bin/sh\n{text}\n")).unwrap();
+        std::fs::set_permissions(&from, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        assert!(std::process::Command::new("cp").args([&from, path]).status().unwrap().success());
+    }
+
     /// The JSON bodies `curl` was given, unescaped from its config.
     pub(super) fn sent(&self) -> Vec<Value> {
         let unquoted = |text: &str| text.replace("\\\"", "\"").replace("\\\\", "\\");
@@ -132,6 +141,14 @@ impl Lab {
 
 fn which(program: &str) -> PathBuf {
     std::env::var_os("PATH").into_iter().flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>()).map(|dir| dir.join(program)).find(|path| path.is_file()).unwrap()
+}
+
+fn soon(what: &str, done: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(std::time::Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn confirmed<T>(mut call: impl FnMut(Option<&str>) -> Result<T, String>, token: impl Fn(&T) -> Option<String>) -> T {
@@ -511,32 +528,66 @@ fn a_push_to_the_default_branch_asks_and_a_cancelled_push_keeps_the_commit() {
     let asked = git::act(&lab.cli(), &lab.repo, &settings, ForgeGitAction::Push, None).unwrap();
     assert_eq!(asked.confirm.as_ref().map(|confirm| confirm.title.as_str()), Some("Push to main?"));
     assert_eq!(lab.git(&["rev-list", "--count", "origin/main..main"]), "1");
-    // A remote that never answers: Cancel stops the push, and the commit stays.
+    // A remote that never answers, nor stops when told to: Cancel ends every program of the push, and the commit stays.
     lab.git(&["switch", "--quiet", "-c", "slow"]);
+    let group = lab.bin.join("group");
     let slow = lab.bin.join("slow-remote");
-    std::fs::write(&slow, "#!/bin/sh\nsleep 30\n").unwrap();
-    std::fs::set_permissions(&slow, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    lab.script(&slow, &format!("trap '' TERM\nps -o pgid= -p $$ > '{0}.new' && mv '{0}.new' '{0}'\nwhile :; do sleep 1; done", group.display()));
     lab.git(&["remote", "set-url", "origin", &format!("ext::{}", slow.display())]);
     lab.git(&["config", "protocol.ext.allow", "always"]);
     std::fs::write(lab.repo.join("a.txt"), "third\n").unwrap();
-    let (cli, repo) = (lab.cli(), lab.repo.clone());
-    let cancel = std::thread::spawn(move || {
-        for _ in 0..200 {
-            if git::cancel(&repo) {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        false
+    let push = ForgeGitAction::Commit { message: "third".into(), paths: vec![], push: true, branch: String::new() };
+    let done = std::thread::scope(|scope| {
+        let done = scope.spawn(|| git::act(&lab.cli(), &lab.repo, &settings, push, None).unwrap());
+        soon("the push reaches the remote", || group.exists());
+        let group: i32 = std::fs::read_to_string(&group).unwrap().trim().parse().unwrap();
+        let cancelled = std::time::Instant::now();
+        assert!(git::cancel(&lab.repo));
+        // SAFETY: signal 0 only asks whether the group has a process.
+        soon("the push's programs end", || unsafe { libc::kill(-group, 0) } != 0);
+        assert!(cancelled.elapsed() < Duration::from_secs(2), "{:?}", cancelled.elapsed());
+        done.join().unwrap()
     });
-    let started = std::time::Instant::now();
-    let done = git::act(&cli, &lab.repo, &settings, ForgeGitAction::Commit { message: "third".into(), paths: vec![], push: true, branch: String::new() }, None).unwrap();
-    assert!(cancel.join().unwrap(), "the push was running when Cancel came");
-    assert!(started.elapsed() < Duration::from_secs(20), "Cancel stops the push at once");
-    assert!(done.message.starts_with("Push cancelled. The commit ") && done.message.ends_with("A push the remote already accepted is not undone."), "{}", done.message);
+    let made = lab.git(&["rev-parse", "--short", "HEAD"]);
+    assert_eq!(done.message, format!("Push cancelled, but the remote did not say whether it already has it. The commit {made} is kept."));
     assert_eq!(lab.git(&["log", "-1", "--format=%s"]), "third");
     assert!(!git::status(&lab.cli(), &lab.repo, &settings).pushing);
     assert!(!git::cancel(&lab.repo), "nothing runs after the cancel");
+}
+
+#[test]
+fn a_cancelled_push_says_whether_the_remote_already_has_it() {
+    let lab = Lab::new();
+    lab.init();
+    let origin = lab.origin();
+    let settings = ForgeSettings::default();
+    let reached = lab.bin.join("reached");
+    let wait = format!("touch '{}'\nexec sleep 30", reached.display());
+    // Before the remote takes the push, and once it has: `post-receive` is the last thing it runs.
+    for (hook, taken) in [(lab.repo.join(".git/hooks/pre-push"), false), (origin.join("hooks/post-receive"), true)] {
+        let branch = if taken { "taken" } else { "stopped" };
+        lab.git(&["switch", "--quiet", "-c", branch]);
+        lab.git(&["commit", "--quiet", "--allow-empty", &format!("--message={branch}")]);
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        lab.script(&hook, &wait);
+        let reported = Mutex::new(Vec::new());
+        let done = std::thread::scope(|scope| {
+            let done = scope.spawn(|| git::act_for_session(&lab.cli(), &lab.repo, &settings, ForgeGitAction::Push, None, &|branch| reported.lock().unwrap().push(branch.to_string())).unwrap());
+            soon("the hook runs", || reached.exists());
+            assert!(git::cancel(&lab.repo));
+            done.join().unwrap()
+        });
+        std::fs::remove_file(&hook).unwrap();
+        std::fs::remove_file(&reached).unwrap();
+        let now = git::status(&lab.cli(), &lab.repo, &settings);
+        if taken {
+            assert_eq!(done.message, "Too late to cancel: the remote already has the push. Your commits are kept.");
+            assert_eq!((now.upstream.as_str(), now.ahead, reported.into_inner().unwrap()), ("origin/taken", 0, vec!["taken".to_string()]));
+        } else {
+            assert_eq!(done.message, "Push cancelled. Your commits are kept.");
+            assert_eq!((now.upstream.as_str(), reported.into_inner().unwrap()), ("", vec![]));
+        }
+    }
 }
 
 #[test]

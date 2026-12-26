@@ -225,6 +225,8 @@ fn run_cancellable(mut command: Command, limit: Duration, cancel: &AtomicBool) -
     #[cfg(windows)]
     ade_core::windows::ask_on_no_console(&mut command);
     let mut child = command.spawn().map_err(|error| error.to_string())?;
+    #[cfg(windows)]
+    let job = ade_core::windows::Job::for_child(&child, false);
     let read = |mut pipe: Box<dyn Read + Send>| {
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
@@ -241,7 +243,12 @@ fn run_cancellable(mut command: Command, limit: Duration, cancel: &AtomicBool) -
         }
         let cancelled = cancel.load(Ordering::SeqCst);
         if cancelled || started.elapsed() > limit {
-            kill_group(child.id());
+            #[cfg(unix)]
+            stop_group(&mut child);
+            #[cfg(windows)]
+            if let Ok(job) = &job {
+                job.terminate();
+            }
             _ = child.kill();
             _ = child.wait();
             return Err(if cancelled { CANCELLED.to_string() } else { format!("It ran past {} s and was stopped.", limit.as_secs()) });
@@ -253,15 +260,19 @@ fn run_cancellable(mut command: Command, limit: Duration, cancel: &AtomicBool) -
 
 pub const CANCELLED: &str = "cancelled";
 
-fn kill_group(id: u32) {
-    #[cfg(unix)]
-    {
-        _ = Command::new("/bin/kill").args(["-TERM", "--", &format!("-{id}")]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+/// Ends `child` with every program it started: git's transport, `ssh`, a hook.
+#[cfg(unix)]
+fn stop_group(child: &mut std::process::Child) {
+    let group = -(child.id() as i32);
+    // SAFETY: a plain signal to the group `process_group` made; 0 only asks whether anything is left in it.
+    let signal = |signal| unsafe { libc::kill(group, signal) } == 0;
+    signal(libc::SIGTERM);
+    // Git removes its lock files on TERM, and a hook may have something to put back.
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    while child.try_wait().is_ok() && signal(0) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
     }
-    #[cfg(windows)]
-    {
-        _ = Command::new("taskkill").args(["/T", "/F", "/PID", &id.to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    }
+    signal(libc::SIGKILL);
 }
 
 /// `git` in `dir`: its stdout without the last newline.
