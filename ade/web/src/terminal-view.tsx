@@ -479,6 +479,14 @@ function start(terminal: string, cwd: string | null, agentSession?: string, keep
     vtExtensions: { kittyKeyboard: true },
   });
   term.attachCustomKeyEventHandler((event) => !keyForApp(term, event));
+  // With this on, Option selects text over a program that takes the mouse; with it off, Option selects a block.
+  element.addEventListener(
+    "mousedown",
+    () => {
+      term.options.macOptionClickForcesSelection = term.modes.mouseTrackingMode !== "none";
+    },
+    true,
+  );
   const fit = new FitAddon();
   const search = new SearchAddon();
   term.loadAddon(fit);
