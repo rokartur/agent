@@ -9,7 +9,7 @@ import { createServer as createHttpServer, type RequestListener } from "node:htt
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Browser, Page } from "@playwright/test";
+import type { Browser, Locator, Page } from "@playwright/test";
 import { expect } from "./app";
 
 /** A home for one app under `/tmp/ade-t3-6517-browser2-*`, as the Studio's shared /tmp asks. */
@@ -193,6 +193,20 @@ export async function nativePages(browser: Browser) {
   };
 }
 
+/** Clicks the page while it waits for a pick, until `picked` shows. On Windows the real cursor, outside the page, can send
+ *  a mouse leave in the middle of the click, and the pick then misses it. */
+export async function clickPicked(
+  pages: Awaited<ReturnType<typeof nativePages>>,
+  prefix: string,
+  at: { x: number; y: number },
+  picked: Locator,
+) {
+  await expect(async () => {
+    await pages.click(prefix, at.x, at.y);
+    await expect(picked).toHaveCount(1, { timeout: 2_000 });
+  }).toPass({ timeout: 15_000 });
+}
+
 /** Picks the element `id` of the page at `prefix`, as the user would, and returns the note the message got. */
 export async function pickElement(
   app: Page,
@@ -208,8 +222,7 @@ export async function pickElement(
     prefix,
     `(() => { const r = document.getElementById("${id}").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
   )) as { x: number; y: number };
-  await pages.click(prefix, box.x, box.y);
-  await expect(app.getByRole("button", { name: /^Remove element-button-\d+\.md$/ })).toHaveCount(1);
+  await clickPicked(pages, prefix, box, app.getByRole("button", { name: /^Remove element-button-\d+\.md$/ }));
   await expect(tab.getByRole("status").filter({ hasText: "Attached <button> to the message." })).toBeVisible();
   const blobs = join(home, ".agents", "app", "blobs");
   let note: string | undefined;

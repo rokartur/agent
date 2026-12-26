@@ -174,7 +174,9 @@ test("a picked element of a local file reaches the message with the file's addre
       await address.press("Enter");
       let served = "";
       await expect
-        .poll(async () => (served = (await pages.targets()).find((target) => target.title === "Pick")?.url ?? ""))
+        .poll(async () => (served = (await pages.targets()).find((target) => target.title === "Pick")?.url ?? ""), {
+          timeout: 15_000,
+        })
         .toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/pick\.html$/);
       const note = await pickElement(app.page, pages, home, served, "pick-me");
       expect(note).toContain(`Page: \`${pathToFileURL(realpathSync(file)).href}\` (\`Pick\`)`);

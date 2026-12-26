@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, seedIndex, seedSession, test } from "./app";
-import { browserHome, nativePages, openBrowser, pickElement, removeHome, serve } from "./browser-helpers";
+import { browserHome, clickPicked, nativePages, openBrowser, pickElement, removeHome, serve } from "./browser-helpers";
 
 const page = (title: string, body = "") => `<!doctype html><title>${title}</title><h1>${title}</h1>${body}`;
 const records = (events: unknown[]) => events.map((event, seq) => ({ seq, at: 1_000 * seq, event }));
@@ -478,9 +478,8 @@ test("WEB-09 comments on an area or an element stay in the draft", async ({ laun
         url,
         '(() => {const r = document.querySelector("button").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()',
       )) as { x: number; y: number };
-      await pages.click(url, box.x, box.y);
       const element = app.page.getByRole("dialog", { name: "Comment on element" });
-      await expect(element).toBeVisible();
+      await clickPicked(pages, url, box, element);
       const save = element.getByRole("button", { name: "Attach to draft" });
       await expect(save).toBeDisabled();
       await element.getByRole("button", { name: "Start voice input" }).click();
