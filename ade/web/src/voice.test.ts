@@ -150,6 +150,15 @@ describe("discarding and limits (VO-03, VO-07, VO-08)", () => {
     expect(fake.log).toEqual(["start transcribe", "cancel"]);
   });
 
+  test("cancel ends the wait for a start the engine has not answered, so the next command can run", async () => {
+    const start = () => new Promise<void>(() => {});
+    const voice = createVoiceController({ ...fakeIpc().ipc, start }, fakeClock().clock);
+    const started = voice.start("transcribe", sink());
+    await voice.cancel();
+    await started;
+    expect(voice.active()).toBe(false);
+  });
+
   test("cancel with nothing running does not call the engine", async () => {
     const fake = fakeIpc();
     const voice = createVoiceController(fake.ipc, fakeClock().clock);

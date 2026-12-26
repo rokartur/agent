@@ -117,7 +117,8 @@ export type VoiceState = {
 export type VoiceController = {
   state(): VoiceState;
   subscribe(listener: () => void): () => void;
-  /** Starts a recording unless one runs. Never rejects: a refusal becomes the `error` phase. */
+  /** Starts a recording unless one runs. Resolves once the engine has answered or the recording is over. Never
+   * rejects: a refusal becomes the `error` phase. */
   start(
     mode: VoiceMode,
     sink: VoiceSink,
@@ -341,10 +342,10 @@ export function createVoiceController(ipc: VoiceIpc, clock: Clock = systemClock)
       pending = null;
       stopping = false;
       set({ ...idle, phase: "preparing", mode });
+      const over = new Promise<void>((resolve) => waiters.push(resolve));
+      const request = { mode, engine: options.engine ?? null, language: options.language ?? null };
       try {
-        await ipc.start({ mode, engine: options.engine ?? null, language: options.language ?? null }, (event) =>
-          onEvent(mine, event),
-        );
+        await Promise.race([over, ipc.start(request, (event) => onEvent(mine, event))]);
       } catch (error) {
         if (mine === session) fail(error);
       }
