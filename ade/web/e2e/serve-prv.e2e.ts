@@ -421,7 +421,8 @@ test("PRV-14: an OpenAI API key saved in Settings answers at OPENAI_BASE_URL, an
     expect(calls.at(-1)).toBe(`POST /openai/responses Bearer ${good}`);
 
     await show(page, "/settings/providers");
-    await accounts.getByRole("button", { name: "Remove openai-codex…" }).click();
+    await accounts.getByRole("button", { name: "Actions for openai-codex" }).click();
+    await page.getByRole("menuitem", { name: "Remove…", exact: true }).click();
     await accounts.getByRole("button", { name: "Remove openai-codex", exact: true }).click();
     await save("sk-orchard-bad");
     await closeSettings();
