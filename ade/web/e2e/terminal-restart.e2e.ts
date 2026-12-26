@@ -89,3 +89,29 @@ test("TERM-04: a terminal shows its old output after a quit and after a crash, a
   await expect.poll(() => readdirSync(kept)).toEqual([]);
   expect(await app.quit()).toBe(0);
 });
+
+test("TERM-04: ConPTY's start leaves the restored output on the screen", async ({ launch }) => {
+  test.skip(process.platform !== "win32", "The test above covers a POSIX shell");
+  const home = newHome();
+  seedIndex(home, [{ id: "first", title: "First", cwd: home, updated: 1, command: [] }]);
+  // cmd.exe drops the caret, so only the output of the command matches.
+  const run = async (page: Page, words: string) => {
+    await page.locator("[data-terminal]:visible").click();
+    await page.keyboard.type(`echo ${words.replace("-", "-^")}\n`);
+    await expect.poll(() => screenText(page)).toContain(words);
+  };
+  let app = await launch(home);
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
+  await app.page.keyboard.press("ControlOrMeta+j");
+  await expect(app.page.locator("[data-terminal]:visible .xterm-helper-textarea")).toBeFocused();
+  await run(app.page, "before-quit");
+  expect(await app.quit()).toBe(0);
+
+  app = await launch(home);
+  await run(app.page, "after-start");
+  const text = await screenText(app.page);
+  const order = ["before-quit", "Restored after a restart", "after-start"].map((part) => text.indexOf(part));
+  expect(order[0]).toBeGreaterThan(-1);
+  expect(order).toEqual(order.toSorted((a, b) => a - b));
+  expect(await app.quit()).toBe(0);
+});
