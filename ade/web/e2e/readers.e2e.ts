@@ -135,6 +135,11 @@ plain("background session", async ({ launch }) => {
   await heard("shown since the start");
   const region = page.locator("[data-background-announcement]");
   for (const turn of [1, 2]) {
+    // Both turns end with the same words, so the reader says something else between them.
+    await page.getByRole("button", { name: "New terminal", exact: true }).focus();
+    await delay(4_000);
+    await input(page).focus();
+    await delay(3_000);
     note(`CASE background ${turn}: a turn starts in Orchard report`);
     await invoke(page, "send_prompt", { id: "orchard", text: "Check this", attachments: [] });
     // The second turn ends with the same words, so wait for the turn and not only for the text.

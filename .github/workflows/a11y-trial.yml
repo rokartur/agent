@@ -14,8 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { reader: orca, os: ubuntu-24.04, run: "51945190898" }
-          - { reader: voiceover, os: macos-latest, run: "51945190898" }
+          - { reader: before, os: ubuntu-24.04, run: "51945190898" }
           - { reader: nvda, os: windows-latest, run: "51941054698" }
     name: ${{ matrix.reader }}
     runs-on: ${{ matrix.os }}
@@ -51,6 +50,14 @@ jobs:
         env:
           PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
       - run: bun install --frozen-lockfile
+      - name: New window tests on the package without the change
+        if: matrix.reader == 'before'
+        working-directory: ade
+        run: |
+          sudo chown root:root dist/tauri/ADE/chrome-sandbox
+          sudo chmod 4755 dist/tauri/ADE/chrome-sandbox
+          export ADE_APP=$PWD/dist/tauri/ADE/ade-tauri HOME=$(mktemp -d)
+          cd web; xvfb-run -a -s "-screen 0 1280x800x24 -noreset" bun run e2e thread.e2e.ts activity.e2e.ts serve-events.e2e.ts -g 'announced|NAV-05|EVT-01'
       - name: Orca
         if: matrix.reader == 'orca'
         working-directory: ade
@@ -86,7 +93,7 @@ jobs:
           7z x -y -o"$RUNNER_TEMP/nvda" "$RUNNER_TEMP/nvda.exe" > /dev/null
           mkdir -p "$RUNNER_TEMP/nvda-config"
           printf '[general]\n\tshowWelcomeDialogAtStartup = False\n\tsaveConfigurationOnExit = False\n\tplayStartAndExitSounds = False\n[update]\n\tautoCheck = False\n\taskedAllowUsageStats = True\n[speech]\n\tsynth = silence\n' > "$RUNNER_TEMP/nvda-config/nvda.ini"
-          export NVDA=$(cygpath -w "$RUNNER_TEMP/nvda/nvda.exe") NVDA_CONFIG=$(cygpath -w "$RUNNER_TEMP/nvda-config") NVDA_LOG=$(cygpath -w "$ADE_READER_OUT/nvda.log")
+          export NVDA=$(cygpath -w "$(find "$RUNNER_TEMP/nvda" -name nvda.exe | head -1)") NVDA_CONFIG=$(cygpath -w "$RUNNER_TEMP/nvda-config") NVDA_LOG=$(cygpath -w "$ADE_READER_OUT/nvda.log")
           powershell -NoProfile -Command 'Start-Process -FilePath $env:NVDA -ArgumentList "--log-level=12","--log-file=$env:NVDA_LOG","-c",$env:NVDA_CONFIG'
           sleep 12
           export ADE_APP=$(cygpath -w "$PWD/dist/tauri/ADE/ade-tauri.exe")
