@@ -1,5 +1,5 @@
 diff --git a/dist/chunk-6BBD62QD.js b/dist/chunk-6BBD62QD.js
-index f3e42995244ace4b9ff519cce07bd018f4b501d3..f99d27a664b544c3b0c5b93c1bad5ca04b0115a8 100644
+index f3e42995244ace4b9ff519cce07bd018f4b501d3..af8bb7261473c3b275d60ce67654e621bf0311a5 100644
 --- a/dist/chunk-6BBD62QD.js
 +++ b/dist/chunk-6BBD62QD.js
 @@ -712,7 +712,8 @@ var ChromiumPage = class {
@@ -12,7 +12,7 @@ index f3e42995244ace4b9ff519cce07bd018f4b501d3..f99d27a664b544c3b0c5b93c1bad5ca0
        this.emulate(this.emulation),
        ...scripts,
        ...routing || this.logins ? [this.setRouting(routing)] : [],
-@@ -1066,7 +1067,7 @@ var ChromiumPage = class {
+@@ -1066,12 +1067,12 @@ var ChromiumPage = class {
      if (touches("javaScriptEnabled") && next.javaScriptEnabled === false) jobs.push(client.send("Emulation.setScriptExecutionDisabled", { value: true }), client.send("Page.addScriptToEvaluateOnNewDocument", { source: "", worldName: ownWorld, runImmediately: true }));
      if (touches("bypassCSP") && next.bypassCSP) jobs.push(client.send("Page.setBypassCSP", { enabled: true }));
      if (touches("ignoreHTTPSErrors") && next.ignoreHTTPSErrors) jobs.push(client.send("Security.setIgnoreCertificateErrors", { ignore: true }));
@@ -21,8 +21,14 @@ index f3e42995244ace4b9ff519cce07bd018f4b501d3..f99d27a664b544c3b0c5b93c1bad5ca0
        jobs.push(client.send("Emulation.setEmulatedMedia", {
          media: next.media ?? "",
          features: [
+           { name: "prefers-color-scheme", value: next.colorScheme === null ? "" : next.colorScheme ?? "light" },
+-          { name: "prefers-reduced-motion", value: next.reducedMotion ?? "" },
++          { name: "prefers-reduced-motion", value: next.reducedMotion ?? "no-preference" },
+           { name: "forced-colors", value: next.forcedColors ?? "" },
+           { name: "prefers-contrast", value: next.contrast ?? "" }
+         ]
 diff --git a/dist/chunk-NUXUPAHZ.js b/dist/chunk-NUXUPAHZ.js
-index f55aba5420610e153573e3676069f882534afa2d..d23f03e816ba4b0002cdb160143b558986898db0 100644
+index f55aba5420610e153573e3676069f882534afa2d..951740a48b4c6be8fc3cea169b8628b8b5845f9e 100644
 --- a/dist/chunk-NUXUPAHZ.js
 +++ b/dist/chunk-NUXUPAHZ.js
 @@ -3046,7 +3046,9 @@ var World = class {
@@ -36,7 +42,38 @@ index f55aba5420610e153573e3676069f882534afa2d..d23f03e816ba4b0002cdb160143b5589
      this.engine.catch(() => {
      });
      return this.engine;
-@@ -3249,6 +3251,8 @@ var Frame = class extends LocatorOwner {
+@@ -3144,11 +3146,16 @@ var Frame = class extends LocatorOwner {
+       this.world = void 0;
+     }
+   }
++  // As Playwright does: what runs in a page that closes hears of the page, not of its frame. CEF detaches the main frame
++  // before it closes the page.
++  _lost() {
++    return this._page.isGone || !this._parent ? "Target page, context or browser has been closed" : "Frame was detached";
++  }
+   /** @internal */
+   _detach() {
+     this._detached = true;
+     this._parent?._children.delete(this);
+-    this._dropWorld(() => true, "Frame was detached");
++    this._dropWorld(() => true, this._lost());
+     clearTimeout(this.idleTimer);
+     this._changed();
+   }
+@@ -3177,10 +3184,10 @@ var Frame = class extends LocatorOwner {
+   // ---- running code
+   /** @internal */
+   async _world(limit) {
+-    if (this._detached) throw new Error("Frame was detached");
++    if (this._detached) throw new Error(this._lost());
+     if (this.world && !this.world.dead) return this.world;
+     await this._until(() => {
+-      if (this._detached) throw new Error("Frame was detached");
++      if (this._detached) throw new Error(this._lost());
+       return Boolean(this.world && !this.world.dead);
+     }, limit, () => `Timeout ${limit.limit}ms exceeded waiting for the frame to load.`);
+     return this.world;
+@@ -3249,6 +3256,8 @@ var Frame = class extends LocatorOwner {
      const count = used.length;
      const handles = [...used, ...before.handles ?? []].map((handle) => ({ objectId: handle._objectId }));
      const text = typeof fn === "string";
@@ -45,7 +82,7 @@ index f55aba5420610e153573e3676069f882534afa2d..d23f03e816ba4b0002cdb160143b5589
      if (asHandle) {
        const declaration = text ? "function(t, a, ...h) { return this.handleText(t, a, h) }" : around(functionText(fn), "t, a, ...h", "f(this.parse(a, h))");
        return this._handle(await this._call(declaration, [{ value: text ? fn : null }, { value: packed2 }, ...handles], false, limit));
-@@ -5283,7 +5287,8 @@ var Page = class extends LocatorOwner {
+@@ -5283,7 +5292,8 @@ var Page = class extends LocatorOwner {
    /** Input that sent the page somewhere counts as done once the new page is there.
     * @internal */
    async _afterAction(limit) {
@@ -55,7 +92,7 @@ index f55aba5420610e153573e3676069f882534afa2d..d23f03e816ba4b0002cdb160143b5589
      if (!leaving.length) return;
      const patience2 = deadline(limit.end === Infinity ? 3e4 : limit.left(), 3e4);
      await Promise.all(leaving.map((frame) => frame._until(() => !frame._leaving || frame._detached, patience2, () => "Timed out waiting for the navigation this action started").catch((error) => {
-@@ -6447,10 +6452,10 @@ var BrowserContext = class _BrowserContext {
+@@ -6447,10 +6457,10 @@ var BrowserContext = class _BrowserContext {
     * @internal */
    static async joined(browser) {
      const downloadsPath = browser._downloadsPath ? await mkdtemp2(join4(browser._downloadsPath, "bonker-dl-")) : scratch("downloads");
