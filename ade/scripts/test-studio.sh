@@ -49,4 +49,4 @@ export TMPDIR="$run/tmp"
 mkdir "$TMPDIR"
 "$run/positions" "$ADE_APP" "$display" "$TMPDIR" > "$ADE_TEST_POSITIONS" &
 monitor=$!
-caffeinate -di bun run e2e --output="$run/results" "$@" 2>&1 | tee "$run/playwright.log"
+caffeinate -di bun run e2e --output="$run/results" "$@" 2>&1 | tee "$run/e2e.log"

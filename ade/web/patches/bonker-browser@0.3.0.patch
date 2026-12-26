@@ -1,0 +1,71 @@
+diff --git a/dist/chunk-6BBD62QD.js b/dist/chunk-6BBD62QD.js
+index f3e42995244ace4b9ff519cce07bd018f4b501d3..f99d27a664b544c3b0c5b93c1bad5ca04b0115a8 100644
+--- a/dist/chunk-6BBD62QD.js
++++ b/dist/chunk-6BBD62QD.js
+@@ -712,7 +712,8 @@ var ChromiumPage = class {
+       client.send("Network.enable"),
+       client.send("Log.enable"),
+       ...this.bindings.map((name) => client.send("Runtime.addBinding", { name })),
+-      ...this.context.borrowed ? [] : [client.send("Emulation.setFocusEmulationEnabled", { enabled: true })],
++      // As Playwright does over CDP: a tab of the app under test has the focus and the light theme from the start.
++      client.send("Emulation.setFocusEmulationEnabled", { enabled: true }),
+       this.emulate(this.emulation),
+       ...scripts,
+       ...routing || this.logins ? [this.setRouting(routing)] : [],
+@@ -1066,7 +1067,7 @@ var ChromiumPage = class {
+     if (touches("javaScriptEnabled") && next.javaScriptEnabled === false) jobs.push(client.send("Emulation.setScriptExecutionDisabled", { value: true }), client.send("Page.addScriptToEvaluateOnNewDocument", { source: "", worldName: ownWorld, runImmediately: true }));
+     if (touches("bypassCSP") && next.bypassCSP) jobs.push(client.send("Page.setBypassCSP", { enabled: true }));
+     if (touches("ignoreHTTPSErrors") && next.ignoreHTTPSErrors) jobs.push(client.send("Security.setIgnoreCertificateErrors", { ignore: true }));
+-    if (this.styled || !this.context.borrowed ? touches("media", "colorScheme", "reducedMotion", "forcedColors", "contrast") : false) {
++    if (touches("media", "colorScheme", "reducedMotion", "forcedColors", "contrast")) {
+       jobs.push(client.send("Emulation.setEmulatedMedia", {
+         media: next.media ?? "",
+         features: [
+diff --git a/dist/chunk-NUXUPAHZ.js b/dist/chunk-NUXUPAHZ.js
+index f55aba5420610e153573e3676069f882534afa2d..d23f03e816ba4b0002cdb160143b558986898db0 100644
+--- a/dist/chunk-NUXUPAHZ.js
++++ b/dist/chunk-NUXUPAHZ.js
+@@ -3046,7 +3046,9 @@ var World = class {
+   end;
+   dead = false;
+   helper() {
+-    this.engine ??= this.frame._page.driver.evaluate(this.id, `(() => {${index_default}; ${customEngineSource()}; return __bonkerModule.engine})()`).then((remote) => remote.objectId);
++    // React's own value setter hides a date, time, color or range fill from onChange, so set it past React.
++    const page = index_default.replace("s.focus(),s.value=l,", 's.focus(),Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(s,l),');
++    this.engine ??= this.frame._page.driver.evaluate(this.id, `(() => {${page}; ${customEngineSource()}; return __bonkerModule.engine})()`).then((remote) => remote.objectId);
+     this.engine.catch(() => {
+     });
+     return this.engine;
+@@ -3249,6 +3251,8 @@ var Frame = class extends LocatorOwner {
+     const count = used.length;
+     const handles = [...used, ...before.handles ?? []].map((handle) => ({ objectId: handle._objectId }));
+     const text = typeof fn === "string";
++    // Chromium lifts a page's CSP only while the call runs, so wait for the frame before the eval, not around it.
++    if (text) await this._call("function() {}", [], true, limit);
+     if (asHandle) {
+       const declaration = text ? "function(t, a, ...h) { return this.handleText(t, a, h) }" : around(functionText(fn), "t, a, ...h", "f(this.parse(a, h))");
+       return this._handle(await this._call(declaration, [{ value: text ? fn : null }, { value: packed2 }, ...handles], false, limit));
+@@ -5283,7 +5287,8 @@ var Page = class extends LocatorOwner {
+   /** Input that sent the page somewhere counts as done once the new page is there.
+    * @internal */
+   async _afterAction(limit) {
+-    const leaving = [...this.frameMap.values()].filter((frame) => frame._leaving);
++    // As Playwright does: only the page's own navigation holds an action, a frame may stall.
++    const leaving = [...this.frameMap.values()].filter((frame) => frame._leaving && !frame._parent);
+     if (!leaving.length) return;
+     const patience2 = deadline(limit.end === Infinity ? 3e4 : limit.left(), 3e4);
+     await Promise.all(leaving.map((frame) => frame._until(() => !frame._leaving || frame._detached, patience2, () => "Timed out waiting for the navigation this action started").catch((error) => {
+@@ -6447,10 +6452,10 @@ var BrowserContext = class _BrowserContext {
+    * @internal */
+   static async joined(browser) {
+     const downloadsPath = browser._downloadsPath ? await mkdtemp2(join4(browser._downloadsPath, "bonker-dl-")) : scratch("downloads");
+-    const options = { viewport: null, colorScheme: null };
+-    const driver = await browser._driver.ownContext({ emulation: { viewport: null, colorScheme: null }, downloadsPath, acceptDownloads: true });
++    const options = { viewport: null };
++    const driver = await browser._driver.ownContext({ emulation: { viewport: null }, downloadsPath, acceptDownloads: true });
+     const context = new _BrowserContext(browser, driver, options);
+-    context._emulation = { viewport: null, colorScheme: null };
++    context._emulation = { viewport: null };
+     context.downloadsPath = downloadsPath;
+     context.theirs = true;
+     await context._join();

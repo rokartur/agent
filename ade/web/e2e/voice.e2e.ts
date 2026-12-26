@@ -570,7 +570,10 @@ async function installFakeVoice(page: Page) {
       configurable: true,
       value: class {
         rate = 1;
-        constructor(public text: string) {}
+        text: string;
+        constructor(text: string) {
+          this.text = text;
+        }
       },
     });
     Object.defineProperty(window, "speechSynthesis", {

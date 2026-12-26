@@ -27,10 +27,12 @@ function heard(path: string) {
 class Pulse {
   readonly dir = mkdtempSync("/tmp/ade-t3-pulse-");
   readonly env: Record<string, string>;
+  private readonly port?: number;
   private server?: ChildProcess;
 
   /** With a `port` the server wants a cookie the app does not have, so it turns the app away. */
-  constructor(private readonly port?: number) {
+  constructor(port?: number) {
+    this.port = port;
     for (const name of ["server", "app"]) writeFileSync(join(this.dir, `${name}.cookie`), randomBytes(256));
     this.env = {
       PULSE_SERVER: port ? `tcp:127.0.0.1:${port}` : `unix:${this.dir}/pulse.sock`,

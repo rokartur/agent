@@ -651,7 +651,10 @@ test("reading a reply aloud can be stopped without changing the thread", async (
     Object.defineProperty(window, "SpeechSynthesisUtterance", {
       configurable: true,
       value: class {
-        constructor(public text: string) {}
+        text: string;
+        constructor(text: string) {
+          this.text = text;
+        }
       },
     });
     Object.defineProperty(window, "speechSynthesis", {

@@ -6,9 +6,9 @@
     "dev": "vite",
     "build": "vite build",
     "test": "vitest run",
-    "e2e": "playwright test",
-    "e2e:gallery": "playwright test --config e2e/gallery.config.ts",
-    "e2e:mobile": "playwright test --config e2e/mobile.config.ts",
+    "e2e": "bonker test",
+    "e2e:gallery": "bonker test --config e2e/gallery.config.ts",
+    "e2e:mobile": "bonker test --config e2e/mobile.config.ts",
     "lint": "oxlint",
     "fmt": "oxfmt --check",
     "typecheck": "tsc --noEmit",
@@ -65,6 +65,7 @@
     "@types/react-dom": "^19.3.0",
     "@types/sql.js": "1.16.1",
     "@vitejs/plugin-react": "^6.4.0",
+    "bonker-browser": "https://github.com/andreaskruszakin/Bonker/releases/download/v0.3.0/bonker-browser-0.3.0.tgz",
     "lucide-static": "^1.95.0",
     "oxfmt": "^0.84.0",
     "oxlint": "^1.99.0",
@@ -75,6 +76,7 @@
   },
   "patchedDependencies": {
     "@rokartur/ui@6.2.0": "patches/@rokartur%2Fui@6.2.0.patch",
-    "@xterm/xterm@6.0.0": "patches/@xterm%2Fxterm@6.0.0.patch"
+    "@xterm/xterm@6.0.0": "patches/@xterm%2Fxterm@6.0.0.patch",
+    "bonker-browser@https://github.com/andreaskruszakin/Bonker/releases/download/v0.3.0/bonker-browser-0.3.0.tgz": "patches/bonker-browser@0.3.0.patch"
   }
 }

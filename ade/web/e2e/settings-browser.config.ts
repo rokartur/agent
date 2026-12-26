@@ -5,7 +5,7 @@ import { defineConfig } from "@playwright/test";
 // what only a browser shows: the keyboard, Escape step by step, the narrow rail, the search and the row it lands on,
 // the Labs warning and Broadcast mode's paint. The app suite (playwright.config.ts) matches `*.e2e.ts` and vitest
 // `*.test.*` and `*.spec.*`: the file is named for neither, so it runs under this config alone:
-//   bunx playwright test -c e2e/settings-browser.config.ts
+//   bunx bonker test -c e2e/settings-browser.config.ts
 const port = Number(process.env.SETTINGS_E2E_PORT ?? 5199);
 
 export default defineConfig({

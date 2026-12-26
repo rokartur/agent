@@ -21,7 +21,7 @@ on:
         description: Systems, a JSON list
         default: '["macos-latest", "windows-latest", "ubuntu-24.04"]'
       e2e:
-        description: Playwright arguments; the run then skips every other test
+        description: bonker test arguments; the run then skips every other test
         default: ""
 
 permissions:

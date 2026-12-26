@@ -49,7 +49,7 @@ ade/scripts/test-studio.sh
 
 To test an existing bundle, set `ADE_APP` to the absolute path of its executable inside `Contents/MacOS`.
 
-The runner accepts Playwright filters and prints the directory containing the test report and window positions. Set `ADE_TEST_DISPLAY` to choose another virtual display name.
+[Bonker](https://github.com/andreaskruszakin/Bonker) runs the tests and answers for their `@playwright/test` imports. Playwright stays installed for its types and its browsers. The runner accepts Playwright filters and prints the directory containing the test report and window positions. Set `ADE_TEST_DISPLAY` to choose another virtual display name.
 
 `bun run tauri dev` starts the app on the Vite dev server: a change to the web code reloads in the window without restarting the Rust side.
 

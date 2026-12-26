@@ -10,7 +10,7 @@
 #   e2e     e2e/updates.e2e.ts on the built app. It runs a copy of the app in a run folder of its own, with a home and
 #           a feed folder per test, so the built app comes out as it went in; this step checks that.
 #
-# Usage: ade/scripts/test-updates.sh [<built app: Agent.app or the executable>] [playwright filters]
+# Usage: ade/scripts/test-updates.sh [<built app: Agent.app or the executable>] [test filters]
 #   ADE_UPDATES_STEPS picks the steps, "rust signer web e2e" by default; only e2e needs the built app.
 #   ADE_E2E_PORT moves the DevTools ports (29630 by default; the suite takes it up to +63).
 set -euo pipefail
@@ -19,7 +19,7 @@ steps=" ${ADE_UPDATES_STEPS:-rust signer web e2e} "
 built=${1:-}
 [ $# -eq 0 ] || shift
 case $steps in
-  *" e2e "*) [ -n "$built" ] || { echo "Usage: test-updates.sh <built Agent.app or executable> [playwright filters]" >&2; exit 2; } ;;
+  *" e2e "*) [ -n "$built" ] || { echo "Usage: test-updates.sh <built Agent.app or executable> [test filters]" >&2; exit 2; } ;;
 esac
 run=$(mktemp -d "${TMPDIR:-/tmp}/ade-t3-6517-updates-run.XXXXXX")
 echo "logs in $run"
@@ -74,7 +74,7 @@ if wants e2e; then
   beside() { ls -A "$(dirname "$app")"; }
   digest > "$run/before.sha256"
   beside > "$run/before.ls"
-  (cd "$ade/web" && ADE_APP=$exe ADE_E2E_PORT=${ADE_E2E_PORT:-29630} bunx playwright test e2e/updates.e2e.ts --reporter=list --output="$run/e2e" "$@" 2>&1 | tee "$run/e2e.log" | grep -E '✓|✘|-  |passed|failed|skipped|flaky') || failed=1
+  (cd "$ade/web" && ADE_APP=$exe ADE_E2E_PORT=${ADE_E2E_PORT:-29630} bunx bonker test e2e/updates.e2e.ts --reporter=list --output="$run/e2e" "$@" 2>&1 | tee "$run/e2e.log" | grep -E '✓|✘|-  |passed|failed|skipped|flaky') || failed=1
   # shellcheck disable=SC2329 # check runs it
   unchanged() { digest | cmp -s - "$run/before.sha256"; }
   # shellcheck disable=SC2329 # check runs it

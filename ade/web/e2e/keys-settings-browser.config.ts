@@ -5,7 +5,7 @@ import { defineConfig } from "@playwright/test";
 // check what only a browser shows: the recorder, the keys as caps, the command picker, Escape and an input method's
 // composition. The app suite (playwright.config.ts) matches `*.e2e.ts` and vitest `*.test.*`: this file is named for
 // neither, so it runs under this config alone:
-//   bunx playwright test -c e2e/keys-settings-browser.config.ts
+//   bunx bonker test -c e2e/keys-settings-browser.config.ts
 const port = Number(process.env.KEYS_E2E_PORT ?? 5198);
 
 export default defineConfig({

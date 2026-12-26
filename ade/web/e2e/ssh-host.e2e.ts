@@ -7,7 +7,7 @@
 // unsupported host.
 //
 // It needs Docker and that Linux build, so it runs on ask:
-//   ADE_E2E_LINUX_AGENT=<path to a Linux agent> ADE_APP=... bunx playwright test ssh-host.e2e.ts
+//   ADE_E2E_LINUX_AGENT=<path to a Linux agent> ADE_APP=... bunx bonker test ssh-host.e2e.ts
 import { execFileSync } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
