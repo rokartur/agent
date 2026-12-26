@@ -66,3 +66,30 @@ test("CHAT-40: equal request ids in two children resolve independently from the 
     await quit();
   }
 });
+
+test("CHAT-40: an answer in the child's own thread removes the parent's card", async ({ launch }) => {
+  const home = newHome();
+  const childHome = join(home, "child");
+  seedIndex(home, [
+    { id: "parent", title: "Parent", cwd: home, updated: 8, command: appearanceAgent(home, true) },
+    { id: "alpha", title: "Inspector", parent: "parent", cwd: home, command: appearanceAgent(childHome, true) },
+  ]);
+  const { page, quit } = await launch(home);
+  try {
+    await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "parent");
+    // The app refuses a child's prompt until the parent's agent has named its mode.
+    await invoke(page, "send_prompt", { id: "parent", text: "ready", attachments: [] });
+    const turn = invoke(page, "send_prompt", { id: "alpha", text: "ask-permission", attachments: [] });
+    void turn.catch(() => {});
+    const group = page.getByRole("region", { name: "Subagent approvals" });
+    await expect(group.getByRole("group", { name: "Inspector · " + PERMISSION.title, exact: true })).toBeVisible();
+    // The command the child's own thread sends.
+    const outcome = { outcome: "selected", optionId: "allow" };
+    await invoke(page, "answer", { id: "alpha", request: "appearance-1", answer: { outcome } });
+    await expect(group).toHaveCount(0);
+    await turn;
+    expect(answers(childHome).map((a) => a.result)).toEqual([{ outcome }]);
+  } finally {
+    await quit();
+  }
+});
