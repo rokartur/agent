@@ -50,7 +50,7 @@ mod tests {
 
     #[test]
     fn a_task_takes_its_dependencies_before_the_prompt() {
-        // The fields ADE's `terminal::post_message` reads; change both together.
+        // The fields ADE's `terminal::peer_message` reads; change both together.
         let task = message("c1", "task", &args("api --after schema --after auth write the endpoint")).unwrap();
         assert_eq!(task, json!({"kind": "task", "to": "c1", "task": "api", "after": ["schema", "auth"], "text": "write the endpoint"}));
         assert_eq!(message("c1", "gate", &args("ship it?")).unwrap(), json!({"kind": "gate", "to": "c1", "text": "ship it?"}));
