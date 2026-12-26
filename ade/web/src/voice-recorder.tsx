@@ -4,15 +4,7 @@ import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef } from "react";
-import {
-  LevelMeter,
-  VoiceNote,
-  holdsVoice,
-  openMicrophoneSettings,
-  startVoice,
-  useElapsed,
-  useVoice,
-} from "./dictation";
+import { LevelMeter, VoiceNote, holdsVoice, openVoiceSettings, startVoice, useElapsed, useVoice } from "./dictation";
 import { formatDuration } from "./media";
 import { voiceStatus } from "./media-ipc";
 import type { VoiceError, VoicePhase, VoiceSink } from "./voice";
@@ -142,7 +134,7 @@ export function RecordAudioDialog({ open, onClose, onAudio }: Props) {
             }}
             onStop={() => void voice.stop()}
             onCancel={discard}
-            onSettings={openMicrophoneSettings()}
+            onSettings={openVoiceSettings(state.error?.code)}
             onDismiss={voice.dismiss}
           />
         </DialogBody>

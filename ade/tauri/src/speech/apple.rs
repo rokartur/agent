@@ -17,7 +17,7 @@ use objc2_foundation::{NSBundle, NSError, NSString};
 use objc2_speech::{SFSpeechAudioBufferRecognitionRequest, SFSpeechRecognitionResult, SFSpeechRecognitionTask, SFSpeechRecognizer, SFSpeechRecognizerAuthorizationStatus};
 
 use crate::speech::pcm::{RATE, rms_level};
-use crate::speech::{Control, DictationEvent, Events, Failure};
+use crate::speech::{Control, DictationEvent, Events, Failure, SPEECH_BLOCKED, SPEECH_DENIED};
 
 const USAGE_DESCRIPTION_KEY: &str = "NSSpeechRecognitionUsageDescription";
 const NO_SPEECH_DOMAIN: &str = "kAFAssistantErrorDomain";
@@ -25,7 +25,6 @@ const NO_SPEECH_CODE: isize = 1110;
 /// How long the recognizer gets for its last words after the microphone closes.
 const LAST_WORDS: Duration = Duration::from_millis(1200);
 
-const SPEECH_DENIED: &str = "Allow Speech Recognition for Agent in System Settings, Privacy & Security.";
 const MICROPHONE_DENIED: &str = "Allow Microphone for Agent in System Settings, Privacy & Security.";
 const NOT_BUNDLED: &str = "Speech recognition requires the bundled macOS app.";
 const NO_RECOGNIZER: &str = "On-device speech recognition is unavailable.";
@@ -97,7 +96,7 @@ fn heard(text: &str) -> End {
 pub(in crate::speech) fn start(events: Events, control: mpsc::Receiver<Control>) -> Result<(), Failure> {
     let status = unsafe { SFSpeechRecognizer::authorizationStatus() };
     if is_speech_denied(status) {
-        return Err(Failure::new("unavailable", SPEECH_DENIED));
+        return Err(Failure::new(SPEECH_BLOCKED, SPEECH_DENIED));
     }
     if is_microphone_denied() {
         return Err(Failure::new("microphone-blocked", MICROPHONE_DENIED));
@@ -272,7 +271,7 @@ fn run_session(stream: cpal::Stream, source_rate: u32, initial_auth: SFSpeechRec
                     unsafe { request.endAudio() };
                 }
             }
-            Ok(WorkerMsg::Authorized(false)) => break End::Failed(Failure::new("unavailable", SPEECH_DENIED)),
+            Ok(WorkerMsg::Authorized(false)) => break End::Failed(Failure::new(SPEECH_BLOCKED, SPEECH_DENIED)),
             Ok(WorkerMsg::Result { text, is_final }) => {
                 if is_final {
                     // An empty last word does not take back what was heard before it.

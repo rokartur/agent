@@ -186,7 +186,7 @@ test("the mic button is there exactly when an engine of this machine can hear th
   const { page, quit } = await launch(home);
   const status = (await invoke(page, "voice_status")) as {
     engine: string | null;
-    engines: { id: string; live: boolean; available: boolean }[];
+    engines: { id: string; live: boolean; available: boolean; reason: string | null }[];
   };
   expect(status.engines.map(({ id, live }) => ({ id, live }))).toEqual([
     ...(process.platform === "darwin" ? [{ id: "apple", live: true }] : []),
@@ -196,7 +196,9 @@ test("the mic button is there exactly when an engine of this machine can hear th
   ]);
   expect(status.engine).toBe(status.engines.find((engine) => engine.available)?.id ?? null);
   const available = await invoke(page, "dictation_available");
-  expect(available).toBe(status.engine !== null);
+  // After a refusal the button stays, and pressing it says what to allow.
+  const refused = status.engines.some(({ reason }) => reason?.startsWith("Allow Speech Recognition"));
+  expect(available).toBe(status.engine !== null || refused);
   await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Start voice input", exact: true })).toHaveCount(available ? 1 : 0);
   await quit();

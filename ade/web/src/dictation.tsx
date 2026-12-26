@@ -32,6 +32,7 @@ import {
   mediaOpenPrivacy,
   voiceCleanup,
   voiceStatus,
+  type PrivacyPane,
 } from "./media-ipc";
 import { awayEngine, cloudEngine, transcriptWords } from "./voice-filler";
 import { correctSpeech, dictionary, speechHints, SpeechProject } from "./speech-dictionary";
@@ -387,9 +388,17 @@ export function VoicePill({
   );
 }
 
-/** Opens the microphone's page of System Settings; undefined where there is none to open. */
-export const openMicrophoneSettings = () =>
-  isMac() ? () => void mediaOpenPrivacy("microphone").catch(() => {}) : undefined;
+/** The page of System Settings where the user allows what an error names. */
+const BLOCKED: Partial<Record<VoiceErrorCode, PrivacyPane>> = {
+  "microphone-blocked": "microphone",
+  "speech-blocked": "speech_recognition",
+};
+
+/** Opens the page of System Settings for `code`; undefined where there is none to open. */
+export function openVoiceSettings(code: VoiceErrorCode | undefined) {
+  const pane = code && BLOCKED[code];
+  return pane && isMac() ? () => void mediaOpenPrivacy(pane).catch(() => {}) : undefined;
+}
 
 /** Why voice input did not work, with the next step where there is one. */
 export function VoiceNote({
@@ -427,7 +436,7 @@ export function VoiceNote({
           {error.code === "transcription-failed" ? "Retry" : "Try again"}
         </button>
       )}
-      {onSettings && error.code === "microphone-blocked" && (
+      {onSettings && BLOCKED[error.code] && (
         <button type="button" className={link} onClick={onSettings}>
           Open settings
         </button>
@@ -766,7 +775,7 @@ export function DictationControls({
         // Without a page of settings to open, the sentence is all that says what to do.
         explain={state.error.code === "microphone-blocked" && !isMac()}
         onRetry={toggle}
-        onSettings={openMicrophoneSettings()}
+        onSettings={openVoiceSettings(state.error.code)}
         onDismiss={voice.dismiss}
       />
     ) : (

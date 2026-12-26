@@ -63,6 +63,9 @@ const OWN_MODEL: &str = "speechModelId";
 /// The words of `ADE_FAKE_DICTATION` that make the fake engine fail instead of answer, so a test reaches each error.
 const FAKE_SILENCE: &str = "[silence]";
 const FAKE_BLOCKED: &str = "[blocked]";
+/// The code and the sentence of Apple's engine without the Speech Recognition permission.
+const SPEECH_BLOCKED: &str = "speech-blocked";
+const SPEECH_DENIED: &str = "Allow Speech Recognition for Agent in System Settings, Privacy & Security.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
@@ -121,7 +124,7 @@ pub enum DictationEvent {
         seconds: f32,
     },
     /// `code` is one the page has a label for: `microphone-blocked`, `microphone-missing`, `microphone-failed`,
-    /// `unavailable`, `start-failed`, `no-speech`, `transcription-failed`, `interrupted`; `cloud-failed` and
+    /// `speech-blocked`, `unavailable`, `start-failed`, `no-speech`, `transcription-failed`, `interrupted`; `cloud-failed` and
     /// `environment-failed` when the place the recording was for did not take it.
     Error {
         code: String,
@@ -449,6 +452,22 @@ fn pick(engines: &[VoiceEngine]) -> Option<&VoiceEngine> {
     engines.iter().find(|engine| engine.available && engine.kind == EngineKind::Local)
 }
 
+/// Whether only the user's refusal of Speech Recognition stops `engine`.
+fn refused(engine: &VoiceEngine) -> bool {
+    engine.reason.as_deref() == Some(SPEECH_DENIED)
+}
+
+/// Whether the page offers voice input: also after a refusal, so that pressing the button says what to allow.
+fn offered(engines: &[VoiceEngine]) -> bool {
+    engines.iter().any(|engine| engine.available || refused(engine))
+}
+
+/// The engine a start without a choice names. With none that can run, a refused one says what to allow, else the last
+/// one of this device says what to install.
+fn unchosen(engines: &[VoiceEngine]) -> Option<&VoiceEngine> {
+    pick(engines).or(engines.iter().find(|engine| refused(engine))).or(engines.iter().rfind(|engine| engine.kind == EngineKind::Local))
+}
+
 fn status(setup: &Setup, downloads: &models::Downloads) -> VoiceStatus {
     let engines = engines(setup);
     VoiceStatus {
@@ -493,11 +512,11 @@ fn choose(setup: &Setup, options: &DictationOptions) -> Result<Engine, Failure> 
             }
             Failure::new("unavailable", format!("There is no voice engine named {id}."))
         })?,
-        // With none that can run, the last one of this device says what to install.
-        None => pick(&engines).or(engines.iter().rfind(|engine| engine.kind == EngineKind::Local)).ok_or_else(|| Failure::new("unavailable", "Voice input is not available on this device."))?,
+        None => unchosen(&engines).ok_or_else(|| Failure::new("unavailable", "Voice input is not available on this device."))?,
     };
     if let Some(reason) = &engine.reason {
         let code = match engine.kind {
+            EngineKind::Local if refused(engine) => SPEECH_BLOCKED,
             EngineKind::Local => "unavailable",
             EngineKind::Environment => away::FAILED,
             EngineKind::Cloud => cloud::FAILED,
@@ -642,10 +661,10 @@ impl Speech {
     }
 }
 
-/// Whether any engine can hear the user now. Asking never opens a system prompt.
+/// Whether any engine can hear the user now, or could if the user allowed it. Asking never opens a system prompt.
 #[tauri::command]
 pub fn dictation_available(app: AppHandle, speech: State<Speech>) -> bool {
-    speech.available_with(Instant::now(), || engines(&Setup::of(&app)).iter().any(|engine| engine.available))
+    speech.available_with(Instant::now(), || offered(&engines(&Setup::of(&app))))
 }
 
 #[tauri::command]
@@ -1272,6 +1291,18 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(failure.to_string(), "unavailable: There is no voice engine named cloud.");
+    }
+
+    #[test]
+    fn a_refused_speech_recognition_keeps_the_button_and_is_the_reason() {
+        let engine =
+            |id: &str, reason: Option<&str>| VoiceEngine { id: id.into(), label: id.into(), kind: EngineKind::Local, available: reason.is_none(), live: false, reason: reason.map(str::to_string) };
+        let missing = Some("Recording needs ffmpeg.");
+        let named = |engines: &[VoiceEngine]| (offered(engines), unchosen(engines).map(|engine| engine.id.clone()).unwrap());
+        assert_eq!(named(&[engine("apple", Some(SPEECH_DENIED)), engine("whisper", missing)]), (true, "apple".into()));
+        // One that can run goes on without the other.
+        assert_eq!(named(&[engine("apple", Some(SPEECH_DENIED)), engine("whisper", None)]), (true, "whisper".into()));
+        assert_eq!(named(&[engine("apple", Some("No recognizer.")), engine("whisper", missing)]), (false, "whisper".into()));
     }
 
     #[test]
