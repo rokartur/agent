@@ -372,6 +372,10 @@ export const readTextFile = (id: string, path: string) => invoke<string | null>(
 export const writeTextFile = (id: string, path: string, expected: string | null, text: string, revision: string) =>
   invoke<void>("write_text_file", { id, path, expected, text, revision });
 
+/** Copies files and folders dropped from the system into `folder` ("" is the session's own); the names left out. */
+export const importFiles = (id: string, folder: string, sources: string[]) =>
+  invoke<string[]>("import_files", { id, folder, sources });
+
 export const readEditorDraft = (id: string, path: string) =>
   invoke<EditorDraft | null>("read_editor_draft", { id, path });
 

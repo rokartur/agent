@@ -145,6 +145,7 @@ macro_rules! all {
             files::watch_files,
             files::unwatch_files,
             files::write_text_file,
+            files::import_files,
             files::read_editor_draft,
             files::save_editor_draft,
             files::search_files,

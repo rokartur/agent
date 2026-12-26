@@ -176,6 +176,67 @@ fn replace_text(file: &Path, path: &str, expected: Option<&str>, write: impl FnO
     Ok(())
 }
 
+/// Copies what the system dropped on the tree into `folder` of the session's folder, empty for the folder itself.
+/// Returns the names it left out: those already there, and links.
+#[tauri::command]
+pub async fn import_files(store: State<'_, Mutex<Store>>, id: String, folder: String, sources: Vec<PathBuf>) -> Result<Vec<String>, String> {
+    let cwd = cwd_of(&store, &id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = if folder.is_empty() { ade_core::workspace::canonicalize(&cwd).map_err(|error| format!("Cannot read {}: {error}", cwd.display()))? } else { inside(&cwd, &folder)? };
+        copy_into(&target, &sources)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Merges into folders already in `target`, never over a file and never through a link on either side.
+fn copy_into(target: &Path, sources: &[PathBuf]) -> Result<Vec<String>, String> {
+    let mut pending = Vec::new();
+    for source in sources {
+        let name = source.file_name().ok_or_else(|| format!("Cannot copy {}.", source.display()))?;
+        if ade_core::workspace::canonicalize(source).is_ok_and(|real| target.starts_with(real)) {
+            return Err(format!("Cannot copy {} into itself.", source.display()));
+        }
+        pending.push((source.clone(), target.join(name)));
+    }
+    let mut left_out = Vec::new();
+    while let Some((from, to)) = pending.pop() {
+        let failed = |error: std::io::Error| format!("Cannot copy {}: {error}", from.display());
+        let kind = from.symlink_metadata().map_err(failed)?.file_type();
+        let there = to.symlink_metadata().ok();
+        let copied = if kind.is_dir() && there.as_ref().is_none_or(|there| there.is_dir()) {
+            if there.is_none() {
+                std::fs::create_dir(&to).map_err(failed)?;
+            }
+            for entry in std::fs::read_dir(&from).map_err(failed)? {
+                let entry = entry.map_err(failed)?;
+                pending.push((entry.path(), to.join(entry.file_name())));
+            }
+            true
+        } else if kind.is_file() && there.is_none() {
+            copy_new(&from, &to).map_err(failed)?
+        } else {
+            false
+        };
+        if !copied {
+            left_out.push(to.strip_prefix(target).expect("a path under the target").display().to_string());
+        }
+    }
+    left_out.sort();
+    Ok(left_out)
+}
+
+/// False when `to` appeared meanwhile. A copy cut short leaves nothing under that name.
+fn copy_new(from: &Path, to: &Path) -> std::io::Result<bool> {
+    let parent = to.parent().expect("a path under the target");
+    let staged = tempfile::Builder::new().make_in(parent, |path| std::fs::copy(from, path))?;
+    match staged.persist_noclobber(to) {
+        Ok(_) => Ok(true),
+        Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error.error),
+    }
+}
+
 enum DraftLocation {
     Memory(store::PrivateEditorDrafts),
     Disk(PathBuf),
@@ -386,7 +447,7 @@ pub fn unwatch_files(window: tauri::Window, watches: State<Watches>, token: u32)
 
 #[cfg(test)]
 mod tests {
-    use super::{Drafts, Watches, draft_location, inside, replace_text, write_editor_text};
+    use super::{Drafts, Watches, copy_into, copy_new, draft_location, inside, replace_text, write_editor_text};
     use std::io::Write;
 
     #[test]
@@ -586,6 +647,40 @@ mod tests {
         assert!(write_editor_text(&path, "draft", None, "my edit").is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "replacement");
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn dropped_files_merge_into_a_folder_without_replacing_or_following_anything() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = ade_core::workspace::canonicalize(dir.path()).unwrap();
+        let [from, project, outside] = ["from/docs", "project", "outside"].map(|name| home.join(name));
+        std::fs::create_dir_all(from.join("deep/empty")).unwrap();
+        std::fs::create_dir_all(from.join("linked")).unwrap();
+        std::fs::create_dir_all(project.join("docs")).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(from.join("deep/new.txt"), "new").unwrap();
+        std::fs::write(from.join("taken.txt"), "dropped").unwrap();
+        std::fs::write(from.join("linked/a.txt"), "a").unwrap();
+        std::fs::write(project.join("docs/taken.txt"), "mine").unwrap();
+        std::fs::write(outside.join("secret"), "secret").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, from.join("way-out")).unwrap();
+            std::os::unix::fs::symlink(&outside, project.join("docs/linked")).unwrap();
+        }
+        let left_out = copy_into(&project, std::slice::from_ref(&from)).unwrap();
+        let expected: &[&str] = if cfg!(unix) { &["docs/linked", "docs/taken.txt", "docs/way-out"] } else { &[r"docs\taken.txt"] };
+        assert_eq!(left_out, expected);
+        assert_eq!(std::fs::read_to_string(project.join("docs/taken.txt")).unwrap(), "mine");
+        assert_eq!(std::fs::read_to_string(project.join("docs/deep/new.txt")).unwrap(), "new");
+        assert!(project.join("docs/deep/empty").is_dir());
+        assert!(!project.join("docs/way-out").exists());
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1);
+
+        assert!(copy_into(&from.join("deep"), std::slice::from_ref(&from)).unwrap_err().contains("into itself"));
+        assert!(!copy_new(&from.join("taken.txt"), &project.join("docs/taken.txt")).unwrap());
+        assert_eq!(std::fs::read_to_string(project.join("docs/taken.txt")).unwrap(), "mine");
+        assert_eq!(std::fs::read_dir(project.join("docs")).unwrap().count(), 3);
     }
 
     #[test]

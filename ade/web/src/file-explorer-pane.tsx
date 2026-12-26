@@ -4,8 +4,10 @@ import type { ContextMenuItem } from "@rokartur/ui/context-menu";
 import { Menu, MenuContent, MenuItem, MenuSub, MenuSubContent, MenuSubTrigger } from "@rokartur/ui/menu";
 import { createMenuController } from "@ui-sdk/react/menu";
 import { TreeView } from "@rokartur/ui/tree-view";
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { cn } from "cn";
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fileMenuItems, failureText, runFileMenuAction, useEditors, type FileMenuAction } from "./external-editor";
 import {
   FILE_MENTION_DRAG_TYPE,
@@ -23,6 +25,7 @@ import { FileGlyph } from "./file-glyph";
 import { previewStat } from "./file-preview-ipc";
 import { previewKind } from "./file-preview-kind";
 import { useFileDownload } from "./file-download";
+import { importFiles } from "./ipc";
 import "./file-explorer.css";
 
 const STATUS_COLOR: Record<string, string> = {
@@ -41,6 +44,15 @@ function foldersOf(paths: readonly string[]) {
     for (let i = 1; i < parts.length; i++) folders.add(`${parts.slice(0, i).join("/")}/`);
   }
   return [...folders];
+}
+
+const OPEN_FOLDER_MS = 600;
+
+/** Where a drop on `element` lands: the row's folder, the folder a file's row is in, or "" for the root. */
+function folderAt(element: Element) {
+  const row = element.closest('[role="treeitem"]')?.querySelector<HTMLElement>("[data-item-path]");
+  const path = row?.dataset.itemPath ?? "";
+  return path.slice(0, path.lastIndexOf("/") + 1);
 }
 
 /** Opens the menu for the row under the pointer, or the focused row on the menu key or shift+F10. */
@@ -178,6 +190,41 @@ export function FileExplorer({
       (error) => setTarget((old) => (old === request ? { ...request, error: String(error) } : old)),
     );
   };
+  const pane = useRef<HTMLDivElement>(null);
+  const [dropFolder, setDropFolder] = useState<string | null>(null);
+  const [copies, setCopies] = useState(0);
+  useEffect(() => {
+    if (!dropFolder || expanded.includes(dropFolder)) return;
+    const timer = setTimeout(() => onExpandedChange([...expanded, dropFolder]), OPEN_FOLDER_MS);
+    return () => clearTimeout(timer);
+  }, [dropFolder, expanded, onExpandedChange]);
+  const copyDropped = useRef<(folder: string, sources: string[]) => Promise<void>>(null);
+  copyDropped.current = async (folder, sources) => {
+    setFailure("");
+    if (folder) onExpandedChange([...new Set([...expanded, folder])]);
+    setCopies((n) => n + 1);
+    try {
+      const left = await importFiles(session, folder, sources);
+      const more = left.length > 3 ? ` and ${left.length - 3} more` : "";
+      if (left.length) setFailure(`Not copied, already there or a link: ${left.slice(0, 3).join(", ")}${more}`);
+    } catch (error) {
+      setFailure(String(error));
+    }
+    setCopies((n) => n - 1);
+    onRefresh();
+  };
+  useEffect(() => {
+    if (remote || !isTauri()) return;
+    // As the window: once it holds a browser tab too, Tauri tells only the window of a drop, not its page.
+    const stop = getCurrentWebviewWindow().listen<{ paths: string[]; position: { x: number; y: number } }>(
+      "tauri://drag-drop",
+      ({ payload: { paths, position } }) => {
+        const at = document.elementFromPoint(position.x / devicePixelRatio, position.y / devicePixelRatio);
+        if (at && pane.current?.contains(at)) void copyDropped.current?.(folderAt(at), paths);
+      },
+    );
+    return () => void stop.then((unlisten) => unlisten());
+  }, [remote]);
   const issue = failure || target?.error;
   const filtering = query.trim().length > 0;
   const allFolders = useMemo(() => foldersOf(shown), [shown]);
@@ -292,6 +339,21 @@ export function FileExplorer({
   }
   return (
     <div
+      ref={pane}
+      data-drop-target={dropFolder === "" || undefined}
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = remote ? "none" : "copy";
+        if (!remote) setDropFolder(folderAt(event.target as Element));
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropFolder(null);
+      }}
+      onDrop={(event) => {
+        if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+        setDropFolder(null);
+      }}
       className="relative flex h-full min-h-0 flex-col bg-[var(--background)]"
       role={selected ? undefined : "complementary"}
       aria-label={selected ? undefined : "File explorer"}
@@ -364,6 +426,7 @@ export function FileExplorer({
                   <>
                     <span
                       data-item-path={id}
+                      data-drop-target={id === dropFolder || undefined}
                       aria-current={id === selected ? "page" : undefined}
                       draggable
                       onDragStart={(event) => {
@@ -401,6 +464,11 @@ export function FileExplorer({
             <p className="p-3 text-sm text-secondary">{filtering ? "No files match." : "No files."}</p>
           )}
         </MenuHost>
+      )}
+      {copies > 0 && (
+        <p role="status" className="flex-none border-t border-border-subtle px-3 py-1 text-xs text-secondary">
+          Copying…
+        </p>
       )}
       {issue && (
         <div

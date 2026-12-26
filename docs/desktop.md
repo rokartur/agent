@@ -168,6 +168,10 @@ An agent in a trusted session on this computer gets tools for the same hosts:
 
 The tools are limited to the current session and project. They are unavailable in private, remote and child sessions.
 
+## Add files to a project
+
+Drag files or folders from Finder or Explorer onto the **Files** tree. They are copied into the folder under the pointer, or into the project's folder when you drop them on empty space. A folder opens when you hold a drag over it. A file that is already there is never replaced: the tree names what it left out. Links are not copied.
+
 ## Review and merge a pull request
 
 Open the command palette, choose **Show pull requests** and open a pull request. **Summary** has its fields, checks and the **Merge** menu, **Timeline** the conversation and the review, and **Code** the diff. The **More** menu holds the remaining actions. Agent asks before it merges, closes, deletes a branch, reverts or approves a fork's workflows.

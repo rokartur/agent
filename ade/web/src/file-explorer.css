@@ -26,6 +26,13 @@
   background: color-mix(in oklab, var(--color-foreground) 8%, transparent);
 }
 
+[data-file-explorer][data-drop-target],
+[data-file-explorer] [role="treeitem"]:has([data-drop-target]) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+  background: color-mix(in oklab, var(--color-accent) 12%, var(--background));
+}
+
 [data-file-toolbar] > button {
   display: grid;
   place-items: center;
