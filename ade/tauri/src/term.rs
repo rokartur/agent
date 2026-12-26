@@ -81,7 +81,7 @@ pub fn listen(app: &AppHandle, root: &std::path::Path) {
     let status = app.clone();
     let links = app.clone();
     let peers = app.clone();
-    ade_core::terminal::listen_with_peers(
+    ade_core::terminal::listen(
         root.join("ade.sock"),
         move |terminal, token, working| {
             if let Some(channel) = channel(&status, terminal, token, |pty| pty.activity.clone()) {
@@ -248,7 +248,7 @@ pub fn term_open(
             return Err("Choose an unused agent terminal view.".into());
         }
         let term = crate::ipc::tui::attach(window.app_handle(), &session)?;
-        term.resize(cols, rows, 0, 0);
+        term.resize(cols, rows);
         terminals.1.lock().unwrap().insert(key.clone(), std::sync::Arc::downgrade(&term));
         std::thread::spawn(move || {
             let mut offset = 0;
@@ -439,7 +439,7 @@ pub fn term_write(window: Window, terminals: State<Terminals>, id: u32, data: St
 #[tauri::command]
 pub fn term_resize(window: Window, terminals: State<Terminals>, id: u32, cols: u16, rows: u16) -> Result<(), String> {
     if let Some(term) = terminals.agent(&window, id) {
-        term.resize(cols, rows, 0, 0);
+        term.resize(cols, rows);
         return Ok(());
     }
     let open = terminals.0.lock().unwrap();
