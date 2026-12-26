@@ -13,7 +13,7 @@ Uprawnienia na Studio: dostępność i wysyłanie klawiszy są przyznane, nagryw
 Wiersz: VOX-12
 Data: 2026-12-23
 Rewizja: `5925c5ff` (aplikacja), `97247146` (test)
-Wynik: częściowy. Drzewo elementów odczytane z prawdziwych okien innej aplikacji działa w paczce. Brakuje prawdziwego obrazu.
+Wynik: częściowy. Drzewo elementów odczytane z prawdziwych okien innej aplikacji działa w paczce. Brakujący tu prawdziwy obraz okna jest w `mac-permissions514.md`.
 Test: `ade/web/e2e/snapshot-native.e2e.ts`, `ade/web/e2e/window-snapshot.e2e.ts`, testy modułu `snap` w `ade-core`
 
 Osobny program `ade/web/e2e/snapshot-window.swift` otwiera zwykłe okna AppKit. Agent czyta je przez systemowe API dostępności. Test „VOX-12: the note is the element tree…” przeszedł 8 z 8 i 5 z 5 razy w dwóch ostatnich seriach i pokazał:
