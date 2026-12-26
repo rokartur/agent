@@ -18,8 +18,6 @@ jobs:
           - { reader: voiceover, os: macos-latest, run: "51959691290" }
           - { reader: nvda, os: windows-latest, run: "51959691290" }
           - { reader: narrator, os: windows-latest, run: "51959691290" }
-          - { reader: before, os: ubuntu-24.04, run: "51945190898" }
-          - { reader: after, os: ubuntu-24.04, run: "51959691290" }
     name: ${{ matrix.reader }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -70,6 +68,9 @@ jobs:
           (. /etc/os-release; echo "$PRETTY_NAME")
           sudo chown root:root dist/tauri/ADE/chrome-sandbox
           sudo chmod 4755 dist/tauri/ADE/chrome-sandbox
+          # Orca loses the end of its log when it is stopped, so each line goes to the disk at once.
+          sudo sed -i -E "s/(debug\\.debugFile = open\\([^)]*)\\)/\\1, buffering=1)/" /usr/bin/orca
+          grep -n "debugFile = open" /usr/bin/orca
           export ADE_APP=$PWD/dist/tauri/ADE/ade-tauri HOME=$(mktemp -d)
           xvfb-run -a -s "-screen 0 1280x800x24 -noreset" dbus-run-session -- scripts/a11y/linux.sh
       - name: VoiceOver
@@ -86,7 +87,7 @@ jobs:
           sleep 3
           export ADE_APP=$PWD/dist/tauri/Agent.app/Contents/MacOS/ade-tauri
           code=0
-          (cd web; bun run e2e readers.e2e.ts) || code=$?
+          (cd web; bun run e2e readers.e2e.ts -g probe) || code=$?
           kill $poll || true; pkill -f "^osascript" || true; exit $code
       - name: NVDA
         if: matrix.reader == 'nvda'
@@ -106,7 +107,7 @@ jobs:
           powershell -NoProfile -Command 'Start-Process -FilePath $env:NVDA -ArgumentList "--log-level=12","--log-file=$env:NVDA_LOG","-c",$env:NVDA_CONFIG'
           sleep 12
           export ADE_APP=$(cygpath -w "$PWD/dist/tauri/ADE/ade-tauri.exe")
-          cd web; bun run e2e readers.e2e.ts
+          cd web; bun run e2e readers.e2e.ts -g probe
       - name: Narrator
         if: matrix.reader == 'narrator'
         working-directory: ade
@@ -116,7 +117,7 @@ jobs:
           powershell -NoProfile -File scripts/a11y/shot.ps1 "$(cygpath -w "$ADE_READER_OUT")\\start.png"
           powershell -NoProfile -STA -File scripts/a11y/narrator.ps1
           export ADE_READER_ASK=1 ADE_APP=$(cygpath -w "$PWD/dist/tauri/ADE/ade-tauri.exe")
-          cd web; bun run e2e readers.e2e.ts
+          cd web; bun run e2e readers.e2e.ts -g probe
       - if: always()
         uses: actions/upload-artifact@v7
         with:

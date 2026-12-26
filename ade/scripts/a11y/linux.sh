@@ -16,7 +16,7 @@ orca --debug-file="$ADE_READER_OUT/orca.log" > "$ADE_READER_OUT/orca.out" 2>&1 &
 sleep 8
 gsettings get org.gnome.desktop.interface toolkit-accessibility
 cd web || exit 1
-bun run e2e readers.e2e.ts
+bun run e2e readers.e2e.ts -g probe
 code=$?
 pkill -f bin/orca
 sleep 1

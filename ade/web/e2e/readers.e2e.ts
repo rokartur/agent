@@ -150,3 +150,78 @@ plain("background session", async ({ launch }) => {
   }
   note("END background session");
 });
+
+// Which way of writing the same words twice does each reader say twice? Regions put into the app's own page.
+plain("probe", async ({ launch }) => {
+  plain.setTimeout(600_000);
+  const home = newHome();
+  mkdirSync(join(home, "project"));
+  seedIndex(home, [
+    {
+      id: "garden",
+      title: "Garden notes",
+      cwd: join(home, "project"),
+      updated: 2,
+      command: [process.env.ADE_APP!, "--fake-agent"],
+    },
+  ]);
+  const app = await launch(home);
+  const { page } = app;
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "garden");
+  await front(page, app.process.pid!);
+  const terminal = page.getByRole("button", { name: "New terminal", exact: true });
+  await page.evaluate(() => {
+    for (const name of ["old", "swap", "gap", "expire", "additions", "pair-0", "pair-1"]) {
+      const region = document.createElement(name === "old" ? "p" : "div");
+      region.id = "probe-" + name;
+      region.className = "sr-only";
+      region.ariaLive = "polite";
+      if (name === "old") region.ariaAtomic = "true";
+      if (name === "additions") region.setAttribute("aria-relevant", "additions");
+      document.querySelector("main")!.prepend(region);
+    }
+  });
+  await delay(3_000);
+  for (const [variant, words] of [
+    ["old", "Alpha done"],
+    ["swap", "Bravo done"],
+    ["gap", "Charlie done"],
+    ["expire", "Delta done"],
+    ["additions", "Echo done"],
+    ["pair", "Foxtrot done"],
+  ] as const)
+    for (const turn of [1, 2, 3]) {
+      await terminal.focus();
+      await delay(3_500);
+      await input(page).focus();
+      await delay(3_500);
+      note(`PROBE ${variant} ${turn}: ${words}`);
+      await page.evaluate(
+        async ([variant, words, turn]) => {
+          const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+          const region = document.getElementById("probe-" + (variant === "pair" ? `pair-${turn % 2}` : variant))!;
+          const child = document.createElement("p");
+          child.textContent = words;
+          if (variant === "old") {
+            region.textContent = "";
+            await wait(50);
+            region.textContent = words;
+          } else if (variant === "swap") region.replaceChildren(child);
+          else if (variant === "gap") {
+            region.replaceChildren();
+            await wait(500);
+            region.replaceChildren(child);
+          } else if (variant === "pair") {
+            document.getElementById(`probe-pair-${1 - (turn % 2)}`)!.replaceChildren();
+            region.replaceChildren(child);
+          } else {
+            region.append(child);
+            setTimeout(() => child.remove(), 1_000);
+          }
+        },
+        [variant, words, turn] as const,
+      );
+      await heard(`${variant} ${turn}`, 3_500);
+    }
+  note("END probe");
+});
