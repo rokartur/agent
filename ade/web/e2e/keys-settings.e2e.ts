@@ -1,5 +1,5 @@
 // Settings → Keybindings in the app (plans/ade-t3-evidence/keyrules.md, CFG-11): T3 Code's editor over the real
-// keybindings.json. A key recorded there is saved in the words gpui reads and works on the next press, and Reset to
+// keybindings.json. A key recorded there is saved in the words 0.1.138 reads and works on the next press, and Reset to
 // default, Unassign, a new rule with a when condition and Remove change the file as T3 Code's editor does. What only a
 // browser shows of the editor itself is in keys-settings.pw.ts.
 import AxeBuilder from "@axe-core/playwright";
@@ -11,8 +11,8 @@ import { paintedTheme } from "./theme";
 
 const session = (id: string) => ({ id, title: id.toUpperCase(), cwd: process.cwd(), updated: 1, command: [] });
 const mac = process.platform === "darwin";
-/** A key with the platform's main modifier, as gpui's file writes it. */
-const gpui = (rest: string) => `${mac ? "cmd" : "ctrl"}-${rest}`;
+/** A key with the platform's main modifier, as keybindings.json writes it. */
+const dashed = (rest: string) => `${mac ? "cmd" : "ctrl"}-${rest}`;
 /** The end of a key's accessible name: T3 Code's formatShortcutLabel, `⇧⌘U` on macOS and `Ctrl+Shift+U` elsewhere. */
 const named = (onMac: string, elsewhere: string) => new RegExp(`: ${(mac ? onMac : elsewhere).replace(/\+/g, "\\+")}$`);
 /** Where the screenshots of the editor go, when asked for. */
@@ -62,7 +62,7 @@ async function shoot(page: Page, name: string) {
   }
 }
 
-test("a key recorded in Settings is saved in gpui's words, works on the next press, and Reset to default takes it back", async ({
+test("a key recorded in Settings is saved in the file's words, works on the next press, and Reset to default takes it back", async ({
   launch,
 }) => {
   const home = newHome();
@@ -112,7 +112,7 @@ test("a key recorded in Settings is saved in gpui's words, works on the next pre
   await expect(key).toHaveAccessibleName(named("⇧⌘U", "Ctrl+Shift+U"));
   await expect(row.getByRole("status")).toHaveCount(0);
   await row.getByRole("button", { name: "Save", exact: true }).click();
-  await expect.poll(() => saved(file)).toEqual({ "ade::ToggleSidebar": gpui("shift-u") });
+  await expect.poll(() => saved(file)).toEqual({ "ade::ToggleSidebar": dashed("shift-u") });
   await expect(row.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
   await expect(row.getByText("Custom", { exact: true })).toBeVisible();
 
@@ -161,7 +161,7 @@ test("Unassign, a new keybinding with a when condition and Remove change keybind
   let settings = await openKeybindings(app.page);
   let row = settings.locator('[data-keybinding-row="ade::ToggleSidebar"]');
   await rowAction(app.page, row, "Toggle sidebar", "Unassign");
-  // gpui's file unassigns with null, which gpui reads too.
+  // The file unassigns with null, which 0.1.138 reads too.
   await expect.poll(() => saved(file)).toEqual({ "ade::ToggleSidebar": null });
   await expect(capture(row)).toHaveAccessibleName("Keybinding for Toggle sidebar: Unassigned");
   await expect(row).toContainText("No keyboard shortcut assigned. Click Unassigned to set one.");
@@ -191,12 +191,12 @@ test("Unassign, a new keybinding with a when condition and Remove change keybind
   await save.click();
   await expect
     .poll(() => saved(file))
-    .toEqual({ "ade::ToggleSidebar": [{ key: gpui("shift-y"), when: "!composerFocus" }] });
+    .toEqual({ "ade::ToggleSidebar": [{ key: dashed("shift-y"), when: "!composerFocus" }] });
   await expect(draft).toHaveCount(0);
   await expect(row.getByRole("textbox", { name: "Edit when clause for Toggle sidebar" })).toHaveValue("!composerFocus");
   await expect(capture(row)).toHaveAccessibleName(named("⇧⌘Y", "Ctrl+Shift+Y"));
-  // A rule with a condition is the newer list, which the gpui ADE does not read: the editor says so.
-  await expect(settings.getByText(/^The gpui ADE reads only a key or null for each command/)).toBeVisible();
+  // A rule with a condition is the newer list, which 0.1.138 does not read: the editor says so.
+  await expect(settings.getByText(/^Agent 0\.1\.138 and older read only a key or null for each command/)).toBeVisible();
 
   await closeSettings(app.page, settings);
   const composer = app.page.locator('textarea[data-slot="prompt-input-textarea"]').first();
@@ -214,10 +214,12 @@ test("Unassign, a new keybinding with a when condition and Remove change keybind
   settings = await openKeybindings(app.page);
   row = settings.locator('[data-keybinding-row="ade::ToggleSidebar"]');
   await rowAction(app.page, row, "Toggle sidebar", "Remove");
-  // The command's last rule gone, its default key is back and gpui reads the file again.
+  // The command's last rule gone, its default key is back and 0.1.138 reads the file again.
   await expect.poll(() => saved(file)).toEqual({});
   await expect(capture(row)).toHaveAccessibleName(named("⌘B", "Ctrl+B"));
-  await expect(settings.getByText(/^The gpui ADE reads only a key or null for each command/)).toHaveCount(0);
+  await expect(settings.getByText(/^Agent 0\.1\.138 and older read only a key or null for each command/)).toHaveCount(
+    0,
+  );
   await closeSettings(app.page, settings);
   await app.page.keyboard.press("ControlOrMeta+b");
   await expect(sidebar).toBeHidden();

@@ -158,7 +158,7 @@ export function awakeLine(awake: Awake, t: Translate): string {
   return t("On. No turn runs now, so the computer may sleep.");
 }
 
-/** The footer button's tooltip: what it does now and what a click does (the words of ADE's native footer). */
+/** The footer button's tooltip: what it does now and what a click does. */
 export function awakeTitle(awake: Awake, t: Translate): string {
   if (awake.locked)
     return awake.enabled

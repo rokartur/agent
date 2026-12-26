@@ -303,7 +303,7 @@ type Rgb = readonly [red: number, green: number, blue: number];
 
 /**
  * The least contrast, as WCAG 2 counts it, of the interface's quiet text and of its red: the level of large text, and
- * what `ade/src/ui/themes.rs` holds an imported theme's muted text to.
+ * what 0.1.138 held an imported theme's muted text to.
  */
 export const LEGIBLE_CONTRAST = 3;
 /**

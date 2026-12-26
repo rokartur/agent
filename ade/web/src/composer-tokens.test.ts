@@ -34,7 +34,7 @@ describe("promptParts", () => {
     expect(chips("costs $5 or $10k")).toEqual([]);
   });
 
-  test("reads the pull request the gpui composer wrote as @#12", () => {
+  test("reads the pull request Agent 0.1.138 wrote as @#12", () => {
     expect(chips("see @#12")).toEqual(["pull-request:12"]);
   });
 

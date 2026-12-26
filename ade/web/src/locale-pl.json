@@ -378,7 +378,7 @@
   "Open keybindings.json": "Otwórz keybindings.json",
   "This version of Agent lists the keybindings here; update it to change them, or edit keybindings.json.": "Ta wersja Agenta tylko wyświetla tutaj skróty klawiszowe; zaktualizuj ją, aby je zmieniać, albo edytuj keybindings.json.",
   "{count} more problems.": "Pozostałe problemy: {count}.",
-  "The gpui ADE reads only a key or null for each command: while keybindings.json holds rules with conditions, it keeps its default keys.": "ADE w gpui odczytuje dla każdego polecenia tylko klawisz albo null: dopóki keybindings.json zawiera reguły z warunkami, zachowuje swoje domyślne klawisze.",
+  "Agent 0.1.138 and older read only a key or null for each command: while keybindings.json holds rules with conditions, they keep their default keys.": "Agent 0.1.138 i starsze odczytują dla każdego polecenia tylko klawisz albo null: dopóki keybindings.json zawiera reguły z warunkami, zachowują swoje domyślne klawisze.",
   "Search keybindings": "Szukaj skrótów klawiszowych",
   "Add keybinding": "Dodaj skrót klawiszowy",
   "New keybinding": "Nowy skrót klawiszowy",

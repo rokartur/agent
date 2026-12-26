@@ -705,7 +705,6 @@ pub enum Language {
 }
 
 impl Language {
-    /// The locale in `locales/app.json`.
     pub fn code(self) -> &'static str {
         match self {
             Language::English => "en",
@@ -1732,7 +1731,7 @@ impl Store {
                 return Err("The saved layout uses an unsupported format. Open it with a compatible Agent. The original layout is unchanged.".into());
             }
             if record.dock["version"] == 1 && dock["version"] == 2 && crate::layout::Layout::read(&dock).is_some() {
-                // GPUI cannot read a v2 dock. Keep the entire old index for
+                // Agent 0.1.138 and older cannot read a v2 dock. Keep the entire old index for
                 // rollback before compaction can discard its last v1 record.
                 let path = &self.index.file.path;
                 let _guard = self.index.file.lock()?;
@@ -2967,19 +2966,19 @@ mod tests {
     }
 
     #[test]
-    fn a_first_layout_upgrade_keeps_a_restorable_copy_of_the_gpui_index() {
-        let dir = temp_dir("gpui-migration");
+    fn a_first_layout_upgrade_keeps_a_restorable_copy_of_the_v1_index() {
+        let dir = temp_dir("v1-migration");
         let path = dir.join("index.log");
-        let gpui = json!({
+        let v1 = json!({
             "version": 1, "center": {"panel_name":"TabPanel","info":{"tabs":{"active_index":0}},
             "children":[{"panel_name":"Chat","info":{"panel":null},"children":[],"future":true}]},
             "monitor":{"future":[3,4]}
         });
         let mut store = Store::open(&dir).unwrap();
-        store.save_session(SessionMeta { id: "from-gpui".into(), ..SessionMeta::default() }).unwrap();
-        store.save_layout(gpui.clone()).unwrap();
+        store.save_session(SessionMeta { id: "from-v1".into(), ..SessionMeta::default() }).unwrap();
+        store.save_layout(v1.clone()).unwrap();
         let original = fs::read(&path).unwrap();
-        let upgraded = crate::layout::Layout::read(&gpui).unwrap().record();
+        let upgraded = crate::layout::Layout::read(&v1).unwrap().record();
         store.save_layout(upgraded.clone()).unwrap();
         store.compact().unwrap();
         drop(store);
@@ -2988,8 +2987,8 @@ mod tests {
         assert_eq!(fs::read(&copy).unwrap(), original);
         fs::copy(copy, path).unwrap();
         let restored = Store::open(&dir).unwrap();
-        assert_eq!(restored.layout(), Some(gpui));
-        assert!(restored.session("from-gpui").is_some());
+        assert_eq!(restored.layout(), Some(v1));
+        assert!(restored.session("from-v1").is_some());
     }
 
     #[test]

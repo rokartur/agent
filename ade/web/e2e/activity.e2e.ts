@@ -74,7 +74,7 @@ async function checkAccessibility(page: Page) {
   expect(violations).toEqual([]);
 }
 
-// Ports the gpui ADE's the_bell_lists_a_turn_finished_elsewhere_and_mark_all_read_clears_it_from_the_bell_and_the_activity_page.
+// Ports 0.1.138's the_bell_lists_a_turn_finished_elsewhere_and_mark_all_read_clears_it_from_the_bell_and_the_activity_page.
 test("the bell lists a turn finished elsewhere, and mark all read clears it from the bell and the activity page", async ({
   launch,
   activityHome: home,

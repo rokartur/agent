@@ -180,7 +180,7 @@ function snapshot(root: string, dir = ""): Record<string, string> {
   );
 }
 
-test("a GPUI store migrated by the app keeps its copies through doctor --fix, which reclaims the index with Agent closed", async ({
+test("a 0.1.138 store migrated by the app keeps its copies through doctor --fix, which reclaims the index with Agent closed", async ({
   launch,
 }) => {
   const home = newHome();
@@ -199,7 +199,7 @@ test("a GPUI store migrated by the app keeps its copies through doctor --fix, wh
     record.id === "fixture" ? { ...record, cwd: home, command: fakeAgent() } : record,
   );
   seedIndex(home, [...seeded, { kind: "layout", id: null, dock }]);
-  const gpui = readFileSync(index);
+  const original = readFileSync(index);
   const history = readSession(home, "fixture");
 
   let app = await launch(home);
@@ -209,7 +209,7 @@ test("a GPUI store migrated by the app keeps its copies through doctor --fix, wh
   await app.quit();
   // The copy holds the whole index as it was when the dock changed, that release's records first.
   const copy = readFileSync(`${index}.pre-migration`);
-  expect(copy.subarray(0, gpui.length).equals(gpui)).toBe(true);
+  expect(copy.subarray(0, original.length).equals(original)).toBe(true);
 
   // Twelve saves of the title that Agent's own compaction has not dropped yet.
   const latest = readIndex(home).findLast((record) => record.id === "fixture" && !record.kind)!;

@@ -13,7 +13,7 @@
 //! file <sha256 hex> <size> <path from the folder, / between parts>
 //! ```
 //!
-//! The header line separates it from the gpui build's `ade.sig` message (`version`, NUL, exe), so one signature
+//! The header line separates it from the `ade.sig` message of 0.1.138 and older (`version`, NUL, exe), so one signature
 //! cannot be replayed as the other.
 //!
 //! The release job writes both files with `scripts/sign-tauri-update.py`, which package-tauri.sh runs, and checks the

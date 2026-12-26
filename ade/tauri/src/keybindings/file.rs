@@ -57,7 +57,7 @@ pub fn read(path: &Path) -> KeyFile {
     KeyFile { path: path.display().to_string(), text, error }
 }
 
-/// The document `text` holds, when it is one the window and the gpui ADE keep there: an object of command ids without
+/// The document `text` holds, when it is one the window or Agent 0.1.138 keeps there: an object of command ids without
 /// a version, or T3 Code's array of rules.
 fn document(text: &str) -> Result<Value, String> {
     if text.len() as u64 > MAX_BYTES {

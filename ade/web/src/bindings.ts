@@ -246,7 +246,7 @@ export type Axis = "row" | "column";
  *  reads the marks and the report from stdout.
  */
 export type Bench = 
-/**  `--bench-start`: the milliseconds to the first painted frame, as the gpui app prints them. */
+/**  `--bench-start`: the milliseconds to the first painted frame. */
 "start" | 
 /**  `--bench-streams`: 8 fake agent sessions stream at once, then idle. */
 "streams" | 
@@ -2389,7 +2389,7 @@ export type ForgeRepo_Serialize = {
 	blocked: string,
 };
 
-/**  A row of the list, with what the gpui ADE's row shows worked out here. */
+/**  A row of the list, with what it shows worked out here. */
 export type ForgeRow = {
 	number: number,
 	title: string,

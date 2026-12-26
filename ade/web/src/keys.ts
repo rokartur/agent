@@ -1,6 +1,6 @@
-// The window's commands and their keys. Each command keeps the gpui ADE's id (`ade/src/keys.rs`), and
-// `~/.agents/app/keybindings.json` maps an id to its key, or to null for no key, so a user's file works unchanged in
-// both apps; the file may also hold T3 Code's rules with `when` conditions (keys-rules.ts), read again on every change.
+// The window's commands and their keys. Each command keeps the id it had in 0.1.138, and
+// `~/.agents/app/keybindings.json` maps an id to its key, or to null for no key, so a user's file from then works
+// unchanged; the file may also hold T3 Code's rules with `when` conditions (keys-rules.ts), read again on every change.
 import { useMemo } from "react";
 import { useDevicePreferences } from "./settings-store";
 import { T3_COMMAND_ALIASES } from "./keys-aliases";
@@ -26,7 +26,7 @@ import {
 const mac = navigator.userAgent.includes("Mac");
 
 /**
- * Where a command's keys work, as gpui's key contexts: `Terminal` while the focus is in a terminal, `Editor` while it
+ * Where a command's keys work: `Terminal` while the focus is in a terminal, `Editor` while it
  * is in the file editor, `Browser` while it is in a browser tab (its address field and the page), `!` for outside it,
  * `&&` for both. None is the whole window.
  */
@@ -57,7 +57,7 @@ const jumpCommands = ([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((slot) => ({
 
 /**
  * The commands the page runs from a key or the command palette. The default keys are T3 Code's for the same action
- * (`packages/shared/src/keybindings.ts` at 3f4e5a2), and the gpui ADE's where T3 Code has no such action.
+ * (`packages/shared/src/keybindings.ts` at 3f4e5a2), and 0.1.138's where T3 Code has no such action.
  */
 export const COMMANDS = [
   // A browser tab reloads and zooms its own page on these keys, from its address field and from the page.
@@ -291,9 +291,8 @@ export const COMMANDS = [
   { id: "ade::ShowUsage", title: "Usage", key: "secondary-u", context: "!Terminal" },
   { id: "ade::ShowActivity", title: "Show activity", key: null },
   { id: "ade::OpenCliSession", title: "Open Agent CLI session", key: null },
-  // T3 Code: terminal.toggle on mod+j; ctrl-` stays from the gpui ADE and VS Code.
   // T3 Code: terminal.toggle on mod+j everywhere, so ctrl-j off macOS hides a focused terminal rather than reaching its
-  // shell; ctrl-` stays from the gpui ADE and VS Code.
+  // shell; ctrl-` stays from 0.1.138 and VS Code.
   {
     id: "terminal::ToggleTerminal",
     title: "Toggle terminal",
@@ -326,7 +325,7 @@ export const COMMANDS = [
 export const RULE_CONTEXT: RuleContext = { commands: COMMANDS, mac, aliases: T3_COMMAND_ALIASES };
 
 export type CommandId = (typeof COMMANDS)[number]["id"];
-// These three gpui keys overlap T3 defaults. Change defaults before parsing the
+// These three keys of 0.1.138 overlap T3 defaults. Change defaults before parsing the
 // user's file so custom rules, unassignments and conditions always win.
 const navigationKeys: Partial<Record<CommandId, string>> = {
   "ade::SearchSessions": "secondary-shift-j",
@@ -386,12 +385,12 @@ function firstKeys(bindings: Bindings) {
   return keys;
 }
 
-/** Each command's first key under a gpui `keybindings.json` object, as a hint shows it. */
+/** Each command's first key under a `keybindings.json` object, as a hint shows it. */
 export function resolve(overrides: Overrides) {
   return firstKeys(resolveBindings(overrides));
 }
 
-/** Each command's keys under a gpui `keybindings.json` object: its own entry, a key or null, replaces its defaults. */
+/** Each command's keys under a `keybindings.json` object: its own entry, a key or null, replaces its defaults. */
 export function resolveBindings(overrides: Overrides): Bindings {
   return bindingsOf(keyState(JSON.stringify(overrides), RULE_CONTEXT).rules);
 }
@@ -464,7 +463,7 @@ export function recorded(event: KeyEvent) {
 
 /** A physical key with its modifiers, as TanStack's recorder reports it, in `keybindings.json`'s words. */
 export function written(chord: { code: string; ctrl: boolean; alt: boolean; shift: boolean; meta: boolean }) {
-  // gpui's own order and names (Keystroke::unparse), so a recorded key reads as one the gpui ADE wrote.
+  // The order and names of 0.1.138, so a recorded key reads as one it wrote.
   const platform = mac ? "cmd" : navigator.userAgent.includes("Windows") ? "win" : "super";
   const modifiers = [chord.ctrl && "ctrl", chord.alt && "alt", chord.meta && platform, chord.shift && "shift"];
   return [...modifiers.filter(Boolean), keyOf(chord)].join("-");
@@ -509,7 +508,7 @@ export function label(stroke: Stroke) {
   return labelParts(stroke).join(mac ? "" : "+");
 }
 
-/** The condition a command's default keys have: its own `when`, or its gpui context as one. */
+/** The condition a command's default keys have: its own `when`, or its key context as one. */
 export function whenOf(command: Command) {
   const text = command.when ?? command.context;
   return text ? (parseWhen(text) ?? undefined) : undefined;
@@ -602,7 +601,7 @@ const NAMED = [
   ...Array.from({ length: 24 }, (_, at) => `F${at + 1}`),
 ];
 
-/** The key under the finger in gpui's names, from its place on a US layout so that shift and option do not change it. */
+/** The key under the finger in the file's names, from its place on a US layout so that shift and option do not change it. */
 function keyOf({ code }: { code: string }) {
   if (code.startsWith("Key")) return code.slice(3).toLowerCase();
   if (code.startsWith("Digit")) return code.slice(5);
@@ -610,7 +609,7 @@ function keyOf({ code }: { code: string }) {
 }
 
 /**
- * The physical key a gpui key name is on, the inverse of keyOf, as TanStack Hotkeys matches `event.code`. Undefined for
+ * The physical key a key name is on, the inverse of keyOf, as TanStack Hotkeys matches `event.code`. Undefined for
  * a key on no US position of its own, such as `~`: that one matches by the character it types.
  */
 export function codeOf(key: string): string | undefined {

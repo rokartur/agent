@@ -82,7 +82,7 @@ pub fn save_layout(store: State<Mutex<Store>>, layout: Layout) -> Result<(), Str
     store.save_layout(persistent.record())
 }
 
-/// GPUI stores a command id to its key, or to null for no key. A newer entry
+/// Agent 0.1.138 and older store a command id to its key, or to null for no key. A newer entry
 /// must not invalidate the other commands or be converted to an unassigned key.
 #[tauri::command]
 pub fn keybindings(store: State<Mutex<Store>>) -> BTreeMap<String, Option<String>> {

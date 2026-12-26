@@ -41,8 +41,8 @@ const tabs = (active: number, children: unknown[]) => ({
 });
 const panel = (name: string, state: unknown = null) => ({ panel_name: name, info: { panel: state }, children: [] });
 
-/** A layout as the gpui ADE writes it: the chat and a lane side by side, the diff, files and overview on the right. */
-const gpuiLayout = {
+/** A layout as Agent 0.1.138 and older write it: the chat and a lane side by side, the diff, files and overview on the right. */
+const oldLayout = {
   kind: "layout",
   id: null,
   dock: {
@@ -77,12 +77,12 @@ const inDock = (page: Page, key: string) =>
     key,
   );
 
-test("a layout the gpui ADE wrote opens, and a lane comes back after a restart with its session", async ({
+test("a layout Agent 0.1.138 wrote opens, and a lane comes back after a restart with its session", async ({
   launch,
 }) => {
   const home = newHome();
   const cwd = windowRepo(home);
-  seedIndex(home, [session(cwd, "first", "First", 2), session(cwd, "second", "Second", 1), gpuiLayout]);
+  seedIndex(home, [session(cwd, "first", "First", 2), session(cwd, "second", "Second", 1), oldLayout]);
   const index = join(home, ".agents", "app", "index.log");
   const before = readFileSync(index);
   let app = await launch(home);
@@ -898,7 +898,7 @@ test("WIN-56: discard a missing lane and dead terminal without losing a sibling 
 }) => {
   const home = newHome();
   const cwd = windowRepo(home);
-  const dock = structuredClone(gpuiLayout.dock);
+  const dock = structuredClone(oldLayout.dock);
   dock.center.children[1] = tabs(0, [
     panel("Lane", { session: "missing" }),
     panel("Terminal", { terminal: "missing-shell-1" }),
@@ -1022,11 +1022,13 @@ test("WIN-59 returning a chat keeps its terminal process and working directory",
   await app.quit();
 });
 
-test("WIN-56: GPUI center and all three docks survive a change of active tab and a restart", async ({ launch }) => {
+test("WIN-56: a 0.1.138 layout's center and all three docks survive a change of active tab and a restart", async ({
+  launch,
+}) => {
   const home = newHome();
   const cwd = windowRepo(home);
   const dock = {
-    ...gpuiLayout.dock,
+    ...oldLayout.dock,
     left_dock: { panel: tabs(0, [panel("Files")]), placement: "Left", size: 180, open: true },
     right_dock: { panel: tabs(0, [panel("Diff")]), placement: "Right", size: 300, open: true },
     bottom_dock: {
@@ -1070,7 +1072,7 @@ function laneStore(grouped = false) {
     ...session(cwd, id, id.toUpperCase(), 3 - i),
     command: [process.env.ADE_APP!, "--fake-agent"],
   }));
-  const dock = structuredClone(gpuiLayout.dock);
+  const dock = structuredClone(oldLayout.dock);
   dock.right_dock.open = false;
   if (grouped)
     dock.center.children[1] = tabs(0, [panel("Lane", { session: "second" }), panel("Lane", { session: "third" })]);
@@ -1207,7 +1209,7 @@ test("WIN-62: Review follows the focused lane and chat without replacing either 
     writeFileSync(file, "modified\n");
     return { ...session(dir, id, id, 2 - i), command: [process.env.ADE_APP!, "--fake-agent"] };
   });
-  seedIndex(home, [...rows, gpuiLayout]);
+  seedIndex(home, [...rows, oldLayout]);
   const { page, quit } = await launch(home);
   for (const id of ["second", "first"]) {
     await laneMessage(page, id).focus();
@@ -1225,7 +1227,7 @@ test("WIN-65: a pristine lane draft goes into the new worktree while chat stays 
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-qm", "initial"], {
     cwd,
   });
-  const dock = structuredClone(gpuiLayout.dock);
+  const dock = structuredClone(oldLayout.dock);
   dock.right_dock.open = false;
   seedIndex(home, [
     ...["first", "second"].map((id, i) => ({
@@ -1356,7 +1358,7 @@ test("WIN-58: a thread popup has independent details and review panes, and its o
 
 test("BAR-63 the chat tab and a second lane preview their own replies", async ({ launch }) => {
   const home = newHome();
-  seedIndex(home, [session(home, "first", "First", 2), session(home, "second", "Second", 1), gpuiLayout]);
+  seedIndex(home, [session(home, "first", "First", 2), session(home, "second", "Second", 1), oldLayout]);
   for (const id of ["first", "second"]) {
     seedSession(home, id, [{ seq: 1, at: 1, event: { type: "agent_text", text: "Reply in " + id } }]);
   }

@@ -132,7 +132,7 @@ describe("groups and search", () => {
 });
 
 describe("edits", () => {
-  test("Save in gpui's file writes the key gpui reads; Unassign, Reset and Remove follow T3 Code", () => {
+  test("Save in the object writes the key 0.1.138 reads; Unassign, Reset and Remove follow T3 Code", () => {
     const state = keyState(null, RULE_CONTEXT);
     const [sidebar] = only(keyRows(state), "ade::ToggleSidebar");
     expect(edited(saveRow(state, sidebar!, { command: "ade::ToggleSidebar", key: "mod+shift+u", when: "" }))).toEqual({

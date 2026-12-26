@@ -1,7 +1,7 @@
 //! `keybindings.json` for the window's shortcut editors, as T3 Code's server keeps its file: the text as it is on disk,
 //! a write that replaces only the text the editor read, a way to open it in an editor, and a watch that tells the
-//! windows whenever it changes, so an edit made by hand works on the next key press. The gpui ADE reads the same file
-//! (`ade/src/keys.rs`); `window::keybindings` and `window::set_keybinding` stay for frontends from before these.
+//! windows whenever it changes, so an edit made by hand works on the next key press. Agent 0.1.138 and
+//! older read the same file; `window::keybindings` and `window::set_keybinding` stay for frontends from before these.
 
 mod file;
 

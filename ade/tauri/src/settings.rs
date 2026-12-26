@@ -1,5 +1,5 @@
 //! The settings page's commands (#511): the keys generated from `Settings` with their values across the layers, and a
-//! write to this device's `settings.json` or a project's override. Both files keep the gpui ADE's format.
+//! write to this device's `settings.json` or a project's override. Both files keep the format of 0.1.138 and older.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -439,7 +439,7 @@ fn entry(server: &Value) -> McpEntry {
     McpEntry { name: redact(&text(&server["name"])), target: redact(&target) }
 }
 
-/// The lookup's layers as the gpui ADE's page reads them; the first is the scope the page writes to.
+/// The lookup's layers as the page reads them; the first is the scope the page writes to.
 fn layers(store: &Store, project: Option<&str>, defaults: &Value) -> Vec<Layer> {
     let Layers { project: own, user, .. } = store.layers(project.unwrap_or_default());
     let mut layers = match project {
@@ -559,7 +559,7 @@ fn field(store: &Store, key: &Key, layers: &[Layer]) -> SettingField {
     }
 }
 
-/// A project's folder name, as the gpui ADE titles it.
+/// A project's folder name, its title.
 fn name_of(path: &str) -> String {
     path.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or("/").to_string()
 }

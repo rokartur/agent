@@ -77,7 +77,7 @@ struct Launch {
 #[derive(Clone, Copy, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum Bench {
-    /// `--bench-start`: the milliseconds to the first painted frame, as the gpui app prints them.
+    /// `--bench-start`: the milliseconds to the first painted frame.
     Start,
     /// `--bench-streams`: 8 fake agent sessions stream at once, then idle.
     Streams,

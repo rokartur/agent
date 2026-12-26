@@ -10,7 +10,7 @@ test("ADE's own theme follows the system unless light or dark is picked", () => 
 });
 
 test("an imported theme brings its mode and its colors as @rokartur/ui variables, with the accent filled in", () => {
-  // The shape ade/src/ui/themes.rs writes for an imported VS Code or Ghostty theme.
+  // The shape Agent 0.1.138 and older write for an imported VS Code or Ghostty theme.
   const imported = JSON.stringify({
     name: "Night",
     mode: "dark",

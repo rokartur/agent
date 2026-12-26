@@ -25,7 +25,7 @@ import { useKeyFileReload } from "./keys-file";
 import { hearUndoKey, holdUndoKey, releaseThreadUndo, undoClaimsFields, undoTakes } from "./sidebar-commands";
 
 /**
- * The stroke as TanStack Hotkeys matches it: by the physical key, as gpui and the shortcut sheet name keys, so option
+ * The stroke as TanStack Hotkeys matches it: by the physical key, as keybindings.json and the shortcut sheet name keys, so option
  * on macOS or another layout's character does not move it. A key on no US position of its own, such as `~`, matches by
  * the character it types.
  */

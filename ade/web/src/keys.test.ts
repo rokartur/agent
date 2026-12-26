@@ -161,7 +161,7 @@ test("TanStack matches a key as the window's own matcher does, by its place on t
   expect(same("ctrl--", press("Minus", "-", { ctrl: true }))).toBe(true);
   expect(same("ctrl-,", press("Comma", ",", { ctrl: true }))).toBe(true);
   expect(same("ctrl-/", press("Slash", "/", { ctrl: true }))).toBe(true);
-  // A Polish or German layout types another letter on the place; the place still counts, as in the gpui ADE.
+  // A Polish or German layout types another letter on the place; the place still counts.
   expect(same("ctrl-y", press("KeyY", "z", { ctrl: true }))).toBe(true);
 });
 
@@ -226,7 +226,7 @@ test("the recorder writes a key as keybindings.json does, and waits past a lone 
   expect(toChord(parse("ctrl-pagedown")!)).toMatchObject({ code: "PageDown", ctrl: true });
 });
 
-test("the minus key and a bad modifier parse as gpui reads them", () => {
+test("the minus key and a bad modifier parse as 0.1.138 read them", () => {
   expect(parse("cmd--")).toEqual({ key: "-", ctrl: false, alt: false, shift: false, meta: true });
   expect(parse("hyper-a")).toBeNull();
   expect(parse("ctrl-k ctrl-s")).toBeNull();

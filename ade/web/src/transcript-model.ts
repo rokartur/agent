@@ -56,8 +56,7 @@ export function promptsBefore(rows: readonly Row[], ix: number) {
   return count;
 }
 
-/** How many current prompts come up to and including row `ix`: `ThreadView::turns_through` of the gpui ADE, which
- * `Session::fork_events` cuts the records at. */
+/** How many current prompts come up to and including row `ix`: where `Session::fork_events` cuts the records. */
 export function turnsThrough(rows: readonly Row[], ix: number) {
   return promptsBefore(rows, ix + 1);
 }

@@ -88,7 +88,7 @@
   }
 }
 
-/* The OS accent tints the text selection, as in the gpui ADE (assets/theme.json, ACCENT at 0x5c alpha); theme.ts sets
+/* The OS accent tints the text selection, at 0x5c alpha; theme.ts sets
    --system-accent. */
 :root {
   --selection: color-mix(in srgb, var(--system-accent) 36%, transparent);
@@ -98,7 +98,7 @@
   background-color: var(--selection);
 }
 
-/* Find in thread, the gpui ADE's warning color at 25% and 60%. */
+/* Find in thread, the warning color at 25% and 60%. */
 ::highlight(diff-whitespace) {
   background-color: color-mix(in srgb, var(--color-danger) 25%, transparent);
 }

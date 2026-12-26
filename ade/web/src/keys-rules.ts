@@ -1,7 +1,7 @@
 // The window's keys as T3 Code keeps them (`packages/shared/src/keybindings.ts`, `apps/server/src/keybindings.ts` and
 // `apps/web/src/keybindings.ts` at 3f4e5a2): ordered rules of a key, a command and a `when` condition, where the last
-// rule that matches a key press wins. `~/.agents/app/keybindings.json` holds them as the gpui ADE's object of command
-// ids, which gpui reads too, or as T3 Code's array of rules. Nothing here touches the page or the disk.
+// rule that matches a key press wins. `~/.agents/app/keybindings.json` holds them as an object of command
+// ids, which 0.1.138 and older read too, or as T3 Code's array of rules. Nothing here touches the page or the disk.
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
 
 /** T3 Code's limits (`packages/contracts/src/keybindings.ts`). */
@@ -18,7 +18,7 @@ export type WhenNode =
   | { type: "and"; left: WhenNode; right: WhenNode }
   | { type: "or"; left: WhenNode; right: WhenNode };
 
-/** gpui's key contexts, which ADE's own commands and older files name, as the T3 Code keys they stand for. */
+/** The key contexts ADE's own commands and older files name, as the T3 Code keys they stand for. */
 export const CONTEXT_ALIASES: Readonly<Record<string, string>> = {
   Thread: "threadFocus",
   Terminal: "terminalFocus",
@@ -53,7 +53,7 @@ const NAMED_KEYS = new Set([
   ...Array.from({ length: 24 }, (_, at) => `f${at + 1}`),
 ]);
 
-/** T3 Code's and the DOM's names for a key, in gpui's words, which ADE writes. */
+/** T3 Code's and the DOM's names for a key, in the words ADE writes. */
 const KEY_ALIASES: Readonly<Record<string, string>> = {
   " ": "space",
   esc: "escape",
@@ -64,7 +64,7 @@ const KEY_ALIASES: Readonly<Record<string, string>> = {
   return: "enter",
 };
 
-/** The key in gpui's words, or null for no key the window can bind. */
+/** The key in ADE's words, or null for no key the window can bind. */
 function keyName(token: string) {
   const name = KEY_ALIASES[token] ?? token;
   if (NAMED_KEYS.has(name)) return name;
@@ -74,7 +74,7 @@ function keyName(token: string) {
 export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
 /**
- * A key as `keybindings.json` writes it: T3 Code's `mod+shift+k` (`mod++` is the plus key) or gpui's
+ * A key as `keybindings.json` writes it: T3 Code's `mod+shift+k` (`mod++` is the plus key) or ADE's
  * `secondary-shift-k` (`cmd--` is the minus key). `mod` and `secondary` are command on macOS and control elsewhere.
  */
 export function parseKey(text: string, mac: boolean): Parsed<Stroke> {
@@ -103,7 +103,7 @@ function modifiers(stroke: Stroke, token: string, mac: boolean) {
   return true;
 }
 
-/** T3 Code's parseKeybindingShortcut, with gpui's names for the key. */
+/** T3 Code's parseKeybindingShortcut, with ADE's names for the key. */
 function parsePlus(lower: string, mac: boolean): Stroke | null {
   const tokens = lower.split("+").map((token) => token.trim());
   let trailing = 0;
@@ -127,7 +127,7 @@ function parsePlus(lower: string, mac: boolean): Stroke | null {
   return stroke;
 }
 
-/** gpui's Keystroke::parse for one stroke. */
+/** One stroke in ADE's words, joined by dashes. */
 function parseDash(lower: string, mac: boolean, original: string): Parsed<Stroke> {
   const parts = lower.split("-");
   // `cmd--` ends in an empty part: the key is the minus itself.
@@ -168,8 +168,8 @@ export function t3Key(stroke: Stroke, mac: boolean) {
   return [...parts, T3_KEY_NAMES[stroke.key] ?? stroke.key].join("+");
 }
 
-/** The stroke in gpui's words and order (Keystroke::unparse), as the gpui ADE writes one. */
-export function gpuiKey(stroke: Stroke, platform: "mac" | "windows" | "linux") {
+/** The stroke in ADE's words and order, joined by dashes. */
+export function dashKey(stroke: Stroke, platform: "mac" | "windows" | "linux") {
   const meta = platform === "mac" ? "cmd" : platform === "windows" ? "win" : "super";
   const parts = [stroke.ctrl && "ctrl", stroke.alt && "alt", stroke.meta && meta, stroke.shift && "shift"].filter(
     Boolean,
@@ -338,7 +338,7 @@ export function whensOverlap(a: WhenNode | undefined, b: WhenNode | undefined, p
 
 // --- Rules ------------------------------------------------------------------------------------------------------
 
-/** Where a rule comes from: the defaults, an item of T3 Code's array, or a command's entry in the gpui object. */
+/** Where a rule comes from: the defaults, an item of T3 Code's array, or a command's entry in the object. */
 export type RuleOrigin =
   | { kind: "default" }
   | { kind: "array"; index: number }
@@ -368,7 +368,7 @@ export type RuleCommand = {
   id: string;
   key: string | null;
   alternates?: readonly string[];
-  /** A gpui key context such as `!Terminal && !Editor`, or a T3 Code condition. */
+  /** A key context such as `!Terminal && !Editor`, or a T3 Code condition. */
   context?: string;
   when?: string;
 };
@@ -445,7 +445,7 @@ export function defaultRules({ commands, mac }: RuleContext): KeyRule[] {
 export type CustomRules = {
   /** The file's rules that bind a key, in the file's order. */
   rules: KeyRule[];
-  /** The commands the file sets, whose default keys it replaces: T3 Code's merge, and gpui's override or null. */
+  /** The commands the file sets, whose default keys it replaces: T3 Code's merge, and the object's key or null. */
   customized: Set<string>;
   issues: KeyIssue[];
 };
@@ -537,7 +537,7 @@ export function customRules(document: KeyDocument, context: RuleContext): Custom
       customized.add(command);
       continue;
     }
-    // gpui's override: the command keeps its own context on its new key, and a key that does not parse leaves it none.
+    // The object's key: the command keeps its own context on its new key, and a key that does not parse leaves it none.
     if (typeof value === "string") {
       customized.add(command);
       const parsed = parseKey(value, context.mac);
@@ -586,7 +586,7 @@ export function customRules(document: KeyDocument, context: RuleContext): Custom
         return;
       }
       valid = true;
-      // A rule without a condition keeps the command's own, as gpui's override does.
+      // A rule without a condition keeps the command's own, as a plain key does.
       const when = fields.when === undefined ? defaultWhen : checked.value.when;
       rules.push({ command, ...checked.value, when, origin: { kind: "object", id: name, index: at } });
     });
@@ -711,7 +711,7 @@ function checkInput(input: RuleInput, context: RuleContext): Parsed<KeyRule> {
   return { ok: true, value: { command: input.command, ...checked.value, origin: { kind: "default" } } };
 }
 
-/** A command's rules in the gpui object, as `{key, when}`; a rule without a condition keeps the command's own. */
+/** A command's rules in the object, as `{key, when}`; a rule without a condition keeps the command's own. */
 type ObjectRule = { key: string; when?: string };
 
 function objectRules(value: unknown): ObjectRule[] | null {
@@ -728,7 +728,7 @@ function objectRules(value: unknown): ObjectRule[] | null {
   return rules;
 }
 
-/** Whether a rule's condition is the command's own, which the gpui object leaves unwritten. */
+/** Whether a rule's condition is the command's own, which the object leaves unwritten. */
 function inherits(when: string, defaultWhen: WhenNode | undefined) {
   const parsed = parseWhen(when);
   if (!parsed) return false;
@@ -736,8 +736,8 @@ function inherits(when: string, defaultWhen: WhenNode | undefined) {
 }
 
 /**
- * The entry for a command's rules in the gpui object: one key under the command's own condition stays the plain text
- * gpui reads, more keys or another condition the newer list, and none the null that unassigns it.
+ * The entry for a command's rules in the object: one key under the command's own condition stays the plain text
+ * 0.1.138 reads, more keys or another condition the newer list, and none the null that unassigns it.
  */
 function objectValue(rules: readonly ObjectRule[], defaultWhen: WhenNode | undefined) {
   const plain = rules.map((rule) =>
@@ -748,8 +748,8 @@ function objectValue(rules: readonly ObjectRule[], defaultWhen: WhenNode | undef
   return plain;
 }
 
-/** Whether the gpui ADE reads this document: an object of keys and nulls, which it parses strictly. */
-export function gpuiReads(document: KeyDocument) {
+/** Whether Agent 0.1.138 and older read this document: an object of keys and nulls, which they parse strictly. */
+export function oldAgentReads(document: KeyDocument) {
   if (document.format === "missing") return true;
   if (document.format !== "object") return false;
   return Object.values(document.value).every((value) => value === null || typeof value === "string");
@@ -769,7 +769,7 @@ function setEntry(object: Record<string, unknown>, id: string, value: unknown) {
   return next;
 }
 
-/** The rules a command has in the gpui object now: its entry's, or its defaults while it has none. */
+/** The rules a command has in the object now: its entry's, or its defaults while it has none. */
 function currentObjectRules(
   object: Record<string, unknown>,
   command: string,
@@ -849,13 +849,13 @@ export function upsertRule(state: KeyState, context: RuleContext, input: RuleInp
   );
   // An empty condition is no condition, as in T3 Code; the object says so with `true` where the command has its own.
   const when = whenText ?? (defaultWhen ? "true" : undefined);
-  // In gpui's words, which gpui's own parser reads, whatever spelling the editor had.
-  const key = gpuiKey(rule.stroke, context.mac ? "mac" : "linux");
+  // In ADE's words, which 0.1.138 reads too, whatever spelling the editor had.
+  const key = dashKey(rule.stroke, context.mac ? "mac" : "linux");
   const next = [...kept, { key, ...(when !== undefined ? { when } : {}) }];
   return { ok: true, value: setEntry(object, rule.command, objectValue(next, defaultWhen)) };
 }
 
-/** Whether `replace`, a rule the editor shows, is the `index`th of the command's rules in the gpui object. */
+/** Whether `replace`, a rule the editor shows, is the `index`th of the command's rules in the object. */
 function objectRuleIs(
   replace: KeyRule,
   command: string,
@@ -894,7 +894,7 @@ export function removeRule(state: KeyState, context: RuleContext, target: KeyRul
   };
 }
 
-/** Leaves the command without this key: T3 Code writes the rule again with `when: false`, gpui's file drops it or nulls the command. */
+/** Leaves the command without this key: T3 Code writes the rule again with `when: false`, the object drops it or nulls the command. */
 export function unassignRule(state: KeyState, context: RuleContext, target: KeyRule): Edit {
   const document = writable(state.document);
   if (!document.ok) return document;
@@ -916,8 +916,8 @@ export function unassignRule(state: KeyState, context: RuleContext, target: KeyR
 }
 
 /**
- * Gives a command exactly `key` under its own condition, or no key for null: what the shortcut sheet saves. The gpui
- * object keeps the plain text or null gpui reads; T3 Code's array drops the command's rules for one in their place.
+ * Gives a command exactly `key` under its own condition, or no key for null: what the shortcut sheet saves. The
+ * object keeps the plain text or null 0.1.138 reads; T3 Code's array drops the command's rules for one in their place.
  */
 export function setCommandKey(state: KeyState, context: RuleContext, command: string, key: string | null): Edit {
   const document = writable(state.document);

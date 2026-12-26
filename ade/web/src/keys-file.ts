@@ -1,7 +1,7 @@
 // `~/.agents/app/keybindings.json` as the window reads and writes it: the app's `keybinding_file`,
 // `write_keybinding_file` and `open_keybinding_file`, and its `keybindings-changed` event after any change on disk,
 // as T3 Code's server watches its file. An app without them, older or the paired phone, still lists the keys of the
-// gpui ADE's object through `keybindings`, and the shortcut sheet then saves through its `set_keybinding`.
+// object through `keybindings`, and the shortcut sheet then saves through its `set_keybinding`.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";

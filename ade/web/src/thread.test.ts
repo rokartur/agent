@@ -32,7 +32,7 @@ const fold = (events: Event[], at = (ix: number) => ix) =>
     events.map((event, ix) => ({ at: at(ix), event })),
   ).rows;
 
-/** Each row as one line, the way the gpui tests list a thread. */
+/** Each row as one line. */
 const shown = (rows: Row[]) =>
   rows.map((row) => {
     switch (row.kind) {

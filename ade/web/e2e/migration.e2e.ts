@@ -685,7 +685,7 @@ test("the editor recovers an unresolved edit after process loss and keeps both v
 });
 
 for (const version of readdirSync(fixtures)) {
-  test(`a gpui ${version} store survives compaction, interrupted writes, and restoring a backup alongside CLI data`, async ({
+  test(`a ${version} store survives compaction, interrupted writes, and restoring a backup alongside CLI data`, async ({
     launch,
   }) => {
     const home = newHome();
@@ -799,7 +799,7 @@ for (const version of readdirSync(fixtures)) {
     expect(git("worktree", "list", "--porcelain").toString()).toContain(worktree.replaceAll("\\", "/"));
   });
 
-  test(`a gpui ${version} store opens with its transcript and keeps device data`, async ({ launch }) => {
+  test(`a ${version} store opens with its transcript and keeps device data`, async ({ launch }) => {
     const home = newHome();
     const root = join(home, ".agents", "app");
     cpSync(join(fixtures, version), root, { recursive: true });

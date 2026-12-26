@@ -86,8 +86,8 @@ export function ShortcutSheet({
     onClear: () => setRecording(null),
   });
 
-  // Saved into keybindings.json as it is on disk at the click, so an edit made there by hand meanwhile stays: the gpui
-  // object keeps the key or null gpui reads, T3 Code's array a rule. An app from before keybinding_file saves the
+  // Saved into keybindings.json as it is on disk at the click, so an edit made there by hand meanwhile stays: the
+  // object keeps the key or null 0.1.138 reads, T3 Code's array a rule. An app from before keybinding_file saves the
   // object's line through set_keybinding.
   const save = async (id: CommandId, key: string | null, isDefault: boolean) => {
     const strokes = isDefault ? defaultStrokes(id, context) : key ? [parse(key)!] : [];

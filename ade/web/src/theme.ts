@@ -4,7 +4,7 @@ export type Appearance = "system" | "light" | "dark";
 
 type KitTheme = { mode: "light" | "dark"; colors: Record<string, string> };
 
-// The kit tokens an imported theme sets (ade/src/ui/themes.rs writes them) and the @rokartur/ui variables they become.
+// The kit tokens an imported theme sets (0.1.138 and older write them) and the @rokartur/ui variables they become.
 const VARIABLES: [kit: string, css: string][] = [
   ["background", "--background"],
   ["foreground", "--foreground"],

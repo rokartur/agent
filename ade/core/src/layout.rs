@@ -1,10 +1,10 @@
 //! The window's panes as a plain tree: groups of tabs in splits, in the center and three docks. The index keeps it as
-//! its layout record; a record the gpui ADE wrote (its kit's `DockAreaState`, version 1) reads into the same tree.
+//! its layout record; a record Agent 0.1.138 and older wrote (version 1) reads into the same tree.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Native tree version. The legacy window projects this into its v1 reader without replacing the saved tree.
+/// Native tree version; Agent 0.1.138 and older wrote 1.
 const VERSION: u64 = 2;
 /// Only new layouts use the panel defaults. Saved sizes survive migration.
 const RIGHT_WIDTH: u32 = 540;
@@ -119,56 +119,13 @@ impl Default for Layout {
 }
 
 impl Layout {
-    /// The layout a record holds: this app's own, or one the gpui ADE wrote. None for one neither reads.
+    /// The layout a record holds: this app's own, or one 0.1.138 and older wrote. None for one neither reads.
     pub fn read(record: &Value) -> Option<Layout> {
         match record["version"].as_u64() {
             Some(VERSION) => serde_json::from_value(record["layout"].clone()).ok(),
-            Some(1) => from_gpui(record),
+            Some(1) => from_v1(record),
             _ => None,
         }
-    }
-
-    /// Adapt the saved tree to the legacy window in memory. Keep v1 records intact, including kit-specific fields.
-    /// The store refuses a v1 write over a v2 record, which keeps views only the newer window can display.
-    pub fn for_gpui(record: Value) -> Option<Value> {
-        use serde_json::json;
-        if record["version"].as_u64() == Some(1) {
-            return Some(record);
-        }
-        let layout = Self::read(&record)?.retaining(&|tab| matches!(tab, Tab::Chat | Tab::Diff | Tab::Files | Tab::Overview | Tab::Lane { .. } | Tab::Terminal { .. }));
-        fn panel(node: Node) -> Value {
-            match node {
-                Node::Tabs { tabs, active } => {
-                    let children: Vec<_> = tabs
-                        .into_iter()
-                        .map(|tab| {
-                            let (name, data) = match tab {
-                                Tab::Chat => ("Chat", Value::Null),
-                                Tab::Diff => ("Diff", Value::Null),
-                                Tab::Files => ("Files", Value::Null),
-                                Tab::Overview => ("Overview", Value::Null),
-                                Tab::Terminal { terminal } => ("Terminal", json!({ "terminal": terminal })),
-                                Tab::Lane { session } => ("Lane", json!({ "session": session })),
-                                _ => unreachable!("only legacy views retained"),
-                            };
-                            json!({"panel_name":name, "info":{"panel":data}, "children":[]})
-                        })
-                        .collect();
-                    json!({"panel_name":"TabPanel","info":{"tabs":{"active_index":active}},"children":children})
-                }
-                Node::Split { axis, sizes, children } => {
-                    let children: Vec<_> = children.into_iter().map(panel).collect();
-                    json!({"panel_name":"StackPanel","info":{"stack":{"axis":usize::from(axis == Axis::Column),"sizes":sizes}},"children":children})
-                }
-            }
-        }
-        let dock = |dock: Dock, placement: &str| json!({"panel":panel(dock.node),"size":dock.size,"open":dock.open,"placement":placement});
-        Some(json!({
-            "version":1, "center":panel(layout.center),
-            "left_dock":layout.left.map(|d|dock(d,"left")),
-            "right_dock":layout.right.map(|d|dock(d,"right")),
-            "bottom_dock":layout.bottom.map(|d|dock(d,"bottom")),
-        }))
     }
 
     pub fn record(&self) -> Value {
@@ -278,23 +235,23 @@ fn first_group(node: &mut Node) -> &mut Vec<Tab> {
     }
 }
 
-/// The gpui kit's `DockAreaState`: `center` and `left_dock`, `right_dock`, `bottom_dock` of `{panel, size, open}`,
+/// The record of 0.1.138 and older: `center` and `left_dock`, `right_dock`, `bottom_dock` of `{panel, size, open}`,
 /// each panel `{panel_name, info, children}` where `info` is `{"tabs": {"active_index"}}`, `{"stack": {"sizes",
 /// "axis"}}` (axis 0 is a row) or `{"panel": <the tab's own state>}`.
-fn from_gpui(record: &Value) -> Option<Layout> {
+fn from_v1(record: &Value) -> Option<Layout> {
     let dock = |key: &str| {
         let dock = record.get(key).filter(|dock| !dock.is_null())?;
-        Some(Dock { node: gpui_node(&dock["panel"]).unwrap_or(Node::Tabs { tabs: Vec::new(), active: 0 }), size: dock["size"].as_f64()?.round() as u32, open: dock["open"].as_bool()? })
+        Some(Dock { node: v1_node(&dock["panel"]).unwrap_or(Node::Tabs { tabs: Vec::new(), active: 0 }), size: dock["size"].as_f64()?.round() as u32, open: dock["open"].as_bool()? })
     };
-    Some(Layout { center: gpui_node(&record["center"])?, left: dock("left_dock"), right: dock("right_dock"), bottom: dock("bottom_dock") })
+    Some(Layout { center: v1_node(&record["center"])?, left: dock("left_dock"), right: dock("right_dock"), bottom: dock("bottom_dock") })
 }
 
-fn gpui_node(panel: &Value) -> Option<Node> {
+fn v1_node(panel: &Value) -> Option<Node> {
     let children = || panel["children"].as_array().into_iter().flatten();
     let info = &panel["info"];
     if let Some(tabs) = info.get("tabs") {
         let active = tabs["active_index"].as_u64().unwrap_or(0) as usize;
-        let read: Vec<Option<Tab>> = children().map(gpui_tab).collect();
+        let read: Vec<Option<Tab>> = children().map(v1_tab).collect();
         let dropped_before = read.iter().take(active).filter(|tab| tab.is_none()).count();
         let tabs: Vec<Tab> = read.into_iter().flatten().collect();
         let active = (active - dropped_before).min(tabs.len().saturating_sub(1));
@@ -303,14 +260,14 @@ fn gpui_node(panel: &Value) -> Option<Node> {
     if let Some(stack) = info.get("stack") {
         let axis = if stack["axis"].as_u64() == Some(1) { Axis::Column } else { Axis::Row };
         let sizes = stack["sizes"].as_array().into_iter().flatten().map(|size| size.as_f64().unwrap_or(1.).round() as u32).collect();
-        return Some(Node::Split { axis, sizes, children: children().filter_map(gpui_node).collect() });
+        return Some(Node::Split { axis, sizes, children: children().filter_map(v1_node).collect() });
     }
     // A lone panel where a group was expected.
-    gpui_tab(panel).map(|tab| Node::Tabs { tabs: vec![tab], active: 0 })
+    v1_tab(panel).map(|tab| Node::Tabs { tabs: vec![tab], active: 0 })
 }
 
-/// A browser tab is not restored, as in the gpui ADE: it would start a web view before anything asked for one.
-fn gpui_tab(panel: &Value) -> Option<Tab> {
+/// A browser tab is not restored: it would start a web view before anything asked for one.
+fn v1_tab(panel: &Value) -> Option<Tab> {
     let state = &panel["info"]["panel"];
     let text = |key: &str| state[key].as_str().map(String::from);
     match panel["panel_name"].as_str()? {
@@ -337,28 +294,14 @@ mod tests {
         json!({"panel_name": name, "info": {"panel": null}, "children": []})
     }
 
-    /// The record of `a_layout_with_two_splits_and_a_focused_tab_comes_back_after_a_reopen` in `store.rs`, as the gpui
-    /// ADE writes it, with a lane and a browser tab beside the chat.
-    fn gpui_record() -> Value {
+    /// The record of `a_layout_with_two_splits_and_a_focused_tab_comes_back_after_a_reopen` in `store.rs`, as Agent
+    /// 0.1.138 writes it, with a lane and a browser tab beside the chat.
+    fn v1_record() -> Value {
         let terminal = json!({"panel_name": "Terminal", "info": {"panel": {"terminal": "0123-shell-1"}}, "children": []});
         let lane = json!({"panel_name": "Lane", "info": {"panel": {"session": "second"}}, "children": []});
         let right = json!({"panel_name": "StackPanel", "info": {"stack": {"sizes": [300.0, 200.0], "axis": 1}}, "children": [tabs(1, vec![tab("Diff"), tab("Files")]), tabs(0, vec![terminal])]});
         let center = json!({"panel_name": "StackPanel", "info": {"stack": {"sizes": [700.0, 500.0], "axis": 0}}, "children": [tabs(1, vec![tab("Browser"), tab("Chat"), lane]), right]});
         json!({"version": 1, "center": center, "bottom_dock": {"panel": tabs(0, Vec::new()), "placement": "Bottom", "size": 240.0, "open": false}})
-    }
-
-    #[test]
-    fn legacy_reader_maps_nested_splits_and_keeps_the_source_version() {
-        let v1 = gpui_record();
-        assert_eq!(Layout::for_gpui(v1.clone()), Some(v1.clone()));
-        let mut layout = Layout::read(&v1).unwrap();
-        layout.left = Some(Dock { node: Node::Tabs { tabs: vec![Tab::Overview], active: 0 }, size: 252, open: true });
-        let saved = layout.record();
-        let projected = Layout::for_gpui(saved.clone()).unwrap();
-        assert_eq!(Layout::read(&projected), Some(layout));
-        assert_eq!(projected["bottom_dock"]["placement"], "bottom");
-        assert_eq!(saved["version"], VERSION);
-        assert!(Layout::for_gpui(json!({"version":3})).is_none());
     }
 
     #[test]
@@ -424,8 +367,8 @@ mod tests {
     }
 
     #[test]
-    fn a_layout_the_gpui_ade_wrote_reads_with_its_splits_tabs_and_docks() {
-        let layout = Layout::read(&gpui_record()).expect("the gpui record did not read");
+    fn a_layout_agent_0_1_138_wrote_reads_with_its_splits_tabs_and_docks() {
+        let layout = Layout::read(&v1_record()).expect("the version 1 record did not read");
         let group = |tabs: Vec<Tab>, active| Node::Tabs { tabs, active };
         let expected = Node::Split {
             axis: Axis::Row,
@@ -441,20 +384,20 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_layout_reads_back_and_the_gpui_ade_skips_it() {
-        let layout = Layout::read(&gpui_record()).unwrap();
+    fn a_saved_layout_reads_back_and_agent_0_1_138_skips_it() {
+        let layout = Layout::read(&v1_record()).unwrap();
         assert_eq!(Layout::read(&layout.record()), Some(layout.clone()));
-        assert_eq!(layout.record()["version"], json!(2), "the gpui ADE reads version 1 only");
+        assert_eq!(layout.record()["version"], json!(2), "0.1.138 reads version 1 only");
         assert_eq!(Layout::read(&json!({"version": 3})), None);
     }
 
     #[test]
     fn restoring_drops_gone_lanes_and_terminals_and_puts_back_the_popped_out_chat() {
-        let layout = Layout::read(&gpui_record()).unwrap();
+        let layout = Layout::read(&v1_record()).unwrap();
         let restored = layout.clone().restored(|session| session == "second", |_| false);
         assert_eq!(restored.lanes(), vec!["second".to_string()]);
         assert!(!restored.contains(&Tab::Terminal { terminal: "0123-shell-1".into() }));
-        assert!(restored.contains(&Tab::Overview), "the overview the gpui layout lacked is back");
+        assert!(restored.contains(&Tab::Overview), "the overview the old layout lacked is back");
         let Node::Split { children, .. } = &restored.center else { panic!("the center lost its split: {:?}", restored.center) };
         assert_eq!(children[1], Node::Tabs { tabs: vec![Tab::Diff, Tab::Files], active: 1 }, "the emptied terminal group stayed");
 

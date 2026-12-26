@@ -242,8 +242,8 @@ pub fn reduces_motion() -> bool {
 
 static ANIMATION_CHANGED: OnceLock<async_channel::Sender<()>> = OnceLock::new();
 
-/// Sends `()` on each change of a system setting, the animation one among them. gpui's windows pass WM_SETTINGCHANGE on only for the theme, so
-/// a hidden top-level window of ADE's own, on a thread of its own, takes the broadcast.
+/// Sends `()` on each change of a system setting, the animation one among them. A hidden
+/// top-level window of ADE's own, on a thread of its own, takes the broadcast.
 pub fn observe_animation_setting(changed: async_channel::Sender<()>) {
     if ANIMATION_CHANGED.set(changed).is_err() {
         return;

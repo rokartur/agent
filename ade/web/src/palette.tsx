@@ -54,7 +54,7 @@ const TITLES = {
   search: "Search the files",
   found: "Search the sessions",
 };
-/** How long typing pauses before a search runs, as in the gpui ADE. */
+/** How long typing pauses before a search runs. */
 const SEARCH_DELAY_MS = 150;
 
 export function Palette({

@@ -11,8 +11,7 @@ const MIRRORED = "matrix(-1 0 0 1 24 0)";
 const TURNED_LEFT = "rotate(-90 12 12)";
 const TURNED_RIGHT = "rotate(90 12 12)";
 
-// The Lucide name, the Iconly file and the transform that turns an Iconly icon into its mirrored or turned twin. The
-// Light rows are the table of ade/src/ui/icons.rs.
+// The Lucide name, the Iconly file and the transform that turns an Iconly icon into its mirrored or turned twin.
 export const ICONLY = {
   "a-large-small": ["Light/Editor/Type.svg"],
   "archive-restore": ["Light/Arrow Actions/Unarchive.svg"],
@@ -419,7 +418,7 @@ export const KIT = {
   IconX: "close",
 } satisfies Record<string, IconName>;
 
-// Names Lucide lacks: the gpui kit's own icons and the composer's modes.
+// Names Lucide lacks: the window's own icons and the composer's modes.
 const LUCIDE_TWINS: Partial<Record<IconName, string>> = {
   close: "x",
   dash: "minus",

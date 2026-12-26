@@ -28,7 +28,7 @@ import { Icon, SurfaceGlyph } from "./icon";
 import { brandOf, ProviderMark } from "./usage-mark";
 import type { ConfigOption } from "./ipc";
 
-/** The keys that step a picker to its next choice, as in the gpui ADE. */
+/** The keys that step a picker to its next choice. */
 export const PICKER_SHORTCUTS: Record<string, string> = {
   mode: "mod+shift+a",
 };

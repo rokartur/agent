@@ -1,5 +1,5 @@
 // The window-free rules of forks and side chats (plans/ade-t3-evidence/side-chat.md: SC-04, SC-21, SC-22, SC-33,
-// SC-41, SC-43), against T3 Code 0.1.18's `sideThread.ts` and the GPUI composer's `side_question`.
+// SC-41, SC-43), against T3 Code 0.1.18's `sideThread.ts` and 0.1.138's `side_question`.
 import { describe, expect, it } from "vitest";
 import type { Related, Relations } from "./side-chat-bindings";
 import {

@@ -1,5 +1,4 @@
-// The keep awake button of the sidebar's footer, the one ADE's native footer has (`render_sidebar_footer` in
-// ade/src/main.rs): pressed while `keep_awake` is on and warm while the app holds the computer awake. A click flips
+// The keep awake button of the sidebar's footer: pressed while `keep_awake` is on and warm while the app holds the computer awake. A click flips
 // the setting, and the app takes or drops the hold at once; the hold itself ends with the last turn or the window.
 import { cn } from "cn";
 import { useEffect, useState } from "react";

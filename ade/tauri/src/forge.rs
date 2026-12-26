@@ -71,7 +71,7 @@ pub enum ForgeScope {
     Project(String),
 }
 
-/// A row of the list, with what the gpui ADE's row shows worked out here.
+/// A row of the list, with what it shows worked out here.
 #[derive(Debug, Serialize, specta::Type)]
 pub struct ForgeRow {
     pub number: u64,

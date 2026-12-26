@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 
 /// A side chat's title until its agent names it, as T3 Code's.
 pub const SIDE_TITLE: &str = "Side chat";
-/// The history a summary reads, in bytes: GPUI's `fork_with_summary`.
+/// The history a summary reads, in bytes.
 pub const SUMMARY_BUDGET: usize = 64_000;
 /// A quote larger than this is not a draft a person would send.
 pub const QUOTE_LIMIT: usize = 100_000;
@@ -133,7 +133,7 @@ pub fn draft_of(quote: Option<String>) -> Result<String, String> {
     Ok(quote)
 }
 
-/// What a summary asks the source's agent, in GPUI's words. Empty when the conversation holds nothing to summarize.
+/// What a summary asks the source's agent. Empty when the conversation holds nothing to summarize.
 pub fn summary_ask(records: &[Record]) -> String {
     let history = event::history(event::since_fresh(records).iter().map(|record| &record.event), SUMMARY_BUDGET);
     if history.is_empty() {

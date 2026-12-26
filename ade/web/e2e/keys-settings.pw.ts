@@ -172,7 +172,7 @@ test("a row is T3 Code's: its title over its condition, its key as caps, and its
   await expectAccessible(page);
 });
 
-test("a recorded key is drafted with T3 Code's conflict warning, saved in gpui's words, and Reset to default takes it back", async ({
+test("a recorded key is drafted with T3 Code's conflict warning, saved in the file's words, and Reset to default takes it back", async ({
   page,
 }) => {
   const settings = await open(page);
@@ -292,7 +292,7 @@ test("Add keybinding is T3 Code's: a command picker open to a search, no command
     });
   await expect(draft).toHaveCount(0);
   await expect(row(settings, "ade::ToggleSidebar")).toHaveCount(2);
-  await expect(settings.getByText(/^The gpui ADE reads only a key or null for each command/)).toBeVisible();
+  await expect(settings.getByText(/^Agent 0\.1\.138 and older read only a key or null for each command/)).toBeVisible();
 });
 
 test("a hand edit made meanwhile stays: Save works out the edit again on the file as it is now", async ({ page }) => {

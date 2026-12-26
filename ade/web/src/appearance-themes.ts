@@ -1,6 +1,6 @@
 // Themes as data (T3-145): the built-ins, the colors a theme may hold, and reading a theme from a file: Agent's own,
 // T3 Code's, a VS Code theme or a Ghostty one. A theme is a palette of @rokartur/ui tokens for light, dark or both,
-// the same tokens `ade/src/ui/themes.rs` writes for an imported VS Code or Ghostty theme, so an older imported theme
+// the same tokens 0.1.138 and older wrote for an imported VS Code or Ghostty theme, so an older imported theme
 // is still one this reads.
 import { sanitizeCss } from "./appearance-css";
 
@@ -516,7 +516,7 @@ function fromVsCode(file: Record<string, unknown>, notes: string[], stem?: strin
 
 // ---- Ghostty ---------------------------------------------------------------------------------------------------
 // A Ghostty theme is a terminal's: a background, a text color, a selection and sixteen colors by number. As in
-// `ade/src/ui/themes.rs`, the interface is made of the first two, with every grey of the app's own palette put at the
+// 0.1.138, the interface is made of the first two, with every grey of the app's own palette put at the
 // same place between them, and red, green, yellow and blue of the sixteen are danger, success, warning and info.
 
 type Channels = readonly [red: number, green: number, blue: number];

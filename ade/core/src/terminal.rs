@@ -420,8 +420,7 @@ pub struct PeerMessage {
 static PEER_MESSAGES: Mutex<Option<async_channel::Sender<PeerMessage>>> = Mutex::new(None);
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    // cargo test runs each test's app on its own thread; a shared sender let one app close another's channel from
-    // the wrong thread, which gpui's test scheduler aborts on ("local task dropped by a thread that didn't spawn it").
+    // cargo test runs each test on its own thread; a shared sender would let one test close another's channel.
     static PEER_MESSAGES: Mutex<Option<async_channel::Sender<PeerMessage>>> = const { Mutex::new(None) };
 }
 /// As in `agent/peers.rs`: about a million characters.

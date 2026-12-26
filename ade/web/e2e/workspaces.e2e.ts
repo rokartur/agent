@@ -721,7 +721,7 @@ test("PRJ-09: workspace picker and attachment control align on a wide card", asy
   await app.quit();
 });
 
-test("PRJ-09: explicit GPUI picker bindings take priority over conflicting T3 defaults", async ({ launch }) => {
+test("PRJ-09: explicit picker bindings of 0.1.138 take priority over conflicting T3 defaults", async ({ launch }) => {
   const home = newHome(),
     dir = join(home, "repo");
   repository(dir);

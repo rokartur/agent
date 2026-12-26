@@ -1298,7 +1298,7 @@ function SetupLog({ blocked, lines }: { blocked: boolean; lines: string[] }) {
 
 type TurnStatus = "permission" | "question" | "working" | "needs_you" | "failed" | "idle";
 
-/** What a screen reader says when the shown session's status turns from `before` to `after`, as the gpui ADE does. */
+/** What a screen reader says when the shown session's status turns from `before` to `after`. */
 export function announcement(before: TurnStatus, after: TurnStatus) {
   if (after === before) return null;
   if (after === "permission") return "Needs approval";

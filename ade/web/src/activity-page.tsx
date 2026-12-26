@@ -1,4 +1,4 @@
-// GPUI's Activity shows one entry per session. T3's inbox keeps the filter and cursor when returning from a reply.
+// One entry per session, as in 0.1.138. T3's inbox keeps the filter and cursor when returning from a reply.
 import { Button } from "@rokartur/ui/button";
 import {
   EmptyStateBody,

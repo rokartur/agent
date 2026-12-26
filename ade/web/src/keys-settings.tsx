@@ -40,7 +40,7 @@ import {
 } from "./keys";
 import { T3_COMMAND_ALIASES } from "./keys-aliases";
 import { editKeyFile, useKeyFile, useKeyFileReload } from "./keys-file";
-import { gpuiReads, parseKey, parseWhen, t3Key, whenError, type Edit, type KeyState } from "./keys-rules";
+import { oldAgentReads, parseKey, parseWhen, t3Key, whenError, type Edit, type KeyState } from "./keys-rules";
 import {
   conflictText,
   draftConflicts,
@@ -527,10 +527,10 @@ export function KeybindingsSettings() {
             {state.issues.length > 3 && <p>{t("{count} more problems.", { count: state.issues.length - 3 })}</p>}
           </div>
         )}
-        {!broken && !gpuiReads(state.document) && (
+        {!broken && !oldAgentReads(state.document) && (
           <p role="status" className="px-3 text-xs text-secondary">
             {t(
-              "The gpui ADE reads only a key or null for each command: while keybindings.json holds rules with conditions, it keeps its default keys.",
+              "Agent 0.1.138 and older read only a key or null for each command: while keybindings.json holds rules with conditions, they keep their default keys.",
             )}
           </p>
         )}

@@ -1036,7 +1036,7 @@ pub fn issue_create(cli: &Cli, dir: &Path, provider: Provider, input: &ForgeIssu
     Ok(ForgeOutcome::made(format!("Filed {}.", if url.is_empty() { "the issue" } else { &url }), url))
 }
 
-/// The row facts the list shows, worked out as the gpui ADE's row does.
+/// The row facts the list shows.
 pub fn checks_word(item: &Value) -> String {
     let (running, passed, failed) = forge::tally(&item["statusCheckRollup"]);
     match (running, failed) {

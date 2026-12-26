@@ -8,7 +8,7 @@ import { frameIntervals, percentile } from "./streams";
 const OPTIONS = { fontSize: 13, cols: 120, rows: 40, scrollback: 6_000 };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// 10 MB/s of colored compiler lines for 5 s, as the gpui app's `--bench-terminal` prints.
+// 10 MB/s of colored compiler lines for 5 s.
 const FLOOD = `
 import sys, time
 line = "\\x1b[1;32m   Compiling\\x1b[0m crate-%05d v0.1.0 (/work/crates/crate) \\x1b[33mwarning\\x1b[0m: unused variable\\r\\n"

@@ -36,7 +36,7 @@ export const T3_COMMAND_ALIASES: Readonly<Record<string, string>> = {
   "composer.host": "ade::EnvironmentPicker",
   "composer.cycleHost": "ade::CycleHost",
   // The original ADE shortcuts clash with composer.branch and threadPanel.toggle.
-  // Import explicit GPUI bindings without changing either default in this window.
+  // Import explicit bindings of 0.1.138 without changing either default in this window.
   "ade::PickWorkspace": "ade::ChooseWorkspace",
   "ade::PickBranch": "ade::BaseBranch",
   "composer.workspace": "ade::CycleWorkspace",

@@ -159,7 +159,7 @@ import {
   terminalRunning,
 } from "./terminal-view";
 
-/** How long cmd-q is held to quit while a turn runs, as in the gpui ADE. */
+/** How long cmd-q is held to quit while a turn runs. */
 const QUIT_HOLD_MS = 1200;
 const SAVE_DELAY_MS = 300;
 const FloatingBrowser = lazy(() => import("./floating-browser"));

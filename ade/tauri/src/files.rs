@@ -10,7 +10,7 @@ use ade_core::store::{self, EditorDrafts, Store};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-/// Past this a file does not open in the editor (the gpui ADE's `EDITOR_LIMIT`).
+/// Past this a file does not open in the editor.
 const EDITOR_LIMIT: u64 = 4 << 20;
 
 #[derive(Debug, Serialize, specta::Type)]

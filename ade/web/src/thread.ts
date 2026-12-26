@@ -1,5 +1,4 @@
-// The transcript's rows, folded from a session's records the way the gpui ADE's `ThreadView::apply_one` folds them
-// (ade/src/ui/thread.rs). Which rows are open, and how far streamed text is revealed, live in the view.
+// The transcript's rows, folded from a session's records. Which rows are open, and how far streamed text is revealed, live in the view.
 import { mentionRanges } from "./composer-tokens";
 import type {
   AgentMember,

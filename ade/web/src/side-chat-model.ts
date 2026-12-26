@@ -1,6 +1,6 @@
 // The rules of forks and side chats that need no window: where one opens, what `/btw` and `/side` ask, what a fork
 // keeps, how a side chat is named in its source's next message. T3 Code's `sideThread.ts` and `useSideChat.ts`, and
-// the GPUI window's `side_question`; `ade/tauri/src/branches.rs` decides everything that is written.
+// 0.1.138's `side_question`; `ade/tauri/src/branches.rs` decides everything that is written.
 import type { BranchKind, Related, Relations } from "./side-chat-bindings";
 
 /** Where a click opens a subagent, a side chat or a fork: T3 Code's `SideThreadOpenTarget`. */
@@ -36,7 +36,7 @@ export function openIntentOf(
 }
 
 /**
- * The question of a `/btw` or `/side` prompt, as the GPUI composer's `side_question` reads it: the command is the
+ * The question of a `/btw` or `/side` prompt, as 0.1.138 reads it: the command is the
  * whole first word. Empty for the bare command, which opens a side chat without asking; null for any other text.
  */
 export function sideQuestion(text: string): string | null {

@@ -1,5 +1,5 @@
 // The rules behind the window's keys, against T3 Code's at 3f4e5a2 (packages/shared/src/keybindings.ts,
-// apps/server/src/keybindings.ts, apps/web/src/keybindings.ts) and the gpui ADE's keybindings.json.
+// apps/server/src/keybindings.ts, apps/web/src/keybindings.ts) and 0.1.138's keybindings.json.
 import { describe, expect, test } from "vitest";
 import { COMMANDS } from "./keys";
 import {
@@ -10,8 +10,8 @@ import {
   effectiveStrokes,
   evaluateWhen,
   formatWhen,
-  gpuiKey,
-  gpuiReads,
+  dashKey,
+  oldAgentReads,
   keyState,
   MAX_KEYBINDINGS_COUNT,
   parseKey,
@@ -60,7 +60,7 @@ const read =
   (name: string) =>
     truths.includes(name);
 const bound = (rules: readonly KeyRule[], id: string) =>
-  rules.filter((rule) => rule.command === id).map((rule) => gpuiKey(rule.stroke, "linux"));
+  rules.filter((rule) => rule.command === id).map((rule) => dashKey(rule.stroke, "linux"));
 
 describe("keys", () => {
   test("T3 Code's spelling: mod is the platform key, mod++ the plus key, space and esc named", () => {
@@ -77,7 +77,7 @@ describe("keys", () => {
     expect(key("Mod+Shift+K")).toEqual(stroke("k", { ctrl: true, shift: true }));
   });
 
-  test("gpui's spelling: secondary, cmd-- for the minus key, and the plus key after a dash", () => {
+  test("ADE's spelling: secondary, cmd-- for the minus key, and the plus key after a dash", () => {
     expect(key("secondary-shift-]")).toEqual(stroke("]", { ctrl: true, shift: true }));
     expect(key("secondary-shift-]", true)).toEqual(stroke("]", { meta: true, shift: true }));
     expect(key("cmd--")).toEqual(stroke("-", { meta: true }));
@@ -114,11 +114,11 @@ describe("keys", () => {
       for (const mac of [false, true]) {
         const parsed = key(text, mac) as Stroke;
         expect(key(t3Key(parsed, mac), mac), `${text} as T3 Code's`).toEqual(parsed);
-        expect(key(gpuiKey(parsed, mac ? "mac" : "linux"), mac), `${text} as gpui's`).toEqual(parsed);
+        expect(key(dashKey(parsed, mac ? "mac" : "linux"), mac), `${text} as ADE's`).toEqual(parsed);
       }
     }
     expect(t3Key(stroke("+", { ctrl: true }), false)).toBe("mod++");
-    expect(gpuiKey(stroke("u", { meta: true, shift: true }), "windows")).toBe("win-shift-u");
+    expect(dashKey(stroke("u", { meta: true, shift: true }), "windows")).toBe("win-shift-u");
   });
 
   test("every command of the window has default keys that parse on macOS and elsewhere", () => {
@@ -157,7 +157,7 @@ describe("when", () => {
     expect(evaluateWhen(undefined, read())).toBe(true);
   });
 
-  test("the fifteen context keys of T3 Code and gpui's Terminal, Editor and Browser parse", () => {
+  test("the fifteen context keys of T3 Code and ADE's Terminal, Editor and Browser parse", () => {
     const keys = [
       "terminalFocus",
       "terminalOpen",
@@ -228,17 +228,17 @@ describe("keybindings.json", () => {
     expect(newer.format === "broken" && newer.issue.kind).toBe("unsupported-version");
   });
 
-  test("gpui's object: a key replaces every default of its command and keeps its context, null unassigns", () => {
+  test("the object: a key replaces every default of its command and keeps its context, null unassigns", () => {
     const state = keyState(JSON.stringify({ "ade::NewSession": "ctrl-shift-y", "ade::ToggleSidebar": null }), linux);
     expect(bound(state.rules, "ade::NewSession")).toEqual(["ctrl-shift-y"]);
     expect(state.rules.find((rule) => rule.command === "ade::NewSession")!.when).toEqual(when("!terminalFocus"));
     expect(bound(state.rules, "ade::ToggleSidebar")).toEqual([]);
     expect(bound(state.rules, "ade::CommandPalette")).toEqual(["ctrl-k"]);
     expect(state.issues).toEqual([]);
-    expect(gpuiReads(state.document)).toBe(true);
+    expect(oldAgentReads(state.document)).toBe(true);
   });
 
-  test("gpui's object: an unknown id, a key that does not parse and a value of another shape are reported", () => {
+  test("the object: an unknown id, a key that does not parse and a value of another shape are reported", () => {
     const state = keyState(
       JSON.stringify({ "ade::Gone": "ctrl-g", "ade::ToggleSidebar": "hyper-b", "ade::CommandPalette": 7 }),
       linux,
@@ -248,12 +248,12 @@ describe("keybindings.json", () => {
       ["invalid-entry", "ade::ToggleSidebar"],
       ["invalid-entry", "ade::CommandPalette"],
     ]);
-    // As gpui reads it: a key that does not parse leaves its command none; a shape it skips keeps the defaults.
+    // As 0.1.138 reads it: a key that does not parse leaves its command none; a shape it skips keeps the defaults.
     expect(bound(state.rules, "ade::ToggleSidebar")).toEqual([]);
     expect(bound(state.rules, "ade::CommandPalette")).toEqual(["ctrl-k"]);
   });
 
-  test("gpui's object holds the newer rules with a condition, alone or as a list", () => {
+  test("the object holds the newer rules with a condition, alone or as a list", () => {
     const state = keyState(
       JSON.stringify({
         "ade::CommandPalette": { key: "mod+shift+k", when: "!terminalFocus" },
@@ -264,12 +264,12 @@ describe("keybindings.json", () => {
     );
     expect(state.rules.find((rule) => rule.command === "ade::CommandPalette")!.when).toEqual(when("!terminalFocus"));
     const review = state.rules.filter((rule) => rule.command === "ade::ReviewChanges");
-    expect(review.map((rule) => [gpuiKey(rule.stroke, "linux"), formatWhen(rule.when!)])).toEqual([
+    expect(review.map((rule) => [dashKey(rule.stroke, "linux"), formatWhen(rule.when!)])).toEqual([
       ["ctrl-d", "!terminalFocus && !editorFocus"],
       ["ctrl-shift-d", "previewFocus"],
     ]);
     expect(bound(state.rules, "ade::ToggleSidebar")).toEqual([]);
-    expect(gpuiReads(state.document)).toBe(false);
+    expect(oldAgentReads(state.document)).toBe(false);
   });
 
   test("T3 Code's array: rules in the file's order, broken ones skipped by index, T3 Code's names understood", () => {
@@ -379,7 +379,7 @@ describe("editing keybindings.json", () => {
     return edit.value;
   };
 
-  test("a new key for a command in gpui's file stays the text gpui reads, and the other entries stay in place", () => {
+  test("a new key for a command in the object stays the text 0.1.138 reads, and the other entries stay in place", () => {
     const state = keyState(JSON.stringify({ "ade::Gone": "ctrl-g", "ade::CommandPalette": null, x: { y: 1 } }), linux);
     const value = edited(
       upsertRule(
@@ -398,10 +398,10 @@ describe("editing keybindings.json", () => {
     expect(Object.keys(value as object)).toEqual(["ade::Gone", "ade::CommandPalette", "x", "ade::ToggleSidebar"]);
   });
 
-  test("a missing file gets gpui's object; the command's own condition is not written", () => {
+  test("a missing file gets the object; the command's own condition is not written", () => {
     const state = keyState(null, linux);
     const review = rule(state, "ade::ReviewChanges");
-    // gpui parses only its own words, so T3 Code's mod+e goes in as ctrl-e.
+    // 0.1.138 parses only ADE's words, so T3 Code's mod+e goes in as ctrl-e.
     expect(
       edited(
         upsertRule(
@@ -447,7 +447,7 @@ describe("editing keybindings.json", () => {
     expect(bound(next.rules, "ade::NewSession")).toEqual(["ctrl-shift-o", "ctrl-shift-y"]);
   });
 
-  test("unassign leaves null for gpui's last key, remove and reset bring the defaults back", () => {
+  test("unassign leaves null for the object's last key, remove and reset bring the defaults back", () => {
     const state = keyState(JSON.stringify({ "ade::ToggleSidebar": "ctrl-shift-u" }), linux);
     expect(edited(unassignRule(state, linux, rule(state, "ade::ToggleSidebar")))).toEqual({
       "ade::ToggleSidebar": null,

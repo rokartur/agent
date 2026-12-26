@@ -1,5 +1,5 @@
 //! The sidebar's list as data: which sessions show, in which groups and order, each with its status and state line.
-//! The window draws it; the gpui ADE keeps its own copy in `ade/src/ui/sidebar.rs` until the cutover (#517).
+//! The window draws it.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};

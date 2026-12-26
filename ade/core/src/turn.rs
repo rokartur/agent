@@ -1,5 +1,5 @@
 //! A Session's Turn state, folded from its events: whether a Turn is open, the request the agent waits on, the tool it
-//! runs, the open decision gate, how the Turns ended. No GPUI and no store, so a fold is a plain call; a replay rebuilds
+//! runs, the open decision gate, how the Turns ended. No window and no store, so a fold is a plain call; a replay rebuilds
 //! it from the events.
 
 use serde_json::Value;

@@ -2,7 +2,7 @@
 //! unpacked copy sit in the installation's own folder, so the swap is a rename on one volume.
 //!
 //! The trust per platform: on macOS the Developer ID of team N529W98U62 with the app's own identifier (`codesign`),
-//! as the gpui build trusts its update; on Windows and Linux the signed manifest (`manifest.rs`, ADR 0007). Every
+//! as 0.1.138 and older trust their update; on Windows and Linux the signed manifest (`manifest.rs`, ADR 0007). Every
 //! program here is the system's by its path, sealed from the user's environment (`tools.rs`).
 
 use std::path::{Path, PathBuf};
