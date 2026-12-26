@@ -34,11 +34,11 @@
     "@tauri-apps/api": "3.0.0-alpha.4",
     "@ui-sdk/core": "^0.1.0-beta.26",
     "@ui-sdk/react": "^0.1.0-beta.26",
-    "@xterm/addon-fit": "^0.11.0",
-    "@xterm/addon-search": "^0.16.0",
-    "@xterm/addon-serialize": "0.14.0",
-    "@xterm/addon-webgl": "0.19.0",
-    "@xterm/xterm": "6.0.0",
+    "@xterm/addon-fit": "0.12.0-beta.336",
+    "@xterm/addon-search": "0.17.0-beta.334",
+    "@xterm/addon-serialize": "0.15.0-beta.334",
+    "@xterm/addon-webgl": "0.20.0-beta.333",
+    "@xterm/xterm": "6.1.0-beta.340",
     "@xyflow/react": "^13.1.0",
     "@zip.js/zip.js": "2.28.0",
     "cn": "^0.5.2",
@@ -76,7 +76,7 @@
   },
   "patchedDependencies": {
     "@rokartur/ui@6.2.0": "patches/@rokartur%2Fui@6.2.0.patch",
-    "@xterm/xterm@6.0.0": "patches/@xterm%2Fxterm@6.0.0.patch",
+    "@xterm/xterm@6.1.0-beta.340": "patches/@xterm%2Fxterm@6.1.0-beta.340.patch",
     "bonker-browser@https://github.com/andreaskruszakin/Bonker/releases/download/v0.3.0/bonker-browser-0.3.0.tgz": "patches/bonker-browser@0.3.0.patch"
   }
 }

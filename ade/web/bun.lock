@@ -23,11 +23,11 @@
         "@tauri-apps/api": "3.0.0-alpha.4",
         "@ui-sdk/core": "^0.1.0-beta.26",
         "@ui-sdk/react": "^0.1.0-beta.26",
-        "@xterm/addon-fit": "^0.11.0",
-        "@xterm/addon-search": "^0.16.0",
-        "@xterm/addon-serialize": "0.14.0",
-        "@xterm/addon-webgl": "0.19.0",
-        "@xterm/xterm": "6.0.0",
+        "@xterm/addon-fit": "0.12.0-beta.336",
+        "@xterm/addon-search": "0.17.0-beta.334",
+        "@xterm/addon-serialize": "0.15.0-beta.334",
+        "@xterm/addon-webgl": "0.20.0-beta.333",
+        "@xterm/xterm": "6.1.0-beta.340",
         "@xyflow/react": "^13.1.0",
         "@zip.js/zip.js": "2.28.0",
         "cn": "^0.5.2",
@@ -67,7 +67,7 @@
   },
   "patchedDependencies": {
     "@rokartur/ui@6.2.0": "patches/@rokartur%2Fui@6.2.0.patch",
-    "@xterm/xterm@6.0.0": "patches/@xterm%2Fxterm@6.0.0.patch",
+    "@xterm/xterm@6.1.0-beta.340": "patches/@xterm%2Fxterm@6.1.0-beta.340.patch",
     "bonker-browser@https://github.com/andreaskruszakin/Bonker/releases/download/v0.3.0/bonker-browser-0.3.0.tgz": "patches/bonker-browser@0.3.0.patch",
   },
   "packages": {
@@ -569,15 +569,15 @@
 
     "@vitest/spy": ["@vitest/spy@5.1.2", "", {}, "sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA=="],
 
-    "@xterm/addon-fit": ["@xterm/addon-fit@0.11.0", "", {}, "sha512-jYcgT6xtVYhnhgxh3QgYDnnNMYTcf8ElbxxFzX0IZo+vabQqSPAjC3c1wJrKB5E19VwQei89QCiZZP86DCPF7g=="],
+    "@xterm/addon-fit": ["@xterm/addon-fit@0.12.0-beta.336", "", { "peerDependencies": { "@xterm/xterm": "^6.1.0-beta.340" } }, "sha512-GaP1onQgAR6DD7vSqg6Yv+RgPpWNweu0nAgjV2/iNCfxSK77K7McV4Z6K1g9NBl2WO5Y8LcHm4Ei9WAni44qXg=="],
 
-    "@xterm/addon-search": ["@xterm/addon-search@0.16.0", "", {}, "sha512-9OeuBFu0/uZJPu+9AHKY6g/w0Czyb/Ut0A5t79I4ULoU4IfU5BEpPFVGQxP4zTTMdfZEYkVIRYbHBX1xWwjeSA=="],
+    "@xterm/addon-search": ["@xterm/addon-search@0.17.0-beta.334", "", { "peerDependencies": { "@xterm/xterm": "^6.1.0-beta.340" } }, "sha512-EWfEkYY5Dx7/NxPkjsd/11s81TXgdnPa2fSpDmI9dEzqrk3OTdNqFArmDlunmKs6WSsawwjGpacxfkihDfRvTA=="],
 
-    "@xterm/addon-serialize": ["@xterm/addon-serialize@0.14.0", "", {}, "sha512-uteyTU1EkrQa2Ux6P/uFl2fzmXI46jy5uoQMKEOM0fKTyiW7cSn0WrFenHm5vO5uEXX/GpwW/FgILvv3r0WbkA=="],
+    "@xterm/addon-serialize": ["@xterm/addon-serialize@0.15.0-beta.334", "", { "peerDependencies": { "@xterm/xterm": "^6.1.0-beta.340" } }, "sha512-3h9JG/MS4WljK8dDK7C/sQPDCq4SpYL2qVTYxm20Bd1NwFDFrRrgRVe7NGORrvA2miJh4nDI2gNzN1qXrAj3tw=="],
 
-    "@xterm/addon-webgl": ["@xterm/addon-webgl@0.19.0", "", {}, "sha512-b3fMOsyLVuCeNJWxolACEUED0vm7qC0cy4wRvf3oURSzDTYVQiGPhTnhWZwIHdvC48Y+oLhvYXnY4XDXPoJo6A=="],
+    "@xterm/addon-webgl": ["@xterm/addon-webgl@0.20.0-beta.333", "", { "peerDependencies": { "@xterm/xterm": "^6.1.0-beta.340" } }, "sha512-XtI5fOB4rpnaTGMZKjpapCY9a1p/lJzRnPQK6J85WPTySEZbeVax04G3Nkd35HFtXrGC26xRMQlFQEmsE8DbeQ=="],
 
-    "@xterm/xterm": ["@xterm/xterm@6.0.0", "", {}, "sha512-TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg=="],
+    "@xterm/xterm": ["@xterm/xterm@6.1.0-beta.340", "", {}, "sha512-lZcQAUI/CRT5MktEUmmEOo+MIDSEJjuHB2FxNNyJocr9jX114w2r5NL+xgTmCUmXE3YvzC79OnXOvBkLfVs8Gw=="],
 
     "@xyflow/react": ["@xyflow/react@13.1.0", "", { "dependencies": { "@xyflow/system": "1.0.2", "classcat": "^5.0.5", "react-compiler-runtime": "^1.0.0", "zustand": "^5.0.15" }, "peerDependencies": { "@types/react": ">=18", "@types/react-dom": ">=18", "react": ">=18", "react-dom": ">=18" }, "optionalPeers": ["@types/react", "@types/react-dom"] }, "sha512-oghKYdtrt8SksOILgBuyxUJTG/0GRMnDvL6w/2gRk+V2MtPd598YqB3m+tP2BtLP7WpshSnfSutbuApfKigjLQ=="],
 

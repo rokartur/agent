@@ -10,6 +10,7 @@ import { TerminalMenu } from "./terminal-context";
 import { FindBar } from "./find-bar";
 import { closeTerminal, settleTerminals, openTerminal, openTerminalLink, resizeTerminal, writeTerminal } from "./ipc";
 import { terminalAppearance, terminalFont, watchTerminalAppearance } from "./terminal-appearance";
+import { keyForApp, kittyFlags } from "./terminal-keys";
 import { linksInBuffer } from "./terminal-links";
 import { followTerminal, publishTerminal } from "./terminal-popout";
 
@@ -383,13 +384,19 @@ function restoreScroll(term: Terminal, lines: number) {
   term.scrollToLine(Math.max(0, term.buffer.active.baseY - lines));
 }
 
+/** The parsed cells and modes, with the kitty keys a program asked for, which the serialize addon leaves out. */
+function screenOf(shown: Open, scrollback?: number) {
+  if (!shown.serialize) shown.term.loadAddon((shown.serialize = new xterm!.SerializeAddon()));
+  const flags = kittyFlags(shown.term);
+  return shown.serialize.serialize({ scrollback }) + (flags ? `\x1b[=${flags}u` : "");
+}
+
 /** The native channel stays in the main window. The popup takes over input only after its screen has been parsed. */
 export function detachTerminal(terminal: string) {
   const shown = open.get(terminal);
   if (!shown || !shown.pty || shown.viewer || shown.host)
     throw new Error("Open this terminal in the main window and try again.");
   const { term } = shown;
-  if (!shown.serialize) term.loadAddon((shown.serialize = new xterm!.SerializeAddon()));
   shown.history?.setHidden(false);
   const host = publishTerminal(terminal, {
     capture: async (ready) => {
@@ -398,7 +405,7 @@ export function detachTerminal(terminal: string) {
       // Capture after every write already queued in xterm. Later callbacks send just their own bytes.
       term.write("", () => {
         if (shown.host !== host) return;
-        const screen = shown.serialize!.serialize();
+        const screen = screenOf(shown);
         term.options.disableStdin = true;
         ready({
           screen,
@@ -439,7 +446,9 @@ function start(terminal: string, cwd: string | null, agentSession?: string) {
     ...terminalAppearance(),
     scrollback: HISTORY_LINES,
     allowProposedApi: true,
+    vtExtensions: { kittyKeyboard: true },
   });
+  term.attachCustomKeyEventHandler((event) => !keyForApp(term, event));
   const fit = new FitAddon();
   const search = new SearchAddon();
   term.loadAddon(fit);
@@ -537,10 +546,7 @@ function start(terminal: string, cwd: string | null, agentSession?: string) {
     if (!agentSession)
       shown.history = new TerminalHistory(
         term,
-        (scrollback) => {
-          if (!shown.serialize) term.loadAddon((shown.serialize = new xterm!.SerializeAddon()));
-          return shown.serialize.serialize({ scrollback });
-        },
+        (scrollback) => screenOf(shown, scrollback),
         (ready) => {
           shown.ready = ready;
           notify();

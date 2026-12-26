@@ -97,7 +97,7 @@ test("TERM-05: navigate retained output, select and copy it, then send Tab and B
   const mac = process.platform === "darwin";
   const modifier = mac ? "Meta+" : "Control+Shift+";
   await page.keyboard.type("i=1; while [ $i -le 250 ]; do echo sample-$i; i=$((i+1)); done\n");
-  const slider = shells.locator(".xterm-scrollable-element > .scrollbar.vertical > .slider");
+  const slider = shells.locator(".xterm-scrollable-element > .xterm-vertical > .xterm-slider");
   const position = () => slider.evaluate((node) => (node as HTMLElement).offsetTop);
   await expect.poll(position).toBeGreaterThan(10);
   await page.keyboard.press("ControlOrMeta+Shift+Home");
