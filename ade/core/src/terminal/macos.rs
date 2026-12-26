@@ -3,7 +3,7 @@
 //! executable with posix_spawn, set up its controlling terminal there, then exec in place.
 
 use std::ffi::{OsStr, OsString};
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{self, IsTerminal, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
@@ -15,7 +15,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use portable_pty::{CommandBuilder, PtyPair};
+use portable_pty::{CommandBuilder, MasterPty, PtyPair};
 use serde::{Deserialize, Serialize};
 
 const HELPER: &str = "--ade-pty-child";
@@ -48,9 +48,13 @@ struct Program {
     env: Vec<(String, String)>,
 }
 
+pub(super) fn open_slave(master: &dyn MasterPty) -> io::Result<File> {
+    let slave = master.tty_name().ok_or_else(|| io::Error::other("Missing PTY device name"))?;
+    OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOCTTY).open(slave)
+}
+
 pub(super) fn spawn(pair: &PtyPair, mut builder: CommandBuilder) -> io::Result<Child> {
-    let slave = pair.master.tty_name().ok_or_else(|| io::Error::other("Missing PTY device name"))?;
-    let tty = OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOCTTY).open(slave)?;
+    let tty = open_slave(&*pair.master)?;
     let dir = builder.get_cwd().map(PathBuf::from).filter(|dir| dir.is_dir()).or_else(|| builder.get_env("HOME").map(PathBuf::from)).or_else(std::env::home_dir).unwrap_or_else(|| PathBuf::from("/"));
     let program = Program {
         shell: builder.get_shell(),

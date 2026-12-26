@@ -39,6 +39,10 @@ pub fn spawn_pty(pair: &PtyPair, builder: CommandBuilder) -> Result<Box<dyn Chil
 pub struct PtyReader {
     output: File,
     cancelled: std::os::unix::net::UnixStream,
+    /// macOS forgets what nobody read 0.6 s after the last close. While this end is open, the program's exit waits
+    /// for the read instead, and then ends the output here too.
+    #[cfg(target_os = "macos")]
+    _slave: File,
 }
 
 #[cfg(unix)]
@@ -81,7 +85,13 @@ pub fn pty_io(master: &dyn MasterPty) -> std::io::Result<(PtyReader, File, std::
     let output = File::from(unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?);
     let input = output.try_clone()?;
     let (stop, cancelled) = std::os::unix::net::UnixStream::pair()?;
-    Ok((PtyReader { output, cancelled }, input, stop))
+    let reader = PtyReader {
+        output,
+        cancelled,
+        #[cfg(target_os = "macos")]
+        _slave: macos::open_slave(master)?,
+    };
+    Ok((reader, input, stop))
 }
 
 const SCROLLBACK_LINES: usize = 5_000;
@@ -215,7 +225,10 @@ pub fn spawn(cwd: &str, name: &str, command: &[String], env: &[(String, String)]
     let vt = new_vt(if page { 0 } else { SCROLLBACK_LINES }, &writer)?;
     let program = command.first().ok_or("The terminal command is empty.")?;
     let mut child = spawn_pty(&pair, builder).map_err(|error| format!("Cannot start {program}: {error}"))?;
-    drop(pair.slave);
+    let slave = pair.slave;
+    // On macOS the reader keeps it, see `PtyReader`.
+    #[cfg(not(target_os = "macos"))]
+    drop(slave);
 
     let terminal = Arc::new(Terminal {
         id,
@@ -259,6 +272,8 @@ pub fn spawn(cwd: &str, name: &str, command: &[String], env: &[(String, String)]
             // A final chunk can arrive after remove(). Release the reader's master
             // before waiting, even if the terminal that would consume it is gone.
             drop(reader);
+            #[cfg(target_os = "macos")]
+            drop(slave);
             let status = child.wait();
             if let Some(terminal) = reading.upgrade() {
                 terminal.exited_with(status);
@@ -815,6 +830,39 @@ mod tests {
         let _ = child.wait();
         assert!(waiting.is_err());
         assert!(!String::from_utf8_lossy(&bytes).contains("submitted="));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_nobody_read_at_the_exit_is_still_there_later() {
+        let pair = native_pty_system().openpty(PtySize::default()).unwrap();
+        let (mut output, _input, _stop) = pty_io(&*pair.master).unwrap();
+        let mut command = CommandBuilder::new("/bin/echo");
+        command.arg("last words");
+        let mut child = spawn_pty(&pair, command).unwrap();
+        drop(pair.slave);
+        std::thread::sleep(Duration::from_millis(1500));
+        let mut bytes = Vec::new();
+        // Linux ends the output of a PTY with EIO.
+        let _ = output.read_to_end(&mut bytes);
+        assert_eq!(String::from_utf8_lossy(&bytes), "last words\r\n");
+        assert!(child.wait().unwrap().success());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_screen_that_was_busy_shows_the_last_output_of_a_program_that_ended() {
+        let cwd = std::env::temp_dir().join("busy-screen").to_string_lossy().into_owned();
+        // Not a shell: macOS keeps the output of one, which opens /dev/tty.
+        let script = "$| = 1; select undef, undef, undef, 0.3; print qq(first\\n); select undef, undef, undef, 0.3; print qq(last\\n)";
+        let program = ["perl", "-e", script].map(String::from);
+        let terminal = spawn(&cwd, "busy", &program, &[], false).unwrap();
+        let busy = terminal.screen();
+        std::thread::sleep(Duration::from_secs(2));
+        drop(busy);
+        assert!(terminal.wait().success());
+        assert_eq!(terminal.text().trim(), "first\nlast");
+        terminal.remove();
     }
 
     fn until(what: &str, done: impl Fn() -> bool) {
