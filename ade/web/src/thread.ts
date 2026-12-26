@@ -170,22 +170,28 @@ export function openRequest(rows: Row[]) {
 }
 
 /** A shown session: its thread, the last record's seq in it, whether its turn runs, and how many turns ended while it
- * was shown. A replay brings back turns that ended before, so none counts from there on. */
-export type LiveThread = { thread: Thread; seq: number; working: boolean; ended?: number; replayed?: boolean };
+ * was shown, without those that a replay brings back. */
+export type LiveThread = { thread: Thread; seq: number; working: boolean; ended?: number };
+
+/** A session server names its session first, never as a resumed one, and is up once it has sent the history. An agent
+ * that loads its session starts after it. */
+const endsReplay = (event: Event) => (event.type === "link" && event.up) || (event.type === "started" && event.resumed);
 
 /** `live` with the records it has not seen yet: a refetch of the stored records may already hold some of them. */
 export function foldLive(live: LiveThread, records: SessionRecord[]): LiveThread {
   const fresh = records.filter((record) => record.seq > live.seq);
   if (fresh.length === 0) return live;
-  let { seq, working, ended = 0, replayed } = live;
+  let { seq, working, ended = 0 } = live;
+  let replaying = live.thread.replayedTo === Infinity;
   for (const record of fresh) {
     seq = record.seq;
     if (record.event.type === "turn_start") working = true;
-    if (record.event.type === "replay") replayed = true;
-    if (record.event.type === "turn_end" && !replayed) ended++;
+    if (record.event.type === "replay") replaying = true;
+    if (endsReplay(record.event)) replaying = false;
+    if (record.event.type === "turn_end" && !replaying) ended++;
     if (record.event.type === "turn_end" || record.event.type === "replay") working = false;
   }
-  return { thread: applyRecords(live.thread, fresh), seq, working, ended, replayed };
+  return { thread: applyRecords(live.thread, fresh), seq, working, ended };
 }
 
 /** `thread` with `records` applied. Rows a record changes are new objects; the others are the same ones. */
@@ -271,12 +277,9 @@ function updateCall(rows: Row[], id: string, update: (call: Call) => Call) {
   }
 }
 
-function endReplay(thread: Thread) {
-  if (thread.replayedTo === Infinity) thread.replayedTo = thread.nextId;
-}
-
 function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
   const rows = thread.rows;
+  if (endsReplay(event) && thread.replayedTo === Infinity) thread.replayedTo = thread.nextId;
   // This notice is progress sent only to live clients. Once the CLI reports a result,
   // the transcript should agree with a replay, including after failure or cancellation.
   if (event.type === "compacted" || event.type === "turn_end") {
@@ -478,8 +481,6 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
       thread.replayedTo = Infinity;
       return;
     case "started":
-      // A session server names its session before the history, never as a resumed one.
-      if (event.resumed) endReplay(thread);
       thread.agentVersion = event.version;
       // What ran in the background ended with the agent's last process.
       for (const call of rows.flatMap(callsOf))
@@ -559,7 +560,6 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
       return;
     case "link":
       thread.offline = !event.up;
-      if (event.up) endReplay(thread);
       return;
     case "limits":
       thread.limitsRevision++;

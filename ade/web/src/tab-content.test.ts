@@ -18,6 +18,10 @@ test("a turn that came at once says its start and its end, each other status onc
   expect(done).toEqual({ status: "idle", ended: 1, text: "Agent done" });
   expect(nextSaid(done, "idle", 1)).toBe(done);
   expect(nextSaid(nextSaid(done, "failed", 2), "failed", 2).text).toBe("Agent failed");
+  // The rest of a turn can come at once too, after the answer to a request.
+  const allowed = nextSaid({ status: "permission", ended: 1, text: "Needs approval" }, "idle", 2);
+  expect(allowed.text).toBe("Agent working");
+  expect(nextSaid(allowed, "idle", 2).text).toBe("Agent done");
   // A turn seen at work only ends, and records read again count from the start.
   expect(nextSaid({ ...idle, status: "working" }, "idle", 1).text).toBe("Agent done");
   expect(nextSaid({ ...idle, ended: 3 }, "idle", 0).text).toBe("");

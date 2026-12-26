@@ -1312,10 +1312,10 @@ export function announcement(before: TurnStatus, after: TurnStatus) {
 
 type Said = { status: TurnStatus; ended: number; text: string };
 
-/** What the live region says after `said`, once `ended` turns have ended. A turn that came at once, so that nobody saw it
- * work, says its start first and its end next. */
+/** What the live region says after `said`, once `ended` turns have ended. A turn whose work nobody saw, from its start or
+ * from the answer to a request, says "working" first and its end next. */
 export function nextSaid(said: Said, status: TurnStatus, ended: number): Said {
-  const missed = ended > said.ended && (said.status === "idle" || said.status === "failed");
+  const missed = ended > said.ended && said.status !== "working";
   const next = missed ? "working" : status;
   if (next === said.status && ended === said.ended) return said;
   return { status: next, ended, text: announcement(said.status, next) ?? said.text };
@@ -1334,8 +1334,9 @@ function useAnnouncement(status: TurnStatus, ended: number) {
   }, [said]);
   useEffect(() => {
     const next = nextSaid(said, status, ended);
-    if (next === said) return;
-    const timer = setTimeout(() => setSaid(next), shownAt.current + HOLD_MS - performance.now());
+    const wait = shownAt.current + HOLD_MS - performance.now();
+    if (wait <= 0) return setSaid(next);
+    const timer = setTimeout(() => setSaid(next), wait);
     return () => clearTimeout(timer);
   }, [said, status, ended]);
   return said.text;

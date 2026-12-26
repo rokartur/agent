@@ -440,7 +440,11 @@ test("live records fold once: those a refetch already holds are skipped, and a t
   // The turns of a replay ended before; one that ends in a later batch may still be of them.
   const end: Event = { type: "turn_end", stop_reason: "end_turn", tokens: null };
   const again = foldLive(live, [record(4, { type: "replay" }), record(5, { type: "turn_start" }), record(6, end)]);
-  expect(foldLive(again, [record(7, { type: "turn_start" }), record(8, end)]).ended).toBe(1);
+  const more = foldLive(again, [record(7, { type: "turn_start" }), record(8, end)]);
+  expect(more.ended).toBe(1);
+  // A session server is up after its history: what ends then was shown.
+  const next = [record(9, { type: "link", up: true }), record(10, { type: "turn_start" }), record(11, end)];
+  expect(foldLive(more, next).ended).toBe(2);
   expect(shown(live.thread.rows).filter((row) => !row.startsWith("footer"))).toEqual(["user: go", "text: done"]);
 });
 
