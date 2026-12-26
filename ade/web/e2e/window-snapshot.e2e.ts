@@ -515,6 +515,8 @@ test("VOX-15: the flash lights up another app's window for a moment and takes ne
       AudioBufferSourceNode.prototype.connect = function (this: AudioBufferSourceNode, to: AudioNode) {
         const context = this.context as AudioContext;
         const tap = context.createAnalyser();
+        // The longest window, about 0.7 s, holds the whole 0.12 s pop: a timer a busy runner runs late still sees it.
+        tap.fftSize = 32768;
         const mute = context.createGain();
         mute.gain.value = 0;
         connect.call(this, tap);
@@ -522,14 +524,16 @@ test("VOX-15: the flash lights up another app's window for a moment and takes ne
         connect.call(mute, to);
         const heard = new Float32Array(tap.fftSize);
         let peak = 0;
-        const timer = setInterval(() => {
+        const listen = () => {
           tap.getFloatTimeDomainData(heard);
           peak = heard.reduce((most, sample) => Math.max(most, Math.abs(sample)), peak);
           document.body.dataset.testPeak = String(peak);
-        }, 15);
+        };
+        const timer = setInterval(listen, 15);
         context.addEventListener("statechange", () => {
           if (context.state !== "closed") return;
           clearInterval(timer);
+          listen();
           document.body.dataset.testCues = String(Number(document.body.dataset.testCues ?? 0) + 1);
         });
         return to;
