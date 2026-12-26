@@ -14,6 +14,15 @@ on:
       release:
         type: boolean
         default: false
+  # gh workflow run tauri.yml --ref <branch> -f os='["windows-latest"]' -f e2e='keys.e2e.ts --repeat-each=5'
+  workflow_dispatch:
+    inputs:
+      os:
+        description: Systems, a JSON list
+        default: '["macos-latest", "windows-latest", "ubuntu-24.04"]'
+      e2e:
+        description: Playwright arguments; the run then skips every other test
+        default: ""
 
 permissions:
   contents: read
@@ -32,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-24.04]
+        os: ${{ fromJSON(inputs.os || '["macos-latest", "windows-latest", "ubuntu-24.04"]') }}
     name: tauri-${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -99,7 +108,7 @@ jobs:
         env:
           PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
       - run: bun install --frozen-lockfile
-      - if: runner.os == 'Linux'
+      - if: runner.os == 'Linux' && !inputs.e2e
         run: |
           bun run lint
           bun run fmt
@@ -114,7 +123,7 @@ jobs:
       - run: bun run icons
       # Exercise all the library demos in CEF, then make the production bundle without the test route.
       - name: Component gallery and icon sets
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !inputs.e2e
         run: |
           ADE_GALLERY=1 bun run tauri build --bundles app -- --locked
           gallery="$RUNNER_TEMP/ade-tauri-gallery.app"
@@ -123,23 +132,25 @@ jobs:
           ADE_APP="$gallery/Contents/MacOS/ade-tauri" bun run e2e:gallery
       - run: bun run tauri build ${{ runner.os == 'macOS' && '--bundles app' || '--no-bundle' }} -- --locked
       - name: Paired mobile client on a touch browser
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !inputs.e2e
         run: |
           bunx playwright install --with-deps chromium --only-shell
           bun run e2e:mobile
       # generate_context! needs the built frontend, so clippy runs after the build. The test fails when
       # ade/web/src/bindings.ts no longer matches the Rust types of the IPC contract.
-      - if: runner.os == 'Linux'
+      - if: runner.os == 'Linux' && !inputs.e2e
         working-directory: ade
         run: |
           cargo fmt --check -p ade-tauri
           cargo clippy -p ade-tauri --all-targets --locked -- -D warnings
           ADE_UPDATES_OPENSSL="$(command -v openssl)" python3 scripts/sign-tauri-update_test.py
       - name: Native IPC, platform integration and update recovery
+        if: ${{ !inputs.e2e }}
         working-directory: ade
         run: cargo test -p ade-tauri --release --locked
       # On a developer's Mac the firewall holds this one until somebody answers its window.
       - name: Client access on this computer's own network address
+        if: ${{ !inputs.e2e }}
         working-directory: ade
         run: cargo test -p ade-tauri --release --locked a_real_private_address_answers -- --ignored --nocapture
       - if: steps.signing.outputs.identity
@@ -201,7 +212,7 @@ jobs:
       # No other test on Windows hears speech with a real model. Whisper has no whisper-server there, so it runs in the
       # app's own engine as Moonshine does. The files are pinned: a changed one fails its checksum.
       - name: Speech models of the packaged app
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !inputs.e2e
         working-directory: ade
         run: |
           speech=$(mktemp -d)
@@ -222,7 +233,7 @@ jobs:
       # Nor does another test there load audio.cpp. This downloads it and the smallest voices, as Settings does, each
       # checked against its pinned SHA-256, and has the app's own process read a sentence with them.
       - name: Voices of the packaged app
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !inputs.e2e
         working-directory: ade
         run: |
           export ADE_TEST_APP=$(cygpath -w "$PWD/dist/tauri/ADE/ade-tauri.exe")
@@ -282,8 +293,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-24.04]
-        shard: [1, 2, 3]
+        os: ${{ fromJSON(inputs.os || '["macos-latest", "windows-latest", "ubuntu-24.04"]') }}
+        shard: ${{ fromJSON(inputs.e2e && '[1]' || '[1, 2, 3]') }}
     name: e2e-${{ matrix.os }}-${{ matrix.shard }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -380,6 +391,8 @@ jobs:
         run: echo "::warning title=No WSL 2 distribution::environments.e2e.ts skips Add and check in the WSL tab (HOST-08), so this run does not prove that button."
       - name: End to end tests
         working-directory: ade
+        env:
+          E2E: ${{ inputs.e2e || format('--shard={0}/3', matrix.shard) }}
         run: |
           case "${{ runner.os }}" in
             macOS) exe=$PWD/dist/tauri/Agent.app/Contents/MacOS/ade-tauri ;;
@@ -396,7 +409,8 @@ jobs:
               ;;
           esac
           cd web
-          ADE_APP=$exe "${display[@]}" bun run e2e --shard=${{ matrix.shard }}/3
+          # shellcheck disable=SC2086
+          ADE_APP=$exe "${display[@]}" bun run e2e $E2E
       - name: Window state from failed end to end tests
         if: failure()
         uses: actions/upload-artifact@v7
