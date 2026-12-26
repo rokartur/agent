@@ -208,11 +208,13 @@ test("WIN-05, WIN-06: zoom steps the window by half a level, is kept for the nex
       ["ControlOrMeta+Equal", 1],
       ["ControlOrMeta+Digit0", 0],
       ["ControlOrMeta+Minus", -0.5],
-      ["ControlOrMeta+Numpad0", 0],
     ] as const) {
       await app.page.keyboard.press(key);
       await expect.poll(zoom, { message: `after ${key}` }).toBe(level);
     }
+    // Playwright's Numpad0 is the key with NumLock off, which is Insert.
+    await commandKey(app.page, "0", "Numpad0");
+    await expect.poll(zoom).toBe(0);
 
     // Chromium shows 25% to 500%: the steps stop inside that.
     for (let step = 0; step < 20; step++) await menuAction(app.page, "zoom-in");
