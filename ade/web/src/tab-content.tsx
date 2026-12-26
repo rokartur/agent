@@ -1320,11 +1320,23 @@ export function nextSaid(said: Said, status: TurnStatus, ended: number): Said {
   return { status: next, ended, text: announcement(said.status, next) ?? said.text };
 }
 
+// Orca reads the region about 200 ms after it changes: a text replaced sooner is lost and the next one said twice.
+const HOLD_MS = 500;
+
 /** The last announcement; it changes only on a change of status worth saying, so the live region speaks once. */
 function useAnnouncement(status: TurnStatus, ended: number) {
   const [said, setSaid] = useState<Said>({ status, ended, text: "" });
-  // One step per draw, so the region holds each text for a while.
-  useEffect(() => setSaid(nextSaid(said, status, ended)), [said, status, ended]);
+  const saidAt = useRef(0);
+  useEffect(() => {
+    const next = nextSaid(said, status, ended);
+    if (next === said) return;
+    const step = () => {
+      saidAt.current = performance.now();
+      setSaid(next);
+    };
+    const timer = setTimeout(step, saidAt.current + HOLD_MS - performance.now());
+    return () => clearTimeout(timer);
+  }, [said, status, ended]);
   return said.text;
 }
 

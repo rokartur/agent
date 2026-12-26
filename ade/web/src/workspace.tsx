@@ -1516,9 +1516,10 @@ export function WorkspacePage() {
       style={{ "--sidebar-width": panel.width + "px" } as React.CSSProperties}
     >
       {mac && <HistorySwipe back={back} forward={forward} />}
-      <p data-background-announcement aria-live="polite" aria-atomic="true" className="sr-only">
-        {speech}
-      </p>
+      <div data-background-announcement aria-live="polite" className="sr-only">
+        {/* A new element each time: Orca 46 never reads text put into an element it once saw empty. */}
+        {speech.text && <p key={speech.count}>{speech.text}</p>}
+      </div>
       <Desktop
         sessions={list.data}
         current={chat ?? null}

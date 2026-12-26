@@ -693,6 +693,8 @@ export function ThreadView(props: Props) {
           role="log"
           data-thread-scroll=""
           aria-label="Thread"
+          // A log is live by itself: Orca read "Working for" every second and VoiceOver the whole thread each turn.
+          aria-live="off"
           aria-busy={live}
           // Focusable, so a click in the thread gives it the keys: the arrows scroll it and mod+f finds in it.
           tabIndex={0}
@@ -1622,7 +1624,8 @@ const RowView = memo(function RowView({
     case "banner":
       // T3 Code's activity row of a provider error: its title and time, the message under them.
       return (
-        <section role="alert" aria-label="Activity" className="px-0.5 py-0.5">
+        // Orca drops the polite "Agent failed" when an assertive alert follows it.
+        <section role="alert" aria-live="polite" aria-label="Activity" className="px-0.5 py-0.5">
           <div className="flex min-h-6 items-start gap-1.5 text-sm leading-[1.625]">
             <span className="flex size-6 shrink-0 items-center justify-center">
               <Icon

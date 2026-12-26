@@ -612,6 +612,33 @@ test("NTF-01 NTF-02 NTF-04: mode off leaves the bell and independent in-app aler
   await app.quit();
 });
 
+test("NAV-05: each finished turn of a hidden session puts a new element in the live region, also with the same words", async ({
+  launch,
+  activityHome: home,
+}) => {
+  seedIndex(home, [session(home, "hidden", 1), session(home, "active", 2)]);
+  const app = await launch(home, { ADE_FAKE_CHUNKS: "3", ADE_FAKE_RATE: "1000" });
+  const { page } = app;
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "active");
+  const region = page.locator("[data-background-announcement]");
+  await region.evaluate((element) => {
+    const added: string[] = [];
+    Object.assign(window, { added });
+    new MutationObserver((changes) => {
+      for (const { addedNodes } of changes)
+        for (const node of addedNodes) if (node instanceof HTMLElement) added.push(node.textContent ?? "");
+    }).observe(element, { childList: true });
+  });
+  const added = () => page.evaluate(() => (window as unknown as { added: string[] }).added);
+  const finished = "HIDDEN: Finished";
+  for (const words of [[finished], [finished, finished]]) {
+    await invoke(page, "send_prompt", { id: "hidden", text: "Check this", attachments: [] });
+    await expect.poll(added).toEqual(words);
+  }
+  await expect(region).toHaveText(finished);
+  await app.quit();
+});
+
 for (const change of ["move", "delete", "lane", "popup"] as const) {
   test(`NTF-05: clicking a notification after a session ${change} resolves its current destination`, async ({
     launch,

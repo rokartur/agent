@@ -42,7 +42,10 @@ test("EVT-01 EVT-03 streaming Markdown, a thinking preview, refusal and activity
   await expect(chat(page)).toContainText("Rewind (Esc Esc)");
   shared.model.replies.push({ error: "Fixture provider error 218." });
   await submit(page, "Check errors.");
-  await expect(chat(page).getByRole("alert", { name: "Activity" })).toContainText("Fixture provider error 218");
+  const alert = chat(page).getByRole("alert", { name: "Activity" });
+  await expect(alert).toContainText("Fixture provider error 218");
+  await expect(alert).toHaveAttribute("aria-live", "polite");
+  await expect(chat(page).getByRole("status").first()).toHaveText("Agent failed");
 });
 
 for (const floating of [true, false])
