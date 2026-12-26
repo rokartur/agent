@@ -123,8 +123,11 @@ const agents = (page: Page) => welcome(page).getByRole("region", { name: "Agents
 const settingsFile = (home: string) => join(home, ".agents", "app", "settings.json");
 const settingsNow = (home: string) =>
   existsSync(settingsFile(home)) ? readFileSync(settingsFile(home), "utf8") : null;
-const onboardingFile = (home: string) =>
-  JSON.parse(readFileSync(join(home, ".agents", "app", "onboarding.json"), "utf8")) as Record<string, unknown>;
+// The app writes the file on the first change, and `expect.poll` stops at a read that throws.
+const onboardingFile = (home: string) => {
+  const path = join(home, ".agents", "app", "onboarding.json");
+  return (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {}) as Record<string, unknown>;
+};
 
 function alive(pid: number) {
   try {

@@ -178,6 +178,8 @@ test("Each account shows its limits, and the line on its bars sets when a thread
     await page.screenshot({ path: join(process.env.ADE_SHOTS, "agent-account-limits.png") });
   }
 
+  // The mouse goes to a point of the window, and macOS runners have one low enough to leave the bar below it.
+  await of("work").scrollIntoViewIfNeeded();
   const bar = (await of("work").getByRole("progressbar", { name: "work Week" }).boundingBox())!;
   const at = (percent: number) => [bar.x + (bar.width * percent) / 100, bar.y + bar.height / 2] as const;
   await page.mouse.click(...at(30));
