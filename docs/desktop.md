@@ -379,6 +379,28 @@ Choose **Show window** to bring the detached chat to the front without moving it
 
 A terminal can move between windows without restarting its shell. Browser pages stay in the main window. Choose **Return to main window to view browser** to go back to the page.
 
+## Work in the terminal
+
+A program that asks for the kitty keyboard protocol gets it, so Shift+Enter starts a new line in Codex and Neovim tells Ctrl+I from Tab. The keys that copy, paste and scroll the output stay with Agent.
+
+A program that uses the mouse, such as Vim with `mouse=a`, gets your clicks and drags. To select text there, hold Option on macOS or Shift on Windows and Linux.
+
+### Use the look of Ghostty
+
+If this computer has a Ghostty config, terminals take its colors and font, light and dark themes included. What you choose in **Settings → Appearance** wins over it:
+
+- Colors: a theme other than the default one, or high contrast.
+- Font: a code font, or a terminal font under **Separate fonts**.
+- Size: a code font size other than the default one, or **Separate fonts** turned on.
+
+Agent reads the config before the first terminal opens. Restart Agent after you change it.
+
+### See the output after a restart
+
+When Agent quits or crashes, its shells end. The next start shows the output of each terminal tab again, up to 8 MiB, with a new shell below the line **Restored after a restart, new shell below**.
+
+The output is in `~/.agents/app/terminal-tabs` as plain text that only your user can read. It can hold secrets that a program printed. Close the tab to delete its output. Terminals of private, side and remote conversations save nothing.
+
 ## Attach a window from another app
 
 On macOS, choose **Attach a window snapshot** in the composer's add menu and pick a window. The draft gets its picture and a note. The note lists the window's elements with their roles, nesting, state and place in the picture, read through macOS Accessibility. When a window has too many elements for the note, the note holds its text instead. Reading ends after about three seconds: a slow app gives the elements read until then, and one that does not answer gives the picture alone. ADE never adds text from another document: if the title and place do not identify exactly one window, the note says that no text could be read.

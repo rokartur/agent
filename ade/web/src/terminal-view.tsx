@@ -8,8 +8,18 @@ import { notify as notifyUser } from "./add-project-toasts";
 import { HISTORY_LINES, TerminalHistory } from "./terminal-history";
 import { TerminalMenu } from "./terminal-context";
 import { FindBar } from "./find-bar";
-import { closeTerminal, settleTerminals, openTerminal, openTerminalLink, resizeTerminal, writeTerminal } from "./ipc";
-import { terminalAppearance, terminalFont, watchTerminalAppearance } from "./terminal-appearance";
+import {
+  closeTerminal,
+  forgetTerminals,
+  settleTerminals,
+  openTerminal,
+  openTerminalLink,
+  resizeTerminal,
+  writeTerminal,
+  type SessionInfo,
+} from "./ipc";
+import { loadGhostty, terminalAppearance, terminalFont, watchTerminalAppearance } from "./terminal-appearance";
+import { keyForApp, kittyFlags } from "./terminal-keys";
 import { linksInBuffer } from "./terminal-links";
 import { followTerminal, publishTerminal } from "./terminal-popout";
 
@@ -33,6 +43,8 @@ type Open = {
   host?: ReturnType<typeof publishTerminal>;
   serialize?: SerializeAddon;
   history?: TerminalHistory;
+  /** The tab whose output is kept on disk, for the next start of the app. */
+  tab?: string;
 };
 
 const open = new Map<string, Open>();
@@ -42,7 +54,10 @@ if (typeof window !== "undefined")
   });
 /** xterm, its addons and styles (terminal-xterm.ts): they load with the first terminal shown, not with the window. */
 let xterm: typeof import("./terminal-xterm") | undefined;
-const loadXterm = async () => (xterm ??= await import("./terminal-xterm"));
+const loadXterm = async () => {
+  const [loaded] = await Promise.all([import("./terminal-xterm"), loadGhostty()]);
+  return (xterm ??= loaded);
+};
 // Consume once on the very first PTY. Moving a tab or restarting a completed
 // script must never run the repository command again without a new approval.
 const prepared = new Map<string, { cwd: string; command: string[]; started?: () => void }>();
@@ -105,7 +120,8 @@ type TerminalProps = {
  * changes the PTY's row count solely because the original window first measured a fallback font. xterm itself loads
  * meanwhile (`loadXterm`). */
 export function TerminalView(props: TerminalProps) {
-  const [measured, setMeasured] = useState(() => document.fonts.check(terminalFont()));
+  // Before xterm has loaded, the font of the user's Ghostty config is not known either.
+  const [measured, setMeasured] = useState(() => xterm !== undefined && document.fonts.check(terminalFont()));
   const [loaded, setLoaded] = useState(() => xterm !== undefined);
   const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
@@ -114,7 +130,9 @@ export function TerminalView(props: TerminalProps) {
     const ready = () => {
       if (active) setMeasured(true);
     };
-    void document.fonts.load(terminalFont()).then(ready, ready);
+    void loadGhostty()
+      .then(() => document.fonts.load(terminalFont()))
+      .then(ready, ready);
     return () => {
       active = false;
     };
@@ -140,8 +158,15 @@ export function TerminalView(props: TerminalProps) {
         The terminal could not load: {failed}
       </p>
     );
-  return measured && loaded ? <OpenedTerminal {...props} /> : <p role="status">Opening terminal…</p>;
+  if (!measured || !loaded) return <p role="status">Opening terminal…</p>;
+  // A saved layout can hold many tabs behind others. Each starts its shell when it first shows, at the size it has then.
+  if (props.visible === false && !props.agentSession && !open.has(props.terminal)) return null;
+  return <OpenedTerminal {...props} />;
 }
+
+/** Whether the terminals of `session` may leave their output on this computer's disk. */
+export const keepsTerminalOutput = (session: SessionInfo | undefined) =>
+  !!session && !session.private && !session.side_parent && !session.remote_host;
 
 /** Terminal tab `terminal`: the login shell in `cwd`, started the first time the tab shows. */
 function OpenedTerminal({
@@ -158,7 +183,7 @@ function OpenedTerminal({
   allowDiskHistory = false,
 }: TerminalProps) {
   const host = useRef<HTMLDivElement>(null);
-  const shown = open.get(terminal) ?? start(terminal, cwd, agentSession);
+  const shown = open.get(terminal) ?? start(terminal, cwd, agentSession, allowDiskHistory);
   useEffect(() => {
     if (!agentSession) return;
     return () =>
@@ -215,7 +240,7 @@ function OpenedTerminal({
     };
   }, [shown, ready]);
   useEffect(() => {
-    // Private and ownerless tabs keep their history in RAM even when encrypted storage is available.
+    // Private and ownerless tabs keep their history in RAM.
     shown.history?.setHidden(allowDiskHistory && !visible);
   }, [shown, visible, allowDiskHistory]);
   // A new dock has no measured slot on its first render. Focusing a hidden textarea does nothing.
@@ -358,7 +383,8 @@ export async function settleIdleTerminals(owns: (id: string) => boolean) {
   );
 }
 
-/** Ends every open terminal but those in `kept`: their tabs were closed. */
+let remembered: string | undefined;
+/** Ends every open terminal but those in `kept`, and deletes their output on disk: their tabs were closed. */
 export function closeTerminalsBut(kept: Set<string>) {
   // A tab can close while its font is still loading, before the first PTY consumes its command.
   for (const terminal of stoppedOnSettle.keys()) if (!kept.has(terminal)) stoppedOnSettle.delete(terminal);
@@ -372,6 +398,11 @@ export function closeTerminalsBut(kept: Set<string>) {
     shown.history?.dispose();
     shown.term.dispose();
   }
+  // A tab in a window of its own is in `open` only.
+  const tabs = [...new Set([...kept, ...open.keys()])].sort();
+  if (tabs.join() === remembered) return;
+  remembered = tabs.join();
+  void forgetTerminals(tabs);
 }
 
 function scrolledBack(term: Terminal) {
@@ -383,13 +414,19 @@ function restoreScroll(term: Terminal, lines: number) {
   term.scrollToLine(Math.max(0, term.buffer.active.baseY - lines));
 }
 
+/** The parsed cells and modes, with the kitty keys a program asked for, which the serialize addon leaves out. */
+function screenOf(shown: Open, scrollback?: number) {
+  if (!shown.serialize) shown.term.loadAddon((shown.serialize = new xterm!.SerializeAddon()));
+  const flags = kittyFlags(shown.term);
+  return shown.serialize.serialize({ scrollback }) + (flags ? `\x1b[=${flags}u` : "");
+}
+
 /** The native channel stays in the main window. The popup takes over input only after its screen has been parsed. */
 export function detachTerminal(terminal: string) {
   const shown = open.get(terminal);
   if (!shown || !shown.pty || shown.viewer || shown.host)
     throw new Error("Open this terminal in the main window and try again.");
   const { term } = shown;
-  if (!shown.serialize) term.loadAddon((shown.serialize = new xterm!.SerializeAddon()));
   shown.history?.setHidden(false);
   const host = publishTerminal(terminal, {
     capture: async (ready) => {
@@ -398,7 +435,7 @@ export function detachTerminal(terminal: string) {
       // Capture after every write already queued in xterm. Later callbacks send just their own bytes.
       term.write("", () => {
         if (shown.host !== host) return;
-        const screen = shown.serialize!.serialize();
+        const screen = screenOf(shown);
         term.options.disableStdin = true;
         ready({
           screen,
@@ -429,7 +466,7 @@ export function returnTerminal(terminal: string) {
   shown.term.options.disableStdin = false;
 }
 
-function start(terminal: string, cwd: string | null, agentSession?: string) {
+function start(terminal: string, cwd: string | null, agentSession?: string, keepOutput = false) {
   // TerminalView renders a terminal only once xterm has loaded.
   const { Terminal, FitAddon, SearchAddon, WebglAddon } = xterm!;
   const element = document.createElement("div");
@@ -439,7 +476,17 @@ function start(terminal: string, cwd: string | null, agentSession?: string) {
     ...terminalAppearance(),
     scrollback: HISTORY_LINES,
     allowProposedApi: true,
+    vtExtensions: { kittyKeyboard: true },
   });
+  term.attachCustomKeyEventHandler((event) => !keyForApp(term, event));
+  // With this on, Option selects text over a program that takes the mouse; with it off, Option selects a block.
+  element.addEventListener(
+    "mousedown",
+    () => {
+      term.options.macOptionClickForcesSelection = term.modes.mouseTrackingMode !== "none";
+    },
+    true,
+  );
   const fit = new FitAddon();
   const search = new SearchAddon();
   term.loadAddon(fit);
@@ -463,6 +510,7 @@ function start(terminal: string, cwd: string | null, agentSession?: string) {
     title: "",
     working: false,
     ready: !detached,
+    tab: keepOutput && !detached ? terminal : undefined,
   };
   term.onTitleChange((title) => {
     shown.title = title;
@@ -472,6 +520,7 @@ function start(terminal: string, cwd: string | null, agentSession?: string) {
   term.parser.registerOscHandler(52, (data) => !!agentSession || detached || !shown.ready || copyFromProgram(data));
   // OSC 7 is a hint from a running program. Never use it to authorize local file access or launch the next shell.
   term.parser.registerOscHandler(7, (data) => {
+    if (!shown.ready) return true;
     let path: string;
     try {
       if (!data.startsWith("file://")) return true;
@@ -537,10 +586,7 @@ function start(terminal: string, cwd: string | null, agentSession?: string) {
     if (!agentSession)
       shown.history = new TerminalHistory(
         term,
-        (scrollback) => {
-          if (!shown.serialize) term.loadAddon((shown.serialize = new xterm!.SerializeAddon()));
-          return shown.serialize.serialize({ scrollback });
-        },
+        (scrollback) => screenOf(shown, scrollback),
         (ready) => {
           shown.ready = ready;
           notify();
@@ -562,6 +608,8 @@ function start(terminal: string, cwd: string | null, agentSession?: string) {
 /** Starts a new login shell in `shown`, ending the one before it; the screen clears, the scrollback stays. */
 function spawn(shown: Open, command: string[] = [], started?: () => void) {
   if (!command.length) for (const [id, current] of open) if (current === shown) stoppedOnSettle.delete(id);
+  // The first program of a tab gets what an earlier run of the app kept of it, before its own output.
+  let restore = !!shown.tab && !shown.pty;
   if (shown.pty) void closeTerminal(shown.pty);
   const pty = nextPty++;
   shown.pty = pty;
@@ -579,7 +627,10 @@ function spawn(shown: Open, command: string[] = [], started?: () => void) {
     term.cols,
     term.rows,
     (bytes) => {
-      if (shown.pty === pty) output(shown, new Uint8Array(bytes));
+      if (shown.pty !== pty) return;
+      if (!restore) return output(shown, new Uint8Array(bytes));
+      restore = false;
+      replay(shown, new Uint8Array(bytes));
     },
     (how) => {
       if (shown.pty === pty) setExited(shown, how);
@@ -593,11 +644,23 @@ function spawn(shown: Open, command: string[] = [], started?: () => void) {
       if (shown.pty === pty && shown.exited === null) followLink(shown, url);
     },
     shown.agentSession,
+    shown.tab === undefined ? undefined : { tab: shown.tab, restore },
   )
     .then(() => {
       if (shown.pty === pty) started?.();
     })
     .catch((error: unknown) => setExited(shown, String(error)));
+}
+
+/** Draws old output without acting on it: until it is parsed, no answer of xterm's, OSC 52 or key goes anywhere. */
+function replay(shown: Open, bytes: Uint8Array) {
+  if (!bytes.length) return;
+  shown.ready = false;
+  notify();
+  shown.term.write(bytes, () => {
+    shown.ready = true;
+    notify();
+  });
 }
 
 function followLink(shown: Open, url: string) {
@@ -651,7 +714,7 @@ function copyFromProgram(data: string) {
 
 /** A thread popup owns the view, while its shell belongs to the main window.
  * Only the main window chooses the session, working directory and terminal ID. */
-export function hostThreadTerminal(label: string, session: string, cwd: string) {
+export function hostThreadTerminal(label: string, session: SessionInfo) {
   const port = new BroadcastChannel("ade-thread-terminal:" + label);
   let terminal: string | undefined;
   let closed = false;
@@ -661,8 +724,8 @@ export function hostThreadTerminal(label: string, session: string, cwd: string) 
       await loadXterm();
       if (closed) return;
       if (!terminal) {
-        terminal = session + "-" + crypto.randomUUID().replaceAll("-", "");
-        start(terminal, cwd);
+        terminal = session.id + "-" + crypto.randomUUID().replaceAll("-", "");
+        start(terminal, session.cwd, undefined, keepsTerminalOutput(session));
         detachTerminal(terminal);
       }
       port.postMessage({ terminal });

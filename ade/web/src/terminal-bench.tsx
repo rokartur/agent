@@ -5,7 +5,13 @@ import { useQuery } from "@tanstack/react-query";
 import { closeTerminal, finishBench, mark, openTerminal, writeTerminal } from "./ipc";
 import { frameIntervals, percentile } from "./streams";
 
-const OPTIONS = { fontSize: 13, cols: 120, rows: 40, scrollback: 6_000 };
+const OPTIONS = {
+  fontSize: 13,
+  cols: 120,
+  rows: 40,
+  scrollback: 6_000,
+  vtExtensions: { kittyKeyboard: true },
+};
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 10 MB/s of colored compiler lines for 5 s.
@@ -78,6 +84,11 @@ async function attach(term: Terminal, command: string[]) {
       term.write(new Uint8Array(output));
     },
     finish,
+    undefined,
+    undefined,
+    undefined,
+    // A tab's output also goes to disk, so its cost is in the numbers.
+    { tab: `bench-${id}`, restore: false },
   );
   return { id, exited, bytes: () => bytes, lastByte: () => lastByte };
 }

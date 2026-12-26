@@ -81,7 +81,7 @@ pub fn listen(app: &AppHandle, root: &std::path::Path) {
     let status = app.clone();
     let links = app.clone();
     let peers = app.clone();
-    ade_core::terminal::listen_with_peers(
+    ade_core::terminal::listen(
         root.join("ade.sock"),
         move |terminal, token, working| {
             if let Some(channel) = channel(&status, terminal, token, |pty| pty.activity.clone()) {
@@ -175,8 +175,54 @@ fn shell_override_handles_absolute_paths_and_names_but_never_arguments_or_projec
     assert!(resolve_shell("/").is_none());
 }
 
-/// Starts `command` in a PTY as terminal `id`, in `cwd` when given; its output goes to `output`. An empty command is
-/// the user's login shell. When the program ends, after its last output, `exited` gets how: "Exited with code 0.".
+/// The tab whose output a terminal keeps on disk.
+#[derive(serde::Deserialize)]
+pub struct History {
+    tab: String,
+    /// Whether the first message of the output is what the tab kept, empty for a new one.
+    restore: bool,
+}
+
+const HISTORY_DIR: &str = "terminal-tabs";
+
+fn history_dir(window: &Window) -> std::path::PathBuf {
+    window.state::<Mutex<ade_core::store::Store>>().lock().unwrap().root.join(HISTORY_DIR)
+}
+
+/// Whether terminal tab `tab` left output on disk, so it can come back after a restart.
+pub fn kept_output(root: &std::path::Path, tab: &str) -> bool {
+    plain_name(tab) && root.join(HISTORY_DIR).join(format!("{tab}.log")).is_file()
+}
+
+/// A tab names a file, so its id may only be a plain file name.
+fn plain_name(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 200 && !id.starts_with('.') && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+#[cfg(test)]
+#[test]
+fn a_tab_id_never_leaves_the_history_folder() {
+    assert!(plain_name("0199-ab_c.d-mfx2k"));
+    for id in ["", ".", "..", "../store", "a/b", "a\\b", "C:x", "a\0", &"a".repeat(201)] {
+        assert!(!plain_name(id), "{id:?}");
+    }
+}
+
+/// Deletes what every terminal tab but `tabs` kept on disk.
+#[tauri::command]
+pub async fn term_forget(window: Window, tabs: Vec<String>) -> Result<(), String> {
+    ade_core::terminal::forget_scrollback(&history_dir(&window), &tabs).map_err(|error| error.to_string())
+}
+
+/// The colors and font of the user's Ghostty, null without a config of it.
+#[tauri::command]
+pub async fn ghostty_look() -> Option<ade_core::ghostty::GhosttyLook> {
+    ade_core::ghostty::load()
+}
+
+/// Starts `command` in a PTY as terminal `id`, in `cwd` when given; its output goes to `output`, and to disk with
+/// `history`. An empty command is the user's login shell. When the program ends, after its last output, `exited` gets
+/// how: "Exited with code 0.".
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn term_open(
@@ -192,14 +238,18 @@ pub fn term_open(
     activity: Channel<bool>,
     browser: Channel<String>,
     agent_session: Option<String>,
+    history: Option<History>,
 ) -> Result<(), String> {
+    let restore = history.as_ref().is_some_and(|history| history.restore);
+    // A tab whose id cannot name a file keeps its output in memory only.
+    let history = history.filter(|history| plain_name(&history.tab));
     let key = (window.label().to_owned(), id);
     if let Some(session) = agent_session {
         if !command.is_empty() || terminals.0.lock().unwrap().contains_key(&key) {
             return Err("Choose an unused agent terminal view.".into());
         }
         let term = crate::ipc::tui::attach(window.app_handle(), &session)?;
-        term.resize(cols, rows, 0, 0);
+        term.resize(cols, rows);
         terminals.1.lock().unwrap().insert(key.clone(), std::sync::Arc::downgrade(&term));
         std::thread::spawn(move || {
             let mut offset = 0;
@@ -317,17 +367,18 @@ pub fn term_open(
         #[cfg(unix)]
         let _ = reads.send(Chunk::Ended(how_it_ended(child.wait())));
     });
+    let dir = history_dir(&window);
     std::thread::spawn(move || {
+        let mut kept = history.map(|history| ade_core::terminal::Scrollback::open(&dir, &history.tab));
+        if restore {
+            let _ = output.send(InvokeResponseBody::Raw(kept.as_mut().map(|kept| kept.restore()).unwrap_or_default()));
+        }
         let mut last = Instant::now() - FRAME;
         while let Ok(first) = batches.recv() {
-            let mut batch = match first {
-                Chunk::Output(bytes) => bytes,
-                Chunk::Ended(how) => {
-                    let _ = exited.send(how);
-                    return;
-                }
+            let (mut batch, mut ended) = match first {
+                Chunk::Output(bytes) => (bytes, None),
+                Chunk::Ended(how) => (Vec::new(), Some(how)),
             };
-            let mut ended = None;
             let due = last + FRAME;
             while ended.is_none()
                 && let Some(wait) = due.checked_duration_since(Instant::now())
@@ -339,6 +390,12 @@ pub fn term_open(
                 }
             }
             last = Instant::now();
+            if ended.is_some() {
+                batch.extend(ade_core::terminal::RESET.as_bytes());
+            }
+            if let Some(kept) = &mut kept {
+                kept.append(&batch);
+            }
             if output.send(InvokeResponseBody::Raw(batch)).is_err() {
                 return;
             }
@@ -380,7 +437,7 @@ pub fn term_write(window: Window, terminals: State<Terminals>, id: u32, data: St
 #[tauri::command]
 pub fn term_resize(window: Window, terminals: State<Terminals>, id: u32, cols: u16, rows: u16) -> Result<(), String> {
     if let Some(term) = terminals.agent(&window, id) {
-        term.resize(cols, rows, 0, 0);
+        term.resize(cols, rows);
         return Ok(());
     }
     let open = terminals.0.lock().unwrap();

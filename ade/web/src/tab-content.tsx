@@ -51,7 +51,7 @@ import {
 } from "./ipc";
 import { connected, onRecords } from "./live";
 import { foldLive, openRequest, storedThread, type LiveThread } from "./thread";
-import { TerminalView } from "./terminal-view";
+import { TerminalView, keepsTerminalOutput } from "./terminal-view";
 import { ForwardedPorts, loopbackLink } from "./preview-ports";
 import { useAppearance } from "./appearance";
 import type { AgentBrowser } from "./agent-browsers";
@@ -317,7 +317,7 @@ function TabBody({
     return (
       <div data-testid={label} className="h-full">
         <TerminalView
-          allowDiskHistory={!!session && !session.private && !session.side_parent && !session.remote_host}
+          allowDiskHistory={keepsTerminalOutput(session)}
           visible={visible}
           openWeb={openTerminalWeb}
           onReady={terminalReady}
