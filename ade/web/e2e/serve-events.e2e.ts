@@ -147,6 +147,34 @@ test("EVT-02 Code nests its tools and keeps success and failure details", async 
   await expect(chat(reopened.page).locator("[data-tool-progress], [data-script]")).toHaveCount(0);
 });
 
+test("a session opened again shows the end of its conversation, and the next prompt goes to the top (CHAT-58)", async ({
+  shared,
+}) => {
+  const list = (fruit: string) => Array.from({ length: 80 }, (_, at) => `${fruit} ${at} is ripe.`).join("\n\n");
+  const { app, page, id } = await openSource(shared);
+  shared.model.replies.push({ text: list("Pear") }, { text: list("Plum") });
+  await submit(page, "List the pears.");
+  await expect(replies(page).last()).toContainText("Pear 79 is ripe.");
+  await app.quit();
+
+  // The session runs on in its terminal, and the server sends the new window the whole conversation.
+  const again = await shared.open();
+  await expect(chat(again.page)).toHaveAttribute("data-thread", id);
+  const thread = chat(again.page).getByRole("log", { name: "Thread" });
+  await expect(thread.getByText("Pear 79 is ripe.", { exact: true })).toBeInViewport();
+  const toEnd = () => thread.evaluate((log) => log.scrollHeight - log.scrollTop - log.clientHeight);
+  await expect.poll(toEnd).toBeLessThan(32);
+
+  await submit(again.page, "List the plums.");
+  await expect(replies(again.page).last()).toContainText("Plum 79 is ripe.");
+  const underTop = () =>
+    thread.evaluate((log) => {
+      const prompt = [...log.querySelectorAll('[data-row="user"]')].at(-1)!;
+      return Math.round(prompt.getBoundingClientRect().top - log.getBoundingClientRect().top);
+    });
+  await expect.poll(underTop).toBe(24);
+});
+
 test("TOOL-25 WebSearch filters, lists its linked results and keeps the full reply for GetSearchContent", async ({
   shared,
 }) => {

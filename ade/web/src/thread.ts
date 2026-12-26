@@ -119,6 +119,8 @@ export type Thread = {
   nextId: number;
   /** A prompt came since the last turn started or ended, so the next `turn_start` is that prompt's turn. */
   prompted?: boolean;
+  /** Rows with a lower id came with a replay of the history; `Infinity` while it runs. */
+  replayedTo?: number;
 };
 
 export const emptyThread: Thread = {
@@ -267,6 +269,10 @@ function updateCall(rows: Row[], id: string, update: (call: Call) => Call) {
       return;
     }
   }
+}
+
+function endReplay(thread: Thread) {
+  if (thread.replayedTo === Infinity) thread.replayedTo = thread.nextId;
 }
 
 function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
@@ -469,8 +475,11 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
       thread.usage = null;
       thread.offline = false;
       thread.failed = false;
+      thread.replayedTo = Infinity;
       return;
     case "started":
+      // A session server names its session before the history, never as a resumed one.
+      if (event.resumed) endReplay(thread);
       thread.agentVersion = event.version;
       // What ran in the background ended with the agent's last process.
       for (const call of rows.flatMap(callsOf))
@@ -550,6 +559,7 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
       return;
     case "link":
       thread.offline = !event.up;
+      if (event.up) endReplay(thread);
       return;
     case "limits":
       thread.limitsRevision++;

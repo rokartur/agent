@@ -191,13 +191,13 @@ pub enum Event {
     },
     /// The agent compacted the conversation to fit its context window.
     Compacted,
-    /// The connection to a session server on another computer dropped or came back; `Session::push` takes it and
-    /// never stores it.
+    /// The connection to a session server dropped, or it is up and the server has sent all of the history.
     Link {
         #[serde(default)]
         up: bool,
     },
-    /// `session/load` replays the agent session's conversation next, in place of the rows shown before it.
+    /// The agent session's conversation comes next, in place of the rows shown before it. It ends with `Started` of a
+    /// resumed session after `session/load`, and with `Link` up from a session server.
     Replay,
     Error {
         #[serde(default)]

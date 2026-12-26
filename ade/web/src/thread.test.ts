@@ -444,6 +444,26 @@ test("live records fold once: those a refetch already holds are skipped, and a t
   expect(shown(live.thread.rows).filter((row) => !row.startsWith("footer"))).toEqual(["user: go", "text: done"]);
 });
 
+test("the rows of a replay are told from the ones after it, also when the window opens in the middle of one", () => {
+  const user = (text: string): Event => ({ type: "user", text, attachments: [] });
+  const events = (list: Event[]) => list.map((event, seq) => ({ seq, at: seq, event }));
+  const replayed = (list: Event[], stored = 0) => {
+    const records = events(list);
+    const before = storedThread(records.slice(0, stored), null);
+    const { thread } = foldLive({ thread: before, seq: stored - 1, working: false }, records.slice(stored));
+    const prompts = thread.rows.filter((row) => row.kind === "user");
+    return prompts.map((row) => row.id < (thread.replayedTo ?? 0));
+  };
+  const start: Event = { type: "started", agent_session: "s", resumed: false, version: "" };
+  // A session server names the session first and is up once its history is sent.
+  const served = [{ type: "replay" } as Event, start, user("old"), user("older"), { type: "link", up: true } as Event];
+  expect(replayed(served.slice(0, 4))).toEqual([true, true]);
+  for (const stored of [0, 3]) expect(replayed([...served, user("new")], stored)).toEqual([true, true, false]);
+  // An agent that loads its session starts after the history.
+  expect(replayed([{ type: "replay" }, user("old"), { ...start, resumed: true }, user("new")])).toEqual([true, false]);
+  expect(replayed([start, user("new")])).toEqual([false]);
+});
+
 test("a whole turn that comes at once has the usage limits read again", () => {
   // The view reads them again when this number or `working` changes, and here nobody sees it work.
   const turn: Event[] = [{ type: "turn_start" }, { type: "turn_end", stop_reason: "end_turn", tokens: null }];

@@ -886,7 +886,6 @@ fn read(server: &Server, mut reader: Reader, writer: &Mutex<Connection>, state: 
                 for event in apply(&mut state, &session) {
                     let _ = events.send_blocking(event);
                 }
-                let _ = events.send_blocking(Event::Link { up: true });
             }
             None => break,
         }
@@ -1154,7 +1153,7 @@ fn apply(state: &mut State, line: &Value) -> Vec<Event> {
     if line["live"] == true {
         state.replaying = false;
         state.status_live = !state.session.is_empty();
-        return Vec::new();
+        return vec![Event::Link { up: true }];
     }
     if let Some(text) = line["steered"].as_str() {
         return vec![Event::Notice { text: format!("Steered: {text}") }];
@@ -1998,11 +1997,14 @@ mod tests {
         assert!(result.is_closed() && result.is_empty());
         writeln!(second.get_mut(), "{}", json!({"server":pid,"client":2,"generation":81,"capabilities":["events","session_controls"]})).unwrap();
         writeln!(second.get_mut(), "{}", json!({"session":resumed,"replay":false})).unwrap();
+        let _ = writeln!(second.get_mut(), "{}", json!({"live":true}));
         let mut errors = Vec::new();
+        let mut dropped = false;
         loop {
             assert!(Instant::now() < deadline, "No outcome after a handoff");
             match received.try_recv() {
-                Ok(Event::Link { up: true }) => {
+                Ok(Event::Link { up: false }) => dropped = true,
+                Ok(Event::Link { up: true }) if dropped => {
                     assert_eq!(resumed, "replacement");
                     let (reply, _result) = async_channel::bounded(1);
                     attach.dispatch(json!({"method":"command","text":"/help"}), reply).unwrap();
@@ -2059,7 +2061,10 @@ mod tests {
             json!({"live": true}),
         ];
         let shown = lines(&mut state, &opening);
-        assert!(matches!(&shown[..], [Event::Replay, Event::Started { .. }, Event::User { text, .. }, Event::TurnStart, Event::AgentText { .. }, Event::TurnEnd { .. }] if text == "hi"), "{shown:?}");
+        assert!(
+            matches!(&shown[..], [Event::Replay, Event::Started { .. }, Event::User { text, .. }, Event::TurnStart, Event::AgentText { .. }, Event::TurnEnd { .. }, Event::Link { up: true }] if text == "hi"),
+            "{shown:?}"
+        );
 
         let (ended, end) = async_channel::bounded(1);
         state.prompt = Some(ended);

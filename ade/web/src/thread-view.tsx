@@ -181,11 +181,24 @@ type Props = {
   /** The session's stored records are read. Rows empty then are a new thread's, whose first prompt is held at the top
    * as any later one; rows empty before are only not read yet, and the history that comes holds nothing. */
   loaded?: boolean;
+  /** `Thread.replayedTo`: a prompt under it is one of the history, not one just sent. */
+  replayedTo?: number;
 };
 
 /** A session's transcript: a virtualized list that follows new output while it is scrolled to the end. */
 export function ThreadView(props: Props) {
-  const { session, openBrowser, rows, live, onLink, onRewind, onEditPrompt, ref, loaded = false } = props;
+  const {
+    session,
+    openBrowser,
+    rows,
+    live,
+    onLink,
+    onRewind,
+    onEditPrompt,
+    ref,
+    loaded = false,
+    replayedTo = 0,
+  } = props;
   const settings = { ...transcriptPreferences(useDevicePreferences()), ...props.settings };
   const { onFork, canSummarizeFork = false, onCite, onAskInSideChat, onReply, onRetry, onOpenDiff } = props;
   const toolCalls = settings.toolCalls ?? TRANSCRIPT_DEFAULTS.toolCalls;
@@ -355,9 +368,11 @@ export function ThreadView(props: Props) {
     // Another session's rows: its prompt is not one just sent, and the last session's anchor is not its.
     if (before !== null && before.session !== session) setAnchor(null);
     if (before?.session !== session || prompt === null || (before.id !== null && prompt <= before.id)) return;
-    following.current = false;
+    // A replay opens the thread anew: at its end, or at its last prompt.
+    const held = prompt >= replayedTo || (settings.openAtLastPrompt ?? TRANSCRIPT_DEFAULTS.openAtLastPrompt);
+    following.current = !held;
     setBehind(false);
-    setAnchor({ id: prompt, held: true });
+    setAnchor(held ? { id: prompt, held } : null);
   }, [session, prompt, rows.length === 0, loaded]);
   useLayoutEffect(() => {
     if (anchor === null) return;

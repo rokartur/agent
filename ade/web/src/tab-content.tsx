@@ -1013,6 +1013,7 @@ function SessionThread({
           rows={visibleRows}
           commandText={commandText?.prompt === promptId ? commandText : undefined}
           loaded={!!records.data}
+          replayedTo={current.thread.replayedTo}
           onOpenDiff={openDiff ? (path, change) => openDiff({ owner: id, path, change }) : undefined}
           live={!detached && current.working}
           onLink={onLink}

@@ -1340,12 +1340,12 @@ cost?: number | null } | { type: "commands"; commands?: Command_Deserialize[]; t
 { type: "mode"; id?: string } | { type: "title"; title?: string } | { type: "notice"; text?: string } | 
 /**  The agent compacted the conversation to fit its context window. */
 { type: "compacted" } | 
-/**
- *  The connection to a session server on another computer dropped or came back; `Session::push` takes it and
- *  never stores it.
- */
+/**  The connection to a session server dropped, or it is up and the server has sent all of the history. */
 { type: "link"; up?: boolean } | 
-/**  `session/load` replays the agent session's conversation next, in place of the rows shown before it. */
+/**
+ *  The agent session's conversation comes next, in place of the rows shown before it. It ends with `Started` of a
+ *  resumed session after `session/load`, and with `Link` up from a session server.
+ */
 { type: "replay" } | { type: "error"; text?: string } | 
 /**  The agent's own id for the session, which a later start resumes. */
 { type: "started"; agent_session?: string; 
@@ -1459,12 +1459,12 @@ cost: number | null } | { type: "commands"; commands: Command_Serialize[]; trans
 { type: "mode"; id: string } | { type: "title"; title: string } | { type: "notice"; text: string } | 
 /**  The agent compacted the conversation to fit its context window. */
 { type: "compacted" } | 
-/**
- *  The connection to a session server on another computer dropped or came back; `Session::push` takes it and
- *  never stores it.
- */
+/**  The connection to a session server dropped, or it is up and the server has sent all of the history. */
 { type: "link"; up: boolean } | 
-/**  `session/load` replays the agent session's conversation next, in place of the rows shown before it. */
+/**
+ *  The agent session's conversation comes next, in place of the rows shown before it. It ends with `Started` of a
+ *  resumed session after `session/load`, and with `Link` up from a session server.
+ */
 { type: "replay" } | { type: "error"; text: string } | 
 /**  The agent's own id for the session, which a later start resumes. */
 { type: "started"; agent_session: string; 
