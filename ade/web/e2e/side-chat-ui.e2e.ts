@@ -649,6 +649,69 @@ test("Fork from this response opens a fork up to that reply in a worktree of its
   await app.quit();
 });
 
+test("the / menu offers /btw, /side and /fork, and /fork opens a fork of the last reply ready to type in", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const repo = join(home, "repo");
+  repository(repo);
+  seed(home, [], repo);
+  const { app, page, main } = await open(launch, home);
+  const menu = page.getByRole("listbox", { name: "Commands" });
+  const listed = (name: string) => menu.getByRole("option").filter({ hasText: name });
+
+  await field(main).fill("/");
+  await expect(listed("/side")).toBeVisible();
+  await expect(listed("/fork")).toBeVisible();
+  // An agent's own /btw is out of reach here, and the row says so.
+  await expect(listed("Ask in a side chat, in place of the agent's own /btw")).toBeVisible();
+
+  await field(main).fill("/fo");
+  await expect(menu.getByRole("option", { selected: true })).toContainText("/fork");
+  await field(main).press("Enter");
+  await expect(field(main)).toHaveValue("/fork ");
+  await field(main).press("Enter");
+  const id = await madeAfter(home, [], false);
+  await expect(main).toHaveAttribute("data-thread", id);
+  await expect(lastReply(main)).toContainText("second answer");
+  await expect(field(main)).toBeFocused();
+  await expect(field(main)).toHaveValue("");
+  expect(conversation(home, id)).toEqual(FOUR);
+
+  // No agent was asked anything, and the command stays nowhere in the source.
+  expect(prompts(home)).toEqual([]);
+  expect(conversation(home, "s")).toEqual(FOUR);
+  await expect.poll(() => latest(home, "s")?.draft ?? "").toBe("");
+  await app.quit();
+});
+
+test("/fork in a thread without a reply says so, keeps the command in the field and makes nothing", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seed(home, [{ id: "stopped", title: "Stopped" }]);
+  seedSession(
+    home,
+    "stopped",
+    records([
+      { type: "user", text: "stopped before a reply", attachments: [] },
+      { type: "turn_start" },
+      { type: "turn_end", stop_reason: "cancelled" },
+    ]),
+  );
+  const { app, page, main } = await open(launch, home);
+  await row(page, "stopped").click();
+  await expect(main).toHaveAttribute("data-thread", "stopped");
+
+  await send(main, "/fork");
+  await expect(main.getByRole("alert")).toContainText("There is no reply to fork from yet.");
+  await expect(field(main)).toHaveValue("/fork");
+  expect(branches(home, false, "stopped")).toEqual([]);
+  expect(conversation(home, "stopped")).toEqual(["stopped before a reply"]);
+  expect(prompts(home)).toEqual([]);
+  await app.quit();
+});
+
 test("Settings → Chat chooses where the next side chat opens, and one that is open stays where it is", async ({
   launch,
 }) => {

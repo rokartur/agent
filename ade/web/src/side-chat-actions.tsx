@@ -1,6 +1,6 @@
 // What a thread's window does for forks and side chats: "Fork from this response", "Fork thread", "Ask in side
-// chat", `+ → Side chat`, `/btw` and `/side`, why each is not offered, and the question about a worktree's setup
-// script. `side-chat-flow.ts` has the steps and `ade/tauri/src/branches.rs` decides what is written. T3 Code's
+// chat", `+ → Side chat`, `/btw`, `/side` and `/fork`, why each is not offered, and the question about a worktree's
+// setup script. `side-chat-flow.ts` has the steps and `ade/tauri/src/branches.rs` decides what is written. T3 Code's
 // `useSideChat.ts` and `useThreadActions.ts`.
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
@@ -20,6 +20,7 @@ import {
   newBranchId,
   openIntentOf,
   resolveOpenTarget,
+  turnsToLastReply,
   type SideThreadOpenTarget,
 } from "./side-chat-model";
 import { sideChatPrefs } from "./side-chat-prefs";
@@ -209,12 +210,22 @@ export function useSideChat({
     }
   };
 
+  /** The composer's `/fork`. The store refuses while a turn runs, so the last reply is a finished one. */
+  const forkLastReply = async (attachments: string[]): Promise<true> => {
+    const turns = turnsToLastReply(rows);
+    if (!turns) throw new Error(TEXT.nothingToFork);
+    if (attachments.length) throw new Error(TEXT.forkAlone);
+    await fork(turns);
+    return true;
+  };
+
   /**
-   * The composer's `/btw` and `/side`. False for any other prompt, which the thread sends as usual. Otherwise it
-   * resolves once the side chat is open, with its question on the way, and rejects with the reason when none could
-   * be made: the composer then keeps the prompt.
+   * The composer's `/btw`, `/side` and `/fork`. False for any other prompt, which the thread sends as usual.
+   * Otherwise it resolves once the side chat is open, with its question on the way, and rejects with the reason when
+   * none could be made: the composer then keeps the prompt.
    */
   const handle = (text: string, attachments: string[] = []): false | Promise<true> => {
+    if (/^\/fork\s*$/u.test(text)) return forkLastReply(attachments);
     const question = sideAsk(text, served);
     if (question === null) return false;
     return start({ question, attachments }).then(

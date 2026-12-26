@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { Related, Relations } from "./side-chat-bindings";
 import {
+  branchMenu,
   branchNotice,
   deleteTitle,
   expectedPrompt,
@@ -17,9 +18,11 @@ import {
   sideCommand,
   sideQuestion,
   titleOf,
+  turnsToLastReply,
   WHOLE,
   withMention,
 } from "./side-chat-model";
+import { commandMenu } from "./composer-menu-items";
 
 const related = (over: Partial<Related>): Related => ({
   id: "x",
@@ -95,6 +98,53 @@ describe("/btw and /side (CHAT-70)", () => {
     expect(sideCommand("/btw q")).toBe("btw");
     expect(sideCommand("/side q")).toBe("side");
     expect(sideCommand("/sidebar")).toBeNull();
+  });
+});
+
+describe("the window's own commands in the / menu", () => {
+  const command = (name: string, description = "The agent's own") => ({
+    name,
+    description,
+    hint: "",
+    wait_for_turn: null,
+  });
+  const labels = (query: string, served = false, commands = [command("review")]) =>
+    commandMenu({ commands: branchMenu(commands, served), query, atStart: true }).map((item) => item.label);
+
+  it("lists /btw, /side and /fork after the agent's, and finds each by its name", () => {
+    expect(labels("")).toEqual(["/review", "/btw", "/side", "/fork"]);
+    expect(labels("fo")[0]).toBe("/fork");
+    expect(labels("bt")[0]).toBe("/btw");
+    expect(labels("si")[0]).toBe("/side");
+  });
+
+  it("says that /btw comes in place of the agent's own, and lists it once", () => {
+    const menu = branchMenu([command("btw"), command("review")], false);
+    expect(menu.map(({ name }) => name)).toEqual(["review", "btw", "side", "fork"]);
+    expect(menu[1]!.description).toContain("in place of the agent's own /btw");
+  });
+
+  it("leaves a session server its own /btw", () => {
+    const menu = branchMenu([command("btw", "Ask a side question")], true);
+    expect(menu.map(({ name }) => name)).toEqual(["btw", "side", "fork"]);
+    expect(menu[0]!.description).toBe("Ask a side question");
+  });
+});
+
+describe("/fork (CHAT-69)", () => {
+  const user = (id: number) => ({ kind: "user", id, text: `q${id}` });
+  const reply = (id: number) => ({ kind: "text", id, text: `a${id}` });
+
+  it("keeps the prompts up to the last reply", () => {
+    expect(turnsToLastReply([user(0), reply(1), user(2), reply(3)])).toBe(2);
+    // The last turn was stopped before the agent wrote anything.
+    expect(turnsToLastReply([user(0), reply(1), user(2)])).toBe(1);
+  });
+
+  it("has nothing to fork before the first reply, or after a /clear", () => {
+    expect(turnsToLastReply([])).toBe(0);
+    expect(turnsToLastReply([user(0)])).toBe(0);
+    expect(turnsToLastReply([user(-2), reply(-1), user(0)])).toBe(0);
   });
 });
 

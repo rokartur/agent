@@ -1,7 +1,7 @@
 // Where a fork or a side chat opens for a click, what a question that could not be sent and a closed pane leave
 // behind, when a session's reasons are asked again, and the question about a worktree's setup script, rendered to a
 // string (CHAT-66, CHAT-70 to CHAT-72, CMD-06).
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -14,8 +14,27 @@ import {
   keepQuestion,
   openTargetFor,
   optionsKey,
+  useSideChat,
 } from "./side-chat-actions";
+import { branchFork } from "./side-chat-ipc";
 import { sideChatPrefs } from "./side-chat-prefs";
+
+vi.mock("./side-chat-ipc", async (original) => ({
+  ...(await original<typeof import("./side-chat-ipc")>()),
+  branchForkPlan: vi.fn(async () => ({ worktree: true, base: "abc", setup: null, note: "" })),
+  branchFork: vi.fn(async ({ id }: { id: string }) => ({
+    id,
+    kind: "fork",
+    source: "s",
+    title: "Source fork",
+    cwd: "/repo",
+    worktree: true,
+    turns: 1,
+    served: false,
+    note: "",
+  })),
+  branchInherit: vi.fn(async () => ({ set: [], left: [] })),
+}));
 
 const html = (node: ReactNode) => renderToStaticMarkup(node);
 const text = (markup: string) =>
@@ -69,6 +88,57 @@ describe("a question that could not be sent (CHAT-70)", () => {
     await expect(keepQuestion("c1", "why?", [], gone)).rejects.toBe("The source session was closed.");
     const full = { save: async () => Promise.reject("No space left."), exists: async () => {} };
     await expect(keepQuestion("c1", "why?", [], full)).rejects.toBe("No space left.");
+  });
+});
+
+describe("the composer's /fork (CHAT-69)", () => {
+  /** What the thread with these rows does with a prompt, and the sessions it opened. */
+  const thread = (rows: { kind: string; id: number; text?: string }[]) => {
+    const opened: unknown[][] = [];
+    let handle!: ReturnType<typeof useSideChat>["handle"];
+    const Thread = () => {
+      handle = useSideChat({
+        session: "s",
+        rows,
+        served: false,
+        panelAvailable: true,
+        openSession: (...args) => opened.push(args),
+      }).handle;
+      return null;
+    };
+    html(
+      <QueryClientProvider client={new QueryClient()}>
+        <Thread />
+      </QueryClientProvider>,
+    );
+    return { handle, opened };
+  };
+  const ASKED = { kind: "user", id: 0, text: "first" };
+  const TWO = [ASKED, { kind: "text", id: 1, text: "one" }, { kind: "user", id: 2, text: "second" }];
+  afterEach(() => vi.mocked(branchFork).mockClear());
+
+  it("forks at the last reply and opens the fork in the main view", async () => {
+    const { handle, opened } = thread(TWO);
+    expect(await handle("/fork ")).toBe(true);
+    expect(branchFork).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ source: "s", turns: 1, expected: "first", summary: false }),
+    );
+    expect(opened).toEqual([[vi.mocked(branchFork).mock.calls[0]![0].id, "main"]]);
+  });
+
+  it("says why there is nothing to fork, and makes nothing", async () => {
+    const { handle, opened } = thread([ASKED]);
+    await expect(handle("/fork")).rejects.toThrow("There is no reply to fork from yet.");
+    expect(branchFork).not.toHaveBeenCalled();
+    expect(opened).toEqual([]);
+  });
+
+  it("leaves attached files with the prompt, and a longer prompt to the agent", async () => {
+    const { handle } = thread(TWO);
+    await expect(handle("/fork", ["/blobs/a.png"])).rejects.toThrow("/fork takes no attachments.");
+    expect(handle("/fork it")).toBe(false);
+    expect(handle("/forklift")).toBe(false);
+    expect(branchFork).not.toHaveBeenCalled();
   });
 });
 

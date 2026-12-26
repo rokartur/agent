@@ -78,6 +78,7 @@ import { withoutChip, type Chip, type KnownMentions } from "./composer-mentions"
 import { goalAdapter, goalMenu, parseGoal } from "./provider-goals";
 import { ComposerMenu } from "./composer-menu";
 import type { MentionSources } from "./composer-menu-items";
+import { branchMenu } from "./side-chat-model";
 import { mentionRanges } from "./composer-tokens";
 import { pullRequestDocument, pullRequestFileName, pullRequestOf } from "./composer-pull-request";
 import { nextToSend, type QueueState, type QueuedEntry } from "./composer-queue";
@@ -253,8 +254,8 @@ type Props = {
   promptHistory?: () => PromptHistory;
   turnRows?: readonly Row[];
   /**
-   * Takes a prompt that is a side question (`/side`, `/btw`) to a chat of its own: false when the prompt is not one,
-   * else a promise that settles when the side chat has it. Asked before the prompt is sent, queued or steered.
+   * Takes a side question (`/side`, `/btw`) to a chat of its own and `/fork` to a fork: false for any other prompt,
+   * else a promise that settles when it is open. Asked before the prompt is sent, queued or steered.
    */
   onSidePrompt?: (text: string, attachments: string[]) => false | Promise<true>;
   /**
@@ -406,6 +407,11 @@ export function Composer({
   const client = useQueryClient();
   const goals = goalAdapter(agent, served, agentVersion, availableCommands);
   const commands = useMemo(() => goalMenu(goals, availableCommands), [goals, availableCommands]);
+  const branches = !!onSidePrompt;
+  const menuCommands = useMemo(
+    () => (branches ? branchMenu(commands, served) : commands),
+    [branches, commands, served],
+  );
   const followUpSetting = followUpOverride ?? "steer";
   const claudeSteer =
     (!served && (agent[0] === "ade-grok" || agent[0] === "opencode" || agent[0] === "kiro-cli")) ||
@@ -1042,7 +1048,7 @@ export function Composer({
       attached.map((file) => file.result as string),
     );
 
-  /** A side question leaves for a chat of its own, whatever this session does. Resolves with whether it was one. */
+  /** A side question or `/fork` leaves for a thread of its own. Resolves with whether the message was one. */
   const leavesAsSide = async (message: string, attached: readonly PromptFile[]) => {
     // While the project is cloned nothing is sent: `sendNow` says why.
     if (cloneReason) return false;
@@ -2167,7 +2173,7 @@ export function Composer({
           remote={stashEnvironment !== "local"}
           config={served ? config : undefined}
           session={id}
-          commands={commands}
+          commands={menuCommands}
           showSkills={showSkillsInSlashMenu}
           hiddenSkills={hiddenSkills}
           expandSkill={expandSkill}

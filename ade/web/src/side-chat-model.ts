@@ -1,6 +1,7 @@
 // The rules of forks and side chats that need no window: where one opens, what `/btw` and `/side` ask, what a fork
 // keeps, how a side chat is named in its source's next message. T3 Code's `sideThread.ts` and `useSideChat.ts`, and
 // 0.1.138's `side_question`; `ade/tauri/src/branches.rs` decides everything that is written.
+import type { Command } from "./ipc";
 import type { BranchKind, Related, Relations } from "./side-chat-bindings";
 
 /** Where a click opens a subagent, a side chat or a fork: T3 Code's `SideThreadOpenTarget`. */
@@ -50,6 +51,29 @@ export function sideCommand(text: string): "btw" | "side" | null {
   return text.startsWith("/btw") ? "btw" : "side";
 }
 
+const BRANCH_COMMANDS: Command[] = [
+  {
+    name: "btw",
+    description: "Ask in a side chat, in place of the agent's own /btw",
+    hint: "question",
+    wait_for_turn: false,
+  },
+  {
+    name: "side",
+    description: "Ask in a side chat while this thread keeps working",
+    hint: "question",
+    wait_for_turn: false,
+  },
+  { name: "fork", description: "Fork this thread from its last reply", hint: "", wait_for_turn: true },
+];
+
+/** The `/` menu of a thread that can branch: the window's own commands replace the agent's of the same name. */
+export function branchMenu(commands: readonly Command[], served: boolean): Command[] {
+  // A session server answers /btw itself, see `sideAsk`.
+  const own = BRANCH_COMMANDS.filter(({ name }) => !served || name !== "btw");
+  return [...commands.filter((command) => !own.some(({ name }) => name === command.name)), ...own];
+}
+
 /** T3 Code's limit for a quote, `ASSISTANT_CITATION_MAX_TEXT_LENGTH`. */
 export const QUOTE_MAX = 8_000;
 
@@ -88,6 +112,12 @@ export function hasPrompt(rows: readonly PromptRow[]) {
 export function expectedPrompt(rows: readonly PromptRow[], turns: number): string | null {
   if (!Number.isInteger(turns) || turns < 1) return null;
   return prompts(rows)[turns - 1]?.text ?? null;
+}
+
+/** How many prompts a fork from the last reply keeps: 0 before the first reply. */
+export function turnsToLastReply(rows: readonly PromptRow[]) {
+  const reply = rows.findLastIndex((row) => row.kind === "text" && row.id >= 0);
+  return prompts(rows.slice(0, reply + 1)).length;
 }
 
 /** `u32::MAX`: a fork of the whole conversation, from the sidebar, with no position to check. */
@@ -155,6 +185,8 @@ export const TEXT = {
   modeFailed: "Could not set the side chat's permission mode.",
   deleteFailed: "Could not delete the side chat",
   forkFailed: "Could not fork the thread.",
+  nothingToFork: "There is no reply to fork from yet.",
+  forkAlone: "/fork takes no attachments. Remove them and send it again.",
   deleteDescription: "This permanently clears its conversation history.",
 } as const;
 
