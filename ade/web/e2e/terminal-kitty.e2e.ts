@@ -68,7 +68,8 @@ test("TERM-09: a program that asks for the kitty keyboard gets every chord, and 
   const target = await poppedTab(app.port, "terminal", 2);
   const before = readFileSync(join(home, "keys"), "utf8");
   await withPopup(app.port, target, async (popup) => {
-    await popup.locator("[data-terminal]").click();
+    // No click: before the terminal fills its new window, one lands beside it and takes the focus away.
+    await expect(popup.locator("[data-terminal] .xterm-helper-textarea")).toBeFocused();
     await popup.keyboard.press("Shift+Enter");
     sent = before;
     await expectSent("\x1b[13;2u");
