@@ -1,6 +1,6 @@
 // The shortcut sheet (#510): every command with its key, and a recorder that rebinds it in keybindings.json.
 import { useQueryClient } from "@tanstack/react-query";
-import { useHotkeyRecorder, type ParsedHotkeyChord } from "@tanstack/react-hotkeys";
+import { useHotkeyRecorder } from "@tanstack/react-hotkeys";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useRef, useState } from "react";
 import { setKeybinding } from "./ipc";
@@ -10,22 +10,17 @@ import {
   defaultStrokes,
   label,
   parse,
+  recorded,
   ruleConflictOf,
   sameStroke,
   sameStrokes,
   useBindings,
   useKeyState,
-  written,
   type CommandId,
   type Stroke,
 } from "./keys";
 import { editKeyFile, KEY_FILE_QUERY, useKeyFile } from "./keys-file";
 import { resetCommand, setCommandKey } from "./keys-rules";
-
-/** A chord TanStack's recorder took by its place in `keybindings.json`'s words; null for one it took by character. */
-function fromParsed(chord: ParsedHotkeyChord) {
-  return chord.code ? written({ ...chord, code: chord.code }) : null;
-}
 
 export function ShortcutSheet({
   open,
@@ -66,7 +61,7 @@ export function ShortcutSheet({
     recordBy: "code",
     validate: (_hotkey, recorderContext) => {
       const id = target.current;
-      const text = fromParsed(recorderContext.parsedChord);
+      const text = recorded(recorderContext.event);
       const stroke = text && parse(text);
       if (!id || !stroke) return false;
       return conflict(id, [stroke]) || true;
@@ -75,7 +70,7 @@ export function ShortcutSheet({
     onRecord: (_hotkey, recorderContext) => {
       const id = target.current;
       if (!id) return;
-      const text = fromParsed(recorderContext.parsedChord);
+      const text = recorded(recorderContext.event);
       if (!text) return;
       const defaults = defaultStrokes(id, context);
       // The default key recorded again is the default, alternates and all, as Reset leaves it.

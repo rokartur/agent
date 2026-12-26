@@ -13,6 +13,8 @@ import {
   codeOf,
   commandOf,
   historyOwns,
+  mainCode,
+  numpadCode,
   shellOwns,
   useKeyState,
   type Bindings,
@@ -33,6 +35,18 @@ export function toChord(stroke: Stroke): RawHotkeyChord {
   const modifiers = { ctrl: stroke.ctrl, alt: stroke.alt, shift: stroke.shift, meta: stroke.meta };
   const code = codeOf(stroke.key);
   return (code ? { code, ...modifiers } : { key: stroke.key, ...modifiers }) as RawHotkeyChord;
+}
+
+/** The stroke on the numpad, whose digits are End, arrows and the like while NumLock is off; null for other keys. */
+function numpadChord(stroke: Stroke): RawHotkeyChord | null {
+  const code = numpadCode(codeOf(stroke.key) ?? "");
+  return code ? ({ ...toChord(stroke), code } as RawHotkeyChord) : null;
+}
+
+function presses(event: KeyboardEvent, stroke: Stroke) {
+  if (matchesKeyboardEvent(event, toChord(stroke))) return true;
+  const numpad = numpadChord(stroke);
+  return !!numpad && mainCode(event) === codeOf(stroke.key) && matchesKeyboardEvent(event, numpad);
 }
 
 const UNDO: CommandId = "ade::UndoThreadChange";
@@ -105,7 +119,7 @@ export function definitions(
             (event.code === "Comma" || event.code === "Period" || event.key !== rule.stroke.key)
           )
             return false;
-          return matchesKeyboardEvent(event, toChord(rule.stroke));
+          return presses(event, rule.stroke);
         }),
       };
     return decided.rule;
@@ -115,78 +129,77 @@ export function definitions(
     const command = commandOf(rule.command as CommandId);
     if (!command) return [];
     const key = strokeKey(rule.stroke);
-    return [
-      {
-        hotkey: toChord(rule.stroke),
-        callback: (event: KeyboardEvent) => {
-          // A held toggle would flicker, a held New session would make many.
-          if (event.repeat && !command.repeats) return;
-          if (rule.command === UNDO) holdUndoKey(event.code);
-          run(rule.command as CommandId, event);
-        },
-        options: {
-          // Read on each press, so the focus decides, and a disabled key goes on to the terminal, editor or field
-          // untouched. Without the press, as in a test, the rules for the same key decide.
-          enabled: () => {
-            const press = currentPress();
-            const won = press ? winnerFor(press) : winnerNow(rules, (each) => strokeKey(each.stroke) === key);
-            if (won !== rule) return false;
-            // With nothing to undo, or a dialog or the model picker over the list, the key stays the page's own.
-            if (
-              rule.command === UNDO &&
-              (!undoTakes(press) ||
-                !!document.querySelector("[aria-modal=true]:not(.sidebar-overlay)") ||
-                contextReader()("modelPickerOpen"))
-            )
-              return false;
-            if (
-              press &&
-              rule.command === "ade::ThreadDetails" &&
-              typeof HTMLTextAreaElement !== "undefined" &&
-              press.target instanceof HTMLTextAreaElement &&
-              press.target.closest("[data-cli-worktree]") &&
-              matchesKeyboardEvent(press, "Mod+Shift+B")
-            )
-              return false;
-            // During a turn of the CLI its message field has Ctrl+B: the running command goes to the background.
-            if (
-              press &&
-              rule.command === "ade::ToggleSidebar" &&
-              typeof HTMLTextAreaElement !== "undefined" &&
-              press.target instanceof HTMLTextAreaElement &&
-              press.target.closest("[data-cli-turn]") &&
-              matchesKeyboardEvent(press, "Control+B")
-            )
-              return false;
-            // The list of saved sessions has the Control keys of the terminal's `/resume`, over the sidebar's Ctrl+B.
-            if (
-              press &&
-              typeof Element !== "undefined" &&
-              press.target instanceof Element &&
-              press.target.closest("[data-saved-sessions]") &&
-              (["Control+A", "Control+B", "Control+D", "Control+P", "Control+R"] as const).some((key) =>
-                matchesKeyboardEvent(press, key),
-              )
-            )
-              return false;
-            // The focused model row owns Mod+D. Let the event reach its star, or a voice model's delete,
-            // instead of opening the review tab during the capture phase.
-            if (
-              press &&
-              typeof Element !== "undefined" &&
-              press.target instanceof Element &&
-              press.target.closest("[data-model-picker-row], [data-voice-models]") &&
-              matchesKeyboardEvent(press, "Mod+D")
-            )
-              return false;
-            // A command for the terminal, as New terminal on ctrl-n off macOS (T3 Code's terminal.new), outranks its
-            // shell; the Message field's history search keeps plain ctrl-r from every command.
-            return (!!command.overShell || !shellOwns(rule.stroke)) && !historyOwns(rule.stroke);
-          },
-          meta: { name: command.title, description: command.id },
-        },
+    const numpad = numpadChord(rule.stroke);
+    return [toChord(rule.stroke), ...(numpad ? [numpad] : [])].map((hotkey) => ({
+      hotkey,
+      callback: (event: KeyboardEvent) => {
+        // A held toggle would flicker, a held New session would make many.
+        if (event.repeat && !command.repeats) return;
+        if (rule.command === UNDO) holdUndoKey(event.code);
+        run(rule.command as CommandId, event);
       },
-    ];
+      options: {
+        // Read on each press, so the focus decides, and a disabled key goes on to the terminal, editor or field
+        // untouched. Without the press, as in a test, the rules for the same key decide.
+        enabled: () => {
+          const press = currentPress();
+          const won = press ? winnerFor(press) : winnerNow(rules, (each) => strokeKey(each.stroke) === key);
+          if (won !== rule) return false;
+          // With nothing to undo, or a dialog or the model picker over the list, the key stays the page's own.
+          if (
+            rule.command === UNDO &&
+            (!undoTakes(press) ||
+              !!document.querySelector("[aria-modal=true]:not(.sidebar-overlay)") ||
+              contextReader()("modelPickerOpen"))
+          )
+            return false;
+          if (
+            press &&
+            rule.command === "ade::ThreadDetails" &&
+            typeof HTMLTextAreaElement !== "undefined" &&
+            press.target instanceof HTMLTextAreaElement &&
+            press.target.closest("[data-cli-worktree]") &&
+            matchesKeyboardEvent(press, "Mod+Shift+B")
+          )
+            return false;
+          // During a turn of the CLI its message field has Ctrl+B: the running command goes to the background.
+          if (
+            press &&
+            rule.command === "ade::ToggleSidebar" &&
+            typeof HTMLTextAreaElement !== "undefined" &&
+            press.target instanceof HTMLTextAreaElement &&
+            press.target.closest("[data-cli-turn]") &&
+            matchesKeyboardEvent(press, "Control+B")
+          )
+            return false;
+          // The list of saved sessions has the Control keys of the terminal's `/resume`, over the sidebar's Ctrl+B.
+          if (
+            press &&
+            typeof Element !== "undefined" &&
+            press.target instanceof Element &&
+            press.target.closest("[data-saved-sessions]") &&
+            (["Control+A", "Control+B", "Control+D", "Control+P", "Control+R"] as const).some((key) =>
+              matchesKeyboardEvent(press, key),
+            )
+          )
+            return false;
+          // The focused model row owns Mod+D. Let the event reach its star, or a voice model's delete,
+          // instead of opening the review tab during the capture phase.
+          if (
+            press &&
+            typeof Element !== "undefined" &&
+            press.target instanceof Element &&
+            press.target.closest("[data-model-picker-row], [data-voice-models]") &&
+            matchesKeyboardEvent(press, "Mod+D")
+          )
+            return false;
+          // A command for the terminal, as New terminal on ctrl-n off macOS (T3 Code's terminal.new), outranks its
+          // shell; the Message field's history search keeps plain ctrl-r from every command.
+          return (!!command.overShell || !shellOwns(rule.stroke)) && !historyOwns(rule.stroke);
+        },
+        meta: { name: command.title, description: command.id },
+      },
+    }));
   });
 }
 

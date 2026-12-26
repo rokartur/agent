@@ -22,7 +22,7 @@ import {
 import { Kbd } from "@rokartur/ui/kbd";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@rokartur/ui/menu";
 import { TooltipContent, TooltipRoot, TooltipTrigger } from "@rokartur/ui/tooltip";
-import { useHotkeyRecorder, type ParsedHotkeyChord } from "@tanstack/react-hotkeys";
+import { useHotkeyRecorder } from "@tanstack/react-hotkeys";
 import { useQueryClient } from "@tanstack/react-query";
 import { useDeferredValue, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { notify } from "./add-project-toasts";
@@ -32,10 +32,10 @@ import {
   COMMANDS,
   label,
   labelParts,
+  recorded,
   RULE_CONTEXT,
   useRuleContext,
   useKeyState,
-  written,
   type CommandId,
 } from "./keys";
 import { T3_COMMAND_ALIASES } from "./keys-aliases";
@@ -79,11 +79,11 @@ const COMMAND_OPTIONS: ComboboxOption[] = COMMANDS.map((command) => ({
   ],
 })).toSorted((left, right) => left.label.localeCompare(right.label, "en"));
 
-/** A chord TanStack's recorder took, by its place, in T3 Code's words; null for one it took by character. */
-function recordedKey(chord: ParsedHotkeyChord) {
-  if (!chord.code) return null;
-  const parsed = parseKey(written({ ...chord, code: chord.code }), RULE_CONTEXT.mac);
-  return parsed.ok ? t3Key(parsed.value, RULE_CONTEXT.mac) : null;
+/** The key pressed in the recorder in T3 Code's words; null for one no rule can name. */
+function recordedKey(event: globalThis.KeyboardEvent) {
+  const text = recorded(event);
+  const parsed = text ? parseKey(text, RULE_CONTEXT.mac) : null;
+  return parsed?.ok ? t3Key(parsed.value, RULE_CONTEXT.mac) : null;
 }
 
 /** What is wrong with a draft, as the editor says it under the row; empty for nothing. */
@@ -183,7 +183,7 @@ export function KeybindingsSettings() {
     recordBy: "code",
     onRecord: (_hotkey, context) => {
       const id = target.current;
-      const key = recordedKey(context.parsedChord);
+      const key = recordedKey(context.event);
       setRecording(null);
       if (!id || !key) return;
       const row = id === NEW ? null : rowOf(id);

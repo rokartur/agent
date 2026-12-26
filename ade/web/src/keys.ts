@@ -68,7 +68,6 @@ export const COMMANDS = [
     id: "desktop::ZoomReset",
     title: "Actual size",
     key: "secondary-0",
-    alternates: ["secondary-numpad0"],
     context: "!Browser",
     repeats: true,
   },
@@ -452,21 +451,15 @@ export function matches(event: KeyEvent, stroke: Stroke) {
 /** A key pressed in the shortcut recorder as `keybindings.json` writes it, such as `cmd-shift-u`; null for a lone modifier. */
 export function recorded(event: KeyEvent) {
   if (["Meta", "Control", "Alt", "Shift"].includes(event.key) || composing(event)) return null;
-  return written({
-    code: event.code,
-    ctrl: event.ctrlKey,
-    alt: event.altKey,
-    meta: event.metaKey,
-    shift: event.shiftKey,
-  });
-}
-
-/** A physical key with its modifiers, as TanStack's recorder reports it, in `keybindings.json`'s words. */
-export function written(chord: { code: string; ctrl: boolean; alt: boolean; shift: boolean; meta: boolean }) {
   // The order and names of 0.1.138, so a recorded key reads as one it wrote.
   const platform = mac ? "cmd" : navigator.userAgent.includes("Windows") ? "win" : "super";
-  const modifiers = [chord.ctrl && "ctrl", chord.alt && "alt", chord.meta && platform, chord.shift && "shift"];
-  return [...modifiers.filter(Boolean), keyOf(chord)].join("-");
+  const modifiers = [
+    event.ctrlKey && "ctrl",
+    event.altKey && "alt",
+    event.metaKey && platform,
+    event.shiftKey && "shift",
+  ];
+  return [...modifiers.filter(Boolean), keyOf({ code: mainCode(event) })].join("-");
 }
 
 export function sameStroke(a: Stroke | null, b: Stroke | null) {
@@ -618,4 +611,33 @@ export function codeOf(key: string): string | undefined {
   const symbol = Object.entries(CODES).find(([, name]) => name === key);
   if (symbol) return symbol[0];
   return NAMED.find((name) => name.toLowerCase() === key);
+}
+
+/** What the numpad's digits 0 to 9 are while NumLock is off. */
+const NUMPAD_OFF = [
+  "Insert",
+  "End",
+  "ArrowDown",
+  "PageDown",
+  "ArrowLeft",
+  "Clear",
+  "ArrowRight",
+  "Home",
+  "ArrowUp",
+  "PageUp",
+];
+
+/** The main block's key a numpad digit stands for: Digit1 for Numpad1 with NumLock on, End with it off. */
+export function mainCode({ code, key }: { code: string; key: string }) {
+  const digit = /^Numpad([0-9])$/.exec(code)?.[1];
+  if (!digit) return code;
+  // Chromium on Wayland names a numpad digit "Unidentified" while Ctrl is held (pingdotgg/t3code#58050).
+  return key === digit || key === "Unidentified" ? `Digit${digit}` : NUMPAD_OFF[Number(digit)]!;
+}
+
+/** The numpad digit that stands for `code` under one state of NumLock, the inverse of mainCode. */
+export function numpadCode(code: string): string | undefined {
+  if (code.startsWith("Digit")) return code.replace("Digit", "Numpad");
+  const digit = NUMPAD_OFF.indexOf(code);
+  return digit < 0 ? undefined : `Numpad${digit}`;
 }

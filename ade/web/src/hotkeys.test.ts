@@ -1,5 +1,6 @@
 // The window's commands on TanStack Hotkeys under keybindings.json's rules: one registration per rule, and the rule
 // that runs on a press is the last that matches it with its condition holding, as T3 Code's resolveShortcutCommand.
+import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
 import { expect, test, vi } from "vitest";
 import { definitions } from "./hotkeys";
 import { RULE_CONTEXT, type CommandId } from "./keys";
@@ -115,6 +116,36 @@ test("Ctrl+~ floats the terminal from a shell or composer and plain Ctrl+Backquo
     expect(commands(focused, true)).toEqual(["terminal::FloatTerminal"]);
     expect(commands(focused, false)).toEqual(["terminal::ToggleTerminal"]);
   }
+});
+
+test("the numpad's digits press a digit's key with NumLock on, and End, arrows and the like with it off", () => {
+  const { rules } = keyState(
+    JSON.stringify([
+      { key: "mod+1", command: "ade::ToggleSidebar" },
+      { key: "mod+2", command: "ade::TogglePanel" },
+      { key: "mod+end", command: "ade::ShowUsage" },
+    ]),
+    RULE_CONTEXT,
+  );
+  const registered = definitions(rules, () => {});
+  /** The commands a press runs: the registrations TanStack matches to it that are enabled for it. */
+  const runs = (code: string, key: string, mods = { ctrl: true }) => {
+    const event = press(code, key, mods);
+    return registered
+      .filter((entry) => matchesKeyboardEvent(event as never, entry.hotkey as never, "windows"))
+      .filter((entry) => live(entry, inside(), event))
+      .map((entry) => entry.options?.meta?.description);
+  };
+  expect(runs("Digit1", "1")).toEqual(["ade::ToggleSidebar"]);
+  expect(runs("Numpad1", "1")).toEqual(["ade::ToggleSidebar"]);
+  expect(runs("Numpad0", "0")).toEqual(["desktop::ZoomReset"]);
+  // Chromium on Wayland names a numpad digit held with Ctrl this way.
+  expect(runs("Numpad2", "Unidentified")).toEqual(["ade::TogglePanel"]);
+  expect(runs("Numpad1", "End")).toEqual(["ade::ShowUsage"]);
+  expect(runs("End", "End")).toEqual(["ade::ShowUsage"]);
+  // Ctrl+Insert copies on Windows and Linux.
+  expect(runs("Numpad0", "Insert")).toEqual([]);
+  expect(runs("Numpad1", "1", { ctrl: false })).toEqual([]);
 });
 
 test("the focused model of the voice settings keeps the mod+d its own hint names", () => {

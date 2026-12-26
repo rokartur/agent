@@ -14,7 +14,6 @@ import {
   resolve,
   resolveBindings,
   shellOwns,
-  written,
   type CommandId,
 } from "./keys";
 
@@ -220,10 +219,16 @@ test("the recorder writes a key as keybindings.json does, and waits past a lone 
   expect(recorded(press("BracketRight", "]", { meta: true }))).toBe("super-]");
   expect(recorded(press("ShiftLeft", "Shift", { shift: true }))).toBeNull();
   expect(parse(recorded(press("F6", "F6"))!)).toEqual(parse("f6"));
-  // TanStack's recorder reports the place and its modifiers.
-  expect(written({ code: "KeyU", ctrl: false, alt: false, shift: true, meta: true })).toBe("super-shift-u");
-  expect(written({ code: "PageDown", ctrl: true, alt: false, shift: false, meta: false })).toBe("ctrl-pagedown");
+  expect(recorded(press("KeyU", "U", { meta: true, shift: true }))).toBe("super-shift-u");
+  expect(recorded(press("PageDown", "PageDown", { ctrl: true }))).toBe("ctrl-pagedown");
   expect(toChord(parse("ctrl-pagedown")!)).toMatchObject({ code: "PageDown", ctrl: true });
+});
+
+test("the recorder writes a numpad key as the main block's: its digit with NumLock on, End with it off", () => {
+  expect(recorded(press("Numpad1", "1", { ctrl: true }))).toBe("ctrl-1");
+  expect(recorded(press("Numpad2", "Unidentified", { ctrl: true }))).toBe("ctrl-2");
+  expect(recorded(press("Numpad1", "End", { ctrl: true }))).toBe("ctrl-end");
+  expect(recorded(press("NumpadAdd", "+", { ctrl: true }))).toBe("ctrl-numpadadd");
 });
 
 test("the minus key and a bad modifier parse as 0.1.138 read them", () => {
@@ -255,7 +260,8 @@ test("the window's reload and zoom keys yield to a browser tab, which reloads an
     "desktop::ZoomReset",
   ] as const) {
     const keys = registered.filter((entry) => entry.options?.meta?.description === id);
-    expect(keys.length, id).toBe(resolveBindings({}).get(id)!.length);
+    // Actual size has a registration for the numpad's 0 too.
+    expect(keys.length, id).toBeGreaterThanOrEqual(resolveBindings({}).get(id)!.length);
     for (const entry of keys) {
       expect(liveWith(entry, tab), `${id} in a browser tab`).toBe(false);
       expect(liveWith(entry, inside()), `${id} elsewhere`).toBe(true);
@@ -311,7 +317,6 @@ test("split right is on the backslash key, by its place", () => {
 test("desktop shortcuts use the same TanStack registry, including numpad variants and overrides", () => {
   const keys = resolveBindings({});
   for (const [command, code, key] of [
-    ["desktop::ZoomReset", "Numpad0", "0"],
     ["desktop::ZoomIn", "NumpadAdd", "+"],
     ["desktop::ZoomOut", "NumpadSubtract", "-"],
     ["desktop::Reload", "KeyR", "r"],
