@@ -2,15 +2,15 @@
 import datetime, os, subprocess
 
 script = """
-set before to ""
+set lastSaid to ""
 repeat
   try
     tell application "VoiceOver" to set said to content of last phrase
   on error message
     set said to "! " & message
   end try
-  if said is not before then
-    set before to said
+  if said is not lastSaid then
+    set lastSaid to said
     log said
   end if
   delay 0.05

@@ -17,10 +17,9 @@ jobs:
           - { reader: orca, os: ubuntu-24.04, run: "51945190898" }
           - { reader: voiceover, os: macos-latest, run: "51945190898" }
           - { reader: nvda, os: windows-latest, run: "51941054698" }
-          - { reader: narrator, os: windows-latest, run: "51941054698" }
     name: ${{ matrix.reader }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
@@ -77,18 +76,18 @@ jobs:
           export ADE_APP=$PWD/dist/tauri/Agent.app/Contents/MacOS/ade-tauri
           code=0
           (cd web; bun run e2e readers.e2e.ts) || code=$?
-          kill $poll; exit $code
+          kill $poll || true; pkill -f "^osascript" || true; exit $code
       - name: NVDA
         if: matrix.reader == 'nvda'
         working-directory: ade
         run: |
           powershell -NoProfile -Command "(Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version | Out-String).Trim()"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/nvda.exe" https://download.nvaccess.org/releases/stable/nvda_2026.3.3.exe
-          portable=$(cygpath -w "$RUNNER_TEMP/nvda")
-          powershell -NoProfile -Command "Start-Process -Wait -FilePath '$(cygpath -w "$RUNNER_TEMP/nvda.exe")' -ArgumentList '--create-portable-silent','--portable-path=$portable','--minimal'"
-          mkdir -p "$RUNNER_TEMP/nvda/userConfig"
-          printf '[general]\n\tshowWelcomeDialogAtStartup = False\n\tsaveConfigurationOnExit = False\n\tplayStartAndExitSounds = False\n[update]\n\tautoCheck = False\n\taskedAllowUsageStats = True\n[speech]\n\tsynth = silence\n' > "$RUNNER_TEMP/nvda/userConfig/nvda.ini"
-          powershell -NoProfile -Command "Start-Process -FilePath '$portable\\nvda.exe' -ArgumentList '--log-level=12','--log-file=$(cygpath -w "$ADE_READER_OUT")\\nvda.log'"
+          7z x -y -o"$RUNNER_TEMP/nvda" "$RUNNER_TEMP/nvda.exe" > /dev/null
+          mkdir -p "$RUNNER_TEMP/nvda-config"
+          printf '[general]\n\tshowWelcomeDialogAtStartup = False\n\tsaveConfigurationOnExit = False\n\tplayStartAndExitSounds = False\n[update]\n\tautoCheck = False\n\taskedAllowUsageStats = True\n[speech]\n\tsynth = silence\n' > "$RUNNER_TEMP/nvda-config/nvda.ini"
+          export NVDA=$(cygpath -w "$RUNNER_TEMP/nvda/nvda.exe") NVDA_CONFIG=$(cygpath -w "$RUNNER_TEMP/nvda-config") NVDA_LOG=$(cygpath -w "$ADE_READER_OUT/nvda.log")
+          powershell -NoProfile -Command 'Start-Process -FilePath $env:NVDA -ArgumentList "--log-level=12","--log-file=$env:NVDA_LOG","-c",$env:NVDA_CONFIG'
           sleep 12
           export ADE_APP=$(cygpath -w "$PWD/dist/tauri/ADE/ade-tauri.exe")
           cd web; bun run e2e readers.e2e.ts

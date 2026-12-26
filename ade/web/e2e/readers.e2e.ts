@@ -126,6 +126,13 @@ plain("background session", async ({ launch }) => {
   await heard("control");
   await input(page).focus();
   await delay(3_000);
+  const status = page.getByTestId("chat").getByRole("status").first();
+  note("CASE shown since the start: a turn starts in Garden notes");
+  await submit(page, "Check this");
+  await expect(status).toHaveText("Agent working");
+  await expect(status).toHaveText("Agent done", { timeout: 20_000 });
+  note("region: " + (await status.textContent()));
+  await heard("shown since the start");
   const region = page.locator("[data-background-announcement]");
   for (const turn of [1, 2]) {
     note(`CASE background ${turn}: a turn starts in Orchard report`);
