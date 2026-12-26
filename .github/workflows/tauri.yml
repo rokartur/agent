@@ -36,8 +36,11 @@ env:
 
 jobs:
   tauri:
-    # macOS builds the app twice, with and without the gallery: 56 minutes with a cold cache, which a cancelled job never fills.
-    timeout-minutes: 90
+    timeout-minutes: 60
+    # Fat LTO takes 13 to 24 minutes of each build, so only the package that ships pays for it.
+    env:
+      CARGO_PROFILE_RELEASE_LTO: ${{ inputs.release && 'fat' || 'off' }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ inputs.release && '1' || '16' }}
     strategy:
       fail-fast: false
       matrix:
@@ -49,8 +52,10 @@ jobs:
         working-directory: ade/web
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - &checkout
+        uses: actions/checkout@v7
+      - &node
+        uses: actions/setup-node@v7
         with:
           node-version: "26"
       # Only this step and the keychain's see the certificate: every other step runs package scripts from npm.
@@ -80,79 +85,48 @@ jobs:
             echo "::error::ADE_WINDOWS_SIGNING_KEY is not set, so the Windows and Linux packages cannot carry their signed update manifest"
             exit 1
           fi
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - &bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       # cef-dll-sys builds CEF's C++ wrapper with CMake and Ninja.
-      - if: runner.os == 'Linux'
+      - &linux_packages
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libgtk-4-dev libxdo-dev ninja-build xvfb ffmpeg pulseaudio pulseaudio-utils libnss3 libgbm1 libasound2t64 libxss1 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64
-      - if: runner.os == 'macOS'
+      - &mac_ninja
+        if: runner.os == 'macOS'
         run: brew install ninja
-      - if: runner.os == 'Windows'
+      - &windows_ninja
+        if: runner.os == 'Windows'
         run: choco install ninja --no-progress
       # ade-core's terminal builds Ghostty with Zig, as the jobs in ade.yml do.
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+      - &zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - &rust_cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ade
           key: tauri
-      - if: runner.os == 'Linux'
-        run: rustup component add clippy rustfmt
-        working-directory: ade
       # @rokartur/ui is private on GitHub Packages (ade/web/.npmrc routes its scope there). The job's GITHUB_TOKEN got 403
       # (run 49114692542), so a classic token with only read:packages reads it. A fork's pull request gets no secrets, so
       # its install fails.
-      - run: echo "//npm.pkg.github.com/:_authToken=$PACKAGES_TOKEN" > ~/.npmrc
+      - &npm_token
+        run: echo "//npm.pkg.github.com/:_authToken=$PACKAGES_TOKEN" > ~/.npmrc
         env:
           PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
-      - run: bun install --frozen-lockfile
-      - if: runner.os == 'Linux' && !inputs.e2e
-        run: |
-          bun run lint
-          bun run fmt
-          bun run typecheck
-          bun run test
+      - &install
+        run: bun install --frozen-lockfile
       # A release ships the Iconly icons; a missing deploy key fails it instead of shipping Lucide.
       - if: inputs.release
         working-directory: ade
         env:
           ICONS_DEPLOY_KEY: ${{ secrets.ICONS_DEPLOY_KEY }}
         run: scripts/iconly.sh
-      - run: bun run icons
-      # Exercise all the library demos in CEF, then make the production bundle without the test route.
-      - name: Component gallery and icon sets
-        if: runner.os == 'macOS' && !inputs.e2e
-        run: |
-          ADE_GALLERY=1 bun run tauri build --bundles app -- --locked
-          gallery="$RUNNER_TEMP/ade-tauri-gallery.app"
-          ditto ../target/release/bundle/macos/Agent.app "$gallery"
-          ../scripts/sign-tauri.sh "$gallery"
-          ADE_APP="$gallery/Contents/MacOS/ade-tauri" bun run e2e:gallery
+      - &icons
+        run: bun run icons
       - run: bun run tauri build ${{ runner.os == 'macOS' && '--bundles app' || '--no-bundle' }} -- --locked
-      - name: Paired mobile client on a touch browser
-        if: runner.os == 'Linux' && !inputs.e2e
-        run: |
-          bunx playwright install --with-deps chromium --only-shell
-          bun run e2e:mobile
-      # generate_context! needs the built frontend, so clippy runs after the build. The test fails when
-      # ade/web/src/bindings.ts no longer matches the Rust types of the IPC contract.
-      - if: runner.os == 'Linux' && !inputs.e2e
-        working-directory: ade
-        run: |
-          cargo fmt --check -p ade-tauri
-          cargo clippy -p ade-tauri --all-targets --locked -- -D warnings
-          ADE_UPDATES_OPENSSL="$(command -v openssl)" python3 scripts/sign-tauri-update_test.py
-      - name: Native IPC, platform integration and update recovery
-        if: ${{ !inputs.e2e }}
-        working-directory: ade
-        run: cargo test -p ade-tauri --release --locked
-      # On a developer's Mac the firewall holds this one until somebody answers its window.
-      - name: Client access on this computer's own network address
-        if: ${{ !inputs.e2e }}
-        working-directory: ade
-        run: cargo test -p ade-tauri --release --locked a_real_private_address_answers -- --ignored --nocapture
       - if: steps.signing.outputs.identity
         name: Keychain with the Developer ID certificate and the notary key
         env:
@@ -209,39 +183,6 @@ jobs:
           # Mesa writes its libEGL warnings to stdout on Linux, so only the JSON line counts.
           "${display[@]}" "$exe" --bench-start | tee first-paint.json
           jq -rR 'fromjson? | .user_agent | capture("Chrome/(?<v>[0-9.]+)").v | "chromium \(.)"' first-paint.json | tee -a "$GITHUB_STEP_SUMMARY"
-      # No other test on Windows hears speech with a real model. Whisper has no whisper-server there, so it runs in the
-      # app's own engine as Moonshine does. The files are pinned: a changed one fails its checksum.
-      - name: Speech models of the packaged app
-        if: runner.os == 'Windows' && !inputs.e2e
-        working-directory: ade
-        run: |
-          speech=$(mktemp -d)
-          cd "$speech"
-          curl -fsSL --retry 3 -o jfk.wav https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.8.2/samples/jfk.wav
-          curl -fsSL --retry 3 -o moonshine-tiny-Q8_0.gguf https://huggingface.co/handy-computer/moonshine-tiny-gguf/resolve/f5c11906eba3f44cf305eed30feb9cbfb0b4b9d0/moonshine-tiny-Q8_0.gguf
-          curl -fsSL --retry 3 -o ggml-tiny-q5_1.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin
-          sha256sum -c <<'EOF'
-          59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e  jfk.wav
-          2fd348d7b38f97d309cc3ec6848f3f57f537b80244950f07d2637e463f95a3a1  moonshine-tiny-Q8_0.gguf
-          818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7  ggml-tiny-q5_1.bin
-          EOF
-          cd "$OLDPWD"
-          export ADE_TEST_APP=$(cygpath -w "$PWD/dist/tauri/ADE/ade-tauri.exe")
-          export ADE_TEST_SPEECH_MODELS="$(cygpath -w "$speech/moonshine-tiny-Q8_0.gguf");$(cygpath -w "$speech/ggml-tiny-q5_1.bin")"
-          export ADE_TEST_SPEECH_WAV=$(cygpath -w "$speech/jfk.wav")
-          cargo test -p ade-tauri --release --locked a_built_app_transcribes_speech_with_real_models -- --ignored
-      # Nor does another test there load audio.cpp. This downloads it and the smallest voices, as Settings does, each
-      # checked against its pinned SHA-256, and has the app's own process read a sentence with them.
-      - name: Voices of the packaged app
-        if: runner.os == 'Windows' && !inputs.e2e
-        working-directory: ade
-        run: |
-          export ADE_TEST_APP=$(cygpath -w "$PWD/dist/tauri/ADE/ade-tauri.exe")
-          export ADE_TEST_VOICES_HOME=$(cygpath -w "$(mktemp -d)")
-          export ADE_TEST_VOICES="piper-lessac pocket-tts-small"
-          cargo test -p ade-tauri --release --locked a_built_app_reads_with_real_voices -- --ignored --nocapture
-          # Then the word timing, 205 MB, finds the words of what they said.
-          cargo test -p ade-tauri --release --locked a_built_app_finds_the_words_of_real_voices -- --ignored --nocapture
       # The end to end jobs below run this package and CLI. tar keeps the links and modes an artifact's zip drops.
       - name: Pack the app for the end to end tests
         working-directory: .
@@ -283,8 +224,115 @@ jobs:
           path: ade/dist/tauri/ADE-*
           retention-days: 7
 
-  # The end to end suite drives the packaged app's window over CDP. One app runs at a time, which takes over an hour for
-  # the whole suite, so each system's is split.
+  # The app's own tests, beside the window tests: no job waits for them. The last ones run the package.
+  native:
+    needs: tauri
+    if: ${{ !cancelled() && !inputs.e2e }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os || '["macos-latest", "windows-latest", "ubuntu-24.04"]') }}
+    name: native-${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+    defaults:
+      run:
+        working-directory: ade/web
+        shell: bash
+    steps:
+      - *checkout
+      - *node
+      - *bun
+      - *linux_packages
+      - *mac_ninja
+      - *windows_ninja
+      - *zig
+      - *rust_cache
+      - if: runner.os == 'Linux'
+        run: rustup component add clippy rustfmt
+        working-directory: ade
+      - *npm_token
+      - *install
+      - if: runner.os == 'Linux'
+        run: |
+          bun run lint
+          bun run fmt
+          bun run typecheck
+          bun run test
+      - *icons
+      # Exercise all the library demos in CEF, in a bundle of their own with the test route.
+      - name: Component gallery and icon sets
+        if: runner.os == 'macOS'
+        run: |
+          ADE_GALLERY=1 bun run tauri build --bundles app -- --locked
+          gallery="$RUNNER_TEMP/ade-tauri-gallery.app"
+          ditto ../target/release/bundle/macos/Agent.app "$gallery"
+          ../scripts/sign-tauri.sh "$gallery"
+          ADE_APP="$gallery/Contents/MacOS/ade-tauri" bun run e2e:gallery
+      # generate_context! needs the built frontend.
+      - run: bun run build
+      - name: Paired mobile client on a touch browser
+        if: runner.os == 'Linux'
+        run: |
+          bunx playwright install --with-deps chromium --only-shell
+          bun run e2e:mobile
+      - if: runner.os == 'Linux'
+        working-directory: ade
+        run: |
+          cargo fmt --check -p ade-tauri
+          cargo clippy -p ade-tauri --all-targets --locked -- -D warnings
+          ADE_UPDATES_OPENSSL="$(command -v openssl)" python3 scripts/sign-tauri-update_test.py
+      # One of these fails when ade/web/src/bindings.ts no longer matches the Rust types of the IPC contract. The ignored
+      # a_built_app_ ones need the package and run below.
+      - name: Native IPC, platform integration, client access and update recovery
+        working-directory: ade
+        run: cargo test -p ade-tauri --release --locked -- --include-ignored --skip a_built_app_
+      - if: runner.os == 'Windows'
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-app-${{ matrix.os }}
+      - if: runner.os == 'Windows'
+        working-directory: .
+        run: tar -xzf e2e-app.tar.gz
+      # No other test on Windows hears speech with a real model. Whisper has no whisper-server there, so it runs in the
+      # app's own engine as Moonshine does. The files are pinned: a changed one fails its checksum.
+      - name: Speech models of the packaged app
+        if: runner.os == 'Windows'
+        working-directory: ade
+        run: |
+          speech=$(mktemp -d)
+          cd "$speech"
+          curl -fsSL --retry 3 -o jfk.wav https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.8.2/samples/jfk.wav
+          curl -fsSL --retry 3 -o moonshine-tiny-Q8_0.gguf https://huggingface.co/handy-computer/moonshine-tiny-gguf/resolve/f5c11906eba3f44cf305eed30feb9cbfb0b4b9d0/moonshine-tiny-Q8_0.gguf
+          curl -fsSL --retry 3 -o ggml-tiny-q5_1.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin
+          sha256sum -c <<'EOF'
+          59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e  jfk.wav
+          2fd348d7b38f97d309cc3ec6848f3f57f537b80244950f07d2637e463f95a3a1  moonshine-tiny-Q8_0.gguf
+          818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7  ggml-tiny-q5_1.bin
+          EOF
+          cd "$OLDPWD"
+          export ADE_TEST_APP=$(cygpath -w "$PWD/dist/tauri/ADE/ade-tauri.exe")
+          export ADE_TEST_SPEECH_MODELS="$(cygpath -w "$speech/moonshine-tiny-Q8_0.gguf");$(cygpath -w "$speech/ggml-tiny-q5_1.bin")"
+          export ADE_TEST_SPEECH_WAV=$(cygpath -w "$speech/jfk.wav")
+          cargo test -p ade-tauri --release --locked a_built_app_transcribes_speech_with_real_models -- --ignored
+      # Nor does another test there load audio.cpp. This downloads it and the smallest voices, as Settings does, each
+      # checked against its pinned SHA-256, and has the app's own process read a sentence with them.
+      - name: Voices of the packaged app
+        if: runner.os == 'Windows'
+        working-directory: ade
+        run: |
+          export ADE_TEST_APP=$(cygpath -w "$PWD/dist/tauri/ADE/ade-tauri.exe")
+          export ADE_TEST_VOICES_HOME=$(cygpath -w "$(mktemp -d)")
+          export ADE_TEST_VOICES="piper-lessac pocket-tts-small"
+          cargo test -p ade-tauri --release --locked a_built_app_reads_with_real_voices -- --ignored --nocapture
+          # Then the word timing, 205 MB, finds the words of what they said.
+          cargo test -p ade-tauri --release --locked a_built_app_finds_the_words_of_real_voices -- --ignored --nocapture
+
+  # The end to end suite drives the packaged app's window over CDP. One app runs at a time, which takes up to three hours
+  # for the whole suite, so each system's is split.
   e2e:
     needs: tauri
     # One system's failed build does not hold back the others' tests.
@@ -294,7 +342,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(inputs.os || '["macos-latest", "windows-latest", "ubuntu-24.04"]') }}
-        shard: ${{ fromJSON(inputs.e2e && '[1]' || '[1, 2, 3]') }}
+        shard: ${{ fromJSON(inputs.e2e && '[1]' || '[1, 2, 3, 4]') }}
     name: e2e-${{ matrix.os }}-${{ matrix.shard }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -306,16 +354,14 @@ jobs:
       - if: runner.os == 'Windows'
         working-directory: .
         run: git config --system core.autocrlf false
-      - uses: actions/checkout@v7
+      - *checkout
       - uses: actions/download-artifact@v8
         with:
           name: e2e-app-${{ matrix.os }}
       - working-directory: .
         run: tar -xzf e2e-app.tar.gz && rm e2e-app.tar.gz
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "26"
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - *node
+      - *bun
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -337,10 +383,8 @@ jobs:
           echo "71b2fef860abe467217a538ff31de02f5258807c0129f771846f87bd029aafc5  ripgrep-15.2.0-x86_64-pc-windows-msvc.zip" | sha256sum -c
           7z e -y -org-bin ripgrep-15.2.0-x86_64-pc-windows-msvc.zip ripgrep-15.2.0-x86_64-pc-windows-msvc/rg.exe > /dev/null
           cygpath -w "$PWD/rg-bin" >> "$GITHUB_PATH"
-      - run: echo "//npm.pkg.github.com/:_authToken=$PACKAGES_TOKEN" > ~/.npmrc
-        env:
-          PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
-      - run: bun install --frozen-lockfile
+      - *npm_token
+      - *install
       # sidebar-devices.e2e.ts pairs a phone, which is a headless Chromium. The tests get a HOME of their own on Linux.
       - run: |
           echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/ms-playwright" >> "$GITHUB_ENV"
@@ -392,7 +436,7 @@ jobs:
       - name: End to end tests
         working-directory: ade
         env:
-          E2E: ${{ inputs.e2e || format('--shard={0}/3', matrix.shard) }}
+          E2E: ${{ inputs.e2e || format('--shard={0}/4', matrix.shard) }}
         run: |
           case "${{ runner.os }}" in
             macOS) exe=$PWD/dist/tauri/Agent.app/Contents/MacOS/ade-tauri ;;
