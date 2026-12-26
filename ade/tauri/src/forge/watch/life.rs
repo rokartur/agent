@@ -304,8 +304,10 @@ impl Life {
                 missed = true;
             }
         }
+        // The wake in flight speaks of what came before this read: a comment since is news in the same words.
+        let in_flight = self.flight.unwrap_or(0);
         for reason in told {
-            if !self.queue.contains(&reason) {
+            if !self.queue[in_flight..].contains(&reason) {
                 self.queue.push(reason);
             }
         }

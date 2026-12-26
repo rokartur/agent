@@ -471,6 +471,22 @@ fn changes_found_while_a_wake_is_in_flight_go_out_together_after_it() {
 }
 
 #[test]
+fn a_comment_that_comes_while_the_session_works_on_another_wakes_it_again() {
+    let comments = |count: usize| Answer::Pr(pr("OPEN", "a", json!([]), json!(vec![json!({"author": {"login": "bob"}, "body": "hm"}); count])));
+    let mut run = Run::new(true, vec![comments(0), comments(1), comments(2), comments(3)]);
+    run.tick(SECOND);
+    run.tick(READ);
+    run.tick(READ);
+    run.tick(READ);
+    assert_eq!(run.fake.wake_texts().len(), 1, "one wake at a time");
+    run.answer(0, Ok(()));
+    run.tick(Duration::ZERO);
+    let wakes = run.fake.wake_texts();
+    assert_eq!(wakes.len(), 2);
+    assert_eq!(wakes[1].matches("It has a new comment.").count(), 1, "{}", wakes[1]);
+}
+
+#[test]
 fn the_page_hears_of_a_change_only_once_the_status_it_then_reads_says_so() {
     let mut run = Run::new(false, vec![Answer::Pr(open()), Answer::Pr(failing()), Answer::Pr(merged())]);
     run.tick(SECOND);
