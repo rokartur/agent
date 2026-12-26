@@ -28,9 +28,15 @@ async function attach(page: Page, files: { name: string; mimeType: string; buffe
   await expect(thread.locator('[data-slot="attachment"][data-state="done"]')).toHaveCount(total);
 }
 
+/** Where the picture is once it stands still: its dialog grows as it opens, and the mouse goes to a point of the window. */
+async function place(picture: Locator) {
+  await picture.hover({ trial: true });
+  return (await picture.boundingBox())!;
+}
+
 /** Presses on the picture at `from` and lets go at `to`; both are fractions of its width and height. */
 async function drag(page: Page, picture: Locator, from: Spot, to: Spot) {
-  const box = (await picture.boundingBox())!;
+  const box = await place(picture);
   await page.mouse.move(box.x + box.width * from[0], box.y + box.height * from[1]);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * to[0], box.y + box.height * to[1], { steps: 12 });
@@ -38,7 +44,7 @@ async function drag(page: Page, picture: Locator, from: Spot, to: Spot) {
 }
 
 async function click(page: Page, picture: Locator, at: Spot) {
-  const box = (await picture.boundingBox())!;
+  const box = await place(picture);
   await page.mouse.click(box.x + box.width * at[0], box.y + box.height * at[1]);
 }
 
