@@ -39,6 +39,8 @@ const sensitive = new RegExp(
     /\b(?:\d{1,3}\.){3}\d{1,3}\b/,
     /(?:[\da-f]{0,4}:){3,7}[\da-f]{0,4}|[\da-f]{0,4}::[\da-f]{1,4}\b/,
     /\b(?:sk[-_]|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AIza|AKIA|npm_|hf_)[\w-]{8,}/,
+    // A JSON Web Token: base64 of `{"`, with nothing around it to say what it is.
+    /\beyJ[\w-]{8,}[\w.-]*/,
     /\b(?:bearer\s+|[\w-]{0,64}(?:api[_-]?key|token|password|secret)\b["']?\s*[:=]\s*["']?)[\w.+/%=~-]{6,}/,
     /(?:US\$|[$€£])\s?\d[\d,.\u00a0\u202f]*|\b\d[\d,.\u00a0\u202f]{0,32}\s?(?:US\$|\$US\b|[$€£]|USD\b)/,
   ]

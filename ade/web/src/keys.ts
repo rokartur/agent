@@ -124,6 +124,7 @@ export const COMMANDS = [
   { id: "ade::GoForward", title: "Go forward", key: "secondary-]", context: "!Terminal" },
   { id: "ade::ShowProjects", title: "Browse projects", key: null },
   { id: "ade::ToggleSidebar", title: "Toggle sidebar", key: "secondary-b" },
+  { id: "ade::ToggleBroadcast", title: "Toggle Broadcast mode", key: null },
   { id: "ade::MaximizePanel", title: "Toggle maximized right panel", key: "secondary-alt-e" },
   { id: "ade::PinThread", title: "Pin or unpin thread", key: "secondary-shift-p", context: "!Terminal" },
   { id: "ade::SettleThread", title: "Settle or reopen thread", key: "secondary-shift-s", context: "!Terminal" },

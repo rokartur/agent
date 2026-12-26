@@ -523,6 +523,15 @@ export async function closeTarget(port: number, id: string) {
   await ownedBrowser(port).session.send("Target.closeTarget", { targetId: id });
 }
 
+/** The pieces of text Broadcast mode paints over in a window. */
+export const maskedText = (page: Page) =>
+  page.evaluate(() => {
+    const ranges = (CSS as unknown as { highlights: Map<string, Iterable<AbstractRange>> }).highlights.get("broadcast");
+    return [...(ranges ?? [])].map((range) =>
+      (range.startContainer.nodeValue ?? "").slice(range.startOffset, range.endOffset),
+    );
+  });
+
 /** Simulate a change from the Labs panel in another window of this disposable profile. */
 export async function enableThreadWindows(page: Page, enabled = true) {
   await page.evaluate((enabled) => {

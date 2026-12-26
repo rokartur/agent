@@ -6,6 +6,7 @@ import {
   closeTarget,
   expect,
   invoke,
+  maskedText,
   newHome,
   pageTargets,
   poppedTab,
@@ -222,29 +223,88 @@ test("WIN-58: the thread.popout binding and sidebar return a thread even after d
   await app.quit();
 });
 
+const palette = async (page: Page, label: string) => {
+  await page.keyboard.press("ControlOrMeta+k");
+  const dialog = page.getByRole("dialog", { name: "Command palette" });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.type(label);
+  await expect(dialog.getByText(label, { exact: true })).toBeVisible();
+  await page.keyboard.press("Enter");
+};
+
+test("CFG-21: the palette's Broadcast mode shows in the title bar and masks Settings and a popped-out thread, not a copy", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const text = "Write to ada@example.com";
+  seedIndex(home, [session(windowRepo(home), "first", "First", 1)]);
+  seedSession(home, "first", [{ seq: 1, at: 1, event: { type: "agent_text", text } }]);
+  writeFileSync(join(home, ".agents", "settings.json"), JSON.stringify({ headroom_url: "http://203.0.113.7:8787" }));
+  const app = await launch(home);
+  const { page } = app;
+  const reply = page.getByTestId("chat").getByText(text);
+  const marker = page.getByRole("button", { name: "Turn off Broadcast mode" });
+  await expect(reply).toBeVisible();
+  await expect(marker).toHaveCount(0);
+  expect(await maskedText(page)).toEqual([]);
+  await palette(page, "Toggle Broadcast mode");
+  await expect(marker).toBeVisible();
+  await expect.poll(() => maskedText(page)).toContain("ada@example.com");
+
+  await reply.selectText();
+  // The copy ends here, so the test leaves this computer's clipboard alone.
+  const copied = page.evaluate(
+    () =>
+      new Promise<string>((done) =>
+        window.addEventListener(
+          "copy",
+          (event) => {
+            event.preventDefault();
+            done(event.clipboardData!.getData("text/plain") || String(getSelection()));
+          },
+          { once: true },
+        ),
+      ),
+  );
+  await page.keyboard.press("ControlOrMeta+c");
+  expect((await copied).trim()).toBe(text);
+
+  await page.keyboard.press("ControlOrMeta+Comma");
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  await settings.locator('[data-settings-section="/settings/providers"]').click();
+  await expect(settings.getByText("http://203.0.113.7:8787")).toBeVisible();
+  await expect.poll(() => maskedText(page)).toContain("203.0.113.7");
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+
+  await enableThreadWindows(page);
+  await palette(page, "Pop out into window");
+  await withPopup(app.port, await poppedTab(app.port, "chat", 2), async (popup) => {
+    await expect(popup.getByText(text)).toBeVisible();
+    await expect.poll(() => maskedText(popup)).toContain("ada@example.com");
+  });
+
+  await palette(page, "Toggle Broadcast mode");
+  await expect(marker).toHaveCount(0);
+  expect(await maskedText(page)).toEqual([]);
+  await app.quit();
+});
+
 test("WIN-58: command palette moves a conversation and brings it back", async ({ launch }) => {
   const home = newHome();
   seedIndex(home, [session(windowRepo(home), "first", "First", 1)]);
   const app = await launch(home);
   const page = app.page;
   await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
-  const palette = async (label: string) => {
-    await page.keyboard.press("ControlOrMeta+k");
-    const dialog = page.getByRole("dialog", { name: "Command palette" });
-    await expect(dialog).toBeVisible();
-    await page.keyboard.type(label);
-    await expect(dialog.getByText(label, { exact: true })).toBeVisible();
-    await page.keyboard.press("Enter");
-  };
   await enableThreadWindows(page);
-  await palette("Pop out into window");
+  await palette(page, "Pop out into window");
   const id = await poppedTab(app.port, "chat", 2);
   await withPopup(
     app.port,
     id,
     async (popup) => {
       await expect(popup.getByTestId("chat")).toHaveAttribute("data-thread", "first");
-      await palette("Return to main window");
+      await palette(page, "Return to main window");
       await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
     },
     false,

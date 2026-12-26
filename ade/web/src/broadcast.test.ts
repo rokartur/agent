@@ -40,6 +40,11 @@ describe("what Broadcast mode hides", () => {
     expect(found("token: 0123456789")).toEqual(["token: 0123456789"]);
   });
 
+  test("a JSON Web Token without a word that names it", () => {
+    const token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZGEifQ.c2lnbmF0dXJl-_x";
+    expect(found(`session ${token} ended`)).toEqual([token]);
+  });
+
   test("amounts of money", () => {
     expect(found("spent $12.50 of 40 USD")).toEqual(["$12.50", "40 USD"]);
     expect(found("costs €1,299.00")).toEqual(["€1,299.00"]);

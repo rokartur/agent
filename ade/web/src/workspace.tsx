@@ -58,7 +58,7 @@ import {
 import { OpenFilePath, CloseTerminalDialog, DockView, focusedGroup, focusTab, title } from "./dock";
 import { BranchMenu } from "./branch-menu";
 import type { IconName } from "../icons";
-import { Icon, ToolbarGlyph } from "./icon";
+import { Icon, IconButton, ToolbarGlyph } from "./icon";
 import { useAppearance } from "./appearance";
 import { threadCanvas } from "./thread-canvas";
 import { useThreadDetailsVisibility } from "./thread-details-prefs";
@@ -124,7 +124,7 @@ import { onEveryRecord } from "./live";
 import { label, matches, useKeys, type CommandId, type Stroke } from "./keys";
 import { platformContext, useKeyContextValues } from "./keys-context";
 import { useKeybindingsWarning } from "./keys-warning";
-import { useDevicePreferences, type DevicePreferences } from "./settings-store";
+import { devicePreferences, useDevicePreferences, type DevicePreferences } from "./settings-store";
 import { useRecentThreads } from "./recent-threads";
 import { jumpThread, runSidebarCommand } from "./sidebar-commands";
 import { CliSessionDialog } from "./cli-sessions";
@@ -394,7 +394,7 @@ export function WorkspacePage() {
   const unread = feed.data?.filter((entry) => entry.unread).length ?? 0;
   useEffect(() => void setBadge(unread), [unread]);
   const keys = useKeys();
-  const { screenReaderWindowTitle, confirmQuit, confirmTerminalClose, threadPopoutWindowsEnabled } =
+  const { broadcastMode, screenReaderWindowTitle, confirmQuit, confirmTerminalClose, threadPopoutWindowsEnabled } =
     useDevicePreferences();
   const threadWindows = threadPopoutWindowsEnabled && platformContext().isDesktop;
   const [poppedOut, setPoppedOut] = useState(new Map<string, string>());
@@ -865,6 +865,8 @@ export function WorkspacePage() {
         current.effort(id === "ade::PickEffort" ? 0 : id === "ade::IncreaseEffort" ? 1 : -1);
       return;
     }
+    if (id === "ade::ToggleBroadcast")
+      return devicePreferences.set({ broadcastMode: !devicePreferences.get().broadcastMode });
     if (id === "ade::NewSession") return void startThread();
     if (id === "ade::NewScratchSession") return void newSession("");
     if (id === "ade::NewLocalSession") {
@@ -1631,6 +1633,9 @@ export function WorkspacePage() {
             <Tool label="Toggle main sidebar" icon="panel-left-open" onClick={panel.toggle} />
           )}
           {!panel.compact && <HistoryControls back={back} forward={forward} />}
+          {broadcastMode && (
+            <IconButton label="Turn off Broadcast mode" icon="eye-off" onClick={() => run("ade::ToggleBroadcast")} />
+          )}
           {!chat && !!list.data?.length && <span className="text-xs text-muted">No active thread</span>}
           {chat && (
             <ThreadHeading

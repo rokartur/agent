@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { cpSync, renameSync, rmSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { invoke } from "./app";
+import { invoke, maskedText } from "./app";
 import { capture, chat, dialog, input, openSource, replies, submit } from "./serve-command-fixture";
 import { expect, openExisting, test } from "./serve-fixture";
 
@@ -362,15 +362,7 @@ test("CFG-21 Broadcast mode masks the transcript but sends and copies exactly wh
   await expect(replies(page).last()).toContainText(example);
   await expect.poll(() => server.observer.lines.filter((row) => row.turn === "end")).toHaveLength(2);
   expect(shared.model.received(example)).toBe(true);
-  const masked = () =>
-    page.evaluate(() => {
-      const ranges = (CSS as unknown as { highlights: Map<string, Iterable<AbstractRange>> }).highlights.get(
-        "broadcast",
-      );
-      return [...(ranges ?? [])].map((range) =>
-        (range.startContainer.nodeValue ?? "").slice(range.startOffset, range.endOffset),
-      );
-    });
+  const masked = () => maskedText(page);
   await expect.poll(masked).toEqual(expect.arrayContaining(example.split(" ")));
   await submit(page, "/copy ");
   await expect.poll(local.writes).toEqual([example]);
