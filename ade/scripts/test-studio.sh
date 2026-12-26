@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run from a logged-in Mac Studio desktop. ADE_APP can select a prebuilt bundle.
+# Run from a logged-in Mac desktop. ADE_APP can select a prebuilt bundle. A virtual display this run creates goes away with it.
 set -euo pipefail
 ade=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$ade/web"
@@ -16,11 +16,21 @@ fi
 [[ -x "$ADE_APP" && "$ADE_APP" = /* ]] || { echo "ADE_APP must be an absolute executable path" >&2; exit 1; }
 display_name=${ADE_TEST_DISPLAY:-ADE Tauri Studio 490}
 better=/Applications/BetterDisplay.app/Contents/MacOS/BetterDisplay
-open -gj -a BetterDisplay
+# With -j BetterDisplay 5.4 quits at once. It misses a request sent while it starts, which fails after 16 s.
+open -g -a BetterDisplay
+"$better" get -identifiers > /dev/null 2>&1 || true
 display_id() {
   "$better" get "-name=$display_name" -type=VirtualScreen -identifiers | plutil -extract displayID raw -o - -
 }
+monitor=
+created=
+cleanup() {
+  [[ -z "$monitor" ]] || kill "$monitor" 2>/dev/null || true
+  [[ -z "$created" ]] || "$better" discard "-name=$display_name" -type=VirtualScreen
+}
+trap cleanup EXIT
 if ! display=$(display_id 2>/dev/null); then
+  created=1
   "$better" create -type=VirtualScreen "-virtualScreenName=$display_name" -useResolutionList=on -resolutionList=1920x1080 -connected=on
   display=$(display_id)
 fi
@@ -37,5 +47,4 @@ export TMPDIR="$run/tmp"
 mkdir "$TMPDIR"
 "$run/positions" "$ADE_APP" "$display" "$TMPDIR" > "$ADE_TEST_POSITIONS" &
 monitor=$!
-trap 'kill "$monitor" 2>/dev/null || true' EXIT
 caffeinate -di bun run e2e --output="$run/results" "$@" 2>&1 | tee "$run/playwright.log"
