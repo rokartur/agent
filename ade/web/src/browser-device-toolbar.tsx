@@ -442,6 +442,12 @@ export function useViewportResize({
     keyboard.current = null;
   };
   useEffect(() => settle, []);
+  // A size chosen meanwhile, as a preset, is newer than the steps that still wait to be taken.
+  useEffect(() => {
+    if (!keyboard.current) return;
+    settle();
+    setDrag(null);
+  }, [viewport]);
 
   const commit = (size: ViewportSize) => {
     setDrag(null);
