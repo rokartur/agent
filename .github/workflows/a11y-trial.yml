@@ -89,15 +89,15 @@ jobs:
         run: |
           powershell -NoProfile -Command "(Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version | Out-String).Trim()"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/nvda.exe" https://download.nvaccess.org/releases/stable/nvda_2026.3.3.exe
-          export NVDA_SETUP=$(cygpath -w "$RUNNER_TEMP/nvda.exe") NVDA_DIR=$(cygpath -w "$RUNNER_TEMP/nvda") NVDA_SETUP_LOG=$(cygpath -w "$ADE_READER_OUT/nvda-setup.log")
+          export NVDA_SETUP=$(cygpath -w "$RUNNER_TEMP/nvda.exe") NVDA_DIR=$(cygpath -w "$RUNNER_TEMP/portable") NVDA_SETUP_LOG=$(cygpath -w "$ADE_READER_OUT/nvda-setup.log")
           powershell -NoProfile -Command 'Start-Process -FilePath $env:NVDA_SETUP -ArgumentList "--create-portable-silent","--portable-path=$env:NVDA_DIR","--minimal","--log-file=$env:NVDA_SETUP_LOG"'
-          for _ in $(seq 24); do sleep 5; tasklist | grep -i nvda || { [ -f "$RUNNER_TEMP/nvda/nvda.exe" ] && break; }; done
+          for _ in $(seq 18); do sleep 5; tasklist | grep -i nvda || { [ -f "$RUNNER_TEMP/portable/nvda.exe" ] && break; }; done
           powershell -NoProfile -File scripts/a11y/shot.ps1 "$(cygpath -w "$ADE_READER_OUT")\\setup.png"
-          ls "$RUNNER_TEMP/nvda" | head -40 || true
+          ls "$RUNNER_TEMP/portable" | head -40 || true
           taskkill //F //IM nvda.exe //T || true; taskkill //F //IM nvda_noUIAccess.exe //T || true; sleep 3
           mkdir -p "$RUNNER_TEMP/nvda-config"
           printf '[general]\n\tshowWelcomeDialogAtStartup = False\n\tsaveConfigurationOnExit = False\n\tplayStartAndExitSounds = False\n[update]\n\tautoCheck = False\n\taskedAllowUsageStats = True\n[speech]\n\tsynth = silence\n' > "$RUNNER_TEMP/nvda-config/nvda.ini"
-          export NVDA=$(cygpath -w "$RUNNER_TEMP/nvda/nvda.exe") NVDA_CONFIG=$(cygpath -w "$RUNNER_TEMP/nvda-config") NVDA_LOG=$(cygpath -w "$ADE_READER_OUT/nvda.log")
+          export NVDA=$(cygpath -w "$RUNNER_TEMP/portable/nvda.exe") NVDA_CONFIG=$(cygpath -w "$RUNNER_TEMP/nvda-config") NVDA_LOG=$(cygpath -w "$ADE_READER_OUT/nvda.log")
           powershell -NoProfile -Command 'Start-Process -FilePath $env:NVDA -ArgumentList "--log-level=12","--log-file=$env:NVDA_LOG","-c",$env:NVDA_CONFIG'
           sleep 12
           export ADE_APP=$(cygpath -w "$PWD/dist/tauri/ADE/ade-tauri.exe")
