@@ -361,6 +361,8 @@ test("/btw during a turn opens a side chat and leaves the turn running, with not
   await send(main, "hold");
   await expect(stop).toBeVisible();
   await expect.poll(() => prompts(home).map((entry) => entry.own)).toEqual(["hold"]);
+  // The side chat reads the log, which hears of the prompt a moment after the agent does.
+  await expect.poll(() => conversation(home, "s")).toEqual([...FOUR, "hold"]);
 
   await send(main, "/btw What now?");
   const id = await madeAfter(home);

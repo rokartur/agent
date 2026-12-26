@@ -58,6 +58,10 @@ test("a Markdown block and a changed line join the same uncommitted review witho
   await expect(dialog.getByRole("button", { name: "Add comment" })).toBeDisabled();
   await field.fill("Explain");
   await expect(dialog.getByRole("button", { name: "Start voice input" })).toBeVisible();
+  // By default a press of 300 ms is push-to-talk, and a busy runner takes that long over a short one.
+  await page.evaluate(() =>
+    localStorage.setItem("agent.media.prefs.v1", JSON.stringify({ voiceShortcutMode: "toggle" })),
+  );
   await field.press("ControlOrMeta+Shift+D");
   await expect(dialog.getByRole("button", { name: "Stop voice input" })).toBeVisible();
   await field.press("Escape");

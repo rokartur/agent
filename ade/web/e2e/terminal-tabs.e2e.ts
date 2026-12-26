@@ -251,7 +251,8 @@ test("TERM-08: OSC 7 updates the folder on hover and Ctrl+~ floats the same PTY"
   await page.keyboard.press("Control+Shift+Backquote");
   const target = await poppedTab(app.port, "terminal", 2);
   await withPopup(app.port, target, async (popup) => {
-    await popup.locator("[data-terminal]").click();
+    // It takes the focus once it takes keys. A click before that lands beside it.
+    await expect(popup.locator("[data-terminal] .xterm-helper-textarea")).toBeFocused();
     await popup.keyboard.type("echo $$ > after\n");
     const file = join(cwd, "after");
     await expect.poll(() => existsSync(file) && readFileSync(file, "utf8").trim()).toBe(pid);
@@ -481,7 +482,7 @@ test("TERM-04: restoring hidden scrollback once preserves live output without re
   await page.keyboard.press("Control+Shift+Backquote");
   const target = await poppedTab(app.port, "terminal", 2);
   await withPopup(app.port, target, async (popup) => {
-    await popup.locator("[data-terminal]").click();
+    await expect(popup.locator("[data-terminal] .xterm-helper-textarea")).toBeFocused();
     await popup.keyboard.press(modifier + "f");
     const find = popup.getByRole("textbox", { name: "Find in terminal" });
     await find.fill("unique-retained");

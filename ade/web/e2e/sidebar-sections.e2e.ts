@@ -374,9 +374,12 @@ test("BAR-48 the row, title, command palette and thread.toggleRead switch the sa
   const app = await launch(home);
   const { page } = app;
   const unread = () => lastRecord(home, "a")?.unread ?? false;
+  // A menu opens with what the page knows, which comes after the record.
+  const shown = row(page, "a").locator('[data-status="done"]');
   await expect(page.getByTestId("chat")).toContainText("A reply");
   await rowMenu(page, "a", "Mark unread");
   await expect.poll(unread).toBe(true);
+  await expect(shown).toBeVisible();
   const header = page.getByRole("button", { name: /^Thread actions for / });
   await header.click();
   await page.getByRole("menuitem", { name: "Mark read", exact: true }).click();
@@ -389,6 +392,7 @@ test("BAR-48 the row, title, command palette and thread.toggleRead switch the sa
   await page.getByPlaceholder("Run a command...").fill("Mark thread read or unread");
   await page.getByRole("option", { name: /Mark thread read or unread/ }).click();
   await expect.poll(unread).toBe(true);
+  await expect(shown).toBeVisible();
   await rowMenu(page, "a", "Mark read");
   await expect.poll(unread).toBe(false);
   await app.quit();

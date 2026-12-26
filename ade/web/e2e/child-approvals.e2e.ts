@@ -72,7 +72,14 @@ test("CHAT-40: an answer in the child's own thread removes the parent's card", a
   const childHome = join(home, "child");
   seedIndex(home, [
     { id: "parent", title: "Parent", cwd: home, updated: 8, command: appearanceAgent(home, true) },
-    { id: "alpha", title: "Inspector", parent: "parent", cwd: home, command: appearanceAgent(childHome, true) },
+    {
+      id: "alpha",
+      title: "Inspector",
+      parent: "parent",
+      max_mode: "plan",
+      cwd: home,
+      command: appearanceAgent(childHome, true),
+    },
   ]);
   const { page, quit } = await launch(home);
   try {

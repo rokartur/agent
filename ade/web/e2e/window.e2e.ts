@@ -547,7 +547,7 @@ ask();
     expect(query.get("session")).toBe(JSON.stringify("shell-owner"));
     // Let the PTY itself mark an idle interval with the other window in front. Reactivating the popup
     // must not replay the program's earlier cursor-position request or restart its input stream.
-    await popup.locator("[data-terminal]").click();
+    await expect(popup.locator("[data-terminal] .xterm-helper-textarea")).toBeFocused();
     await popup.keyboard.press("i");
     await page.locator('[data-session="elsewhere"]').click();
     await expect.poll(() => read("idle"), { timeout: 10_000 }).toBe("1");

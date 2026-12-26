@@ -244,6 +244,8 @@ test("a copy of a tab is a tab of its own, at the same page and as silent (BTAB-
       // Each goes its own way: the copy to another page and loud again, the first where it was and silent.
       await open(app.page, `${url}/next`);
       await expect(copy).toHaveAttribute("data-browser-location", `${url}/next`);
+      // The longer title moves the strip, which closes a menu that is open then.
+      await expect(copies).toContainText("Second page");
       const key = await copies.getAttribute("data-tab");
       await menu(app.page, key!, "Unmute tab");
       await expect(copy).toHaveAttribute("data-browser-muted", "false");

@@ -91,7 +91,8 @@ test("the open editor takes another window's code font and syntax colors without
     await theme(popup, "light");
     await expect(editor.getByText("const", { exact: true })).toHaveCSS("color", "rgb(120, 32, 105)");
   });
-  // The returning overview takes its place in the same dock as Files.
+  // The returning overview takes its place in the same dock as Files, and its tab is picked with it.
+  await expect(page.locator('[data-tab="overview"]')).toBeVisible();
   await page.locator('[data-tab="files"]').click();
   await editor.click();
   await page.keyboard.press("ControlOrMeta+z");
