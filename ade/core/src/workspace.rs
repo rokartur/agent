@@ -1771,6 +1771,18 @@ mod tests {
     }
 
     #[test]
+    fn a_discard_stops_when_its_approval_cannot_be_saved() {
+        let repo = repo("approval-fails");
+        let root = app_root(&repo);
+        project(&repo, serde_json::json!({"scripts": {"cleanup": "true"}}));
+        let worktree = new_worktree(&repo, "s1");
+        std::fs::create_dir_all(root.join(format!("{APPROVALS}.tmp"))).unwrap();
+        let Err(error) = discard(&worktree, &[], Some("true"), &root, &Layers::default()) else { panic!("discarded without a saved approval") };
+        assert!(error.contains(APPROVALS), "{error}");
+        assert!(worktree.path.exists());
+    }
+
+    #[test]
     fn a_broken_agent_json_stops_a_merge_before_it_lands() {
         let repo = repo("merge-broken");
         let worktree = new_worktree(&repo, "s1");
