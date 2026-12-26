@@ -297,6 +297,11 @@ fn main() {
     if bench.is_none() && updates::settle_launch(&root) {
         return;
     }
+    #[cfg(target_os = "linux")]
+    if !linux_window::sandbox::available() {
+        linux_window::sandbox::explain();
+        std::process::exit(1);
+    }
     let store = match ade_core::store::Store::open(&root) {
         Ok(store) => store,
         Err(error) => {

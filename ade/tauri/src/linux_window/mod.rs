@@ -18,6 +18,8 @@ mod focus;
 mod idle;
 #[cfg(target_os = "linux")]
 mod policy;
+#[cfg(target_os = "linux")]
+pub mod sandbox;
 
 use tauri::{AppHandle, Runtime, Window, WindowEvent};
 

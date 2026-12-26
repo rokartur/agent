@@ -172,7 +172,10 @@ jobs:
             macOS) exe=$PWD/dist/tauri/Agent.app/Contents/MacOS/ade-tauri ;;
             Windows) exe=$(cygpath -w "$PWD/dist/tauri/ADE/ade-tauri.exe") ;;
             Linux)
-              # Ubuntu 24.04 blocks unprivileged user namespaces, so Chromium's sandbox needs the setuid helper.
+              # Ubuntu 24.04 blocks unprivileged user namespaces, so Chromium's sandbox needs the setuid helper. Without it, as
+              # a user unpacks the package, Agent says how to allow the sandbox. Chromium alone ends without a word.
+              "$PWD/dist/tauri/ADE/ade-tauri" --bench-start 2> refused.txt || true
+              grep -F 'docs/desktop.md#install-on-linux' refused.txt
               sudo chown root:root dist/tauri/ADE/chrome-sandbox
               sudo chmod 4755 dist/tauri/ADE/chrome-sandbox
               exe=$PWD/dist/tauri/ADE/ade-tauri
