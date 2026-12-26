@@ -158,6 +158,7 @@
     "allow-term-open",
     "allow-term-write",
     "allow-term-settle",
+    "allow-term-forget",
     "allow-term-close",
     "allow-term-resize",
     "allow-take-opened",

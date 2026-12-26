@@ -311,7 +311,8 @@ export const cancelRewind = (id: string) => invoke("cancel_rewind", { id });
 export const openLink = (id: string, url: string) => invoke("open_link", { id, url });
 
 /** Starts `command` in a PTY as terminal `id`, in `cwd` when given; an empty command is the login shell. Its output
- * arrives as raw bytes, at most one message per frame; after the last, `onExit` gets how it ended. */
+ * arrives as raw bytes, at most one message per frame; after the last, `onExit` gets how it ended. `history` keeps the
+ * output on disk for that tab; with `restore` the first message is what the tab kept before, empty for a new one. */
 export function openTerminal(
   id: number,
   command: string[],
@@ -323,6 +324,7 @@ export function openTerminal(
   onActivity: (working: boolean) => void = () => {},
   onBrowser: (url: string) => void = () => {},
   agentSession?: string,
+  history?: { tab: string; restore: boolean },
 ) {
   const browser = new Channel<string>();
   browser.onmessage = onBrowser;
@@ -332,7 +334,19 @@ export function openTerminal(
   output.onmessage = onOutput;
   const exited = new Channel<string>();
   exited.onmessage = onExit;
-  return invoke("term_open", { id, command, cwd, cols, rows, output, exited, activity, browser, agentSession });
+  return invoke("term_open", {
+    id,
+    command,
+    cwd,
+    cols,
+    rows,
+    output,
+    exited,
+    activity,
+    browser,
+    agentSession,
+    history,
+  });
 }
 
 /** Session `id`'s worktree changes against the commit it started from; null outside a git repository. */
@@ -392,6 +406,9 @@ export const reviewPrompt = (comments: ReviewComment[]) => invoke<string>("revie
 export const openTerminalLink = (cwd: string, url: string) => invoke("open_terminal_link", { cwd, url });
 
 export const writeTerminal = (id: number, data: string) => invoke("term_write", { id, data });
+
+/** Deletes the output every terminal tab but `tabs` kept on disk. */
+export const forgetTerminals = (tabs: string[]) => invoke("term_forget", { tabs });
 
 export const settleTerminals = (ids: number[]) => invoke<number[]>("term_settle", { ids });
 export const closeTerminal = (id: number) => invoke("term_close", { id });

@@ -743,8 +743,12 @@ impl Terminal {
     }
 }
 
+/// Turns off what a program can leave on when it dies: the alternate screen, mouse reports, kitty keys, modes and
+/// styles. Saving the cursor first keeps it in place where the main screen was already shown.
+pub const RESET: &str = "\x1b7\x1b[?1049l\x1b[?1003l\x1b[?1006l\x1b[!p";
+
 /// Raw output kept on disk in `<id>.old` and `<id>.log`; each holds at most half of `SCROLLBACK_BYTES`.
-struct Scrollback {
+pub struct Scrollback {
     log: PathBuf,
     old: PathBuf,
     file: Option<File>,
@@ -752,14 +756,14 @@ struct Scrollback {
 }
 
 impl Scrollback {
-    fn open(dir: &Path, id: &str) -> Scrollback {
+    pub fn open(dir: &Path, id: &str) -> Scrollback {
         let _ = fs::create_dir_all(dir);
         // Terminal output can hold secrets, and new files get the umask's 0644. On Windows they take the ACL of the
         // user's profile.
         #[cfg(unix)]
         let _ = fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700));
         let (log, old) = (dir.join(format!("{id}.log")), dir.join(format!("{id}.old")));
-        let file = OpenOptions::new().create(true).append(true).open(&log).ok();
+        let file = open_log(&log);
         let len = file.as_ref().and_then(|file| file.metadata().ok()).map_or(0, |metadata| metadata.len());
         Scrollback { log, old, file, len }
     }
@@ -770,10 +774,20 @@ impl Scrollback {
         bytes
     }
 
-    fn append(&mut self, bytes: &[u8]) {
+    /// What an earlier run of the app kept, ending in a line that says a new program follows. Empty for a new terminal.
+    pub fn restore(&mut self) -> Vec<u8> {
+        if self.read().is_empty() {
+            return Vec::new();
+        }
+        self.append(format!("{RESET}\r\n\x1b[J\x1b]2;\x07\x1b[2m── Restored after a restart, new shell below ──\x1b[0m\r\n").as_bytes());
+        self.read()
+    }
+
+    pub fn append(&mut self, bytes: &[u8]) {
         if self.len + bytes.len() as u64 > SCROLLBACK_BYTES / 2 {
             let _ = fs::rename(&self.log, &self.old);
-            self.file = File::create(&self.log).ok();
+            // Empty after the rename; one that could not move starts over, so the limit holds.
+            self.file = open_log(&self.log).filter(|file| file.set_len(0).is_ok());
             self.len = 0;
         }
         if let Some(file) = &mut self.file
@@ -787,6 +801,33 @@ impl Scrollback {
         let _ = fs::remove_file(&self.log);
         let _ = fs::remove_file(&self.old);
     }
+}
+
+fn open_log(path: &Path) -> Option<File> {
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(path).ok()?;
+    // The mode above is a new file's only; an older build made this one readable by others.
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600)).ok()?;
+    Some(file)
+}
+
+/// Deletes the output in `dir` of every terminal not in `kept`.
+pub fn forget_scrollback(dir: &Path, kept: &[String]) -> std::io::Result<()> {
+    let entries = match fs::read_dir(dir) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let path = entry?.path();
+        if !path.file_stem().is_some_and(|id| kept.iter().any(|kept| id == kept.as_str())) {
+            fs::remove_file(path)?;
+        }
+    }
+    Ok(())
 }
 
 /// Mechanic 11: `agent hook` writes one JSON line per event to this socket.
@@ -1169,6 +1210,28 @@ mod tests {
         let on_disk: u64 = fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().metadata().unwrap().len()).sum();
         assert!(on_disk <= SCROLLBACK_BYTES, "{on_disk} bytes on disk");
         assert!(on_disk >= SCROLLBACK_BYTES / 2, "the newest output stays");
+    }
+
+    #[test]
+    fn a_restored_scrollback_ends_with_a_mark_and_goes_with_its_terminal() {
+        let dir = root().join("tabs");
+        assert!(Scrollback::open(&dir, "shell-1").restore().is_empty(), "a new terminal has nothing to restore");
+        let mut first = Scrollback::open(&dir, "shell-1");
+        first.append(b"\x1b[?1049h\x1b[?1000hvim was open");
+        Scrollback::open(&dir, "shell-2").append(b"closed");
+        let restored = String::from_utf8(Scrollback::open(&dir, "shell-1").restore()).unwrap();
+        assert!(restored.starts_with("\x1b[?1049h\x1b[?1000hvim was open\x1b7\x1b[?1049l"), "{restored:?}");
+        assert!(restored.contains("Restored after a restart"));
+        assert_eq!(String::from_utf8(first.read()).unwrap(), restored, "the mark is kept for the next restart");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(dir.join("shell-1.log")).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        forget_scrollback(&dir, &["shell-1".into()]).unwrap();
+        let left: Vec<_> = fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(left, ["shell-1.log"]);
+        forget_scrollback(&dir.join("missing"), &[]).unwrap();
     }
 
     #[test]

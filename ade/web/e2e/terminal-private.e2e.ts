@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { expect, openExisting, test } from "./serve-fixture";
 
 test("TERM-04: a private CLI session never schedules terminal snapshots", async ({ shared }) => {
@@ -5,6 +7,8 @@ test("TERM-04: a private CLI session never schedules terminal snapshots", async 
   shared.startCLI({ noSession: true });
   const server = await shared.attach();
   expect(server.observer.lines.find((line) => line.session)?.private).toBe(true);
+  // fish puts a title of its own over "printed" at the next prompt.
+  shared.env.SHELL = "/bin/sh";
   const app = await shared.open();
   const { page } = app;
   await openExisting(page, server.session, "Running");
@@ -32,5 +36,6 @@ test("TERM-04: a private CLI session never schedules terminal snapshots", async 
   await expect(page.getByRole("search")).toContainText("1 of 1");
   expect(await probe.evaluate((read) => read())).toBe(0);
   await probe.dispose();
+  expect(existsSync(join(shared.home, ".agents", "app", "terminal-tabs"))).toBe(false);
   expect(await app.quit()).toBe(0);
 });

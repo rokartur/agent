@@ -84,6 +84,11 @@ async function attach(term: Terminal, command: string[]) {
       term.write(new Uint8Array(output));
     },
     finish,
+    undefined,
+    undefined,
+    undefined,
+    // A tab's output also goes to disk, so its cost is in the numbers.
+    { tab: `bench-${id}`, restore: false },
   );
   return { id, exited, bytes: () => bytes, lastByte: () => lastByte };
 }

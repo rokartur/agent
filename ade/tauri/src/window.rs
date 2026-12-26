@@ -71,8 +71,8 @@ pub struct SessionInfo {
 pub fn layout(store: State<Mutex<Store>>) -> Layout {
     let store = store.lock().unwrap();
     let saved = store.layout().and_then(|record| Layout::read(&record)).unwrap_or_default();
-    // shortcut: terminal tabs are not restored until the terminal ticket keeps terminals across a restart (#506).
-    saved.restored(|session| store.session(session).is_some_and(|meta| !meta.archived), |_| false)
+    let live = |session: &str| store.session(session).is_some_and(|meta| !meta.archived);
+    saved.restored(live, |terminal| terminal.rsplit_once('-').is_some_and(|(owner, _)| live(owner)) && crate::term::kept_output(&store.root, terminal))
 }
 
 #[tauri::command]
