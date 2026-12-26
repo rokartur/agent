@@ -227,6 +227,13 @@ describe("the error note (VO-06)", () => {
     expect(buttons(html).map((button) => button.label)).toEqual(["Open settings", "Dismiss"]);
   });
 
+  test("a refused Speech Recognition is named in sight and opens settings", () => {
+    const error = voiceError("speech-blocked: Allow Speech Recognition for Agent in System Settings.");
+    const html = renderToStaticMarkup(<VoiceNote error={error} onRetry={noop} onSettings={noop} onDismiss={noop} />);
+    expect(html).toContain(">Speech Recognition blocked</span>");
+    expect(buttons(html).map((button) => button.label)).toEqual(["Open settings", "Dismiss"]);
+  });
+
   test("without settings to open, a blocked microphone shows its instruction and no dead button", () => {
     const error = voiceError("microphone-blocked: Allow Agent to use the microphone in your system sound settings.");
     const html = renderToStaticMarkup(<VoiceNote error={error} explain onDismiss={noop} />);

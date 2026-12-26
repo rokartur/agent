@@ -11,6 +11,7 @@ export const VOICE_ERRORS = {
   "microphone-blocked": "Mic blocked",
   "microphone-missing": "No mic found",
   "microphone-failed": "Mic failed",
+  "speech-blocked": "Speech Recognition blocked",
   unavailable: "Voice input unavailable",
   "start-failed": "Could not start",
   "no-speech": "No speech heard",

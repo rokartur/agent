@@ -1063,7 +1063,7 @@ export type DictationEvent =
 { kind: "audio"; name: string; seconds: number | null } | 
 /**
  *  `code` is one the page has a label for: `microphone-blocked`, `microphone-missing`, `microphone-failed`,
- *  `unavailable`, `start-failed`, `no-speech`, `transcription-failed`, `interrupted`; `cloud-failed` and
+ *  `speech-blocked`, `unavailable`, `start-failed`, `no-speech`, `transcription-failed`, `interrupted`; `cloud-failed` and
  *  `environment-failed` when the place the recording was for did not take it.
  */
 { kind: "error"; code: string; message: string } | 
