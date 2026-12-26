@@ -1,0 +1,100 @@
+name: perms-trial
+on:
+  push:
+    branches: [ci/beta-perms]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: perms-trial
+  cancel-in-progress: true
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+jobs:
+  trial:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash, working-directory: perms-trial } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: "26" }
+      - run: cat run.env >> "$GITHUB_ENV"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - run: echo "//npm.pkg.github.com/:_authToken=$PACKAGES_TOKEN" > ~/.npmrc
+        env:
+          PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+      - run: bun install --frozen-lockfile
+        working-directory: ade/web
+      # With APP_RUN the package of that run is reused, else it is built as tauri.yml builds it.
+      - if: env.APP_RUN != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-app-macos-latest
+          run-id: ${{ env.APP_RUN }}
+          github-token: ${{ github.token }}
+          path: .
+      - if: env.APP_RUN != ''
+        run: tar -xzf e2e-app.tar.gz
+        working-directory: .
+      - if: env.APP_RUN == ''
+        run: brew install ninja
+      - if: env.APP_RUN == ''
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with: { version: 0.17.1 }
+      - if: env.APP_RUN == ''
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with: { workspaces: ade, key: tauri, save-if: false }
+      - if: env.APP_RUN == ''
+        working-directory: ade/web
+        run: |
+          bun run icons
+          bun run tauri build --bundles app -- --locked
+          ../scripts/package-tauri.sh
+          cd ../.. && tar -czf e2e-app.tar.gz ade/dist/tauri/Agent.app
+      - if: env.APP_RUN == ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-app-macos-latest
+          path: e2e-app.tar.gz
+          compression-level: 0
+          retention-days: 1
+      - name: Machine
+        run: |
+          sw_vers; uname -m; csrutil status; echo "locale $(defaults read -g AppleLocale)"
+          codesign -dv --verbose=2 ../ade/dist/tauri/Agent.app 2>&1 | head -20
+          shasum -a 256 ../ade/dist/tauri/Agent.app/Contents/MacOS/ade-tauri
+          plutil -p ../ade/dist/tauri/Agent.app/Contents/Info.plist | grep -iE 'usage|ShortVersion'
+      - name: Audio
+        run: |
+          brew install --cask blackhole-2ch || true
+          brew install switchaudio-osx
+          sudo killall coreaudiod || true
+          sleep 3
+          for type in input output system; do SwitchAudioSource -t $type -s "BlackHole 2ch"; done
+      - name: Speech
+        run: |
+          defaults write com.apple.assistant.support "Dictation Enabled" -bool true
+          cp probe.swift main.swift && swiftc main.swift -o probe && perl -e 'alarm 300; exec @ARGV' ./probe install
+      - name: Trial
+        env:
+          OUT: ${{ github.workspace }}/perms-trial/out
+          HELPER: ${{ github.workspace }}/perms-trial/snapshot-window
+          AGENT_APP: ${{ github.workspace }}/ade/dist/tauri/Agent.app
+        run: |
+          swiftc ../ade/web/e2e/snapshot-window.swift -o snapshot-window
+          npm init -y >/dev/null && npm i --no-audit --no-fund playwright-core
+          node trial.mjs
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: perms-trial
+          path: perms-trial/out
+          retention-days: 3
+      - name: Window tests of the changed files
+        if: env.E2E != ''
+        working-directory: ade/web
+        run: |
+          mkdir -p "$HOME/.agents" && ADE_E2E_PORT=29100 ADE_APP="$GITHUB_WORKSPACE/ade/dist/tauri/Agent.app/Contents/MacOS/ade-tauri" bun run e2e $E2E
