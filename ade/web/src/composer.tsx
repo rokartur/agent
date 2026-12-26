@@ -1923,7 +1923,7 @@ export function Composer({
           </Button>
         </p>
       )}
-      {!privateSession && !offline && <ChildApprovals key={id} parent={id} rows={turnRows} open={request} />}
+      {!privateSession && !offline && <ChildApprovals parent={id} rows={turnRows} open={request} />}
       {request && (
         <Request
           key={JSON.stringify(request.request)}
@@ -2009,7 +2009,7 @@ export function Composer({
             : "Your message will send when the worktree is ready."}
         </p>
       )}
-      {served && <ComposerTodos key={id} rows={turnRows} />}
+      {served && <ComposerTodos rows={turnRows} />}
       <ParallelSummary selection={parallel} />
       <ReviewChips session={id} />
       <QueueList

@@ -964,7 +964,7 @@ function SessionThread({
         !session.private &&
         !session.remote_host &&
         !transferState(session.transfer) && (
-          <MoveProposal key={id} session={session} onOpen={openSession} onError={setProblem} />
+          <MoveProposal session={session} onOpen={openSession} onError={setProblem} />
         )}
       {transferState(session.transfer) && (
         <Suspense fallback={<p role="status">Reading transfer status…</p>}>
@@ -1200,7 +1200,7 @@ function SessionThread({
         records.data &&
         !records.data.served &&
         session.command[0] === "claude-agent-acp" && (
-          <IdleCompaction key={id} id={id} records={records.data.records} current={current} />
+          <IdleCompaction id={id} records={records.data.records} current={current} />
         )}
       {!moveBlock && !detached && records.data && !records.isPending && (
         <Composer

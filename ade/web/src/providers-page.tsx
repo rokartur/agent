@@ -456,7 +456,6 @@ export function ProvidersPage({
             )}
             {selected.custom && selected.run === "acp" && runnable && (
               <AcpLogin
-                key={selected.id}
                 id={selected.id}
                 locked={view.data.providers_locked || view.data.agents_locked}
                 onTerminal={(command) => setSignIn({ command, id: selected.id, account })}
@@ -539,7 +538,6 @@ export function ProvidersPage({
             )}
             <ProviderLaunchOptions
               project={project}
-              key={selected.id}
               id={selected.id}
               locked={view.data.providers_locked || view.data.agents_locked}
             />
@@ -568,7 +566,6 @@ export function ProvidersPage({
             )}
             {selected.command[0] === "ade-acp-registry" && selected.command[1] && (
               <RegistryInstallation
-                key={selected.id}
                 id={selected.command[1]}
                 locked={view.data.providers_locked || view.data.agents_locked}
               />

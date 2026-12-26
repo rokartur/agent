@@ -64,6 +64,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",l=>{
       .getByRole("button", { name: "Providers", exact: true })
       .click();
     await page.locator('[data-provider="custom:Fixture"]').click();
+    await page.getByRole("button", { name: "Refresh provider status" }).click();
     await page.getByRole("button", { name: "Find sign-in methods" }).click();
     return page.getByRole("region", { name: "ACP sign-in" });
   };
