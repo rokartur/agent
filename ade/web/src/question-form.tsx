@@ -794,8 +794,10 @@ function Form({
                             </span>
                           )}
                         </span>
+                        {/* Fits "Alt 9": if the slot grew with the focus, the options would wrap anew and move the button
+                            being pressed. */}
                         {ix < 9 && (
-                          <span aria-hidden className="flex h-5 min-w-6 flex-none items-center justify-end">
+                          <span aria-hidden className="flex h-5 min-w-10 flex-none items-center justify-end">
                             <Kbd
                               className="question-shortcut"
                               size="sm"
