@@ -2,10 +2,10 @@
 // Finder" and "Open WSL folder" (plans/ade-t3-evidence/chooser-w1.md). add-project.e2e.ts drives the palette itself, with
 // an answer in the chooser's place.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { basename, join, sep } from "node:path";
 import type { Page } from "@playwright/test";
-import { expect, invoke, newHome, readIndex, test } from "./app";
+import { expect, invoke, newHome, readIndex, removeHome, test } from "./app";
 import { openBrowser } from "./browser-helpers";
 import { sent } from "./desktop-fixtures";
 import { chooserReady, nativeChooser } from "./native-chooser";
@@ -198,7 +198,7 @@ test("PRJ-01: Open WSL folder opens the chooser at the distribution, whose folde
     await expectNoTurn(page, home);
     await app.quit();
   } finally {
-    rmSync(work, { recursive: true, force: true });
-    rmSync(`${share}\\ade-e2e-app`, { recursive: true, force: true });
+    removeHome(work);
+    removeHome(`${share}\\ade-e2e-app`);
   }
 });
