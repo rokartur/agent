@@ -88,6 +88,8 @@ test("PLG-05, PLG-10 and PKEY-18: UsageFleet login, overwrite and rotation stay 
       await page.keyboard.press("Enter");
       const url = login.getByLabel("UsageFleet server");
       await expect(url).toHaveValue("https://usagefleet.com");
+      // The form focuses its first field a frame after it opens.
+      await expect(url).toBeFocused();
       await url.fill(loopback);
       const token = login.getByLabel("UsageFleet device token");
       await expect(token).toHaveAttribute("type", "password");
