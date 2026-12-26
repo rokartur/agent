@@ -624,7 +624,7 @@ function Typography({
         <Row
           id={ROWS.separateFonts}
           title="Separate fonts"
-          description="Give the composer and the terminal fonts of their own. Off, the composer uses the interface font and the terminal uses the code font."
+          description="Give the composer and the terminal fonts of their own. Off, the composer uses the interface font and the terminal uses the code font, or the one of your Ghostty config while the code font is the default."
         >
           <Toggle label="Separate fonts" checked={separate} onChange={(separateFonts) => set({ separateFonts })} />
         </Row>

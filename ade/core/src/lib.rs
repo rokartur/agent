@@ -12,6 +12,7 @@ pub mod fake;
 pub mod file_watch;
 pub mod files;
 pub mod forge;
+pub mod ghostty;
 pub mod instance;
 pub mod keychain;
 pub mod layout;

@@ -18,7 +18,7 @@
 //                     data-reduced-motion, data-high-contrast, data-forced-colors, data-glass, data-code-font.
 import "./appearance.css";
 import { createDocumentApplier, mediaQueries, readEnv } from "./appearance-apply";
-import { STORAGE_KEY, resolveEffective, terminalFontOf, type Env } from "./appearance-model";
+import { STORAGE_KEY, resolveEffective, terminalChoices, terminalFontOf, type Env } from "./appearance-model";
 import { createAppearanceStore, knownThemes, type AppearanceStore, type State } from "./appearance-store";
 import { startPublishedThemes } from "./appearance-published";
 import { useSyncExternalStore } from "react";
@@ -114,6 +114,8 @@ export type AppearanceSnapshot = {
   reducedMotion: boolean;
   /** What xterm draws with: a concrete font-family list and a size in px. */
   terminal: { family: string; size: number };
+  /** Which of the terminal's font, size and colors the user chose here, over those of their Ghostty config. */
+  terminalChoices: ReturnType<typeof terminalChoices>;
   /** The size of code and diffs in px. */
   codeSize: number;
   /** Syntax colors of the theme in use by class (keyword, string, ...), where it brings them. */
@@ -140,6 +142,7 @@ export function appearanceSnapshot(): AppearanceSnapshot {
       panelAnimationMs: effective.panelAnimationMs,
       reducedMotion: effective.reducedMotion,
       terminal: terminalFontOf(settings),
+      terminalChoices: terminalChoices(settings, effective),
       codeSize: settings.fontSizeCode,
       syntax: theme ? { ...theme.syntax?.[effective.mode] } : {},
     };

@@ -2754,6 +2754,47 @@ export type FoundServer_Serialize = {
 	draft: McpSpecView,
 };
 
+/**  Each `#rrggbb`, or none where Ghostty's config and theme do not set one. */
+export type GhosttyColors = GhosttyColors_Serialize | GhosttyColors_Deserialize;
+
+/**  Each `#rrggbb`, or none where Ghostty's config and theme do not set one. */
+export type GhosttyColors_Deserialize = {
+	background?: string | null,
+	foreground?: string | null,
+	cursor?: string | null,
+	selection_background?: string | null,
+	selection_foreground?: string | null,
+	palette: { [key in number]: string },
+};
+
+/**  Each `#rrggbb`, or none where Ghostty's config and theme do not set one. */
+export type GhosttyColors_Serialize = {
+	background: string | null,
+	foreground: string | null,
+	cursor: string | null,
+	selection_background: string | null,
+	selection_foreground: string | null,
+	palette: { [key in number]: string },
+};
+
+export type GhosttyLook = GhosttyLook_Serialize | GhosttyLook_Deserialize;
+
+export type GhosttyLook_Deserialize = {
+	light: GhosttyColors_Deserialize,
+	dark: GhosttyColors_Deserialize,
+	font_family: string[],
+	/**  In points, as Ghostty has it. */
+	font_size?: number | null,
+};
+
+export type GhosttyLook_Serialize = {
+	light: GhosttyColors_Serialize,
+	dark: GhosttyColors_Serialize,
+	font_family: string[],
+	/**  In points, as Ghostty has it. */
+	font_size: number | null,
+};
+
 export type GithubRepository = {
 	name_with_owner: string,
 	/**  The HTTPS address, which clones by default. */

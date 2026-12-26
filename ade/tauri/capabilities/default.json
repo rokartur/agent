@@ -159,6 +159,7 @@
     "allow-term-write",
     "allow-term-settle",
     "allow-term-forget",
+    "allow-ghostty-look",
     "allow-term-close",
     "allow-term-resize",
     "allow-take-opened",
