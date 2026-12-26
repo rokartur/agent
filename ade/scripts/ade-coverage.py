@@ -1,25 +1,23 @@
 #!/usr/bin/env python3
-"""Verify ADE registry coverage across both implementations (GPUI, core, Tauri, web) and window tests.
+"""Verify ADE registry coverage (core, Tauri, web) and window tests.
 
 Dynamically extracts canonical registries directly from the current repository tree:
-  1.  gpui_commands         - ade/src/keys.rs (COMMANDS + actions! namespaces across ade/src/**)
-  2.  web_commands          - ade/web/src/keys.ts (COMMANDS)
-  3.  tauri_commands        - ade/tauri/src/**/*.rs (every #[tauri::command] fn)
-  4.  tauri_events          - ade/tauri/src/**/*.rs (every .emit / .emit_to event name)
-  5.  tauri_ipc_actions     - ade/tauri/src/{ipc,forge,os,main}.rs enums (SessionAction, ForgeKind, ForgeAction, Opened, Bench)
-  6.  core_settings         - ade/core/src/store.rs & wake.rs (Settings, nested structs, enums)
-  7.  core_events           - ade/core/src/event.rs (Event enum variants)
-  8.  core_agents           - ade/core/src/agents/mod.rs (Agent adapters + KNOWN agents)
-  9.  core_layout_tabs      - ade/core/src/layout.rs (Tab enum variants)
-  10. core_sidebar_activity - ade/core/src/{sidebar,store,activity}.rs (Status, Section, Activity::Kind)
-  11. core_wake             - ade/core/src/wake.rs (Kind, Reaction)
-  12. core_review           - ade/core/src/review_git.rs (ReviewMode, DiffScope, CommitMode, CommitErrorKind)
-  13. core_worktree         - ade/core/src/workspace/{plan,job,recover}.rs (Mode, Stage, Event, RecoverKind, Keep)
-  14. core_policy           - ade/core/src/policy.rs (Policy fields)
-  15. ade_cli_flags         - ade/src/main.rs & ade/tauri/src/main.rs CLI flags
-  16. gpui_ui_surfaces      - ade/src/ui/mod.rs (pub mod list)
-  17. web_routes_and_e2e    - ade/web/src/router.tsx routes + ade/web/e2e/*.e2e.ts suites
-  18. gpui_window_tests     - plans/ade-tauri-window-tests.md (every native window test entry)
+  1.  web_commands          - ade/web/src/keys.ts (COMMANDS)
+  2.  tauri_commands        - ade/tauri/src/**/*.rs (every #[tauri::command] fn)
+  3.  tauri_events          - ade/tauri/src/**/*.rs (every .emit / .emit_to event name)
+  4.  tauri_ipc_actions     - ade/tauri/src/{ipc,forge,os,main}.rs enums (SessionAction, ForgeKind, ForgeAction, Opened, Bench)
+  5.  core_settings         - ade/core/src/store.rs & wake.rs (Settings, nested structs, enums)
+  6.  core_events           - ade/core/src/event.rs (Event enum variants)
+  7.  core_agents           - ade/core/src/agents/mod.rs (Agent adapters + KNOWN agents)
+  8.  core_layout_tabs      - ade/core/src/layout.rs (Tab enum variants)
+  9.  core_sidebar_activity - ade/core/src/{sidebar,store,activity}.rs (Status, Section, Activity::Kind)
+  10. core_wake             - ade/core/src/wake.rs (Kind, Reaction)
+  11. core_review           - ade/core/src/review_git.rs (ReviewMode, DiffScope, CommitMode, CommitErrorKind)
+  12. core_worktree         - ade/core/src/workspace/{plan,job,recover}.rs (Mode, Stage, Event, RecoverKind, Keep)
+  13. core_policy           - ade/core/src/policy.rs (Policy fields)
+  14. ade_cli_flags         - ade/tauri/src/main.rs CLI flags
+  15. web_routes_and_e2e    - ade/web/src/router.tsx routes + ade/web/e2e/*.e2e.ts suites
+  16. window_tests          - plans/ade-tauri-window-tests.md (every window test entry)
 
 Coverage matching is strictly exact on backticked tokens in the `Źródło` column of valid 6-column
 Markdown tables (with `{a,b}` brace expansion). Prose outside tables or outside backticks never
@@ -62,11 +60,11 @@ VALID_STATES = {
 }
 
 PLACEHOLDERS = {"", "-", "—", "do uzupełnienia", "todo", "tbd", "brak"}
-REPO_PATH_RE = re.compile(r"^(?:cli|ade|docs|plugins|plans|site|\.github)/[^\s`#]*")
+# ade/src/ and ade/locales/ were the app until 0.1.138: those paths are in tag v0.1.138, not in this tree.
+REPO_PATH_RE = re.compile(r"^(?:cli|ade(?!/(?:src|locales)/)|docs|plugins|plans|site|\.github)/[^\s`#]*")
 
 # Prefixes owned by ade-coverage.py so stale/deleted keys in `Źródło` are also caught.
 KNOWN_KEY_PREFIXES = (
-    "ade/src/keys.rs#",
     "ade/web/src/keys.ts#",
     "TauriCmd.",
     "TauriEvent.",
@@ -105,7 +103,6 @@ KNOWN_KEY_PREFIXES = (
     "RecoverKind.",
     "RecoverKeep.",
     "Policy.",
-    "GpuiFlag.",
     "TauriFlag.",
     "WebRoute.",
     "WinTest.",
@@ -418,30 +415,7 @@ def extract_rust_struct_fields(path: Path, struct_name: str, prefix: str, regist
 
 
 # ------------------------------------------------------------------------------------------------
-# Dynamic registry extractors (both ADE implementations: GPUI + core + Tauri + web + window tests)
-
-
-def extract_gpui_commands(root: Path) -> list[RegistryItem]:
-    action_ns: dict[str, str] = {}
-    for p in sorted((root / "ade/src").rglob("*.rs")):
-        clean = strip_rust_comments_and_tests(read_text(p))
-        for ns, body in re.findall(r"actions!\s*\(\s*([^,]+),\s*\[(.*?)\]\s*\)", clean, re.S):
-            for act in re.findall(r"\b([A-Z][A-Za-z0-9_]*)\b", body):
-                action_ns[act] = ns.strip()
-    keys_path = root / "ade/src/keys.rs"
-    clean = strip_rust_comments_and_tests(read_text(keys_path))
-    m = re.search(r"pub const COMMANDS:\s*&\[Command\]\s*=\s*&\[(.*?)\];", clean, re.S)
-    if not m:
-        raise RuntimeError("Could not locate COMMANDS in ade/src/keys.rs")
-    items: list[RegistryItem] = []
-    seen: set[str] = set()
-    for act in re.findall(r"Box::new\(\s*([A-Z][A-Za-z0-9_]*)\s*\)", m.group(1)):
-        ns = action_ns.get(act, "ade")
-        key = f"ade/src/keys.rs#{ns}::{act}"
-        if key not in seen:
-            seen.add(key)
-            items.append(RegistryItem(key, "gpui_commands", "ade/src/keys.rs"))
-    return items
+# Dynamic registry extractors (core + Tauri + web + window tests)
 
 
 def extract_web_commands(root: Path) -> list[RegistryItem]:
@@ -602,13 +576,6 @@ def extract_core_policy(root: Path) -> list[RegistryItem]:
 def extract_ade_cli_flags(root: Path) -> list[RegistryItem]:
     items: list[RegistryItem] = []
 
-    gpui_main = strip_rust_comments_and_tests(read_text(root / "ade/src/main.rs"))
-    gpui_fn = extract_rust_block(gpui_main, r"\bfn\s+main\s*\(\s*\)\s*\{")
-    # Flags matched directly in main()'s argument loop (match arg.as_str() { "--..." => ... })
-    gpui_flags = sorted(set(re.findall(r'"(--[a-z0-9-]+=?)"\s*=>', gpui_fn)))
-    for fl in gpui_flags:
-        items.append(RegistryItem(f"GpuiFlag.{fl}", "ade_cli_flags", "ade/src/main.rs (fn main)"))
-
     tauri_main = strip_rust_comments_and_tests(read_text(root / "ade/tauri/src/main.rs"))
     tauri_fn = extract_rust_block(tauri_main, r"\bfn\s+main\s*\(\s*\)\s*\{")
     tauri_flags = sorted(
@@ -623,13 +590,6 @@ def extract_ade_cli_flags(root: Path) -> list[RegistryItem]:
     return items
 
 
-def extract_gpui_ui_surfaces(root: Path) -> list[RegistryItem]:
-    mod_path = root / "ade/src/ui/mod.rs"
-    clean = strip_rust_comments_and_tests(read_text(mod_path))
-    mods = re.findall(r"^\s*pub\s+mod\s+([a-z_][a-z0-9_]*)\s*;", clean, re.M)
-    return [RegistryItem(f"ade/src/ui/{m}.rs", "gpui_ui_surfaces", "ade/src/ui/mod.rs") for m in mods]
-
-
 def extract_web_routes_and_e2e(root: Path) -> list[RegistryItem]:
     items: list[RegistryItem] = []
     router = strip_ts_comments(read_text(root / "ade/web/src/router.tsx"))
@@ -641,7 +601,7 @@ def extract_web_routes_and_e2e(root: Path) -> list[RegistryItem]:
     return items
 
 
-def extract_gpui_window_tests(root: Path) -> list[RegistryItem]:
+def extract_window_tests(root: Path) -> list[RegistryItem]:
     wt_path = root / "plans/ade-tauri-window-tests.md"
     text = read_text(wt_path)
     items: list[RegistryItem] = []
@@ -650,12 +610,11 @@ def extract_gpui_window_tests(root: Path) -> list[RegistryItem]:
         key = f"WinTest.{name}"
         if key not in seen:
             seen.add(key)
-            items.append(RegistryItem(key, "gpui_window_tests", "plans/ade-tauri-window-tests.md"))
+            items.append(RegistryItem(key, "window_tests", "plans/ade-tauri-window-tests.md"))
     return items
 
 
 ALL_EXTRACTORS = [
-    ("gpui_commands", extract_gpui_commands),
     ("web_commands", extract_web_commands),
     ("tauri_commands", extract_tauri_commands),
     ("tauri_events", extract_tauri_events),
@@ -670,9 +629,8 @@ ALL_EXTRACTORS = [
     ("core_worktree", extract_core_worktree),
     ("core_policy", extract_core_policy),
     ("ade_cli_flags", extract_ade_cli_flags),
-    ("gpui_ui_surfaces", extract_gpui_ui_surfaces),
     ("web_routes_and_e2e", extract_web_routes_and_e2e),
-    ("gpui_window_tests", extract_gpui_window_tests),
+    ("window_tests", extract_window_tests),
 ]
 
 
@@ -794,8 +752,6 @@ def extract_claimed_tokens(rows: list[TableRow]) -> tuple[set[str], list[tuple[T
 def is_ade_registry_key(token: str) -> bool:
     if token.startswith(KNOWN_KEY_PREFIXES):
         return True
-    if re.fullmatch(r"ade/src/ui/[a-z_][a-z0-9_]*\.rs", token):
-        return True
     if re.fullmatch(r"ade/web/e2e/[^/\s]+\.e2e\.ts", token):
         return True
     return False
@@ -888,7 +844,7 @@ def check_registries(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Verify ADE registry coverage (GPUI, core, Tauri, web, window tests) against an actions/parity table."
+        description="Verify ADE registry coverage (core, Tauri, web, window tests) against an actions/parity table."
     )
     parser.add_argument(
         "--repo-root",

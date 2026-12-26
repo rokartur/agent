@@ -5,7 +5,7 @@ Verifies:
 1. Current repo + the main table plans/ade-t3-parity.md (the default) covers every registry in --strict mode.
 2. Every row of the frozen register plans/ade-t3-evidence/ade-actions.md is compatible with parity.py's
    source-token rules, and rows can be merged into any combined table passed via --actions.
-3. Adding ONE new unmapped entry to ANY of the 18 registries causes ade-coverage.py to fail (exit 1)
+3. Adding ONE new unmapped entry to ANY of the 16 registries causes ade-coverage.py to fail (exit 1)
    and explicitly report that new entry as missing (no rubber-stamping).
 4. Prose spoofing, stale keys, nonexistent repo paths, malformed rows, duplicate/non-sequential IDs,
    and forbidden `zweryfikowane` states are all rejected.
@@ -55,12 +55,10 @@ def run_cli(*args: str) -> tuple[int, str, str]:
 def copy_minimal_repo(dst: Path) -> None:
     """Copy only the files needed by ade-coverage.py into a temporary repo root."""
     copy_dirs = [
-        "ade/src",
         "ade/core/src",
         "ade/tauri/src",
         "ade/web/src",
         "ade/web/e2e",
-        "ade/locales",
         "ade/tests/fixtures",
     ]
     copy_files = [
@@ -100,7 +98,7 @@ class AdeCoverageTests(unittest.TestCase):
             (root / "plans/ade-tauri-window-tests.md").write_text(
                 "- [x] [`checked`](https://example.org/test)\n- [ ] `pending`\n", encoding="utf-8"
             )
-            self.assertEqual([item.key for item in cov.extract_gpui_window_tests(root)], ["WinTest.checked", "WinTest.pending"])
+            self.assertEqual([item.key for item in cov.extract_window_tests(root)], ["WinTest.checked", "WinTest.pending"])
 
     def test_real_repo_passes_strict(self) -> None:
         rc, out, err = run_cli("--strict", "--json")
@@ -112,7 +110,7 @@ class AdeCoverageTests(unittest.TestCase):
         rows = MAIN_TABLE.read_text(encoding="utf-8").splitlines()
         verified = sum(" | zweryfikowane | " in line for line in rows if re.match(r"^\| [A-Z]+-\d+ \|", line))
         self.assertEqual(data["state_counts"].get("zweryfikowane", 0), verified)
-        self.assertEqual(len(data["registries"]), 18)
+        self.assertEqual(len(data["registries"]), 16)
 
     def test_merged_combined_table_via_actions_flag(self) -> None:
         main_text = MAIN_TABLE.read_text(encoding="utf-8")
@@ -175,18 +173,8 @@ class AdeCoverageTests(unittest.TestCase):
                     )
 
     def test_every_registry_catches_new_unmapped_entry(self) -> None:
-        """Mutation test: adding 1 unmapped entry to EACH of the 18 registries MUST fail coverage."""
+        """Mutation test: adding 1 unmapped entry to EACH of the 16 registries MUST fail coverage."""
         mutations: list[tuple[str, str, callable, str]] = [
-            (
-                "gpui_commands",
-                "ade/src/keys.rs",
-                lambda s: s.replace(
-                    "pub const COMMANDS: &[Command] = &[",
-                    'pub const COMMANDS: &[Command] = &[\n    Command { title: "Synthetic", key: None, context: None, action: || Box::new(SyntheticGpuiAction) },',
-                    1,
-                ),
-                "ade/src/keys.rs#ade::SyntheticGpuiAction",
-            ),
             (
                 "web_commands",
                 "ade/web/src/keys.ts",
@@ -286,12 +274,6 @@ class AdeCoverageTests(unittest.TestCase):
                 "TauriFlag.--synthetic-flag",
             ),
             (
-                "gpui_ui_surfaces",
-                "ade/src/ui/mod.rs",
-                lambda s: s.replace("pub mod activity;", "pub mod activity;\npub mod synthetic_panel;", 1),
-                "ade/src/ui/synthetic_panel.rs",
-            ),
-            (
                 "web_routes_and_e2e",
                 "ade/web/src/router.tsx",
                 lambda s: s.replace(
@@ -302,14 +284,14 @@ class AdeCoverageTests(unittest.TestCase):
                 "WebRoute./synthetic-route",
             ),
             (
-                "gpui_window_tests",
+                "window_tests",
                 "plans/ade-tauri-window-tests.md",
                 lambda s: s + "\n- [ ] `synthetic_unmapped_window_test`\n",
                 "WinTest.synthetic_unmapped_window_test",
             ),
         ]
 
-        self.assertEqual(len(mutations), 18)
+        self.assertEqual(len(mutations), 16)
 
         with tempfile.TemporaryDirectory() as base_tmp:
             base = Path(base_tmp) / "repo"

@@ -1,8 +1,9 @@
 [workspace]
-members = [".", "core", "tauri"]
-# Plain cargo commands in ade/ (the gate, CI) cover the core's tests too. The Tauri app (ADR 0008) builds with
-# `-p ade-tauri`: it downloads CEF, so the gpui jobs stay without it.
-default-members = [".", "core"]
+resolver = "3"
+members = ["core", "tauri"]
+# The Tauri app (ADR 0008) builds with `-p ade-tauri`: it downloads CEF, so plain cargo commands in ade/ (the gate, CI)
+# cover the core alone.
+default-members = ["core"]
 
 # One version for both: the update check and the ACP client info read CARGO_PKG_VERSION in either crate.
 [workspace.package]
@@ -12,68 +13,6 @@ edition = "2024"
 [workspace.dependencies]
 # Pinned by revision: crates.io 0.2.2 pins a Ghostty commit that needs Zig 0.15.2; this one builds with Zig 0.17.1.
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2ebb50de3415da4fe3c473f3a10951347a268c87", default-features = false, features = ["vendored"] }
-
-[package]
-name = "ade"
-version.workspace = true
-edition.workspace = true
-publish = false
-
-[dependencies]
-# x11: Linux gets X11 beside the kit's Wayland, so a window opens under Xvfb in CI and on X11 desktops; macOS links neither.
-gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "speech", "x11"] }
-ade-core = { path = "core" }
-libc = "0.2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-base64 = "0.23"
-async-channel = "2"
-syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }
-notify = "9"
-# The kit's own strings use it, so one set_locale switches both.
-rust-i18n = "4.2.4"
-# The browser tab, HTML renders and design mode: the system WKWebView, created only while one shows.
-gpui-webview = { version = "=1.1.0", default-features = false, features = ["gpui-fast"] }
-wry = "0.58"
-percent-encoding = "2"
-libghostty-vt.workspace = true
-
-# Reduced motion, the echo bench's native key events, the bare
-# binary's Dock icon, the Dock badge, its notification permission and notification sounds, design mode's screenshot;
-# each crate is already in gpui's or wry's tree for its platform.
-[target.'cfg(target_os = "macos")'.dependencies]
-block2 = "0.6"
-objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSApplication", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSWindow", "NSWorkspace"] }
-objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSString", "NSURL"] }
-# Design mode's screenshot of the picked element, from the page itself.
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKSnapshotConfiguration"] }
-objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter"] }
-
-[target.'cfg(target_os = "windows")'.dependencies]
-# The update's signature check (update.rs); one crate, without its key generation.
-ed25519-compact = { version = "2.6", default-features = false, features = ["std"] }
-
-[build-dependencies]
-syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }
-two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
-
-[dev-dependencies]
-ade-core = { path = "core", features = ["test-support"] }
-gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "test-support"] }
-
-# shortcut: gpui-kit 1.1.0 on cpal 0.18 and wry 0.58, where the release still takes 0.15 and 0.57; drop that part once
-# a release moves to them. Branch rokartur-ui-1.1 also draws the kit's menus, popovers, selects, tabs, tooltips, key
-# caps, spinners, checkboxes, switches, toasts, dialogs and settings as @rokartur/ui at Linear's density. One rev for
-# the family: the git crates depend on each other by path, and two copies of gpui-kit-assets cannot link.
-[patch.crates-io]
-gpui-kit = { git = "https://github.com/rokartur/gpui-kit", rev = "263028c3af6903e4bbbef33f21b81803584c3218" }
-gpui-kit-assets = { git = "https://github.com/rokartur/gpui-kit", rev = "263028c3af6903e4bbbef33f21b81803584c3218" }
-gpui-base = { git = "https://github.com/rokartur/gpui-kit", rev = "263028c3af6903e4bbbef33f21b81803584c3218" }
-gpui-component = { git = "https://github.com/rokartur/gpui-kit", rev = "263028c3af6903e4bbbef33f21b81803584c3218" }
-gpui-component-macros = { git = "https://github.com/rokartur/gpui-kit", rev = "263028c3af6903e4bbbef33f21b81803584c3218" }
-gpui-webview = { git = "https://github.com/rokartur/gpui-kit", rev = "263028c3af6903e4bbbef33f21b81803584c3218" }
 
 [profile.release]
 opt-level = "s"
@@ -85,13 +24,6 @@ strip = true
 [profile.dev]
 debug = "line-tables-only"
 
-# The packages gpui-kit itself raises in dev.
-[profile.dev.package]
-gpui-fast = { opt-level = 3 }
-gpui-fast-platform = { opt-level = 3 }
-taffy = { opt-level = 3 }
-harfrust = { opt-level = 3 }
-ttf-parser = { opt-level = 3 }
-resvg = { opt-level = 3 }
 # Its build script picks Zig's ReleaseFast only without debug info; in Debug, parsing 6,000 lines takes about 5 s.
+[profile.dev.package]
 libghostty-vt-sys = { opt-level = 3, debug = false }

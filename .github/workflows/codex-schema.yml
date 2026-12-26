@@ -1,6 +1,6 @@
 name: codex-schema
 
-# codex app-server is experimental: a new Codex can change the protocol ade/src/agents/codex.rs speaks.
+# codex app-server is experimental: a new Codex can change the protocol ade/core/src/agents/codex.rs speaks.
 on:
   schedule:
     - cron: "23 5 * * 1"

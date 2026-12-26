@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
-# Notarizes and staples an app signed with a Developer ID, then zips it: dist/Agent.app from scripts/bundle.sh into
-# dist/Agent.zip unless the arguments name another app and zip.
+# Notarizes and staples an app signed with a Developer ID, then zips it.
 # Needs a notarytool keychain profile, ade-notary unless ADE_NOTARY_PROFILE names another:
 #   xcrun notarytool store-credentials ade-notary --apple-id <id> --team-id N529W98U62
-# Usage: notarize.sh [app] [zip]
+# Usage: notarize.sh <app> <zip>
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 profile=${ADE_NOTARY_PROFILE:-ade-notary}
-app=${1:-dist/Agent.app}
-zip=${2:-dist/Agent.zip}
+app=${1:?names no app}
+zip=${2:?names no zip}
 
 rm -f "$zip"
 ditto -c -k --keepParent "$app" "$zip"

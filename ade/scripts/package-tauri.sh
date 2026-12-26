@@ -119,4 +119,4 @@ if [ "$platform" != Darwin ]; then
     fi
 fi
 
-scripts/size.sh --tauri "$archive" "$installed"
+scripts/size.sh "$archive" "$installed"

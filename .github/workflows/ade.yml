@@ -1,5 +1,6 @@
 name: ade
 
+# The workspace's format and ade-core, its default member. tauri.yml builds, lints and tests the app.
 on:
   push:
     branches: [main]
@@ -18,41 +19,40 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
-  # Two jobs, so clippy's ~27 s run beside the tests instead of before them.
-  check:
+  # Lint is a job of its own, so clippy runs beside the tests instead of before them.
+  core:
     timeout-minutes: 30
     strategy:
+      fail-fast: false
       matrix:
-        task: [lint, test]
-    name: ${{ matrix.task }}
-    runs-on: macos-latest
+        include:
+          - { task: lint, os: macos-latest }
+          - { task: test, os: macos-latest }
+          - { task: test, os: ubuntu-24.04 }
+          - { task: test, os: windows-latest }
+    name: ${{ matrix.task }}-${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: ade
-    env:
-      ICONS_DEPLOY_KEY: ${{ secrets.ICONS_DEPLOY_KEY }}
+        shell: bash
     steps:
       - uses: actions/checkout@v7
-      # A fork's pull request gets no secrets, so it builds and tests with the kit's Lucide icons.
-      - if: env.ICONS_DEPLOY_KEY != ''
-        run: scripts/iconly.sh
+      # C: is slow on Windows runners and D: holds the checkout, as in cli.yml.
+      - if: runner.os == 'Windows'
+        run: printf '%s\n' 'CARGO_HOME=D:\.cargo' "TEMP=$RUNNER_TEMP" "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       # ade/rust-toolchain.toml pins the version; rustup installs it on the first cargo call.
       - if: matrix.task == 'lint'
         run: rustup component add clippy rustfmt
+      # libghostty-vt-sys builds Ghostty with Zig; revision 2ebb50d needs 0.17.x.
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
       - id: cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ade
           key: ${{ matrix.task }}
-      # libghostty-vt-sys builds Ghostty with Zig; revision 2ebb50d needs 0.17.x. An exact cache hit holds its build, so Zig (15 s) is not needed:
-      # its build script reruns only on its own env vars and build.rs, and fails loudly without Zig.
-      - if: steps.cache.outputs.cache-hit != 'true'
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -fsSLO --retry 3 https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz
-          echo "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d  zig-aarch64-macos-0.17.1.tar.xz" | shasum -a 256 -c
-          tar xf zig-aarch64-macos-0.17.1.tar.xz
-          echo "$PWD/zig-aarch64-macos-0.17.1" >> "$GITHUB_PATH"
       - if: matrix.task == 'lint'
         run: |
           cargo fmt --check
@@ -62,97 +62,3 @@ jobs:
       # Ghostty's sources and Zig caches are half the saved target (about 490 MB); the crate links only ghostty-install.
       - if: steps.cache.outputs.cache-hit != 'true'
         run: rm -rf target/debug/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}
-
-  # The window on Linux (#412): a release build, its size, and a first frame under Xvfb through Mesa's software Vulkan.
-  linux:
-    timeout-minutes: 60
-    runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: ade
-    steps:
-      - uses: actions/checkout@v7
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libvulkan-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev xvfb mesa-vulkan-drivers
-      - id: cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: ade
-          key: linux
-      - if: steps.cache.outputs.cache-hit != 'true'
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -fsSLO --retry 3 https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
-          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  zig-x86_64-linux-0.17.1.tar.xz" | sha256sum -c
-          tar xf zig-x86_64-linux-0.17.1.tar.xz
-          echo "$PWD/zig-x86_64-linux-0.17.1" >> "$GITHUB_PATH"
-      - run: cargo build --release --locked
-      - run: |
-          binary=$(stat -c %s target/release/ade)
-          gzip=$(gzip -9c target/release/ade | wc -c)
-          awk -v b="$binary" -v g="$gzip" 'BEGIN { printf "binary_mb %.2f\ngzip_mb %.2f\n", b / 1048576, g / 1048576 }' | tee -a "$GITHUB_STEP_SUMMARY"
-      # --bench-start prints the milliseconds to the first presented frame and quits, so a window that never draws fails here.
-      - run: HOME=$(mktemp -d) timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/release/ade --bench-start
-      - if: steps.cache.outputs.cache-hit != 'true'
-        run: rm -rf target/release/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}
-
-  # The window on Windows (#480): a release build, its size, and a first frame on the runner's desktop. The tests are
-  # all of ade-core's and the window's that check Windows' own code: the window's other tests drive sh scripts as fake agents.
-  windows:
-    timeout-minutes: 60
-    strategy:
-      matrix:
-        task: [window, test]
-    name: windows-${{ matrix.task }}
-    runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: ade
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-      # C: is slow on Windows runners and D: holds the checkout, as in cli.yml.
-      - run: printf '%s\n' 'CARGO_HOME=D:\.cargo' "TEMP=$RUNNER_TEMP" "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - id: cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: ade
-          key: windows-${{ matrix.task }}
-      # ziglang.org served these 100 MB in 9.5 minutes to a Windows runner, so they are cached.
-      - if: steps.cache.outputs.cache-hit != 'true'
-        id: zig
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}/zig-x86_64-windows-0.17.1
-          key: zig-x86_64-windows-0.17.1
-      - if: steps.cache.outputs.cache-hit != 'true' && steps.zig.outputs.cache-hit != 'true'
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -fsSLO --retry 3 https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip
-          echo "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e  zig-x86_64-windows-0.17.1.zip" | sha256sum -c
-          7z x -y zig-x86_64-windows-0.17.1.zip > /dev/null
-      # Saved at once, so a build that fails later still keeps it.
-      - if: steps.cache.outputs.cache-hit != 'true' && steps.zig.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ runner.temp }}/zig-x86_64-windows-0.17.1
-          key: zig-x86_64-windows-0.17.1
-      - if: steps.cache.outputs.cache-hit != 'true'
-        run: cygpath -w "$RUNNER_TEMP/zig-x86_64-windows-0.17.1" >> "$GITHUB_PATH"
-      - if: matrix.task == 'window'
-        run: cargo build --release --locked
-      - if: matrix.task == 'window'
-        run: |
-          7z a -tzip -mx=9 ade.zip target/release/ade.exe > /dev/null
-          awk -v b="$(stat -c %s target/release/ade.exe)" -v z="$(stat -c %s ade.zip)" 'BEGIN { printf "binary_mb %.2f\nzip_mb %.2f\n", b / 1048576, z / 1048576 }' | tee -a "$GITHUB_STEP_SUMMARY"
-      # --bench-start prints the milliseconds to the first presented frame and quits, so a window that never draws fails here.
-      - if: matrix.task == 'window'
-        run: timeout 120 target/release/ade --bench-start
-      # Two targets of one build: the core's own tests, then the window's that check Windows' code.
-      - if: matrix.task == 'test'
-        run: |
-          cargo test --locked --lib
-          cargo test --locked --bins -- a_peer_message_to_a_thread_arrives_there_as_a_prompt_not_from_the_user a_signed_newer_build_takes_the_place_of_the_running_one a_changed_an_older_or_another_keys_build_is_refused only_a_higher_release_with_the_app_counts
-      - if: steps.cache.outputs.cache-hit != 'true'
-        run: rm -rf target/*/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}

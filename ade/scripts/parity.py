@@ -70,7 +70,8 @@ REQUIRED_IDS = ["SES-01", "GIT-01"]
 PLACEHOLDERS = {"", "-", "—", "do uzupełnienia", "todo", "tbd", "brak"}
 ID_RE = re.compile(r"^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d{2,}$")
 # Paths in backticks that must exist: this repository's own top-level directories.
-REPO_PATH_RE = re.compile(r"^(?:cli|ade|docs|plugins|plans|site|\.github)/[^\s`]*$")
+# ade/src/ and ade/locales/ were the app until 0.1.138: those paths are in tag v0.1.138, not in this tree.
+REPO_PATH_RE = re.compile(r"^(?:cli|ade(?!/(?:src|locales)/)|docs|plugins|plans|site|\.github)/[^\s`]*$")
 VERIFIED, EXCLUDED, DECLINED, BLOCKED = "zweryfikowane", "wyłączone ze względu na T3 Connect", "wyłączone decyzją właściciela", "zablokowane"
 # The states a release accepts.
 SETTLED = (VERIFIED, EXCLUDED, DECLINED)
