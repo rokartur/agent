@@ -1007,6 +1007,43 @@ test("PKEY-17: /env keeps the current host, adds by name and forgets only on two
   }
 });
 
+test("BAR-05 a new thread starts on the one computer the filter leaves, if the project is there", async ({
+  launch,
+}) => {
+  test.skip(!mac, "This test supplies macOS command substitutes");
+  const home = newHome();
+  const [orchard, meadow] = [join(home, "orchard"), join(home, "meadow")];
+  for (const folder of [orchard, meadow]) mkdirSync(folder);
+  const here = machine(home, "laptop", await freePort(), [{ name: "mini" }], { environments: ["mini"] });
+  const command = ["agent", "serve", "--on", "mini"];
+  seedIndex(home, [
+    { id: "m", title: "Meadow", project: meadow, cwd: meadow, updated: 3, command: [] },
+    { id: "o", title: "Orchard", project: orchard, cwd: orchard, updated: 2, command },
+  ]);
+  const { page, quit } = await launch(home, { PATH: here.path });
+  await expect(chat(page)).toHaveAttribute("data-thread", "m");
+  const fresh = async (name: string) => {
+    const before = await chat(page).getAttribute("data-thread");
+    await page.keyboard.press("ControlOrMeta+n");
+    await page.getByRole("dialog", { name: "New session in…" }).getByRole("option", { name }).click();
+    await expect(chat(page)).not.toHaveAttribute("data-thread", before!);
+    const id = await chat(page).getAttribute("data-thread");
+    const sessions = await call<{ id: string; command: string[]; project: string }[]>(page, "sessions");
+    const { project, command } = sessions.find((session) => session.id === id)!;
+    return { project, host: command.includes("--on") ? command.at(-1) : null };
+  };
+  await page.getByRole("button", { name: /^Project scope/ }).click();
+  await page.getByRole("button", { name: "All environments" }).click();
+  await page.getByRole("checkbox", { name: "Local" }).click();
+  await expect(page.getByRole("checkbox", { name: "Local" })).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-session="m"]')).toHaveCount(0);
+  // Meadow has no thread on that computer, so its new one stays on this one.
+  expect(await fresh("meadow")).toEqual({ project: meadow, host: null });
+  expect(await fresh("orchard")).toEqual({ project: orchard, host: "mini" });
+  await quit();
+});
+
 test("HOST-01: Remote only requires stopped listeners and never falls back to local", async ({ launch }) => {
   test.skip(!mac, "This test supplies macOS command substitutes");
   const home = newHome();

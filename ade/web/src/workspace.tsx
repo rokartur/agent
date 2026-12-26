@@ -18,6 +18,7 @@ import { ThreadHeading } from "./thread-heading";
 import { usePanelWidth } from "./panel-width";
 import { usePhones } from "./phones";
 import { newThreadIntent } from "./sidebar-model";
+import { launchInView } from "./sidebar-prefs";
 import { NewSessionProjectMenu } from "./onboarding-new-session";
 import { takeWelcomeExit } from "./onboarding-route";
 import { GitHubStarPrompt } from "./onboarding-star";
@@ -1080,7 +1081,7 @@ export function WorkspacePage() {
   /** A session that starts on its own, once the one that is starting has. A link from another app cannot be asked again. */
   const sessionForLink = async (project: string) => {
     while (opening.current) await new Promise((resolve) => setTimeout(resolve, 50));
-    return newSession(project, true);
+    return newSession(project, true, []);
   };
   // A page from another app, once Agent is the default browser: a tab beside the open one, else a session of its own.
   const openWebPage = async (url: string) => {
@@ -1116,10 +1117,11 @@ export function WorkspacePage() {
       setStartError(String(error));
     }
   };
+  /** Without `command` it starts on the computer the sidebar's filter leaves; an empty one starts it on this computer. */
   const newSession = async (
     project = projectOf(chat),
     report = false,
-    command: string[] = [],
+    command?: string[],
     onBranch?: SessionInfo,
     lane?: string,
   ) => {
@@ -1133,7 +1135,7 @@ export function WorkspacePage() {
       await flushDrafts();
       const id = onBranch
         ? await startSessionOnBranch(onBranch.id, onBranch.branch ?? "")
-        : await startSession(command, project);
+        : await startSession(command ?? (await launchInView(client, project)), project);
       // Commit the visit before either list can publish the new row. A quick
       // Back must win even if enumerating branches is still in progress.
       if (!lane) {
@@ -1245,14 +1247,14 @@ export function WorkspacePage() {
       return;
     }
     const checkout = intent === "background" && !isScratch(chat) && (chat.branch || chat.project !== chat.cwd);
-    void newSession(projectOf(chat), false, [], checkout ? chat : undefined);
+    void newSession(projectOf(chat), false, undefined, checkout ? chat : undefined);
   };
   const advanceLane = (id: string, intent: "background" | "new" | "next") => {
     if (intent === "background") return;
     const source = list.data?.find((session) => session.id === id);
     if (!source || source.side_parent) return;
     if (intent === "new") {
-      void newSession(projectOf(source), false, [], undefined, id);
+      void newSession(projectOf(source), false, undefined, undefined, id);
       return;
     }
     const next = list.data?.find(
@@ -1753,7 +1755,7 @@ export function WorkspacePage() {
                 if (action === "terminal::NewTerminal") return newTerminal(lane);
                 if (action === "ade::NewSession") {
                   const source = list.data?.find((session) => session.id === lane);
-                  if (source) void newSession(projectOf(source), false, [], undefined, lane);
+                  if (source) void newSession(projectOf(source), false, undefined, undefined, lane);
                   return;
                 }
                 run(action);

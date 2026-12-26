@@ -3,7 +3,9 @@
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import { flushDrafts } from "./drafts";
-import { normalizePrefs, prefsPatch, type PrefField, type SidebarPrefs } from "./sidebar-model";
+import { environmentLaunch } from "./environment-ipc";
+import { sessions } from "./ipc";
+import { filteredHost, normalizePrefs, prefsPatch, type PrefField, type SidebarPrefs } from "./sidebar-model";
 import { canMarkUnread, setPref, viewsState, type ViewsState } from "./sidebar-ipc";
 
 export const VIEWS_KEY = ["sidebar-views"] as const;
@@ -31,6 +33,16 @@ export function useViews() {
 export async function rereadViews(client: QueryClient, flush: () => Promise<unknown> = flushDrafts) {
   await flush().catch(() => {});
   await client.invalidateQueries({ queryKey: VIEWS_KEY });
+}
+
+/** The agent command of a new session in `project`: empty for the default agent on this computer. */
+export async function launchInView(client: QueryClient, project: string): Promise<string[]> {
+  const [views, list] = await Promise.all([
+    client.ensureQueryData({ queryKey: VIEWS_KEY, queryFn: viewsState }),
+    client.ensureQueryData({ queryKey: ["sessions"], queryFn: sessions }),
+  ]);
+  const host = filteredHost(normalizePrefs(views.prefs).hiddenEnvironments, list, project);
+  return host ? environmentLaunch(host) : [];
 }
 
 export type SetPref = <K extends PrefField>(field: K, value: SidebarPrefs[K]) => Promise<void>;

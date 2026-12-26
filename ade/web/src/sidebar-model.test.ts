@@ -21,6 +21,7 @@ import {
   draftMenu,
   dropIntent,
   environmentOf,
+  filteredHost,
   focusAfterChange,
   groupMenu,
   groupMoves,
@@ -425,6 +426,20 @@ describe("the list's rows", () => {
     // Core's `attach::host` treats `--on local` as this machine.
     expect(environmentOf(["agent", "serve", "--on", "local"])).toBeNull();
     expect(environmentOf(["agent", "serve", "--on=local"])).toBeNull();
+  });
+
+  it("starts a new session on the other computer the filter leaves, if the project is there", () => {
+    const on = (project: string, host?: string) => ({
+      project,
+      command: ["agent", "serve", ...(host ? ["--on", host] : [])],
+    });
+    const sessions = [on("/orchard"), on("/orchard", "mini"), on("/meadow")];
+    expect(filteredHost(["local"], sessions, "/orchard")).toBe("mini");
+    expect(filteredHost(["local"], sessions, "/meadow")).toBeNull();
+    expect(filteredHost(["mini"], sessions, "/orchard")).toBeNull();
+    expect(filteredHost([], sessions, "/orchard")).toBeNull();
+    expect(filteredHost(["local", "mini"], sessions, "/orchard")).toBeNull();
+    expect(filteredHost(["local"], [...sessions, on("/field", "studio")], "/orchard")).toBeNull();
   });
 });
 

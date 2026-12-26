@@ -154,7 +154,7 @@ import {
   type UndoAction,
 } from "./sidebar-model";
 import { listen } from "@tauri-apps/api/event";
-import { VIEWS_KEY, rereadViews, useSidebarPrefs } from "./sidebar-prefs";
+import { VIEWS_KEY, launchInView, rereadViews, useSidebarPrefs } from "./sidebar-prefs";
 import { STATUS_LABELS, type MenuAnchor, type MenuKind, type Modifiers, type RowHandlers } from "./sidebar-row";
 import { UpdatePill } from "./update-pill";
 import { HeaderControls, Tool } from "./window-controls";
@@ -945,7 +945,7 @@ export function Sidebar(props: Props) {
   const newSession = async (cwd: string, group?: string) => {
     setStartError("");
     try {
-      const id = await startSession([], cwd);
+      const id = await startSession(await launchInView(client, cwd), cwd);
       if (group) await updateViews([id], { group }).catch(() => {});
       await Promise.all([refresh(), client.invalidateQueries({ queryKey: ["sessions"] })]);
       open(id);

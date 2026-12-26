@@ -511,6 +511,23 @@ export function environmentOf(command: string[]): string | null {
   return null;
 }
 
+/** The one computer the environment filter still shows, when it is another one and `project` has a session there. */
+export function filteredHost(
+  hidden: string[],
+  sessions: readonly { project: string; command: string[] }[],
+  project: string,
+): string | null {
+  const all = new Set([
+    LOCAL_ENVIRONMENT,
+    ...sessions.map(({ command }) => environmentOf(command) ?? LOCAL_ENVIRONMENT),
+  ]);
+  const shown = [...all].filter((environment) => !hidden.includes(environment));
+  if (shown.length !== 1) return null;
+  return sessions.some((session) => session.project === project && environmentOf(session.command) === shown[0])
+    ? shown[0]!
+    : null;
+}
+
 const groupId = (row: ThreadRow) => (typeof row.info?.sidebar.group === "string" ? row.info.sidebar.group : null);
 
 function snoozeState(row: ThreadRow, now: number): "snoozed" | "woke" | "none" {
