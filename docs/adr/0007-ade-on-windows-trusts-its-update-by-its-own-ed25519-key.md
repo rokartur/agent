@@ -14,6 +14,8 @@ The cost: the exe carries no Authenticode signature, so SmartScreen warns on the
 - An unsigned zip checked only by the SHA256SUMS file next to it: the same release holds both, so a changed release passes.
 - MSIX or an installer: a second packaging path with its own signing need, for one exe that runs from any folder.
 
+> 2026-12-26: the package described above (`Agent-windows-x86_64.zip` with `ade.sig`, `ade/src/update.rs`, `scripts/package-windows.sh`) ended with v0.1.138 (#517). The key and the decision stay; the addendum describes the only package left.
+
 ## Addendum: the Tauri build on Windows and Linux (ADR 0008)
 
 The Tauri build ships a folder, `ADE`, with the exe and CEF's files beside it, so one signature over one exe no longer covers an update. The folder carries `update-manifest`, text with a header line `agent-update-manifest 1`, the version, the target (`windows-x86_64` or `linux-x86_64`) and every other file with its SHA-256 and size, and `update-manifest.sig`, the Ed25519 signature of the manifest by the same release key. Agent holds the same public half as `RELEASE_KEY` in `ade/tauri/src/updates/manifest.rs` and swaps in an unpacked download only when the signature verifies, the target is its own, the version is newer, every listed file matches, nothing else is there and nothing is a link. The header keeps a manifest's signature from passing as an `ade.sig` message, or the reverse. Linux, which has no platform signature at all, takes the same trust. A folder without the two files is a developer's build and does not update itself.

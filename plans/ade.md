@@ -2,6 +2,8 @@
 
 Status: M0 to M13 and M15 done (`ade/`), M14 open: see each milestone's "measured" and "state" notes. Written 2026-12-07.
 
+> 2026-12-26: the gpui app this plan describes ended with v0.1.138 (#517); its code is in tag `v0.1.138`. ADE is the Tauri app of ADR 0008 (`ade/core`, `ade/tauri`, `ade/web`). This file is its design history: the measurements, milestones, "Architecture", "Build profiles" and gpui budgets describe the old app. What still holds: the feature and UI inventories, the mechanics, "Store" and "Budgets for the Tauri build".
+
 ## What it is
 
 One native window to run many coding agents in parallel, each in its own git worktree, to talk to them in a chat view or in their own terminal UI, and to review what they changed. Rust, `gpui-fast` (retained mode) through `gpui-kit` components. One binary, no Electron, no bundled browser. The rewrite on Tauri with one bundled Chromium (#490) reverses this: see `docs/adr/0008-ade-runs-on-one-chromium-through-tauris-cef-runtime.md`.
@@ -355,7 +357,7 @@ arm64 macOS download:
 
 ## Budgets
 
-Each one is a check that fails in CI or in a bench. The table below holds the gpui build until the cutover (#517). The Tauri build has its own table after it, from ADR 0008.
+Each one is a check that fails in CI or in a bench. The table below held the gpui build up to v0.1.138 and is history. The Tauri build has its own table after it, from ADR 0008.
 
 | Budget | Limit | How it is measured |
 | :- | -: | :- |
@@ -1013,7 +1015,7 @@ The same element serves three uses: the `terminal` adapter, a shell in a session
 
 ## Architecture
 
-One crate, one binary, `ade`. It lives in `ade/` in this repo with its own `Cargo.toml` and `Cargo.lock`, not in a workspace with `cli/`, so the agent's lockfile, build and CI stay as they are. Living next to the agent lets one commit change both sides of ACP and lets CI run the `acp` adapter against the real `agent acp`.
+Up to v0.1.138: one crate, one binary, `ade`. It lived in `ade/` in this repo with its own `Cargo.toml` and `Cargo.lock`, not in a workspace with `cli/`, so the agent's lockfile, build and CI stay as they are. Living next to the agent lets one commit change both sides of ACP and lets CI run the `acp` adapter against the real `agent acp`.
 
 ```
 ade/
@@ -1083,7 +1085,7 @@ resvg = { opt-level = 3 }
 
 Kit features stay off until a milestone turns one on with its cost written here: `syntect`, `tree-sitter`, `speech`, `x11`, `web-threads` (needs nightly), `inspector`. The `assets` feature costs 0.05 MB and stays on.
 
-Build needs: Rust 1.100.0 and Zig 0.17.x. Every build and test run goes to the Studio: `offload 'cargo gc build --release'`.
+Build needs (the Tauri app adds Bun, CMake and Ninja, see `CONTRIBUTING.md`): Rust 1.100.0 and Zig 0.17.x. Every build and test run goes to the Studio: `offload 'cargo gc build --release'`.
 
 ## Milestones
 

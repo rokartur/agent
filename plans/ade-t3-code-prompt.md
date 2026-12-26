@@ -36,7 +36,7 @@ Funkcje interaktywne CLI udostępnij w oknie przez właściwy panel, menu, palet
 
 ## 4. Zachowaj architekturę i wspólny stan
 
-- Rozwijaj `ade/web` (React i TypeScript), `ade/tauri` (okno, CEF i IPC) oraz `ade/core` (Rust) zgodnie z ADR 0008. W `ade/src` sprawdzaj zachowanie starszego interfejsu GPUI i jego testy. Nie buduj drugiego, równoległego UI. Zmiany w `cli/` ogranicz do potrzebnych rozszerzeń wspólnej logiki, protokołu i testów zgodności.
+- Rozwijaj `ade/web` (React i TypeScript), `ade/tauri` (okno, CEF i IPC) oraz `ade/core` (Rust) zgodnie z ADR 0008. Zachowanie starszego interfejsu i jego testy są w tagu `v0.1.138`, w `ade/src`. Nie buduj drugiego, równoległego UI. Zmiany w `cli/` ogranicz do potrzebnych rozszerzeń wspólnej logiki, protokołu i testów zgodności.
 - Dla sesji `agent serve` źródłem prawdy jest serwer. Prześledź przepływ od `cli/src/tui/wire.rs` i `cli/src/tui/server.rs`, przez `ade/core/src/agents/attach.rs` i `ade/tauri/src/ipc.rs`, po `ade/web/src/ipc.ts`. Wykorzystaj zdarzenia, uzgadnianie możliwości klienta i serwera, wznowienie od `seq`, pełne odtworzenie i rozstrzyganie żądań zgodnie z ADR 0001 i 0006. Rozszerzaj protokół z zachowaniem zgodności wstecznej. Generuj `ade/web/src/bindings.ts` z typów Rust poleceniem `UPDATE_BINDINGS=1 cargo test -p ade-tauri --locked` w `ade/`, potem sprawdź wynik bez tej zmiennej.
 - Zachowaj niezależne adaptery ACP, Codex i terminala. Rozróżnij możliwości agenta, modelu, konta i hosta. Zmiana modelu lub przekazanie sesji ma przenieść właściwy kontekst i respektować uprawnienia. Nigdy nie zastępuj nieobsługiwanego trybu szerszym dostępem.
 - Korzystaj z istniejących danych `~/.agents` i reguł zaufania projektu. Sprawdź odczyt starszych sesji, migrację, restart i powrót do CLI na kopiach testowych. Zachowaj nieznane pola. Oddziel ustawienia urządzenia od ustawień hosta, projektu i sesji.
@@ -117,7 +117,7 @@ Uruchom aktualne kontrole z `CONTRIBUTING.md` i plików `cli.yml`, `ade.yml` ora
 
 Przygotuj paczki przez `ade/scripts/package-tauri.sh` zgodnie z CI w izolowanym katalogu roboczym. Ustaw `ADE_APP` na bezwzględną ścieżkę do programu z paczki. Uruchom Playwright przez `bun run e2e` w `ade/web` lub `ade/scripts/test-studio.sh` na Studio. Sprawdź macOS, Windows i Linux. Zweryfikuj stan ograniczeń CEF z ADR 0008 dla użytych wersji, w tym izolację procesu na Windows oraz obsługę klawiatury i bezczynność na Linuksie. Wynik kontroli aktualności CEF z `ade/scripts/check-cef.py` oceń zgodnie z `CONTRIBUTING.md`.
 
-Porównaj wydajność przed zmianami i po nich na tej samej maszynie. Użyj budżetów Tauri z `plans/ade.md` oraz `ade/scripts/bench.sh` z `ADE_BENCH_APP=tauri`. Skrypt buduje z rewizji Git. Dla zmian spoza zapisanej rewizji uruchom pomiary z `ade/web/bench/run.ts` i `--bench-start` na właściwej paczce. Zapisz częstotliwość odświeżania, czasy startu, CPU w spoczynku, szczyt pamięci, p95 odstępów między klatkami przy ośmiu sesjach i p95 opóźnienia terminala.
+Porównaj wydajność przed zmianami i po nich na tej samej maszynie. Użyj budżetów Tauri z `plans/ade.md` oraz `ade/scripts/bench.sh`. Skrypt buduje z rewizji Git. Dla zmian spoza zapisanej rewizji uruchom pomiary z `ade/web/bench/run.ts` i `--bench-start` na właściwej paczce. Zapisz częstotliwość odświeżania, czasy startu, CPU w spoczynku, szczyt pamięci, p95 odstępów między klatkami przy ośmiu sesjach i p95 opóźnienia terminala.
 
 ## 10. Kryteria ukończenia
 

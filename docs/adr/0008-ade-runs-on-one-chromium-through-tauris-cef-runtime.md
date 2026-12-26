@@ -6,6 +6,8 @@ status: accepted
 
 ADE is rewritten from gpui to a web UI (React, `@rokartur/ui`) in a Tauri window on `tauri-runtime-cef`, which bundles Chromium. The Rust core (`ade-core`) stays in the app process and talks to the page over Tauri's IPC. This reverses "One binary, no Electron, no bundled browser" and "Not planned: Chromium" in `plans/ade.md`.
 
+> 2026-12-26: the rewrite is complete. The gpui app ended with v0.1.138 and is out of the repository (#517); its code is in that tag.
+
 What it buys:
 
 - One engine to write, test and debug for: the same CSS and the same JS on macOS, Windows and Linux.
