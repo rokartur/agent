@@ -9,7 +9,7 @@ use block2::RcBlock;
 use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
 use cpal::{ErrorKind, FromSample, Sample, SampleFormat, SizedSample, StreamConfig};
 use objc2::rc::Retained;
-use objc2::runtime::NSObjectProtocol as _;
+use objc2::runtime::{Bool, NSObjectProtocol as _};
 use objc2::{AnyThread as _, sel};
 use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
 use objc2_avf_audio::{AVAudioCommonFormat, AVAudioFormat, AVAudioPCMBuffer};
@@ -17,7 +17,7 @@ use objc2_foundation::{NSBundle, NSError, NSString};
 use objc2_speech::{SFSpeechAudioBufferRecognitionRequest, SFSpeechRecognitionResult, SFSpeechRecognitionTask, SFSpeechRecognizer, SFSpeechRecognizerAuthorizationStatus};
 
 use crate::speech::pcm::{RATE, rms_level};
-use crate::speech::{Control, DictationEvent, Events, Failure, SPEECH_BLOCKED, SPEECH_DENIED, asked};
+use crate::speech::{Control, DictationEvent, Events, Failure, SPEECH_BLOCKED, SPEECH_DENIED};
 
 const USAGE_DESCRIPTION_KEY: &str = "NSSpeechRecognitionUsageDescription";
 const NO_SPEECH_DOMAIN: &str = "kAFAssistantErrorDomain";
@@ -45,6 +45,16 @@ fn is_microphone_denied() -> bool {
     status == AVAuthorizationStatus::Denied || status == AVAuthorizationStatus::Restricted
 }
 
+/// Sends whether the user lets the app hear the microphone, once they have answered. Core Audio would ask them too, but
+/// after a refusal it plays silence and never says so.
+fn ask_microphone(answer: mpsc::Sender<WorkerMsg>) {
+    let audio = unsafe { AVMediaTypeAudio }.expect("AVFoundation names its audio type");
+    let handler = RcBlock::new(move |allowed: Bool| {
+        let _ = answer.send(WorkerMsg::Authorized(allowed.as_bool()));
+    });
+    unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(audio, &handler) };
+}
+
 fn on_device_recognizer() -> Option<Retained<SFSpeechRecognizer>> {
     if !has_usage_description() {
         return None;
@@ -69,9 +79,17 @@ pub(in crate::speech) fn unavailable() -> Option<String> {
 enum WorkerMsg {
     Audio(Vec<f32>),
     AudioError(String),
+    /// The user's answer to the question that is open: first the microphone, then Speech Recognition.
     Authorized(bool),
-    Result { text: String, is_final: bool },
-    Error { domain: String, code: isize, message: String },
+    Result {
+        text: String,
+        is_final: bool,
+    },
+    Error {
+        domain: String,
+        code: isize,
+        message: String,
+    },
     Stop,
     Cancel,
 }
@@ -91,8 +109,8 @@ fn heard(text: &str) -> End {
     if text.is_empty() { End::Silence } else { End::Text(text.to_string()) }
 }
 
-/// Opens the microphone and starts recognizing. The first use asks the user for Speech Recognition; the sound of that
-/// moment is kept and recognized once they allow it.
+/// Opens the microphone and starts recognizing. The first use asks the user for both permissions; the sound heard while
+/// macOS asks about Speech Recognition is kept and recognized once they allow it.
 pub(in crate::speech) fn start(events: Events, control: mpsc::Receiver<Control>) -> Result<(), Failure> {
     let status = unsafe { SFSpeechRecognizer::authorizationStatus() };
     if is_speech_denied(status) {
@@ -104,34 +122,26 @@ pub(in crate::speech) fn start(events: Events, control: mpsc::Receiver<Control>)
     if !has_usage_description() {
         return Err(Failure::new("unavailable", NOT_BUNDLED));
     }
-    listen(events, control, open_microphone, move |(stream, source_rate), tx, rx, events| run_session(stream, source_rate, status, tx, rx, events));
+    listen(events, control, ask_microphone, move |tx, rx, events| match open_microphone(&tx) {
+        Ok((stream, source_rate)) => run_session(stream, source_rate, status, tx, rx, events),
+        Err(failure) => {
+            events.fail(failure);
+            events.send(DictationEvent::Stopped);
+        }
+    });
     Ok(())
 }
 
-/// Runs a recording on a thread of its own, from `open` on: the first use waits in there until the user answers macOS
-/// about the microphone, and the window must live on meanwhile.
-fn listen<M>(
+/// Runs a recording on a thread of its own once `ask` says that the user allows the microphone. Until they answer macOS
+/// the window lives on, and they can still end the recording.
+fn listen(
     events: Events,
     control: mpsc::Receiver<Control>,
-    open: impl FnOnce(&mpsc::Sender<WorkerMsg>) -> Result<M, Failure> + Send + 'static,
-    run: impl FnOnce(M, mpsc::Sender<WorkerMsg>, mpsc::Receiver<WorkerMsg>, Events) + Send + 'static,
+    ask: impl FnOnce(mpsc::Sender<WorkerMsg>) + Send + 'static,
+    run: impl FnOnce(mpsc::Sender<WorkerMsg>, mpsc::Receiver<WorkerMsg>, Events) + Send + 'static,
 ) {
     std::thread::spawn(move || {
         let (tx, rx) = mpsc::channel::<WorkerMsg>();
-        let opened = open(&tx);
-        // Ended before it began: macOS must not ask about Speech Recognition for it.
-        if asked(&control, Duration::ZERO).is_some() {
-            events.send(DictationEvent::Stopped);
-            return;
-        }
-        let microphone = match opened {
-            Ok(microphone) => microphone,
-            Err(failure) => {
-                events.fail(failure);
-                events.send(DictationEvent::Stopped);
-                return;
-            }
-        };
         // What the page asks reaches the worker as one more message. A page that went away cancels.
         let forward = tx.clone();
         std::thread::spawn(move || {
@@ -146,7 +156,14 @@ fn listen<M>(
                 }
             }
         });
-        run(microphone, tx, rx, events);
+        ask(tx.clone());
+        match rx.recv() {
+            Ok(WorkerMsg::Authorized(true)) => return run(tx, rx, events),
+            Ok(WorkerMsg::Authorized(false)) => events.fail(Failure::new("microphone-blocked", MICROPHONE_DENIED)),
+            // Ended before the answer: macOS must not ask about Speech Recognition for it.
+            _ => {}
+        }
+        events.send(DictationEvent::Stopped);
     });
 }
 
@@ -165,12 +182,9 @@ fn open_microphone(tx: &mpsc::Sender<WorkerMsg>) -> Result<(cpal::Stream, u32), 
         SampleFormat::I32 => build_stream::<i32>(&device, config, tx.clone()),
         other => Err(format!("Unsupported microphone format: {other}")),
     };
-    let played = stream.and_then(|stream| stream.play().map(|()| stream).map_err(|error| error.to_string()));
-    // Core Audio does not name the cause when the user has just refused the microphone.
-    if is_microphone_denied() {
-        return Err(Failure::new("microphone-blocked", MICROPHONE_DENIED));
-    }
-    Ok((played.map_err(failed)?, source_rate))
+    let stream = stream.map_err(failed)?;
+    stream.play().map_err(|error| failed(error.to_string()))?;
+    Ok((stream, source_rate))
 }
 
 fn build_stream<T>(device: &cpal::Device, config: StreamConfig, tx: mpsc::Sender<WorkerMsg>) -> Result<cpal::Stream, String>
@@ -392,28 +406,25 @@ mod tests {
     fn a_start_does_not_wait_for_the_answer_about_the_microphone() {
         let (events, seen) = crate::speech::tests::recorded();
         let (_ask, control) = mpsc::channel();
-        let (answer, answered) = mpsc::channel::<()>();
-        let refuse = move |_: &mpsc::Sender<WorkerMsg>| {
-            answered.recv_timeout(Duration::from_secs(5)).map_err(|_| Failure::new("start-failed", "The start waited for the answer."))?;
-            Err::<(), _>(Failure::new("microphone-blocked", MICROPHONE_DENIED))
-        };
-        listen(events, control, refuse, |_, _, _, _| panic!("there is no microphone"));
-        answer.send(()).unwrap();
+        let (returned, start) = mpsc::channel::<()>();
+        // The user refuses once the start is over. A start that waits for them gets another answer after 5 s.
+        let refuse = move |answer: mpsc::Sender<WorkerMsg>| answer.send(WorkerMsg::Authorized(start.recv_timeout(Duration::from_secs(5)).is_err())).unwrap();
+        listen(events, control, refuse, |_, _, _| panic!("the start waited"));
+        returned.send(()).unwrap();
         let blocked = DictationEvent::Error { code: "microphone-blocked".into(), message: MICROPHONE_DENIED.into() };
         assert_eq!(crate::speech::tests::until_stopped(&seen), [blocked, DictationEvent::Stopped]);
     }
 
     #[test]
-    fn a_recording_discarded_before_the_answer_never_begins() {
-        let (events, seen) = crate::speech::tests::recorded();
-        let (ask, control) = mpsc::channel();
-        let (answer, answered) = mpsc::channel::<()>();
-        let begun = events.clone();
-        let allow = move |_: &mpsc::Sender<WorkerMsg>| answered.recv_timeout(Duration::from_secs(5)).map_err(|_| Failure::new("start-failed", "The start waited for the answer."));
-        listen(events, control, allow, move |(), _, _, _| begun.send(DictationEvent::Transcribing));
-        ask.send(Control::Cancel).unwrap();
-        answer.send(()).unwrap();
-        assert_eq!(crate::speech::tests::until_stopped(&seen), [DictationEvent::Stopped]);
+    fn a_recording_ended_before_the_answer_stops_at_once_and_never_begins() {
+        for end in [Control::Stop, Control::Cancel] {
+            let (events, seen) = crate::speech::tests::recorded();
+            let (ask, control) = mpsc::channel();
+            ask.send(end).unwrap();
+            // The user never answers macOS.
+            listen(events, control, |_| {}, |_, _, _| panic!("it began"));
+            assert_eq!(crate::speech::tests::until_stopped(&seen), [DictationEvent::Stopped], "{end:?}");
+        }
     }
 
     #[test]
