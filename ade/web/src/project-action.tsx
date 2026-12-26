@@ -2,6 +2,7 @@ import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
+import { visibleScript } from "./desktop-prompt-link";
 import type { SessionInfo } from "./ipc";
 import { prepareCommandTerminal } from "./terminal-view";
 import { worktreeActionCommand } from "./worktrees-ipc";
@@ -69,7 +70,7 @@ export function ProjectActionDialog({
               <span className="font-mono break-all">{session.cwd}</span>.
             </p>
             <pre className="max-h-72 overflow-auto rounded-md border border-border p-3 font-mono text-xs whitespace-pre-wrap select-text">
-              {action.command}
+              {visibleScript(action.command)}
             </pre>
             {url && (
               <label className="flex items-center gap-2 break-all">

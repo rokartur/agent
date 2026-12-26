@@ -3,6 +3,7 @@ import { AlertDialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { notify } from "./add-project-toasts";
+import { visibleScript } from "./desktop-prompt-link";
 
 type Approval = {
   path: string;
@@ -105,7 +106,7 @@ export function ReviewFinish({
                   <div>
                     Run this cleanup script from {preview.data.file}
                     <pre className="max-h-40 overflow-auto rounded bg-background p-2 text-xs">
-                      {preview.data.cleanup}
+                      {visibleScript(preview.data.cleanup)}
                     </pre>
                   </div>
                 )}

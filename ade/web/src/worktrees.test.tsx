@@ -273,6 +273,12 @@ describe("the script approval", () => {
     expect(out).toContain("Create without running it");
     expect(out).toContain("Cancel");
   });
+
+  test("writes out a character that would hide or reorder what runs", () => {
+    const hiding = { ...script, script: "echo ok\r\nprintf '\u001b[1m' \u202e\u2028\u200d\tdone" };
+    const out = html(<ScriptApprovalBody script={hiding} onApprove={noop} onSkip={noop} onCancel={noop} />);
+    expect(out).toContain("echo ok\\u{000d}\nprintf &#x27;\\u{001b}[1m&#x27; \\u{202e}\\u{2028}\\u{200d}\tdone");
+  });
 });
 
 describe("the job panel", () => {

@@ -71,6 +71,15 @@ function isHidden(codePoint: number): boolean {
   return HIDDEN_RANGES.some(([first, last]) => codePoint >= first && codePoint <= last);
 }
 
+/** A script as its approval shows it: a character a reader cannot see is written as its code. */
+export function visibleScript(script: string): string {
+  return Array.from(script, (character) => {
+    const codePoint = character.codePointAt(0)!;
+    const hidden = isHidden(codePoint) || codePoint === ZERO_WIDTH_JOINER || /[\r\u2028\u2029]/.test(character);
+    return hidden ? `\\u{${codePoint.toString(16).padStart(4, "0")}}` : character;
+  }).join("");
+}
+
 const SLASH_COMMAND = /^\/[^\s/]+(?:\s|$)/u;
 
 const isEmojiPart = (codePoint: number | undefined) =>

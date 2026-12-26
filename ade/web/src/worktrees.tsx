@@ -3,6 +3,7 @@
 // string in a test (worktrees.test.tsx); the containers at the end wire them to `worktrees-ipc.ts`.
 
 import { CleanupRules, useCleanupRules } from "./cleanup-rules";
+import { visibleScript } from "./desktop-prompt-link";
 import { BranchMenu } from "./branch-menu";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
@@ -432,7 +433,7 @@ export function ScriptApprovalBody({
         aria-label="Script to run"
         className="max-h-72 overflow-auto rounded border border-border bg-surface p-2 font-mono text-xs whitespace-pre-wrap text-foreground"
       >
-        {script.script}
+        {visibleScript(script.script)}
       </pre>
       <div className="flex items-center justify-end gap-2">
         <Button variant="ghost" size="sm" onClick={onCancel}>
@@ -715,7 +716,9 @@ export function ApprovalsView({
               </Button>
             )}
           </div>
-          <pre className="max-h-32 overflow-auto font-mono text-xs whitespace-pre-wrap">{script.script}</pre>
+          <pre className="max-h-32 overflow-auto font-mono text-xs whitespace-pre-wrap">
+            {visibleScript(script.script)}
+          </pre>
           <p className="text-xs text-secondary">
             {script.file} · {shortHash(script.hash)} · {script.approved ? "approved" : "not approved"}
           </p>
