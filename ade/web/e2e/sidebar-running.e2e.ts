@@ -90,6 +90,8 @@ test("BAR-33 an undo of idle and running threads settled together puts back both
 test("BAR-33 the undo key works from the moment its notice shows, also from the message field", async ({ shared }) => {
   const { page, id } = await openSource(shared);
   const section = () => lastRecord(shared.home, id)?.section ?? "active";
+  // The key settles the open thread's row, and the attention view has just asked for its list.
+  await expect(page.locator(`[data-session="${id}"]`)).toBeVisible();
   // Pressed as the notice enters the page: before the window paints it, and before anything else runs.
   await page.evaluate(() => {
     const field = document.querySelector<HTMLTextAreaElement>('[data-testid="chat"] textarea[name="message"]')!;

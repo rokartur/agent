@@ -278,10 +278,11 @@ async function launchOnPort(home: string, port: number, env: Record<string, stri
     mkdirSync(profile, { recursive: true });
     if (!existsSync(alias)) symlinkSync(profile, alias, process.platform === "win32" ? "junction" : "dir");
   }
+  // macOS drops DYLD_ variables on the way through its own programs, such as the caffeinate around the tests.
+  const libraries = [env.DYLD_INSERT_LIBRARIES, process.env.ADE_TEST_BEHIND].filter(Boolean).join(":");
   const child = spawn(exe, [`--remote-debugging-port=${port}`, ...(options?.args ?? [])], {
     stdio: ["inherit", "inherit", "pipe"],
-    // macOS drops DYLD_ variables on the way through its own programs, such as the caffeinate around the tests.
-    env: { ...isolated, DYLD_INSERT_LIBRARIES: process.env.ADE_TEST_BEHIND },
+    env: { ...isolated, DYLD_INSERT_LIBRARIES: libraries || undefined },
   });
   const exited = new Promise<number | null>((resolve) => {
     child.once("exit", resolve);

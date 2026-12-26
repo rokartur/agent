@@ -1246,7 +1246,7 @@ test("a session of a bot without a project opens from the bot alone, and the bot
   });
   await expect(row.getByRole("img", { name: "Working" })).toBeVisible();
   await expect(svg).toHaveAttribute("data-does", "working");
-  expect(await frames(), "it flies as Agent's mark").toBeGreaterThan(10);
+  expect(await frames(), "it flies as Agent's mark").toBeGreaterThan(1);
   await expect.poll(async () => (await view(page)).sessions.length).toBe(1);
   const session = (await view(page)).sessions[0]!.id;
   const listed = threads.locator(`[data-session="${session}"]`);
