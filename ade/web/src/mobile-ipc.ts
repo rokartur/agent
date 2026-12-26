@@ -694,8 +694,7 @@ export function createMobileIpc(options: MobileIpcOptions) {
   }
 
   /** Keeps a filing until the computer answers, and says how the session showed before, for Undo. */
-  async function keepFiling(id: string, section: Section | null, archived: boolean, key?: string) {
-    const row = rows.get(id);
+  async function keepFiling(id: string, section: Section | null, archived: boolean, key?: string, row = rows.get(id)) {
     const old = await offline.filing(host(), id);
     // A list kept before the computer said versions tells nothing to compare with.
     const seen = old?.seen ?? row?.version;
@@ -716,12 +715,15 @@ export function createMobileIpc(options: MobileIpcOptions) {
   async function fileSessions(args: Args) {
     const { ids, section, archived } = args as { ids: string[]; section: Section | null; archived: boolean };
     let key: string | undefined;
+    let shown = rows;
     if (online()) {
       // What still waits here was made before this.
       await flush();
       const waiting = await Promise.all(ids.map((id) => offline.filing(host(), id)));
       if (online() && !waiting.some(Boolean)) {
         key = randomId();
+        // The computer's list can show the change before its answer is lost: Undo goes back to how it was.
+        shown = new Map(rows);
         try {
           const filed = await fileOnComputer({ ids, section, archived, key });
           for (const id of ids) landed.delete(id);
@@ -734,7 +736,7 @@ export function createMobileIpc(options: MobileIpcOptions) {
     const filed: Filed[] = [];
     for (const id of ids) {
       landed.delete(id);
-      filed.push(await keepFiling(id, section, archived, key));
+      filed.push(await keepFiling(id, section, archived, key, shown.get(id)));
     }
     return filed;
   }

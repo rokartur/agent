@@ -538,6 +538,26 @@ describe("the paired device's IPC", () => {
     expect(await offline.filings(HOST)).toEqual([]);
   });
 
+  it("BAR-33: an undo goes back to before the change when the list shows it before its answer is lost", async () => {
+    let section = "active";
+    const { ipc } = setup({
+      ...answers,
+      sidebar: () => listing({ section, version: section === "active" ? "v1" : "v2" }),
+      file_sessions: async () => {
+        section = "settled";
+        await shown(ipc);
+        throw new TransportError("network", "The answer was lost.");
+      },
+    });
+    await ipc.invoke("sessions");
+    await shown(ipc);
+    await settle();
+    const before = await ipc.invoke("file_sessions", { ids: [PUBLIC], section: "settled", archived: false });
+    expect(before).toMatchObject([{ section: "active", version: "v1" }]);
+    await ipc.invoke("restore_sessions", { filed: before });
+    expect((await shown(ipc)).at(-1)).toEqual(["Active", [PUBLIC]]);
+  });
+
   it("BAR-33: a change lost on a connection that still stands is sent again by itself", async () => {
     vi.useFakeTimers();
     try {
