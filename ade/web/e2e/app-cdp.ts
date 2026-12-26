@@ -145,6 +145,11 @@ export async function connectApp(child: ChildProcess, port: number, endpoint: st
         child.once("exit", () => {
           if (owned.get(port)?.session === session) owned.delete(port);
         });
+        if (process.env.ADE_TEST_BEHIND) {
+          // macOS gives the page of a window kept behind no focus, and nothing in it would count as focused.
+          const cdp = await page.context().newCDPSession(page);
+          await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+        }
         connected = true;
         return { browser, page };
       }

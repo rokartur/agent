@@ -280,7 +280,8 @@ async function launchOnPort(home: string, port: number, env: Record<string, stri
   }
   const child = spawn(exe, [`--remote-debugging-port=${port}`, ...(options?.args ?? [])], {
     stdio: ["inherit", "inherit", "pipe"],
-    env: isolated,
+    // macOS drops DYLD_ variables on the way through its own programs, such as the caffeinate around the tests.
+    env: { ...isolated, DYLD_INSERT_LIBRARIES: process.env.ADE_TEST_BEHIND },
   });
   const exited = new Promise<number | null>((resolve) => {
     child.once("exit", resolve);
@@ -325,7 +326,8 @@ async function launchOnPort(home: string, port: number, env: Record<string, stri
       }, 30_000);
       await invoke(page, "quit").catch(() => {});
       step = "closing the DevTools connection";
-      await browser.close();
+      // A child that outlives the app, such as a git still cloning, holds the app's DevTools socket open for 30 s more.
+      await Promise.race([browser.close(), exited]);
       step = "ending the process";
       const code = await exited;
       clearTimeout(stuck);
