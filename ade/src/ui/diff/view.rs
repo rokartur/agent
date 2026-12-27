@@ -38,7 +38,7 @@ type Snapshot = Rc<Option<ReviewSnapshot>>;
 /// The changes of a session's folder. `own` is the panel of one conversation, else the tab that follows the chat.
 pub struct Diff {
     pub(super) session: String,
-    own: bool,
+    pub(super) own: bool,
     pub(super) focus: FocusHandle,
     pub(super) find_button: FocusHandle,
     sessions: Held<Vec<SessionInfo>>,

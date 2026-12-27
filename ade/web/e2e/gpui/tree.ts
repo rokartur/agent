@@ -502,6 +502,7 @@ export function outline(node: Node, depth = 0): string {
           raw.value && `= ${JSON.stringify(raw.value)}`,
           raw.focused && "(focused)",
           node.raw.disabled && "(disabled)",
+          raw.role && !node.visible && `(invisible: ${raw.box[2]}×${raw.box[3]})`,
         ]
           .filter(Boolean)
           .join(" ");

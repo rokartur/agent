@@ -431,6 +431,13 @@ impl DiffReview {
         if let Some(hunk) = block.hunk.map(|hunk| block.file.hunks[hunk].id.clone()) {
             whole = whole.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.choose(&hunk, cx)));
         }
+        if !commentable {
+            let review = self.focus.clone();
+            whole = whole.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                let review = review.clone();
+                window.defer(cx, move |window, cx| review.focus(window, cx));
+            });
+        }
         if commentable && range.contains(&self.line_at(&block).1) {
             let handle = self.line_handle(&block.id, cx).tab_stop(true);
             whole = whole.track_focus(&handle).on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| this.line_key(&block, event, window, cx)));
@@ -949,6 +956,15 @@ impl Render for DiffReview {
             .bg(look.background)
             .text_color(look.foreground)
             .on_key_down(cx.listener(DiffReview::key))
+            .on_action(|_: &gpui_kit::component::input::Copy, window, cx| {
+                // The root of the window cuts the blanks at the ends, which are part of a line of source.
+                let text = base::TextSelection::selected_text(window, cx);
+                if text.is_empty() {
+                    cx.propagate();
+                } else {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+                }
+            })
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, window, cx| this.released(window, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, window, cx| this.released(window, cx)))
             .child(self.measure(cx))

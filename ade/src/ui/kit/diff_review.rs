@@ -988,6 +988,12 @@ impl DiffReview {
                 self.draft = Some(Draft { block: block.id.clone(), column, anchor: extends.unwrap_or(row), focus: row, edits: None });
                 self.dragging = true;
             }
+            // The text itself is being selected: the line only takes the keyboard, after whatever else the press focuses.
+            Press::Text => {
+                self.lines.insert(block.id.clone(), (column, row));
+                let handle = self.line_handle(&block.id, cx);
+                window.defer(cx, move |window, cx| handle.focus(window, cx));
+            }
             Press::Over => {
                 let Some(draft) = self.draft.as_mut().filter(|draft| self.dragging && draft.block == block.id && draft.column == column && draft.focus != row) else { return };
                 draft.focus = row;
