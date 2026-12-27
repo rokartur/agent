@@ -157,7 +157,8 @@ mod tests {
 
     #[test]
     fn reads_a_jira_issue_its_document_text_and_its_browse_link() {
-        let doc = |paragraphs: &[&str]| json!({ "type": "doc", "content": paragraphs.iter().map(|text| json!({ "type": "paragraph", "content": [{ "type": "text", "text": text }] })).collect::<Vec<_>>() });
+        let doc =
+            |paragraphs: &[&str]| json!({ "type": "doc", "content": paragraphs.iter().map(|text| json!({ "type": "paragraph", "content": [{ "type": "text", "text": text }] })).collect::<Vec<_>>() });
         let raw = json!({ "key": "SUP-3", "fields": {
             "summary": "Refund", "description": doc(&["First.", "Second."]), "status": { "name": "Waiting for support" },
             "assignee": { "displayName": "Bo" }, "labels": ["billing"],

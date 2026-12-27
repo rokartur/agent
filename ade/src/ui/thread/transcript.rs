@@ -26,6 +26,7 @@ use crate::look::{look, radius, text};
 use crate::prefs;
 use crate::ui::icons::icon;
 use crate::ui::kit::scroll_area::{Kind, Scrollbars};
+use crate::ui::kit::sideways::Sideways;
 use crate::ui::nav::DiffRequest;
 use crate::ui::voice::read_aloud::{self, Reader};
 use crate::query::Held;
@@ -108,6 +109,9 @@ impl Drawn {
         Drawn(prefs.response_streaming_mode, prefs.word_wrap, prefs.math)
     }
 }
+
+/// The recorded diffs drawn lately: by row, call and part.
+type Diffs = HashMap<(i64, usize, usize), (Rc<Call>, Rc<Vec<DiffLine>>)>;
 
 /// The part of a row that is open: the row itself, or one of its calls.
 pub type Part = (i64, Option<usize>);
@@ -197,7 +201,7 @@ pub struct Transcript {
     pub(super) copied: HashMap<(i64, &'static str), Task<()>>,
     /// The texts of the rows drawn lately, which a frame does not copy again.
     texts: HashMap<i64, (Rc<Row>, SharedString)>,
-    diffs: HashMap<(i64, usize, usize), (Rc<Call>, Rc<Vec<DiffLine>>)>,
+    diffs: Diffs,
     pub(super) decisions: BTreeMap<u64, super::row::Decision>,
     /// The sessions a prompt names, asked for with the first one.
     pub(super) sessions: Option<(Held<Vec<SessionInfo>>, Subscription)>,
@@ -445,7 +449,7 @@ impl Transcript {
         let head = old.iter().zip(new).take_while(|(old, new)| old.id == new.id).count();
         let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(old, new)| old.id == new.id).count();
         let (gone, come) = (head..old.len() - tail, new.len() - head - tail);
-        let ends = old[..head].iter().zip(&new[..head]).enumerate().map(|(ix, pair)| (ix, pair));
+        let ends = old[..head].iter().zip(&new[..head]).enumerate();
         let after = old[old.len() - tail..].iter().zip(&new[new.len() - tail..]).enumerate().map(|(ix, pair)| (new.len() - tail + ix, pair));
         let changed: Vec<usize> = ends.chain(after).filter(|(_, (old, new))| !Rc::ptr_eq(old, new)).map(|(ix, _)| ix).collect();
         if !gone.is_empty() || come > 0 {
@@ -513,7 +517,7 @@ impl Transcript {
         self.list.pause_following_tail();
     }
 
-    pub fn to_end(&mut self, cx: &mut Context<Transcript>) {
+    pub fn go_to_end(&mut self, cx: &mut Context<Transcript>) {
         self.behind = false;
         if self.anchor.take().is_some() {
             self.room = px(0.);
@@ -574,7 +578,7 @@ impl Transcript {
         self.scroll(LINE * lines, cx);
     }
 
-    pub fn to_start(&mut self, cx: &mut Context<Transcript>) {
+    pub fn go_to_start(&mut self, cx: &mut Context<Transcript>) {
         self.release();
         self.list.scroll_to(ListOffset::default());
         cx.notify();
@@ -669,7 +673,7 @@ impl Transcript {
         let held = self.anchor.is_some_and(|anchor| anchor.held);
         let at_end = end.is_some_and(|end| end.top() + LIST_END - view.bottom() < FOLLOW_SLACK);
         if std::mem::take(&mut self.moved) && at_end && !held && !up && !self.list.is_following_tail() {
-            self.to_end(cx);
+            self.go_to_end(cx);
         }
         let behind = !at_end && !held && !self.shown.rows.is_empty();
         if behind != self.behind {
@@ -891,7 +895,11 @@ impl Transcript {
             let row = &self.shown.rows[ix];
             let bounds = gpui_kit::Bounds::new(point(view.left(), y), gpui_kit::size(view.size.width, px(40.)));
             let data = vec![("row", super::row::kind_of(&row.body).into()), ("index", ix.to_string()), ("reading-id", format!("{}-{}", self.session, row.id)), ("beside", String::new())];
-            let words = InspectedPart { text: Some(super::rows::row_text(row)), bounds, ..Default::default() };
+            let said = match &row.body {
+                super::rows::Body::Footer(footer) => super::row::ended_label(footer).unwrap_or_default(),
+                _ => super::rows::row_text(row),
+            };
+            let words = InspectedPart { text: Some(said), bounds, ..Default::default() };
             window.inspects_part(InspectedPart { data, bounds, ..Default::default() }, |window| window.inspects_part(words, |_| {}));
         }
     }
@@ -1011,8 +1019,8 @@ impl Transcript {
             "pageup" => self.scroll_page(false, cx),
             "pagedown" => self.scroll_page(true, cx),
             "space" => self.scroll_page(!key.modifiers.shift, cx),
-            "home" => self.to_start(cx),
-            "end" => self.to_end(cx),
+            "home" => self.go_to_start(cx),
+            "end" => self.go_to_end(cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -1069,7 +1077,7 @@ impl Transcript {
             let line = SharedString::from(format!("* {} · Only in this tab", command.command));
             let head = text(super::controls::plain_button("command", line.clone()), 400, 14., 20.).data("tag", "summary").aria_expanded(open).cursor_pointer().child(line).on_click(cx.listener(|this, _, _, cx| this.toggle(i64::MIN, None, cx)));
             let output = open.then(|| {
-                div().id("output").data("tag", "pre").mt(px(8.)).max_h(px(240.)).overflow_scroll().font(look.mono.clone()).text_size(px(12.)).line_height(px(20.)).child(super::prose::plain(command.text.clone()))
+                Sideways(div().id("output").data("tag", "pre").mt(px(8.)).max_h(px(240.)).overflow_scroll().font(look.mono.clone()).text_size(px(12.)).line_height(px(20.)).child(super::prose::plain(command.text.clone())))
             });
             div().data("tag", "details").mx_auto().w_full().max_w(LANE).px(px(12.)).py(px(8.)).text_color(look.text_secondary).child(head).children(output)
         });
@@ -1219,7 +1227,7 @@ impl Render for Transcript {
                     .shadow(crate::look::resting())
                     .child(icon("arrow-down", 16.))
                     .child("Scroll to bottom")
-                    .on_click(cx.listener(|this, _, _, cx| this.to_end(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.go_to_end(cx))),
             )
         });
         let mini = self.draw_mini(window, cx);

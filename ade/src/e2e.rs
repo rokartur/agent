@@ -149,6 +149,10 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
                     })
                     .detach();
             }
+            // The window of a store that cannot be read has nothing the commands could work on.
+            if app.try_state::<Mutex<ade_core::store::Store>>().is_none() {
+                return reply(Err(format!("{command} needs a store that can be read")));
+            }
             let running = task::spawn(async move { commands::invoke(app, &label, &command, args).await });
             cx.background_spawn(async move { reply(running.await.unwrap_or_else(|error| Err(format!("the command ended early: {error}")))) }).detach();
         }
@@ -557,7 +561,7 @@ fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
 /// pixels; the View menu's zoom gave the page fewer, as it does here.
 fn grown(cx: &App) -> f32 {
     // The window of a store that cannot be read has no look.
-    cx.try_global::<look::Look>().map_or(1., |look| look.choice.interface_size / 16.)
+    cx.try_global::<look::Look>().map_or(1., |_| look::scale(cx))
 }
 
 /// `line` with the numbers that stand in it as places, the two after its first word and after `to`, in the interface's

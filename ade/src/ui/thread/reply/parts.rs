@@ -18,7 +18,7 @@ use crate::ui::keys::composing;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::scroll_area::{Kind, Scrollbars};
 use crate::ui::kit::toast_stack::{self, Toast};
-use crate::ui::kit::{focus_ring, focus_visible};
+use crate::ui::kit::{focus_ring, focus_visible, sideways};
 use crate::ui::thread::controls::plain_button;
 use crate::ui::thread::prose::OnLink;
 
@@ -195,14 +195,12 @@ pub fn scroll(pane: &ScrollHandle, by: f32) -> bool {
 pub fn pane(id: &'static str, wide: bool, focus: &FocusHandle, handle: &ScrollHandle, window: &Window, cx: &App, child: impl IntoElement) -> Div {
     let ring = focus_visible(focus, window).then(|| focus_ring(radius::MD, 0., 1., cx));
     let (focused, scrolled) = (focus.clone(), handle.clone());
-    let area = div()
-        .id(id)
+    let area = sideways::keeps(div().id(id), handle)
         .data("tag", "pre")
         .track_focus(&focus.clone().tab_stop(true))
         .min_h_0()
         .flex_shrink(1.)
         .map(|area| if wide { area.overflow_scroll() } else { area.overflow_y_scroll() })
-        .track_scroll(handle)
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
             let keys = &event.keystroke;
             if !focused.is_focused(window) || keys.modifiers.modified() {

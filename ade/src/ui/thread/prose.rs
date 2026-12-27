@@ -32,6 +32,9 @@ pub struct Marks {
     pub current: Option<usize>,
 }
 
+/// Takes the place of something drawn.
+pub type Placed = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
+
 /// The texts of the row a voice reads, as they stood in the last frame, for a click on a word.
 pub type Seen = Rc<RefCell<Option<Texts>>>;
 
@@ -42,7 +45,7 @@ pub struct Spoken {
     pub range: Range<usize>,
     pub seen: Seen,
     /// Takes the word's box once it is drawn, to keep it in view.
-    pub shown: Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>,
+    pub shown: Placed,
 }
 
 /// A reply's Markdown, or a finished part of it.

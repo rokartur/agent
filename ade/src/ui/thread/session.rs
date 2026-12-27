@@ -379,7 +379,7 @@ impl Thread {
             log: transcript.worktree_setup.clone(),
             command: transcript.command.clone(),
             draft: transcript.draft.clone(),
-            tool_calls: transcript.tool_calls.clone(),
+            tool_calls: transcript.tool_calls,
             earlier: transcript.previous_session.is_some(),
         };
         if self.facts.as_ref().is_none_or(|old| old.setup != facts.setup) {
@@ -1073,7 +1073,7 @@ impl Thread {
             }
             "down" if keys.alt && !keys.control && !keys.shift && !keys.platform => {
                 cx.stop_propagation();
-                transcript.update(cx, |transcript, cx| transcript.to_end(cx));
+                transcript.update(cx, |transcript, cx| transcript.go_to_end(cx));
             }
             "escape" if !keys.modified() && !event.is_held && self.rewind.is_none() && self.picker.is_none() && !self.conversation.read(cx).working() => {
                 if before.is_none_or(|before| before.elapsed() > AGAIN) {
@@ -1114,8 +1114,8 @@ impl Thread {
             }
             "thread::ScrollUp" => transcript.update(cx, |transcript, cx| transcript.scroll_lines(-1., cx)),
             "thread::ScrollDown" => transcript.update(cx, |transcript, cx| transcript.scroll_lines(1., cx)),
-            "thread::ScrollToTop" => transcript.update(cx, |transcript, cx| transcript.to_start(cx)),
-            "thread::ScrollToBottom" => transcript.update(cx, |transcript, cx| transcript.to_end(cx)),
+            "thread::ScrollToTop" => transcript.update(cx, |transcript, cx| transcript.go_to_start(cx)),
+            "thread::ScrollToBottom" => transcript.update(cx, |transcript, cx| transcript.go_to_end(cx)),
             _ if self.composer.is_some() => self.wish(Wish::Command(command.clone()), cx),
             _ => return false,
         }
@@ -1517,7 +1517,7 @@ impl Thread {
         let facts = self.facts.as_ref()?;
         let act = |chat: bool| {
             let me = cx.weak_entity();
-            let act: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |window, cx| drop(me.update(cx, |this, cx| this.restart(chat, window, cx))));
+            let act: super::reply::Close = Rc::new(move |window, cx| drop(me.update(cx, |this, cx| this.restart(chat, window, cx))));
             act
         };
         let claude = facts.command.get(1).and_then(|program| program.rsplit(['/', '\\']).next()) == Some("claude");
@@ -1630,7 +1630,7 @@ impl Render for Thread {
         }
         let take = self.can_compose(cx).then(|| {
             let me = cx.weak_entity();
-            let take: Rc<dyn Fn(String, &mut Window, &mut App)> = Rc::new(move |text, _, cx| drop(me.update(cx, |this, cx| this.wish(Wish::Append(text), cx))));
+            let take: super::reply::Run = Rc::new(move |text, _, cx| drop(me.update(cx, |this, cx| this.wish(Wish::Append(text), cx))));
             take
         });
         under.extend(bots::answers(&self.id, take, window, cx).map(|part| slot(part).into_any_element()));

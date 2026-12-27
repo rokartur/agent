@@ -318,7 +318,21 @@ impl ScrollArea {
 
     /// `overflow: auto`, with the system's scrollbars and no fade.
     pub fn plain(id: impl Into<ElementId>, axis: ScrollbarAxis) -> ScrollArea {
-        ScrollArea { id: id.into(), axis, kind: Kind::System, name: None, role: Role::Region, cells: None, ground: None, handle: None, focus: None, stop: false, wide: false, children: Vec::new(), style: StyleRefinement::default() }
+        ScrollArea {
+            id: id.into(),
+            axis,
+            kind: Kind::System,
+            name: None,
+            role: Role::Region,
+            cells: None,
+            ground: None,
+            handle: None,
+            focus: None,
+            stop: false,
+            wide: false,
+            children: Vec::new(),
+            style: StyleRefinement::default(),
+        }
     }
 
     /// What it holds, for a screen reader.
@@ -432,13 +446,13 @@ impl RenderOnce for ScrollArea {
         area.style().allow_concurrent_scroll = Some(true);
         area.style().restrict_scroll_to_axis = Some(!axis.is_both() && (kind == Kind::System || axis.has_vertical()));
         root.child(
-            area.track_focus(&focus.tab_stop(stop))
+            super::sideways::keeps(area, &handle)
+                .track_focus(&focus.tab_stop(stop))
                 .when_some(name, |area, name| area.role(role).aria_label(name))
                 .when_some(cells, |area, (rows, columns)| area.aria_row_count(rows).aria_column_count(columns))
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
-                .track_scroll(&handle)
                 .when(axis.has_vertical(), |area| area.overflow_y_scroll())
                 .when(axis.has_horizontal(), |area| area.overflow_x_scroll())
                 .on_key_down(move |event, window, cx| {

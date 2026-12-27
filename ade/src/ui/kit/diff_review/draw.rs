@@ -7,8 +7,8 @@ use std::rc::Rc;
 use gpui_kit::base::{self, ScrollbarAxis, Transition, spring, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Div, ElementId, Hsla, ImageSource, ImgResourceLoader, ObjectFit, KeyDownEvent, MouseButton, MouseUpEvent, Pixels, Role, SharedString, Stateful,
-    Toggled, Window, canvas, div, img, list, percentage, point, px, size,
+    Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Div, ElementId, Hsla, ImageSource, ImgResourceLoader, InspectedPart, KeyDownEvent, MouseButton,
+    MouseUpEvent, ObjectFit, Pixels, Role, SharedString, Stateful, Toggled, Window, canvas, div, img, list, percentage, point, px, size,
 };
 
 use super::block::{Block, gutter};
@@ -21,20 +21,22 @@ use crate::ui::kit::button::{Button, Size, Variant, spinner};
 use crate::ui::kit::code_lines::{Metrics, code_lines, width};
 use crate::ui::kit::dropdown_menu::dropdown_menu;
 use crate::ui::kit::input::{Field, inner_style};
+use crate::ui::kit::markdown::image_source;
 use crate::ui::kit::menu;
+use crate::ui::kit::motion::Turning;
 use crate::ui::kit::popover::{Align, Initial, Popover};
 use crate::ui::kit::scroll_area::{Kind, ScrollArea, Scrollbars};
 use crate::ui::kit::selectable::selectable;
 use crate::ui::kit::text_shimmer::TextShimmer;
 use crate::ui::kit::tooltip::{Tooltip, tip};
-use crate::ui::kit::markdown::image_source;
-use crate::ui::kit::motion::Turning;
-use crate::ui::kit::{focus_ring, focus_visible, motion, tabular};
+use crate::ui::kit::{focus_ring, focus_visible, motion, sideways, tabular};
 
 pub const LINE: Pixels = px(24.);
 /// Of a file's header and of a change's.
 pub const HEADER: Pixels = px(40.);
 pub const HUNK: Pixels = px(36.);
+/// How far beyond the view the list draws its entries.
+pub const OVERDRAW: Pixels = px(400.);
 /// What is left of `radius::PANEL` inside of a 6 px padding.
 const ROW: Pixels = px(9.84);
 
@@ -474,15 +476,7 @@ impl DiffReview {
             let show = Self::click(cx, move |this, _, cx| this.set_open(&id, !shown, cx));
             let sign = chevron((ElementId::from(hunk.id.clone()), "fold"), "chevron-down", 16., shown, 0.5, window, cx);
             return actions
-                .child(
-                    Button::new("show")
-                        .variant(Variant::Ghost)
-                        .size_of(Size::Sm)
-                        .label(word)
-                        .name(format!("{word} {}", hunk.range().to_lowercase()))
-                        .child(sign)
-                        .on_click(show),
-                )
+                .child(Button::new("show").variant(Variant::Ghost).size_of(Size::Sm).label(word).name(format!("{word} {}", hunk.range().to_lowercase())).child(sign).on_click(show))
                 .child(Button::new("undo").variant(Variant::Ghost).size_of(Size::Sm).icon("undo-2", 16.).label("Undo").on_click(act(None, cx)))
                 .into_any_element();
         }
@@ -559,7 +553,7 @@ impl DiffReview {
             if edge {
                 ScrollArea::plain("scroll", ScrollbarAxis::Horizontal).wide().track_scroll(scroll).child(row).into_any_element()
             } else {
-                let mut area = div().id("scroll").flex().overflow_x_scroll().track_scroll(scroll).child(row);
+                let mut area = sideways::keeps(div().id("scroll"), scroll).flex().overflow_x_scroll().child(row);
                 area.style().restrict_scroll_to_axis = Some(true);
                 area.into_any_element()
             }
@@ -749,6 +743,20 @@ impl DiffReview {
         stuck
     }
 
+    /// Tells the end to end tests the next files below the view, whose headers a page keeps in its document.
+    fn tell_below(&self, view: Bounds<Pixels>, window: &mut Window) {
+        const NEXT: usize = 6;
+        let drawn = |at: usize| self.list.bounds_for_item(at).is_some_and(|bounds| bounds.top() < view.bottom() + OVERDRAW);
+        let top = self.list.logical_scroll_top().item_ix;
+        let headers = self.items.iter().enumerate().skip(top).filter_map(|(at, item)| if let Item::Header(file) = item { Some((at, *file)) } else { None });
+        for (below, (_, file)) in headers.filter(|(at, _)| !drawn(*at)).take(NEXT).enumerate() {
+            let bounds = Bounds::new(point(view.left(), view.bottom() + OVERDRAW + HEADER * below as f32), size(view.size.width, HEADER));
+            let words = InspectedPart { text: Some(self.files[file].path.to_string()), bounds, ..Default::default() };
+            let header = InspectedPart { data: vec![("slot", "diff-review-file-header".into())], bounds, ..Default::default() };
+            window.inspects_part(header, |window| window.inspects_part(words, |_| {}));
+        }
+    }
+
     // Around the list.
 
     fn tree(&self, window: &mut Window, cx: &mut Context<DiffReview>) -> impl IntoElement + use<> {
@@ -833,7 +841,9 @@ impl DiffReview {
 
     fn files_button(&self, cx: &mut Context<DiffReview>) -> impl IntoElement + use<> {
         let (none, label, this) = (self.files.is_empty(), plural(self.files.len(), "file"), cx.weak_entity());
-        let button = move |trigger: crate::ui::kit::popover::Trigger| Button::new("file-list").variant(Variant::Ghost).size_of(Size::Sm).ml(px(-6.)).disabled(none).track_focus(&trigger.focus).icon("list-tree", 16.).label(label);
+        let button = move |trigger: crate::ui::kit::popover::Trigger| {
+            Button::new("file-list").variant(Variant::Ghost).size_of(Size::Sm).ml(px(-6.)).disabled(none).track_focus(&trigger.focus).icon("list-tree", 16.).label(label)
+        };
         Popover::new("files-popover").trigger(button).w(px(288.)).p(px(4.)).name("Changed files").content(move |_, window, cx| {
             let tree = this.update(cx, |this, cx| this.tree(window, cx)).ok();
             div().id("files-list").max_h(px(320.)).overflow_y_scroll().children(tree)
@@ -989,7 +999,9 @@ impl DiffReview {
                             .border_1()
                             .border_color(if focused { look.foreground } else { look.border_strong })
                             .bg(look.surface_muted)
-                            .child(div().relative().flex_1().min_w_0().min_h(px(if full { 256. } else { 40. })).flex().flex_col().child(inside).children(focused.then(|| focus_ring(px(6.), 0., 1., cx))))
+                            .child(
+                                div().relative().flex_1().min_w_0().min_h(px(if full { 256. } else { 40. })).flex().flex_col().child(inside).children(focused.then(|| focus_ring(px(6.), 0., 1., cx))),
+                            )
                             .child(div().flex().flex_none().items_center().pr(px(6.)).children(microphone).child(button)),
                     )
                     .child(small(cx).flex().items_center().gap(px(4.)).px(px(4.)).child(Caps("mod+enter")).child("to send ·").child(Caps("escape")).child("to close"))
@@ -1051,6 +1063,7 @@ impl Render for DiffReview {
                 move |bounds, window, cx| {
                     if window.is_inspected() {
                         window.inspects_scroll(scrolled.scroll_px_offset_for_scrollbar(), scrolled.max_offset_for_scrollbar());
+                        after.read(cx).tell_below(bounds, window);
                     }
                     let heads = after.update(cx, |this, cx| {
                         let now = this.spot.get();
@@ -1078,7 +1091,14 @@ impl Render for DiffReview {
                     });
                 },
             );
-            let inside = div().id("review-files").data("slot", "diff-review-files").relative().size_full().child(selectable("code", entries.size_full())).child(over.absolute().top_0().left_0().size_full()).child(Scrollbars::new("list-bars", &room, ScrollbarAxis::Vertical, Kind::System));
+            let inside = div()
+                .id("review-files")
+                .data("slot", "diff-review-files")
+                .relative()
+                .size_full()
+                .child(selectable("code", entries.size_full()))
+                .child(over.absolute().top_0().left_0().size_full())
+                .child(Scrollbars::new("list-bars", &room, ScrollbarAxis::Vertical, Kind::System));
             // Another layout comes in from a third of its strength.
             if self.switched > 0 && !look(cx).reduced_motion {
                 let fade = Animation::new(Duration::from_millis(150)).with_easing(|at| motion::along(Duration::from_secs_f32(at), Duration::from_secs(1), motion::ENTER));

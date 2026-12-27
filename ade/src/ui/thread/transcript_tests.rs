@@ -126,7 +126,7 @@ fn a_view_that_was_scrolled_up_stays_where_it_is(cx: &mut TestAppContext) {
     thread.come(&[text("\n\nMore."), text("\n\nAnd more.")], cx);
     assert_eq!(thread.first(cx), before);
     assert!(says("Scroll to bottom", cx));
-    thread.transcript.update(cx, |this, cx| this.to_end(cx));
+    thread.transcript.update(cx, |this, cx| this.go_to_end(cx));
     settled(cx);
     assert!(thread.below(cx).abs() < 1.);
     assert!(!says("Scroll to bottom", cx));

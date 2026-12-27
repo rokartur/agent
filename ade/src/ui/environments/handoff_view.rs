@@ -13,13 +13,15 @@ use ade_host::window::SessionInfo;
 use gpui_kit::base;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, FontWeight, Role, SharedString, Stateful, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, AnyWindowHandle, App, Context, Div, Entity, FontWeight, Role, SharedString, Stateful, Subscription, Task, Window, div, px};
 
 use super::data::environments;
 use super::handoff::{Command, Flow, NOTHING_CHANGED, Offer, PATH_PROBLEM, Props, Reply, Step, Surface, TITLE, TransferState, description, mode_label, transfer_state};
 use super::parts::{environment_icon, footer, kept_focus, radio_dot, sm, small, turning, xs};
 use crate::look::{fade, look, mono_family, radius, resting, text};
 use crate::query::{self, Held};
+use crate::ui::composer::attachments::Attachment;
+use crate::ui::composer::queue::{Queue, queue_of};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
@@ -61,7 +63,7 @@ pub struct Handoff {
 
 /// Opens the dialog for a session. `defer` is asked before the move the owner accepted goes out, `closed` hears that
 /// the owner closed the dialog.
-pub fn open(session: SessionInfo, defer: Option<Defer>, closed: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
+pub fn open(session: SessionInfo, defer: Option<Defer>, closed: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> Handle {
     let scratch = is_scratch(&session.project);
     let view = cx.new(|cx| Handoff::new(session, false, Surface::Dialog, defer, window, cx));
     let (inside, asked, sized) = (view.clone(), view.clone(), view.clone());
@@ -78,9 +80,10 @@ pub fn open(session: SessionInfo, defer: Option<Defer>, closed: impl Fn(&mut Win
         .on_close(closed)
         .open(window, cx);
     view.update(cx, |view, cx| {
-        view.dialog = Some(dialog);
+        view.dialog = Some(dialog.clone());
         view.begin(window, cx);
     });
+    dialog
 }
 
 impl Handoff {
@@ -636,7 +639,11 @@ pub struct MoveProposal {
     accepted: Option<Command>,
     /// Which suggestion this is: what was started for an older one ends without effect.
     round: usize,
-    _hears: [Subscription; 2],
+    /// The dialog of the review, and its window.
+    review: Option<(Handle, AnyWindowHandle)>,
+    /// The messages that wait for the agent: one of them cancels the move, as a sent one does.
+    queue: Entity<Queue<Attachment>>,
+    _hears: [Subscription; 3],
 }
 
 impl MoveProposal {
@@ -646,6 +653,7 @@ impl MoveProposal {
                 return;
             }
             match signal.state.as_str() {
+                _ if this.queued(cx) => this.cancel(cx),
                 "offer" => {
                     this.cancel(cx);
                     this.stage = Some(Stage::Offer);
@@ -667,14 +675,33 @@ impl MoveProposal {
                 this.cancel(cx);
             }
         });
-        MoveProposal { session, stage: None, ready: false, accepted: None, round: 0, _hears: [signals, records] }
+        let queue = queue_of::<Attachment>(&session, cx);
+        let waits = cx.observe(&queue, |this, _, cx| {
+            if this.queued(cx) {
+                this.cancel(cx);
+            }
+        });
+        MoveProposal { session, stage: None, ready: false, accepted: None, round: 0, review: None, queue, _hears: [signals, records, waits] }
     }
 
-    /// Forgets the suggestion; also for a composer whose queue gets a message.
-    pub fn cancel(&mut self, cx: &mut Context<MoveProposal>) {
+    #[cfg(test)]
+    pub fn offered(session: &str, window: &mut Window, cx: &mut Context<MoveProposal>) -> MoveProposal {
+        MoveProposal { stage: Some(Stage::Offer), ..MoveProposal::new(session.into(), window, cx) }
+    }
+
+    fn queued(&self, cx: &App) -> bool {
+        let queue = self.queue.read(cx);
+        !queue.entries.is_empty() || queue.editing.is_some()
+    }
+
+    /// Forgets the suggestion.
+    fn cancel(&mut self, cx: &mut Context<MoveProposal>) {
         if self.stage.take().is_some() {
             (self.ready, self.accepted) = (false, None);
             self.round += 1;
+            if let Some((dialog, window)) = self.review.take() {
+                cx.defer(move |cx| drop(window.update(cx, |_, window, cx| dialog.close(window, cx))));
+            }
             cx.notify();
         }
     }
@@ -697,14 +724,18 @@ impl MoveProposal {
         // The move goes out now when the reply has ended, and with its end when it has not.
         let defer: Defer = Rc::new(move |command, _, cx| {
             held.update(cx, |this, cx| {
-                if this.ready || this.round != round {
+                // Cancelled meanwhile: nothing is sent any more.
+                if this.round != round {
+                    return true;
+                }
+                if this.ready {
                     return false;
                 }
                 (this.accepted, this.stage) = (Some(command.clone()), Some(Stage::Waiting));
                 cx.notify();
                 true
             })
-            .unwrap_or(false)
+            .unwrap_or(true)
         });
         let closed = move |_: &mut Window, cx: &mut App| {
             let _ = closed.update(cx, |this, cx| {
@@ -713,7 +744,11 @@ impl MoveProposal {
                 }
             });
         };
-        window.defer(cx, move |window, cx| open(session, Some(defer), closed, window, cx));
+        let me = cx.weak_entity();
+        window.defer(cx, move |window, cx| {
+            let dialog = open(session, Some(defer), closed, window, cx);
+            let _ = me.update(cx, |this, _| this.review = Some((dialog, window.window_handle())));
+        });
     }
 
     fn go(&mut self, command: Command, window: &mut Window, cx: &mut Context<MoveProposal>) {

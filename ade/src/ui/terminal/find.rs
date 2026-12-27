@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::input::{self as kit, Escape, InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Focusable as _, KeyDownEvent, Role, SharedString, Subscription, Window, div, px};
+use gpui_kit::{App, Context, ElementId, Entity, Focusable as _, KeyDownEvent, Role, SharedString, Subscription, Window, div, px};
 
 use crate::i18n::tr;
 use crate::look::{fade, look, radius, shadow, text};
@@ -99,7 +99,7 @@ impl FindBar {
                     pressed(Find::Close, window, cx);
                 }
             })
-            .child(div().relative().w(px(200.)).flex_none().children(hint).child(field).children(ring))
+            .child(div().relative().w(px(200.)).h(px(19.5)).flex().flex_none().items_center().children(hint).child(field).children(ring))
             .child(text(div(), 400, 12., 16.).id("count").role(Role::Status).flex_none().w(px(72.)).text_color(secondary).child(count))
             .child(self.step("Previous match", "chevron-up", Find::Previous, window, cx))
             .child(self.step("Next match", "chevron-down", Find::Next, window, cx))
@@ -119,8 +119,9 @@ pub fn in_small(button: gpui_kit::base::Button, under: f32) -> gpui_kit::base::B
 
 /// `IconButton` of `icon.tsx`: a glyph of 16 px that lights up under the pointer. The glyph stands on the baseline of a
 /// line of 24 px; where the text around it is smaller, the button takes [`in_small`].
-pub fn tool(id: &'static str, label: SharedString, glyph: &str, window: &mut Window, cx: &mut App) -> gpui_kit::base::Button {
-    let focus = window.use_keyed_state(id, cx, |_, cx| cx.focus_handle()).read(cx).clone();
+pub fn tool(id: impl Into<ElementId>, label: SharedString, glyph: &str, window: &mut Window, cx: &mut App) -> gpui_kit::base::Button {
+    let id = id.into();
+    let focus = window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone();
     let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 0., cx));
     let look = look(cx);
     let (muted, foreground) = (look.surface_muted, look.foreground);

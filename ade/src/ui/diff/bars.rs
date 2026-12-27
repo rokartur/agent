@@ -78,7 +78,12 @@ impl Diff {
             diff.mark_whitespace = !diff.mark_whitespace;
             diff.look_for(cx);
         }));
-        let find = quiet("find").name("Find in diff").pressed(self.finding).icon("search", 14.).track_focus(&self.find_button).on_click(cx.listener(|diff, _: &ClickEvent, window, cx| diff.find(!diff.finding, window, cx)));
+        let find = quiet("find")
+            .name("Find in diff")
+            .pressed(self.finding)
+            .icon("search", 14.)
+            .track_focus(&self.find_button)
+            .on_click(cx.listener(|diff, _: &ClickEvent, window, cx| diff.find(!diff.finding, window, cx)));
         let refresh = quiet("refresh").name("Refresh diff").icon("refresh-cw", 14.).disabled(self.snapshot.read(cx).loading).on_click(cx.listener(|diff, _: &ClickEvent, _, cx| diff.refresh_all(cx)));
         div().flex().items_center().gap(px(4.)).child(marks).child(find).child(refresh).into_any_element()
     }
@@ -95,7 +100,9 @@ impl Diff {
             let line = found.line.map(|line| format!(":{line}")).unwrap_or_default();
             tip(div().id("place").max_w(px(176.)).truncate().text_color(look.text_muted).child(format!("{}{line}", found.file)), found.file.clone())
         });
-        let step = |id: &'static str, name: &'static str, image: &str, forward: bool| quiet(id).name(name).icon(image, 14.).disabled(none).on_click(cx.listener(move |diff, _: &ClickEvent, _, cx| diff.step(forward, cx)));
+        let step = |id: &'static str, name: &'static str, image: &str, forward: bool| {
+            quiet(id).name(name).icon(image, 14.).disabled(none).on_click(cx.listener(move |diff, _: &ClickEvent, _, cx| diff.step(forward, cx)))
+        };
         let edge = if self.query.focus_handle(cx).is_focused(window) { fade(look.foreground, 0.4) } else { look.border };
         let field = xs(Input::new(&self.query, "Search diff lines")).h(px(26.)).min_h(px(26.)).rounded(radius::SM).border_1().border_color(edge).bg(look.background).px(px(8.)).py(px(4.));
         let leave = cx.listener(|diff, event: &KeyDownEvent, window, cx| {
@@ -144,7 +151,9 @@ impl Diff {
 
     fn failed(&self, error: SharedString, cx: &mut Context<Diff>) -> AnyElement {
         let look = look(cx).tokens.clone();
-        let back = |id: &'static str, label: &'static str, scope: DiffScope| Button::new(id).size_of(Size::Sm).label(label).on_click(cx.listener(move |diff, _: &ClickEvent, _, cx| diff.choose(diff.mode, scope.clone(), diff.checkout.clone(), cx)));
+        let back = |id: &'static str, label: &'static str, scope: DiffScope| {
+            Button::new(id).size_of(Size::Sm).label(label).on_click(cx.listener(move |diff, _: &ClickEvent, _, cx| diff.choose(diff.mode, scope.clone(), diff.checkout.clone(), cx)))
+        };
         let reset = match &self.scope {
             DiffScope::Branch { against: Some(_) } => Some(back("reset", "Compare with start commit", DiffScope::Branch { against: None })),
             DiffScope::Commit { .. } => Some(back("reset", "Back to uncommitted changes", DiffScope::Uncommitted)),
@@ -230,7 +239,8 @@ impl Diff {
             }
             DiffScope::Branch { against } => {
                 let choices = std::iter::once(Choice::new("", "Start commit")).chain(snapshot.refs.iter().map(|name| Choice::new(name.clone(), name.clone())));
-                let change = move |value: &SharedString, _: &mut Window, cx: &mut gpui_kit::App| set(Some(DiffScope::Branch { against: Some(value.to_string()).filter(|value| !value.is_empty()) }), cx);
+                let change =
+                    move |value: &SharedString, _: &mut Window, cx: &mut gpui_kit::App| set(Some(DiffScope::Branch { against: Some(value.to_string()).filter(|value| !value.is_empty()) }), cx);
                 Some(small_pick("base", "Diff base", against.clone().unwrap_or_default(), choices, change, cx))
             }
             DiffScope::Commit { sha } if !snapshot.commits.is_empty() => {
@@ -252,7 +262,9 @@ impl Diff {
         let current = self.checkout.as_ref().is_none_or(|own| checkouts.iter().any(|checkout| checkout.path == *own && checkout.is_current));
         let tabs = div().id("mode").role(Role::TabList).aria_label("Review mode").flex().border_1().border_color(look.border).bg(look.background).p(px(2.));
         let tabs = tabs.child(self.mode_tab(ReviewMode::Changes, window, cx)).child(self.mode_tab(ReviewMode::Git, window, cx));
-        let ends = info.as_ref().is_some_and(|info| info.remote_cwd.as_deref().is_none_or(str::is_empty) && info.branch.as_ref().is_some_and(|branch| !branch.is_empty()) && !info.project.is_empty() && info.project != info.cwd);
+        let ends = info.as_ref().is_some_and(|info| {
+            info.remote_cwd.as_deref().is_none_or(str::is_empty) && info.branch.as_ref().is_some_and(|branch| !branch.is_empty()) && !info.project.is_empty() && info.project != info.cwd
+        });
         let finish = (git && current && !remote && ends).then(|| self.finish.clone());
         let checkout = (git && checkouts.len() > 1).then(|| {
             let this = cx.weak_entity();
@@ -393,7 +405,8 @@ impl Diff {
     fn page(&mut self, window: &mut Window, cx: &mut Context<Diff>) -> Stateful<Div> {
         self.follow(cx);
         let colors = if prefs::get(cx).diff_color_scheme == prefs::DiffColors::BlueOrange { "blue-orange" } else { "red-green" };
-        let root = div().id("review-root").data("diff-colors", colors).debug_selector(|| "review-root".into()).track_focus(&self.focus).flex().flex_col().size_full().on_key_down(cx.listener(Diff::key_down));
+        let root =
+            div().id("review-root").data("diff-colors", colors).debug_selector(|| "review-root".into()).track_focus(&self.focus).flex().flex_col().size_full().on_key_down(cx.listener(Diff::key_down));
         if let Some(error) = self.snapshot.error(cx).cloned() {
             return root.child(self.failed(error, cx));
         }
