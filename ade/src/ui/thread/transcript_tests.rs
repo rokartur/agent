@@ -229,8 +229,10 @@ fn text_selected_in_an_answer_can_be_cited(cx: &mut TestAppContext) {
     let y = row.top() + px(12.);
     cx.simulate_mouse_down(point(left, y), MouseButton::Left, Default::default());
     cx.simulate_mouse_move(point(left + px(60.), y), MouseButton::Left, Default::default());
-    cx.simulate_mouse_move(point(left + px(400.), y), MouseButton::Left, Default::default());
-    cx.simulate_mouse_up(point(left + px(400.), y), MouseButton::Left, Default::default());
+    // The button comes up beside the thread, as a quick drag to the end of a line does.
+    let beside = point(row.right() + px(20.), y);
+    cx.simulate_mouse_move(beside, MouseButton::Left, Default::default());
+    cx.simulate_mouse_up(beside, MouseButton::Left, Default::default());
     settled(cx);
     assert!(says("Selection actions", cx), "{:?}", said(cx));
     assert!(thread.transcript.update(cx, |this, cx| this.cite_selection(cx)));

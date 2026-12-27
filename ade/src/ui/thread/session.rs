@@ -871,8 +871,9 @@ impl Thread {
                         this.composer = None;
                         this.facts = None;
                         this.reload(cx);
+                        // Closing tells this view so, which is being changed here.
                         if let Some((_, dialog)) = shown {
-                            dialog.close(window, cx);
+                            window.defer(cx, move |window, cx| dialog.close(window, cx));
                         }
                         this.notice = result.into();
                     }

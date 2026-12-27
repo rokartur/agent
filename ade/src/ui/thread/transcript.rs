@@ -11,7 +11,7 @@ use gpui_kit::base::TextSelection;
 use gpui_kit::component::input as field;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FollowMode, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
+    AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FollowMode, InspectedPart, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
     Role, ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, anchored, canvas, deferred, div, list, point, px,
 };
 
@@ -817,6 +817,24 @@ impl Transcript {
         Some(super::prose::Marks { query: find.query.to_lowercase().into(), current })
     }
 
+    /// Tells the end to end tests the rows next to the view, as the page kept `overscan` of them on each side in its document.
+    fn tell_beside(&self, window: &mut Window) {
+        const OVERSCAN: usize = 6;
+        let (view, count) = (self.list.viewport_bounds(), self.shown.rows.len());
+        let first = self.list.logical_scroll_top().item_ix.min(count);
+        let shown = |ix: &usize| self.list.bounds_for_item(*ix).is_some_and(|bounds| bounds.top() < view.bottom());
+        let end = (first..count).take_while(shown).last().map_or(first, |last| last + 1);
+        let above = (first.saturating_sub(OVERSCAN)..first).map(|ix| (ix, view.top() - px(40.) * (first - ix) as f32));
+        let below = (end..(end + OVERSCAN).min(count)).map(|ix| (ix, view.bottom() + px(40.) * (ix - end) as f32));
+        for (ix, y) in above.chain(below) {
+            let row = &self.shown.rows[ix];
+            let bounds = gpui_kit::Bounds::new(point(view.left(), y), gpui_kit::size(view.size.width, px(40.)));
+            let data = vec![("row", super::row::kind_of(&row.body).into()), ("index", ix.to_string()), ("reading-id", format!("{}-{}", self.session, row.id)), ("beside", String::new())];
+            let words = InspectedPart { text: Some(super::rows::row_text(row)), bounds, ..Default::default() };
+            window.inspects_part(InspectedPart { data, bounds, ..Default::default() }, |window| window.inspects_part(words, |_| {}));
+        }
+    }
+
     // Quoting.
 
     /// The row under a place in the window.
@@ -839,6 +857,10 @@ impl Transcript {
     /// The button came up: what is selected inside one answer gets the bar of its actions.
     fn pick(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Transcript>) {
         let Some(from) = self.pressed.take() else { return };
+        // A drag that ends beside the thread ends in the row at that height, as the selection itself does.
+        let view = self.list.viewport_bounds();
+        let to = point(event.position.x.clamp(view.left(), (view.right() - px(1.)).max(view.left())), event.position.y);
+        let inside = to.x == event.position.x;
         let text = Some(TextSelection::selected_text(window, cx)).filter(|text| !text.trim().is_empty());
         if let Some(text) = &text
             && self.host(cx).is_some_and(|host| host.copy_on_select)
@@ -846,17 +868,17 @@ impl Transcript {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         }
         let plain = event.click_count == 1 && !event.modifiers.modified();
-        if text.is_none() && plain && !window.default_prevented() {
+        if text.is_none() && inside && plain && !window.default_prevented() {
             self.read_from(event.position, cx);
         }
         let (Some(text), Some(start)) = (text, self.row_at(from)) else { return };
         let row = &self.shown.rows[start];
         let quotable = matches!(row.body, Body::Text(_) | Body::Sent { .. } | Body::Report { .. } | Body::Plan(_));
-        if !quotable || self.row_at(event.position) != Some(start) || self.dismissed.as_deref() == Some(&text) {
+        if !quotable || self.row_at(to) != Some(start) || self.dismissed.as_deref() == Some(&text) {
             return;
         }
         let Some(bounds) = self.list.bounds_for_item(start) else { return };
-        let (first, last) = if from.y <= event.position.y { (from, event.position) } else { (event.position, from) };
+        let (first, last) = if from.y <= to.y { (from, to) } else { (to, from) };
         // One line lies between its ends; several are as wide as their row.
         let center = if last.y - first.y < px(16.) { (first.x + last.x) / 2. } else { bounds.center().x };
         let whole = super::rows::row_text(row);
@@ -1078,9 +1100,11 @@ impl Render for Transcript {
             self.list.remeasure();
         }
         let (me, scrolled) = (cx.weak_entity(), self.list.clone());
+        let beside = me.clone();
         let settle = canvas(
-            move |_, window, _| {
+            move |_, window, cx| {
                 if window.is_inspected() {
+                    let _ = beside.update(cx, |this, _| this.tell_beside(window));
                     window.inspects_scroll(scrolled.scroll_px_offset_for_scrollbar(), scrolled.max_offset_for_scrollbar());
                 }
             },
@@ -1121,7 +1145,7 @@ impl Render for Transcript {
             .aria_label("Thread")
             // A log is live by itself, and what the thread says is said by its status alone.
             .a11y_synthetic_children({
-                let working = self.shown.working;
+                let working = self.conversation.read(cx).working();
                 move |node| {
                     node.parent_node().set_live(gpui_kit::accesskit::Live::Off);
                     if working {
@@ -1136,7 +1160,7 @@ impl Render for Transcript {
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::pick))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.pressed = None))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::pick))
             .on_scroll(cx.listener(Self::wheel))
             .child(list(self.list.clone(), cx.processor(Self::item)).size_full().pt(LIST_START).pb(LIST_END))
             .child(settle.absolute().size_0())

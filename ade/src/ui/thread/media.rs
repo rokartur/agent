@@ -9,8 +9,8 @@ use std::time::Duration;
 use base64::Engine as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, ElementId, Entity, FocusHandle, Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Point,
-    Role, ScrollHandle, ScrollEvent, SharedString, Size, Task, Window, canvas, div, img, point, px, size,
+    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, Div, ElementId, Entity, FocusHandle, Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Point,
+    Role, ScrollHandle, ScrollEvent, SharedString, Size, Stateful, Task, Window, canvas, div, img, point, px, size,
 };
 
 use crate::host;
@@ -445,7 +445,7 @@ impl Attachment {
             .aria_numeric_value(player.position.round())
             .aria_min_numeric_value(0.)
             .aria_max_numeric_value(player.duration.round())
-            .a11y_disabled(!loaded)
+            .aria_disabled(!loaded)
             .relative()
             .flex()
             .h(px(24.))

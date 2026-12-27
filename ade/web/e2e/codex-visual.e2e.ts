@@ -89,7 +89,7 @@ send({id,result:{}});
     await expect(frames.last()).toBeVisible();
     const drawn = pageCalled(page, "Agent frame");
     await expect.poll(() => drawn.attribute("sandbox").catch(() => null)).toBe("");
-    expect((await drawn.source("p")).map(({ text }) => text)).toEqual(["Visual 2"]);
+    await expect.poll(async () => (await drawn.source("p")).map(({ text }) => text)).toEqual(["Visual 2"]);
     await page.keyboard.press("ControlOrMeta+Comma");
     await page
       .getByRole("navigation", { name: "Settings pages" })

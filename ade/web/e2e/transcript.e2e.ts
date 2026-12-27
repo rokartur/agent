@@ -75,14 +75,13 @@ test("the prompt bubble keeps its rounded corners and padding in both themes", a
     await app.page.emulateMedia({ colorScheme });
     await expect(app.page.locator("html")).toHaveAttribute("data-theme", colorScheme);
     // The piece `thread_rows` compares its colors and its exact corners with the page's.
-    expect(await roundOf(bubble)).toBeGreaterThan(8);
+    await expect.poll(() => roundOf(bubble)).toBeGreaterThan(8);
     const [inside, around] = [(await words.boundingBox())!, (await bubble.boundingBox())!];
     expect(inside.x - around.x).toBeCloseTo(12, 0);
     expect(inside.y - around.y).toBeCloseTo(12, 0);
     // A prompt that fills its lines takes four fifths of the column.
-    const [wide, column] = [await rows.last().locator(".bubble").boundingBox(), await rows.last().boundingBox()];
-    expect(wide!.width / column!.width).toBeGreaterThan(0.7);
-    expect(wide!.width / column!.width).toBeLessThan(0.81);
+    const [wide, column] = [rows.last().locator(".bubble"), rows.last().getByRole("article")];
+    expect((await wide.boundingBox())!.width / (await column.boundingBox())!.width).toBeCloseTo(0.8, 2);
   }
   await app.quit();
 });

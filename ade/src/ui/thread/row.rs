@@ -115,7 +115,7 @@ fn chip(glyph: &str, label: impl Into<SharedString>, cx: &App) -> Div {
 }
 
 /// What a row is called to the end to end tests, by the names the web's rows have.
-fn kind_of(body: &Body) -> &'static str {
+pub(super) fn kind_of(body: &Body) -> &'static str {
     match body {
         Body::User { .. } => "user",
         Body::Text(_) => "text",
