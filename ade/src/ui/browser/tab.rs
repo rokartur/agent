@@ -237,6 +237,8 @@ impl Browser {
         let shown = nav::shown(window, cx);
         let known = agent.as_deref().and_then(|agent| agents::tab(agent, cx));
         let this = cx.weak_entity();
+        #[cfg(feature = "driver")]
+        cx.default_global::<Known>().0.push(this.clone());
         let toolbar = {
             let this = this.clone();
             cx.new(|cx| {
@@ -1504,15 +1506,24 @@ impl Render for Browser {
 impl Browser {
     /// What the end to end tests know the tab by: which native view is its own, and what that reported.
     fn named(&self, tab: gpui_kit::Div, cx: &App) -> gpui_kit::Div {
+        let tab = tab.when(!self.floats, |tab| tab.data("testid", "browser"));
+        self.told(cx).into_iter().fold(tab, |tab, (name, value)| tab.data(name, value))
+    }
+
+    fn told(&self, cx: &App) -> Vec<(&'static str, String)> {
         let state = self.state.as_ref().filter(|_| self.opened);
         let session = self.agent.as_deref().and_then(|agent| agents::tab(agent, cx)).map(|agent| agent.session);
-        tab.data("browser-tab", &self.native.id)
-            .when(!self.floats, |tab| tab.data("testid", "browser"))
-            .when_some(session, |tab, session| tab.data("browser-agent", session))
-            .when_some(state.and_then(|state| state.location.as_ref()), |tab, location| tab.data("browser-location", location))
-            .when_some(state, |tab, state| tab.data("browser-muted", state.muted).data("browser-audible", state.audible))
-            .when_some(self.view_profile.as_ref().filter(|_| self.opened), |tab, profile| tab.data("browser-profile", profile))
-            .when_some(self.device().size().filter(|_| self.opened), |tab, size| tab.data("browser-device", format!("{}x{}", size.width, size.height)))
+        let size = self.device().size().filter(|_| self.opened);
+        let told = [
+            ("browser-tab", Some(self.native.id.clone())),
+            ("browser-agent", session.map(|session| session.to_string())),
+            ("browser-location", state.and_then(|state| state.location.clone())),
+            ("browser-muted", state.map(|state| state.muted.to_string())),
+            ("browser-audible", state.map(|state| state.audible.to_string())),
+            ("browser-profile", self.view_profile.clone().filter(|_| self.opened)),
+            ("browser-device", size.map(|size| format!("{}x{}", size.width, size.height))),
+        ];
+        told.into_iter().filter_map(|(name, value)| Some((name, value?))).collect()
     }
 
     /// Over the tab a thumb button steps the page's history, as it does over the page itself.
@@ -1523,6 +1534,21 @@ impl Browser {
             self.act(if back { BrowserAction::Back } else { BrowserAction::Forward }, cx);
         }
     }
+}
+
+/// Every browser tab there is.
+#[cfg(feature = "driver")]
+#[derive(Default)]
+struct Known(Vec<WeakEntity<Browser>>);
+
+#[cfg(feature = "driver")]
+impl gpui_kit::Global for Known {}
+
+/// What each browser tab says of itself, those the window does not draw too: for the end to end tests.
+#[cfg(feature = "driver")]
+pub fn told(cx: &App) -> Vec<std::collections::HashMap<&'static str, String>> {
+    let known = cx.try_global::<Known>().into_iter().flat_map(|known| &known.0);
+    known.filter_map(|tab| Some(tab.upgrade()?.read(cx).told(cx).into_iter().collect())).collect()
 }
 
 #[cfg(test)]

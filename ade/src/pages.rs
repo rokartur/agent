@@ -219,11 +219,28 @@ pub fn act(label: &str, act: Act, cx: &mut App) {
     }
 }
 
-/// The pages that are open, by label, each with its address and whether it shows: for the end to end tests.
+/// The pages that are open, each with its address, whether it shows and what its engine says: for the end to end tests.
 #[cfg(feature = "driver")]
-pub fn list(cx: &App) -> Vec<(String, String, bool)> {
+pub fn list(cx: &App) -> Vec<serde_json::Value> {
     let pages = cx.try_global::<Pages>().into_iter().flat_map(|pages| &pages.open);
-    pages.map(|(label, page)| (label.clone(), page.view.read(cx).raw().url().unwrap_or_default(), page.shown && page.view.read(cx).visible())).collect()
+    pages
+        .map(|(label, page)| {
+            let view = page.view.read(cx);
+            #[cfg(target_os = "macos")]
+            let (process, inspected, zoom) = webkit::Native::facts(&*page.engine);
+            #[cfg(not(target_os = "macos"))]
+            let (process, inspected, zoom) = (0, false, page.zoom * page.metrics.map_or(1., |metrics| metrics.scale));
+            serde_json::json!({
+                "label": label,
+                "url": view.raw().url().unwrap_or_default(),
+                "shown": page.shown && view.visible(),
+                "process": process,
+                "inspected": inspected,
+                // As it is drawn, less what makes it fit its place.
+                "zoom": zoom / page.metrics.map_or(1., |metrics| metrics.scale),
+            })
+        })
+        .collect()
 }
 
 /// What drives the page `label`: for the end to end tests.
