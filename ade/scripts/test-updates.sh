@@ -2,9 +2,9 @@
 # T3-159, in isolation: Agent's own updates. Nothing here touches the installed Agent, ~/.agents or GitHub, and no
 # real signing key is read: every key is made for one test and goes with it.
 #
-#   rust    the updates module's tests. One runs the release job's signer, sign-tauri-update.py, against Agent's
+#   rust    the updates module's tests. One runs the release job's signer, sign-update.py, against Agent's
 #           check: ADE_UPDATES_PYTHON names a Python 3.9 or later for it, python3 by default.
-#   signer  sign-tauri-update_test.py: the signer and package-tauri.sh, compared byte for byte with OpenSSL 3 or later,
+#   signer  sign-update_test.py: the signer and package.sh, compared byte for byte with OpenSSL 3 or later,
 #           ADE_UPDATES_OPENSSL (Homebrew's, then the one on PATH, by default).
 #   web     the unit tests of the pill and About, and oxlint and oxfmt over the update's web files.
 #   e2e     e2e/updates.e2e.ts on the built app. It runs a copy of the app in a run folder of its own, with a home and
@@ -38,14 +38,14 @@ wants() { case $steps in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
 if wants rust; then
   step "rust: the updates module, with the release signer run by $python"
-  (cd "$ade" && ADE_UPDATES_PYTHON=$python CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2} cargo test -p ade-tauri --locked updates:: 2>&1 | tee "$run/rust.log" | grep -E '^test |test result') || failed=1
+  (cd "$ade" && ADE_UPDATES_PYTHON=$python CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2} cargo test -p ade-host --locked updates:: 2>&1 | tee "$run/rust.log" | grep -E '^test |test result') || failed=1
 fi
 
 if wants signer; then
-  step "signer: sign-tauri-update.py and package-tauri.sh, against ${openssl:-no OpenSSL}"
+  step "signer: sign-update.py and package.sh, against ${openssl:-no OpenSSL}"
   [ -n "$openssl" ] || { echo "FAIL no OpenSSL 3 or later; set ADE_UPDATES_OPENSSL"; failed=1; }
   # ADE_UPDATES_OPENSSL set makes a missing or old OpenSSL fail the comparisons instead of skipping them.
-  (ADE_UPDATES_OPENSSL=$openssl "$python" -I "$ade/scripts/sign-tauri-update_test.py" 2>&1 | tee "$run/signer.log" | tail -4) || failed=1
+  (ADE_UPDATES_OPENSSL=$openssl "$python" -I "$ade/scripts/sign-update_test.py" 2>&1 | tee "$run/signer.log" | tail -4) || failed=1
 fi
 
 if wants web; then
