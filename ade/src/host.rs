@@ -198,7 +198,10 @@ fn serve(request: Request, cx: &mut App) {
             let Some(handle) = window(&label, cx) else { return };
             // In the next turn: the window may be the one that asked.
             cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, cx| perform(act, window, cx));
+                let _ = handle.update(cx, |_, window, cx| match act {
+                    WindowAct::Close => press_close(&label, window, cx),
+                    act => perform(act, window, cx),
+                });
             });
         }
         Request::Badge(count) => crate::badge::set(count, cx),
@@ -499,8 +502,7 @@ fn answer_termination(cx: &App) {
     }
 }
 
-/// What the window's close button does.
-#[cfg(feature = "driver")]
+/// What the window's close button and the menu's Close Window do.
 pub fn press_close(label: &str, window: &mut Window, cx: &mut App) {
     if may_close(label, window, cx) {
         window.remove_window();
