@@ -13,6 +13,7 @@ mod pages;
 mod prefs;
 mod query;
 mod storage;
+mod textmate;
 mod ui;
 
 use std::process::exit;

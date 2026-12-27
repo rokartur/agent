@@ -22,11 +22,8 @@ pub mod label;
 pub mod line_icon;
 pub mod markdown;
 pub mod menu;
-<<<<<<< HEAD
 pub mod motion;
-=======
 pub mod overlay;
->>>>>>> t3/ade-gpui-k2-inputs-menus-dialogs-toasts
 pub mod popover;
 pub mod press;
 pub mod radio_cards;

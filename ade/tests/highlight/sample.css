@@ -1,0 +1,17 @@
+@import url("base.css") layer(base);
+:root { --gap: 1.5rem; --accent: oklch(62% 0.2 250deg); }
+
+/* The card. */
+.card > a:not(.off)::before, #main [data-open="true"] ~ p:nth-child(2n + 1) {
+  color: #ff8800;
+  margin: calc(var(--gap) * -1) auto 0 10px !important;
+  background: linear-gradient(to right, rgb(0 0 0 / 50%), transparent), url(a.png);
+  font: 600 13px/1.5 "Inter", sans-serif;
+  transition: opacity 150ms cubic-bezier(.2, 0, 0, 1);
+}
+
+@media (min-width: 640px) and (prefers-color-scheme: dark) {
+  .card { display: grid; &:hover { opacity: .9; } }
+}
+@keyframes pulse { from { transform: scale(1); } 50% { transform: none } to { transform: rotate(1turn) } }
+@supports (display: grid) { body { content: "\201C"; } }
