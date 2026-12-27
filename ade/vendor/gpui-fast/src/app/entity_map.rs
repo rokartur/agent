@@ -94,6 +94,7 @@ pub(crate) struct EntityRefCounts {
 
 pub(super) struct LeaseInner {
     pub(super) entity: Option<Box<dyn Any>>,
+    id: EntityId,
 }
 
 impl EntityMap {
@@ -196,7 +197,7 @@ impl EntityMap {
             self.lease_inner(pointer.entity_id)
                 .unwrap_or_else(|| double_lease_panic("update", entity_type)),
         );
-        LeaseInner { entity }
+        LeaseInner { entity, id: pointer.entity_id }
     }
 
     pub(super) fn end_lease_erased(&mut self, entity_id: EntityId, mut lease: LeaseInner) {
@@ -237,9 +238,21 @@ impl EntityMap {
             .push(FxHashSet::default());
     }
 
+    /// Agent's addition: how many scopes are open.
+    pub(crate) fn access_scopes(&mut self) -> usize {
+        self.accessed_entities.get_mut().scopes.len()
+    }
+
+    /// Agent's addition: gives back an entity whose update a panic ended.
+    pub(crate) fn put_back(&mut self, id: EntityId, entity: Box<dyn Any>) {
+        if self.ref_counts.read().counts.contains_key(id) {
+            self.end_lease_inner(id, entity);
+        }
+    }
+
     /// Ends the innermost scope, adds its accessed entities to the scope
     /// around it, and returns them.
-    pub(super) fn pop_access_scope(&mut self) -> FxHashSet<EntityId> {
+    pub(crate) fn pop_access_scope(&mut self) -> FxHashSet<EntityId> {
         let accessed_entities = self.accessed_entities.get_mut();
         let Some(scope) = accessed_entities.scopes.pop() else {
             debug_assert!(false, "popped an access scope that wasn't pushed");
@@ -341,8 +354,11 @@ impl<T: 'static> core::ops::DerefMut for Lease<T> {
 
 impl Drop for LeaseInner {
     fn drop(&mut self) {
-        if self.entity.is_some() && !panicking() {
-            panic!("Leases must be ended with EntityMap::end_lease")
+        if let Some(entity) = self.entity.take() {
+            if !panicking() {
+                panic!("Leases must be ended with EntityMap::end_lease")
+            }
+            crate::render_guard::keep_lease(self.id, entity);
         }
     }
 }

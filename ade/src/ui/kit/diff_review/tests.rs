@@ -253,16 +253,16 @@ fn what_folds_is_one_entry_until_it_is_folded(cx: &mut TestAppContext) {
     let open = open_with(false, Options::default(), parse_patch(PATCH), 700., cx);
     let second = Duration::from_secs(1);
     // The files come in, each by itself.
-    assert_eq!(open.items(cx), ["8 moving", "4 moving", "end"]);
+    assert_eq!(open.items(cx), ["7 moving", "4 moving", "end"]);
     cx.executor().advance_clock(second);
     open.settle(cx);
     let whole = open.items(cx);
     assert_eq!(whole.len(), 12);
     open.update(cx, |review, _, cx| review.set_open(&"a.rs".into(), false, cx));
-    assert_eq!(open.items(cx)[..3], ["file 0", "7 moving", "file 1"]);
+    assert_eq!(open.items(cx)[..3], ["file 0", "6 moving", "file 1"]);
     // It turns back on its way.
     open.update(cx, |review, _, cx| review.set_open(&"a.rs".into(), true, cx));
-    assert_eq!(open.items(cx)[..3], ["file 0", "7 moving", "file 1"]);
+    assert_eq!(open.items(cx)[..3], ["file 0", "6 moving", "file 1"]);
     cx.executor().advance_clock(second);
     open.settle(cx);
     assert_eq!(open.items(cx), whole);

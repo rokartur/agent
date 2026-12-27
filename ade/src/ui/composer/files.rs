@@ -74,8 +74,35 @@ pub fn choose(cx: &mut App, then: impl FnOnce(Vec<(Sized, Source)>, &mut App) + 
 
 impl Files {
     /// `paths` are the files of the stored draft.
-    pub fn new(session: &str, paths: &[String]) -> Files {
-        Files { session: session.into(), list: paths.iter().map(|path| stored(path)).collect(), running: Vec::new(), named: Vec::new() }
+    pub fn new(session: &str, paths: &[String], cx: &mut Context<Self>) -> Files {
+        let list: Vec<Attachment> = paths.iter().map(|path| stored(path)).collect();
+        for (file, path) in list.iter().zip(paths) {
+            if !Path::new(path).is_file() {
+                Files::reopen(file.id, session, path, cx);
+            }
+        }
+        Files { session: session.into(), list, running: Vec::new(), named: Vec::new() }
+    }
+
+    /// Asks the host for a file of the draft that is not on the disk: a private session's is in its memory only. The
+    /// card has its size and its picture then, and a file that is gone says so.
+    fn reopen(id: u64, session: &str, path: &str, cx: &mut Context<Self>) {
+        let (session, path) = (session.to_string(), path.to_string());
+        let reading = host::call(move |app| async move { ade_host::thread::draft_attachment(app.state(), app.state(), session, path, None).await }, cx);
+        cx.spawn(async move |this, cx| {
+            let bytes = reading.await;
+            let _ = this.update(cx, |this, cx| match bytes {
+                Ok(bytes) => {
+                    if let Some(file) = this.list.iter_mut().find(|file| file.id == id) {
+                        file.sized.size = bytes.len() as u64;
+                        file.source = Source::Bytes(bytes.into());
+                        cx.notify();
+                    }
+                }
+                Err(reason) => cx.emit(FilesEvent::Refused(reason.into())),
+            });
+        })
+        .detach();
     }
 
     /// What the stored draft names them by; those still on their way are not in it yet.
@@ -501,7 +528,12 @@ mod tests {
         let sized = Sized { name: "big.bin".into(), size: 9 * MIB as u64, kind: String::new() };
         let heard = std::cell::RefCell::new(Vec::new());
         let save = |parcel: Parcel| {
-            heard.borrow_mut().push((parcel.bytes.len() / MIB, parcel.note("upload-offset").map(|at| at.parse::<usize>().unwrap() / MIB), parcel.note("upload-id").map(str::to_string), parcel.note("upload-cancel").is_some()));
+            heard.borrow_mut().push((
+                parcel.bytes.len() / MIB,
+                parcel.note("upload-offset").map(|at| at.parse::<usize>().unwrap() / MIB),
+                parcel.note("upload-id").map(str::to_string),
+                parcel.note("upload-cancel").is_some(),
+            ));
             Ok(if heard.borrow().len() == 3 { "/blob/big.bin".into() } else { "ticket".to_string() })
         };
         let percent = AtomicU8::new(0);

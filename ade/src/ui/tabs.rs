@@ -24,11 +24,15 @@ pub enum Ask {
     Diff(DiffRequest),
     Subagent { call: String, automatic: bool },
     Linked(Forge, u64),
-    /// F6: the keyboard goes to the tab's next area, or its first one when it comes from outside, or backwards for false.
-    /// False when it would leave the tab.
-    Area(bool),
     /// A command of the keymap that is the tab's own: finding, forking or stepping through a conversation, its effort.
     Command(Command),
+}
+
+/// A place F6 stops at.
+pub struct Area {
+    pub within: FocusHandle,
+    /// What takes the keyboard when nothing in the area had it before; None is its first control.
+    pub first: Option<FocusHandle>,
 }
 
 /// What the window shows of a tab beside its content. The view keeps it in an entity of its own, so that the strip
@@ -62,6 +66,11 @@ pub trait TabContent: Render + Focusable {
         false
     }
 
+    /// Where F6 stops in it; none is the tab as a whole.
+    fn areas(&self, _cx: &App) -> Vec<Area> {
+        Vec::new()
+    }
+
     /// It comes to the front of its group or goes behind another tab; a hidden one draws nothing and may rest.
     fn show(&mut self, _shown: bool, _window: &mut Window, _cx: &mut Context<Self>) {}
 }
@@ -72,6 +81,7 @@ pub trait Handle {
     fn focus(&self, cx: &App) -> FocusHandle;
     fn status(&self, cx: &App) -> Option<Entity<Status>>;
     fn ask(&self, ask: Ask, window: &mut Window, cx: &mut App) -> bool;
+    fn areas(&self, cx: &App) -> Vec<Area>;
     fn show(&self, shown: bool, window: &mut Window, cx: &mut App);
 }
 
@@ -90,6 +100,10 @@ impl<V: TabContent> Handle for Entity<V> {
 
     fn ask(&self, ask: Ask, window: &mut Window, cx: &mut App) -> bool {
         self.update(cx, |view, cx| view.ask(ask, window, cx))
+    }
+
+    fn areas(&self, cx: &App) -> Vec<Area> {
+        self.read(cx).areas(cx)
     }
 
     fn show(&self, shown: bool, window: &mut Window, cx: &mut App) {

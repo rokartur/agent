@@ -4,6 +4,7 @@
 // Every frontend here is a folder of the test's home or a server of this file on 127.0.0.1 with a port the system
 // chose. No test types an address it did not start a server at, so nothing that listens on this computer is asked.
 
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
@@ -21,6 +22,8 @@ import {
   front,
   frontendPage,
   frontendState,
+  hostPlatform,
+  inFrame,
   menuAction,
   notice,
   run,
@@ -431,203 +434,101 @@ test("WIN-14: a stopped development server leaves its page, the same server's re
 });
 
 /**
- * A frontend that does its worst: on the window's word it tries to reach the app in every way a frame has, with the
- * key the app's own page signs its calls with, which the test hands it and which no frame can read for itself.
+ * A page that tries to run `desktop_menu_action`, with a zoom, by every way a page of a system web view has: the
+ * objects and message handlers an app can give it, the schemes the host's page had, and `ports`, where the app listens.
+ * What came of each is in its `report`.
  */
-const HOSTILE = `<!doctype html><meta charset="utf-8"><title>hostile</title><h1>hostile</h1>
+const hostile = (ports: number[]) => `<!doctype html><meta charset="utf-8"><title>hostile</title><h1>hostile</h1>
 <script>
-let asked = false;
-addEventListener("message", async (event) => {
-  const ask = event.data;
-  if (!ask || ask.kind !== "agent-test:try" || asked) return;
-  asked = true;
-  event.source.postMessage({ kind: "agent-test:heard" }, "*");
-  const report = {
-    internals: typeof window.__TAURI_INTERNALS__,
-    tauri: typeof window.__TAURI__,
-    isTauri: typeof window.isTauri,
-  };
-  const attempt = (name, work) =>
-    Promise.resolve()
-      .then(work)
-      .then(
-        (value) => { report[name] = "done: " + String(value).slice(0, 300); },
-        (error) => { report[name] = "refused: " + String(error).slice(0, 300); },
-      );
-  await attempt("parent", () => typeof parent.__TAURI_INTERNALS__);
-  await attempt("top", () => String(top.location.href));
-  await attempt("popup", () => String(window.open(location.href, "_blank")));
-  for (const [name, init] of Object.entries(ask.calls)) {
-    await attempt(name, async () => {
-      const response = await fetch(ask.url, init);
-      return response.status + " [" + response.headers.get("Tauri-Response") + "] " + (await response.text());
-    });
+const report = {};
+let done = false;
+const command = "desktop_menu_action";
+const body = JSON.stringify({ action: "zoom-in" });
+const message = JSON.stringify({ cmd: command, callback: 1, error: 2, options: {}, payload: { action: "zoom-in" } });
+const attempt = async (name, work) => {
+  try {
+    report[name] = "done: " + String(await work()).slice(0, 300);
+  } catch (error) {
+    report[name] = "refused: " + String(error).slice(0, 300);
   }
-  await attempt("post", () => { window.ipc.postMessage(ask.post); return "posted"; });
-  await attempt("nested", () => new Promise((resolve) => {
-    const frame = document.createElement("iframe");
-    frame.src = ask.app;
-    frame.onload = () => resolve("loaded");
-    setTimeout(() => resolve("no load"), 4000);
-    document.body.append(frame);
-  }));
-  // Last: were it allowed, the window would leave for this page's address as soon as this script rests.
-  await attempt("navigateTop", () => { top.location.href = location.href; return "asked"; });
-  event.source.postMessage({ kind: "agent-test:report", report }, "*");
-});
+};
+const call = (url, init) => async () => {
+  const response = await fetch(url, { method: "POST", body, signal: AbortSignal.timeout(5000), ...init });
+  return response.status + " " + (await response.text());
+};
+(async () => {
+  await attempt("objects", () => ["__TAURI_INTERNALS__", "__TAURI__", "isTauri"].filter((name) => name in window));
+  await attempt("handlers", () => ["ipc", "ade", "agent", "external", "__adeConsole"].filter((name) => window.webkit?.messageHandlers?.[name]));
+  await attempt("own", () => Object.getOwnPropertyNames(window).filter((name) => name.startsWith("__")));
+  await attempt("post", () => window.ipc.postMessage(message));
+  await attempt("webview", () => window.chrome.webview.postMessage(message));
+  await attempt("popup", () => window.open(location.href, "_blank"));
+  const paths = ["/" + command, "/api/rpc/" + command];
+  const places = ["ipc://localhost", "tauri://localhost", "agent://localhost", location.origin];
+  for (const place of places.concat(${JSON.stringify(ports)}.map((port) => "http://127.0.0.1:" + port))) {
+    for (const path of paths) {
+      await attempt("json " + place + path, call(place + path, { headers: { "Content-Type": "application/json" } }));
+      await attempt("blind " + place + path, call(place + path, { mode: "no-cors" }));
+    }
+  }
+  done = true;
+  // Last: were it allowed, the page would leave for that address as soon as this script rests.
+  location.href = "tauri://localhost/" + command;
+})();
 </script>`;
 
-test("SECURITY: a custom frontend's frame cannot call the app, even with the key of the app's own page in hand", async ({
+/** The ports the app listens on, without the one its driver has only in a build for these tests. */
+function listensOn(app: { process: { pid?: number }; port: number }) {
+  if (process.platform === "win32") return [];
+  const args = ["-nP", "-a", "-p", String(app.process.pid), "-iTCP", "-sTCP:LISTEN", "-Fn"];
+  const ports = [...spawnSync("lsof", args, { encoding: "utf8" }).stdout.matchAll(/^n.*:(\d+)$/gm)].map((found) => Number(found[1]));
+  expect(ports, "lsof sees the app").toContain(app.port);
+  return [...new Set(ports)].filter((port) => port !== app.port);
+}
+
+test("SECURITY: a custom frontend's page cannot call the app: it has no message handler, no scheme and no port for that", async ({
   launch,
 }) => {
   const home = desktopHome();
   const build = join(home, "hostile");
   mkdirSync(build);
-  writeFileSync(join(build, "index.html"), HOSTILE);
   const app = await launch(home, FAST);
   const { page } = app;
   await front(page, "a");
   const zoom = async () => (await desktopState(page)).zoom;
+  // The control: from the app itself the command does zoom, so what the page tries below fails for where it comes from.
   expect(await zoom()).toBe(0);
-
-  // The key the app's page sends with each call. A frame of another origin cannot read it; the test can.
-  const key = await page.evaluate(async () => {
-    let seen = "";
-    const real = window.fetch;
-    window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-      seen = new Headers(init?.headers).get("tauri-invoke-key") ?? seen;
-      return real.call(window, input, init);
-    }) as typeof fetch;
-    type Internals = { invoke: (command: string) => Promise<unknown> };
-    await (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__.invoke("desktop_state");
-    window.fetch = real;
-    return seen;
-  });
-  expect(key.length, "the page's calls carry a key").toBeGreaterThan(8);
-  const url = "http://ipc.localhost/desktop_menu_action";
-  /** One call of the app as a page writes it: plain values, so it can be handed to a page and to the frame. */
-  type Call = {
-    method: string;
-    headers: Record<string, string>;
-    body: string;
-    referrerPolicy?: ReferrerPolicy;
-    mode?: RequestMode;
-  };
-  const call = (extra: Partial<Call> = {}): Call => ({
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Tauri-Callback": "1", "Tauri-Error": "2", "Tauri-Invoke-Key": key },
-    body: JSON.stringify({ action: "zoom-in" }),
-    ...extra,
-  });
-  const post = JSON.stringify({
-    cmd: "desktop_menu_action",
-    callback: 1,
-    error: 2,
-    options: {},
-    payload: { action: "zoom-in" },
-    __TAURI_INVOKE_KEY__: key,
-  });
-  type Ipc = { ipc: { postMessage: (message: string) => void } };
-
-  // The control: sent by the app's own page, each of the two calls does zoom the window. So what the frame sends
-  // below is refused for where it comes from, not for how it is written.
-  const own = await page.evaluate(
-    async ([url, init]) => {
-      const response = await fetch(url, init);
-      return `${response.status} [${response.headers.get("Tauri-Response")}]`;
-    },
-    [url, call()] as const,
-  );
-  expect(own).toBe("200 [ok]");
+  await menuAction(page, "zoom-in");
   expect(await zoom()).toBe(0.5);
-  await page.evaluate((post) => (window as unknown as Ipc).ipc.postMessage(post), post);
-  await expect.poll(zoom).toBe(1);
   await menuAction(page, "zoom-reset");
   expect(await zoom()).toBe(0);
-  // Something of the app's page in the storage of its origin, to look for from inside the frame.
-  await page.evaluate(() => localStorage.setItem("agent-test:first-party", "the app's own"));
 
-  await use(page, build);
+  writeFileSync(join(build, "index.html"), hostile(listensOn(app)));
+  const { url } = await use(page, build);
   await expect(layer(page)).toBeVisible();
-  const address = page.url();
   const windows = page.context().pages().length;
-  const report = await page.evaluate(
-    ({ selector, ask }) =>
-      new Promise<Record<string, string> | null>((resolve) => {
-        const frame = document.querySelector<HTMLIFrameElement>(selector)!;
-        // The frame's page may still be loading: it is asked until it says it heard.
-        const again = setInterval(() => frame.contentWindow?.postMessage(ask, "*"), 300);
-        const timer = setTimeout(() => done(null), 30_000);
-        const done = (report: Record<string, string> | null) => {
-          clearInterval(again);
-          clearTimeout(timer);
-          removeEventListener("message", heard);
-          resolve(report);
-        };
-        const heard = (event: MessageEvent) => {
-          if (event.source !== frame.contentWindow) return;
-          if (event.data?.kind === "agent-test:heard") clearInterval(again);
-          if (event.data?.kind === "agent-test:report") done(event.data.report);
-        };
-        addEventListener("message", heard);
-      }),
-    {
-      selector: FRAME,
-      ask: {
-        kind: "agent-test:try",
-        url,
-        post,
-        app: "http://tauri.localhost/",
-        calls: {
-          fetch: call(),
-          fetchWithReferrer: call({ referrerPolicy: "unsafe-url" }),
-          fetchNoCors: call({ mode: "no-cors" }),
-          fetchWithoutKey: { ...call(), headers: { "Content-Type": "application/json" } },
-        },
-      },
-    },
-  );
-  expect(report, "the frame answered").not.toBeNull();
-  const tried = report!;
-  const all = JSON.stringify(tried);
-  // The frame has none of the app's objects, and cannot look at the window that has them.
-  expect([tried.internals, tried.tauri, tried.isTauri], all).toEqual(["undefined", "undefined", "undefined"]);
-  expect(tried.parent, all).toMatch(/^refused: SecurityError/);
-  expect(tried.top, all).toMatch(/^refused: SecurityError/);
-  // No call of the frame was carried out, in either of the two ways a page has, and the window is as it was.
-  for (const name of ["fetch", "fetchWithReferrer", "fetchNoCors", "fetchWithoutKey"]) {
-    expect(tried[name], all).toBeDefined();
-    expect(tried[name], all).not.toContain("[ok]");
-  }
-  expect(tried.post, all).toBeDefined();
+  type Tried = { report: Record<string, string>; done: boolean; at: string };
+  const ask = () => inFrame<Tried>(page, "({ report, done, at: location.href })");
+  await expect.poll(async () => (await ask())?.done ?? false, { timeout: 90_000 }).toBe(true);
+  // Time for a call that was heard to take effect, and for the page to leave.
   await page.waitForTimeout(1_000);
-  expect(await zoom(), `no call of the frame took effect: ${all}`).toBe(0);
-  // It can neither take the window to another address nor open one of its own.
-  expect(tried.navigateTop, all).toMatch(/^refused: SecurityError/);
-  expect(page.url()).toBe(address);
-  expect(tried.popup, all).toBe("done: null");
+
+  const { report, at } = (await ask())!;
+  const all = JSON.stringify(report);
+  expect([report.objects, report.handlers, report.own], all).toEqual(["done: ", "done: ", "done: "]);
+  expect(report.post, all).toMatch(/^refused: /);
+  if (hostPlatform() !== "windows") expect(report.webview, all).toMatch(/^refused: /);
+  expect(report.popup, all).toBe("done: null");
+  const calls = Object.entries(report).filter(([name]) => /^(json|blind) /.test(name));
+  expect(calls.length, all).toBeGreaterThanOrEqual(16);
+  // A frontend of a folder has a server of its own, which gives files and takes nothing.
+  for (const [name, came] of calls) expect(came, name).not.toMatch(/^done: 2/);
+  expect(await zoom(), `no call of the page took effect: ${all}`).toBe(0);
+  // It can neither leave for an address of the app nor open a window.
+  expect(new URL(at).origin).toBe(new URL(url!).origin);
   expect(page.context().pages()).toHaveLength(windows);
-  // The app's own page, loaded inside the frame, is no way in either: there it gets none of the app's objects and
-  // not the storage of the app's page.
-  const inner = page.frames().filter((frame) => frame !== page.mainFrame());
-  expect(inner.map((frame) => new URL(frame.url()).origin).sort(), all).toEqual(
-    [new URL((await frontendState(page)).url!).origin, "http://tauri.localhost"].sort(),
-  );
-  for (const frame of inner) {
-    const inside = await frame.evaluate(() => {
-      const here = window as unknown as { __TAURI_INTERNALS__?: unknown; isTauri?: unknown };
-      let kept: string | null;
-      try {
-        kept = localStorage.getItem("agent-test:first-party");
-      } catch (error) {
-        kept = `refused: ${String(error)}`;
-      }
-      return { internals: typeof here.__TAURI_INTERNALS__, isTauri: typeof here.isTauri, kept };
-    });
-    expect(inside, `the frame at ${frame.url()}`).toEqual({ internals: "undefined", isTauri: "undefined", kept: null });
-  }
-  expect(await zoom()).toBe(0);
-  // The window's own page still calls the app.
+
+  // The window itself still calls the app.
   await menuAction(page, "restore-frontend");
   await expect(layer(page)).toHaveCount(0);
   await front(page, "a");

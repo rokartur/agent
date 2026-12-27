@@ -39,7 +39,7 @@ case "$1" in
     fi
     state=$(git rev-parse HEAD) ;;
   check) level=1 run=$check ;;
-  test) level=2 run="cargo nextest run -p ade --features driver --no-fail-fast ${2:-}" ;;
+  test) level=2 run="set -o pipefail; cargo nextest run -p ade --features driver --no-fail-fast ${2:-} 2>&1 | cat" ;;
   *) level=2 run=$1 ;;
 esac
 if [[ $level != 0 ]]; then
@@ -110,6 +110,9 @@ for try in 1 2 3; do
   done <<< "$others"
   if [[ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$base^{tree}")" ]] || studio "$check"; then
     landed=$(git rev-parse HEAD)
+    if [[ "$(git rev-parse "$trunk")" != "$base" ]]; then
+      git merge -q --no-edit "$trunk" > /dev/null && landed=$(git rev-parse HEAD)
+    fi
     git branch -f "$trunk" "$landed"
     report
     echo "landed on $trunk as ${landed:0:8}"

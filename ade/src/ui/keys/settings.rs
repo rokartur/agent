@@ -29,7 +29,7 @@ use crate::ui::kit::overlay::Align;
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::kit::tooltip::{Tooltip, tip};
-use crate::ui::kit::{focus_ring, focus_visible};
+use crate::ui::kit::{focus_ring, focus_visible, known_by};
 use crate::ui::settings::layout::anchor;
 
 /// A row's key and condition as the editor has them.
@@ -407,7 +407,7 @@ impl KeysPage {
         };
         let key = text(base::Button::new((ElementId::from(id.clone()), "key")), 400, 14., 20.)
             .track_focus(&focus)
-            .data("keybinding-capture", "")
+            .child(known_by([("keybinding-capture", String::new())]))
             .accessibility_label(label)
             .disabled(off)
             .relative()

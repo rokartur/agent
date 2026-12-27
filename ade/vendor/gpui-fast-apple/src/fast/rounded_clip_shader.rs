@@ -13,6 +13,8 @@ pub fn source(source: &str) -> String {
         "path_tile_fragment",
         "surface_fragment",
         "native_view_fragment",
+        // Agent's addition.
+        "backdrop_fragment",
     ] {
         let start = source
             .find(&format!("fragment float4 {name}("))

@@ -140,7 +140,7 @@ impl Flow {
 impl Flows {
     /// Starts signing in to `provider` with `method` (its first one when None). A sign-in of the same provider that is
     /// still running stops first: one at a time, as T3 Code's switch of method does.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn start(&self, provider: &str, method: Option<&str>, launch: Launch) -> Result<AuthFlow, String> {
         self.start_checked(provider, method, launch, || Ok(()), || Ok(()))
     }

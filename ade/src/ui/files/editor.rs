@@ -11,10 +11,7 @@ use ade_host::files::{file_blame, format_file, read_editor_draft, read_text_file
 use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::component::input::{Editor, EditorState, GutterStyle, InputEvent, TabSize};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Role, SharedString, Subscription, Task, Window, canvas, div, fill, point,
-    px,
-};
+use gpui_kit::{AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, InspectedPart, KeyDownEvent, Pixels, Role, SharedString, Subscription, Task, Window, canvas, div, fill, point, px};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::drafts::Draft;
@@ -790,6 +787,39 @@ impl FileEditor {
     }
 }
 
+/// Tells the end to end tests the lines that show with the words in them, and what is selected, as the elements of the
+/// web's editor did.
+fn told(editor: &EditorState, bounds: Bounds<Pixels>, window: &mut Window) {
+    if !window.is_inspected() {
+        return;
+    }
+    let (text, selections) = (editor.value(), editor.selections());
+    let part = |class: &str, bounds| InspectedPart { data: vec![("class", class.into())], bounds, ..Default::default() };
+    // The editor's value says all of this too, so the text of what it stands in leaves it out.
+    window.inspects_part(InspectedPart { data: vec![("again", String::new())], bounds, ..Default::default() }, |window| {
+        let mut start = 0;
+        for (row, line) in text.split('\n').enumerate() {
+            let own = start..start + line.len();
+            start = own.end + 1;
+            let Some(bounds) = editor.row_bounds(row) else { continue };
+            for (selected, _) in &selections {
+                let here = selected.start.max(own.start)..selected.end.min(own.end);
+                if let Some(bounds) = Some(here).filter(|here| here.start < here.end).and_then(|here| editor.range_to_bounds(&here)) {
+                    window.inspects_part(part("cm-selectionBackground", bounds), |_| {});
+                }
+            }
+            let caret = selections.iter().map(|(selected, reversed)| if *reversed { selected.start } else { selected.end }).any(|caret| (own.start..=own.end).contains(&caret));
+            window.inspects_part(part(if caret { "cm-line cm-activeLine" } else { "cm-line" }, bounds), |window| {
+                for (at, word) in line.split_word_bound_indices() {
+                    if let Some(bounds) = editor.range_to_bounds(&(own.start + at..own.start + at + word.len())) {
+                        window.inspects_part(InspectedPart { text: Some(word.into()), bounds, ..Default::default() }, |_| {});
+                    }
+                }
+            });
+        }
+    });
+}
+
 impl Render for FileEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<FileEditor>) -> impl IntoElement {
         self.go_to_line(window);
@@ -810,7 +840,7 @@ impl Render for FileEditor {
                 .children((!ready).then(|| Button::new("retry").size_of(Size::Sm).variant(Variant::Secondary).label(tr("Retry", cx)).on_click(cx.listener(|this, _, _, cx| this.load(cx)))))
         });
         let look = look(cx);
-        let (size, mono) = (look.choice.code_size, mono_family(cx));
+        let (size, mono) = (look.choice.fixed(look.choice.code_size), mono_family(cx));
         // Where the web's editor has its numbers and its text: the kit keeps room for three digits, more on their left and
         // a wide margin on the right of the lines.
         let digits = self.open.as_ref().map_or(1, |open| open.editor.read(cx).text().lines_len().max(9).ilog10() + 1) as f32;
@@ -850,7 +880,9 @@ impl Render for FileEditor {
                     }
                 },
             );
-            let editor = div().data("class", "cm-editor cm-content").h_full().ml(px(-left)).mr(px(-RIGHT)).child(editor);
+            let state = open.editor.clone();
+            let lines = canvas(|_, _, _| (), move |bounds, (), window, cx| told(state.read(cx), bounds, window)).absolute().inset_0();
+            let editor = div().data("class", "cm-editor cm-content").relative().h_full().ml(px(-left)).mr(px(-RIGHT)).child(editor).child(lines);
             let text = div().data("class", "overflow-auto").relative().size_full().overflow_hidden().child(editor).child(rest.absolute().inset_0());
             if !open.finder.read(cx).is_open() {
                 return text;

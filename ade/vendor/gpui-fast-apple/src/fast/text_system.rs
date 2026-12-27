@@ -39,6 +39,23 @@ impl SizedFonts {
     }
 }
 
+/// Agent's addition: the dilation of a glyph that keeps its weight, one past the last that thickens it.
+pub(crate) const KEEPS_WEIGHT: u8 = 5;
+
+/// Agent's addition: whether glyphs may be thickened. One for the process, as the preference is.
+#[cfg(target_os = "macos")]
+static THICKENS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+#[cfg(target_os = "macos")]
+pub(crate) fn thickens() -> bool {
+    THICKENS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn set_thickens(thickens: bool) {
+    THICKENS.store(thickens, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// A glyph drawn at dilation 0 is smoothed only when the user allows smoothing.
 ///
 /// `glyph_dilation_for_color` gives 0 both for dark text and when
@@ -88,6 +105,41 @@ mod tests {
         assert_ne!(larger.0, first.0, "another size has to be another font");
         assert_eq!(shape(16.), first, "a size laid out again after another");
         assert_eq!(shape(24.), larger);
+    }
+
+    /// Agent's addition: glyphs thicken or keep their weight from one frame to the next, light and dark ones.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn glyphs_keep_their_weight_once_asked_to() {
+        use gpui::{RenderGlyphParams, black, point, white};
+        let fonts = AppleTextSystem::new();
+        let font_id = fonts.font_id(&font("Helvetica")).unwrap();
+        let glyph_id = fonts.glyph_for_char(font_id, 'R').unwrap();
+        let ink = |color| {
+            let params = RenderGlyphParams {
+                font_id,
+                glyph_id,
+                font_size: px(14.),
+                subpixel_variant: point(0, 0),
+                scale_factor: 2.,
+                is_emoji: false,
+                subpixel_rendering: false,
+                dilation: fonts.glyph_dilation_for_color(color),
+            };
+            let bounds = fonts.glyph_raster_bounds(&params).unwrap();
+            let (_, bytes) = fonts.rasterize_glyph(&params, bounds).unwrap();
+            bytes.into_iter().map(u64::from).sum::<u64>()
+        };
+        if !crate::text_system::font_smoothing_allowed_by_user() {
+            return;
+        }
+        let thick = [ink(black()), ink(white())];
+        fonts.set_thickens_glyphs(false);
+        let thin = [ink(black()), ink(white())];
+        fonts.set_thickens_glyphs(true);
+        assert_eq!(thin[0], thin[1], "the color no longer matters");
+        assert!(thick.iter().all(|ink| *ink > thin[0]), "{thick:?} {thin:?}");
+        assert_eq!(thick, [ink(black()), ink(white())]);
     }
 
     /// A font is loaded whether or not it has an `m`: most fonts for scripts

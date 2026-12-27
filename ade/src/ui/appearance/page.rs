@@ -228,7 +228,7 @@ impl AppearancePage {
             .row(row(
                 Some(rows::GLASS),
                 "Glass",
-                "How solid menus and panels are, 40–100%. Kept, but not applied: here they stay solid.",
+                "How solid menus and panels are, 40–100%. At 100% they are opaque.",
                 glass,
                 window,
                 cx,
@@ -405,11 +405,10 @@ impl AppearancePage {
             }
             if cfg!(target_os = "macos") {
                 let on = toggle("Font smoothing", smoothing, |on, settings| settings.font_smoothing = on);
-                // The text system asks once, so the row says when a change is seen.
                 lines = lines.row(row(
                     Some(rows::FONT_SMOOTHING),
                     "Font smoothing",
-                    "Antialiased text, as macOS draws light text on dark. Applies on macOS only, from the next start of Agent.",
+                    "Antialiased text, as macOS draws light text on dark. Applies on macOS only.",
                     on,
                     window,
                     cx,

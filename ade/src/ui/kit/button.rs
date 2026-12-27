@@ -8,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, ElementId, FocusHandle, Pixels, SharedString, StyleRefinement, Window, div, px, transparent_black};
 
 use super::{focus_ring, focus_visible};
+use crate::look::elements::{self, Hook};
 use crate::look::{duration, fade, look, mix_srgb, radius, text};
 use crate::ui::icons::icon;
 
@@ -233,6 +234,7 @@ impl RenderOnce for Button {
             .transition_colors(duration::FAST);
         button = text(button, 500, 14., 20.);
         button.style().refine(&self.style);
+        let button = elements::hook(button, Hook::Button, cx);
         let over = self.hover;
         button
             .hover(move |style| {
@@ -244,9 +246,7 @@ impl RenderOnce for Button {
             .when_some(self.label, |button, label| button.accessibility_label(label))
             .when_some(self.pressed, |button, pressed| button.aria_toggled(if pressed { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False }))
             .when_some(self.expanded, |button, expanded| button.aria_expanded(expanded))
-            // The kit's button stands in an element of its own that hides the data of what it holds from the end to end
-            // tests, so a child without a size has them for it: `read` in `web/e2e/gpui/tree.ts`.
-            .when(!self.data.is_empty(), |button| button.child(self.data.into_iter().fold(div().absolute().size_0().data("of-parent", ""), |says, (name, value)| says.data(name, value))))
+            .when(!self.data.is_empty(), |button| button.child(super::known_by(self.data)))
             .when_some(self.tip, |button, tip| if self.title { super::tooltip::title(button, tip) } else { super::tooltip::Tooltip::text(tip).focus(&focus).on(button) })
             .when_some(self.click.filter(|_| !self.loading), |button, click| button.on_click(move |event, window, cx| click(event, window, cx)))
             .child(div().flex().min_w_0().items_center().justify_center().gap(px(6.)).when(spinning, |content| content.opacity(0.)).children(self.children))

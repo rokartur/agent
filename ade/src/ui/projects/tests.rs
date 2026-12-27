@@ -215,4 +215,10 @@ async fn the_workspace_picker_plans_a_worktree_before_it_makes_one(cx: &mut Test
     until(window, cx, |window, _| window.find(("worktree", 0_usize)).selected() == Some(true) && window.find("create").disabled() != Some(true));
     act(window, cx, |window, cx| window.click("cancel", cx));
     assert_eq!(std::fs::read_dir(code.path().join(".git/worktrees")).unwrap().count(), 1, "looking makes nothing");
+    // The shortcut for the base opens the list at once, and a click in it chooses.
+    until(window, cx, |window, cx| !any_open(window, cx));
+    act(window, cx, |window, cx| picker::open("s1".into(), Intent::Base, window, cx));
+    until(window, cx, |window, _| window.try_find(("ref", 1_usize)).is_some_and(|row| row.label() == Some("older")));
+    act(window, cx, |window, cx| window.click(("ref", 1_usize), cx));
+    until(window, cx, |window, _| window.find("base-branch").label() == Some("Base branch: older"));
 }

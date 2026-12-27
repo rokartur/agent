@@ -322,15 +322,24 @@ impl PlatformTextSystem for AppleTextSystem {
         if !font_smoothing_allowed_by_user() {
             return 0;
         }
+        // Agent's change: a level of its own, so that no glyph drawn thick is found in the atlas.
+        if !crate::fast::text_system::thickens() {
+            return crate::fast::text_system::KEEPS_WEIGHT;
+        }
         let rgba: Rgba = color.into();
         let luminance = 0.2126 * rgba.r + 0.7152 * rgba.g + 0.0722 * rgba.b;
         let level = ((4.0 * luminance) + 0.5).floor() as i32;
         level.clamp(0, 4) as u8
     }
+
+    #[cfg(target_os = "macos")]
+    fn set_thickens_glyphs(&self, thickens: bool) {
+        crate::fast::text_system::set_thickens(thickens);
+    }
 }
 
 #[cfg(target_os = "macos")]
-fn font_smoothing_allowed_by_user() -> bool {
+pub(crate) fn font_smoothing_allowed_by_user() -> bool {
     static ALLOWED: OnceLock<bool> = OnceLock::new();
     *ALLOWED.get_or_init(|| {
         use core_foundation_sys::preferences::{
@@ -581,13 +590,19 @@ impl AppleTextSystemState {
             cx.set_allows_font_subpixel_quantization(false);
             cx.set_should_subpixel_quantize_fonts(false);
 
-            if cfg!(target_os = "macos") && params.dilation > 0 {
+            if cfg!(target_os = "macos")
+                && params.dilation > 0
+                && params.dilation != crate::fast::text_system::KEEPS_WEIGHT
+            {
                 let luminance = params.dilation as f64 * 0.25;
                 cx.set_should_smooth_fonts(true);
                 cx.set_gray_fill_color(luminance, 1.0);
             } else {
                 #[cfg(target_os = "macos")]
-                crate::fast::text_system::smooth_undilated(&cx, font_smoothing_allowed_by_user());
+                crate::fast::text_system::smooth_undilated(
+                    &cx,
+                    font_smoothing_allowed_by_user() && params.dilation == 0,
+                );
                 cx.set_gray_fill_color(0.0, 1.0);
             }
             crate::fast::synthetic_italic::sized(

@@ -47,6 +47,7 @@ import {
   toasts,
   transcript,
 } from "./desktop-fixtures";
+import type { Page as NativePage } from "./gpui/page";
 import { listen, nativePages, openBrowser } from "./browser-helpers";
 
 // Each link is a launch of the app that hands it over and exits, and a test hands over up to a dozen.
@@ -846,26 +847,17 @@ test("WEB-08: a page that comes while another session starts waits for it", asyn
   const site = await website();
   const app = await launch(home, FAST);
   const { page } = app;
-  type Held = { held?: () => void };
+  const native = page as unknown as NativePage;
   try {
     await front(page, "a");
     // The first session to start from here takes as long as the test says.
-    await page.evaluate(() => {
-      const real = window.fetch;
-      const slow = async (input: RequestInfo | URL, init?: RequestInit) => {
-        const world = window as unknown as Held;
-        if (!world.held && String(input).endsWith("/start_session"))
-          await new Promise<void>((resolve) => (world.held = resolve));
-        return real(input, init);
-      };
-      window.fetch = slow as typeof fetch;
-    });
+    await native.request("start", { held: true });
     await page.getByRole("button", { name: "New thread", exact: true }).first().click();
-    await expect.poll(() => page.evaluate(() => !!(window as unknown as Held).held)).toBe(true);
+    await expect.poll(() => native.request("start")).toBe(true);
     await open(home, `http://127.0.0.1:${site.port}/meanwhile`);
     await page.waitForTimeout(1_000);
     expect(await sessions(page)).toHaveLength(1);
-    await page.evaluate(() => (window as unknown as Held).held!());
+    await native.request("start", { held: false });
     await shows(app, `http://127.0.0.1:${site.port}/meanwhile`);
     expect(await sessions(page), "the thread the user started and the page's own").toHaveLength(3);
     await expect(toasts(page).locator("li")).toHaveCount(0);

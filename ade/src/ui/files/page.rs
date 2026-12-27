@@ -167,7 +167,7 @@ impl Render for Page {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Page>) -> impl IntoElement {
         if let Some(builder) = self.builder.take() {
             let made = WebView::build(builder(), window, cx);
-            self.view = Some(made.map(|view| cx.new(|_| view)).map_err(|error| SharedString::from(format!("Cannot open a web view: {error}"))));
+            self.view = Some(made.map(|view| crate::pages::part(view, cx)).map_err(|error| SharedString::from(format!("Cannot open a web view: {error}"))));
             #[cfg(feature = "driver")]
             if let Some(Ok(view)) = &self.view {
                 cx.default_global::<Pages>().0.push((self.name.clone(), view.downgrade()));

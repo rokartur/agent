@@ -93,7 +93,11 @@ impl SideQuestion {
         if command != "/btw" && !command.starts_with("/btw ") {
             return false;
         }
-        if command == CANCEL { self.close(window, cx) } else { self.send(command.into(), window, cx) }
+        if command == CANCEL {
+            self.close(window, cx)
+        } else {
+            self.send(command.into(), window, cx)
+        }
         true
     }
 
@@ -278,7 +282,9 @@ impl Render for SideQuestion {
             let ask = Button::new("ask").size_of(Size::Sm).label(tr("Ask", cx)).disabled(empty).on_click(cx.listener(|this, _, window, cx| this.ask(window, cx)));
             div().flex().items_center().gap(px(8.)).child(div().flex_1().min_w_0().child(Input::new(&self.follow, asks))).child(ask)
         });
-        let insert = self.offers(INSERT).map(|label| Button::new("insert").size_of(Size::Sm).variant(Variant::Secondary).label(label).on_click(cx.listener(|this, _, window, cx| this.send(INSERT.into(), window, cx))));
+        let insert = self
+            .offers(INSERT)
+            .map(|label| Button::new("insert").size_of(Size::Sm).variant(Variant::Secondary).label(label).on_click(cx.listener(|this, _, window, cx| this.send(INSERT.into(), window, cx))));
         let done = Button::new("done").size_of(Size::Sm).label(tr(if waiting { "Cancel" } else { "Done" }, cx)).on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
         text(div(), 400, 14., 20.)
             .id("side-question")

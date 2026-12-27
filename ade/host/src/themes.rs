@@ -526,13 +526,19 @@ pub fn for_agent(root: &Path, id: Option<&str>) -> Result<serde_json::Map<String
 
 /// What an agent needs to restyle the app; `agent_theme_read` returns it.
 fn guide() -> String {
+    let hooks: String = HOOKS.iter().map(|(selector, styles)| format!("\n- {selector}: {styles}")).collect();
     format!(
         r##"A theme file is JSON with "name", "appearance" ("light" or "dark") and colors. "canvas" and "accent" (hex) make a full palette. "colors" sets single roles over it, and "variants.light" or "variants.dark" gives the colors of the other appearance. Colors are literal: hex, rgb(), oklch() and the like. Prefer colors over CSS.
 Roles: {}.
 
-"css" sets variables of the interface, once the person turns on Allow custom CSS in Settings, Appearance; until then only the colors show, so tell them. Agent draws its interface itself, so only what the root sets applies: rules for :root, html, body or *, also as :root[data-theme=dark] or :root[data-theme=light] for one appearance, and in @media (prefers-color-scheme), (prefers-contrast) or (prefers-reduced-motion). There it reads variables, which may name each other with var(), plus font-family and font-size. Rules for single elements are kept and do nothing. It cannot load files: no @import, no image-set(), and url() only with data: or #id. It holds {} KiB.
+"css" applies over the app's styles, once the person turns on Allow custom CSS in Settings, Appearance; until then only the colors show, so tell them. It cannot load files: no @import, no image-set(), and url() only with data: or #id. It holds {} KiB. Rules for elements are paused while Agent asks the person something.
+Agent draws its interface itself, so two kinds of rules apply. The editor of the theme lists what does not.
+1. Rules for :root, html, body or *, also as :root[data-theme=dark] or :root[data-theme=light] for one appearance, and in @media (prefers-color-scheme), (prefers-contrast) or (prefers-reduced-motion). They set variables, which may name each other with var(), plus font-family and font-size.
 Colors: {}, and more of the same kind. Corners: --radius-sm, --radius-md, --radius-lg, --radius-xl, --radius-2xl, --radius-control, --radius-panel, --radius-surface, as px or rem.
 Text that could not be read on its background is changed until it can.
+2. Rules for one of these elements, alone or after :root or one of its forms above. Combining them, :hover and other selectors do nothing.{hooks}
+They set color, background (a color, a picture, a linear-gradient of two colors), border, border-radius, outline, opacity, font, font-family, font-size, font-weight, font-style and line-height. If one has no effect, the app's own style wins: add !important.
+For a background image, copy a JPEG, PNG or WebP file of up to 16 MB to <themesDir>/<themeId>.jpg (or .png, .webp), beside the theme file. CSS shows it with var(--theme-background-image), such as `.chat-body {{ background: var(--theme-background-image) center / cover no-repeat; }}`. Delete the file to remove it.
 
 You cannot see the result. Make small changes, then ask the person how it looks. To undo, set "agent", the stock theme, or another built-in one. An empty "current" means no theme was set for this computer."##,
         ROLES.join(", "),
@@ -540,6 +546,18 @@ You cannot see the result. Make small changes, then ask the person how it looks.
         VARIABLES.join(", ")
     )
 }
+
+/// The elements a theme's CSS can name; the app draws each with `look::elements::hook`.
+pub const HOOKS: [(&str, &str); 8] = [
+    (".session-list", "the sidebar"),
+    (".chat-body", "the chat area, behind the messages"),
+    (".transcript-markdown", "the agent's text"),
+    (".transcript-code", "a code block"),
+    (".composer-wrap", "the composer"),
+    (".composer-editor", "the composer's text"),
+    (".thread-details", "the thread details panel"),
+    ("[data-slot=\"button\"]", "a button"),
+];
 
 /// Colors a theme's CSS can set that no role of the file names, among them.
 const VARIABLES: [&str; 12] = [

@@ -108,16 +108,16 @@ thread_local! {
 
 /// The press being dispatched as `keystroke`.
 pub fn current(keystroke: &Keystroke) -> Press {
-    #[cfg(test)]
-    if let Some((_, press)) = HEARD.take() {
-        return press;
-    }
     // Taken, so that a keystroke an action sends itself while this event lasts is read as what it is.
+    HEARD.take().filter(|(time, _)| *time == event_time()).map_or_else(|| Press::of(keystroke), |(_, press)| press)
+}
+
+/// The time of the event the app is handling.
+fn event_time() -> f64 {
     #[cfg(all(target_os = "macos", not(test)))]
-    if let Some((_, press)) = HEARD.take().filter(|(time, _)| *time == mac::event_time()) {
-        return press;
-    }
-    Press::of(keystroke)
+    return mac::event_time();
+    #[cfg(not(all(target_os = "macos", not(test))))]
+    0.
 }
 
 /// The next keystroke of a test comes from this press.
@@ -126,19 +126,23 @@ pub fn next(press: Press) {
     HEARD.set(Some((0., press)));
 }
 
+/// `send` dispatches a keystroke of the end to end tests, which comes from this press.
+#[cfg(feature = "driver")]
+pub fn sent(press: Press, send: impl FnOnce()) {
+    HEARD.set(Some((event_time(), press)));
+    send();
+    HEARD.take();
+}
+
 /// The keymap knows the key under way and left it to the view: the application menu, which macOS asks last and which
 /// shows the same key, must not run it either.
 pub fn leave() {
-    #[cfg(all(target_os = "macos", not(test)))]
-    LEFT.set(mac::event_time());
+    LEFT.set(event_time());
 }
 
 /// Whether the menu's action comes from a key press that was `leave`d.
 pub fn was_left() -> bool {
-    #[cfg(all(target_os = "macos", not(test)))]
-    return LEFT.get() != 0. && LEFT.get() == mac::event_time();
-    #[cfg(not(all(target_os = "macos", not(test))))]
-    false
+    LEFT.get() > 0. && LEFT.get() == event_time()
 }
 
 /// Listens for key events from now on, for as long as the app runs.
@@ -161,7 +165,6 @@ mod mac {
 
     const KEY_DOWN: u64 = 1 << 10;
 
-    /// The time of the event the app is handling.
     pub fn event_time() -> f64 {
         let app = MainThreadMarker::new().map(NSApplication::sharedApplication);
         app.and_then(|app| app.currentEvent()).map_or(-1., |event| event.timestamp())

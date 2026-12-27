@@ -1141,6 +1141,7 @@ mod tests {
         Ok(snapshot.path)
     }
 
+    #[cfg(unix)]
     fn wait_for_stage(path: &str, stage: Stage) {
         let deadline = Instant::now() + Duration::from_secs(20);
         while snapshot(path).is_some_and(|snapshot| snapshot.stage != stage) && Instant::now() < deadline {
@@ -1150,6 +1151,7 @@ mod tests {
     }
 
     /// What quitting does to a clone: git goes with the app and so does the table; only the ledger stays.
+    #[cfg(unix)]
     fn restart(root: &Path, path: &str) {
         if let Some(child) = jobs().remove(path).and_then(|job| job.child) {
             let mut child = child.lock().unwrap();

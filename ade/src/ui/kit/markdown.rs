@@ -17,7 +17,7 @@ use std::sync::Arc;
 use base64::Engine as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, FontWeight, GlobalElementId, Hsla, Image, ImageFormat, ImageSource, InspectorElementId, LayoutId, Pixels, SharedString, Style,
+    AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, Font, FontWeight, GlobalElementId, Hsla, Image, ImageFormat, ImageSource, InspectorElementId, LayoutId, Pixels, SharedString, Style,
     Window, canvas, div, img, px, relative, size,
 };
 
@@ -30,6 +30,7 @@ use segment::{Segment, segments};
 use super::code_viewer::{CodeViewer, transcript_mono};
 use super::selectable::{self, selectable};
 use super::typeset::{Even, above_and_below, baseline, snapped};
+use crate::look::elements::{self, Hook};
 use crate::look::{duration, fade, look, radius, resting, text};
 use crate::ui::icons::icon;
 
@@ -931,6 +932,21 @@ impl RenderOnce for Markdown {
                 ..plain
             },
         };
+        let own = if answer { elements::words(Hook::Markdown, cx) } else { Default::default() };
+        let size = own.font_size.map_or(body.size, |size| size.to_pixels(px(16.)));
+        let body = Type {
+            size,
+            line: own.line_height.map_or(body.line, |line| line.to_pixels(size.into(), px(16.))),
+            weight: own.font_weight.map_or(body.weight, |weight| weight.0),
+            color: own.color.unwrap_or(body.color),
+            font: Font {
+                style: own.font_style.unwrap_or(body.font.style),
+                fallbacks: if own.font_family.is_some() { own.font_fallbacks } else { body.font.fallbacks.clone() },
+                family: own.font_family.unwrap_or(body.font.family.clone()),
+                ..body.font.clone()
+            },
+            ..body
+        };
         let draw = Rc::new((self.anchors, self.wrap, self.on_link, self.on_aux, self.fences, self.images, self.pictures));
         let gap = if answer { px(10.4) } else { px(12.) };
         let (dress, last) = (self.dress, blocks.len().checked_sub(1).filter(|_| self.streaming));
@@ -949,7 +965,8 @@ impl RenderOnce for Markdown {
                 })),
             }
         });
-        selectable(self.id, div().flex().flex_col().min_w_0().w_full().gap(gap).children(blocks))
+        let column = div().flex().flex_col().min_w_0().w_full().gap(gap).children(blocks);
+        selectable(self.id, if answer { elements::hook(column, Hook::Markdown, cx) } else { column })
     }
 }
 

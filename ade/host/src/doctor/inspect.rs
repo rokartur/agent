@@ -159,7 +159,9 @@ pub struct SettingsFile {
     pub problem: SettingsProblem,
 }
 
+/// Windows has no modes, so it lists none.
 #[derive(Clone, Debug)]
+#[cfg_attr(windows, allow(dead_code))]
 pub struct Mode {
     pub path: PathBuf,
     pub dir: bool,
