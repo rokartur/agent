@@ -107,7 +107,7 @@ impl Mound {
                 .filter_map(|letter| {
                     let run = gpui_kit::TextRun { len: 1, font: font.clone(), color, background_color: None, underline: None, strikethrough: None };
                     let line = window.text_system().shape_line(SharedString::from((*letter as char).to_string()), px(8.), &[run], None);
-                    let run = line.runs().first()?;
+                    let run = line.runs.first()?;
                     Some((run.font_id, run.glyphs.first()?.id, f32::from(line.width())))
                 })
                 .collect()
@@ -155,7 +155,7 @@ impl Mound {
 }
 
 /// Fills its positioned parent. `words` are the ones the parent shows, each with its place in `places`.
-pub fn mound(state: &gpui_kit::Entity<Mound>, look: VoiceLook, level: f32, words: Vec<SharedString>, places: Places, window: &mut Window, cx: &App) -> impl IntoElement {
+pub fn mound(state: &gpui_kit::Entity<Mound>, look: VoiceLook, level: f32, words: Vec<SharedString>, places: Places, window: &mut Window, cx: &App) -> impl IntoElement + use<> {
     let state = state.clone();
     let (font, color, still) = (crate::look::look(cx).mono.clone(), crate::look::look(cx).foreground, crate::look::look(cx).reduced_motion);
     if !still {

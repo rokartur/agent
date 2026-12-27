@@ -41,7 +41,7 @@ use crate::ui::usage::rows::{self as shared, LimitRows, OpenUsage, Tone, UsageRo
 use crate::ui::usage::plan;
 
 /// Asks `held` again every so often while the view that keeps the task shows.
-fn poll<T: 'static, V: 'static>(held: &Held<T>, every: Duration, cx: &mut Context<V>) -> Task<()> {
+fn poll<T: Send + 'static, V: 'static>(held: &Held<T>, every: Duration, cx: &mut Context<V>) -> Task<()> {
     let held: gpui_kit::WeakEntity<Query<T>> = held.downgrade();
     cx.spawn(async move |_, cx| {
         loop {

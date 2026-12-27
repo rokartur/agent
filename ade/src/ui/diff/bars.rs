@@ -382,7 +382,7 @@ impl Diff {
 impl Render for Diff {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Diff>) -> impl IntoElement {
         self.follow(cx);
-        let colors = if self.options(cx).blue_orange { "blue-orange" } else { "red-green" };
+        let colors = if (crate::prefs::get(cx).diff_color_scheme == crate::prefs::DiffColors::BlueOrange) { "blue-orange" } else { "red-green" };
         let root = div().id("review-root").data("diff-colors", colors).debug_selector(|| "review-root".into()).track_focus(&self.focus).flex().flex_col().size_full().on_key_down(cx.listener(Diff::key_down));
         if let Some(error) = self.snapshot.error(cx).cloned() {
             return root.child(self.failed(error, cx));

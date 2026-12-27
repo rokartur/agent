@@ -71,7 +71,7 @@ pub fn hover_card(element: impl IntoElement, session: &ade_host::window::Session
 pub fn streaming(conversation: gpui_kit::Entity<conversation::Conversation>, window: &mut Window, cx: &mut App) -> gpui_kit::AnyView {
     let shown = cx.new(|cx| {
         let mut transcript = transcript::Transcript::new(conversation, window, cx);
-        transcript.on_link = std::rc::Rc::new(|_, _, _, _| {});
+        transcript.on_link = std::rc::Rc::new(|_: &str, _: bool, _: &mut Window, _: &mut App| {});
         transcript
     });
     shown.into()
@@ -83,7 +83,7 @@ pub fn archived(id: &str, records: std::rc::Rc<ade_host::thread::Transcript>, wi
     let shown = window.use_keyed_state(key, cx, |window, cx| {
         let conversation = conversation::stored(id, &records, cx);
         let mut transcript = transcript::Transcript::new(conversation, window, cx);
-        (transcript.tool_calls, transcript.on_link) = (records.tool_calls, std::rc::Rc::new(|_, _, _, _| {}));
+        (transcript.tool_calls, transcript.on_link) = (records.tool_calls, std::rc::Rc::new(|_: &str, _: bool, _: &mut Window, _: &mut App| {}));
         transcript.sync(cx);
         transcript
     });
