@@ -58,7 +58,8 @@ mod zip;
 use gpui_kit::{AnyElement, App, Task, Window};
 
 pub use self::annotate_view::annotate;
-pub use self::page::Document;
+pub use self::kind::mime;
+pub use self::page::{Document, Heard, Player};
 #[cfg(feature = "driver")]
 pub use self::page::Pages;
 pub use self::ports_view::{Port, Ports, forward_ports, forwarded};
