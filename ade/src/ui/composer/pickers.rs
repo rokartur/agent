@@ -747,10 +747,8 @@ impl Pickers {
         let followed = this.clone();
         let look = look(cx);
         let (over, picked) = (this.clone(), this.clone());
-        let model = matches!(act, Act::Model(_));
         div()
             .id(("act", at))
-            .when(model, |row| row.data("model-picker-row", ""))
             .role(if checked.is_some() { Role::MenuItemRadio } else { Role::MenuItem })
             .when_some(checked, |row, checked| row.aria_toggled(if checked { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False }))
             .aria_label(name)
@@ -843,6 +841,7 @@ impl Pickers {
             drawn.push(
                 div()
                     .id(("model", at))
+                    .data("model-picker-row", "")
                     .flex()
                     .flex_none()
                     .items_center()
