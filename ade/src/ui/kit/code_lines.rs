@@ -80,10 +80,12 @@ pub struct Named {
     pub highlights: Vec<(&'static str, Range<usize>)>,
 }
 
-/// What the pointer does over the rows: it goes down in the gutter, or passes over a row while it is down.
+/// What the pointer does over the rows: it goes down in the gutter or on the text, or passes over a row while it is
+/// down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
     Down { shift: bool },
+    Text,
     Over,
 }
 
@@ -614,7 +616,7 @@ impl CodeLines {
         }
         let places: Rc<[(Bounds<Pixels>, usize, usize)]> = seen.sides.iter().map(|side| (side.bounds, side.row, side.side)).collect();
         let at = move |places: &[(Bounds<Pixels>, usize, usize)], position: Point<Pixels>| places.iter().find(|(bounds, ..)| bounds.contains(&position)).map(|(_, row, side)| (*row, *side));
-        let (places_down, gutters, down) = (places.clone(), gutters.clone(), press.clone());
+        let (places_down, gutters, gutters_text, down) = (places.clone(), gutters.clone(), gutters.clone(), press.clone());
         // Before the text's own handler, which would start to select it.
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
             if phase.capture() && event.button == MouseButton::Left && gutters.iter().any(|gutter| gutter.is_hovered(window))
@@ -623,6 +625,14 @@ impl CodeLines {
                 down(Press::Down { shift: event.modifiers.shift }, row, side, window, cx);
                 window.prevent_default();
                 cx.stop_propagation();
+            }
+        });
+        let (places_text, text, on, gutters) = (places.clone(), own.clone(), press.clone(), gutters_text);
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+            if phase.bubble() && event.button == MouseButton::Left && text.is_hovered(window) && !gutters.iter().any(|gutter| gutter.is_hovered(window))
+                && let Some((row, side)) = at(&places_text, event.position)
+            {
+                on(Press::Text, row, side, window, cx);
             }
         });
         let own = own.clone();

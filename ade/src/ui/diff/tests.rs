@@ -171,14 +171,14 @@ fn comments_belong_to_their_scope_and_follow_their_line(cx: &mut TestAppContext)
     let at = comments::Anchor { path: "one.txt".into(), start: 2, end: 2, excerpt: "two".into() };
     cx.update(|cx| comments::add(key.clone(), at, false, "Why a word?", cx));
     open.draw(cx);
-    assert!(cx.update_window(open.window, |_, window, _| window.try_find("comments-bar").is_some()).unwrap());
+    assert!(cx.update_window(open.window, |_, window, _| window.try_find("send-comments").is_some()).unwrap());
     let changed = std::fs::read_to_string(open.repo.path().join("one.txt")).unwrap();
     std::fs::write(open.repo.path().join("one.txt"), format!("zero\n{changed}")).unwrap();
     open.update(cx, |diff, _, cx| diff.refresh_all(cx));
     open.until(cx, |diff, cx| diff.shown(cx).is_some_and(|shown| shown.patch.contains("+zero")));
     open.update(cx, |diff, _, cx| diff.choose(ReviewMode::Git, DiffScope::Staged, None, cx));
     open.until(cx, |diff, cx| diff.shown(cx).is_some());
-    assert!(cx.update_window(open.window, |_, window, _| window.try_find("comments-bar").is_none()).unwrap());
+    assert!(cx.update_window(open.window, |_, window, _| window.try_find("send-comments").is_none()).unwrap());
     assert_eq!(cx.update(|cx| comments::read(&key, cx).len()), 1);
 }
 
