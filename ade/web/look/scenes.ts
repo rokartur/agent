@@ -12,6 +12,8 @@ export type Scene = {
   web?: (page: Page) => Promise<void>;
   gpui?: string[];
   size?: [width: number, height: number];
+  /** The part of the window that is compared. */
+  area?: [x: number, y: number, width: number, height: number];
   /** What `localStorage` holds before the interface reads it. */
   storage?: Record<string, string>;
 };

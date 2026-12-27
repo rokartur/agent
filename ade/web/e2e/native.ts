@@ -5,8 +5,10 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inflateSync } from "node:zlib";
 import type { Page } from "@playwright/test";
+// Playwright brings a PNG reader; its types do not name it.
+// @ts-expect-error -- no types
+import { PNG } from "playwright-core/lib/utilsBundle";
 import type { Page as NativePage } from "./gpui/page";
 
 const native = (page: Page) => page as unknown as NativePage;
@@ -36,52 +38,17 @@ export async function painted(page: Page) {
   try {
     const path = join(folder, "window.png");
     await page.screenshot({ path });
-    const { width, height, channels, bytes } = decode(readFileSync(path));
+    const { width, height, data } = PNG.sync.read(readFileSync(path)) as { width: number; height: number; data: Buffer };
     const size = (await native(page).tree()).shown.size;
     return (x: number, y: number) => {
       const column = Math.min(width - 1, Math.max(0, Math.round((x * width) / size[0])));
       const row = Math.min(height - 1, Math.max(0, Math.round((y * height) / size[1])));
-      const at = (row * width + column) * channels;
-      return [bytes[at], bytes[at + 1], bytes[at + 2]] as const;
+      const at = (row * width + column) * 4;
+      return [data[at], data[at + 1], data[at + 2]] as const;
     };
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
-}
-
-/** A PNG of 8 bits a channel, with or without transparency, as the app writes its picture. */
-function decode(file: Buffer) {
-  let [width, height, channels] = [0, 0, 0];
-  const parts: Buffer[] = [];
-  for (let at = 8; at < file.length;) {
-    const length = file.readUInt32BE(at);
-    const kind = file.toString("latin1", at + 4, at + 8);
-    const data = file.subarray(at + 8, at + 8 + length);
-    if (kind === "IHDR") {
-      width = data.readUInt32BE(0);
-      height = data.readUInt32BE(4);
-      channels = { 2: 3, 6: 4 }[data[9]] ?? 0;
-      if (data[8] !== 8 || !channels || data[12]) throw new Error("a picture in another form");
-    } else if (kind === "IDAT") parts.push(data);
-    at += length + 12;
-  }
-  const lines = inflateSync(Buffer.concat(parts));
-  const stride = width * channels;
-  const bytes = Buffer.alloc(stride * height);
-  for (let row = 0; row < height; row++) {
-    const filter = lines[row * (stride + 1)];
-    for (let at = 0; at < stride; at++) {
-      const left = at < channels ? 0 : bytes[row * stride + at - channels];
-      const up = row ? bytes[(row - 1) * stride + at] : 0;
-      const corner = row && at >= channels ? bytes[(row - 1) * stride + at - channels] : 0;
-      const guess = left + up - corner;
-      const [a, b, c] = [Math.abs(guess - left), Math.abs(guess - up), Math.abs(guess - corner)];
-      const near = a <= b && a <= c ? left : b <= c ? up : corner;
-      const before = [0, left, up, (left + up) >> 1, near][filter];
-      bytes[row * stride + at] = lines[row * (stride + 1) + 1 + at] + before;
-    }
-  }
-  return { width, height, channels, bytes };
 }
 
 /** An address of this computer that a preview must never fetch, and what was fetched from it. */
