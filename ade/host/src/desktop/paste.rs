@@ -28,7 +28,7 @@ impl PrimaryPaste {
         PrimaryPaste { reading: Mutex::new(reading), enabled }
     }
 
-    /// The setting, waiting for the read that `detect` started: the page never sees a provisional value.
+    /// The setting, waiting for the read that `detect` started: the window never sees a provisional value.
     pub fn enabled(&self) -> bool {
         *self.enabled.get_or_init(|| self.reading.lock().unwrap().take().and_then(|reading| reading.join().ok()).unwrap_or(true))
     }

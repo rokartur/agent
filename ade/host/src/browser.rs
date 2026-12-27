@@ -48,7 +48,7 @@ const MAX_ZOOM: f64 = 5.;
 /// The longest side a page is laid out at: the largest viewport the window offers, at the largest zoom.
 const MAX_VIEWPORT_SIDE: f64 = 3840. * MAX_ZOOM;
 
-/// The window's page hears about its tabs on these events; each payload names its tab.
+/// The window hears about its tabs on these events; each payload names its tab.
 pub const STATE_EVENT: &str = "browser-state";
 pub const PICK_EVENT: &str = "browser-pick";
 pub const KEY_EVENT: &str = "browser-key";
@@ -92,7 +92,7 @@ struct Tab {
     agent: Option<Arc<automation::AgentTab>>,
 }
 
-/// What the window's page shows of a tab.
+/// What the window shows of a tab.
 #[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserState {
@@ -436,7 +436,7 @@ async fn open_tab(webview: Window, id: String, address: BrowserAddress, bounds: 
     // The first page takes it when it commits, as every later one does.
     inner.view.zoom = zoom.map_or(1., zoom_of);
     let (events, receiver) = async_channel::unbounded();
-    let tab = Arc::new(Tab { id: id.clone(), label: label.clone(), window: window.clone(), policy: policy.clone(), profile, inner: Mutex::new(inner), cdp: Cdp::default(), events: receiver, agent });
+    let tab = Arc::new(Tab { id: id.clone(), label: label.clone(), window: window.clone(), policy, profile, inner: Mutex::new(inner), cdp: Cdp::default(), events: receiver, agent });
     browsers.tabs.lock().unwrap().insert(label.clone(), tab.clone());
     let created = match spec(&app, &tab, url, bounds, events) {
         Ok(spec) => View::open(&app, spec).await,
@@ -1024,7 +1024,7 @@ pub async fn browser_profile_clear(webview: Window, browsers: State<'_, Browsers
             clear_cookies(&tab, &child).await?;
             clear_cache(&tab, &child).await?;
         }
-        // Chromium may hold what the profile's tabs left, or the profile is one that is not deleted whole: the default
+        // The web view may hold what the profile's tabs left, or the profile is one that is not deleted whole: the default
         // one, or one that stays.
         _ if held || !remove => {
             // No tab ever opened in it, so nothing is kept there.
@@ -1036,7 +1036,7 @@ pub async fn browser_profile_clear(webview: Window, browsers: State<'_, Browsers
             }
             clear_closed_profile(&webview, &profile).await?;
         }
-        // Removed, and Chromium does not hold it: its directory goes whole.
+        // Removed, and no web view holds it: its directory goes whole.
         _ => {}
     }
     swept(&app, &root, &browsers.loaded.lock().unwrap())
@@ -1220,7 +1220,7 @@ pub fn browser_forget(store: State<Mutex<Store>>, url: Option<String>) -> Result
 mod tests {
     use super::*;
 
-    /// The types the window's page sends and hears, registered as `ipc.rs` registers its own for `bindings.ts`: each
+    /// The types the window sends and hears, registered as `ipc.rs` registers its own for `bindings.ts`: each
     /// exports under a name of its own.
     #[test]
     fn the_ipc_types_export_to_typescript() {

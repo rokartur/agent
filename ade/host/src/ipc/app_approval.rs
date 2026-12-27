@@ -34,7 +34,7 @@ pub(super) enum Ended {
     TimedOut,
 }
 
-/// Takes an answer; an error goes back to the page, and the request stays open.
+/// Takes an answer; an error goes back to the window, and the request stays open.
 type Take = Box<dyn FnMut(&Value) -> Result<(), String> + Send>;
 
 fn waiting() -> &'static Mutex<HashMap<String, Take>> {

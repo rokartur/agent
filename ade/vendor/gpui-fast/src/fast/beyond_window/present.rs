@@ -63,6 +63,7 @@ pub(crate) fn present_popups(window: &mut Window) -> Option<Vec<Range<usize>>> {
     let scale = window.scale_factor();
     // Agent's change: how large the interface is drawn.
     let own = window.interface_scale;
+    let platform = |bounds: Bounds<Pixels>| bounds.map(|side| side * own);
     let scene = &window.rendered_frame.scene;
     let host = window.platform_window.popup_host()?;
     let mut drawn = BTreeMap::<u32, Vec<Range<usize>>>::new();
@@ -168,16 +169,16 @@ pub(crate) fn present_popups(window: &mut Window) -> Option<Vec<Range<usize>>> {
             &PopupFrame {
                 id,
                 parent,
-                bounds: window.platform_bounds(bounds),
+                bounds: platform(bounds),
                 input_regions: input_regions(&window.rendered_frame, band, bounds)
                     .into_iter()
-                    .map(|region| window.platform_bounds(region))
+                    .map(platform)
                     .collect(),
                 anchored: anchored.map(|anchored| super::AnchoredPlacement {
-                    target: window.platform_bounds(anchored.target),
+                    target: platform(anchored.target),
                     offset: anchored.offset.map(|side| side * own),
                     shift: shift.map(|side| side * own),
-                    bounds: window.platform_bounds(anchored.bounds),
+                    bounds: platform(anchored.bounds),
                     ..anchored
                 }),
             },

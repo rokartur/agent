@@ -66,7 +66,9 @@ impl Servers {
     /// None until the first look ends.
     pub fn list(&self, cx: &App) -> Option<Vec<Server>> {
         match &self.source {
-            Source::Local(held) => held.data(cx).map(|list| list.iter().map(|server| Server { port: server.port, command: server.command.clone() }).collect()).or_else(|| held.error(cx).map(|_| Vec::new())),
+            Source::Local(held) => {
+                held.data(cx).map(|list| list.iter().map(|server| Server { port: server.port, command: server.command.clone() }).collect()).or_else(|| held.error(cx).map(|_| Vec::new()))
+            }
             Source::Remote(host, held) => {
                 let ports = held.data(cx).map(|ports| ports.items.iter().map(|item| Server { port: item.local, command: format!("{host}:{}", item.port) }).collect());
                 ports.or_else(|| held.error(cx).map(|_| Vec::new()))

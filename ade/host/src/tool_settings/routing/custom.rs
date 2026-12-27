@@ -113,7 +113,7 @@ pub(super) fn read(settings: &Value) -> CliCustomProviders {
     CliCustomProviders { providers, hidden }
 }
 
-/// Fixed destination only, so the webview cannot request any other local file.
+/// Fixed destination only, so the window cannot request any other local file.
 pub(super) fn editable_path(home: &Path) -> Result<PathBuf, String> {
     let path = settings_path(home);
     files::locked(&path, || match std::fs::symlink_metadata(&path) {

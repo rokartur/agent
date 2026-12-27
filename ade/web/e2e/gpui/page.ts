@@ -535,6 +535,11 @@ export class Locator extends Queries {
     else await this.owner.keyboard.press("Backspace");
   }
 
+  async selectText(options: Timeout = {}) {
+    await this.focusIn(options);
+    await this.owner.keyboard.press("ControlOrMeta+a");
+  }
+
   async clear(options: Timeout = {}) {
     await this.fill("", options);
   }
@@ -673,6 +678,20 @@ export class Locator extends Queries {
       (root) => this.find(root).find((node) => node.index === index) ?? this.find(root)[0],
       arg,
     );
+  }
+
+  /** What to ask later whether it is still there. The view that draws it is what lives on in the app: an id of its own. */
+  async elementHandle(options: Timeout = {}) {
+    let node: Node | null = await this.ready(options, () => null);
+    while (node && !/^view-\d+$/.test(node.raw.id ?? "")) node = node.parent;
+    if (!node) throw new Unsupported(`${this.what}.elementHandle: no view draws it`);
+    const id = node.raw.id!;
+    return {
+      evaluate: async (script: (element: { isConnected: boolean }) => unknown) => {
+        const tree = await this.owner.tree();
+        return script({ isConnected: [...tree.within()].some((other) => other.raw.id === id) });
+      },
+    };
   }
 
   evaluateAll(script: unknown, arg?: unknown) {

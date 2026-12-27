@@ -32,6 +32,8 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
 - `Window::set_interface_scale` draws a window's interface larger or smaller than the platform's pixels, as a browser
   zooms a page; places and events are turned over where they pass between the two (`gpui-fast/src/fast/scaled.rs`,
   `src/window.rs`, `src/platform.rs`, `src/fast/beyond_window`);
+- with nothing focused, keys and modifier changes go to the element with the key context `Body`, as a page's go to its
+  body, not to the root of the tree above it (`gpui-fast/src/window.rs`, `src/key_dispatch.rs`);
 - `Window::inspect` records what a frame drew, and `.data(name, value)` names an element there, for the end to end tests (`gpui-fast/src/window/inspected.rs`,
   `src/element.rs`, `src/elements/div.rs`, `src/fast/text.rs`).
 

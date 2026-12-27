@@ -155,7 +155,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             // As the system drags them in: over the window, then dropped at the point. `drag` stops halfway, without
             // paths the drag leaves the window again.
             let paths: Vec<std::path::PathBuf> = arg(&request, "paths").unwrap_or_default();
-            let (x, y) = arg(&request, "at").unwrap_or_default();
+            let (x, y): (f32, f32) = arg(&request, "at").unwrap_or_default();
             let position = point(px(x / grown(cx)), px(y / grown(cx)));
             let mut steps = vec![FileDropEvent::Exited];
             if !paths.is_empty() {
@@ -191,7 +191,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             cx.defer(move |cx| reply(probe::click(&name, x, y, cx).map(|()| Value::Null).ok_or_else(|| "no such page".into())));
         }
         Some("pinch") => {
-            let (x, y, by) = arg(&request, "at").unwrap_or_default();
+            let (x, y, by): (f32, f32, f32) = arg(&request, "at").unwrap_or_default();
             reply(in_window(&label, cx, |window, cx| {
                 let position = point(px(x / grown(cx)), px(y / grown(cx)));
                 for (delta, phase) in [(0., TouchPhase::Started), (by, TouchPhase::Moved), (0., TouchPhase::Ended)] {

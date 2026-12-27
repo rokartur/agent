@@ -219,7 +219,7 @@ fn draw(this: &Rc<SessionAccounts>, shown: &Entity<Shown>, window: &mut Window, 
         .flex()
         .flex_col()
         .gap(px(8.))
-        .child(plain(&filter.read(cx).input.clone(), "Filter accounts", cx))
+        .child(plain(&filter.read(cx).input.clone(), "Filter accounts", cx).search())
         .child(ScrollArea::plain("accounts", ScrollbarAxis::Vertical).track_scroll(&scroll).max_h(window.viewport_size().height * 0.42).children(list).children(none))
         .child(status(said))
         .children(failed.map(|words| div().id("failed").role(Role::Alert).aria_label(words.clone()).child(words)))

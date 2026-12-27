@@ -1,5 +1,5 @@
 //! A device's screen for one panel: a thread that reads the screen and sends each new image, until the panel stops
-//! it, its window closes or the page stops listening. Nothing runs for a device no panel shows, and stopping a
+//! it, its window closes or the window stops listening. Nothing runs for a device no panel shows, and stopping a
 //! stream never touches the device itself.
 //!
 //! Pace: right after input as fast as the device tool reads (a simulator's JPEG takes about 0.1 s, `screencap` about
@@ -18,11 +18,11 @@ const BUSY: Duration = Duration::from_secs(3);
 const QUIET: Duration = Duration::from_secs(10);
 
 /// What a stream asks of its device and tells its panel. The app's implementation reads the device and sends over
-/// the page's channels; the tests' records what it is asked.
+/// the window's channels; the tests' records what it is asked.
 pub trait Pump: Send + 'static {
     /// The screen now, as a PNG or JPEG.
     fn read(&mut self) -> Result<Vec<u8>, String>;
-    /// False when the page no longer listens.
+    /// False when the window no longer listens.
     fn frame(&mut self, bytes: Vec<u8>) -> bool;
     fn event(&mut self, event: super::model::StreamEvent) -> bool;
     /// The screen's size changed, for the input that follows.

@@ -1,6 +1,6 @@
 //! The Tools drawer: device settings, location, permissions, links, apps and push notifications, as T3 Code's
 //! `DeviceActions.ts` maps them to `simctl` and `adb`. An action a device cannot take is missing from
-//! `supports`, so the page hides it, and refused here when asked anyway.
+//! `supports`, so the window hides it, and refused here when asked anyway.
 //!
 //! T3 Code reaches a few more iOS settings (VoiceOver, Reduce Motion, Liquid Glass, color filters, notification
 //! permission) through a helper of its device hub that runs inside the simulator; without it they are not offered.

@@ -7789,6 +7789,9 @@ impl Window {
                     .dispatch_tree
                     .focusable_node_id(focus_id)
             })
+            // Agent's change: with nothing focused, keys go to the element with the key context `Body`, as a page's go to
+            // its body, and through it to what is around it.
+            .or_else(|| self.rendered_frame.dispatch_tree.body_node_id())
             .unwrap_or_else(|| self.rendered_frame.dispatch_tree.root_node_id())
     }
 

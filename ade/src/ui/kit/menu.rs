@@ -140,6 +140,7 @@ impl Styled for Item {
 enum Row {
     Item(Item),
     Submenu(Item, Build),
+    Beside(Item, Item, Build),
     Label(SharedString),
     Separator,
     Other(AnyElement),
@@ -170,6 +171,13 @@ impl Items {
     /// it or the right arrow opens the other menu.
     pub fn submenu(mut self, item: Item, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static) -> Items {
         self.rows.push(Row::Submenu(item, Rc::new(content)));
+        self
+    }
+
+    /// A row and beside it on its line another, only a chevron, that opens a menu of its own. The name of the second is
+    /// what a screen reader says.
+    pub fn beside(mut self, item: Item, opener: Item, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static) -> Items {
+        self.rows.push(Row::Beside(item, opener.gap(px(0.)).pr(px(12.)).child(div()), Rc::new(content)));
         self
     }
 
@@ -576,11 +584,12 @@ impl Tree {
 pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: Bounds<Pixels>, opacity: f32, window: &mut Window, cx: &mut App) -> AnyElement {
     let Items { rows, style } = content(Items::new(), window, cx);
     let dress = tree.read(cx).dress;
-    let learned = rows.iter().enumerate().filter_map(|(child, row)| match row {
-        Row::Item(item) | Row::Submenu(item, _) => {
-            Some(Does { name: item.name.clone(), disabled: item.disabled, submenu: matches!(row, Row::Submenu(..)), stays: item.stays, select: item.select.clone(), child })
-        }
-        _ => None,
+    let does = |item: &Item, submenu: bool, child: usize| Does { name: item.name.clone(), disabled: item.disabled, submenu, stays: item.stays, select: item.select.clone(), child };
+    let learned = rows.iter().enumerate().flat_map(|(child, row)| match row {
+        Row::Item(item) => vec![does(item, false, child)],
+        Row::Submenu(item, _) => vec![does(item, true, child)],
+        Row::Beside(item, opener, _) => vec![does(item, false, child), does(opener, true, child)],
+        _ => Vec::new(),
     });
     let learned = learned.collect();
     tree.update(cx, |tree, cx| tree.learn(depth, learned, window, cx));
@@ -625,6 +634,11 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
             Row::Submenu(item, content) => {
                 index += 1;
                 draw(tree, depth, index - 1, item, Some(content), cx)
+            }
+            Row::Beside(item, opener, content) => {
+                index += 2;
+                let item = div().flex_1().min_w_0().child(draw(tree, depth, index - 2, item, None, cx));
+                div().relative().flex().flex_none().items_center().child(item).child(draw(tree, depth, index - 1, opener, Some(content), cx)).into_any_element()
             }
             Row::Label(label) => text(div(), 400, 12., 16.).flex_none().px(px(8.)).pt(px(6.)).pb(px(4.)).text_color(muted).child(label).into_any_element(),
             Row::Separator => div().flex_none().mx(px(-4.)).my(px(4.)).h(px(1.)).bg(line).into_any_element(),

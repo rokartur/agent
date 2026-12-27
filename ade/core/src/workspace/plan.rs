@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::*;
 
-/// Where a new session works, as the page names it.
+/// Where a new session works, as the window names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
@@ -19,7 +19,7 @@ pub enum Mode {
     Existing,
 }
 
-/// The mode the page picked, with what it needs.
+/// The mode the window picked, with what it needs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "mode", rename_all = "snake_case")]
@@ -111,7 +111,7 @@ pub struct Options {
     pub start_from: String,
     pub branch_prefix: String,
     pub default_mode: Mode,
-    /// The modes the page offers, in the order `mod+shift+x` cycles them.
+    /// The modes the window offers, in the order `mod+shift+x` cycles them.
     pub modes: Vec<Mode>,
     pub existing: Vec<ExistingWorktree>,
     /// The repositories of a folder that holds several; empty when the folder is one repository.
@@ -136,7 +136,7 @@ impl Options {
     }
 }
 
-/// The choices for `project`: never an error, so the page always has something to show. A folder that cannot start a
+/// The choices for `project`: never an error, so the window always has something to show. A folder that cannot start a
 /// worktree says why and offers the local mode alone.
 pub fn options(root: &Path, project: &Path, layers: &Layers, busy: &[PathBuf]) -> Options {
     if !project.is_dir() {
@@ -321,7 +321,7 @@ fn list_existing(root: &Path, repo: &Path, busy: &[PathBuf]) -> Vec<ExistingWork
     worktrees
 }
 
-/// The existing worktree at `path`, only when git lists it for `repo`: the page never names a folder to work in.
+/// The existing worktree at `path`, only when git lists it for `repo`: the window never names a folder to work in.
 pub fn existing(root: &Path, repo: &Path, path: &Path, busy: &[PathBuf]) -> Result<ExistingWorktree, String> {
     let listed = list_existing(root, repo, busy);
     let found = listed.into_iter().find(|worktree| same_dir(Path::new(&worktree.path), path) || Path::new(&worktree.path) == path);

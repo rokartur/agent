@@ -313,7 +313,7 @@ fn link(source: &Path, link: &Path) -> Result<(), String> {
 }
 
 /// The layout in `folder` as it is on disk: for each repository of `project`, its worktrees under `folder` that Agent
-/// made. The page names the folder; nothing else it says is believed. Only a folder under `<root>/worktrees/<project>`.
+/// made. The window names the folder; nothing else it says is believed. Only a folder under `<root>/worktrees/<project>`.
 pub fn load(root: &Path, project: &Path, folder: &Path) -> Result<Layout, String> {
     load_with_layers(root, project, folder, &Layers::default())
 }

@@ -17,7 +17,7 @@ use std::sync::Arc;
 use base64::Engine as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, FontWeight, GlobalElementId, Hsla, Image, ImageFormat, ImageSource, InspectorElementId, LayoutId, Pixels, SharedString, Style,
+    AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, Font, FontWeight, GlobalElementId, Hsla, Image, ImageFormat, ImageSource, InspectorElementId, LayoutId, Pixels, SharedString, Style,
     Window, canvas, div, img, px, relative, size,
 };
 
