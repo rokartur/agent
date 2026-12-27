@@ -161,11 +161,20 @@ pub struct Table {
 impl RenderOnce for Table {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let last = self.columns.len() - 1;
-        let around = |at: usize| if at == 0 { EDGE } else if at == last { BETWEEN + EDGE } else { BETWEEN };
+        let around = |at: usize| {
+            if at == 0 {
+                EDGE
+            } else if at == last {
+                BETWEEN + EDGE
+            } else {
+                BETWEEN
+            }
+        };
         let code = look(cx).mono.clone();
         let font = |mono: bool, window: &Window| gpui_kit::Font { features: tabular(), ..if mono { code.clone() } else { window.text_style().font() } };
         let color = look(cx).foreground;
-        let measure = |text: &SharedString, size: f32, mono: bool, window: &Window| f32::from(label::width(text.clone(), 0., &label::styled(window, font(mono, window), 400, size, color), window)).ceil();
+        let measure =
+            |text: &SharedString, size: f32, mono: bool, window: &Window| f32::from(label::width(text.clone(), 0., &label::styled(window, font(mono, window), 400, size, color), window)).ceil();
         let natural: Vec<f32> = self
             .columns
             .iter()
@@ -195,8 +204,16 @@ impl RenderOnce for Table {
         let rows = self.rows.into_iter().enumerate().map(|(row, cells)| {
             let name = cells.iter().map(|cell| cell.text.as_ref()).collect::<Vec<_>>().join(", ");
             let hover = look.surface_muted;
-            text(div(), 400, 14., 20.).id(("row", row)).role(Role::Row).aria_label(name).flex().w(px(whole)).border_b_1().border_color(fade(look.border, 0.5)).hover(move |style| style.bg(hover)).children(
-                cells.into_iter().enumerate().map(|(at, of)| {
+            text(div(), 400, 14., 20.)
+                .id(("row", row))
+                .role(Role::Row)
+                .aria_label(name)
+                .flex()
+                .w(px(whole))
+                .border_b_1()
+                .border_color(fade(look.border, 0.5))
+                .hover(move |style| style.bg(hover))
+                .children(cells.into_iter().enumerate().map(|(at, of)| {
                     let mark = of.mark.map(|provider| mark(&provider, 16., cx));
                     cell(at, self.columns[at].right)
                         .font_features(tabular())
@@ -204,8 +221,7 @@ impl RenderOnce for Table {
                         .when(of.mono, |cell| cell.font_family(look.mono.family.clone()))
                         .children(mark)
                         .child(of.text)
-                }),
-            )
+                }))
         });
         let sideways = gpui_kit::base::ScrollbarAxis::Horizontal;
         let down = gpui_kit::base::ScrollbarAxis::Vertical;

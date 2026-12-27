@@ -178,7 +178,9 @@ fn diagnostics_hold_what_was_found_and_no_variables_value() {
     let step = |name: &str, ok, detail: &str| Step { name: name.into(), ok, detail: detail.into() };
     let found = ProviderStatus { steps: vec![step("Program", true, "~/.local/bin/codex"), step("Start", false, "exited with 1: [secret]")], ..status() };
     let text = diagnostics(&entry, Some(&found));
-    for line in ["Codex (codex, T3 codex)", "Program: ~/.local/bin/codex", "Account: work", "ok   Program: ~/.local/bin/codex", "fail Start: exited with 1: [secret]", "Checked: 2026-12-24T11:57:00.000Z"] {
+    for line in
+        ["Codex (codex, T3 codex)", "Program: ~/.local/bin/codex", "Account: work", "ok   Program: ~/.local/bin/codex", "fail Start: exited with 1: [secret]", "Checked: 2026-12-24T11:57:00.000Z"]
+    {
         assert!(text.lines().any(|found| found == line), "{line} in {text}");
     }
     assert!(!text.contains("ANTHROPIC_API_KEY"));

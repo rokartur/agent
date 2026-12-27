@@ -11,10 +11,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Task, Window, div, px};
 use serde::Deserialize;
 
-use super::account_limits::{bars, peak, rules, switch_percent, usage_note};
 use super::Account as Mode;
+use super::account_limits::{bars, peak, rules, switch_percent, usage_note};
 use super::device;
 use super::parts::{Told, card, field, mask, put, quiet, read, small, text_in, titled, typed};
+use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
@@ -25,13 +26,10 @@ use crate::ui::kit::input::Input;
 use crate::ui::kit::menu::{Align, Item, Menu};
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::{focus_ring, focus_visible};
-use crate::ui::settings::forms::Draft;
+use crate::ui::settings::forms::{Draft, Submit};
 use crate::ui::settings::layout::{Work, follow};
 use crate::ui::settings::limits::{self, Group, ROUTING};
 use crate::ui::terminal::sign_in;
-use crate::host;
-
-
 
 const ACCOUNTS: &str = "device-accounts";
 const USAGE: &str = "account-usage/";
@@ -203,7 +201,11 @@ pub fn accounts(locked: bool, installed: bool, changed: Rc<dyn Fn(&mut App)>, wi
     let asked = limits.as_ref().filter(|_| !locked && installed && !list.is_empty()).map(|limits| {
         let of = ["start_on", "switch_at_percent", "switch_at", "defaults"].map(|field| limits.data[field].to_string()).join("\n");
         let names: Vec<String> = list.iter().map(|account| format!("{}/{}/{}", account.provider, account.name, account.key)).collect();
-        query::query(format!("{USAGE}{of}\n{}", names.join("\n")), |app| async move { read::<Vec<Usage>>(serde_json::to_value(account_usage(app.state()).await?).map_err(|error| error.to_string())?) }, cx)
+        query::query(
+            format!("{USAGE}{of}\n{}", names.join("\n")),
+            |app| async move { read::<Vec<Usage>>(serde_json::to_value(account_usage(app.state()).await?).map_err(|error| error.to_string())?) },
+            cx,
+        )
     });
     if let Some(asked) = &asked {
         follow(asked, window, cx);
@@ -500,7 +502,7 @@ fn key_form(view: &Accounts, busy: bool, save: &Save, adding: &Entity<bool>, win
     };
     for draft in [&name, &key] {
         let submit = submit.clone();
-        Draft::on_submit(draft, ready.then(|| Rc::new(move |_: String, _: &mut Window, cx: &mut App| submit(cx)) as Rc<dyn Fn(String, &mut Window, &mut App)>), cx);
+        Draft::on_submit(draft, ready.then(|| Rc::new(move |_: String, _: &mut Window, cx: &mut App| submit(cx)) as Submit), cx);
     }
     let (border, ground) = (crate::look::fade(look(cx).border, 0.6), look(cx).surface);
     let options = view.keys.iter().map(|id| Choice::new(id.clone(), key_provider(id).to_string())).collect::<Vec<_>>();
@@ -526,7 +528,11 @@ fn key_form(view: &Accounts, busy: bool, save: &Save, adding: &Entity<bool>, win
             let words = format!("{name_now} already exists. Save again to replace its key.");
             text(div(), 400, 12., 16.).id("replaces").role(Role::Alert).aria_label(words.clone()).child(words)
         }))
-        .child(div().flex().child(small("save key", if asks { "Replace key" } else { "Save API key" }, Variant::Primary).size_of(Size::Sm).loading(busy).disabled(!ready).on_click(move |_, _, cx| submit(cx))))
+        .child(
+            div()
+                .flex()
+                .child(small("save key", if asks { "Replace key" } else { "Save API key" }, Variant::Primary).size_of(Size::Sm).loading(busy).disabled(!ready).on_click(move |_, _, cx| submit(cx))),
+        )
         .into_any_element()
 }
 

@@ -1,6 +1,7 @@
 //! Update only global npm packages that own an enabled provider's active executable.
 //! A project cannot opt into automatic updates or supply package names, programs or flags.
 use super::{Probes, catalog, probe};
+use crate::shell::AppHandle;
 use ade_core::{
     sidebar::Status,
     store::{Store, now_ms},
@@ -11,7 +12,6 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
-use crate::shell::AppHandle;
 
 const PACKAGES: &[(&str, &str, &str)] = &[
     ("codex", "codex", "@openai/codex"),

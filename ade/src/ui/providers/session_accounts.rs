@@ -24,14 +24,17 @@ pub struct Ran {
     pub error: SharedString,
 }
 
+type Labels = Rc<dyn Fn(&App) -> HashMap<String, String>>;
+type Run = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+
 pub struct SessionAccounts {
     pub session: String,
     pub reply: Rc<SessionReply>,
     /// What stands after an account's line, by its command; what plugins name there changes while the dialog is open.
-    pub labels: Rc<dyn Fn(&App) -> HashMap<String, String>>,
+    pub labels: Labels,
     pub ran: Entity<Ran>,
     /// Picks an account with its command.
-    pub run: Rc<dyn Fn(&str, &mut Window, &mut App)>,
+    pub run: Run,
 }
 
 #[derive(Default)]

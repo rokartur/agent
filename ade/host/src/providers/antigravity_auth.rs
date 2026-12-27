@@ -1,13 +1,13 @@
 //! Device-selected Antigravity authentication. Never accept a raw API key
 //! or put a resolved key on a command line, in a settings file or an IPC reply.
 use super::{AuthAction, Probes, TerminalCommand, accounts, antigravity, config};
+use crate::shell::State;
 use ade_core::{agents, store::Store};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use crate::shell::State;
 
 pub(crate) mod context;
 pub mod usage;

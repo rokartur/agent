@@ -17,7 +17,7 @@ use crate::ui::kit::dialog::{Dialog, Header, body};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::segmented_control::SegmentedControl;
 use crate::ui::kit::switch::Switch;
-use crate::ui::settings::forms::{Draft, starts_at};
+use crate::ui::settings::forms::{Act, Draft, Submit, starts_at};
 use crate::ui::settings::layout::{Frame, follow, narrower};
 use crate::ui::settings::limits::{self, Group, routing, saving};
 
@@ -129,7 +129,7 @@ fn show(panel: Panel, asking: &Entity<bool>, window: &mut Window, cx: &mut App) 
     .open(window, cx);
 }
 
-fn value_form(panel: Panel, data: &Value, off: bool, close: Rc<dyn Fn(&mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn value_form(panel: Panel, data: &Value, off: bool, close: Act, window: &mut Window, cx: &mut App) -> AnyElement {
     let secret = panel == Panel::Token;
     // The first answer only: a form is not written over while it is typed in.
     let stored = window.use_keyed_state("stored", cx, |_, _| if secret { String::new() } else { data["url"].as_str().unwrap_or_default().to_string() }).read(cx).clone();
@@ -137,7 +137,7 @@ fn value_form(panel: Panel, data: &Value, off: bool, close: Rc<dyn Fn(&mut Windo
     if secret {
         mask(&draft, window, cx);
     }
-    let submit: Rc<dyn Fn(String, &mut Window, &mut App)> = Rc::new(move |value, window, cx| {
+    let submit: Submit = Rc::new(move |value, window, cx| {
         let edit = if secret { RoutingEdit::Token { value } } else { RoutingEdit::Url { value } };
         let (kept, close) = (limits::save(PART, edit, |_| {}, cx), close.clone());
         window

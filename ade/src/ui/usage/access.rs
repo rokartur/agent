@@ -121,7 +121,11 @@ impl Access {
         let saving = self.saving.is_some();
         let none = agents.iter().all(|agent| self.declined.contains(&agent.agent));
         let toggle = cx.listener(|this, (agent, on): &(UsageAgent, bool), _, cx| {
-            if *on { this.declined.remove(agent) } else { this.declined.insert(*agent) };
+            if *on {
+                this.declined.remove(agent)
+            } else {
+                this.declined.insert(*agent)
+            };
             cx.notify();
         });
         let answer = |allow: bool| {
@@ -180,16 +184,7 @@ fn rows(agents: Vec<(UsageAccessAgent, bool)>, off: bool, toggle: Toggle, cx: &A
             .py(px(12.))
             .when(at > 0, |row| row.border_t_1().border_color(look.border))
             .child(mark(of.key(), 16., cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .child(text(div(), 500, 14., 20.).truncate().child(agent.label.clone()))
-                    .child(small(agent.reads.clone(), cx)),
-            )
+            .child(div().flex().flex_col().flex_1().min_w_0().gap(px(2.)).child(text(div(), 500, 14., 20.).truncate().child(agent.label.clone())).child(small(agent.reads.clone(), cx)))
             .child(Switch::new(SharedString::from(agent.label.clone()), on).name(agent.label).disabled(off).on_change(move |on, window, cx| toggle(of, on, window, cx)))
     });
     div().flex().flex_col().overflow_hidden().rounded(radius::XL).border_1().border_color(look.border).bg(look.surface).children(rows)

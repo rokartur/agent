@@ -1,5 +1,6 @@
 //! fx backend probes use process-local overrides. Do not write the shared CLI profile.
 use super::{Model, TerminalCommand, catalog, config, probe};
+use crate::shell::State;
 use ade_core::{
     agents::FxSession,
     event::{Choice, Command},
@@ -10,7 +11,6 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use crate::shell::State;
 
 pub(super) fn supports(v: &str, patch: u32) -> bool {
     let mut v = v.trim().trim_start_matches('v').split('.').map(|s| s.parse::<u32>());

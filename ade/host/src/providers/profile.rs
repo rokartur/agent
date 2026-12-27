@@ -1,11 +1,11 @@
 //! Manual configuration belongs to this device. A checked-out project cannot supply the profile.
 use super::{Probes, catalog, config};
+use crate::shell::State;
 use ade_core::{agents, store::Store};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use crate::shell::State;
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
