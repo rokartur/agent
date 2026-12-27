@@ -84,7 +84,30 @@ export function work(home: string) {
     seedSession(home, id, records([prompt(`Work on ${id}`), ...turn({ type: "agent_text", text: "Done." })]));
 }
 
+/** The thread after these lines of the driver, done in the web interface with the same pointer. */
+const at = (...gpui: string[]): Scene => ({
+  seed: work,
+  gpui,
+  web: async (page) => {
+    for (const line of gpui) {
+      const [what, x, y, ...more] = line.split(" ");
+      if (what === "wait") await page.waitForTimeout(Number(x));
+      if (what !== "click") continue;
+      const button = more.includes("right") ? ("right" as const) : ("left" as const);
+      await page.mouse.click(Number(x), Number(y), { button, clickCount: Number(more.find((part) => part.startsWith("count="))?.slice(6) ?? 1) });
+      await page.waitForTimeout(300);
+    }
+  },
+});
+
 export const SCENES: Record<string, Scene> = {
   empty: { seed: () => {} },
   thread: { seed: work },
+  // The window's own parts: what the areas draw in it is in their scenes.
+  panel_menu: at("click 858 26"),
+  tab_menu: at("click 716 26 right"),
+  lane: at("click 1072 26", "click 558 26", "wait 500"),
+  title: at("click 440 26 count=2"),
+  narrow: { ...at(), size: [640, 700] },
+  sheet: { ...at(), size: [900, 700] },
 };

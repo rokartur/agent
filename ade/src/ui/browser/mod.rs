@@ -19,3 +19,8 @@ pub fn watch(_: &mut gpui_kit::Window, _: &mut gpui_kit::App) {}
 
 /// Closes the page of an agent whose tab the user closed.
 pub fn close_agent(_id: String, _: &mut gpui_kit::Window, _: &mut gpui_kit::App) {}
+
+/// Every profile a tab can open in, by id and name: the built-in two, then the user's (`allProfiles`).
+pub fn profiles(_: &gpui_kit::App) -> Vec<(String, gpui_kit::SharedString)> {
+    vec![("default".into(), "Default".into()), ("incognito".into(), "Incognito".into())]
+}

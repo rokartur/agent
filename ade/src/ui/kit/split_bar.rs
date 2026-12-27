@@ -6,10 +6,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::{ElementExt as _, Transition, spring, transition};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton, PathBuilder, Pixels, Point, Role, SharedString, Window, canvas,
-    div, point, px,
-};
+use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton, PathBuilder, Pixels, Point, Role, SharedString, Window, canvas, div, point, px};
 
 use super::button::{Button, Size, Variant};
 use super::{focus_ring, focus_visible, label, motion, part, tabular};
@@ -41,13 +38,7 @@ pub struct SplitBar {
 
 impl SplitBar {
     /// `value` writes a segment's value and the total, `percent` a share, 1 being all.
-    pub fn new(
-        id: impl Into<ElementId>,
-        title: impl Into<SharedString>,
-        segments: Vec<Segment>,
-        value: impl Fn(f64) -> String + 'static,
-        percent: impl Fn(f64) -> String + 'static,
-    ) -> SplitBar {
+    pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>, segments: Vec<Segment>, value: impl Fn(f64) -> String + 'static, percent: impl Fn(f64) -> String + 'static) -> SplitBar {
         SplitBar { id: id.into(), title: title.into(), segments, value: Rc::new(value), percent: Rc::new(percent) }
     }
 }
@@ -227,12 +218,7 @@ fn rolling(id: ElementId, value: f64, written: String, size: f32, line: f32, win
             }
             let glyphs = [at.floor(), at.ceil()].map(|glyph| {
                 let away = glyph - at;
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(px(away * size))
-                    .opacity((1. - 1.2 * away.abs()).max(0.))
-                    .child(SharedString::from((glyph.rem_euclid(10.) as u32).to_string()))
+                div().absolute().left_0().top(px(away * size)).opacity((1. - 1.2 * away.abs()).max(0.)).child(SharedString::from((glyph.rem_euclid(10.) as u32).to_string()))
             });
             div().relative().child(div().opacity(0.).child("0")).children(glyphs).into_any_element()
         })
@@ -338,9 +324,7 @@ impl RenderOnce for SplitBar {
                     .bg(mix(segment.color, strength, look.surface))
                     .opacity(if active.is_some_and(|active| active != index) { 0.5 } else { 1. })
                     .transition_colors(duration::FAST)
-                    .child(
-                        div().absolute().top_0().bottom_0().right_0().w(px(3.)).bg(segment.color).opacity((((end - start) * width - 4.) / 6.).clamp(0., 1.)),
-                    )
+                    .child(div().absolute().top_0().bottom_0().right_0().w(px(3.)).bg(segment.color).opacity((((end - start) * width - 4.) / 6.).clamp(0., 1.)))
                     .when(inside > 0., |bar| {
                         bar.child(
                             div()
@@ -388,17 +372,16 @@ impl RenderOnce for SplitBar {
                         }
                     },
                 );
-                let figure = rolling(part(&id, "figure"), shares[label.index], percent(shares[label.index]), 12., 16.8, window, cx);
-                let words = text(div(), 500, 12., 16.8)
+                let figure = rolling(part(&id, "figure"), shares[label.index], percent(shares[label.index]), 12., 16., window, cx);
+                // 16.8 px high on the web, which puts its texts where 16 do; the engine would round it to 17.
+                let words = text(div(), 500, 12., 16.)
                     .absolute()
                     .top(px(18.))
                     .left(px(x))
                     .flex()
                     .gap(px(4.))
                     .whitespace_nowrap()
-                    .when(label.named, |words| {
-                        words.child(div().font_weight(gpui_kit::FontWeight::NORMAL).text_color(look(cx).text_secondary).child(segment.label.clone()))
-                    })
+                    .when(label.named, |words| words.child(div().font_weight(gpui_kit::FontWeight::NORMAL).text_color(look(cx).text_secondary).child(segment.label.clone())))
                     .child(figure);
                 (line.absolute().size_full(), words)
             })
@@ -431,14 +414,7 @@ impl RenderOnce for SplitBar {
                             .items_center()
                             .gap(px(8.))
                             .text_color(look.text_secondary)
-                            .child(
-                                div()
-                                    .size(px(12.))
-                                    .rounded(radius::SM)
-                                    .border_1()
-                                    .border_color(look.border_strong)
-                                    .when(on, |swatch| swatch.bg(segment.color)),
-                            )
+                            .child(div().size(px(12.)).rounded(radius::SM).border_1().border_color(look.border_strong).when(on, |swatch| swatch.bg(segment.color)))
                             .child(div().when(!on, |name| name.line_through()).child(segment.label.clone())),
                     )
                     .child(div().font_features(tabular()).child(figure));
@@ -540,9 +516,7 @@ impl RenderOnce for SplitBar {
                     })
                     .children(ring),
             )
-            .child(
-                div().relative().mt(px(-10.)).h(px(lane)).overflow_hidden().children(under.into_iter().map(|(line, words)| div().absolute().inset_0().child(line).child(words))),
-            )
+            .child(div().relative().mt(px(-10.)).h(px(lane)).overflow_hidden().children(under.into_iter().map(|(line, words)| div().absolute().inset_0().child(line).child(words))))
             .child(div().id(part(&id, "legend")).role(Role::List).aria_label(format!("{title} segments")).ml(px(-8.)).flex().flex_wrap().gap_x(px(4.)).gap_y(px(2.)).children(legend))
             .child(div().id(part(&id, "said")).role(Role::Status).aria_label(said).absolute().size(px(1.)))
     }
