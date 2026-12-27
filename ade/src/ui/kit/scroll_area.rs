@@ -180,7 +180,10 @@ impl RenderOnce for Scrollbars {
                 let tokens = look(cx);
                 let ink = if tokens.dark { white() } else { black() };
                 let pill = div().absolute().rounded_full().bg(if system { fade(ink, 0.5) } else { fade(tokens.foreground, between((0.3, 0.46))) });
-                let (from, drawn) = (start + measures.trim, size - 2. * measures.trim);
+                // The system begins its thumb at a whole pixel of the screen.
+                let scale = window.scale_factor();
+                let begin = if system { (start * scale).floor() / scale } else { start };
+                let (from, drawn) = (begin + measures.trim, size - 2. * measures.trim);
                 let track = div().id(id("track", "track across")).absolute().occlude().opacity(opacity);
                 // The track the system draws under a wide thumb, with a line at both its sides.
                 let ground = (system && held).then(|| {
