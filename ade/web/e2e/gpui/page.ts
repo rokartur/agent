@@ -973,7 +973,9 @@ export class Page extends Queries {
     await this.locator(selector).waitFor(options);
   }
 
-  async bringToFront() {}
+  async bringToFront() {
+    await this.request("raise");
+  }
 
   /** The main window's view starts anew, from what the app stored. */
   async reload() {
