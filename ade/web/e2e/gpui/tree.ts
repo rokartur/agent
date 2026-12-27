@@ -172,6 +172,11 @@ export class Node {
     return undefined;
   }
 
+  /** How far it is scrolled and can be, `[left, top, most left, most top]`; a field's box tells it for the field. */
+  get scroll() {
+    return this.raw.scroll ?? this.fieldBox?.scroll;
+  }
+
   get description() {
     const box = this.fieldBox;
     return this.raw.description ?? (box?.description || box?.data?.description);
