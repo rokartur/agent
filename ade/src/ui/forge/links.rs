@@ -68,7 +68,7 @@ impl LinkedList {
 
     fn row(&self, link: &ForgeLink, window: &mut Window, cx: &mut Context<LinkedList>) -> AnyElement {
         let (number, kind, pull) = (link.number, kind_of(link), link.kind == "pr");
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let line = |id: String, line: SharedString, color| xs(div()).id(SharedString::from(id)).w_full().text_color(color).child(line);
         let lead: SharedString = format!("{} #{number} ", if pull { "PR" } else { "Issue" }).into();
         let title = SharedString::from(link.title.clone());

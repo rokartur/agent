@@ -12,7 +12,7 @@ use ade_host::shell::AppHandle;
 use ade_host::sidebar::views;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, Role, SharedString, Stateful, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, Entity, Focusable as _, FontWeight, Role, SharedString, Stateful, Subscription, Task, Window, div, px};
 use serde_json::{Map, Value, json};
 
 use super::data;
@@ -300,7 +300,7 @@ impl SourceControl {
                 let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(wanted.clone()));
                 let subscriptions = [
                     cx.subscribe(&state, move |this, _, event, cx| heard(this, event, cx)),
-                    cx.observe_in(&state, window, move |this, state, window, cx| changed(this, state.read(cx).focus_handle(cx).is_focused(window), cx)),
+                    cx.observe_in(&state, window, move |this, state, window, cx| changed(this, state.focus_handle(cx).is_focused(window), cx)),
                 ];
                 (Text::Line(state), subscriptions)
             } else {
@@ -384,7 +384,7 @@ impl SourceControl {
         let known = KNOWN.iter().any(|(_, _, server)| *server == host);
         let id = |part: &str| format!("host-{host}-{part}");
         let name = KNOWN.iter().find(|(id, ..)| *id == provider).map(|(_, name, _)| *name).unwrap_or_default();
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let edit = {
             let host = host.to_string();
             move |settings: &mut ForgeSettings, change: &dyn Fn(&mut ForgeHostSetting)| {

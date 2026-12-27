@@ -80,7 +80,7 @@ impl Artifact {
 
 impl Render for Artifact {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Artifact>) -> impl IntoElement {
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let html = is_html(&self.path);
         let path = SharedString::from(self.path.clone());
         let read = self.read.as_ref().filter(|_| self.open).map(|(read, _)| (read.data(cx).cloned(), read.error(cx).cloned()));

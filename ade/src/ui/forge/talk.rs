@@ -107,23 +107,23 @@ impl Detail {
         }
         let given = given(comment);
         let reacts = can(shown, "reactions");
-        let react = |content: &'static str, remove: bool, cx: &mut Context<Detail>| {
+        let react = |button: Button, content: &'static str, remove: bool, cx: &mut Context<Detail>| {
             let id = id.clone();
-            cx.listener(move |detail: &mut Detail, _: &gpui_kit::ClickEvent, window, cx| detail.act(ForgeAction::React { comment: id.clone(), content: content.into(), remove }, window, cx))
+            button.size_of(Size::Sm).disabled(idle).on_click(cx.listener(move |detail: &mut Detail, _: &gpui_kit::ClickEvent, window, cx| detail.act(ForgeAction::React { comment: id.clone(), content: content.into(), remove }, window, cx)))
         };
         let mut row = xs(div()).id(key).flex().flex_wrap().items_center().gap(px(8.)).text_color(look(cx).text_secondary);
         for each in &given {
             let line = format!("{} {}", each.label, each.count);
             row = if reacts {
                 let variant = if each.mine { Variant::Secondary } else { Variant::Ghost };
-                row.child(Button::new(SharedString::from(format!("given-{}", each.content))).variant(variant).size_of(Size::Sm).label(line).disabled(idle).on_click(react(each.content, each.mine, cx)))
+                row.child(react(Button::new(SharedString::from(format!("given-{}", each.content))).variant(variant).label(line), each.content, each.mine, cx))
             } else {
                 row.child(line)
             };
         }
         if reacts {
             if !given.iter().any(|each| each.content == "+1") {
-                row = row.child(Button::new("thumb").variant(Variant::Ghost).size_of(Size::Sm).label("+1").disabled(idle).on_click(react("+1", false, cx)));
+                row = row.child(react(Button::new("thumb").variant(Variant::Ghost).label("+1"), "+1", false, cx));
             }
             let offered = if shown.provider == "azure-devops" { &REACTIONS[..6] } else { &REACTIONS[..] };
             let choices = [Choice::new("", "React…")].into_iter().chain(offered.iter().map(|(content, label, _)| Choice::new(*content, *label)));
@@ -275,7 +275,7 @@ mod tests {
 
     #[test]
     fn an_event_says_who_did_what() {
-        let event = |kind: &str, author: &str, state: &str, text: &str| ForgeEvent { kind: kind.into(), author: author.into(), state: state.into(), text: text.into(), ..ForgeEvent::default() };
+        let event = |kind: &str, author: &str, state: &str, text: &str| ForgeEvent { kind: kind.into(), author: author.into(), state: state.into(), text: text.into(), at: String::new(), id: String::new() };
         assert_eq!(event_line(&event("review", "ada", "CHANGES_REQUESTED", "Fix it")), "ada reviewed (changes requested): Fix it");
         assert_eq!(event_line(&event("merged", "", "", "")), "Merged");
         assert_eq!(event_line(&event("labeled", "ada", "", "")), "ada labeled");

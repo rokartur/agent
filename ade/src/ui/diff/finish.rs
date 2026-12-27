@@ -86,7 +86,7 @@ fn ask(finish: &Entity<Finish>, window: &mut Window, cx: &mut App) {
     let dialog = Dialog::new(move |dialog, _, cx| {
         let Some((merge, preview)) = shown.read(cx).preview.clone() else { return div() };
         let pending = shown.read(cx).pending.is_some();
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let title = if merge { "Merge and remove worktree?" } else { "Discard worktree?" };
         let told = if preview.threads > 1 { format!("This removes the checkout and archives all {} threads using it.", preview.threads) } else { "This removes the checkout and archives this thread.".into() };
         let mono = mono_family(cx);

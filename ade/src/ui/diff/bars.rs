@@ -83,7 +83,7 @@ impl Diff {
     }
 
     pub(super) fn find_bar(&mut self, window: &mut Window, cx: &mut Context<Diff>) -> AnyElement {
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let none = self.matches.is_empty();
         let counter = match (self.query.read(cx).value().trim().is_empty(), none) {
             (true, _) => String::new(),
@@ -141,7 +141,7 @@ impl Diff {
     }
 
     fn failed(&self, error: SharedString, cx: &mut Context<Diff>) -> AnyElement {
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let back = |id: &'static str, label: &'static str, scope: DiffScope| Button::new(id).size_of(Size::Sm).label(label).on_click(cx.listener(move |diff, _: &ClickEvent, _, cx| diff.choose(diff.mode, scope.clone(), diff.checkout.clone(), cx)));
         let reset = match &self.scope {
             DiffScope::Branch { against: Some(_) } => Some(back("reset", "Compare with start commit", DiffScope::Branch { against: None })),
@@ -165,7 +165,7 @@ impl Diff {
     }
 
     fn no_repository(&self, cx: &mut Context<Diff>) -> AnyElement {
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         sm(div())
             .flex()
             .flex_col()
@@ -241,7 +241,7 @@ impl Diff {
     }
 
     fn mode_bar(&mut self, snapshot: &ReviewSnapshot, window: &mut Window, cx: &mut Context<Diff>) -> AnyElement {
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let git = self.mode == ReviewMode::Git;
         let info = self.info(cx);
         let reach = info.as_ref().map(reach);
@@ -348,7 +348,7 @@ impl Diff {
         if count == 0 {
             return None;
         }
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let problem = comments::problem(&key, cx);
         let send = match (problem.is_some(), count) {
             (true, _) => "Retry send".to_string(),

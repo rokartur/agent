@@ -23,7 +23,7 @@ const METHODS: [(&str, &str, &str); 3] = [("squash", "Squash and merge", "squash
 impl Detail {
     pub fn summary(&self, shown: &ForgeItem, window: &mut Window, cx: &mut Context<Detail>) -> AnyElement {
         let item = &shown.item;
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let mergeable = shown.blocked.is_none() && !is_closed(shown);
         let author = data::text(&item["author"], "login");
         let mut rows = vec![xs(div()).text_color(look.text_secondary).child(format!("{author} wants to merge {} into {}", text(item, "headRefName"), text(item, "baseRefName"))).into_any_element()];
@@ -111,7 +111,7 @@ impl Detail {
         let summary = checks_summary(&shown.checks);
         let (checks, log, busy, session, this) = (shown.checks.clone(), self.log.clone(), self.reading_log.is_some(), self.session.clone(), cx.weak_entity());
         let content = move |window: &mut Window, cx: &mut App| {
-            let look = look(cx).clone();
+            let look = look(cx).tokens.clone();
             let rows: Vec<AnyElement> = checks
                 .into_iter()
                 .enumerate()

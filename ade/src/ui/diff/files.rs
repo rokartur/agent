@@ -82,7 +82,7 @@ impl Diff {
     }
 
     fn file_row(&mut self, file: &FileStatusEntry, staged: bool, window: &mut Window, cx: &mut Context<Diff>) -> AnyElement {
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let busy = self.busy.is_some();
         let id = |part: &str| SharedString::from(format!("{part}-{}-{}", if staged { "staged" } else { "unstaged" }, file.path));
         let letter = |status: &str| if status.trim().is_empty() { "M".to_string() } else { status.trim().to_string() };
@@ -166,7 +166,7 @@ impl Diff {
         if !first && !acts {
             return Empty.into_any_element();
         }
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let mut strip = xs(div()).flex().flex_wrap().items_center().gap(px(6.)).border_t_1().border_color(look.border).bg(fade(look.surface, 0.6)).px(px(12.)).py(px(6.));
         if first {
             strip = strip.children(self.names(file, open, long, &snapshot, window, cx)).child(div().flex_1());
@@ -193,7 +193,7 @@ impl Diff {
 
     /// The file's name, which opens and closes it in the long list, and what is said of it.
     fn names(&mut self, file: &Rc<File>, open: bool, long: bool, snapshot: &ReviewSnapshot, window: &mut Window, cx: &mut Context<Diff>) -> Vec<AnyElement> {
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let path = file.path.to_string();
         let status = snapshot.files.iter().find(|entry| entry.path == path);
         let mono = |words: String| tiny(div()).min_w_0().truncate().font_family(mono_family(cx)).font_weight(FontWeight::MEDIUM).text_color(look.foreground).child(words);
@@ -257,7 +257,7 @@ impl Diff {
     }
 
     fn change_actions(&mut self, path: &str, at: usize, new_start: usize, unstaged: bool, window: &mut Window, cx: &mut Context<Diff>) -> Div {
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let busy = self.busy.is_some();
         let number = at + 1;
         let doubt = Doubt::Change(path.to_string(), at);

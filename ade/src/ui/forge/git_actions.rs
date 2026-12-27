@@ -439,7 +439,7 @@ impl Render for GitActions {
         let offers = git_offers(&now, self.chosen(cx).len());
         let state = self.state.read(cx);
         let locked = state.busy || state.ask.is_some() || self.writing.is_some();
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let mut row = div().flex().flex_wrap().items_center().gap(px(8.));
         for offer in &offers.actions {
             let offer = *offer;

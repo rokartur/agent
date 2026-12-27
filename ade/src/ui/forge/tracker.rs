@@ -266,7 +266,7 @@ impl Issue {
 
 impl Render for Issue {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Issue>) -> impl IntoElement {
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let Some(raw) = self.issue.data(cx).cloned() else {
             return sm(div()).flex_1().text_color(look.danger).children(self.issue.error(cx).cloned()).into_any_element();
         };

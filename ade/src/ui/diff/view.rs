@@ -39,7 +39,7 @@ type Snapshot = Rc<Option<ReviewSnapshot>>;
 pub struct Diff {
     pub(super) session: String,
     own: bool,
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
     pub(super) find_button: FocusHandle,
     sessions: Held<Vec<SessionInfo>>,
     pub(super) mode: ReviewMode,
@@ -54,7 +54,7 @@ pub struct Diff {
     /// The folder the two were asked for, and whether without whitespace.
     asked: (String, bool),
     /// The answer the review shows now, and how many came before it.
-    taken: Option<Snapshot>,
+    pub(super) taken: Option<Snapshot>,
     revision: usize,
     all: Vec<DiffFile>,
     pub(super) changes: HashMap<String, Changes>,

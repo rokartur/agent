@@ -248,7 +248,7 @@ impl Items {
     }
 
     fn views(&self, cx: &App) -> Vec<ForgeView> {
-        let kind = data::host_kind(self.kind);
+        let kind = super::model::kind_id(self.kind);
         self.settings.data(cx).map(|settings| settings.views.iter().filter(|view| view.kind == kind).cloned().collect()).unwrap_or_default()
     }
 
@@ -651,7 +651,7 @@ impl Items {
             self.picked.clear();
             self.bulk.update(cx, |bulk, cx| bulk.cancel(cx));
             cx.notify();
-        } else if keys.key == "k" && keys.modifiers.secondary() && keys.modifiers.shift && !keys.modifiers.alt {
+        } else if keys.key == "k" && keys.modifiers.secondary(cx) && keys.modifiers.shift && !keys.modifiers.alt {
             self.copy_number(cx);
         }
     }
@@ -708,7 +708,7 @@ impl Render for Items {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Items>) -> impl IntoElement {
         let rows = self.list.data(cx).cloned();
         let all: &[ForgeRow] = rows.as_deref().map_or(&[], Vec::as_slice);
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let page = div()
             .id("forge")
             .role(Role::Region)

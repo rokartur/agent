@@ -312,7 +312,7 @@ impl Detail {
     /// Names in frames, each with its × where the host lets them go.
     pub fn removable(&self, label: &'static str, none: &'static str, names: Vec<String>, remove: Option<fn(String) -> ForgeAction>, window: &mut Window, cx: &mut Context<Detail>) -> AnyElement {
         let busy = self.busy(cx);
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let mut row = xs(div()).flex().flex_wrap().items_center().gap(px(4.)).text_color(look.text_secondary).child(format!("{label}: {}", if names.is_empty() { none } else { "" }));
         for name in names {
             let of = name.clone();

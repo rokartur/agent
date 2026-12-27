@@ -91,7 +91,7 @@ impl Detail {
 
     /// Gives the diff the patch, the drafted comments and the guide's stop as they are now.
     pub fn follow_code(&mut self, cx: &mut Context<Detail>) {
-        let (Some(shown), Some((diff, _))) = (self.shown.clone(), self.diff.clone()) else { return };
+        let (Some(shown), Some(diff)) = (self.shown.clone(), self.diff.as_ref().map(|(diff, _)| diff.clone())) else { return };
         let mut comments = self.place(cx).draft(cx).comments;
         let stop = self.stops(&shown).get(self.stop).map(|stop| (guide_comment(self.stop, stop), SharedString::from(stop.path.clone())));
         comments.extend(stop.iter().map(|(comment, _)| comment.clone()));
@@ -181,7 +181,7 @@ impl Detail {
 
     /// The tour's stops as a list; a stop opens on its line in the Code tab.
     pub fn guide(&self, shown: &ForgeItem, pending: bool, window: &mut Window, cx: &mut Context<Detail>) -> AnyElement {
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let stops: Vec<Stop> = self.tour.iter().flat_map(|(_, stops)| stops.iter().cloned()).collect();
         let stale = pending || self.tour.as_ref().is_none_or(|(head, _)| *head != shown.head);
         let word = match (&self.writing, stops.is_empty()) {

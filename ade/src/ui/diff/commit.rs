@@ -200,7 +200,7 @@ impl CommitBar {
     }
 
     fn refused(&mut self, error: CommitError, window: &mut Window, cx: &mut Context<CommitBar>) -> AnyElement {
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let line = |line: String| div().mt(px(2.)).text_color(look.text_secondary).child(line);
         let words = div()
             .min_w_0()
@@ -265,7 +265,7 @@ impl CommitBar {
     }
 
     fn made(&self, outcome: &CommitOutcome, window: &mut Window, cx: &mut Context<CommitBar>) -> AnyElement {
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let dismiss = plain("dismiss-notice", "Dismiss commit notice", cx.listener(|bar, _, _, cx| {
             bar.outcome = None;
             cx.notify();
@@ -324,7 +324,7 @@ impl CommitBar {
 fn confirm(bar: WeakEntity<CommitBar>, question: Question, message: SharedString, window: &mut Window, cx: &mut App) {
     let title = question.title.clone();
     Dialog::new(move |dialog, _, cx| {
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let (no, yes, bar, reason) = (dialog.clone(), dialog.clone(), bar.clone(), question.reason);
         let commit = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
             yes.close(window, cx);
@@ -351,7 +351,7 @@ fn confirm(bar: WeakEntity<CommitBar>, question: Question, message: SharedString
 impl Render for CommitBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<CommitBar>) -> impl IntoElement {
         let Some(snapshot) = self.shown() else { return gpui_kit::Empty.into_any_element() };
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let counts = counts(&snapshot.files);
         let mode = mode_of(self.chosen, &self.picked, &snapshot);
         let submitting = self.submitting.is_some();
