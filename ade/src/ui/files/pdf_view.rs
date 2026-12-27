@@ -596,7 +596,7 @@ impl PdfView {
             .bg(white())
             .shadow(vec![shadow(0.1, 1., 3., 0.), shadow(0.1, 1., 2., -1.)])
             .cursor(CursorStyle::IBeam)
-            .children(sheet.and_then(|sheet| sheet.drawn.as_ref()).map(|drawn| img(drawn.image.clone()).id("paper").role(Role::Image).aria_label(name).absolute().inset_0().size_full().object_fit(ObjectFit::Fill)))
+            .children(sheet.and_then(|sheet| sheet.drawn.as_ref()).map(|drawn| div().id("paper").role(Role::Image).aria_label(name).absolute().inset_0().child(img(drawn.image.clone()).size_full().object_fit(ObjectFit::Fill))))
             .child(marks)
             .children(links)
             .children(error)

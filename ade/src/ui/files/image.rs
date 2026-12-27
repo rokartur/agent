@@ -91,7 +91,8 @@ pub fn picture(name: &str, image: &Arc<RenderImage>, scale: f32, cx: &App) -> gp
         .overflow_hidden()
         .child(board(look(cx).surface_muted))
         .child(
-            img(image.clone())
+            // The picture itself has no role: the engine gives one to a box only.
+            div()
                 .id("image")
                 .role(gpui_kit::Role::Image)
                 .aria_label(name.to_string())
@@ -99,7 +100,7 @@ pub fn picture(name: &str, image: &Arc<RenderImage>, scale: f32, cx: &App) -> gp
                 .h(natural.height)
                 .max_w_full()
                 .max_h_full()
-                .object_fit(ObjectFit::Contain),
+                .child(img(image.clone()).size_full().object_fit(ObjectFit::Contain)),
         )
         .into_any_element()
 }

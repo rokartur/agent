@@ -141,10 +141,10 @@ impl MermaidView {
 }
 
 /// The diagram at its own size.
-fn diagram(image: &Arc<RenderImage>, cx: &App) -> gpui_kit::Stateful<gpui_kit::Img> {
+fn diagram(image: &Arc<RenderImage>, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
     let size = image.size(0);
     let scale = density("diagram.svg");
-    img(image.clone()).id("diagram").role(Role::Image).aria_label(tr("Mermaid diagram", cx)).w(px(size.width.0 as f32 / scale)).h(px(size.height.0 as f32 / scale))
+    div().id("diagram").role(Role::Image).aria_label(tr("Mermaid diagram", cx)).w(px(size.width.0 as f32 / scale)).h(px(size.height.0 as f32 / scale)).child(img(image.clone()).size_full().object_fit(gpui_kit::ObjectFit::Contain))
 }
 
 fn expand(image: Arc<RenderImage>, window: &mut Window, cx: &mut App) {
@@ -185,7 +185,7 @@ impl Render for MermaidView {
                     .max_w_full()
                     .cursor(gpui_kit::CursorStyle::PointingHand)
                     .on_click(move |_, window, cx| expand(shown.clone(), window, cx))
-                    .child(diagram(image, cx).max_w_full().object_fit(gpui_kit::ObjectFit::Contain));
+                    .child(diagram(image, cx).max_w_full());
                 frame.child(ScrollArea::plain("scroll", ScrollbarAxis::Both).flex_1().child(div().flex().items_start().p(px(24.)).child(button)))
             }
         }
