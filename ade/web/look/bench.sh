@@ -42,7 +42,7 @@ case "$1" in
     state=$(git rev-parse HEAD) ;;
   check) level=1 run=$check ;;
   test) level=2 run="set -o pipefail; cargo nextest run -p ade --features driver --no-fail-fast ${2:-} 2>&1 | cat" ;;
-  *) level=2 run=$1 ;;
+  *) level=2 run=$* ;;
 esac
 if [[ $level != 0 ]]; then
   git add -A -- . ':!ade/assets/iconly'
