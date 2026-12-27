@@ -281,10 +281,17 @@ impl Git {
         let count = |words: String| div().flex_none().text_color(secondary).font_features(tabular()).child(words);
         let unfolded = (file.is_none() && !checkout.files.is_empty()).then(|| !self.folded.contains(&row.key));
         let label = file.map_or_else(|| name(checkout), |file| file.path.clone());
+        let files = if checkout.files.is_empty() { "Clean".to_string() } else { checkout.files.len().to_string() };
+        let changed = file.and_then(|file| file.added.zip(file.removed)).map(|(added, removed)| format!("+{added} −{removed}"));
+        // Named by all it says, as on the web.
+        let says = match file {
+            Some(file) => [Some(file.status.trim().to_string()), Some(label.clone()), changed.clone()].into_iter().flatten().collect::<Vec<_>>().join(" "),
+            None => format!("{label} {files}"),
+        };
         let line = text(div(), if chosen { 500 } else { 400 }, 12., 16.)
             .id(("git-row", at))
             .role(Role::TreeItem)
-            .aria_label(label.clone())
+            .aria_label(says)
             .aria_level(if file.is_some() { 2 } else { 1 })
             .aria_selected(chosen)
             .when_some(unfolded, |line, open| line.aria_expanded(open))
@@ -301,12 +308,11 @@ impl Git {
             .on_click(cx.listener(move |this, _, window, cx| this.choose(at as isize, true, window, cx)));
         let line = match file {
             Some(file) => {
-                let both = file.added.zip(file.removed).map(|(added, removed)| count(format!("+{added} −{removed}")).font_family(crate::look::mono_family(cx)));
+                let both = changed.map(|changed| count(changed).font_family(crate::look::mono_family(cx)));
                 line.child(mono(cx).line_height(px(16.)).ml(px(16.)).flex_none().min_w(px(16.)).text_color(secondary).child(file.status.trim().to_string())).child(div().flex_1().min_w_0().truncate().child(label)).children(both)
             }
             None => {
                 let glyph = unfolded.map_or("git-branch", |open| if open { "chevron-down" } else { "chevron-right" });
-                let files = if checkout.files.is_empty() { "Clean".to_string() } else { checkout.files.len().to_string() };
                 line.child(div().flex_none().child(icon(glyph, 14.))).child(text(div(), 500, 12., 16.).flex_1().min_w_0().truncate().child(label)).child(count(files))
             }
         };

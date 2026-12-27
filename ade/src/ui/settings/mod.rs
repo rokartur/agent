@@ -409,9 +409,11 @@ impl SettingsPage {
         }
         self.landing = None;
         layout::want(SharedString::default(), window, cx);
-        if let Some(at) = &mut self.navigated {
-            at.hash = SharedString::default();
-        }
+        // A page opened at a row names it in `initial`; without this it would land there again with every frame.
+        let shape = self.shape(window, cx);
+        let mut at = self.location(&shape);
+        at.hash = SharedString::default();
+        self.navigated = Some(at);
         cx.notify();
     }
 
