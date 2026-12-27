@@ -96,8 +96,8 @@ impl Database {
     }
 
     pub fn page(&mut self, table: usize, page: u64) -> Result<Rows, Refusal> {
-        let entry = self.tables.get(table).filter(|entry| page.saturating_mul(PAGE) < entry.count.max(1)).ok_or("This page is unavailable.")?;
         self.limit()?;
+        let entry = self.tables.get(table).filter(|entry| page.saturating_mul(PAGE) < entry.count.max(1)).ok_or("This page is unavailable.")?;
         let source = quoted(&entry.name)?;
         let columns = || {
             let mut info = self.db.prepare(&format!("PRAGMA main.table_xinfo({source})"))?;
@@ -151,7 +151,7 @@ pub mod tests {
 
     #[test]
     fn a_page_reads_only_its_table() {
-        let db = Database::open(made(SHOP)).unwrap();
+        let mut db = Database::open(made(SHOP)).unwrap();
         assert_eq!(db.tables, [("orders", 53), ("stock", 1)].map(|(name, count)| Table { name: name.into(), count }));
         let rows = db.page(0, 0).unwrap();
         assert_eq!(rows.columns, ["id", "note", "photo", "missing", "doubled"]);
@@ -169,7 +169,7 @@ pub mod tests {
 
     #[test]
     fn views_and_virtual_tables_stay_out_and_quoted_names_work() {
-        let db = Database::open(made(
+        let mut db = Database::open(made(
             r#"CREATE VIRTUAL TABLE search USING fts5(note); INSERT INTO search VALUES('sample'); CREATE VIEW audit AS SELECT * FROM search;
             CREATE TABLE "two ""quotes""" ("field ""one""" TEXT); INSERT INTO "two ""quotes""" VALUES ('sample text'); CREATE TABLE empty (k TEXT);"#,
         ))

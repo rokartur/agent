@@ -467,7 +467,7 @@ fn draw(shape: &Shape, origin: Point<Pixels>, fit: f32, accent: Hsla, window: &m
         }
         Form::Text { size, at: place, text } => {
             let height = px(size * fit);
-            let mut shape_line = |color: Hsla| {
+            let shape_line = |color: Hsla| {
                 let run = TextRun { len: text.len(), font: label_font(window), color, background_color: None, underline: None, strikethrough: None };
                 window.text_system().shape_line(text.clone().into(), height, &[run], None)
             };

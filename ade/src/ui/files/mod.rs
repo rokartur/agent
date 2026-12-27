@@ -17,6 +17,7 @@ mod documents;
 mod download;
 mod drafts;
 mod editor;
+mod editor_keys;
 pub mod editors;
 pub mod explorer;
 pub mod explorer_view;

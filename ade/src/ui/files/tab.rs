@@ -352,7 +352,7 @@ impl Files {
             self.wanted = file;
             return;
         }
-        let had_keyboard = self.focus_handle(cx).contains_focused(window, cx);
+        let had_keyboard = self.focus_handle(cx).contains_focused(window, cx) || self.opened.as_ref().is_some_and(|opened| opened.focus.contains_focused(window, cx));
         let same = file.as_ref().is_some_and(|file| self.shown_file().is_some_and(|shown| shown.path == file.path));
         match file {
             None => self.clear(cx),
@@ -370,11 +370,19 @@ impl Files {
             self.announced = path;
             go(Go::FileShown { tab: self.tab.clone(), owner: self.session.clone(), file: self.shown_file().cloned() }, window, cx);
         }
-        // The tree beside a file keeps the keyboard; one that went away gives it to what came in its place.
-        if had_keyboard && !(self.opened.is_some() && self.explorer_open) {
-            self.focus_handle(cx).focus(window, cx);
+        // The tree beside a file keeps the keyboard; what went away gives it to what came in its place.
+        if had_keyboard {
+            self.take_keyboard(window, cx);
         }
         cx.notify();
+    }
+
+    /// An editor gets the keyboard for a link to a line alone: a file that was only opened must not take the next key as text.
+    fn take_keyboard(&self, window: &mut Window, cx: &mut Context<Files>) {
+        match &self.opened {
+            Some(opened) if opened.file.line.is_none() => opened.focus.focus(window, cx),
+            _ => self.focus_handle(cx).focus(window, cx),
+        }
     }
 
     fn clear(&mut self, cx: &mut Context<Files>) {
@@ -481,8 +489,8 @@ impl Files {
         self.show_route(window, cx);
         let Some(opened) = &self.opened else { return };
         let Some(before) = before.filter(|_| opened.route == route) else { return };
-        let same = before.size == stat.size && before.modified_ms == stat.modified_ms;
-        if same && !failed || opened.route.is_some_and(Route::keeps) && before.modified_ms == stat.modified_ms {
+        let same = before.modified_ms == stat.modified_ms && (before.size == stat.size || opened.route.is_some_and(Route::keeps));
+        if same && !failed {
             return;
         }
         match &opened.content {
@@ -511,7 +519,7 @@ impl Files {
         if opened.route == route {
             return;
         }
-        let had_keyboard = opened.focus_handle(cx).contains_focused(window, cx);
+        let had_keyboard = opened.focus_handle(cx).contains_focused(window, cx) || opened.focus.contains_focused(window, cx);
         std::mem::replace(&mut opened.content, Content::None).close(cx);
         opened.route = route;
         let Some(route) = route else { return };
@@ -519,7 +527,7 @@ impl Files {
         let Some(opened) = &mut self.opened else { return };
         opened.content = content;
         if had_keyboard {
-            opened.focus_handle(cx).focus(window, cx);
+            self.take_keyboard(window, cx);
         }
         cx.notify();
     }
@@ -727,14 +735,15 @@ impl Files {
     fn content(&self, opened: &Opened, cx: &App) -> AnyElement {
         match &opened.content {
             Content::Editor(editor, _) => editor.clone().into_any_element(),
+            // What it was may not be read any more; it comes back with the file.
+            _ if opened.error.is_some() => div().size_full().track_focus(&opened.focus).children(opened.error.clone().map(|error| failure(error, cx))).into_any_element(),
             Content::Text(view) => view.clone().into_any_element(),
             Content::Preview(view) => view.view().into_any_element(),
             Content::None => {
-                let note = match (&opened.error, opened.route) {
-                    (_, Some(Route::TooLarge)) => {
+                let note = match opened.route {
+                    Some(Route::TooLarge) => {
                         failure(tr_with("{path} is over 256 MiB, too large to preview here. Open it in an editor or reveal it.", &[("path", &opened.file.path)], cx), cx)
                     }
-                    (Some(error), _) => failure(error.clone(), cx),
                     _ => waiting(tr("Loading…", cx), cx),
                 };
                 div().size_full().track_focus(&opened.focus).child(note).into_any_element()

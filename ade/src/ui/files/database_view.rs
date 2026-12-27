@@ -91,7 +91,7 @@ impl DatabaseView {
 
     fn open(&mut self, bytes: Vec<u8>, cx: &mut Context<DatabaseView>) {
         let work = move || {
-            let database = Database::open(bytes)?;
+            let mut database = Database::open(bytes)?;
             let first = if database.tables.is_empty() { None } else { Some(database.page(0, 0)?) };
             Ok((database, first))
         };
