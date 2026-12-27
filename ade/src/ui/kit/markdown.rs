@@ -842,6 +842,11 @@ impl RenderOnce for Markdown {
 
 type Build = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
+/// A block of a long document that is built only near the view, in the place of its last height until then.
+pub fn lazy(id: impl Into<ElementId>, build: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static) -> impl IntoElement {
+    Lazy { id: id.into(), place: None, build: Some(Box::new(build)) }
+}
+
 /// A block that is built only in view; out of it, a box of the height it had.
 struct Lazy {
     id: ElementId,

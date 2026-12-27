@@ -12,6 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, ScrollHandle, SharedString, Subscription, Task, TextRun, Window, div, point, px};
 
 use super::binary::{count, preview_size};
+use super::columns::{layout, shaped};
 use super::csv::{PAGE, Table};
 use super::documents::column_name;
 use super::lines::{Found as Match, Lines, Source as Rows};
@@ -38,25 +39,6 @@ fn gutter(count: usize) -> f32 {
 
 fn counted(n: usize, kind: &str) -> String {
     format!("{} {kind}{}", count(n as u64), if n == 1 { "" } else { "s" })
-}
-
-/// The columns of a table that is `room` wide at least, as an HTML table lays them out: each between its longest word
-/// and its longest text, and what is left over in the proportion of the texts.
-fn layout(columns: &[(f32, f32)], room: f32) -> Vec<f32> {
-    let room = room.max(NARROW * columns.len() as f32);
-    let (least, most) = columns.iter().fold((0., 0.), |(least, most), (min, max)| (least + min, most + max));
-    columns
-        .iter()
-        .map(|(min, max)| {
-            if most <= room {
-                max * room / most
-            } else if least >= room {
-                *min
-            } else {
-                min + (max - min) * (room - least) / (most - least)
-            }
-        })
-        .collect()
 }
 
 /// The columns of a table: where each begins, and the end of the last.
@@ -256,7 +238,7 @@ impl TextView {
         let total = source.count();
         let gutter = gutter(total);
         let font = gpui_kit::font(mono_family(cx));
-        let advance = f32::from(shaped("0", font, window));
+        let advance = f32::from(shaped("0", px(12.), font, window));
         let (own, matches, active) = (source.clone(), self.matches.clone(), self.find.read(cx).active);
         let lit = self.line.map(|line| line.min(total).max(1) - 1);
         let look = look(cx);
@@ -357,18 +339,18 @@ impl TextView {
             let mut sizes: Vec<(f32, f32)> = (0..columns)
                 .map(|column| {
                     let head = self.row(table, 0).get(column).filter(|name| !name.is_empty()).map_or_else(|| column_name(column), |name| short(name));
-                    let width = (f32::from(shaped(&head, bold.clone(), window)) + 24.).clamp(NARROW, WIDE);
+                    let width = (f32::from(shaped(&head, px(12.), bold.clone(), window)) + 24.).clamp(NARROW, WIDE);
                     (width, width)
                 })
                 .collect();
             for row in 1..table.count.min(SAMPLE + 1) {
                 for (size, value) in sizes.iter_mut().zip(self.row(table, row)) {
                     let value = short(&value);
-                    let widest = value.split('\n').map(|line| f32::from(shaped(line, font.clone(), window))).fold(0f32, f32::max);
+                    let widest = value.split('\n').map(|line| f32::from(shaped(line, px(12.), font.clone(), window))).fold(0f32, f32::max);
                     size.1 = size.1.max((widest + 24.).min(WIDE));
                 }
             }
-            layout(&sizes, room)
+            layout(&sizes, room.max(NARROW * columns as f32))
         };
         let mut starts = vec![0.];
         starts.extend(widths.iter().scan(0., |end, width| {
@@ -492,12 +474,6 @@ impl TextView {
     }
 }
 
-/// How wide a text of 12 px is.
-fn shaped(text: &str, font: gpui_kit::Font, window: &Window) -> gpui_kit::Pixels {
-    let run = TextRun { len: text.len(), font, color: Default::default(), background_color: None, underline: None, strikethrough: None };
-    window.text_system().shape_line(text.to_string().into(), px(12.), &[run], None).width
-}
-
 /// The matches in a row, or in one cell of it, with their colors.
 fn matches_in(matches: &[Match], row: usize, column: Option<usize>, active: Option<usize>, (found, current): (gpui_kit::Hsla, gpui_kit::Hsla)) -> Vec<(std::ops::Range<usize>, gpui_kit::Hsla)> {
     let first = matches.partition_point(|own| own.row < row);
@@ -546,13 +522,6 @@ impl Render for TextView {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn columns_share_the_room_as_an_html_table_does() {
-        assert_eq!(layout(&[(128., 128.), (128., 256.)], 768.), [256., 512.]);
-        assert_eq!(layout(&[(128., 320.), (128., 128.)], 300.), [172., 128.]);
-        assert_eq!(layout(&[(320., 320.), (200., 320.)], 300.), [320., 200.]);
-    }
 
     #[test]
     fn a_row_finds_its_matches_among_all() {

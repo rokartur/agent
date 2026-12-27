@@ -4,11 +4,14 @@
 mod annotate;
 mod archive;
 mod binary;
+mod columns;
 pub mod comments;
 mod crypto;
 mod csv;
 mod database;
+mod database_view;
 mod disk;
+mod document_view;
 mod documents;
 pub mod editors;
 mod explorer;
@@ -24,6 +27,7 @@ mod notebook;
 mod office;
 mod outside;
 mod package;
+mod page;
 mod password;
 mod pdf;
 pub mod ports;
@@ -31,21 +35,19 @@ pub mod review;
 mod rows;
 mod text;
 mod view;
+mod watch;
 mod xml;
 mod zip;
 
 use ade_core::layout::Tab;
 use gpui_kit::{App, Task, Window};
 
+pub use self::page::Document;
 use super::unbuilt::unbuilt;
 
 unbuilt!(
     /// The files of a session's folder, or one of them in a tab of its own (`pinned`).
     Files(session: String, pinned: Option<Tab>)
-);
-unbuilt!(
-    /// A page of HTML from the session's folder, without access to the app.
-    Document(session: String, path: String)
 );
 
 /// Opens the folder, or `file` in it, in the editor the user prefers; false without one that can.
