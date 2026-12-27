@@ -133,6 +133,8 @@ pub struct Choice {
     pub reduced_motion: bool,
     pub high_contrast: bool,
     pub chat_width: ChatWidth,
+    /// Every conversation has one width of the right panel.
+    pub shared_panel_width: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -162,6 +164,7 @@ impl Default for Choice {
             reduced_motion: false,
             high_contrast: false,
             chat_width: ChatWidth::Comfortable,
+            shared_panel_width: false,
         }
     }
 }

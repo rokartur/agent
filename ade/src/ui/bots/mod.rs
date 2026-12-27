@@ -11,7 +11,7 @@ unbuilt!(
     BotsPage(place: BotPlace)
 );
 
-/// The bot of a session in the title bar, an empty element for one without (`SessionBot`).
-pub fn session_bot(_session: &str, _project: &str, _: &mut Window, _: &mut App) -> AnyElement {
-    Empty.into_any_element()
+/// The bot of a session in the title bar, None for one without (`SessionBot`).
+pub fn session_bot(_session: &str, _project: &str, _: &mut Window, _: &mut App) -> Option<AnyElement> {
+    None
 }

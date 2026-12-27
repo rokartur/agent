@@ -21,6 +21,7 @@ pub mod kbd;
 pub mod markdown;
 pub mod menu;
 pub mod popover;
+pub mod press;
 pub mod radio_cards;
 pub mod scroll_area;
 pub mod search_field;

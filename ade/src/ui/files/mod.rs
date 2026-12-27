@@ -19,3 +19,8 @@ unbuilt!(
 pub fn open_in_editor(_session: &str, _file: Option<&super::nav::OpenFile>, _: &mut Window, _: &mut App) -> Task<Result<bool, String>> {
     Task::ready(Ok(false))
 }
+
+/// Edits of remote files whose saving failed, to look at before the app quits; None without any (`file-remote-recovery.tsx`).
+pub fn recover_drafts(_: &mut App) -> Option<gpui_kit::AnyElement> {
+    None
+}

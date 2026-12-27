@@ -24,7 +24,20 @@ unbuilt!(
     Details(session: String)
 );
 
-/// What the session's plugins say in the title bar (`ThreadPluginStatus`).
-pub fn plugin_status(_session: &str, _: &mut Window, _: &mut App) -> AnyElement {
-    Empty.into_any_element()
+/// What the session's plugins say in the title bar, None when they say nothing (`ThreadPluginStatus`).
+pub fn plugin_status(_session: &str, _: &mut Window, _: &mut App) -> Option<AnyElement> {
+    None
+}
+
+/// Ends a side conversation whose lane was closed, once its draft is saved (`side-chat-actions.ts`).
+pub fn close_side(_session: String, _: &mut Window, _: &mut App) {}
+
+/// `element` with the card of a session that opens over it after a rest of the pointer (`SessionHover`).
+pub fn hover_card(element: impl IntoElement, _session: &ade_host::window::SessionInfo, _: &mut Window, _: &mut App) -> AnyElement {
+    element.into_any_element()
+}
+
+/// The chat while no thread is in front of it, though there are some (`NoActiveThreadState`).
+pub fn none_active(cx: &mut App) -> AnyElement {
+    super::unbuilt::note("Pick a thread to continue", cx).into_any_element()
 }

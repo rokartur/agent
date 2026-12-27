@@ -100,9 +100,13 @@ pub enum Go {
     CloseSide { session: String, parent: String },
     /// A message was sent with an intent for what the pane shows next; `lane` is the session of the lane it was sent in.
     Advance { lane: Option<String>, after: After, next: Option<String> },
+    /// Shows the session where it already is: its own window, its lane, or the chat.
+    Reveal(String),
     /// Shows a tab, where it is or in the place its kind has.
     Tab(Tab),
     CloseTab(Tab),
+    /// The same without the question for a running program.
+    RemoveTab(Tab),
     Page(Page),
     /// Leaves the page for the panes.
     Panes,
@@ -119,6 +123,13 @@ pub enum Go {
     WorktreeRemoved { tab: Tab, repository: String },
     /// Shows the browser, at `url`.
     Browser { url: Option<String>, remember: bool },
+    /// A page another app opens, Agent being the default browser: a tab beside the page that shows, else a session of
+    /// its own with the page large.
+    WebPage(String),
+    /// The tabs of the agents of the session in front; `front` comes to the front.
+    AgentTabs { tabs: Vec<Tab>, front: Option<Tab> },
+    /// A page over the chat in a small window, in the tab `agent` of an agent when it is there; None closes it.
+    FloatPage(Option<(String, Option<String>)>),
     /// A browser tab of its own.
     BrowserTab { url: Option<String>, profile: Option<String> },
     /// A terminal for the session, in the drawer or the right panel.
@@ -153,13 +164,19 @@ pub enum Go {
 }
 
 /// Where a window stands. `Workspace` writes it; every other view only reads.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub struct Shown {
     /// The session in the chat.
     pub session: Option<String>,
     pub page: Option<Page>,
     pub can_go_back: bool,
     pub can_go_forward: bool,
+    /// The keys of the tabs at the front of their groups, in open docks and the center.
+    pub front: Vec<String>,
+    /// What the conversation of the chat gives up on its right for the card of thread details.
+    pub inset: f32,
+    /// A page or the sidebar lies over the panes, where a native view would show through.
+    pub covered: bool,
     /// The sidebar: whether it shows, lies over the panes, and its width.
     pub sidebar: bool,
     pub compact: bool,

@@ -24,6 +24,9 @@ pub enum Ask {
     Diff(DiffRequest),
     Subagent { call: String, automatic: bool },
     Linked(Forge, u64),
+    /// F6: the keyboard goes to the tab's next area, or its first one when it comes from outside, or backwards for false.
+    /// False when it would leave the tab.
+    Area(bool),
     /// A command of the keymap that is the tab's own: finding, forking or stepping through a conversation, its effort.
     Command(Command),
 }

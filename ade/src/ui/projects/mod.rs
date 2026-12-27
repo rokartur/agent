@@ -41,3 +41,6 @@ pub fn pick_workspace(_session: String, _intent: Intent, _: &mut Window, _: &mut
 pub fn workspace_controls(_session: &SessionInfo, _: &mut Window, _: &mut App) -> AnyElement {
     Empty.into_any_element()
 }
+
+/// The scripts a project starts its sessions with: each asks before it runs, one after another.
+pub fn run_defaults(_session: String, _actions: Vec<String>, _: &mut Window, _: &mut App) {}

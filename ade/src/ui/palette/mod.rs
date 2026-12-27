@@ -22,3 +22,6 @@ pub fn close(_: &mut Window, _: &mut App) {}
 pub fn shown(_: &Window, _: &App) -> Option<Kind> {
     None
 }
+
+/// Chooses the entry at `index` of the open palette, as the keys of its first nine do.
+pub fn pick(_index: usize, _: &mut Window, _: &mut App) {}

@@ -33,6 +33,10 @@ pub fn session(id: &str, cx: &mut App) -> Option<SessionInfo> {
     sessions(cx).data(cx)?.iter().find(|session| session.id == id).cloned()
 }
 
+pub fn sessions_hold(list: &Held<Vec<SessionInfo>>, id: &str, cx: &App) -> bool {
+    list.data(cx).is_some_and(|list| list.iter().any(|session| session.id == id))
+}
+
 pub fn projects(cx: &mut App) -> Held<Vec<ade_host::projects::ProjectEntry>> {
     query::blocking(PROJECTS, |app: AppHandle| Ok(project_entries(app.state(), None)), cx)
 }
