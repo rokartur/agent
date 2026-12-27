@@ -1,6 +1,7 @@
 //! What the message field does in a window over a real store: what it keeps, what waits, and what a menu puts in it.
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use ade_core::store::{SessionMeta, Store};
 use gpui_kit::base::Root;
