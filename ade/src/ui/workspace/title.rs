@@ -19,7 +19,7 @@ use crate::ui::dock::layout::Region;
 use crate::ui::dock::view::Drag;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
-use crate::ui::kit::{focus_ring, focus_visible, tooltip};
+use crate::ui::kit::{context_menu, focus_ring, focus_visible, tooltip};
 use crate::ui::nav::Page;
 use crate::ui::navigation::{self, SIDEBAR_WIDTH, is_scratch};
 use crate::ui::{bots, environments, thread};
@@ -284,8 +284,12 @@ impl Workspace {
             .cursor_pointer()
             .on_click(cx.listener(move |workspace, event: &ClickEvent, window, cx| {
                 if event.click_count() >= 2 {
-                    let plain = !window.modifiers().modified();
-                    return if plain { workspace.rename(&id, window, cx) };
+                    if !window.modifiers().modified() {
+                        // The first click opened the thread's menu, which would take the keyboard from the field.
+                        context_menu::close(window, cx);
+                        workspace.rename(&id, window, cx);
+                    }
+                    return;
                 }
                 let bounds = *at.read(cx);
                 workspace.thread_menu(&id, point(bounds.left(), bounds.bottom() + px(4.)), true, window, cx);

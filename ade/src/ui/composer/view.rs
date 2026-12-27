@@ -1584,8 +1584,9 @@ impl Composer {
         let facts = self.facts.clone();
         let answering = self.form().is_some_and(|form| form.read(cx).is_editor(cx));
         let branch = facts.info.as_ref().is_some_and(|info| info.branch.is_some());
-        let row = facts.state.blank || branch;
-        let workspace = facts.info.as_ref().filter(|_| row).map(|info| crate::ui::projects::workspace_controls(info, window, cx));
+        // Under a started thread the row stays only where the appearance keeps it.
+        let row = facts.state.blank || crate::ui::appearance::appearance(cx).shown.persist_composer_context_strip;
+        let workspace = facts.info.as_ref().filter(|_| row && (facts.state.blank || branch)).map(|info| crate::ui::projects::workspace_controls(info, window, cx));
         let permissions = (row && facts.state.missing_agent).then(|| {
             let foreground = fade(look(cx).foreground, 0.7);
             let over = look(cx).surface_muted;
@@ -1608,7 +1609,7 @@ impl Composer {
         let thread = &self.conversation.read(cx).shown.thread;
         let (usage, cost) = (thread.usage.filter(|(_, size)| *size > 0), thread.cost);
         let picks = !answering && !collapsed && (!facts.config.is_empty() || !self.agents(cx).is_empty() || usage.is_some());
-        if !picks && permissions.is_none() && !(row && facts.info.is_some()) {
+        if !picks && permissions.is_none() && workspace.is_none() {
             return None;
         }
         let meta = row.then(|| div().flex().flex_1().min_w_0().items_center().children(workspace).children(permissions));

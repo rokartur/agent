@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui_kit::base::Root;
-use gpui_kit::{TestAppContext, VisualTestContext};
+use gpui_kit::{KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::*;
@@ -45,8 +45,12 @@ fn show(replies: &Entity<Replies>, command: &str, reply: Value, cx: &mut VisualT
     cx.run_until_parked();
 }
 
+/// Each key goes down and up: a button is pressed once Enter is let go.
 fn press(keys: &str, cx: &mut VisualTestContext) {
-    cx.simulate_keystrokes(keys);
+    for key in keys.split(' ') {
+        cx.simulate_keystrokes(key);
+        cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() });
+    }
     cx.run_until_parked();
 }
 

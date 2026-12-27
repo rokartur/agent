@@ -702,7 +702,7 @@ test("a quote and its comment come back as their chip from a cut and paste, and 
   // Windows keeps text on the clipboard with its own line ends.
   const copied = process.platform === "win32" ? draft.replaceAll("\n", "\r\n") : draft;
   await expect.poll(() => app.page.evaluate(() => navigator.clipboard.readText())).toBe(copied);
-  await composer.press("ControlOrMeta+V");
+  await composer.press("ControlOrMeta+v");
   await expect(composer).toHaveValue(draft);
   await expect(commented).toBeVisible();
 
@@ -1292,7 +1292,7 @@ test("CHAT-35: protect a paste, rename a key, confirm explicit plain text and by
   const paste = async (value: string, bypass = false) => {
     await field.click();
     await native(page).clipboard(value);
-    await page.keyboard.press(bypass ? "ControlOrMeta+Shift+V" : "ControlOrMeta+V");
+    await page.keyboard.press(bypass ? "ControlOrMeta+Shift+V" : "ControlOrMeta+v");
   };
   await paste("Build this\nVITE_PUBLIC=" + sample + "\nAPP_KEY=" + sample + "\n" + sample);
   const dialog = page.getByRole("dialog", { name: "Secure pasted keys" });

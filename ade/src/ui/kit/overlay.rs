@@ -341,6 +341,8 @@ impl Popup {
         if !open {
             let this = popup.update(cx, |this, cx| {
                 (this.open, this.hovered) = (false, false);
+                // Closed before its first frame, it takes no focus in the last one.
+                this.initial = None;
                 this.blur = None;
                 cx.notify();
                 (this.layer.take(), this.panel.clone())

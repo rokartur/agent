@@ -126,7 +126,7 @@ pub fn picture(id: impl Into<ElementId>, mime: &str, data: &std::rc::Rc<str>, wi
     let shown = image.clone();
     gpui_kit::base::Button::new("picture")
         .accessibility_label("Open image.png")
-        .when_some(fitted, |button, fitted| button.child(img(image).w(fitted.width).h(fitted.height).rounded(radius::MD)))
+        .when_some(fitted, |button, fitted| button.child(img(image).id("image").data("tag", "img").w(fitted.width).h(fitted.height).rounded(radius::MD)))
         .on_click(move |_, window, cx| view(shown.clone(), "image.png".into(), window, cx))
         .into_any_element()
 }
