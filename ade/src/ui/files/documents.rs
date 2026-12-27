@@ -531,10 +531,7 @@ pub mod tests {
         let run = |text: &str, bold| Run { text: text.into(), bold, ..Run::default() };
         assert_eq!(
             pages(read("docx", &[("word/document.xml", LETTER)]).unwrap())[0].blocks,
-            [
-                Block::Text { runs: vec![run("Agenda", false)], heading: Some(1), anchor: None },
-                Block::Text { runs: vec![run("Bring ", false), run("notes", true)], heading: None, anchor: None },
-            ]
+            [Block::Text { runs: vec![run("Agenda", false)], heading: Some(1), anchor: None }, Block::Text { runs: vec![run("Bring ", false), run("notes", true)], heading: None, anchor: None },]
         );
     }
 
@@ -579,7 +576,10 @@ pub mod tests {
             "xlsx",
             &[
                 ("xl/workbook.xml", r#"<workbook xmlns:r="urn:r"><sheets><sheet name="Items" r:id="main"/><sheet name="Totals" r:id="total"/></sheets></workbook>"#),
-                ("xl/_rels/workbook.xml.rels", r#"<Relationships><Relationship Id="main" Target="worksheets/sheet3.xml"/><Relationship Id="total" Target="/xl/worksheets/sheet1.xml"/></Relationships>"#),
+                (
+                    "xl/_rels/workbook.xml.rels",
+                    r#"<Relationships><Relationship Id="main" Target="worksheets/sheet3.xml"/><Relationship Id="total" Target="/xl/worksheets/sheet1.xml"/></Relationships>"#,
+                ),
                 ("xl/sharedStrings.xml", "<sst><si><t>Number</t></si><si><r><t>Row </t></r><r><t>label</t></r></si></sst>"),
                 ("xl/worksheets/sheet3.xml", &items),
                 ("xl/worksheets/sheet1.xml", r#"<worksheet><sheetData><row r="1"><c r="A1"><f>SUM(1,2)</f><v>3</v></c><c r="B1" t="b"><v>1</v></c></row></sheetData></worksheet>"#),

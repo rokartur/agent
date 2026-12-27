@@ -9,6 +9,7 @@ mod a11y;
 mod badge;
 mod bench;
 mod broadcast;
+mod chooser;
 mod clipboard;
 #[cfg(feature = "driver")]
 mod e2e;

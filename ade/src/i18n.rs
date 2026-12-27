@@ -379,10 +379,12 @@ mod tests {
         assert_eq!(of("ja"), ["月", "12月28日", "2026年12月28日", "12月28日(月)"]);
     }
 
-    /// The Mac's own formats are what the other systems have to match.
+    /// The Mac's own formats are what the other systems have to match, but for the comma after a weekday, which
+    /// releases of macOS put and leave out in German.
     #[cfg(target_os = "macos")]
     #[gpui_kit::test]
     fn days_read_the_same_on_every_system(cx: &mut gpui_kit::TestAppContext) {
+        let mut other = Vec::new();
         cx.update(|cx| {
             for tag in LANGUAGES.iter().map(|(code, _)| *code).chain(["en-US", "en-GB", "pl-PL", "de-DE"]) {
                 cx.set_global(Language { chosen: tag.into(), locale: tag.into(), formats: tag.into(), catalog: Default::default() });
@@ -391,11 +393,16 @@ mod tests {
                     let zoned = day.at(12, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
                     for template in ["EEE", "MMMd", "yMMMd", "EEEMMMd"] {
                         let system = date(&zoned, template, cx).replace(['\u{202f}', '\u{a0}'], " ");
-                        assert_eq!(written(day, template, tag), system, "{tag} {template}");
+                        let ours = written(day, template, tag);
+                        let comma = |text: &str| if tag.starts_with("de") { text.replacen(',', "", 1) } else { text.into() };
+                        if comma(&ours) != comma(&system) {
+                            other.push(format!("{tag} {template}: {ours} is {system}"));
+                        }
                     }
                 }
             }
         });
+        assert!(other.is_empty(), "{other:#?}");
     }
 
     #[test]

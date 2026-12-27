@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Page } from "@playwright/test";
 import { expect, invoke, newHome, seedIndex, test } from "./app";
+import type { Page as NativePage } from "./gpui/page";
 import { addMenu, attached, fakeTools, png, pngSize, removeFakeTools, storedBlobs } from "./media-fixtures";
 
 test.skip(process.platform !== "darwin", "SnapShots are on macOS");
@@ -294,13 +295,8 @@ test("VOX-13: real keys capture the app in front, and recording a new pair pause
     // loses the front, so that end is held back: the pair then goes to the other app while the recording still runs.
     const settings = await openSettings(page);
     const record = settings.getByRole("button", { name: "Record snapshot shortcut" });
-    await page.evaluate(() => {
-      const hold = (event: Event) => event.stopImmediatePropagation();
-      globalThis.addEventListener("blur", hold, true);
-      globalThis.addEventListener("release-blur", () => globalThis.removeEventListener("blur", hold, true), {
-        once: true,
-      });
-    });
+    const native = page as unknown as NativePage;
+    await native.request("front", { held: true });
     await record.click();
     await expect(record).toHaveText("Recording shortcut…");
     await chord(SHIFTS, app.pid);
@@ -309,7 +305,7 @@ test("VOX-13: real keys capture the app in front, and recording a new pair pause
     expect(ask("frontmost"), "Agent stays behind").not.toBe(String(agent.pid));
     await expect(record).toHaveText("Recording shortcut…");
     await bring(agent.pid!);
-    await page.evaluate(() => globalThis.dispatchEvent(new Event("release-blur")));
+    await native.request("front", { held: false });
     await page.keyboard.press("Escape");
     await expect(record).toHaveText("⇧ ← + ⇧ →");
     // Pressed in Agent, the old pair becomes the new choice.

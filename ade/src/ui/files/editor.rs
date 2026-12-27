@@ -11,7 +11,10 @@ use ade_host::files::{file_blame, format_file, read_editor_draft, read_text_file
 use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::component::input::{Editor, EditorState, GutterStyle, InputEvent, TabSize};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Role, SharedString, Subscription, Task, Window, canvas, div, fill, point, px};
+use gpui_kit::{
+    AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Role, SharedString, Subscription, Task, Window, canvas, div, fill, point,
+    px,
+};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::drafts::Draft;
@@ -813,7 +816,12 @@ impl Render for FileEditor {
         let digits = self.open.as_ref().map_or(1, |open| open.editor.read(cx).text().lines_len().max(9).ilog10() + 1) as f32;
         let digit = f32::from(columns::shaped("0", px(size), gpui_kit::font(mono.clone()), window));
         let left = PADDING + digit * digits.max(3.) - ((digit * digits + 8.).max(27.) - 3.);
-        let gutter = GutterStyle::default().with_gap(px(-2.)).with_line_number_color(look.text_secondary).with_active_line_number_color(look.text_secondary).with_line_number_font_family(mono.clone()).with_line_number_font_size(px(size));
+        let gutter = GutterStyle::default()
+            .with_gap(px(-2.))
+            .with_line_number_color(look.text_secondary)
+            .with_active_line_number_color(look.text_secondary)
+            .with_line_number_font_family(mono.clone())
+            .with_line_number_font_size(px(size));
         let editor = self.open.as_ref().map(|open| {
             let editor = Editor::new(&open.editor)
                 .appearance(false)
@@ -850,13 +858,7 @@ impl Render for FileEditor {
             // The panels stand right under the text, or at the end of the view when it is longer.
             let rows = open.editor.read(cx).display_map().display_row_count();
             let high = rows as f32 * (size + 7.) + 2. * TOP;
-            div()
-                .flex()
-                .flex_col()
-                .size_full()
-                .bg(look.surface)
-                .child(div().w_full().h(px(high)).min_h_0().flex_shrink().child(text))
-                .child(div().flex_none().w_full().child(open.finder.clone()))
+            div().flex().flex_col().size_full().bg(look.surface).child(div().w_full().h(px(high)).min_h_0().flex_shrink_1().child(text)).child(div().flex_none().w_full().child(open.finder.clone()))
         });
         let (matches, matched) = self.open.as_ref().map(|open| open.finder.read(cx).found(cx)).unwrap_or_default();
         let attribution = self.attribution.clone().map(|own| {
