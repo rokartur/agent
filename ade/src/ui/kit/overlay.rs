@@ -391,20 +391,17 @@ impl Popup {
     }
 }
 
-/// The focus goes back from a closing `panel`, unless what closed it moved the focus on.
+/// The focus goes back from a closing `panel`, unless it has already moved on. It goes at once: a frame without the panel
+/// and with its focus would count as focus lost, which a page answers by taking the focus itself. What closed the panel can
+/// still move it on after this.
 pub(super) fn give_back(panel: &FocusHandle, returns: Option<FocusHandle>, window: &mut Window, cx: &mut App) {
     if !panel.contains_focused(window, cx) {
         return;
     }
-    let before = window.focused(cx);
-    window.defer(cx, move |window, cx| {
-        if window.focused(cx) == before {
-            match returns {
-                Some(returns) => returns.focus(window, cx),
-                None => window.blur(cx),
-            }
-        }
-    });
+    match returns {
+        Some(returns) => returns.focus(window, cx),
+        None => window.blur(cx),
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

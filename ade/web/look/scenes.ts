@@ -372,7 +372,7 @@ export const SCENES: Record<string, Scene> = {
   bar_snooze: { ...at("click 120 287 right", "wait 400", "key down down right", "wait 400"), seed: bar() },
   bar_custom: { ...at("click 120 287 right", "wait 400", "key down down right up enter", "wait 600"), seed: bar() },
   bar_delete: { ...at("click 120 287 right", "wait 400", "key up enter", "wait 600"), seed: bar() },
-  bar_undo: { ...at("click 120 374 right", "wait 400", "key down down down enter", "wait 600"), seed: bar(), area: BAR },
+  bar_undo: { ...at("click 120 374 right", "wait 400", "key down down enter", "wait 600"), seed: bar(), area: BAR },
   bar_card: { ...at("click 120 374", "wait 600", "key up", "wait 300", "key down", "wait 1200"), seed: bar() },
   bar_rename: { ...at("click 120 374", "wait 600", "key f2", "wait 400"), seed: bar(), area: BAR },
   bar_picked: { ...at("click 120 287 mods=cmd", "click 120 407 mods=shift", "wait 400"), seed: bar(), area: BAR },

@@ -249,7 +249,7 @@ impl Render for Models {
             div().id("providers").role(Role::Toolbar).aria_label("Model providers").flex().flex_wrap().gap(px(4.)).children(tabs)
         });
         let focus = self.query.focus_handle(cx);
-        let input = field::Input::new(&self.query).appearance(false).bordered(false).focus_bordered(false).aria_label("Filter models").h_auto().p_0();
+        let input = field::Input::new(&self.query).appearance(false).bordered(false).focus_bordered(false).role(Role::EditableComboBox).aria_label("Filter models").h_auto().p_0();
         let input = text(div(), 400, 14., 20.).relative().rounded(radius::MD).border_1().border_color(border).p(px(8.)).child(input).when(focus.is_focused(window), |input| input.child(focus_ring(radius::MD, 0., 1., cx)));
         let count = self.found(cx).len();
         let none = (count == 0).then(|| {

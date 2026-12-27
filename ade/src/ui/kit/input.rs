@@ -25,6 +25,7 @@ pub(super) struct Field {
     pub label: SharedString,
     pub label_shown: bool,
     pub description: Option<SharedString>,
+    pub described_by: Option<SharedString>,
     pub error: Option<SharedString>,
     pub invalid: bool,
     pub disabled: bool,
@@ -45,6 +46,12 @@ macro_rules! field_methods {
             /// A line under it that explains it.
             pub fn description(mut self, text: impl Into<gpui_kit::SharedString>) -> Self {
                 self.field.description = Some(text.into());
+                self
+            }
+
+            /// What a line elsewhere says of it, for a screen reader: `aria-describedby`.
+            pub fn described_by(mut self, text: impl Into<gpui_kit::SharedString>) -> Self {
+                self.field.described_by = Some(text.into());
                 self
             }
 
@@ -210,7 +217,7 @@ pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32
     });
     let message = |line: SharedString, color| text(div(), 400, 12., 16.).pt(px(8.)).text_color(color).child(line);
     // The kit's own field says none of these, so an end to end test hears them of the box around it.
-    let said = field.error.clone().or_else(|| field.description.clone()).unwrap_or_default();
+    let said = field.error.clone().or_else(|| field.description.clone()).or_else(|| field.described_by.clone()).unwrap_or_default();
     div()
         .id(("text-field", id))
         .data("field", "")

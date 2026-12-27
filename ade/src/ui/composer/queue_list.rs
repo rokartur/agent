@@ -154,7 +154,7 @@ impl Render for QueueList {
             .child(text(div(), 400, 12., 16.).flex().min_h(px(24.)).items_center().gap(px(8.)).px(px(8.)).text_color(look.text_muted).child(tr_with("{count} queued", &[("count", &total)], cx)).when(
                 queue.paused,
                 |head| {
-                    head.child(div().rounded_full().border_1().border_color(look.border).px(px(6.)).text_color(look.text_secondary).child(tr("Paused", cx)))
+                    head.child(div().data("queue-paused", "").rounded_full().border_1().border_color(look.border).px(px(6.)).text_color(look.text_secondary).child(tr("Paused", cx)))
                         .child(div().ml_auto().child(small("resume").child(tr("Resume", cx)).on_click(cx.listener(|_, _, _, cx| cx.emit(QueueEvent::Resume)))))
                 },
             ))

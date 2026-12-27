@@ -199,6 +199,9 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         Some("modifiers") => {
             let held = |name: &str| request["held"].as_array().is_some_and(|held| held.iter().any(|one| one == name));
             let modifiers = Modifiers { control: held("ctrl"), alt: held("alt"), shift: held("shift"), platform: held("cmd") || held("win"), function: false };
+            // The places of those a test named by one, such as `ShiftLeft`.
+            let places: Vec<&str> = request["places"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            crate::ui::settings::snapshots::held(&places);
             reply(in_window(&label, cx, |window, cx| {
                 let capslock = window.capslock();
                 window.dispatch_event(PlatformInput::ModifiersChanged(ModifiersChangedEvent { modifiers, capslock }), cx);
@@ -518,10 +521,14 @@ fn window(label: &str, cx: &App) -> Result<AnyWindowHandle, String> {
 /// One line of the kit's driver, for the window of `label`.
 fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
     let handle = window(label, cx)?;
-    let mut driver = cx.global_mut::<Drivers>().0.remove(label).unwrap_or_default();
+    // As in Playwright, two clicks are never a double click: a driver counts those that come soon after one another.
+    let alone = line.starts_with("click ");
+    let mut driver = if alone { Session::new() } else { cx.global_mut::<Drivers>().0.remove(label).unwrap_or_default() };
     driver.add_window(handle);
     let answer = driver.execute(&placed(line, grown(cx)), cx);
-    cx.global_mut::<Drivers>().0.insert(label.into(), driver);
+    if !alone {
+        cx.global_mut::<Drivers>().0.insert(label.into(), driver);
+    }
     let answer: Value = answer.and_then(|answer| serde_json::from_str(&answer).ok()).unwrap_or(Value::Null);
     match answer["error"].as_str() {
         Some(error) => Err(error.into()),

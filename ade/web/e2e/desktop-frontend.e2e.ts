@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import type { Candidate_Serialize, FrontendState_Serialize } from "../src/desktop-bindings";
-import { expect, invoke, test } from "./app";
+import { expect, invoke, pageTargets, test } from "./app";
 import {
   buildFolder,
   composer,
@@ -506,7 +506,7 @@ test("SECURITY: a custom frontend's page cannot call the app: it has no message 
   writeFileSync(join(build, "index.html"), hostile(listensOn(app)));
   const { url } = await use(page, build);
   await expect(layer(page)).toBeVisible();
-  const windows = page.context().pages().length;
+  const windows = (await pageTargets(app.port)).length;
   type Tried = { report: Record<string, string>; done: boolean; at: string };
   const ask = () => inFrame<Tried>(page, "({ report, done, at: location.href })");
   await expect.poll(async () => (await ask())?.done ?? false, { timeout: 90_000 }).toBe(true);
@@ -526,7 +526,7 @@ test("SECURITY: a custom frontend's page cannot call the app: it has no message 
   expect(await zoom(), `no call of the page took effect: ${all}`).toBe(0);
   // It can neither leave for an address of the app nor open a window.
   expect(new URL(at).origin).toBe(new URL(url!).origin);
-  expect(page.context().pages()).toHaveLength(windows);
+  expect(await pageTargets(app.port)).toHaveLength(windows);
 
   // The window itself still calls the app.
   await menuAction(page, "restore-frontend");

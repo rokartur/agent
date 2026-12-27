@@ -225,12 +225,16 @@ pub(super) fn pulse(id: SharedString, window: &Window, cx: &mut App) {
     page(window, cx).pulse = Some((id, now));
 }
 
+/// The outline of a row that was asked for, or an empty box once it has lit: the row is marked until the focus leaves it.
 fn pulsing(id: &SharedString, focus: &FocusHandle, window: &mut Window, cx: &mut App) -> Option<Div> {
     let since = page(window, cx).pulse.as_ref().filter(|(of, _)| of == id).map(|(_, since)| *since)?;
     let elapsed = cx.background_executor().now().saturating_duration_since(since);
-    if elapsed >= PULSE * 2 || !focus.contains_focused(window, cx) {
+    if !focus.is_focused(window) {
         page(window, cx).pulse = None;
         return None;
+    }
+    if elapsed >= PULSE * 2 {
+        return Some(div());
     }
     window.request_animation_frame();
     let turn = (elapsed.as_secs_f32() / PULSE.as_secs_f32()).fract();
@@ -503,9 +507,9 @@ impl Row {
         self
     }
 
-    /// The status as a screen reader hears it with the row.
-    pub fn says(mut self, status: impl Into<SharedString>) -> Row {
-        self.says = Some(status.into());
+    /// The status as a screen reader hears it with the row, where its control cannot say it.
+    pub fn says(mut self, status: Option<SharedString>) -> Row {
+        self.says = status;
         self
     }
 
@@ -604,7 +608,7 @@ impl RenderOnce for Row {
         let row = row.data("slot", "settings-row").role(Role::Group);
         // The control has the title for its name: a group of the same name would only say it twice.
         match self.says {
-            Some(says) => row.data("field", "").aria_description(says),
+            Some(says) => row.aria_description(says),
             None => row,
         }
     }
@@ -828,7 +832,8 @@ pub fn advanced(targets: &[SharedString], rows: impl FnOnce(&mut Window, &mut Ap
     let (muted, strong) = (look(cx).text_muted, look(cx).foreground);
     let button = text(button, 500, 12., 16.)
         .w_full()
-        .min_h(px(40.))
+        // With the line over it, which a border in the web's 40 px was.
+        .min_h(px(39.))
         .justify_start()
         .gap(px(6.))
         .px(px(12.))
