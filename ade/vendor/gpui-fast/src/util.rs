@@ -148,6 +148,9 @@ pub(crate) fn round_to_device_pixel(logical: f32, scale_factor: f32) -> f32 {
 #[inline]
 pub(crate) fn layout_unit(logical: f32, scale_factor: f32) -> f32 {
     let units = logical * scale_factor * 64.;
+    if old_lengths() {
+        return units.round() / 64.;
+    }
     // What only the arithmetic left under a whole unit is that unit.
     let near = units.round();
     if (units - near).abs() < 0.02 { near / 64. } else { units.trunc() / 64. }
@@ -171,6 +174,12 @@ pub(crate) fn floor_to_device_pixel(logical: f32, scale_factor: f32) -> f32 {
 #[inline]
 pub(crate) fn ceil_to_device_pixel(logical: f32, scale_factor: f32) -> f32 {
     (logical * scale_factor).ceil()
+}
+
+/// For the time of one measurement: lengths as they were.
+pub(crate) fn old_lengths() -> bool {
+    static OLD: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("K3_OLD").is_some());
+    *OLD
 }
 
 #[cfg(test)]
