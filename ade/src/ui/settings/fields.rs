@@ -167,7 +167,7 @@ impl RenderOnce for FieldRow {
         let named = (field.path.join(".") == "worktree.branchNamingMode").then(|| format!("{} {}", tr(NAMING[0], cx), tr(NAMING[1], cx)).into());
         let help = if scripts { Some(SharedString::from(SCRIPTS)) } else { named };
         let secondary = look(cx).text_secondary;
-        let row = Row::new(title).id(id).status(Some(status));
+        let row = Row::new(title).id(id).status(Some(status)).says(field.marker.clone());
         let row = match words {
             Some((_, device, project)) => row.description(tr(if project_scope { project } else { device }, cx)),
             None => row,
@@ -226,7 +226,7 @@ impl RenderOnce for Layers {
                 let border = crate::look::look(cx).border;
                 let close = Rc::new(closes(popup));
                 let overridden = (!chain.overridden_by.is_empty()).then(|| part().border_t_1().border_color(border).child(overridden_by(&chain.overridden_by, &field, act, close, window, cx)));
-                div().id("chain").max_h(px(512.)).overflow_y_scroll().child(first).children(overridden)
+                div().id("chain").data("class", "settings-inheritance").max_h(px(512.)).overflow_y_scroll().child(first).children(overridden)
             })
     }
 }
@@ -242,10 +242,11 @@ fn chain_list(chain: &Inheritance, cx: &mut App) -> impl IntoElement + use<> {
         let mark = div().size(px(14.)).flex_none().text_color(look.window_primary).children(layer.effective.then(|| icon("check", 14.)));
         let name = div().min_w_0().flex_1().truncate().child(label).when(layer.effective, |name| name.font_weight(gpui_kit::FontWeight::MEDIUM).text_color(look.foreground));
         let value = div().flex().flex_none().items_center().gap(px(6.)).font_features(tabular()).child(div().max_w(px(128.)).truncate().child(value)).child(mark);
-        div().flex().items_center().gap(px(12.)).rounded(radius::MD).px(px(8.)).py(px(4.)).when(layer.effective, |row| row.bg(fade(look.foreground, 0.06))).child(name).child(value)
+        let row = div().id(index).when(layer.effective, |row| row.data("effective", "").bg(fade(look.foreground, 0.06)));
+        row.flex().items_center().gap(px(12.)).rounded(radius::MD).px(px(8.)).py(px(4.)).child(name).child(value)
     });
     let rows: Vec<_> = rows.collect();
-    text(div(), 400, 14., 20.).flex().flex_col().text_color(look(cx).text_muted).children(rows)
+    text(div(), 400, 14., 20.).id("layers").data("class", "settings-inheritance-layers").flex().flex_col().text_color(look(cx).text_muted).children(rows)
 }
 
 type Close = Rc<dyn Fn(&gpui_kit::ClickEvent, &mut Window, &mut App)>;

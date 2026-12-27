@@ -23,6 +23,7 @@ mod keys_settings;
 mod keys_sheet;
 mod linked_hosts;
 mod markdown;
+mod memory_editor;
 mod menu;
 mod popover;
 mod radio_cards;
@@ -74,6 +75,7 @@ const PAGES: &[(&str, Page)] = &[
     ("markdown", markdown::page),
     ("markdown_blocks", markdown::blocks),
     ("markdown_kit", markdown::kit),
+    ("memory_editor", memory_editor::page),
     ("menu", menu::page),
     ("popover", popover::page),
     ("radio_cards", radio_cards::page),

@@ -40,7 +40,10 @@ export type Raw = {
   of?: number;
 };
 
-export type Shown = { size: [number, number]; title: string; active: boolean; theme?: "light" | "dark"; nodes: Raw[] };
+/** What the page had on its root element: the marks and the variables of the appearance the window is painted with. */
+export type Look = { attributes: Record<string, string>; variables: Record<string, string> };
+
+export type Shown = { size: [number, number]; title: string; active: boolean; theme?: "light" | "dark"; look?: Look; nodes: Raw[] };
 
 type Waiting = { resolve: (value: unknown) => void; reject: (error: Error) => void };
 

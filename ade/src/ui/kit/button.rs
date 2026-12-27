@@ -48,7 +48,10 @@ pub struct Button {
     expanded: Option<bool>,
     data: Vec<(&'static str, String)>,
     click: Option<Click>,
+    finish: Option<Finish>,
 }
+
+type Finish = Box<dyn FnOnce(base::Button) -> base::Button>;
 
 impl Button {
     pub fn new(id: impl Into<ElementId>) -> Button {
@@ -68,6 +71,7 @@ impl Button {
             expanded: None,
             data: Vec::new(),
             click: None,
+            finish: None,
         }
     }
 

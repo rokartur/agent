@@ -464,6 +464,7 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
             .role(Role::ListBoxOption)
             .data("value", &choice.value)
             .aria_label(choice.label.clone())
+            .data("value", &choice.value)
             .aria_selected(chosen)
             .relative()
             .flex()

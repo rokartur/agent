@@ -35,9 +35,9 @@
 //! gpui calls the first key listener in the capture phase even for a press taken here, so a `capture_key_down` must not
 //! assume that every press it hears is still free.
 
-pub(in crate::ui) mod commands;
+mod commands;
 mod dispatch;
-pub(in crate::ui) mod file;
+mod file;
 mod press;
 mod rules;
 pub mod settings;

@@ -183,7 +183,8 @@ pub fn anchor(element: Div, id: impl Into<SharedString>, window: &mut Window, cx
 fn anchored(element: Div, id: SharedString, focus: &FocusHandle, lights: bool, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let light = if lights { pulsing(&id, focus, window, cx) } else { None };
     let (name, handle) = (id.clone(), focus.clone());
-    element.id(ElementId::Name(id)).relative().track_focus(focus).children(light).on_prepaint(move |bounds, window, cx| {
+    let lit = light.is_some();
+    element.id(ElementId::Name(id)).when(lit, |element| element.data("class", "settings-search-target-pulse")).relative().track_focus(focus).children(light).on_prepaint(move |bounds, window, cx| {
         let (seen, drawn) = (window.content_mask().bounds, cx.background_executor().now());
         page(window, cx).anchors.insert(name, Anchor { bounds, seen, focus: handle, drawn });
     })
@@ -347,6 +348,7 @@ pub struct Row {
     badge: Option<AnyElement>,
     description: Option<AnyElement>,
     status: Option<AnyElement>,
+    says: Option<SharedString>,
     managed: bool,
     reset: Option<Reset>,
     inheritance: Option<AnyElement>,
@@ -360,7 +362,7 @@ impl Row {
     /// A row nothing links to.
     pub fn new(title: impl Into<SharedString>) -> Row {
         let title = title.into();
-        Row { id: title.clone(), linked: false, title, badge: None, description: None, status: None, managed: false, reset: None, inheritance: None, quiet: false, beside: false, control: None, children: Vec::new() }
+        Row { id: title.clone(), linked: false, title, badge: None, description: None, status: None, says: None, managed: false, reset: None, inheritance: None, quiet: false, beside: false, control: None, children: Vec::new() }
     }
 
     /// The name a link and the search have for it.
@@ -383,6 +385,12 @@ impl Row {
     /// Where the value comes from, or what state the row is in.
     pub fn status(mut self, status: Option<impl IntoElement>) -> Row {
         self.status = status.map(IntoElement::into_any_element);
+        self
+    }
+
+    /// The status as a screen reader hears it with the row.
+    pub fn says(mut self, status: impl Into<SharedString>) -> Row {
+        self.says = Some(status.into());
         self
     }
 
@@ -473,7 +481,12 @@ impl RenderOnce for Row {
             .pb(px(if more { 4. } else { 12. }))
             .child(main)
             .when(more, |row| row.child(div().pt(px(12.)).pb(px(8.)).children(self.children)));
-        if self.linked { anchored(row, self.id, &focus, true, window, cx) } else { row.id(ElementId::Name(self.id)).track_focus(&focus) }.role(Role::Group).aria_label(self.title)
+        let row = if self.linked { anchored(row, self.id, &focus, true, window, cx) } else { row.id(ElementId::Name(self.id)).track_focus(&focus) };
+        let row = row.data("slot", "settings-row").role(Role::Group).aria_label(self.title);
+        match self.says {
+            Some(says) => row.data("field", "").aria_description(says),
+            None => row,
+        }
     }
 }
 
@@ -643,6 +656,7 @@ pub fn inert(id: impl Into<ElementId>, reason: SharedString, name: SharedString,
         .track_focus(&focus.clone().tab_stop(true))
         .role(Role::Group)
         .aria_label(format!("{name}. {reason}"))
+        .aria_disabled(true)
         .relative()
         .flex()
         .items_center()

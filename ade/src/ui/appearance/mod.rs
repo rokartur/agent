@@ -131,7 +131,52 @@ fn corrected(cx: &App) -> bool {
 }
 
 fn env(cx: &App) -> Env {
-    Env { dark: look::system_dark(cx), reduced_motion: cx.reduce_motion(), more_contrast: a11y::more_contrast() }
+    let more_contrast = a11y::more_contrast();
+    #[cfg(feature = "driver")]
+    let more_contrast = cx.try_global::<look::Emulated>().and_then(|system| system.more_contrast).unwrap_or(more_contrast);
+    Env { dark: look::system_dark(cx), reduced_motion: cx.reduce_motion(), more_contrast }
+}
+
+/// What the end to end tests ask the appearance for, by the attributes and variables the page had on its root element.
+#[cfg(feature = "driver")]
+pub fn told(cx: &App) -> (BTreeMap<&'static str, String>, BTreeMap<String, String>) {
+    let (Appearance { store, shown, effective, .. }, look) = (appearance(cx), look(cx));
+    let (choice, name) = (&look.choice, |value: serde_json::Value| value.as_str().unwrap_or_default().to_string());
+    let mut marks = BTreeMap::from([
+        ("data-theme", if look.dark { "dark" } else { "light" }.to_string()),
+        ("data-high-contrast", choice.high_contrast.to_string()),
+        ("data-reduced-motion", look.reduced_motion.to_string()),
+        ("data-glass", (choice.glass < 1.).to_string()),
+        ("data-chat-width", format!("{:?}", choice.chat_width).to_lowercase()),
+        ("data-shared-panel-width", choice.shared_panel_width.to_string()),
+        ("data-env-identification", name(serde_json::json!(shown.environment_identification))),
+    ]);
+    if store.previewing() {
+        marks.insert("data-appearance-preview", "true".into());
+    }
+    let corrected = store.find(&effective.theme).map(|theme| corrections(theme, effective.mode, &look::accent_text(cx))).unwrap_or_default();
+    if !corrected.is_empty() {
+        marks.insert("data-appearance-legibility", corrected.into_keys().collect::<Vec<_>>().join(" "));
+    }
+    let mut variables = look::painted(cx);
+    let families = |font: &gpui_kit::Font| std::iter::once(font.family.to_string()).chain(font.fallbacks.iter().flat_map(|more| more.fallback_list().to_vec())).collect::<Vec<_>>().join(", ");
+    variables.extend(
+        [
+            ("font-size", format!("{}px", choice.interface_size)),
+            ("--appearance-font-size-ui", format!("{}px", choice.interface_size)),
+            ("--appearance-font-size-prompt", format!("{}px", choice.prompt_size)),
+            ("--appearance-font-size-code", format!("{}px", choice.code_size)),
+            ("--appearance-font-size-terminal", format!("{}px", choice.terminal_size)),
+            ("--appearance-font-sans", families(&look.sans)),
+            ("--appearance-font-code", families(&look.mono)),
+            ("--appearance-font-composer", families(&look.composer)),
+            ("--appearance-font-terminal", families(&look.terminal)),
+            ("--appearance-panel-duration", format!("{}ms", choice.panel_animation.as_millis())),
+            ("--appearance-glass", format!("{}%", (choice.glass * 100.).round())),
+        ]
+        .map(|(name, value)| (name.to_string(), value)),
+    );
+    (marks, variables)
 }
 
 /// What the windows are painted with. Its colors stand on the system's accent, which `refresh` hears of later.

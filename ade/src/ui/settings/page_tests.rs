@@ -33,7 +33,7 @@ fn a_press_in_the_navigation_shows_the_page(cx: &mut TestAppContext) {
     let (_home, page, cx) = open(None, cx);
     settle(cx);
     assert_eq!(section(&page, cx), "general");
-    for id in ["chat", "keybindings", "threads", "labs", "background", "about", "archive", "worktrees", "environment", "notifications", "mcp-servers"] {
+    for id in ["chat", "keybindings", "threads", "labs", "background", "about", "archive", "projects", "worktrees", "environment", "notifications", "mcp-servers"] {
         cx.update(|window, cx| window.click(SharedString::from(format!("/settings/{id}")), cx));
         settle(cx);
         assert_eq!(section(&page, cx), id);
@@ -80,4 +80,17 @@ fn a_switch_of_a_key_is_written_for_this_device(cx: &mut TestAppContext) {
     assert_ne!(before, after);
     let at = field.path.iter().fold(&after, |value, key| &value[key]);
     assert_eq!(*at, turned);
+}
+
+#[gpui_kit::test]
+fn the_order_of_projects_is_chosen(cx: &mut TestAppContext) {
+    use crate::ui::sidebar::prefs::{ProjectSort, prefs};
+    let (_home, _page, cx) = open(Some("/settings/projects"), cx);
+    settle(cx);
+    assert_eq!(cx.update(|_, cx| prefs(cx).project_sort), ProjectSort::UpdatedAt);
+    cx.update(|window, cx| window.click("project order", cx));
+    settle(cx);
+    cx.simulate_keystrokes("down enter");
+    settle(cx);
+    assert_eq!(cx.update(|_, cx| prefs(cx).project_sort), ProjectSort::CreatedAt);
 }

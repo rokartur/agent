@@ -194,11 +194,14 @@ pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32
         .when(!invalid && !field.disabled, |outside| outside.hover(move |style| style.border_color(strong)));
     outside.style().refine(&StyleRefinement { padding: Default::default(), text: Default::default(), ..field.style });
     let outside = outside.child(inside).when(focused, |outside| outside.child(focus_ring(corners, 1., 1., cx)));
+    let id = gpui_kit::ElementId::Name(format!("box of {}", field.label).into());
     let label = field.label_shown.then(|| {
         let focus = focus.clone();
         text(div(), 500, 14., 20.).id("label").mb(px(6.)).on_click(move |_, window, cx| focus.focus(window, cx)).child(field.label)
     });
     let message = |line: SharedString, color| text(div(), 400, 12., 16.).pt(px(8.)).text_color(color).child(line);
+    // The kit's own field says neither, so an end to end test hears both of the box around it.
+    let said = field.error.clone().or_else(|| field.description.clone()).unwrap_or_default();
     div()
         .id(("text-field", id))
         .flex()

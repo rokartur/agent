@@ -1,9 +1,10 @@
 // A window of the native app with the part of Playwright's Page and Locator the tests use.
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { App, Shown } from "./app";
 import { run } from "./dom";
+import { Picture } from "./picture";
 import {
   byRole,
   byText,
@@ -630,6 +631,23 @@ export class Locator extends Queries {
     await this.owner.request("chosen", { paths });
     await this.click();
   }
+
+  /** Opens it and presses the choice of that value, or of that name. */
+  async selectOption(choice: string | { value?: string; label?: string }) {
+    const { value, label } = typeof choice === "string" ? { value: choice, label: choice } : choice;
+    await this.click();
+    const open = new Locator(
+      this.owner,
+      (root) => {
+        const all = [...root.within()].filter((node) => CHOICES.includes(node.role) && node.visible);
+        const same = all.filter((node) => value !== undefined && node.raw.data?.value === value);
+        return same.length ? same : all.filter((node) => label !== undefined && node.name === label);
+      },
+      `the choice ${line(value ?? label ?? "")} of ${this.what}`,
+    );
+    await open.click();
+    return [value ?? label ?? ""];
+  }
 }
 
 export class Page extends Queries {
@@ -658,6 +676,11 @@ export class Page extends Queries {
 
   async tree() {
     return read(await this.request<Shown>("tree"));
+  }
+
+  /** Everything the window says of itself, for a search of what must not show. */
+  content() {
+    return this.outline();
   }
 
   async outline() {
@@ -735,8 +758,31 @@ export class Page extends Queries {
     await this.input(`resize ${width} ${height}`);
   }
 
-  async emulateMedia({ colorScheme }: { colorScheme?: "light" | "dark" | null; reducedMotion?: unknown }) {
-    if (colorScheme) await this.input(`appearance ${colorScheme}`);
+  /** What the system asks for; what is left out stays as it was said last. */
+  async emulateMedia(media: {
+    colorScheme?: "light" | "dark" | null;
+    reducedMotion?: "reduce" | "no-preference" | null;
+    contrast?: "more" | "no-preference" | null;
+    forcedColors?: "active" | "none" | null;
+  }) {
+    if (media.forcedColors) throw new Unsupported("the app has no forced colors: they are a browser's");
+    await this.request("media", {
+      dark: media.colorScheme ? media.colorScheme === "dark" : undefined,
+      reducedMotion: media.reducedMotion ? media.reducedMotion === "reduce" : undefined,
+      contrast: media.contrast ? media.contrast === "more" : undefined,
+    });
+  }
+
+  /** The window as it is drawn now. */
+  async picture() {
+    const folder = mkdtempSync(join(tmpdir(), "ade-picture-"));
+    try {
+      const path = join(folder, "window.png");
+      await this.input(`screenshot ${line(path)}`);
+      return new Picture(readFileSync(path), (await this.tree()).shown.size[0]);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   }
 
   waitForTimeout(ms: number) {
