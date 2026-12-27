@@ -699,6 +699,10 @@ def extract_window_tests(root: Path) -> list[RegistryItem]:
         if key not in seen:
             seen.add(key)
             items.append(RegistryItem(key, "window_tests", "plans/ade-tauri-window-tests.md"))
+    # The list says where each behaviour is tested today, so the files it links to in this tree must be there.
+    gone = sorted({link for link in re.findall(r"\]\(\.\./([^)#]+)", text) if not (root / link).exists()})
+    if gone:
+        raise RuntimeError(f"plans/ade-tauri-window-tests.md links to files that are gone: {', '.join(gone)}")
     return items
 
 
