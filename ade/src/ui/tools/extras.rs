@@ -121,7 +121,7 @@ fn install(tools: &Tools, command: &Entity<Command>, running: &Running, window: 
     let input = draft.read(cx).input.clone();
     let loading = busy(running, "install", &folder);
     let button = small("install", "Install", Variant::Secondary).disabled(!ready).loading(loading).on_click(move |_, window, cx| submit(folder.clone(), window, cx));
-    let form = div().flex().items_start().gap(px(8.)).child(div().w(px(256.)).child(Input::new(&input, "Plugin folder"))).child(button);
+    let form = div().data("tag", "form").flex().items_start().gap(px(8.)).child(div().w(px(256.)).child(Input::new(&input, "Plugin folder"))).child(button);
     Row::new("install", "Install from a folder").description("The full path of a folder that holds plugin.json.").control(form).into_any_element()
 }
 

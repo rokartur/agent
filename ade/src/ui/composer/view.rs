@@ -1621,7 +1621,7 @@ impl Composer {
         let height = if collapsed && permissions.is_none() && workspace.is_none() { parts::TRAY - 24. } else { parts::TRAY };
         let meta = row.then(|| div().flex().flex_1().min_w_0().items_center().children(workspace).children(permissions));
         let pickers = (picks && !collapsed).then(|| div().flex().min_w_0().items_center().ml_auto().child(self.pickers.clone()).children(usage.map(|usage| parts::context_usage(usage, cost, cx))));
-        let tray = parts::tray(height).data("class", "composer-meta").children(meta).children(pickers);
+        let tray = parts::tray(height).data("class", "composer-meta composer-pickers").children(meta).children(pickers);
         Some((height, tray.into_any_element()))
     }
 

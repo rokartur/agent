@@ -369,8 +369,8 @@ impl SettingsPage {
     fn land(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(landing) = &mut self.landing else { return };
         let id = layout::wanted(window, cx);
-        // A row behind the Labs warning waits there until the warning is accepted.
-        if &*self.drawn == "labs" && !prefs::get(cx).labs_warning_accepted {
+        // A row behind the Labs warning waits there until the warning is accepted; the sections above it do not.
+        if &*self.drawn == "labs" && !labs::ABOVE.contains(&&*id) && !prefs::get(cx).labs_warning_accepted {
             return;
         }
         landing.tries += 1;
