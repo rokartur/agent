@@ -255,7 +255,7 @@ fn joined(parts: impl Iterator<Item = (&'static str, String)>) -> String {
 }
 
 /// A tab goes to the next of these columns, as a `pre` has it.
-const TAB: usize = 4;
+pub const TAB: usize = 4;
 
 /// `line` with its tabs as blanks, for a text layout that knows no tab stops.
 pub fn untabbed(line: &str) -> String {

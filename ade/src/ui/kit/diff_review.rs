@@ -112,7 +112,7 @@ pub enum Event {
     Decided { changes: Vec<SharedString>, decision: Option<Decision> },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Decision {
     Accepted,
     Rejected,
@@ -376,7 +376,7 @@ impl DiffReview {
         let moved = marks.current.clone().filter(|_| self.marks.current != marks.current);
         self.marks = marks;
         if let Some(found) = moved {
-            self.show(&found, cx);
+            self.show(&found);
         }
         cx.notify();
     }
@@ -400,7 +400,7 @@ impl DiffReview {
         let old: HashMap<_, _> = kept.iter().map(|(id, (_, file))| (id.clone(), file.clone())).collect();
         self.files = files(&given, |id, file| kept.remove(id).filter(|(given, _)| given == file).map(|(_, file)| file));
         self.given = given;
-        for file in &self.files {
+        for file in &self.files.clone() {
             if old.get(&file.id).is_some_and(|old| !Rc::ptr_eq(old, file)) {
                 self.color(file, false, cx);
             }
@@ -435,7 +435,7 @@ impl DiffReview {
     }
 
     /// Opens a file and brings one of its lines to the middle of the list.
-    fn show(&mut self, found: &Match, cx: &mut Context<DiffReview>) {
+    fn show(&mut self, found: &Match) {
         let Some((at, file)) = self.files.iter().enumerate().find(|(_, file)| file.id == found.file) else { return };
         self.open.insert(file.id.clone(), true);
         self.loaded.insert(file.id.clone());
@@ -915,7 +915,7 @@ impl DiffReview {
             let next = this.next_change(Some(&id), true).filter(|next| !this.decisions.contains_key(next));
             this.go(next.unwrap_or(id), cx);
         };
-        match (keys.key.as_str(), modifiers.secondary(), modifiers.shift) {
+        match (keys.key.as_str(), modifiers.secondary(cx), modifiers.shift) {
             ("j", false, false) if !in_tree => self.step(true, cx),
             ("k", false, false) if !in_tree => self.step(false, cx),
             ("n", false, false) if !in_tree => self.step_file(current.as_ref(), true, cx),
@@ -943,7 +943,7 @@ impl DiffReview {
     /// The line of a block the keyboard is at: where it was last, or its first changed one.
     fn line_at(&self, block: &Block) -> (Column, usize) {
         let kept = self.lines.get(&block.id).copied().filter(|(column, row)| *row < block.len() && (*column == Column::Unified) != block.split());
-        kept.unwrap_or_else(|| block.first_change())
+        kept.unwrap_or_else(|| block.first_change)
     }
 
     fn line_handle(&mut self, block: &SharedString, cx: &mut Context<DiffReview>) -> FocusHandle {
