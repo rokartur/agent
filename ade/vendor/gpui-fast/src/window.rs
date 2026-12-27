@@ -2649,8 +2649,6 @@ impl Window {
             Box::new(move |event| {
                 handle
                     .update(&mut cx, |_, window, cx| {
-                        // Agent's change.
-                        let event = window.input_from_platform(event);
                         window.dispatch_event(event, cx)
                     })
                     .with_context(|| {

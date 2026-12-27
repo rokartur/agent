@@ -10,7 +10,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, ClickEvent, Corners, Element, ElementId, Entity, Font, FontFeatureTag, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hsla, InspectedPart,
-    InspectorElementId, LayoutId, Pixels, ShapedLine, SharedString, Size, Style, StyledText, TextRun, Window, div, fill, point, px, quad, size, transparent_black,
+    InspectorElementId, LayoutId, Pixels, ShapedLine, SharedString, Size, Style, StyledText, TextRun, Window, div, fill, line_breaks, point, px, quad, size, transparent_black,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -19,7 +19,7 @@ use super::parse::Inline;
 use crate::look::{fade, look};
 use crate::ui::kit::focus_ring;
 use crate::ui::kit::selectable::{self, Instead, Place};
-use crate::ui::kit::typeset::{Even, above_and_below, baseline, breaks, cut, even, snapped, spaced};
+use crate::ui::kit::typeset::{Even, above_and_below, baseline, cut, even, snapped, spaced};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Mark {
@@ -387,7 +387,7 @@ pub fn lay(content: &Content, look: &Type, width: AvailableSpace, window: &mut W
         let measure = |line: Range<usize>| whole(line.start..line.start + content.text[line].trim_end_matches(' ').len());
         // A hair over is no overflow: widths come from the same shaping, summed in another order.
         let fits = |line: Range<usize>| measure(line) <= limit + px(0.01);
-        let places: Vec<usize> = breaks(hard).into_iter().map(|at| range.start + at).collect();
+        let places: Vec<usize> = line_breaks(hard).into_iter().map(|at| range.start + at).collect();
         let mut breaks = places.iter().copied().peekable();
         let mut line = range.start;
         let mut rows = Vec::new();
