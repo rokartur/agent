@@ -37,6 +37,17 @@ async-lock = "3"
 # Code's colors: Shiki's TextMate grammars, whose expressions are written for Oniguruma (src/textmate.rs).
 onig = { version = "6.5.3", default-features = false }
 flate2 = "1"
+# Previews of files: protected documents, the parts of Office files, databases, checksums of ZIP entries, pictures and
+# drawings. Each is already in the tree of the host, gpui or a plist.
+aes = "0.9"
+crc32fast = "1"
+icu_normalizer = "2"
+image = { version = "0.25", default-features = false, features = ["png"] }
+markdown = "1"
+quick-xml = "0.41"
+ring = "0.17"
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "serialize"] }
+url = "2"
 notify = "9"
 # The kit's own strings use it, so one set_locale switches both.
 rust-i18n = "4.2.4"
