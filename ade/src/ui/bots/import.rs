@@ -319,7 +319,8 @@ impl Start {
                 });
             });
         let named = |none: &str| if offer.name.is_empty() { none.to_string() } else { offer.name.clone() };
-        card(id("card"), named("Export"), cx).role(Role::Region)
+        card(id("card"), named("Export"), cx)
+            .role(Role::Region)
             .child(heading(named("An unnamed bot")))
             .when(!offer.role.is_empty(), |card| card.child(SharedString::from(offer.role.clone())))
             .child(quiet(format!("{} memories · {} skills · {} routines · {}", offer.memories, offer.skills, offer.routines, offer.formats.join(", ")), cx))
@@ -335,7 +336,8 @@ impl Render for Start {
         let Some(view) = self.ctx.view(cx) else { return div().into_any_element() };
         let imports = (self.into.is_empty() && !view.imports.is_empty()).then(|| self.so_far(&view, window, cx));
         let asking = self.asking;
-        let export = card("export", "Export", cx).role(Role::Region)
+        let export = card("export", "Export", cx)
+            .role(Role::Region)
             .child(heading("1. Get an export"))
             .child("Ask Grok Bot for its own export and save the ZIP. The copy its app keeps on this computer often holds only the last messages, so an import of it can say “incomplete”.")
             .child(
@@ -484,7 +486,8 @@ impl One {
             let bold = HighlightStyle { font_weight: Some(FontWeight(700.)), ..HighlightStyle::default() };
             div().child(StyledText::new(format!("{LEAD} {}", analysis.next_step)).with_highlights([(0..LEAD.len(), bold)]))
         });
-        card("progress", "Progress", cx).role(Role::Region)
+        card("progress", "Progress", cx)
+            .role(Role::Region)
             .child(line().child(heading(phase(analysis.phase))).child(spacer()).when(!done, |line| line.child(pause)))
             .when(!done, |card| {
                 card.child(progress("messages-read".into(), "Messages read", read, all, cx))
@@ -639,7 +642,8 @@ impl One {
             for each in &plan.routines {
                 rows.push(self.routine(each, window, cx));
             }
-            let simulated = card("routines", "Routines and when they would run", cx).role(Role::Region)
+            let simulated = card("routines", "Routines and when they would run", cx)
+                .role(Role::Region)
                 .child(heading("Routines and when they would run"))
                 .child(quiet("A simulation: nothing is sent and nothing starts.", cx))
                 .child(stacked().children(rows));
@@ -665,13 +669,18 @@ impl One {
                 });
             },
         );
-        let last = card("import-now", "Import", cx).role(Role::Group)
-            .child(Checkbox::new("enable", enable).label("Switch its routines on at once").muted(look(cx).text_secondary).description("Off by default, so a routine does not run twice while Grok Bot still has it.").on_change(
-                cx.processor(|one: &mut One, on: bool, _, cx| {
-                    one.enable = on;
-                    cx.notify();
-                }),
-            ))
+        let last = card("import-now", "Import", cx)
+            .role(Role::Group)
+            .child(
+                Checkbox::new("enable", enable)
+                    .label("Switch its routines on at once")
+                    .muted(look(cx).text_secondary)
+                    .description("Off by default, so a routine does not run twice while Grok Bot still has it.")
+                    .on_change(cx.processor(|one: &mut One, on: bool, _, cx| {
+                        one.enable = on;
+                        cx.notify();
+                    })),
+            )
             .child(line().child(import).when(view.read_only, |line| line.child(quiet("Bots are read-only.", cx))));
         preview.when(of == 0, |preview| preview.child(empty("Everything is there already.", cx))).children(cards).child(last).into_any_element()
     }

@@ -520,7 +520,7 @@ impl Pickers {
         acts
     }
 
-    fn harnesses(&self) -> Vec<Harness> {
+    pub(super) fn harnesses(&self) -> Vec<Harness> {
         models::harness_choices(&self.session.agents, &self.session.agent)
     }
 

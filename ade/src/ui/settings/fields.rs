@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use super::hosts::{HostField, host_values};
 use super::inheritance::{Inheritance, Input as Chain, LayerKey, Override, State, display_value, inheritance};
-use super::layout::{Combo, Frame, Group, Row, advanced, hairline, link, native_select, press};
+use super::layout::{Combo, Frame, Group, Press, Row, Then, advanced, hairline, link, native_select, press};
 use super::policy;
 use super::sections::{field_anchor, is_advanced, is_replaced};
 use crate::i18n::{tr, tr_with};
@@ -46,6 +46,10 @@ pub(super) enum Ask {
 
 /// Answers whether the change was written.
 pub(super) type Act = Rc<dyn Fn(&SettingField, Ask, &mut Window, &mut App) -> Task<bool>>;
+/// The same for a key of other computers.
+type HostAct = Rc<dyn Fn(&HostField, Ask, &mut Window, &mut App) -> Task<bool>>;
+type Overrides<'a> = Box<dyn Fn(&SettingField) -> Vec<Override> + 'a>;
+type Add = Rc<dyn Fn(String, String, &mut Window, &mut App) -> Task<bool>>;
 
 pub(super) struct Rows<'a> {
     pub fields: &'a [SettingField],
@@ -55,7 +59,7 @@ pub(super) struct Rows<'a> {
     /// The same keys read at device scope, under a project's own.
     pub device: Option<&'a [SettingField]>,
     /// The projects that override a key, while the page shows this device.
-    pub overrides: Box<dyn Fn(&SettingField) -> Vec<Override> + 'a>,
+    pub overrides: Overrides<'a>,
     pub act: Act,
 }
 
@@ -93,7 +97,7 @@ pub(super) fn generated(rows: Rows, window: &mut Window, cx: &mut App) -> Option
 }
 
 /// The rows of a page read on other computers, every key they answered with: no page of theirs draws one apart.
-pub(super) fn of_hosts(fields: &[HostField], project_scope: bool, act: Rc<dyn Fn(&HostField, Ask, &mut Window, &mut App) -> Task<bool>>) -> Option<AnyElement> {
+pub(super) fn of_hosts(fields: &[HostField], project_scope: bool, act: HostAct) -> Option<AnyElement> {
     let row = |host: &HostField| {
         let (of, act) = (host.clone(), act.clone());
         FieldRow { field: host.field.clone(), host: Some(host.clone()), chain: None, project_scope, act: Rc::new(move |_, ask, window, cx| act(&of, ask, window, cx)) }
@@ -150,7 +154,12 @@ impl RenderOnce for FieldRow {
             FieldKind::Switch | FieldKind::Choice if mixed => mixed_select(&field, title.clone(), set.clone(), window, cx).described_by(says).into_any_element(),
             FieldKind::Switch => {
                 let set = set.clone();
-                Switch::new("switch", field.value == true).name(title.clone()).described_by(says).disabled(field.locked).on_change(move |on, window, cx| set(Some(on.into()), window, cx)).into_any_element()
+                Switch::new("switch", field.value == true)
+                    .name(title.clone())
+                    .described_by(says)
+                    .disabled(field.locked)
+                    .on_change(move |on, window, cx| set(Some(on.into()), window, cx))
+                    .into_any_element()
             }
             FieldKind::Choice => {
                 let set = set.clone();
@@ -235,7 +244,16 @@ impl RenderOnce for Layers {
                 let close = Rc::new(closes(popup));
                 let overridden = (!chain.overridden_by.is_empty()).then(|| part().border_t_1().border_color(border).child(overridden_by(&chain.overridden_by, &field, act, close, window, cx)));
                 // Out to the popup's own edge, which is the box the web gives this name.
-                div().id("chain").data("class", "settings-inheritance").m(px(-1.)).border_1().border_color(gpui_kit::transparent_black()).max_h(px(512.)).overflow_y_scroll().child(first).children(overridden)
+                div()
+                    .id("chain")
+                    .data("class", "settings-inheritance")
+                    .m(px(-1.))
+                    .border_1()
+                    .border_color(gpui_kit::transparent_black())
+                    .max_h(px(512.))
+                    .overflow_y_scroll()
+                    .child(first)
+                    .children(overridden)
             })
     }
 }
@@ -312,7 +330,7 @@ fn host_status(host: &HostField, cx: &App) -> (AnyElement, SharedString) {
 }
 
 /// A switch or a choice the computers hold different values of: nothing is chosen until one is chosen for all.
-fn mixed_select(field: &SettingField, title: SharedString, set: Rc<dyn Fn(Option<Value>, &mut Window, &mut App)>, _: &mut Window, cx: &mut App) -> Select {
+fn mixed_select(field: &SettingField, title: SharedString, set: Then<Option<Value>>, _: &mut Window, cx: &mut App) -> Select {
     let switch = field.kind == FieldKind::Switch;
     let choices =
         if switch { vec![Choice::new("true", tr("On", cx)), Choice::new("false", tr("Off", cx))] } else { field.choices.iter().map(|choice| Choice::new(choice.clone(), choice.clone())).collect() };
@@ -483,7 +501,21 @@ impl RenderOnce for Scripts {
                 }
                 held.update(cx, |input, cx| input.set_value(stored.clone(), window, cx));
             })
-            .child(text(Textarea::new(&input, field.label.clone()).described_by(says).disabled(field.locked).min_h(px(96.)).w_full().rounded(radius::MD).border_color(border).bg(gpui_kit::transparent_black()).p(px(0.)).font(mono), 400, 12., 16.))
+            .child(text(
+                Textarea::new(&input, field.label.clone())
+                    .described_by(says)
+                    .disabled(field.locked)
+                    .min_h(px(96.))
+                    .w_full()
+                    .rounded(radius::MD)
+                    .border_color(border)
+                    .bg(gpui_kit::transparent_black())
+                    .p(px(0.))
+                    .font(mono),
+                400,
+                12.,
+                16.,
+            ))
     }
 }
 
@@ -493,8 +525,8 @@ pub(super) struct McpServers {
     pub servers: Vec<McpEntry>,
     /// Why they cannot be changed; empty when they can.
     pub locked: String,
-    pub add: Rc<dyn Fn(String, String, &mut Window, &mut App) -> Task<bool>>,
-    pub remove: Rc<dyn Fn(usize, &mut Window, &mut App)>,
+    pub add: Add,
+    pub remove: Then<usize>,
 }
 
 impl RenderOnce for McpServers {
@@ -529,7 +561,7 @@ impl RenderOnce for McpServers {
             .collect();
         let list = (!rows.is_empty()).then(|| div().id("servers").role(Role::List).aria_label(tr("MCP servers", cx)).children(rows));
         let refused = locked.then(|| super::layout::note(self.locked.clone(), window, cx));
-        let submit: Rc<dyn Fn(&mut Window, &mut App)> = {
+        let submit: Press = {
             let (add, fields) = (self.add, fields.clone());
             Rc::new(move |window, cx| {
                 if locked {

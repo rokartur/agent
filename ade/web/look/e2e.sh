@@ -13,7 +13,8 @@ log=ade/web/look/.out/${ADE_LOG:-e2e}.log
 mkdir -p "$(dirname "$log")"
 path='ulimit -n 10240; export PATH=$HOME/.cargo/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH'
 area=$(git branch --show-current)
-runs=offload.noindex/ade-gpui-runs/${area#t3/ade-gpui-}
+# ADE_RUNS names another folder of the Studio with an app in it, for ADE_KEEP=1.
+runs=${ADE_RUNS:-offload.noindex/ade-gpui-runs/${area#t3/ade-gpui-}}
 if [[ -z "${ADE_KEEP:-}" ]]; then
   ade/web/look/bench.sh wait
   ssh studio "rm -rf $runs; cp -cR offload.noindex/ade-gpui-runs/trunk-$(cat /tmp/ade-gpui-train/built) $runs" 2> /dev/null || { echo "the app could not be copied on the Studio, run it again"; exit 1; }

@@ -32,6 +32,9 @@ use crate::{host, look};
 /// The port to listen on.
 const PORT: &str = "ADE_E2E_LISTEN";
 
+/// The words that are keys to the engine.
+const KEY_NAMES: [&str; 14] = ["backspace", "delete", "down", "end", "enter", "escape", "home", "left", "pagedown", "pageup", "right", "space", "tab", "up"];
+
 /// What came of the device stream a test started.
 static FRAMES: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
@@ -193,8 +196,13 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         Some("insert") => {
             // As a paste or an input method gives it: whole, into the field with the focus.
             let text = request["text"].as_str().unwrap_or_default().to_string();
+            // The engine looks for a binding of the text too, and the word "home" would be the Home key: a word that
+            // names a key goes in as two.
+            let (first, rest) = if KEY_NAMES.contains(&text.as_str()) { text.split_at(1) } else { ("", text.as_str()) };
             reply(in_window(&label, cx, |window, cx| {
-                window.dispatch_keystroke(Keystroke { modifiers: Modifiers::default(), key: "insertion".into(), key_char: Some(text) }, cx);
+                for part in [first, rest].into_iter().filter(|part| !part.is_empty()) {
+                    window.dispatch_keystroke(Keystroke { modifiers: Modifiers::default(), key: "insertion".into(), key_char: Some(part.into()) }, cx);
+                }
                 window.render_frame(cx);
                 Value::Null
             }));
@@ -383,14 +391,18 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
                 return reply(Err(error));
             }
             cx.defer(move |cx| {
-                reply(in_window(&label, cx, |window, cx| {
+                // The frames of the old view hold what it showed: the one on the screen, and the one before it.
+                for _ in 0..2 {
+                    let _ = in_window(&label, cx, |window, cx| window.render_frame(cx));
+                }
+                cx.defer(move |cx| reply(in_window(&label, cx, |window, cx| {
                     window.replace_root(cx, |window, cx| {
                         let workspace = cx.new(|cx| crate::ui::workspace::Workspace::new(window, cx));
                         gpui_kit::component::Root::new(workspace, window, cx)
                     });
                     cx.defer(|cx| crate::query::invalidate("", cx));
                     Value::Null
-                }));
+                })));
             });
         }
         // As the close button of its title bar.

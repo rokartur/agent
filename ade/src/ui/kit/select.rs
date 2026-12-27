@@ -594,9 +594,9 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
             .map(|option| match heading {
                 // Both are one child of the list, so that a row keeps its place among them.
                 Some(heading) => {
-                    div().flex().flex_none().flex_col().child(text(div(), 400, 12., 16.).px(px(10.)).pt(px(6.)).pb(px(4.)).text_color(muted).child(heading)).child(option).into_any_element()
+                    div().flex().flex_none().flex_col().child(text(div(), 400, 12., 16.).px(px(10.)).pt(px(6.)).pb(px(4.)).text_color(muted).child(heading)).child(option.test_support()).into_any_element()
                 }
-                None => option.into_any_element(),
+                None => option.test_support().into_any_element(),
             })
     });
     let mut panel = text(popup(cx), 400, 14., 20.)

@@ -298,7 +298,8 @@ fn languages(tools: &Tools, rows: &[LspRow], cx: &App) -> AnyElement {
             .badge(row.customized.then(|| state_badge("changed", if row.builtin { "Changed" } else { "Added" }, Tone::Info)))
             .status(status)
             .control(controls(buttons));
-        if row.off { line.description("Turned off.") } else { line.described(code(row.command.clone(), cx)) }.into_any_element()
+        // The lower baseline of code makes a line of a paragraph half a pixel taller.
+        if row.off { line.description("Turned off.") } else { line.described(code(row.command.clone(), cx).line_height(px(18.5))) }.into_any_element()
     });
     let words = "After each edit the Agent asks the language's server for errors in the file. An empty command turns a language off.";
     section("tools-lsp", "Language servers", cx).description(about(words, cx)).action(add).child(group(list.collect(), cx)).into_any_element()

@@ -176,7 +176,7 @@ impl Comment {
             .overflow_hidden()
             .cursor(if picks { CursorStyle::Arrow } else { CursorStyle::Crosshair })
             .child(img(self.image.clone()).size_full())
-            .child(measure.absolute().size_full())
+            .child(measure.absolute().inset_0())
             .children(marks.into_iter().flatten())
             .when(!picks, |picture| {
                 picture.on_mouse_down(
@@ -232,5 +232,54 @@ impl Comment {
                 .when(!self.error.is_empty(), |body| body.child(div().id("error").role(Role::Alert).child(self.error.clone())))
                 .child(buttons),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::base::Root;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{Empty, Modifiers, TestAppContext, VisualTestContext, point, size};
+
+    use super::*;
+    use crate::look::{self, Choice};
+
+    #[gpui_kit::test]
+    fn a_drag_over_the_picture_selects_the_part(cx: &mut TestAppContext) {
+        cx.update(crate::ui::kit::install);
+        let window = cx.open_window(size(px(900.), px(700.)), |window, cx| {
+            look::install(Choice { reduced_motion: true, ..Choice::default() }, window, cx);
+            let view = cx.new(|_| Empty);
+            Root::new(view, window, cx)
+        });
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(400, 200, image::Rgb([32, 96, 160])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let shot = Shot { name: "page.png".into(), data: png.into_inner().into(), width: 400, height: 200, url: "http://localhost/".into() };
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| {
+            window.inspect(true);
+            open(shot, None, |_, _, _| {}, window, cx);
+        });
+        cx.run_until_parked();
+        let picture = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.inspected().iter().find(|node| node.id.as_deref() == Some("picture")).expect("the picture").bounds
+            })
+        };
+        let size_of = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.inspected().iter().filter_map(|node| node.text.clone()).find(|text| text.ends_with(" px"))
+            })
+        };
+        let place = picture(&mut cx);
+        let at = |x: f32, y: f32| point(place.origin.x + place.size.width * x, place.origin.y + place.size.height * y);
+        cx.simulate_mouse_move(at(0.75, 0.75), None, Modifiers::none());
+        cx.simulate_mouse_down(at(0.75, 0.75), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(at(0.25, 0.25), Some(MouseButton::Left), Modifiers::none());
+        assert_eq!(size_of(&mut cx).as_deref(), Some("200 × 100 px"));
+        cx.simulate_mouse_up(at(0.25, 0.25), MouseButton::Left, Modifiers::none());
+        assert_eq!(size_of(&mut cx).as_deref(), Some("200 × 100 px"));
     }
 }

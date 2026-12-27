@@ -589,7 +589,7 @@ impl Dictation {
     /// are not read out one by one.
     fn unseen_phase(&self, cx: &App) -> impl IntoElement + use<> {
         let words = self.phase_words(cx);
-        div().id("phase").role(Role::Status).aria_label(words.clone()).absolute().size_0().child(unseen(words))
+        div().id("phase").role(Role::Status).aria_label(words.clone()).absolute().size(px(1.)).child(unseen(words))
     }
 
     /// What a running recording shows beside the words: the time, a way past the cleanup, the key that ends it and the

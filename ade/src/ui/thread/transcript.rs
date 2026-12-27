@@ -110,6 +110,9 @@ impl Drawn {
     }
 }
 
+/// The recorded diffs drawn lately: by row, call and part.
+type Diffs = HashMap<(i64, usize, usize), (Rc<Call>, Rc<Vec<DiffLine>>)>;
+
 /// The part of a row that is open: the row itself, or one of its calls.
 pub type Part = (i64, Option<usize>);
 
@@ -198,7 +201,7 @@ pub struct Transcript {
     pub(super) copied: HashMap<(i64, &'static str), Task<()>>,
     /// The texts of the rows drawn lately, which a frame does not copy again.
     texts: HashMap<i64, (Rc<Row>, SharedString)>,
-    diffs: HashMap<(i64, usize, usize), (Rc<Call>, Rc<Vec<DiffLine>>)>,
+    diffs: Diffs,
     pub(super) decisions: BTreeMap<u64, super::row::Decision>,
     /// The sessions a prompt names, asked for with the first one.
     pub(super) sessions: Option<(Held<Vec<SessionInfo>>, Subscription)>,
@@ -446,7 +449,7 @@ impl Transcript {
         let head = old.iter().zip(new).take_while(|(old, new)| old.id == new.id).count();
         let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(old, new)| old.id == new.id).count();
         let (gone, come) = (head..old.len() - tail, new.len() - head - tail);
-        let ends = old[..head].iter().zip(&new[..head]).enumerate().map(|(ix, pair)| (ix, pair));
+        let ends = old[..head].iter().zip(&new[..head]).enumerate();
         let after = old[old.len() - tail..].iter().zip(&new[new.len() - tail..]).enumerate().map(|(ix, pair)| (new.len() - tail + ix, pair));
         let changed: Vec<usize> = ends.chain(after).filter(|(_, (old, new))| !Rc::ptr_eq(old, new)).map(|(ix, _)| ix).collect();
         if !gone.is_empty() || come > 0 {
@@ -514,7 +517,7 @@ impl Transcript {
         self.list.pause_following_tail();
     }
 
-    pub fn to_end(&mut self, cx: &mut Context<Transcript>) {
+    pub fn go_to_end(&mut self, cx: &mut Context<Transcript>) {
         self.behind = false;
         if self.anchor.take().is_some() {
             self.room = px(0.);
@@ -575,7 +578,7 @@ impl Transcript {
         self.scroll(LINE * lines, cx);
     }
 
-    pub fn to_start(&mut self, cx: &mut Context<Transcript>) {
+    pub fn go_to_start(&mut self, cx: &mut Context<Transcript>) {
         self.release();
         self.list.scroll_to(ListOffset::default());
         cx.notify();
@@ -670,7 +673,7 @@ impl Transcript {
         let held = self.anchor.is_some_and(|anchor| anchor.held);
         let at_end = end.is_some_and(|end| end.top() + LIST_END - view.bottom() < FOLLOW_SLACK);
         if std::mem::take(&mut self.moved) && at_end && !held && !up && !self.list.is_following_tail() {
-            self.to_end(cx);
+            self.go_to_end(cx);
         }
         let behind = !at_end && !held && !self.shown.rows.is_empty();
         if behind != self.behind {
@@ -1016,8 +1019,8 @@ impl Transcript {
             "pageup" => self.scroll_page(false, cx),
             "pagedown" => self.scroll_page(true, cx),
             "space" => self.scroll_page(!key.modifiers.shift, cx),
-            "home" => self.to_start(cx),
-            "end" => self.to_end(cx),
+            "home" => self.go_to_start(cx),
+            "end" => self.go_to_end(cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -1224,7 +1227,7 @@ impl Render for Transcript {
                     .shadow(crate::look::resting())
                     .child(icon("arrow-down", 16.))
                     .child("Scroll to bottom")
-                    .on_click(cx.listener(|this, _, _, cx| this.to_end(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.go_to_end(cx))),
             )
         });
         let mini = self.draw_mini(window, cx);

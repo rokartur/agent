@@ -116,7 +116,7 @@ mod tests {
         let mut pending = String::new();
         for (level, spoken) in [(Announcements::Status, ""), (Announcements::Messages, "Public answer"), (Announcements::Everything, "Public answer. Read")] {
             assert_eq!(detail(&chunks, level, &mut pending), "");
-            assert_eq!(detail(&records(&[call.clone()]), level, &mut pending), spoken);
+            assert_eq!(detail(&records(std::slice::from_ref(&call)), level, &mut pending), spoken);
         }
         detail(&chunks, Announcements::Messages, &mut pending);
         assert_eq!(detail(&records(&[json!({"type": "replay"}), call]), Announcements::Messages, &mut pending), "");
