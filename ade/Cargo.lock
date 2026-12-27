@@ -186,6 +186,7 @@ dependencies = [
  "flate2",
  "gpui-kit",
  "gpui-webview",
+ "html5ever 0.40.1",
  "icu_normalizer",
  "icu_segmenter",
  "jiff 0.2.46",

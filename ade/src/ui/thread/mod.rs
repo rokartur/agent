@@ -8,19 +8,28 @@ use gpui_kit::{AnyElement, App, Empty, Window};
 use super::unbuilt::unbuilt;
 
 pub mod calls;
+mod cards;
 mod controls;
 pub mod conversation;
 pub mod earlier;
 mod fences;
+mod frames;
+mod inert;
 pub mod links;
 pub mod mcp_app;
 pub mod mcp_app_host;
+mod media;
 pub mod mentions;
+mod prompt_link;
 mod prose;
+mod rail;
+mod row;
 pub mod rows;
 pub mod shown;
 pub mod speech;
 pub mod times;
+mod tools;
+mod transcript;
 
 unbuilt!(
     /// A session over its composer, in the chat or in a lane beside it.

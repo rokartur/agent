@@ -27,7 +27,7 @@ use crate::ui::kit::scroll_area::{Kind, Scrollbars};
 use crate::ui::nav::DiffRequest;
 use crate::ui::voice::read_aloud::{self, Reader};
 use crate::query::Held;
-use ade_host::ipc::SessionInfo;
+use ade_host::window::SessionInfo;
 
 /// From the end, within which the list keeps following new output.
 const FOLLOW_SLACK: Pixels = px(32.);
@@ -561,6 +561,7 @@ impl Transcript {
 
     /// Reads where the list came to: how much room a held prompt needs, and whether the end is in view.
     fn settle(&mut self, cx: &mut Context<Transcript>) {
+        self.frames.settle(cx);
         let view = self.list.viewport_bounds();
         let end = self.list.bounds_for_item(self.shown.rows.len());
         let mut changed = false;
@@ -592,6 +593,14 @@ impl Transcript {
         if changed {
             cx.notify();
         }
+    }
+
+    /// Brings the shown row `ix` to the top, as a click in the small preview asks.
+    pub(super) fn scroll_to_row(&mut self, ix: usize, cx: &mut Context<Transcript>) {
+        self.let_go();
+        self.list.pause_following_tail();
+        self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: px(0.) });
+        cx.notify();
     }
 
     /// Ticks once a second while a turn runs in view, for its clock and those of its calls.
