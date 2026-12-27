@@ -12,7 +12,7 @@ use ade_host::files::import_files;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
-use gpui_kit::{
+use gpui_kit::{AnimationExt as _, 
     AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Div, DragMoveEvent, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Render, Role, SharedString, Stateful,
     Subscription, Task, WeakEntity, Window, base, div, point, px, size,
 };
@@ -226,9 +226,12 @@ impl Explorer {
         self.tree.update(cx, |tree, cx| tree.pick(path.map(|path| path.to_string().into()), cx));
     }
 
-    /// Opens a folder with everything it is in.
+    /// Opens a folder with everything it is in; the empty one is the session's own.
     pub fn reveal(&mut self, folder: &str, cx: &mut Context<Explorer>) {
-        self.expanded.extend(with_parents(folder));
+        let folder = folder.trim_matches('/');
+        if !folder.is_empty() {
+            self.expanded.extend(with_parents(&format!("{folder}/")));
+        }
         self.unfold(cx);
     }
 
@@ -575,7 +578,7 @@ fn dressed(
     let drag = FileDrag { path: node.id.clone(), tree: tree.clone() };
     let label = node.label.clone();
     row.when(drop, |row| {
-        row.bg(mix(colors.accent, 0.12, colors.background)).child(div().absolute().inset_0().rounded(radius::MD).border_2().border_color(colors.accent))
+        row.bg(mix(colors.accent, 0.12, colors.background)).child(div().id("drop-target").absolute().inset_0().rounded(radius::MD).border_2().border_color(colors.accent))
     })
     .on_prepaint(move |bounds, _, _| {
         places.borrow_mut().rows.insert(id.clone(), bounds);

@@ -90,7 +90,7 @@ pub fn table(rows: Rc<Vec<Vec<String>>>, look: Cells, room: f32, window: &Window
         });
         div().flex().w(px(total)).when_some(look.head.filter(|_| head), |row, ground| row.bg(ground)).when_some(stripe, |row, ground| row.bg(ground)).children(cells)
     });
-    crate::ui::kit::tabular(div()).text_size(px(look.size)).line_height(px(look.line)).children(body).into_any_element()
+    div().font_features(crate::ui::kit::tabular()).text_size(px(look.size)).line_height(px(look.line)).children(body).into_any_element()
 }
 
 /// Finds out how wide it stands and asks for another frame when that changed: `table` needs the number before it draws.

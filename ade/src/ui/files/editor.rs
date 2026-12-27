@@ -14,7 +14,7 @@ use gpui_kit::{AnyElement, AnyWindowHandle, App, AsyncApp, Context, Entity, Even
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::drafts::Draft;
-use super::{comments, review};
+use super::{comments, editor_keys, review};
 use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, mono_family, text};
@@ -92,7 +92,7 @@ pub struct FileEditor {
     _loading: Task<()>,
     _autosave: Task<()>,
     _blame: Task<()>,
-    _hears: [Subscription; 2],
+    _hears: [Subscription; 3],
 }
 
 impl EventEmitter<Event> for FileEditor {}
@@ -138,6 +138,17 @@ impl FileEditor {
                 view.reread(cx);
             }
         });
+        // Heard before the window's own keys: Cmd+D and Cmd+/ belong to an editor that has the keyboard.
+        let this = cx.weak_entity();
+        let pressed = cx.intercept_keystrokes(move |event, window, cx| {
+            let Some(key) = editor_keys::key(&event.keystroke, cfg!(target_os = "macos"), cx) else { return };
+            let _ = this.update(cx, |view, cx| {
+                let Some(open) = view.open.as_ref().filter(|open| open.editor.focus_handle(cx).is_focused(window)) else { return };
+                let language = language(&view.file.path);
+                open.editor.update(cx, |editor, cx| editor_keys::press(key, &language, editor, window, cx));
+                cx.stop_propagation();
+            });
+        });
         let mut view = FileEditor {
             session,
             reveal: file.line.map(|_| false),
@@ -159,7 +170,7 @@ impl FileEditor {
             _loading: Task::ready(()),
             _autosave: Task::ready(()),
             _blame: Task::ready(()),
-            _hears: [woken, comments::watch(cx)],
+            _hears: [woken, pressed, comments::watch(cx)],
         };
         view.load(cx);
         view
@@ -175,7 +186,7 @@ impl FileEditor {
                 host::call(
                     move |app| async move {
                         let text = read_text_file(app.state(), session.clone(), path.clone()).await?;
-                        Ok((text, read_editor_draft(app.state(), session, path).await?))
+                        Ok::<_, String>((text, read_editor_draft(app.state(), session, path).await?))
                     },
                     cx,
                 )
@@ -244,10 +255,13 @@ impl FileEditor {
             }
         });
         let revision = self.remote.as_ref().map(|remote| remote.revision.clone());
+        if self.focus.is_focused(window) && self.file.line.is_some() {
+            editor.update(cx, |editor, cx| editor.focus(window, cx));
+        }
         self.open = Some(Open { editor, saved: text, crlf, dirty: restore, blocked: restore, draft, revision, turn: Arc::default(), _hears: [typed, moved] });
     }
 
-    fn contents(&self, cx: &App) -> String {
+    pub(super) fn contents(&self, cx: &App) -> String {
         let Some(open) = &self.open else { return String::new() };
         let text = open.editor.read(cx).value();
         if open.crlf { text.replace('\n', "\r\n") } else { text.to_string() }
@@ -665,8 +679,8 @@ impl FileEditor {
                 }
                 if let Some(line) = editor.line_height() {
                     let line = f64::from(f32::from(line));
-                    let shown = editor.presentation().display_map().offset_to_display_row(at, false) as f64;
-                    let height = f64::from(f32::from(editor.presentation().input_bounds().size.height));
+                    let shown = editor.display_map().offset_to_display_row(at, false) as f64;
+                    let height = f64::from(f32::from(editor.input_bounds().size.height));
                     let most = (editor.content_height_f64() - height).max(0.);
                     editor.set_scroll_y_f64(-((shown + 0.5) * line - height / 2.).clamp(0., most), cx);
                 }
@@ -804,9 +818,9 @@ impl Render for FileEditor {
             review::bar(&self.session, &self.file.path, "Comment on selected lines", Some(state.into_any_element()), selection, cx)
         });
         div()
-            .id("editor")
+            .id("file-editor")
             .key_context("Editor")
-            .when(!ready, |frame| frame.track_focus(&self.focus))
+            .track_focus(&self.focus)
             .flex()
             .flex_col()
             .size_full()

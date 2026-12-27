@@ -14,7 +14,7 @@ for (const [name, scene] of Object.entries(SCENES)) {
   if (only && !only.includes(name)) continue;
   test(name, async ({ launch }) => {
     const home = newHome();
-    scene.seed(home);
+    await scene.seed(home);
     const app = await launch(home, scene.env?.(home));
     const [width, height] = scene.size ?? [1100, 780];
     const cdp = await app.page.context().newCDPSession(app.page);

@@ -2,7 +2,7 @@
 //! file for one.
 
 use std::future::Future as _;
-use std::pin::Pin;
+use std::pin::pin;
 use std::rc::Rc;
 use std::task::Poll;
 use std::time::Duration;
@@ -156,12 +156,13 @@ pub fn limited<V: 'static, T: Send + 'static>(
     place: impl FnOnce(&mut V, Option<T>, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> Task<()> {
-    let mut working = cx.background_spawn(async move { work() });
-    let mut over = cx.background_executor().timer(limit);
+    let working = cx.background_spawn(async move { work() });
+    let over = cx.background_executor().timer(limit);
     cx.spawn(async move |this, cx| {
-        let done = std::future::poll_fn(|context| match Pin::new(&mut working).poll(context) {
+        let (mut working, mut over) = (pin!(working), pin!(over));
+        let done = std::future::poll_fn(|context| match working.as_mut().poll(context) {
             Poll::Ready(done) => Poll::Ready(Some(done)),
-            Poll::Pending => Pin::new(&mut over).poll(context).map(|()| None),
+            Poll::Pending => over.as_mut().poll(context).map(|()| None),
         });
         let done = done.await;
         let _ = this.update(cx, |view, cx| {

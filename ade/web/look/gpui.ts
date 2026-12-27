@@ -14,7 +14,7 @@ mkdirSync(out, { recursive: true });
 for (const [name, scene] of Object.entries(SCENES)) {
   if (only && !only.includes(name)) continue;
   const home = newHome();
-  scene.seed(home);
+  await scene.seed(home);
   if (scene.storage) {
     mkdirSync(join(home, ".agents", "app"), { recursive: true });
     writeFileSync(join(home, ".agents", "app", "window.json"), JSON.stringify(scene.storage));

@@ -91,7 +91,7 @@ impl DatabaseView {
 
     fn open(&mut self, bytes: Vec<u8>, cx: &mut Context<DatabaseView>) {
         let work = move || {
-            let database = Database::open(bytes)?;
+            let mut database = Database::open(bytes)?;
             let first = if database.tables.is_empty() { None } else { Some(database.page(0, 0)?) };
             Ok((database, first))
         };
@@ -224,7 +224,7 @@ impl DatabaseView {
             .py(px(4.))
             .child(div().flex_1().min_w(px(128.)).child(select))
             .child(previous)
-            .child(tabular(div()).flex_none().child(line))
+            .child(div().font_features(tabular()).flex_none().child(line))
             .child(next)
             .into_any_element()
     }
@@ -282,7 +282,7 @@ impl Render for DatabaseView {
         let status = format!("{} · {columns} {} · {}", rows(self.tables[page.rows.table].1), if columns == 1 { "column" } else { "columns" }, preview_size(self.file.stat.size));
         let look = look(cx);
         let line = |line: String| div().flex_none().border_b_1().border_color(look.border_subtle).px(px(12.)).py(px(8.)).text_color(look.text_secondary).child(line);
-        let status = tabular(line(status.clone())).id("status").role(Role::Status).aria_label(status);
+        let status = line(status.clone()).font_features(tabular()).id("status").role(Role::Status).aria_label(status);
         let note = line(tr("Read-only. Up to 50 columns and 1,024 characters per cell. Blob contents are omitted.", cx).to_string());
         frame.child(self.head(page, cx)).child(status).child(note).child(self.table(page, window, cx)).into_any_element()
     }

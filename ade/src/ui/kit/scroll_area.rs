@@ -299,6 +299,8 @@ pub struct ScrollArea {
     axis: ScrollbarAxis,
     kind: Kind,
     name: Option<SharedString>,
+    role: Role,
+    cells: Option<(usize, usize)>,
     ground: Option<Hsla>,
     handle: Option<ScrollHandle>,
     focus: Option<FocusHandle>,
@@ -315,12 +317,24 @@ impl ScrollArea {
 
     /// `overflow: auto`, with the system's scrollbars and no fade.
     pub fn plain(id: impl Into<ElementId>, axis: ScrollbarAxis) -> ScrollArea {
-        ScrollArea { id: id.into(), axis, kind: Kind::System, name: None, ground: None, handle: None, focus: None, stop: false, children: Vec::new(), style: StyleRefinement::default() }
+        ScrollArea { id: id.into(), axis, kind: Kind::System, name: None, role: Role::Region, cells: None, ground: None, handle: None, focus: None, stop: false, children: Vec::new(), style: StyleRefinement::default() }
     }
 
     /// What it holds, for a screen reader.
     pub fn name(mut self, name: impl Into<SharedString>) -> ScrollArea {
         self.name = Some(name.into());
+        self
+    }
+
+    /// What it is, when that is more than a part of the page: a document, a grid.
+    pub fn role(mut self, role: Role) -> ScrollArea {
+        self.role = role;
+        self
+    }
+
+    /// How many rows and columns a table has with its head, of which only some are drawn.
+    pub fn cells(mut self, rows: usize, columns: usize) -> ScrollArea {
+        self.cells = Some((rows, columns));
         self
     }
 
@@ -379,7 +393,7 @@ fn key_scroll(event: &KeyDownEvent, vertical: bool, at: f32, view: f32, most: f3
 
 impl RenderOnce for ScrollArea {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let ScrollArea { id, axis, kind, name, ground, handle, focus, stop, children, style } = self;
+        let ScrollArea { id, axis, kind, name, role, cells, ground, handle, focus, stop, children, style } = self;
         let handle = handle.unwrap_or_else(|| window.use_keyed_state(part(&id, "scroll"), cx, |_, _| ScrollHandle::new()).read(cx).clone());
         let focus = focus.unwrap_or_else(|| window.use_keyed_state(part(&id, "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone());
         // The kit's area cuts its own ring off.
@@ -411,7 +425,8 @@ impl RenderOnce for ScrollArea {
         area.style().restrict_scroll_to_axis = Some(!axis.is_both() && (kind == Kind::System || axis.has_vertical()));
         root.child(
             area.track_focus(&focus.tab_stop(stop))
-                .when_some(name, |area, name| area.role(Role::Region).aria_label(name))
+                .when_some(name, |area, name| area.role(role).aria_label(name))
+                .when_some(cells, |area, (rows, columns)| area.aria_row_count(rows).aria_column_count(columns))
                 .flex_1()
                 .min_w_0()
                 .min_h_0()

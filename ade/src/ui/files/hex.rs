@@ -86,6 +86,7 @@ impl Render for HexView {
             view.rows.clone().map(|row| div().px(px(12.)).whitespace_nowrap().child(words(line(row).unwrap_or_default(), "")).into_any_element()).collect()
         };
         let list = ScrollArea::plain("bytes", ScrollbarAxis::Both)
+            .role(gpui_kit::Role::Document)
             .name(format!("Bytes of {}", self.file.path()))
             .focusable()
             .track_focus(&self.file.focus)

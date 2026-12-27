@@ -266,7 +266,7 @@ impl DocumentView {
                     .text_size(px(12.))
                     .into_any_element()
             }
-            None => tabular(div()).flex_1().text_center().child(format!("{} {} of {total}", tr(name, cx), index + 1)).into_any_element(),
+            None => div().font_features(tabular()).flex_1().text_center().child(format!("{} {} of {total}", tr(name, cx), index + 1)).into_any_element(),
         };
         text(div(), 400, 12., 16.)
             .flex()
@@ -313,9 +313,9 @@ impl DocumentView {
             .px(px(12.))
             .py(px(4.))
             .text_color(look(cx).text_secondary)
-            .child(tabular(div()).id("status").role(Role::Status).aria_label(status.clone()).flex_1().min_w_0().child(status))
+            .child(div().font_features(tabular()).id("status").role(Role::Status).aria_label(status.clone()).flex_1().min_w_0().child(status))
             .child(tool("out", "minus", out, zoom <= 0.5).on_click(cx.listener(move |this, _, _, cx| this.zoom(zoom - 0.25, cx))))
-            .child(tabular(div()).min_w(px(40.)).text_center().child(format!("{}%", (zoom * 100.).round())))
+            .child(div().font_features(tabular()).min_w(px(40.)).text_center().child(format!("{}%", (zoom * 100.).round())))
             .child(tool("in", "plus", into, zoom >= 2.).on_click(cx.listener(move |this, _, _, cx| this.zoom(zoom + 0.25, cx))))
             .child(tool("reset", "refresh-cw", reset, zoom == 1.).on_click(cx.listener(|this, _, _, cx| this.zoom(1., cx))));
         let reading = pages.narration.as_ref().map(|narration| {
@@ -388,6 +388,7 @@ impl DocumentView {
             .children(blocks)
             .children(empty);
         ScrollArea::plain(("page-content", pages.page), ScrollbarAxis::Vertical)
+            .role(Role::Document)
             .name(page.title.clone())
             .focusable()
             .track_focus(&self.file.focus)
@@ -430,7 +431,7 @@ impl DocumentView {
                     .id(("text", index))
                     .relative()
                     .when(heading.is_some(), |line| line.role(Role::Heading).aria_label(whole.clone()).font_weight(FontWeight(650.)).text_size(px(own)).line_height(px(own * 1.28)))
-                    .when(spoken, |line| line.bg(lit).child(in_view(&pages.scroll)))
+                    .when(spoken, |line| line.bg(lit).child(div().id("narrating").absolute().inset_0()).child(in_view(&pages.scroll)))
                     .child(words(whole, "\n\n").styled(|text| text.with_highlights(marks)))
                     .into_any_element()
             }
@@ -470,7 +471,10 @@ impl DocumentView {
             first..last.max(first + 1)
         };
         let label = move |view: &View, words: Option<String>| {
-            tabular(div())
+            div()
+                .id("number")
+                .role(if words.is_some() { Role::RowHeader } else { Role::ColumnHeader })
+                .font_features(tabular())
                 .absolute()
                 .top_0()
                 .left(px(view.left))
@@ -489,6 +493,8 @@ impl DocumentView {
         let header = move |view: &View, _: &mut Window, _: &mut App| {
             let names = seen(view).map(|column| {
                 div()
+                    .id(("head", column))
+                    .role(Role::ColumnHeader)
                     .absolute()
                     .top_0()
                     .left(px(GUTTER + column as f32 * COLUMN))
@@ -502,7 +508,7 @@ impl DocumentView {
                     .border_color(border)
                     .child(column_name(column))
             });
-            div().relative().size_full().bg(raised).text_color(secondary).children(names).child(label(view, None)).into_any_element()
+            div().id("head").role(Role::Row).aria_row_index(1).relative().size_full().bg(raised).text_color(secondary).children(names).child(label(view, None)).into_any_element()
         };
         let sheets = sheets.clone();
         let build = move |view: &View, _: &mut Window, _: &mut App| {
@@ -516,6 +522,9 @@ impl DocumentView {
                         let value = rows.get(index).and_then(|row| row.get(column)).cloned().unwrap_or_default();
                         let cell = div()
                             .id(("cell", column))
+                            .role(Role::Cell)
+                            .aria_column_index(column + 2)
+                            .aria_label(value.clone())
                             .absolute()
                             .top_0()
                             .left(px(GUTTER + column as f32 * COLUMN))
@@ -528,10 +537,12 @@ impl DocumentView {
                             .truncate()
                             .line_height(px(28.))
                             .child(words(value.replace('\n', " "), if column == first { "" } else { "\t" }));
-                        if value.is_empty() { cell.into_any_element() } else { crate::ui::kit::tooltip::tip(cell, value).into_any_element() }
+                        if value.is_empty() { cell.into_any_element() } else { crate::ui::kit::tooltip::tip(cell, SharedString::from(value)).into_any_element() }
                     });
                     div()
                         .id(("row", index))
+                        .role(Role::Row)
+                        .aria_row_index(index + 2)
                         .relative()
                         .size_full()
                         .hover(move |style| style.bg(over))
@@ -543,7 +554,9 @@ impl DocumentView {
         };
         let list = rows("rows", count, ROW, build).wide(GUTTER + columns as f32 * COLUMN).header(header);
         let area = ScrollArea::plain("sheet", ScrollbarAxis::Both)
+            .role(Role::Table)
             .name(own.name.clone())
+            .cells(count + 1, columns + 1)
             .focusable()
             .track_focus(&self.file.focus)
             .track_scroll(scroll)
@@ -595,7 +608,7 @@ impl Preview for DocumentView {
 }
 
 impl Render for DocumentView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<DocumentView>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<DocumentView>) -> impl IntoElement {
         let shows = matches!((&self.bytes, &self.opened), (Load::Ready(_), Opened::Pages(_) | Opened::Sheets { .. }));
         let content = match (self.bytes.show(cx), &self.opened) {
             (Err(note), _) => note,

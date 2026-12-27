@@ -12,7 +12,7 @@ use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, Focusable as _, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent, Pixels, Point, Role, ScrollHandle, ScrollWheelEvent, SharedString,
+    AnyElement, App, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, Focusable as _, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent, Pixels, Point, Role, ScrollHandle, ScrollEvent, SharedString,
     Subscription, Task, Window, base, canvas, div, fill, hsla, img, point, px, relative, rgba, white,
 };
 
@@ -583,7 +583,7 @@ impl PdfView {
             .collect();
         let name = SharedString::from(format!("{} {}", tr("Page", cx), page + 1));
         let error = sheet.and_then(|sheet| sheet.error.clone()).map(|error| {
-            text(div(), 400, 14., 20.).id("failure").role(Role::Alert).aria_label(error.clone()).absolute().inset_x_0().top_0().bg(look(cx).surface).p(px(12.)).text_color(look(cx).danger).child(error)
+            text(div(), 400, 14., 20.).id("failure").role(Role::Alert).aria_label(error.clone()).absolute().left_0().right_0().top_0().bg(look(cx).surface).p(px(12.)).text_color(look(cx).danger).child(error)
         });
         div()
             .id(("page", page))
@@ -622,7 +622,7 @@ impl PdfView {
             .border_b_1()
             .border_color(look(cx).border)
             .p(px(4.))
-            .child(tabular(div()).id("pages").role(Role::Status).aria_label(pages.clone()).mr_auto().px(px(4.)).whitespace_nowrap().child(pages))
+            .child(div().font_features(tabular()).id("pages").role(Role::Status).aria_label(pages.clone()).mr_auto().px(px(4.)).whitespace_nowrap().child(pages))
             .child(tool("previous", "chevron-up", "Previous page", current == 0, Box::new(move |this, cx| this.jump(current.saturating_sub(1), cx)), cx))
             .child(tool("next", "chevron-down", "Next page", current + 1 >= total, Box::new(move |this, cx| this.jump(current + 1, cx)), cx))
             .child(tool("out", "minus", "Zoom out", scale <= MIN_ZOOM, Box::new(move |this, cx| this.zoom(Some(change_zoom(scale, -1.)), cx)), cx))
@@ -667,7 +667,7 @@ impl PdfView {
         let wrong = !matches!(reader.status, "" | "Searching…");
         let asked = !reader.query.is_empty();
         let count = if reader.status.is_empty() { SharedString::from(format!("{}/{}", reader.at.map_or(0, |at| at + 1), reader.results.len())) } else { tr(reader.status, cx) };
-        let count = (asked && !wrong).then(|| tabular(text(div(), 400, 12., 16.)).id("count").role(Role::Status).aria_label(count.clone()).pr(px(4.)).text_color(look.text_secondary).child(count));
+        let count = (asked && !wrong).then(|| text(div(), 400, 12., 16.).font_features(tabular()).id("count").role(Role::Status).aria_label(count.clone()).pr(px(4.)).text_color(look.text_secondary).child(count));
         let next = asked.then(|| round("next-match", "chevron-down", tr("Next matching page", cx), reader.results.is_empty()).on_click(cx.listener(|this, _, _, cx| this.step(true, cx))));
         let input = kit::Input::new(&self.find).appearance(false).bordered(false).focus_bordered(false).aria_label(label.clone()).h(px(26.)).py_0().pl(px(15.)).pr(px(6.)).text_size(px(14.));
         let field = text(div(), 400, 14., 20.)
@@ -747,7 +747,7 @@ impl PdfView {
         let wheel = canvas(
             |_, _, _| (),
             move |bounds, (), window, _| {
-                window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture && event.modifiers.control && bounds.contains(&event.position) {
                         let by = f32::from(event.delta.pixel_delta(window.line_height()).y).clamp(-25., 25.);
                         let _ = this.update(cx, |view, cx| view.pinch((by / 100.).exp(), event.position, cx));
