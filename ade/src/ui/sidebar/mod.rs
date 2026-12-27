@@ -50,7 +50,7 @@ pub use self::layout_editor::LayoutEditor;
 pub use self::marks::status_glyph;
 use self::model::{Asked, Checkout, Dragged, Item, partition, threads};
 use self::prefs::Prefs;
-pub use self::settings::{Navigation, Part, Rows};
+pub use self::settings::Navigation;
 pub use self::undo::{Revert, Undo, offer};
 use super::keys::Command;
 use super::kit::segmented_control::SegmentedControl;
