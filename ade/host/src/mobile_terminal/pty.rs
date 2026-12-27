@@ -2,7 +2,9 @@
 //! are (`term.rs`). A device never names a program: `LoginShell` is the only `Spawn` the app has, and it takes
 //! none.
 
-use std::io::{Read, Write};
+use std::io::Read;
+#[cfg(unix)]
+use std::io::Write;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 

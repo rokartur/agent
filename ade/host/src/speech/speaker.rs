@@ -137,6 +137,7 @@ impl Drop for Speaker {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use super::*;
 
     #[cfg(unix)]
