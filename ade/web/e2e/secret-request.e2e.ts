@@ -4,6 +4,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { session, SOON, trust } from "./agent-bridge";
 import { expect, invoke, test } from "./app";
+import { pasteText } from "./paste";
 import { chat, openSource, replies, submit } from "./serve-command-fixture";
 import { test as serveTest } from "./serve-fixture";
 
@@ -85,11 +86,7 @@ test("CHAT-36: a card can be declined, filled by a pasted key, left to time out 
     const pasted = ask();
     await expect(card).toBeVisible(SOON);
     const key = "ghp_FAKEfakeFAKEfakeFAKE0123456789abcd";
-    await page.getByRole("textbox", { name: "Message", exact: true }).evaluate((field, key) => {
-      const data = new DataTransfer();
-      data.setData("text/plain", key);
-      field.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
-    }, key);
+    await pasteText(page.getByRole("textbox", { name: "Message", exact: true }), key);
     await expect(card.getByLabel("API token", { exact: true })).toHaveValue(key);
     await expect(page.getByRole("dialog", { name: "Secure pasted keys" })).toHaveCount(0);
     await card.getByLabel("API token", { exact: true }).press("Enter");

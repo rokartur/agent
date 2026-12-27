@@ -370,7 +370,7 @@ pub struct ForgeWatchState {
 
 /// What the app hears on `forge-watch`: a change the page may show. It wakes nobody; the watch's thread in Rust does
 /// that, and nothing in Rust listens for this event.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct ForgeWatchEvent {
     pub session: String,
     pub number: u64,

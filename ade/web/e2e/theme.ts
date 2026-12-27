@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect } from "@playwright/test";
+import { expect } from "./app";
 
 /** The window in that theme, two frames after it changed: with less motion nothing fades into it. */
 export async function paintedTheme(page: Page, colorScheme: "light" | "dark") {

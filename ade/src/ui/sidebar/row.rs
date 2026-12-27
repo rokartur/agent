@@ -9,8 +9,8 @@ use gpui_kit::component::input as kit;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Empty, Entity, Focusable as _, Hsla, KeyDownEvent, MouseButton, Pixels, Render, Role, SharedString, Stateful, Subscription,
-    Toggled, Window, base, div, px,
+    AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Empty, Entity, Focusable as _, Hsla, KeyDownEvent, MouseButton, Pixels, Point, Render, Role, SharedString, Stateful, Subscription, Toggled,
+    Window, base, div, px,
 };
 
 use super::layout::{self, Layout};
@@ -77,13 +77,18 @@ fn recedes(status: Status, unread: bool, woke: bool, chosen: bool) -> Option<Rec
 struct Ghost {
     title: String,
     width: Pixels,
+    /// Where in its row the pointer took a session, which a bot may take.
+    session: Option<Point<Pixels>>,
 }
 
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(chip) = self.session.and_then(|grabbed| bots::carried(&self.title, grabbed, cx)) {
+            return chip;
+        }
         let look = look(cx);
         let row = div().w(self.width).rounded(radius::MD).bg(look.surface_raised).border_1().border_color(look.border).px(px(10.)).py(px(6.)).opacity(0.8);
-        text(row, 500, 14., 20.).text_color(look.foreground).child(div().truncate().child(self.title.clone()))
+        text(row, 500, 14., 20.).text_color(look.foreground).child(div().truncate().child(self.title.clone())).into_any_element()
     }
 }
 
@@ -100,15 +105,15 @@ pub fn drags(element: Stateful<Div>, what: Dragged, title: String, cx: &mut Cont
     };
     match what {
         // Other areas let a thread land too: they know it as `Carried`.
-        Dragged::Thread(id) => element.on_drag(Carried { id: id.clone(), title }, move |carried, _, window, cx| {
+        Dragged::Thread(id) => element.on_drag(Carried { id: id.clone(), title }, move |carried, grabbed, window, cx| {
             let width = began(&Dragged::Thread(id.clone()), window, cx);
             let title = carried.title.clone();
-            cx.new(|_| Ghost { title, width })
+            cx.new(|_| Ghost { title, width, session: Some(grabbed) })
         }),
         what => element.on_drag(what, move |what, _, window, cx| {
             let width = began(what, window, cx);
             let title = title.clone();
-            cx.new(|_| Ghost { title, width })
+            cx.new(|_| Ghost { title, width, session: None })
         }),
     }
 }

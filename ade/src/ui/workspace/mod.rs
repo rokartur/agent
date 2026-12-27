@@ -26,7 +26,7 @@ use super::dock::view::{Drag, GroupBox};
 use super::nav::{self, After, DiffRequest, Forge, Go, Insert, OpenFile, Page, Shown};
 use super::navigation::{self, COMPACT, Details, SHEET, Visits, is_scratch};
 use super::quit::Quit;
-use super::tabs::{self, Ask, Status, TabView};
+use super::tabs::{self, Ask, Status, TabContent, TabView};
 use super::{bots, browser, data, desktop, device, drafts, forge, onboarding, projects, settings, sidebar, terminal, thread, usage};
 use crate::query::{self, Held};
 use crate::{host, prefs};
@@ -80,6 +80,8 @@ pub struct Workspace {
     /// The list as it was last drawn.
     list: Rc<Vec<SessionInfo>>,
     activity: Held<Vec<Entry>>,
+    /// Tells of sessions in the background.
+    notices: Entity<super::activity::Notices>,
     badge: Option<usize>,
     details_setting: Held<(bool, bool)>,
     scripts: Option<(String, Held<ActionsView>)>,
@@ -135,6 +137,7 @@ pub struct Workspace {
     swipe: swipe::Swipe,
     /// The folders whose first scripts were offered.
     offered: HashSet<String>,
+    _clones: Entity<projects::toasts::Clones>,
     _changes: Vec<Subscription>,
 }
 
@@ -224,6 +227,7 @@ impl Workspace {
             sessions,
             list: Rc::default(),
             activity,
+            notices: cx.new(|cx| super::activity::Notices::new(window, cx)),
             badge: None,
             details_setting,
             scripts: None,
@@ -267,6 +271,7 @@ impl Workspace {
             renaming: None,
             swipe: swipe::Swipe::default(),
             offered: HashSet::new(),
+            _clones: cx.new(|cx| projects::toasts::Clones::new(window, cx)),
             _changes: changes,
         }
     }
@@ -558,6 +563,11 @@ impl Workspace {
             Some(id) if self.floating_device.as_ref().is_none_or(|(of, _)| *of != id) => self.floating_device = Some((id.clone(), cx.new(|cx| device::Device::new(id, true, window, cx)))),
             Some(_) => {}
             None => self.floating_device = None,
+        }
+        if let Some((_, device)) = &self.floating_device {
+            // A page or the panel's sheet over the chat covers it.
+            let seen = self.page.is_none() && !self.sheet(window);
+            device.update(cx, |device, cx| TabContent::show(device, seen, window, cx));
         }
         let chat = self.chat_id();
         if self.floating_page.as_ref().is_some_and(|(id, _)| Some(id) != chat.as_ref()) {
@@ -871,6 +881,14 @@ impl Workspace {
         {
             return view.update(cx, |settings, cx| settings.reveal(at, window, cx));
         }
+        if let (Page::Bots(place), Some(open)) = (&page, &mut self.page)
+            && let (Page::Bots(_), Ok(view)) = (&open.page, open.view.clone().downcast::<bots::BotsPage>())
+        {
+            let place = place.clone();
+            open.page = page;
+            view.update(cx, |bots, cx| bots.reveal(place, window, cx));
+            return cx.notify();
+        }
         macro_rules! view {
             ($new:expr) => {{
                 let view = cx.new($new);
@@ -899,9 +917,12 @@ impl Workspace {
     }
 
     fn save_and_quit(&mut self, cx: &mut Context<Self>) {
-        let saved = drafts::flush(cx);
         cx.spawn(async move |this, cx| {
-            let saved = saved.await;
+            // Not before this window is free: the document it edits asks about its edits in it.
+            if !cx.update(super::settings::memory::can_leave) {
+                return;
+            }
+            let saved = cx.update(drafts::flush).await;
             let _ = this.update(cx, |workspace, cx| match saved {
                 Ok(()) => ade_host::window::quit(&host::app(cx)),
                 Err(error) => {
@@ -1223,12 +1244,14 @@ impl Render for Workspace {
         self.sync(window, cx);
         self.offer_scripts(window, cx);
         self.give_keyboard(window, cx);
-        let root = super::root(cx).id("workspace").relative().flex().overflow_hidden().on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
+        let (compact, shown) = (Self::compact(window), self.sidebar_shown(window));
+        let root = super::root(cx).id("workspace").role(gpui_kit::Role::Main).data("class", "workspace").data("compact", compact).data("sidebar", shown).relative().flex().overflow_hidden().on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
+        let root = desktop::listens(root, window, cx);
         if self.panes.is_none() {
             return root;
         }
         let listener = self.swipe_listener(cx);
         let toasts = crate::ui::kit::toast_stack::stack(window, cx);
-        self.window(root.child(listener), window, cx).child(toasts)
+        self.window(root.child(listener).child(self.notices.clone()), window, cx).child(toasts)
     }
 }

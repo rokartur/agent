@@ -27,17 +27,29 @@ pub fn install(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", Close, Some(CONTEXT))]);
     // A menu has the whole keyboard, whatever the window binds; what opens without taking the focus still hears Escape.
     cx.intercept_keystrokes(|event, window, cx| {
+        cx.default_global::<Layers>().answered = false;
         let Some(layer) = open(window, cx).into_iter().rfind(|layer| layer.kind != Kind::Toasts) else { return };
         if matches!(layer.kind, Kind::Menu | Kind::Context) {
             if (layer.key)(&event.keystroke, window, cx) {
-                cx.stop_propagation();
+                answer(cx);
             }
         } else if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() && !layer.focus.contains_focused(window, cx) {
             (layer.close)(Reason::Escape, window, cx);
-            cx.stop_propagation();
+            answer(cx);
         }
     })
     .detach();
+}
+
+fn answer(cx: &mut App) {
+    cx.default_global::<Layers>().answered = true;
+    crate::ui::keys::take(cx);
+}
+
+/// Whether something open took the key press being dispatched. The engine calls every interceptor of a press, also after
+/// one stopped it, so those that come later ask here.
+pub fn answered(cx: &App) -> bool {
+    cx.try_global::<Layers>().is_some_and(|layers| layers.answered)
 }
 
 /// Why something closed.
@@ -118,6 +130,8 @@ struct Layers {
     open: Vec<Weak<Layer>>,
     /// The press under way was answered by the first panel that heard it.
     pressed: bool,
+    /// The key press under way was taken by what is open.
+    answered: bool,
 }
 
 impl Global for Layers {}

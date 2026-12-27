@@ -1,0 +1,132 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+// Makes a WebM of the pictures `recording.rs` hands over: the web's `browser-recording.ts` kept in the engine that has
+// the encoder. It says each step as one line of JSON.
+const say = (message) => window.ipc.postMessage(JSON.stringify(message));
+const canvas = document.createElement("canvas");
+const ctx = canvas.getContext("2d", { alpha: false });
+const FIRST_DATA_MS = 5000;
+let recorder, stream, stopped = false, bytes = 0, close = () => {}, told = Promise.resolve(), over = false;
+
+function videoSize(width, height) {
+  const scale = Math.min(1, 1920 / width, 1080 / height);
+  return [Math.max(2, Math.floor((width * scale) / 2) * 2), Math.max(2, Math.floor((height * scale) / 2) * 2)];
+}
+
+function drawOverlay(p, opts, label, w, h) {
+  ctx.save();
+  ctx.translate((canvas.width - w) / 2, (canvas.height - h) / 2);
+  if (opts.clicks && p?.click) {
+    ctx.beginPath();
+    ctx.arc(w * p.click[0], h * p.click[1], 19, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(45,133,255,.35)";
+    ctx.fill();
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  if (opts.cursor && p?.point) {
+    ctx.save();
+    ctx.translate(w * p.point[0], h * p.point[1]);
+    const arrow = new Path2D("M0 0 L0 21 L5 16 L9 24 L13 22 L9 14 L16 14 Z");
+    ctx.fillStyle = "#151515";
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 2;
+    ctx.stroke(arrow);
+    ctx.fill(arrow);
+    ctx.restore();
+  }
+  if (opts.shortcuts && label) {
+    ctx.font = "bold 20px system-ui";
+    const width = ctx.measureText(label).width + 32;
+    ctx.fillStyle = "rgba(0,0,0,.8)";
+    ctx.beginPath();
+    ctx.roundRect((w - width) / 2, h - 68, width, 42, 10);
+    ctx.fill();
+    ctx.fillStyle = "white";
+    ctx.textAlign = "center";
+    ctx.fillText(label, w / 2, h - 40);
+  }
+  ctx.restore();
+}
+
+// Everything heard from the encoder is told in order, and the end after the last of it.
+function tell(blob) {
+  told = told.then(
+    () =>
+      new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          say({ kind: "data", data: reader.result.slice(reader.result.indexOf(",") + 1) });
+          resolve();
+        };
+        reader.onerror = () => {
+          say({ kind: "error", error: "Video encoding failed." });
+          resolve();
+        };
+        reader.readAsDataURL(blob);
+      }),
+  );
+}
+function finish() {
+  if (over) return;
+  over = true;
+  told.then(() => say({ kind: "ended" }));
+}
+
+async function frame(data, point, label, opts) {
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + data)).blob());
+    if (stopped) return;
+    if (!recorder) {
+      if (!canvas.captureStream || typeof MediaRecorder === "undefined" || !MediaRecorder.isTypeSupported("video/webm;codecs=vp8"))
+        return say({ kind: "error", error: "WebM recording is unavailable in this browser." });
+      [canvas.width, canvas.height] = videoSize(bitmap.width, bitmap.height);
+      stream = canvas.captureStream(opts.fps);
+      recorder = new MediaRecorder(stream, { mimeType: "video/webm;codecs=vp8", videoBitsPerSecond: 4_000_000 });
+      recorder.ondataavailable = (event) => {
+        if (event.data.size) {
+          bytes += event.data.size;
+          tell(event.data);
+        }
+        if (stopped && event.data.size) close();
+      };
+      recorder.onerror = () => say({ kind: "error", error: "Video encoding failed." });
+      recorder.onstop = finish;
+      recorder.start(500);
+    }
+    const scale = Math.min(canvas.width / bitmap.width, canvas.height / bitmap.height);
+    const w = bitmap.width * scale, h = bitmap.height * scale;
+    ctx.fillStyle = "black";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+    drawOverlay(point, opts, label, w, h);
+    say({ kind: "drawn" });
+  } catch (error) {
+    say({ kind: "failed", error: String(error?.message ?? error) });
+  } finally {
+    bitmap?.close();
+  }
+}
+
+function halt(failed) {
+  if (stopped) return;
+  stopped = true;
+  let repaint, giveUp;
+  close = () => {
+    clearInterval(repaint);
+    clearTimeout(giveUp);
+    if (recorder?.state === "recording") recorder.stop();
+    else finish();
+    stream?.getTracks().forEach((track) => track.stop());
+  };
+  if (bytes || failed || recorder?.state !== "recording") return close();
+  // On a slow computer the first picture is drawn but not encoded yet. The stream takes a picture only when the
+  // canvas is painted, so it is painted again until the encoder has one.
+  repaint = setInterval(() => ctx.drawImage(canvas, 0, 0), 100);
+  giveUp = setTimeout(() => close(), FIRST_DATA_MS);
+}
+say({ kind: "ready" });
+</script>

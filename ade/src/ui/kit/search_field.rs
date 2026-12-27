@@ -41,11 +41,11 @@ fn clear(state: &Entity<InputState>, window: &mut Window, cx: &mut App) {
 
 impl RenderOnce for SearchField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focus = self.state.focus_handle(cx);
+        let (id, focus) = (self.state.entity_id(), self.state.focus_handle(cx));
         let (focused, filled) = (focus.is_focused(window), !self.state.read(cx).value().is_empty());
         let clearing = filled.then(|| {
-            let shown = arrive("clear-shown".into(), false, base::motion::Transition::new(duration::FAST).easing(ease_standard()), window, cx);
-            let focus = window.use_keyed_state("clear-focus", cx, |_, cx| cx.focus_handle()).read(cx).clone();
+            let shown = arrive(("clear-shown", id).into(), false, base::motion::Transition::new(duration::FAST).easing(ease_standard()), window, cx);
+            let focus = window.use_keyed_state(("clear-focus", id), cx, |_, cx| cx.focus_handle()).read(cx).clone();
             (shown, focus)
         });
         let look = look(cx);
@@ -74,7 +74,7 @@ impl RenderOnce for SearchField {
                 .children(ring)
         });
         let label = self.label_shown.then(|| text(div(), 500, 14., 20.).id("label").on_click(move |_, window, cx| focus.focus(window, cx)).child(self.label));
-        div().flex().flex_col().min_w_0().gap(px(6.)).children(label).child(
+        div().id(("search-field", id)).flex().flex_col().min_w_0().gap(px(6.)).children(label).child(
             div()
                 .id("search")
                 .relative()

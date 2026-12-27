@@ -1,0 +1,40 @@
+diff --git a/web/src/theme.css b/web/src/theme.css
+index 1111111..2222222 100644
+--- a/web/src/theme.css
++++ b/web/src/theme.css
+@@ -12,7 +12,8 @@ :root {
+   --space: 4px;
+   --ground: white;
+-  --text: #222;
+-  --radius: 4px;
++  --text: #1c1c1e;
++  --radius: 6px;
++  --ring: 0 0 0 2px var(--accent);
+ }
+
+ body {
+diff --git a/web/src/new-panel.tsx b/web/src/new-panel.tsx
+new file mode 100644
+index 0000000..3333333
+--- /dev/null
++++ b/web/src/new-panel.tsx
+@@ -0,0 +1,4 @@
++export function Panel({ title }: { title: string }) {
++	return <section aria-label={title}>{title}</section>;  
++}
++
+diff --git a/docs/old.md b/docs/old.md
+deleted file mode 100644
+index 4444444..0000000
+--- a/docs/old.md
++++ /dev/null
+@@ -1,2 +0,0 @@
+-# Old
+-Gone.
+diff --git a/docs/a.md b/docs/guide/b.md
+similarity index 100%
+rename from docs/a.md
+rename to docs/guide/b.md
+diff --git a/site/logo.png b/site/logo.png
+index 5555555..6666666 100644
+Binary files a/site/logo.png and b/site/logo.png differ

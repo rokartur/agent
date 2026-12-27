@@ -16,7 +16,7 @@ use ade_core::store::Store;
 use serde::Serialize;
 use crate::shell::{AppHandle, State};
 
-pub use browse::Listing;
+pub use browse::{BrowseEntry, Listing};
 pub use clone::{Snapshot as CloneSnapshot, clone_block_reason};
 pub use github::{GithubRepository, GithubStatus};
 

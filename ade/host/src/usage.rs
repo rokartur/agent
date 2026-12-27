@@ -16,8 +16,7 @@ pub(crate) use files::rfc3339_ms;
 pub mod credits;
 pub mod quota;
 
-use access::UsageAgent;
-pub use access::{UsageAccess, UsageAccessInput};
+pub use access::{UsageAccess, UsageAccessAgent, UsageAccessChoice, UsageAccessInput, UsageAccessState, UsageAgent};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, BufReader};
@@ -54,10 +53,10 @@ pub struct UsageSummaryInput {
 #[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomPrice {
-    input: f64,
-    output: f64,
-    cache_read: f64,
-    cache_write: f64,
+    pub input: f64,
+    pub output: f64,
+    pub cache_read: f64,
+    pub cache_write: f64,
 }
 
 impl CustomPrice {
@@ -122,7 +121,7 @@ impl UsageTokens {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, specta::Type)]
 pub struct UsageBucket {
     /// The bucket's position in the edges the page sent.
     pub index: u32,
