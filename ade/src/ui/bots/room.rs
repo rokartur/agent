@@ -230,7 +230,7 @@ impl RoomPage {
                     cx.notify();
                 });
                 let member = Checkbox::new(SharedString::from(format!("member-{}", bot.id)), edit.members.contains(&bot.id)).label(bot.name.clone());
-                member.when(!bot.role.is_empty(), |member| member.description(bot.role.clone())).on_change(change).into_any_element()
+                member.when(!bot.role.is_empty(), |member| member.muted(look(cx).text_secondary).description(bot.role.clone())).on_change(change).into_any_element()
             })
             .collect();
         let ready = !edit.name.read(cx).value().trim().is_empty() && !edit.members.is_empty();
