@@ -604,6 +604,10 @@ impl Transcript {
     /// Shows `text` under the last row; it goes with the next prompt.
     pub fn say(&mut self, command: SharedString, text: SharedString, cx: &mut Context<Transcript>) {
         let prompt = self.last_prompt(cx);
+        // Another command's output comes folded.
+        if self.command.as_ref().is_some_and(|before| before.command != command) {
+            self.open.remove(&(i64::MIN, None));
+        }
         self.command = Some(CommandText { command, text, prompt });
         self.remeasure_end();
         cx.notify();
@@ -1167,7 +1171,10 @@ impl Render for Transcript {
             move |_, window, cx| {
                 if window.is_inspected() {
                     let _ = beside.update(cx, |this, _| this.tell_beside(window));
-                    window.inspects_scroll(scrolled.scroll_px_offset_for_scrollbar(), scrolled.max_offset_for_scrollbar());
+                    let (offset, mut most) = (scrolled.scroll_px_offset_for_scrollbar(), scrolled.max_offset_for_scrollbar());
+                    // The list leaves out the room over its first row and under its last.
+                    most.y = if most.y > px(0.) { most.y + LIST_START + LIST_END } else { -offset.y };
+                    window.inspects_scroll(offset, most);
                 }
             },
             move |_, _, window, cx| {
@@ -1204,7 +1211,7 @@ impl Render for Transcript {
             .data("thread-scroll", "")
             .data("class", "transcript")
             .data("aria-live", "off")
-            .when(self.conversation.read(cx).working(), |thread| thread.data("aria-busy", "true"))
+            .data("aria-busy", if self.conversation.read(cx).working() { "true" } else { "false" })
             .key_context("Thread")
             .role(Role::Log)
             .aria_label("Thread")

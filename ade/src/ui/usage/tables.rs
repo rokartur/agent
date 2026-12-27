@@ -133,6 +133,7 @@ pub fn models(models: Rc<Vec<ModelTotals>>, tokens: bool, providers: Rc<Vec<Stri
         let look = look(cx);
         let (foreground, quiet, bar) = (look.foreground, look.text_secondary, color(&model.provider, &providers, cx));
         let button = row_button(("open", at), model.model.clone(), window, cx)
+            .h(px(26.))
             .cursor_pointer()
             .text_color(foreground)
             .on_click(move |_, window, cx| choose(&key, window, cx))

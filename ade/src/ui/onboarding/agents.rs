@@ -157,7 +157,8 @@ fn detail_line(line: impl Into<SharedString>) -> Option<AnyElement> {
 }
 
 fn ready_mark(cx: &App) -> AnyElement {
-    text(div(), 500, 12., 16.).flex().items_center().gap(px(6.)).text_color(look(cx).success).child(icon("check", 14.)).child("Ready").into_any_element()
+    // The page set it on the baseline of a line 24 px high, over the middle.
+    text(div(), 500, 12., 16.).relative().top(px(-1.5)).flex().items_center().gap(px(6.)).text_color(look(cx).success).child(icon("check", 14.)).child("Ready").into_any_element()
 }
 
 /// What the user does on the open agent's current sign-in. A new sign-in starts it over.

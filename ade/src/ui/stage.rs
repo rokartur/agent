@@ -56,7 +56,11 @@ pub fn open<V: Render>(cx: &mut TestAppContext, view: impl FnOnce(&mut Window, &
 pub fn until(cx: &mut VisualTestContext, says: &str, what: impl Fn(&mut VisualTestContext) -> bool) {
     for _ in 0..500 {
         cx.run_until_parked();
-        cx.update(|window, cx| window.render_frame(cx));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            // No screen asks a test's window for its next frame, which a page may wait for.
+            window.simulate_next_frame(cx);
+        });
         if what(cx) {
             return;
         }

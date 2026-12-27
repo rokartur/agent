@@ -203,15 +203,15 @@ pub fn project_mark(label: &str, own: Option<&str>, scratch: bool, cx: &App) -> 
     }
     let (light, dark) = PROJECT_COLORS[identity::color(label)];
     let color = css(if look.dark { dark } else { light });
-    // The web squeezes the letters to 6 px each; here each stands in the middle of its 6 px. Our copy of the font has no
-    // bold, which the browser makes up for by drawing the letters a third of a pixel wider.
+    // The web draws letters of 8.25 px, stretched to 6 px each and, as our copy of the font has no bold, thickened by the
+    // browser on every side. A larger letter drawn twice, half a pixel apart in the middle of its 6 px, comes to the same.
     let monogram = identity::monogram(label);
     let letters = monogram.chars().map(|letter| {
         let letter = letter.to_string();
-        let again = div().data("again", "").absolute().top_0().left(px(0.34)).right(px(-0.34)).flex().justify_center().child(letter.clone());
-        div().relative().flex().flex_none().justify_center().w(px(6.)).child(letter).child(again)
+        let again = div().data("again", "").absolute().top_0().left(px(0.25)).right(px(-0.25)).flex().justify_center().child(letter.clone());
+        div().relative().flex().flex_none().justify_center().w(px(6.)).child(div().relative().left(px(-0.25)).child(letter)).child(again)
     });
-    let letters = div().flex().items_center().font_family(mono_family(cx)).font_weight(FontWeight::BOLD).text_size(px(8.25)).line_height(px(11.)).children(letters);
+    let letters = div().flex().items_center().font_family(mono_family(cx)).font_weight(FontWeight::BOLD).text_size(px(9.)).line_height(px(11.)).children(letters);
     tile.bg(fade(color, 0.14)).text_color(color).child(letters)
 }
 

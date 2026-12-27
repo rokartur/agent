@@ -322,7 +322,8 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
     if let Some(widths) = &shown.dialog.widths {
         panel = panel.w(widths(cx));
     }
-    // The first frame that shows it knows where it stands and what in it can have the focus.
+    // The first frame that shows it knows where it stands and what in it can have the focus. It stands before the content:
+    // the press that opens a list in the dialog must reach the dialog first, or it would close the list again.
     let (host, id, scroll) = (host.clone(), shown.id, shown.scroll.clone());
     let marks = canvas(
         |_, _, _| {},
@@ -356,8 +357,7 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
                 .opacity(dim)
                 .on_click(move |_, window, cx| beside.ask(Reason::Outside, window, cx)),
         )
-        .popup(panel.child(Inside { content: shown.dialog.content.clone(), handle }))
-        .child(marks.absolute().size_0())
+        .popup(panel.child(marks.absolute().size_0()).child(Inside { content: shown.dialog.content.clone(), handle }))
 }
 
 /// Builds the content outside the host's own update, so the content may ask its handle.

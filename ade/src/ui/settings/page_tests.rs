@@ -26,7 +26,10 @@ fn section(page: &Entity<SettingsPage>, cx: &mut VisualTestContext) -> String {
 fn settle(cx: &mut VisualTestContext) {
     for _ in 0..4 {
         cx.run_until_parked();
-        cx.update(|window, cx| window.render_frame(cx));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.simulate_next_frame(cx);
+        });
     }
 }
 

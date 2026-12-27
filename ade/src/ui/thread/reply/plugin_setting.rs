@@ -7,6 +7,7 @@ use serde_json::json;
 
 use super::Page;
 use super::parts::{Desk, alert};
+use crate::ui::keys;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::overlay::Reason;
@@ -37,7 +38,7 @@ impl PluginSetting {
     pub fn new(desk: Desk, field: Field, window: &mut Window, cx: &mut Context<PluginSetting>) -> PluginSetting {
         let value = cx.new(|cx| InputState::new(window, cx).default_value(field.value.clone()));
         let heard = cx.subscribe_in(&value, window, |this, _, event: &InputEvent, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
+            if matches!(event, InputEvent::PressEnter { .. }) && !keys::held(cx) {
                 this.save(window, cx);
             }
         });

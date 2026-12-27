@@ -1,3 +1,3 @@
 import { bots } from "./bots/steps";
 
-export default bots({ size: [256, 620] });
+export default bots({ size: [500, 620] });

@@ -178,7 +178,9 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
                 on => in_window(&label, cx, |window, cx| {
                     window.render_frame(cx);
                     let shown = tree(window, cx);
-                    shown["nodes"].as_array().is_some_and(|nodes| nodes.iter().any(|node| node["box"] == on["box"] && node["id"] == on["id"]))
+                    // JavaScript sends 265.0 back as 265, which is another number to serde.
+                    let sides = |of: &Value| of["box"].as_array().map(|sides| sides.iter().map(Value::as_f64).collect::<Vec<_>>());
+                    shown["nodes"].as_array().is_some_and(|nodes| nodes.iter().any(|node| sides(node) == sides(on) && node["id"] == on["id"]))
                 }),
             };
             reply(match there {
@@ -224,6 +226,10 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             }
             reply(Ok(json!(hold.0.load(Ordering::Relaxed) == 2)));
         }
+        Some("raise") => reply(in_window(&label, cx, |window, _| {
+            window.activate_window();
+            Value::Null
+        })),
         Some("focus") => {
             let node = request["node"].as_u64().unwrap_or(u64::MAX) as usize;
             reply(
@@ -638,7 +644,11 @@ fn tree(window: &Window, cx: &App) -> Value {
     let look = cx.try_global::<look::Look>();
     let theme = if look.is_some_and(|look| look.dark) { "dark" } else { "light" };
     let (marks, variables) = look.map(|_| crate::ui::appearance::told(cx)).unwrap_or_default();
-    json!({ "size": [side(size.width), side(size.height)], "title": window.window_title(), "active": window.is_window_active(), "scale": window.scale_factor() / grown, "theme": theme, "look": { "attributes": marks, "variables": variables }, "nodes": nodes })
+    // The app under test is never the active one: its focus is in the window it has over its others.
+    let handle = window.window_handle();
+    let first = || cx.window_stack().is_some_and(|stack| stack.first() == Some(&handle));
+    let active = window.is_window_active() || cx.active_window().is_none() && first();
+    json!({ "size": [side(size.width), side(size.height)], "title": window.window_title(), "active": active, "scale": window.scale_factor() / grown, "theme": theme, "look": { "attributes": marks, "variables": variables }, "nodes": nodes })
 }
 
 /// An argument of a command by the name the page gave it; one left out is `null`.

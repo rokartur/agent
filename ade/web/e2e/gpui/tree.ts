@@ -101,6 +101,12 @@ export class Node {
     );
   }
 
+  /** It has the keyboard, or is the row a focused list says it is at. */
+  get focused(): boolean {
+    if (this.raw.focused) return true;
+    return this.raw.data?.["active-descendant"] !== undefined && upward(this.parent, (node) => !!node.raw.focused);
+  }
+
   /** What `innerText` was: a `pre` keeps its lines and tabs. */
   get inner(): string {
     return this.raw.data?.tag === "pre" ? this.texts.join("") : this.spaced;
@@ -147,7 +153,7 @@ export class Node {
   }
 
   get disabled(): boolean {
-    return this.fieldBox?.data?.["aria-disabled"] === "true" || upward(this, (node) => !!node.raw.disabled);
+    return (this.fieldBox ?? this.raw).data?.["aria-disabled"] === "true" || upward(this, (node) => !!node.raw.disabled);
   }
 
   /** Whether its text can only be read. */
@@ -169,6 +175,12 @@ export class Node {
   get description() {
     const box = this.fieldBox;
     return this.raw.description ?? (box?.description || box?.data?.description);
+  }
+
+  /** The words of an empty field, which the page's field kept while it had a text. */
+  get placeholder(): string | undefined {
+    // One that wraps is told with the ends of its lines.
+    return (this.raw.placeholder ?? (this.fieldBox?.data?.placeholder || undefined))?.replaceAll("\n", " ");
   }
 
   /** What a field holds: the value of a choice, which is not what it shows, or its text. */
@@ -253,8 +265,7 @@ export class Node {
       case "aria-keyshortcuts":
         return text(raw.shortcut);
       case "placeholder":
-        // One that wraps is told with the ends of its lines.
-        return raw.placeholder?.replaceAll("\n", " ") ?? null;
+        return this.placeholder ?? null;
       case "type":
         return raw.role === "PasswordInput" ? "password" : this.role === "textbox" ? "text" : null;
       case "readonly":
@@ -528,7 +539,11 @@ export function select(scope: Node, selector: string): Node[] {
   return all.filter((node) => found.has(node));
 }
 
-export const containsText = (node: Node, wanted: Match) => matches(node.text, wanted) || matches(node.spaced, wanted);
+/** A terminal breaks a long line where its last column is, so its text is also looked at without the breaks. */
+export const containsText = (node: Node, wanted: Match) =>
+  matches(node.text, wanted) ||
+  matches(node.spaced, wanted) ||
+  ([...node.within()].some((inner) => inner.raw.role === "Terminal") && matches(node.text.replaceAll("\n", ""), wanted));
 
 /** The innermost element with that text, as `getByText` finds it. */
 function ownText(node: Node, wanted: Match, exact: boolean, elements = false): boolean {

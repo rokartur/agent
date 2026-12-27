@@ -5,7 +5,7 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
 
 - text stands on the pixel row Blink gives it (`gpui-fast/src/text_system/line.rs`,
   `src/fast/glyphs.rs`), and halves of a pixel round up as there (`src/util.rs`);
-- layout keeps fractions of a pixel, to 1/64, through the whole tree, nested roots such as a list's rows too; only what
+- layout keeps fractions of a pixel, cut to 1/64 as Blink cuts them, line heights of text too, through the whole tree, nested roots such as a list's rows too; only what
   is painted snaps to whole pixels. An element is still given its snapped bounds, and one that lays out children of its
   own takes the exact ones from `Window::exact_bounds` (`src/util.rs`, `src/window.rs`, `src/element.rs`,
   `src/fast/taffy.rs`, `text.rs`, `retained.rs`, `splice.rs`, `src/elements/list.rs`, `uniform_list.rs`,

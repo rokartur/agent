@@ -13,6 +13,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable as _, Re
 use super::WIDTH;
 use super::parts::{Desk, GROUPS, NextGroup, PreviousGroup, Rows, bind_groups, inner, status};
 use crate::look::{look, radius, text};
+use crate::ui::keys;
 use crate::ui::kit::focus_ring;
 use crate::ui::thread::controls::plain_button;
 
@@ -301,7 +302,9 @@ impl Render for Models {
                     }))
                     .capture_action(cx.listener(|this, _: &field::Enter, window, cx| {
                         cx.stop_propagation();
-                        this.pick(this.index, window, cx);
+                        if !keys::held(cx) {
+                            this.pick(this.index, window, cx);
+                        }
                     }))
                     .child(input),
             )

@@ -152,7 +152,7 @@ impl Doctor {
         let row = |at: usize, repair: &Repair, cx: &App| {
             let lines = description_lines(&repair.description).into_iter().map(|line| div().child(line.to_string()));
             let recommended = repair.recommended.then(|| state_badge(("recommended", at), tr("Recommended", cx), Tone::Info));
-            Row::new(("repair", at), repair.title.clone()).badge(recommended).description(div().children(lines))
+            Row::new(("repair", at), repair.title.clone()).badge(recommended).described(div().children(lines))
         };
         let (here, closed) = repair_groups(report);
         let doctor = cx.weak_entity();
