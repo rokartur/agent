@@ -382,15 +382,16 @@ impl RenderOnce for Table {
         let body = div().flex().flex_col().children(rows).children(empty);
         let id = ElementId::from(self.id);
         let table = div().relative().w_full().min_w(px(self.least));
+        // The group's own tint, made opaque: the rows pass under the head, and the edges fade into it.
+        let back = mix_srgb(look.surface_raised, 0.4, look.background);
         match self.highest {
             // The head stays in place over the rows, which pass under it.
             Some(highest) => {
                 let handle = window.use_keyed_state(part(&id, "scroll"), cx, |_, _| ScrollHandle::new()).read(cx).clone();
-                let back = mix_srgb(look.surface_raised, 0.4, look.background);
                 let head = head.relative().top(-handle.offset().y).bg(back);
-                ScrollArea::plain(id, ScrollbarAxis::Both).name(self.name).focusable().track_scroll(&handle).w_full().max_h(px(highest)).child(table.flex().flex_col_reverse().child(body).child(head))
+                ScrollArea::new(id, ScrollbarAxis::Both, back).name(self.name).focusable().track_scroll(&handle).w_full().max_h(px(highest)).child(table.flex().flex_col_reverse().child(body).child(head))
             }
-            None => ScrollArea::plain(id, ScrollbarAxis::Horizontal).name(self.name).focusable().w_full().child(table.child(head).child(body)),
+            None => ScrollArea::new(id, ScrollbarAxis::Horizontal, back).name(self.name).focusable().w_full().child(table.child(head).child(body)),
         }
     }
 }
