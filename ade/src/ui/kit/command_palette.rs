@@ -587,16 +587,16 @@ impl CommandPalette {
 fn told(said: String) -> impl IntoElement {
     let tag = |name: &'static str, value: &str, bounds| InspectedPart { data: vec![(name, value.into())], bounds, ..Default::default() };
     canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
+        move |bounds, window, _| {
             if window.is_inspected() {
                 window.inspects_part(tag("again", "", bounds), |window| {
                     window.inspects_part(tag("tag", "mark", bounds), |window| {
-                        window.inspects_part(InspectedPart { text: Some(said.into()), bounds, ..Default::default() }, |_| {});
+                        window.inspects_part(InspectedPart { text: Some(said), bounds, ..Default::default() }, |_| {});
                     });
                 });
             }
         },
+        |_, _, _, _| {},
     )
     .absolute()
     .inset_0()
