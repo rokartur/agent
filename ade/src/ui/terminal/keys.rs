@@ -147,6 +147,15 @@ impl Keys {
             };
             bytes = if mods.alt { vec![27, plain] } else { vec![plain] };
         }
+        // A press is what a key's code says by itself (`ESC [ A`); the encoder writes it out as `ESC [ 1;1:1A`.
+        if action == key::Action::Press && bytes.starts_with(b"\x1b[") {
+            let last = bytes.len() - 1;
+            if let Some(rest) = bytes[2..last].strip_suffix(b":1") {
+                let rest = rest.strip_suffix(b";1").unwrap_or(rest);
+                let rest = if rest == b"1" && bytes[last].is_ascii_uppercase() { b"" } else { rest };
+                bytes = [b"\x1b[", rest, &bytes[last..]].concat();
+            }
+        }
         // The encoder has no bytes for the three it could not tell from Tab, Enter and Escape; a shell knows them as those.
         if bytes.is_empty() && action != key::Action::Release && mods == (Modifiers { control: true, ..Modifiers::default() }) {
             match unshifted {

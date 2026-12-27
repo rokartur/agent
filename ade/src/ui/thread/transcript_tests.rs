@@ -162,6 +162,23 @@ fn a_wheel_takes_the_view_from_a_held_prompt(cx: &mut TestAppContext) {
     assert!((still - moved).abs() < 1., "the prompt moved to {still}");
 }
 
+/// The list has no height of rows it never drew: alone it would stop at the first one it has.
+#[gpui_kit::test]
+fn one_long_turn_of_the_wheel_reaches_the_first_row_and_the_last(cx: &mut TestAppContext) {
+    let (thread, cx) = open(&turns(80), cx);
+    let middle = thread.transcript.read_with(cx, |this, _| this.list.viewport_bounds().center());
+    let turn = |by: f32, cx: &mut VisualTestContext| {
+        cx.simulate_event(ScrollEvent { position: middle, delta: ScrollDelta::Pixels(point(px(0.), px(by))), ..ScrollEvent::default() });
+        for _ in 0..60 {
+            settled(cx);
+        }
+    };
+    turn(20_000., cx);
+    assert_eq!(thread.first(cx), (0, 0.));
+    turn(-20_000., cx);
+    assert!(thread.below(cx).abs() < 1., "it stands {} px from its end", thread.below(cx));
+}
+
 #[gpui_kit::test]
 fn finding_steps_through_the_matches_and_shows_them(cx: &mut TestAppContext) {
     let (thread, cx) = open(&turns(30), cx);

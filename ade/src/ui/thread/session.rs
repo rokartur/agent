@@ -903,7 +903,7 @@ impl Thread {
     fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Thread>) {
         match act {
             Act::Link { url, modified } => self.open(&url, modified, window, cx),
-            Act::Browser(url) => nav::go(Go::Browser { url: Some(url), remember: true }, window, cx),
+            Act::Browser(url) => nav::go(Go::Browser { url: Some(url), remember: false }, window, cx),
             Act::Outside(url) => self.open_outside(url, cx),
             Act::Watch(call) => linked::watch(LinkedCall { environment: call.environment, session: call.session }, window, cx),
             Act::Edit(text) => self.wish(Wish::Edit(text), cx),
@@ -1262,8 +1262,8 @@ impl Thread {
                 this.log_open = Some(!open);
                 cx.notify();
             }));
-            let lines = open.then(|| text(div(), 400, 12., 16.).my(px(4.)).font_family(crate::look::mono_family(cx)).child(readable("setup-lines", facts.log.join("\n"))));
-            div().child(head).children(lines)
+            let lines = open.then(|| text(div(), 400, 12., 16.).id("setup-text").data("tag", "pre").my(px(4.)).font_family(crate::look::mono_family(cx)).child(readable("setup-lines", facts.log.join("\n"))));
+            div().id("setup-details").data("tag", "details").child(head).children(lines)
         });
         let skip = (blocked && !self.missing() && setup != "missing").then(|| small("skip-setup", "Continue without setup", Variant::Secondary).on_click(cx.listener(|this, _, window, cx| this.resume_setup(window, cx))));
         let section = text(div(), 400, 14., 20.)

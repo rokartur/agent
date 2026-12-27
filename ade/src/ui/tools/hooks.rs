@@ -102,7 +102,7 @@ fn form(tools: &Tools, view: &HooksView, window: &mut Window, cx: &mut App) -> A
     });
     let items = (!fields.is_empty()).then(|| div().flex().flex_col().gap(px(8.)).pt(px(12.)).children(items));
     let words = format!("Match a tool by name, or one call with `Tool(pattern)`, where * matches anything. Patterns work on {}.", view.pattern_tools.join(", "));
-    let before = Row::new("before", "Before a tool call").description(prose(words)).control(add).children(items);
+    let before = Row::new("before", "Before a tool call").described(prose(words)).control(add).children(items);
     let field = Textarea::new(&start.read(cx).input.clone(), "Start commands");
     let at_start = Row::new("start", "When the Agent starts").description("Shell commands the terminal Agent runs in the background at start, one per line.").child(div().pt(px(12.)).child(field));
     let mut parts = vec![before.into_any_element(), at_start.into_any_element(), lifecycle(view, cx)];
@@ -113,7 +113,7 @@ fn form(tools: &Tools, view: &HooksView, window: &mut Window, cx: &mut App) -> A
     }
     let words = "Commands the Agent CLI runs, kept in `~/.agents/settings.json`. A before_tool hook that fails, crashes or times out refuses the call.";
     let rows = group(parts, cx);
-    titled("tools-hooks", "Hooks", cx).description(about(prose(words), cx)).action(save).child(rows).into_any_element()
+    titled("tools-hooks", "Hooks", cx).description(about(words, cx)).action(save).child(rows).into_any_element()
 }
 
 fn problem(words: String, danger: gpui_kit::Hsla) -> AnyElement {
@@ -175,7 +175,7 @@ fn edit_hooks(tools: &Tools, project: &str, file: &EditHooksFile, own: bool, win
     let row = Row::new(SharedString::from(file.path.clone()), "Edit hooks")
         .badge((file.exists && !file.runs).then(|| state_badge("waits", "Waits for trust", Tone::Warning)))
         .badge(file.error.is_some().then(|| state_badge("invalid", "Not valid", Tone::Danger)))
-        .description(prose(format!("`{}`: when a turn ends, commands run for the files it edited that match each glob. They run once the project is trusted.", file.path)));
+        .described(prose(format!("`{}`: when a turn ends, commands run for the files it edited that match each glob. They run once the project is trusted.", file.path)));
     let row = match save {
         Some(save) => row.control(save),
         None => row,

@@ -163,7 +163,7 @@ impl Page<'_> {
         let (input, held) = (draft.read(cx).input.clone(), draft.clone());
         let add = add.on_click(move |_, window, cx| {
             let kept = save(RoutingEdit::Rule { group: now.clone(), rule: typed.trim().into(), remove: false }, cx);
-            emptied(kept, &held, window, cx);
+            emptied(kept, &held, typed.clone(), window, cx);
         });
         let form = div().flex().flex_wrap().items_center().gap(px(8.)).child(choose).child(Input::new(&input, "Tool rule").disabled(disabled).w(FIELD)).child(add);
         let hidden = (self.data["hidden_rules"] == true).then(|| text(div(), 400, 14., 20.).child("Some rules contain private values. Edit those in the CLI settings file."));
@@ -213,7 +213,7 @@ impl Page<'_> {
         let held = draft.clone();
         let add: Rc<dyn Fn(String, &mut Window, &mut App)> = Rc::new(move |typed, window, cx| {
             let kept = save(RoutingEdit::SandboxPath { path: typed.trim().into(), remove: false }, cx);
-            emptied(kept, &held, window, cx);
+            emptied(kept, &held, typed.clone(), window, cx);
         });
         Draft::on_submit(&draft, able.then(|| add.clone()), cx);
         let input = Input::new(&draft.read(cx).input.clone(), tr("Folder the sandbox may write", cx)).disabled(disabled).w(FIELD);
@@ -227,12 +227,12 @@ impl Page<'_> {
 }
 
 /// Empties `draft` once what it held is kept.
-fn emptied(kept: Task<Result<(), String>>, draft: &gpui_kit::Entity<Draft>, window: &mut Window, cx: &mut App) {
+fn emptied(kept: Task<Result<(), String>>, draft: &gpui_kit::Entity<Draft>, sent: String, window: &mut Window, cx: &mut App) {
     let draft = draft.clone();
     window
         .spawn(cx, async move |cx| {
             if kept.await.is_ok() {
-                let _ = cx.update(|window, cx| Draft::clear(&draft, window, cx));
+                let _ = cx.update(|window, cx| Draft::sent(&draft, &sent, window, cx));
             }
         })
         .detach();

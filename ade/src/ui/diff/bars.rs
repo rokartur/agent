@@ -298,9 +298,10 @@ impl Diff {
                 .on_click(cx.listener(|diff, _: &ClickEvent, _, cx| diff.command("/code-review".into(), true, cx)))
         });
         let (this, base) = (cx.weak_entity(), snapshot.base_ref.clone());
+        let refused = running || served && (remote || !current);
         let build = dropdown_menu("eval-builder")
-            .disabled(running || served && (remote || !current))
-            .trigger(|trigger| dropdown_menu::Button::new("open", "Eval Builder", trigger).icon("wand-sparkles", 14.))
+            .disabled(refused)
+            .trigger(move |trigger| dropdown_menu::Button::new("open", "Eval Builder", trigger).disabled(refused).icon("wand-sparkles", 14.))
             .content(move |items, _, _| {
                 let run = |label: &'static str, reviewer: bool| {
                     let (this, command) = (this.clone(), eval_builder(reviewer, &base));

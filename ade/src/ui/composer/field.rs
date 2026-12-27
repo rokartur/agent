@@ -32,6 +32,7 @@ use super::mentions::{Known, chip_of};
 use super::pastes::{self, Pastes};
 use super::send::{self, Enter, EnterState};
 use super::vim::{self, Vim};
+use super::workspace_paths::{FOLDER, FOLDERS};
 use crate::i18n::{tr, tr_with};
 use crate::look::elements::{self, Hook};
 use crate::look::{fade, look, mix_srgb, radius, text};
@@ -92,6 +93,9 @@ pub struct Around {
     pub scroll_lines: Option<f32>,
     /// Its message is on its way to a new session: nothing is typed until it is there.
     pub disabled: bool,
+    /// The key contexts of a served session's field, whose own keys come before the commands that have the same
+    /// (`keys/dispatch.rs`).
+    pub contexts: Vec<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,6 +147,8 @@ pub struct Field {
     hint_lines: usize,
     /// How wide the field is.
     width: Pixels,
+    /// The row chosen in the list of folders over the field, while it shows.
+    listed: Option<usize>,
     _heard: [Subscription; 2],
 }
 
@@ -217,6 +223,7 @@ impl Field {
             broken: None,
             hint_lines: 1,
             width: px(0.),
+            listed: None,
             _heard: [heard, moved],
         }
     }
@@ -228,6 +235,14 @@ impl Field {
         self.around = around;
         self.draw(cx);
         cx.notify();
+    }
+
+    /// Says which row of the list of folders the arrows are on, None without the list.
+    pub fn lists(&mut self, row: Option<usize>, cx: &mut Context<Field>) {
+        if self.listed != row {
+            self.listed = row;
+            cx.notify();
+        }
     }
 
     pub fn history(&mut self, prompts: impl Fn(&App) -> Vec<history::Entry> + 'static) {
@@ -888,6 +903,7 @@ impl Render for Field {
             if empty {
                 context.add("ComposerEmpty");
             }
+            self.around.contexts.iter().for_each(|own| context.add(*own));
             context
         };
         let measured = cx.entity().downgrade();
@@ -899,6 +915,7 @@ impl Render for Field {
             .data("slot", "prompt-input-textarea")
             .data("selection", format_args!("{} {}", units(selection.start), units(selection.end)))
             .when(rich, |editor| editor.data("rich", ""))
+            .when_some(self.listed, |editor, row| editor.data("aria-controls", FOLDERS).data("aria-activedescendant", format_args!("{FOLDER}-{row}")))
             .relative()
             .w_full()
             .min_w_0()
@@ -980,7 +997,7 @@ fn paste_preview(paste: &str, cx: &App) -> AnyElement {
         .rounded(radius::MD)
         .shadow(vec![super::outline(look.composer_outline)])
         .text_color(look.text_muted)
-        .children(lines.into_iter().map(|line| div().h(px(18.)).font(look.mono.clone()).text_color(look.foreground).truncate().child(SharedString::from(line.to_string()))))
+        .child(div().data("tag", "pre").children(lines.into_iter().map(|line| div().h(px(18.)).font(look.mono.clone()).text_color(look.foreground).truncate().child(SharedString::from(line.to_string())))))
         .when(more > 0, |preview| preview.child(tr_with("… {count} more lines", &[("count", &more)], cx)))
         .child(tr("Paste again or double-click the tag to expand", cx))
         .into_any_element()

@@ -696,7 +696,7 @@ fn pick<const N: usize>(
     cx: &App,
 ) -> AnyElement {
     if wide {
-        let control = SegmentedControl::new(name, name, options, chosen).idle(look(cx).text_secondary).ground(fade(look(cx).foreground, 0.09)).on_choose(move |at, window, cx| choose(&at, window, cx));
+        let control = SegmentedControl::new(name, name, options, chosen).idle(look(cx).text_secondary).tint(fade(look(cx).foreground, 0.09)).on_choose(move |at, window, cx| choose(&at, window, cx));
         return Tooltip::text(keys).on(div().id((name, 0usize)).relative().child(control)).into_any_element();
     }
     let choices = options.iter().map(|label| Choice::new(*label, *label));

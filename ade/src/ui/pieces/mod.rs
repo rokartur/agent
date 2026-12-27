@@ -38,6 +38,7 @@ mod scroll_area;
 mod search_field;
 mod segmented_control;
 mod select;
+mod sidebar_parts;
 mod sidebar_settings;
 mod skeleton;
 mod split_bar;
@@ -108,6 +109,7 @@ const PAGES: &[(&str, Page)] = &[
     ("search_field", search_field::page),
     ("segmented_control", segmented_control::page),
     ("select", select::page),
+    ("sidebar_parts", sidebar_parts::page),
     ("sidebar_settings", sidebar_settings::page),
     ("skeleton", skeleton::page),
     ("split_bar", split_bar::page),

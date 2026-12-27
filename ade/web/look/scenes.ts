@@ -372,7 +372,7 @@ export const SCENES: Record<string, Scene> = {
   bar_snooze: { ...at("click 120 287 right", "wait 400", "key down down right", "wait 400"), seed: bar() },
   bar_custom: { ...at("click 120 287 right", "wait 400", "key down down right up enter", "wait 600"), seed: bar() },
   bar_delete: { ...at("click 120 287 right", "wait 400", "key up enter", "wait 600"), seed: bar() },
-  bar_undo: { ...at("click 120 374 right", "wait 400", "key down down down enter", "wait 600"), seed: bar(), area: BAR },
+  bar_undo: { ...at("click 120 374 right", "wait 400", "key down down enter", "wait 600"), seed: bar(), area: BAR },
   bar_card: { ...at("click 120 374", "wait 600", "key up", "wait 300", "key down", "wait 1200"), seed: bar() },
   bar_rename: { ...at("click 120 374", "wait 600", "key f2", "wait 400"), seed: bar(), area: BAR },
   bar_picked: { ...at("click 120 287 mods=cmd", "click 120 407 mods=shift", "wait 400"), seed: bar(), area: BAR },
@@ -380,6 +380,8 @@ export const SCENES: Record<string, Scene> = {
   bar_nothing: { ...at("click 166 26", "wait 400", "type nothing like it", "wait 800"), seed: bar(), area: BAR },
   bar_filters: { ...clicked(bar(), ["Filters"]), area: BAR },
   bar_archived: { ...clicked(bar(), ["Show archived"]), area: BAR },
+  bar_narrow: { ...clicked(bar(), ["Toggle main sidebar"]), size: [640, 700] },
+  bar_cli: command("ade::OpenCliSession"),
   bar_import: clicked(bar(), ["Import Claude Code or Codex history"], "wait 1500"),
   ...FILES,
   settings_general: settingsPage("General"),
@@ -444,7 +446,7 @@ export const SCENES: Record<string, Scene> = {
   settings_tools_more: { ...settingsPage("Tools", [1100, 1650], scrolls(1500)), seed: tools },
   settings_tools_end: { ...settingsPage("Tools", [1100, 1650], scrolls(9000)), seed: tools },
   settings_tools_narrow: { ...settingsPage("Tools", [640, 1650]), seed: tools },
-  settings_tools_server: { ...settingsPage("Tools", [1100, 900], scrolls(1900), presses("Add server")), seed: tools },
+  settings_tools_server: { ...settingsPage("Tools", [1100, 900], scrolls(1500), presses("Add server")), seed: tools },
   projects: command("ade::ShowProjects"),
   projects_worktrees: command("ade::ShowProjects", {
     web: async (page) => {

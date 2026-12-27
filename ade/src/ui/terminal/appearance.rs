@@ -5,7 +5,8 @@ use ade_core::ghostty::{GhosttyColors, GhosttyLook};
 use gpui_kit::{App, Font, FontFallbacks, Global, Hsla, Pixels, Rgba, px};
 use libghostty_vt::color::{Palette, PaletteIndex, Rgb};
 
-use crate::look::{Choice, look};
+use crate::look::look;
+use crate::ui::appearance::{self, TerminalChoices};
 
 /// xterm.js's own 16 colors, which a program's output had in the web interface.
 const ANSI: [u32; 16] = [0x2e3436, 0xcc0000, 0x4e9a06, 0xc4a000, 0x3465a4, 0x75507b, 0x06989a, 0xd3d7cf, 0x555753, 0xef2929, 0x8ae234, 0xfce94f, 0x729fcf, 0xad7fa8, 0x34e2e2, 0xeeeeec];
@@ -14,25 +15,6 @@ const ANSI: [u32; 16] = [0x2e3436, 0xcc0000, 0x4e9a06, 0xc4a000, 0x3465a4, 0x755
 struct Ghostty(Option<GhosttyLook>);
 
 impl Global for Ghostty {}
-
-/// Which parts the user chose in the app; their Ghostty config fills in the others.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Chosen {
-    pub family: bool,
-    pub size: bool,
-    pub colors: bool,
-}
-
-impl Chosen {
-    fn of(choice: &Choice, dark: bool) -> Chosen {
-        let themed = if dark { &choice.darks } else { &choice.light };
-        Chosen {
-            family: !choice.mono.is_empty() || !choice.terminal.is_empty(),
-            size: !choice.terminal.is_empty() || choice.terminal_size != Choice::default().terminal_size,
-            colors: !themed.is_empty() || choice.high_contrast,
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Colors {
@@ -62,14 +44,14 @@ pub fn appearance(cx: &mut App) -> Appearance {
         cx.set_global(Ghostty(config));
     }
     let (look, ghostty) = (look(cx), cx.global::<Ghostty>().0.as_ref());
-    let chosen = Chosen::of(&look.choice, look.dark);
+    let chosen = cx.try_global::<appearance::Appearance>().map(appearance::Appearance::terminal_choices).unwrap_or_default();
     let app = AppColors { background: rgb(look.background), foreground: rgb(look.foreground), selection: look.selection };
     let theirs = ghostty.filter(|_| !chosen.colors).map(|ghostty| if look.dark { &ghostty.dark } else { &ghostty.light });
     let (font, size) = font_over(look.terminal.clone(), look.choice.terminal_size, chosen, ghostty, cfg!(target_os = "macos"));
     Appearance { colors: colors_over(app, theirs), font, size: px(look.choice.fixed(size)) }
 }
 
-fn font_over(own: Font, size: f32, chosen: Chosen, ghostty: Option<&GhosttyLook>, mac: bool) -> (Font, f32) {
+fn font_over(own: Font, size: f32, chosen: TerminalChoices, ghostty: Option<&GhosttyLook>, mac: bool) -> (Font, f32) {
     let mut font = own;
     if let Some((first, rest)) = ghostty.filter(|_| !chosen.family).and_then(|ghostty| ghostty.font_family.split_first()) {
         let behind = font.fallbacks.as_ref().map(|fallbacks| fallbacks.fallback_list().to_vec()).unwrap_or_default();
@@ -188,20 +170,16 @@ mod tests {
     }
 
     #[test]
-    fn a_font_size_or_theme_picked_in_the_app_wins_over_ghosttys() {
+    fn a_font_picked_in_the_app_wins_over_ghosttys() {
         let theirs = ghostty();
-        let over = |choice: Choice, mac| {
-            let chosen = Chosen::of(&choice, true);
-            let own = font(choice.mono.first().cloned().unwrap_or("JetBrains Mono".into()));
-            let (font, size) = font_over(own, choice.terminal_size, chosen, Some(&theirs), mac);
-            (font.family.to_string(), size, chosen.colors)
+        let over = |chosen: TerminalChoices, mac| {
+            let (font, size) = font_over(font("Monaco"), 16., chosen, Some(&theirs), mac);
+            (font.family.to_string(), size)
         };
-        assert_eq!(over(Choice::default(), true), ("Fira Code".into(), 15., false));
-        assert_eq!(over(Choice::default(), false).1, 20.);
-        assert_eq!(over(Choice { mono: vec!["Monaco".into()], ..Choice::default() }, true).0, "Monaco");
-        assert_eq!(over(Choice { terminal_size: 16., ..Choice::default() }, true).1, 16.);
-        let ocean = BTreeMap::from([("--background".to_string(), "#001122".to_string())]);
-        assert!(over(Choice { darks: ocean.clone(), ..Choice::default() }, true).2);
-        assert!(!over(Choice { light: ocean, ..Choice::default() }, true).2, "the other mode's theme says nothing about this one");
+        let none = TerminalChoices::default();
+        assert_eq!(over(none, true), ("Fira Code".into(), 15.));
+        assert_eq!(over(none, false).1, 20.);
+        assert_eq!(over(TerminalChoices { family: true, ..none }, true), ("Monaco".into(), 15.));
+        assert_eq!(over(TerminalChoices { size: true, ..none }, true), ("Fira Code".into(), 16.));
     }
 }

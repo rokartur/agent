@@ -208,7 +208,8 @@ pub(super) fn listen(window: &mut Window) {
 /// What has the focus when a popup opens.
 #[derive(Clone, Default)]
 pub enum Initial {
-    /// The first control in it, as Tab would find it, or else the panel.
+    /// The first control in it, as Tab would find it, or else the panel. A control that took the focus while the popup
+    /// was drawn first keeps it.
     #[default]
     First,
     Panel,
@@ -222,6 +223,9 @@ impl Initial {
     pub(super) fn take(self, panel: &FocusHandle, window: &mut Window, cx: &mut App) {
         match self {
             Initial::First => {
+                if panel.contains_focused(window, cx) && !panel.is_focused(window) {
+                    return;
+                }
                 panel.focus(window, cx);
                 window.focus_next(cx);
                 if !panel.contains_focused(window, cx) {
@@ -392,20 +396,17 @@ impl Popup {
     }
 }
 
-/// The focus goes back from a closing `panel`, unless what closed it moved the focus on.
+/// The focus goes back from a closing `panel`, unless it has already moved on. It goes at once: a frame without the panel
+/// and with its focus would count as focus lost, which a page answers by taking the focus itself. What closed the panel can
+/// still move it on after this.
 pub(super) fn give_back(panel: &FocusHandle, returns: Option<FocusHandle>, window: &mut Window, cx: &mut App) {
     if !panel.contains_focused(window, cx) {
         return;
     }
-    let before = window.focused(cx);
-    window.defer(cx, move |window, cx| {
-        if window.focused(cx) == before {
-            match returns {
-                Some(returns) => returns.focus(window, cx),
-                None => window.blur(cx),
-            }
-        }
-    });
+    match returns {
+        Some(returns) => returns.focus(window, cx),
+        None => window.blur(cx),
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -30,6 +30,18 @@ impl RenderOnce for Textarea {
         let mut inside = kit::Textarea::new(&self.state).appearance(false).bordered(false).disabled(self.field.disabled).readonly(self.field.read_only).aria_label(self.field.label.clone());
         let style = inner_style(&self.field, edges, cx);
         gpui_kit::Styled::style(&mut inside).refine(&style);
+        // Tab goes on to the next control, as it does from the web's: a field that took it would hold the keyboard for good.
+        let leaves = |to: &'static str| {
+            move |window: &mut Window, cx: &mut App| {
+                cx.stop_propagation();
+                if let Ok(to) = cx.build_action(to, None) {
+                    window.dispatch_action(to, cx);
+                }
+            }
+        };
+        let (next, before) = (leaves("root::Tab"), leaves("root::TabPrev"));
         frame(self.state.entity_id(), self.field, &focus, 80., inside, window, cx)
+            .capture_action(move |_: &kit::IndentInline, window, cx| next(window, cx))
+            .capture_action(move |_: &kit::OutdentInline, window, cx| before(window, cx))
     }
 }

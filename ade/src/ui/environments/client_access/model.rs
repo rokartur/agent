@@ -128,10 +128,7 @@ pub fn network_note(view: &ClientAccessView, addresses: &[&NetworkAddressView]) 
     let known = if ranges.is_empty() {
         "Agent knows a network again by its address range and its router. On any other the port stays closed until you allow that one too.".to_string()
     } else {
-        format!(
-            "Agent sees no router on {}, so it knows that network by its address range alone. The port also opens on another one without a router that has the same range.",
-            place(&ranges)
-        )
+        format!("Agent sees no router on {}, so it knows that network by its address range alone. The port also opens on another one without a router that has the same range.", place(&ranges))
     };
     [opens, read.into(), known, format!("The server restarts. {}", disconnect_note(view))].join("\n\n")
 }

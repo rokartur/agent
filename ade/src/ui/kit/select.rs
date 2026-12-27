@@ -80,6 +80,7 @@ pub struct Select {
     label: SharedString,
     label_shown: bool,
     description: Option<SharedString>,
+    described_by: Option<SharedString>,
     placeholder: Option<SharedString>,
     value: SharedString,
     options: Vec<Choice>,
@@ -98,6 +99,7 @@ impl Select {
             label: label.into(),
             label_shown: false,
             description: None,
+            described_by: None,
             placeholder: None,
             value: value.into(),
             options: Vec::new(),
@@ -132,6 +134,12 @@ impl Select {
         self
     }
 
+    /// What a line elsewhere says of it, for a screen reader: `aria-describedby`.
+    pub fn described_by(mut self, text: impl Into<SharedString>) -> Select {
+        self.described_by = Some(text.into());
+        self
+    }
+
     /// What it shows with an empty value: "Select an option".
     pub fn placeholder(mut self, text: impl Into<SharedString>) -> Select {
         self.placeholder = Some(text.into());
@@ -159,6 +167,12 @@ impl Select {
     /// Looks as a page's `<select>` without a style: its words and the arrow, in the font its caller gives it.
     pub fn bare(mut self) -> Select {
         self.native = Some(Native { padding: 0., border: 0. });
+        self
+    }
+
+    /// As [`Select::bare`], with this much room beside its words and its arrow.
+    pub fn padded(mut self, padding: f32) -> Select {
+        self.native = Some(Native { padding, border: 0. });
         self
     }
 
@@ -325,7 +339,7 @@ fn arrow(cx: &App) -> impl IntoElement + use<> {
             window.paint_path(path, color);
         }
     };
-    canvas(|_, _, _| (), draw).absolute().right(px(1.5)).top_0().bottom_0().w(px(7.))
+    canvas(|_, _, _| (), draw).absolute().right(px(1.5)).top_0().bottom_0().w(px(8.))
 }
 
 impl RenderOnce for Select {
@@ -370,7 +384,7 @@ impl RenderOnce for Select {
         });
         let this = popup.read(cx);
         let (open, focus, at) = (this.is_open(), this.trigger.clone(), this.at.clone());
-        let control = control(&self.id, self.label.clone(), &self.value, chosen, self.placeholder, self.shown, self.disabled, self.native.is_some(), open, &focus, &own, &state, window, cx);
+        let control = control(&self.id, self.label.clone(), &self.value, chosen, self.placeholder, self.shown, self.disabled, self.native.is_some(), self.description.clone().or(self.described_by), open, &focus, &own, &state, window, cx);
         let floating = MOTION.sample(&self.id, open, window, cx).map(|(opacity, shift)| {
             let (state, popup, options, style) = (state.clone(), popup.clone(), self.options, self.list);
             Floating {
@@ -405,6 +419,7 @@ fn control(
     shown: Option<AnyElement>,
     disabled: bool,
     native: bool,
+    says: Option<SharedString>,
     open: bool,
     focus: &gpui_kit::FocusHandle,
     style: &StyleRefinement,
@@ -435,7 +450,9 @@ fn control(
         .role(Role::ComboBox)
         .aria_label(label)
         .aria_expanded(open)
+        .aria_disabled(disabled)
         .aria_value(line.clone())
+        .when_some(says, |control, says| control.aria_description(says))
         .data("value", value)
         .track_focus(&focus.clone().tab_stop(!disabled))
         .relative()

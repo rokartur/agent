@@ -8,7 +8,7 @@ use ade_host::thread::session_records;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Window, div, px};
 
-use super::layout::{Work, follow, note, problem, waiting};
+use super::layout::{Work, follow, problem, waiting};
 use super::others;
 use crate::i18n::tr;
 use crate::look::{look, text};
@@ -24,7 +24,7 @@ const VIEW: fn() -> View = || View { show_archived: true, show_hidden: true, ..V
 
 fn unarchive(work: &Entity<Work>, id: String, cx: &mut App) {
     let done = |_, cx: &mut App| {
-        for key in [data::SIDEBAR, data::SESSIONS, data::VIEWS, data::ACTIVITY] {
+        for key in [data::SIDEBAR, data::SESSIONS, data::VIEWS, data::ACTIVITY, "branch-options"] {
             query::invalidate(key, cx);
         }
     };
@@ -43,7 +43,8 @@ pub(super) fn rows(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     };
     let rows: Vec<_> = listing.groups.iter().flat_map(|group| &group.rows).filter(|row| row.archived).cloned().collect();
     if rows.is_empty() {
-        return vec![note(tr("No archived sessions.", cx), window, cx).id("empty").role(Role::Status).into_any_element()];
+        let words = tr("No archived sessions.", cx);
+        return vec![text(div(), 400, 16., 24.).id("empty").role(Role::Status).aria_label(words.clone()).text_color(look(cx).foreground).child(words).into_any_element()];
     }
     let work = Work::of("restore", window, cx);
     let preview = window.use_keyed_state("preview", cx, |_, _| None::<String>);
@@ -118,6 +119,6 @@ fn archived(id: &str, window: &mut Window, cx: &mut App) -> AnyElement {
         .role(Role::Region)
         .aria_label(tr("Archived conversation", cx))
         .children(conversation.map(|conversation| div().relative().h(px(320.)).overflow_hidden().child(conversation)))
-        .child(text(div(), 400, 14., 20.).p(px(12.)).text_color(look(cx).text_secondary).child(words))
+        .child(text(div().id("read-only").role(Role::Status), 400, 14., 20.).p(px(12.)).text_color(look(cx).text_secondary).child(words))
         .into_any_element()
 }

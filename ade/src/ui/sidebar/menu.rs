@@ -108,7 +108,11 @@ impl Sidebar {
         };
         let this = cx.weak_entity();
         let width = if title { 251. } else { 227. };
-        let content = move |items: Items, _: &mut Window, cx: &mut App| fill(items.w(px(width)).min_w(px(width)).rounded(radius::LG), &nodes, title, true, &allowed, &this, &run, cx);
+        // All of its entries show as long as the window has the room.
+        let content = move |items: Items, window: &mut Window, cx: &mut App| {
+            let items = items.w(px(width)).min_w(px(width)).max_h(window.viewport_size().height - px(8.)).rounded(radius::LG);
+            fill(items, &nodes, title, true, &allowed, &this, &run, cx)
+        };
         // The view that asks is being updated, and the menu reads it as it opens.
         window.defer(cx, move |window, cx| context_menu::open(at, content, window, cx));
     }

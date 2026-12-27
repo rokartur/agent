@@ -323,6 +323,8 @@ impl Sidebar {
         self.end_drag(window, cx);
         match at.and_then(|at| self.facts.items[at].thread()).map(|thread| thread.id().to_string()) {
             Some(id) => self.drop_files(id, paths, window, cx),
+            // An archived row takes nothing, and what falls on it is not meant for the list.
+            None if self.line_at(window.mouse_position()).is_some_and(|at| self.facts.items[at].row().is_some()) => {}
             // Off a row a folder becomes a project; the host says no to a file.
             None => self.add_folders(paths, window, cx),
         }

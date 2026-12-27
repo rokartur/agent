@@ -101,6 +101,17 @@ export class Node {
     );
   }
 
+  /** It has the keyboard, or is the row a focused list says it is at. */
+  get focused(): boolean {
+    if (this.raw.focused) return true;
+    return this.raw.data?.["active-descendant"] !== undefined && upward(this.parent, (node) => !!node.raw.focused);
+  }
+
+  /** What `innerText` was: a `pre` keeps its lines and tabs. */
+  get inner(): string {
+    return this.raw.data?.tag === "pre" ? this.texts.join("") : this.spaced;
+  }
+
   private leaves(): Node[] {
     if (this.raw.text !== undefined) return [this];
     return this.children.flatMap((child) => (child.raw.data?.again === undefined ? child.leaves() : []));
@@ -164,6 +175,12 @@ export class Node {
   get description() {
     const box = this.fieldBox;
     return this.raw.description ?? (box?.description || box?.data?.description);
+  }
+
+  /** The words of an empty field, which the page's field kept while it had a text. */
+  get placeholder(): string | undefined {
+    // One that wraps is told with the ends of its lines.
+    return (this.raw.placeholder ?? (this.fieldBox?.data?.placeholder || undefined))?.replaceAll("\n", " ");
   }
 
   /** What a field holds: the value of a choice, which is not what it shows, or its text. */
@@ -248,8 +265,7 @@ export class Node {
       case "aria-keyshortcuts":
         return text(raw.shortcut);
       case "placeholder":
-        // One that wraps is told with the ends of its lines.
-        return raw.placeholder?.replaceAll("\n", " ") ?? null;
+        return this.placeholder ?? null;
       case "type":
         return raw.role === "PasswordInput" ? "password" : this.role === "textbox" ? "text" : null;
       case "readonly":
@@ -289,6 +305,9 @@ export function read(shown: Shown): Node {
     owned.set(popup.raw.role === "Dialog" ? popup : node, stands);
   }
   for (const node of nodes) {
+    // The kit's dialog is the layer over the whole window; to a page it is the panel in it.
+    const layer = node.raw.id === "dialog" && node.raw.parent !== null ? nodes[node.raw.parent] : undefined;
+    if (layer?.raw.role === "Dialog") [layer.raw.box, layer.raw.clip] = [node.raw.box, node.raw.clip];
     node.parent = owned.get(node) ?? (node.raw.parent === null ? root : nodes[node.raw.parent]);
     // What the kit's button cannot say of itself, a child says for it.
     if (node.raw.data?.["of-parent"] !== undefined) {
@@ -325,7 +344,7 @@ type Simple = (node: Node) => boolean;
 type Step = { combinator: " " | ">" | "+" | "~"; test: Simple };
 
 // No role is only theirs: the app names them, `.data("tag", "summary")`, as it can any other element.
-const NAMED = ["mark", "summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe"];
+const NAMED = ["canvas", "mark", "summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe"];
 
 const TAGS: Record<string, string[]> = {
   a: ["link"],
@@ -333,6 +352,7 @@ const TAGS: Record<string, string[]> = {
   aside: ["complementary"],
   button: ["button", "switch", "checkbox", "radio", "tab", "menuitem", "combobox", "option"],
   dialog: ["dialog", "alertdialog"],
+  fieldset: ["group"],
   figure: ["figure"],
   footer: ["contentinfo"],
   form: ["form"],
@@ -554,7 +574,7 @@ export function byRole(scope: Node, role: string, options: RoleOptions = {}) {
       node.role === role &&
       // The page's own selects had no options in it until they opened, so only a question to the select finds these.
       (node.choice === undefined || node.parent === scope || node.parent?.parent === scope) &&
-      (options.includeHidden || node.visible) &&
+      (options.includeHidden || node.visible || [...node.within()].some((inside) => inside.visible)) &&
       (options.name === undefined || matches(node.name, options.name, options.exact)) &&
       state(options.checked, node.checked) &&
       state(options.pressed, node.raw.toggled) &&

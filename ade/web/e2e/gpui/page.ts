@@ -2,7 +2,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { App, Raw, Shown } from "./app";
+import type { App, Shown } from "./app";
 import { run } from "./dom";
 import { Picture } from "./picture";
 import {
@@ -33,8 +33,6 @@ type Click = Timeout & {
   noWaitAfter?: boolean;
   delay?: number;
   trial?: boolean;
-  /** What the press is meant for, as the look at it was. */
-  on?: Raw;
 };
 type Filter = { hasText?: Match; hasNotText?: Match; has?: Locator; hasNot?: Locator; visible?: boolean };
 
@@ -123,14 +121,22 @@ function top(node: Node) {
 
 export class Keyboard {
   private readonly held = new Set<string>();
+  private readonly places = new Set<string>();
   /** The other keys that are down: one pressed again repeats. */
   private readonly pressed = new Set<string>();
 
   constructor(private readonly page: Page) {}
 
-  /** The modifiers that are down now, as the app hears of each change. */
+  /** The modifiers that are down now, as the app hears of each change, with the places of those named by one. */
   private modifiers() {
-    return this.page.request("modifiers", { held: this.mods });
+    return this.page.request("modifiers", { held: this.mods, places: [...this.places] });
+  }
+
+  /** `ShiftLeft` is a modifier with a place. */
+  private modifier(key: string, down: boolean) {
+    const place = /^(Control|Shift|Alt|Meta)(?:Left|Right)$/.exec(key);
+    if (place) this.places[down ? "add" : "delete"](key);
+    return MODIFIERS[(place?.[1] ?? key).toLowerCase()];
   }
 
   async press(key: string, options: { delay?: number } = {}) {
@@ -163,7 +169,7 @@ export class Keyboard {
   }
 
   async down(key: string) {
-    const modifier = MODIFIERS[key.toLowerCase()];
+    const modifier = this.modifier(key, true);
     if (modifier) {
       this.held.add(modifier);
       return this.modifiers();
@@ -174,7 +180,7 @@ export class Keyboard {
   }
 
   async up(key: string) {
-    const modifier = MODIFIERS[key.toLowerCase()];
+    const modifier = this.modifier(key, false);
     if (modifier) {
       this.held.delete(modifier);
       return this.modifiers();
@@ -249,10 +255,10 @@ export class Mouse {
     }
   }
 
-  async click(x: number, y: number, options: Click = {}) {
+  async click(x: number, y: number, options: Click = {}, on?: { id?: unknown; box: unknown }) {
     this.at = { x, y };
     const count = options.clickCount ? ` count=${options.clickCount}` : "";
-    await this.page.input(`click ${x} ${y} ${options.button ?? "left"}${count}${this.mods(options.modifiers)}`, options.on);
+    await this.page.input(`click ${x} ${y} ${options.button ?? "left"}${count}${this.mods(options.modifiers)}`, on);
   }
 
   async dblclick(x: number, y: number) {
@@ -268,13 +274,18 @@ export class Mouse {
     const send = (phase: string, dx: number, dy: number) =>
       this.page.request("wheel", { x, y, dx, dy, phase, lines: deltaMode !== 0, ctrl: given.ctrlKey, shift: given.shiftKey });
     const before = this.fingers;
-    clearTimeout(before?.rest);
+    clearInterval(before?.rest);
     const lifts = !deltaX && !deltaY;
     const lifted = before?.lifted || lifts;
-    const rest = setTimeout(() => {
+    // Only what the test lets pass is a rest: on a busy computer the window takes longer than that to tell its tree.
+    let rested = 0;
+    const rest = setInterval(() => {
+      if (!this.page.app.busy) rested += 20;
+      if (rested < 180) return;
+      clearInterval(rest);
       this.fingers = undefined;
       if (!lifted) void send("ended", 0, 0).catch(() => {});
-    }, 180);
+    }, 20);
     this.fingers = { lifted, rest };
     await send(lifts ? (before?.lifted ? "moved" : "ended") : before ? "moved" : "started", -deltaX, -deltaY);
   }
@@ -315,10 +326,14 @@ abstract class Queries {
 
   getByLabel(text: Match, options: { exact?: boolean } = {}) {
     return this.from(
-      (scope) =>
-        [...scope.within()].filter(
+      (scope) => {
+        const named = [...scope.within()].filter(
           (node) => node.raw.label !== undefined && matches(node.raw.label, text, options.exact),
-        ),
+        );
+        // The app names a button by the words on it, which are no label to a page.
+        const labelled = named.filter((node) => node.text.trim() !== node.raw.label!.trim());
+        return labelled.length ? labelled : named;
+      },
       `getByLabel(${String(text)})`,
     );
   }
@@ -327,7 +342,7 @@ abstract class Queries {
     return this.from(
       (scope) =>
         [...scope.within()].filter(
-          (node) => node.raw.placeholder !== undefined && matches(node.raw.placeholder, text, options.exact),
+          (node) => node.placeholder !== undefined && matches(node.placeholder, text, options.exact),
         ),
       `getByPlaceholder(${String(text)})`,
     );
@@ -472,7 +487,7 @@ export class Locator extends Queries {
   }
 
   /** The point of it to press, scrolled into view and at rest. */
-  private async point(options: Click): Promise<{ x: number; y: number; on: Raw }> {
+  private async point(options: Click): Promise<{ x: number; y: number; on: Node["raw"] }> {
     const until = Date.now() + (options.timeout ?? this.owner.patience);
     let before = "";
     for (;;) {
@@ -509,14 +524,14 @@ export class Locator extends Queries {
   }
 
   async click(options: Click = {}) {
-    const until = Date.now() + (options.timeout ?? this.owner.patience);
-    for (;;) {
+    for (const until = Date.now() + (options.timeout ?? this.owner.patience); ; ) {
       const { x, y, on } = await this.point(options);
       if (options.trial) return;
       try {
-        return await this.owner.mouse.click(x, y, { ...options, on });
+        // A list may take its new order between the look and the press; Playwright pressed again then too.
+        return await this.owner.mouse.click(x, y, options, options.force ? undefined : on);
       } catch (error) {
-        if (Date.now() > until || !/it moved/.test(String(error))) throw error;
+        if (!/it moved/.test(String(error)) || Date.now() > until) throw error;
       }
     }
   }
@@ -675,9 +690,7 @@ export class Locator extends Queries {
   }
 
   async innerText(options: Timeout = {}) {
-    const node = await this.ready(options, () => null);
-    // A <pre> keeps the lines of its text.
-    return node.raw.data?.tag === "pre" ? node.text : node.spaced;
+    return (await this.ready(options, () => null)).inner;
   }
 
   async allTextContents() {
@@ -685,7 +698,7 @@ export class Locator extends Queries {
   }
 
   async allInnerTexts() {
-    return (await this.nodes()).map((node) => node.spaced);
+    return (await this.nodes()).map((node) => node.inner);
   }
 
   async inputValue(options: Timeout = {}) {
@@ -760,8 +773,13 @@ export class Locator extends Queries {
     if (type === "click") return this.click();
     if (type === "contextmenu") return this.click({ button: "right" });
     if (type === "wheel") {
-      const [x, y, width, height] = (await this.ready({}, () => null)).raw.box;
-      return this.owner.mouse.gesture({ x: x + width / 2, y: y + height / 2 }, init);
+      const node = await this.ready({}, () => null);
+      const [x, y, width, height] = node.visibleBox ?? node.raw.box;
+      // The page's event went to its element wherever it said the pointer was.
+      const inside = (at: number | undefined, from: number, size: number) =>
+        at !== undefined && at >= from && at < from + size ? at : from + size / 2;
+      const at = { clientX: inside(init.clientX, x, width), clientY: inside(init.clientY, y, height) };
+      return this.owner.mouse.gesture({ x: at.clientX, y: at.clientY }, { ...init, ...at });
     }
     if ((type === "keydown" || type === "keyup") && (init.key ?? init.code)) {
       await this.focusIn({});
@@ -811,8 +829,9 @@ export class Page extends Queries {
     return this.app.request<T>(op, { window: this.label, ...fields });
   }
 
-  async input(command: string, on?: Raw) {
-    await this.request("input", { line: command, on: on && { id: on.id, text: on.text, box: on.box } });
+  /** `on` is what the command is for: it fails when that is no longer where it was. */
+  async input(command: string, on?: { id?: unknown; box: unknown }) {
+    await this.request("input", { line: command, ...(on && { on: { id: on.id ?? null, box: on.box } }) });
   }
 
   async tree() {
@@ -954,7 +973,9 @@ export class Page extends Queries {
     await this.locator(selector).waitFor(options);
   }
 
-  async bringToFront() {}
+  async bringToFront() {
+    await this.request("raise");
+  }
 
   /** The main window's view starts anew, from what the app stored. */
   async reload() {

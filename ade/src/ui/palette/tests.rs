@@ -90,6 +90,23 @@ fn escape_in_a_conversation_gives_the_keyboard_to_its_composer(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn one_that_closed_leaves_the_keyboard_alone(cx: &mut TestAppContext) {
+    let (_stage, cx) = opened(cx, Kind::Files);
+    cx.simulate_keystrokes("escape");
+    let other = cx.update(|window, cx| {
+        let other = cx.focus_handle();
+        other.focus(window, cx);
+        other
+    });
+    cx.simulate_keystrokes("ctrl-k");
+    assert!(cx.update(|window, _| other.is_focused(window)));
+    // The next one has it before its first frame.
+    cx.update(|window, cx| open(Kind::Sessions, window, cx));
+    cx.simulate_input("docs");
+    assert_eq!(rows(cx), ["Write the docs"]);
+}
+
+#[gpui_kit::test]
 fn asking_for_another_kind_changes_the_one_that_is_open(cx: &mut TestAppContext) {
     let (_stage, cx) = opened(cx, Kind::Commands);
     cx.update(|window, cx| open(Kind::Sessions, window, cx));

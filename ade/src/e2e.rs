@@ -16,7 +16,10 @@ use ade_host::shell::{Channel, task};
 use gpui_kit::driver::Session;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PinchEvent, PlatformInput, TouchPhase, Window, point, px};
+use gpui_kit::{
+    AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PinchEvent,
+    PlatformInput, TouchPhase, Window, point, px,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -168,19 +171,21 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             FOCUSED.with_borrow_mut(|told| told.insert(label.clone(), handles));
             tree(window, cx)
         })),
+        // A press may say what it is for: the window drew since the test looked, and something else may lie there now.
         Some("input") => {
-            // A press meant for an element misses once the list it stands in moved after the look at it.
-            let on = &request["on"];
-            let there = on.is_null()
-                || in_window(&label, cx, |window, cx| {
-                    window.inspect(true);
+            let there = match &request["on"] {
+                Value::Null => Ok(true),
+                on => in_window(&label, cx, |window, cx| {
                     window.render_frame(cx);
-                    let place = |of: &Value| (0..4).map(|side| of["box"][side].as_f64()).collect::<Vec<_>>();
-                    let same = |node: &Value| node["id"] == on["id"] && node["text"] == on["text"] && place(node) == place(on);
-                    tree(window, cx)["nodes"].as_array().is_some_and(|nodes| nodes.iter().any(same))
-                })
-                .unwrap_or_default();
-            reply(if there { line(&label, request["line"].as_str().unwrap_or_default(), cx) } else { Err("it moved".into()) })
+                    let shown = tree(window, cx);
+                    shown["nodes"].as_array().is_some_and(|nodes| nodes.iter().any(|node| node["box"] == on["box"] && node["id"] == on["id"]))
+                }),
+            };
+            reply(match there {
+                Ok(true) => line(&label, request["line"].as_str().unwrap_or_default(), cx),
+                Ok(false) => Err("it moved".into()),
+                Err(error) => Err(error),
+            });
         }
         Some("insert") => {
             // As a paste or an input method gives it: whole, into the field with the focus.
@@ -194,6 +199,9 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         Some("modifiers") => {
             let held = |name: &str| request["held"].as_array().is_some_and(|held| held.iter().any(|one| one == name));
             let modifiers = Modifiers { control: held("ctrl"), alt: held("alt"), shift: held("shift"), platform: held("cmd") || held("win"), function: false };
+            // The places of those a test named by one, such as `ShiftLeft`.
+            let places: Vec<&str> = request["places"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            crate::ui::settings::snapshots::held(&places);
             reply(in_window(&label, cx, |window, cx| {
                 let capslock = window.capslock();
                 window.dispatch_event(PlatformInput::ModifiersChanged(ModifiersChangedEvent { modifiers, capslock }), cx);
@@ -216,6 +224,10 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             }
             reply(Ok(json!(hold.0.load(Ordering::Relaxed) == 2)));
         }
+        Some("raise") => reply(in_window(&label, cx, |window, _| {
+            window.activate_window();
+            Value::Null
+        })),
         Some("focus") => {
             let node = request["node"].as_u64().unwrap_or(u64::MAX) as usize;
             reply(
@@ -513,10 +525,14 @@ fn window(label: &str, cx: &App) -> Result<AnyWindowHandle, String> {
 /// One line of the kit's driver, for the window of `label`.
 fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
     let handle = window(label, cx)?;
-    let mut driver = cx.global_mut::<Drivers>().0.remove(label).unwrap_or_default();
+    // As in Playwright, two clicks are never a double click: a driver counts those that come soon after one another.
+    let alone = line.starts_with("click ");
+    let mut driver = if alone { Session::new() } else { cx.global_mut::<Drivers>().0.remove(label).unwrap_or_default() };
     driver.add_window(handle);
     let answer = driver.execute(&placed(line, grown(cx)), cx);
-    cx.global_mut::<Drivers>().0.insert(label.into(), driver);
+    if !alone {
+        cx.global_mut::<Drivers>().0.insert(label.into(), driver);
+    }
     let answer: Value = answer.and_then(|answer| serde_json::from_str(&answer).ok()).unwrap_or(Value::Null);
     match answer["error"].as_str() {
         Some(error) => Err(error.into()),
@@ -626,7 +642,11 @@ fn tree(window: &Window, cx: &App) -> Value {
     let look = cx.try_global::<look::Look>();
     let theme = if look.is_some_and(|look| look.dark) { "dark" } else { "light" };
     let (marks, variables) = look.map(|_| crate::ui::appearance::told(cx)).unwrap_or_default();
-    json!({ "size": [side(size.width), side(size.height)], "title": window.window_title(), "active": window.is_window_active(), "scale": window.scale_factor() / grown, "theme": theme, "look": { "attributes": marks, "variables": variables }, "nodes": nodes })
+    // The app under test is never the active one: its focus is in the window it has over its others.
+    let handle = window.window_handle();
+    let first = || cx.window_stack().is_some_and(|stack| stack.first() == Some(&handle));
+    let active = window.is_window_active() || cx.active_window().is_none() && first();
+    json!({ "size": [side(size.width), side(size.height)], "title": window.window_title(), "active": active, "scale": window.scale_factor() / grown, "theme": theme, "look": { "attributes": marks, "variables": variables }, "nodes": nodes })
 }
 
 /// An argument of a command by the name the page gave it; one left out is `null`.
