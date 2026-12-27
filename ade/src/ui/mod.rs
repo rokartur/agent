@@ -21,6 +21,7 @@ pub mod forge;
 pub mod icons;
 pub mod keys;
 pub mod kit;
+pub mod mermaid;
 pub mod nav;
 pub mod navigation;
 pub mod onboarding;

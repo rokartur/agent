@@ -326,7 +326,7 @@ fn what_folds_is_one_entry_until_it_is_folded(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_way_to_a_file_takes_a_while_and_ends_there(cx: &mut TestAppContext) {
-    let long = |name: &str| DiffFile { path: name.to_owned().into(), patch: Some(format!("@@ -0,0 +1,100 @@\n{}", "+line\n".repeat(100))), ..DiffFile::default() };
+    let long = |name: &str| DiffFile { path: name.to_owned(), patch: Some(format!("@@ -0,0 +1,100 @@\n{}", "+line\n".repeat(100))), ..DiffFile::default() };
     let open = open_with(false, read_only(), vec![long("a.rs"), long("b.rs"), long("c.rs")], 700., cx);
     cx.executor().advance_clock(Duration::from_secs(1));
     open.settle(cx);
