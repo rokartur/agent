@@ -119,8 +119,8 @@ fn open(mode: Option<Mode>, copy: Copy, files: Files, window: &mut Window, cx: &
         cx.on_release(|capture: &mut Capture, cx| capture.discard(cx)).detach();
         Capture { mode, copy, sources: Sources::default(), doing: Doing::Choosing, error: SharedString::default(), files, dialog: None }
     });
-    let (shown, asked, closed) = (view.clone(), view.clone(), view.clone());
-    let dialog = Dialog::new(move |dialog, _, cx| shown.update(cx, |capture, cx| capture.content(dialog, cx)))
+    let (asked, closed) = (view.clone(), view.clone());
+    let dialog = Dialog::of(&view, |capture, dialog, _, cx| capture.content(dialog, cx))
         .name(title)
         .on_ask(move |_, _, cx| !matches!(asked.read(cx).doing, Doing::Starting(_) | Doing::Saving { .. }))
         .on_close(move |_, cx| closed.update(cx, |capture, cx| capture.discard(cx)))

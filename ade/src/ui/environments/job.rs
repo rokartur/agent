@@ -150,8 +150,7 @@ impl Follow {
 pub fn show_job(job: String, title: String, closed: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
     let follow = cx.new(|cx| Follow::new(job.clone(), cx));
     let view = cx.new(|cx| JobView::new(job, title.clone().into(), follow.clone(), window, cx));
-    let content = move |dialog: &Handle, window: &mut Window, cx: &mut App| view.update(cx, |view, cx| view.content(dialog, window, cx));
-    wide(Dialog::new(content), 40., window)
+    wide(Dialog::of(&view, |view, dialog, window, cx| view.content(dialog, window, cx)), 40., window)
         .name(title)
         .on_ask(move |_, _, cx| follow.read(cx).state.end.is_some())
         .on_close(closed)

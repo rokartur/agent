@@ -183,9 +183,8 @@ impl UpdateEverything {
         }
         let (shown, asked, closed) = (cx.entity(), cx.entity(), cx.entity());
         let name = self.title(cx);
-        let content = move |dialog: &Handle, window: &mut Window, cx: &mut App| shown.update(cx, |view, cx| view.content(dialog, window, cx));
         self.dialog = Some(
-            wide(Dialog::new(content), 40., window)
+            wide(Dialog::of(&shown, |view, dialog, window, cx| view.content(dialog, window, cx)), 40., window)
                 .name(name)
                 // Once the restart began it is not stopped by closing the window, and a question has to be answered or
                 // declined.
