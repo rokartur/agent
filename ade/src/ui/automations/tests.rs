@@ -23,7 +23,7 @@ use crate::query;
 use crate::ui::kit;
 use crate::ui::kit::dialog::any_open;
 
-fn open<V: Render>(cx: &mut TestAppContext, ready: impl FnOnce(&AppHandle), view: impl FnOnce(&mut Window, &mut App) -> Entity<V>) -> (AppHandle, AnyWindowHandle, Entity<V>) {
+pub fn open<V: Render>(cx: &mut TestAppContext, ready: impl FnOnce(&AppHandle), view: impl FnOnce(&mut Window, &mut App) -> Entity<V>) -> (AppHandle, AnyWindowHandle, Entity<V>) {
     let app = crate::host::tests::host(cx, ready);
     cx.update(kit::install);
     let mut shown = None;
@@ -37,7 +37,7 @@ fn open<V: Render>(cx: &mut TestAppContext, ready: impl FnOnce(&AppHandle), view
 }
 
 /// The host's calls run on threads of their own, which the test's clock does not know.
-fn until(window: AnyWindowHandle, cx: &mut TestAppContext, what: impl Fn(&mut Window, &mut App) -> bool) {
+pub fn until(window: AnyWindowHandle, cx: &mut TestAppContext, what: impl Fn(&mut Window, &mut App) -> bool) {
     cx.executor().allow_parking();
     for _ in 0..500 {
         cx.run_until_parked();
@@ -53,7 +53,7 @@ fn until(window: AnyWindowHandle, cx: &mut TestAppContext, what: impl Fn(&mut Wi
     panic!("it never came");
 }
 
-fn act(window: AnyWindowHandle, cx: &mut TestAppContext, act: impl FnOnce(&mut Window, &mut App)) {
+pub fn act(window: AnyWindowHandle, cx: &mut TestAppContext, act: impl FnOnce(&mut Window, &mut App)) {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         act(window, cx);

@@ -13,6 +13,8 @@ pub mod raw;
 pub mod script_form;
 pub mod settings;
 pub mod sources;
+#[cfg(test)]
+mod tests;
 pub mod toasts;
 pub mod worktrees;
 

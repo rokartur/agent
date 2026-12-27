@@ -143,5 +143,5 @@ export const SCENES: Record<string, Scene> = {
     gpui: ["type ~/", "wait 1000"],
   }),
   workflows_page: command("ade::OpenWorkflows"),
-  workspace_picker: command("ade::PickWorkspace"),
+  workspace_picker: command("ade::ChooseWorkspace"),
 };
