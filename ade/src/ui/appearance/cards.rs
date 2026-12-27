@@ -185,9 +185,6 @@ impl AppearancePage {
             let list = problems.into_iter().map(|problem| div().flex().gap(px(8.)).pl(px(8.)).child("•").child(div().min_w_0().flex_1().child(problem)));
             lines = lines.other(note(tr("Files in the themes folder that are not used:", cx).to_string(), cx).children(list));
         }
-        if chosen.as_ref().is_some_and(|theme| theme.css.is_some()) {
-            lines = lines.other(note("This theme carries CSS. It is kept with the theme and not applied: this version of Agent is not a web page.".into(), cx));
-        }
         if appearance(cx).corrected {
             lines = lines.other(note("This theme has text that could not be read on its backgrounds. Agent changed those colors as little as it takes to read it.".into(), cx));
         }
@@ -266,7 +263,7 @@ impl AppearancePage {
             .enumerate()
             .map(|(at, scene)| {
                 let (name, checked, all) = (scene.map_or("None", Scene::name), scene == current, handles.clone());
-                let picture = scene.map(|scene| window.with_id(scene.id(), |window| backdrop::preview(scene, radius::MD, window, cx)));
+                let picture = scene.map(|scene| window.with_id(scene.id(), |window| backdrop::preview(scene, radius::MD.into(), window, cx)));
                 let picture = div().id("picture").data("class", "appearance-picture").h(px(88.)).rounded(radius::MD).overflow_hidden().bg(look(cx).background).children(picture);
                 text(card(("backdrop", at), &handles[at], checked, checked, name.into(), 10., window, cx), 500, 13., 18.)
                     .data("class", "appearance-backdrop")

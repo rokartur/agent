@@ -538,8 +538,8 @@ impl RenderOnce for Row {
 
 /// A button without a look of its own: it has the pointer, the keyboard and the ring, 1 px off its edge unless
 /// `offset` says otherwise.
-pub fn press(id: impl Into<ElementId>, name: impl Into<SharedString>, corners: Pixels, offset: f32, window: &mut Window, cx: &mut App) -> base::Button {
-    let id = id.into();
+pub fn press(id: impl Into<ElementId>, name: impl Into<SharedString>, corners: impl Into<Pixels>, offset: f32, window: &mut Window, cx: &mut App) -> base::Button {
+    let (id, corners) = (id.into(), corners.into());
     let focus = window.use_keyed_state(part(&id, "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
     let ring = focus_visible(&focus, window).then(|| focus_ring(corners, 0., offset, cx));
     base::Button::new(id).track_focus(&focus).accessibility_label(name).relative().rounded(corners).cursor_pointer().children(ring)

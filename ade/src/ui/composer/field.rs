@@ -718,7 +718,7 @@ impl Render for Field {
                                 let inset = (at.size.height - px(17.)) / 2.;
                                 let at = Bounds::new(at.origin + point(px(0.), inset), size(at.size.width, px(17.)));
                                 window.paint_quad(match ground {
-                                    Ground::Code => fill(at, code).corner_radii(radius::SM),
+                                    Ground::Code => fill(at, code).corner_radii(gpui_kit::Pixels::from(radius::SM)),
                                     Ground::Mention => fill(at.dilate(px(1.)), mention).corner_radii(px(6.)),
                                 });
                             }
