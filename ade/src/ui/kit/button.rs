@@ -45,7 +45,10 @@ pub struct Button {
     focus: Option<FocusHandle>,
     tip: Option<SharedString>,
     click: Option<Click>,
+    finish: Option<Finish>,
 }
+
+type Finish = Box<dyn FnOnce(base::Button) -> base::Button>;
 
 impl Button {
     pub fn new(id: impl Into<ElementId>) -> Button {
@@ -62,6 +65,7 @@ impl Button {
             focus: None,
             tip: None,
             click: None,
+            finish: None,
         }
     }
 
@@ -118,6 +122,12 @@ impl Button {
 
     pub fn tooltip(mut self, tip: impl Into<SharedString>) -> Button {
         self.tip = Some(tip.into());
+        self
+    }
+
+    /// The last word on the drawn button: its state for a screen reader, or names the tests know it by.
+    pub fn finish(mut self, build: impl FnOnce(base::Button) -> base::Button + 'static) -> Button {
+        self.finish = Some(Box::new(build));
         self
     }
 
@@ -198,6 +208,8 @@ impl RenderOnce for Button {
             })
             .active(move |style| style.bg(pressed).text_color(hover.1))
             .when_some(self.label, |button, label| button.accessibility_label(label))
+            .when_some(self.finish, |button, finish| finish(button))
+            .when_some(self.tip.clone(), |button, tip| button.data("title", tip))
             .when_some(self.tip, |button, tip| super::tooltip::Tooltip::text(tip).focus(&focus).on(button))
             .when_some(self.click.filter(|_| !self.loading), |button, click| button.on_click(move |event, window, cx| click(event, window, cx)))
             .child(
