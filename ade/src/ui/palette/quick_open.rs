@@ -1,13 +1,13 @@
 //! Quick open: the files of the session's folder that answer what is typed, the best match first (`quick-open.ts`).
 
-use crate::ui::projects::sources::{nfc, score_name};
+use crate::ui::projects::sources::{composed, score_name};
 
 /// How many files are listed.
 const MOST: usize = 200;
 
 /// macOS stores names decomposed, while typed text is composed.
 fn normalized(value: &str) -> String {
-    nfc(value).to_lowercase().replace('\\', "/")
+    composed(value).to_lowercase().replace('\\', "/")
 }
 
 /// The last part of a path and the folder before it.

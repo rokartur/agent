@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::{App, Global};
+use gpui_kit::{App, Bounds, Global, Pixels};
 
 use super::prompt_link::LinkedPrompt;
 use crate::ui::kit::toast_stack::{Stays, Toast};
@@ -39,13 +39,15 @@ pub fn take(session: &str, cx: &mut App) -> Option<PendingPrompt> {
 }
 
 /// What a composer holds, for the commands that copy it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ComposerDraft {
     pub text: String,
     /// The session's agent, as the agent picker names it; None when it is none of the listed ones.
     pub provider: Option<String>,
     /// The model picker's current value; None when the agent has no model picker.
     pub model: Option<String>,
+    /// Where its text field is in the window, for a snapshot that flies into it.
+    pub place: Option<Bounds<Pixels>>,
 }
 
 type Read = Rc<dyn Fn(&App) -> Option<ComposerDraft>>;

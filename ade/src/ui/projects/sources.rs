@@ -20,7 +20,7 @@ fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("the pattern compiles")
 }
 
-fn composed(text: &str) -> String {
+pub fn composed(text: &str) -> String {
     ComposingNormalizerBorrowed::new_nfc().normalize(text).into_owned()
 }
 

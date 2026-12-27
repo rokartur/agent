@@ -7,7 +7,7 @@
 
 mod cli_command;
 mod control;
-pub use control::{auth_cli, link_cli, owner_tool, workflow_cli};
+pub use control::{ControlCode, ControlReply, ControlRequest, auth_cli, link_cli, owner_tool, workflow_cli};
 mod frontend;
 mod hosts;
 mod http;
@@ -29,7 +29,6 @@ use crate::shell::{AppHandle, Edit, Request, State, Window, WindowAct};
 
 use crate::os::{self, Opened};
 pub use cli_command::CliCommandState;
-use control::{ControlReply, ControlRequest};
 use frontend::{Candidate, Frontend, FrontendState, Selection};
 use menu::{Action, Platform};
 
@@ -283,11 +282,6 @@ pub fn start(app: &AppHandle) {
         Ok(server) => *desktop.control.lock().unwrap() = Some(server),
         Err(error) => eprintln!("ade: {error}. `agent app` cannot reach this window until Agent starts again."),
     }
-    // A saved development server is asked who it is before it is used, which may take seconds.
-    let frontend = desktop.frontend.clone();
-    if let Err(error) = std::thread::Builder::new().name("ade-frontend-start".into()).spawn(move || frontend.start()) {
-        eprintln!("ade: the saved frontend was not opened: {error}. The bundled frontend is in use.");
-    }
 }
 
 /// The app exits: waiting `agent app` commands hear it, and the socket and the frontend's server go away.
@@ -332,8 +326,6 @@ fn focused_window(app: &AppHandle) -> Option<Window> {
 
 fn frontend_changed(app: &AppHandle, state: &FrontendState) {
     let _ = app.emit_to("main", FRONTEND_EVENT, state.clone());
-    // The View menu names the saved frontend.
-    let _ = app.request(Request::Menu);
 }
 
 /// `text` in the window's language, for what the system shows on the app's behalf.
@@ -345,12 +337,7 @@ pub fn translated(app: &AppHandle, text: &str) -> String {
 /// The application menu as it is now, in the window's language: the menu bar on macOS, the Alt-tap popup elsewhere.
 pub fn application_menu(app: &AppHandle) -> Vec<menu::Top> {
     let desktop = app.state::<Desktop>();
-    let frontend = desktop.frontend.state();
-    let shown = menu::Shown {
-        app: crate::shell::PRODUCT,
-        frontend: frontend.saved.as_ref().map(|saved| (saved.label(), frontend.url.is_some())),
-        development: cfg!(debug_assertions),
-    };
+    let shown = menu::Shown { app: crate::shell::PRODUCT };
     let locale = desktop.menu_locale.lock().unwrap().clone();
     menu::labelled(menu::template(Platform::current(), &shown), &locale, shown.app)
 }
@@ -517,7 +504,7 @@ pub struct DesktopState {
     /// A development run: its frontend is the dev server's, not a bundled one.
     development: bool,
     /// Whether a middle click may paste the selection; false only where the desktop turns that off.
-    primary_paste: bool,
+    pub primary_paste: bool,
     /// The rows of the application menu as built, for the tests and for a bug report.
     menu: Vec<String>,
     /// How often the page asked for the menu to pop up.

@@ -3,6 +3,9 @@
 //! the Agent CLI's.
 
 pub mod everything;
+pub mod everything_dialog;
+
+use std::rc::Rc;
 
 use ade_host::shell::AppHandle;
 use ade_host::updates::cli::CliStatus;
@@ -19,6 +22,8 @@ use crate::host;
 pub struct Updates {
     pub app: Option<UpdateState>,
     pub cli: Option<CliUpdate>,
+    /// The provider CLIs as the last check left them.
+    pub releases: Option<Rc<Vec<everything::ProviderRelease>>>,
     _events: Vec<Subscription>,
 }
 

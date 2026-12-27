@@ -15,7 +15,7 @@ use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::nav::{self, Go, Shown};
 use crate::ui::tabs::{self, Ask, TabView};
-use crate::ui::{data, drafts, projects, thread};
+use crate::ui::{data, desktop, drafts, projects, thread};
 use crate::{host, query};
 
 impl Workspace {
@@ -153,6 +153,7 @@ impl PopOut {
         });
         let list = data::sessions(cx);
         query::watch(&list, cx).detach();
+        desktop::hears_paste(window, cx).detach();
         // Nobody else is told of a window that is gone.
         cx.on_release(|pop, cx| {
             let tab = pop.tab.clone();
@@ -366,6 +367,7 @@ impl Render for PopOut {
         let problem = (!self.problem.is_empty()).then(|| text(div().id("problem").role(gpui_kit::Role::Alert).px(px(12.)).py(px(8.)).text_color(danger), 400, 14., 20.).child(self.problem.clone()));
         let narrow = window.viewport_size().width < px(640.);
         let toasts = crate::ui::kit::toast_stack::stack(window, cx);
-        crate::ui::root(cx).flex().flex_col().child(self.header(name, session.is_some() && self.conversation(), cx)).children(problem).child(div().flex_1().min_h_0().bg(raised).child(self.body(narrow, cx))).child(toasts)
+        let flight = desktop::hotkey::flight(window, cx);
+        desktop::listens(crate::ui::root(cx).id("pop-out"), window, cx).relative().flex().flex_col().child(self.header(name, session.is_some() && self.conversation(), cx)).children(problem).child(div().flex_1().min_h_0().bg(raised).child(self.body(narrow, cx))).child(toasts).children(flight)
     }
 }

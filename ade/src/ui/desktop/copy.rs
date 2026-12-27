@@ -2,12 +2,16 @@
 //! `copyPromptLink.ts` and `copyThreadReference.ts` at 3f4e5a2. What there is to copy is worked out here; `Desktop` reads
 //! the window, writes the clipboard and says how it went.
 
+use std::time::Duration;
+
 use ade_host::forge::host::Remote;
 
 use super::linked::ComposerDraft;
 use super::prompt_link::{KNOWN_HOSTS, LinkContext, MAX_PROMPT, Repository, build_thread_link, length, prompt_link_for, read_repository_url, thousands, trim_message_text};
 
 pub const PROMPT_COPY_FAILED: &str = "Could not copy the prompt link";
+/// How long a copied reference is shown.
+pub const SHOWN: Duration = Duration::from_millis(2500);
 pub const NO_DRAFT: &str = "Open a session and write a prompt in its composer first. Nothing was copied.";
 pub const NO_SESSION: &str = "Open a session first. Nothing was copied.";
 /// Said beside a link that could not name the repository.
@@ -65,13 +69,13 @@ mod tests {
 
     #[test]
     fn a_prompt_link_opens_the_draft_as_a_new_sessions_prompt() {
-        let draft = ComposerDraft { text: "  fix the build\n".into(), provider: Some("claude".into()), model: Some("opus-5".into()) };
+        let draft = ComposerDraft { text: "  fix the build\n".into(), provider: Some("claude".into()), model: Some("opus-5".into()), place: None };
         assert_eq!(prompt_link(&draft.text, &LinkContext::default()).unwrap(), "agent://new?prompt=fix+the+build");
         let link = prompt_link(&draft.text, &context(&draft, Some(&remote("github.com", "example")))).unwrap();
         assert_eq!(link, "agent://new?prompt=fix+the+build&repo=example%2Fwidgets&provider=claude&model=opus-5");
         assert!(matches!(opened(&link), NewThreadLink::New { repository: Some(repository), .. } if repository.url == "https://github.com/example/widgets"));
         // A model without an agent, or a repository on a host the links do not know, is left out.
-        let draft = ComposerDraft { text: "fix".into(), provider: None, model: Some("opus-5".into()) };
+        let draft = ComposerDraft { text: "fix".into(), provider: None, model: Some("opus-5".into()), place: None };
         assert_eq!(prompt_link(&draft.text, &context(&draft, Some(&remote("git.internal.example", "team")))).unwrap(), "agent://new?prompt=fix");
     }
 

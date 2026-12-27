@@ -2,20 +2,20 @@
 //! (`environment-*.ts*`, `linked-hosts-*.ts*`, `client-access-*.ts*`, `external-mcp-*.ts*`, `handoff-window.tsx`).
 
 mod add;
-mod data;
+pub mod data;
 mod handoff;
 mod handoff_view;
 mod job;
-mod model;
+pub mod model;
 mod page;
-mod parts;
+pub mod parts;
 mod picker;
 
 use gpui_kit::{App, Window};
 
 pub use handoff::send_block;
 pub use handoff_view::{Handoff, MoveProposal};
-pub use job::{Follow, OfflineCommand, PromptForm, show_job};
+pub use job::{Answered, Follow, OfflineCommand, PromptForm, show_job};
 pub use page::EnvironmentsSettings;
 
 use crate::ui::data as shared;

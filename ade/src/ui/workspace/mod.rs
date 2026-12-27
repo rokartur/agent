@@ -1226,6 +1226,7 @@ impl Render for Workspace {
         self.offer_scripts(window, cx);
         self.give_keyboard(window, cx);
         let root = super::root(cx).id("workspace").relative().flex().overflow_hidden().on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
+        let root = desktop::listens(root, window, cx);
         if self.panes.is_none() {
             return root;
         }
