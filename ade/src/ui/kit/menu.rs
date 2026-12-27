@@ -627,7 +627,7 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
         .rounded(radius::PANEL)
         .border_1()
         .border_color(colors.border)
-        .bg(colors.surface_raised)
+        .map(|surface| crate::look::glass(surface, cx))
         .p(px(padding))
         .shadow(shadow)
         .opacity(opacity)

@@ -25,14 +25,14 @@ use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::kit::{focus_ring, focus_visible};
 
 pub(super) struct Navigation {
-    query: Entity<InputState>,
+    pub(super) query: Entity<InputState>,
     active: usize,
     /// A narrow page shows the whole navigation over itself, for the search.
     unfolded: bool,
     /// The highlighted result moved by the keyboard, so it scrolls into view; the pointer does not scroll.
     follow: bool,
     entries: HashMap<SharedString, FocusHandle>,
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
     scroll: ScrollHandle,
     _typed: Subscription,
 }

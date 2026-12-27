@@ -124,7 +124,7 @@ pub fn login(id: &str, locked: bool, on_terminal: OnTerminal, refresh: Rc<dyn Fn
                 Work::run(&answering, |cx| host::call(move |_| provider_acp_login(caller, id, request), cx), move |_, cx| forget(&asked, cx), cx);
             }
         };
-        div().flex().flex_col().gap(px(8.)).child(div().child(format!("Open {} in your browser to sign in?", consent.origin))).child(
+        div().child(crate::look::elements::Asks).flex().flex_col().gap(px(8.)).child(div().child(format!("Open {} in your browser to sign in?", consent.origin))).child(
             div()
                 .flex()
                 .gap(px(8.))

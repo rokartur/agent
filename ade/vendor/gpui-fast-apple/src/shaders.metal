@@ -607,6 +607,15 @@ fragment float4 shadow_fragment(ShadowFragmentInput input [[stage_in]],
     float element_distance =
         quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
     alpha *= saturate(0.5 - element_distance);
+  } else if (shadow.pad != 0u) {
+    // Agent's change: the shadow of an element with a backdrop is not under it. `corner_radii` holds how far the
+    // element's edges stand from the shadow's: left, top, right and bottom.
+    Bounds_ScaledPixels element = shadow.shape_bounds;
+    element.origin.x += shadow.corner_radii.top_left;
+    element.origin.y += shadow.corner_radii.top_right;
+    element.size.width -= shadow.corner_radii.top_left + shadow.corner_radii.bottom_right;
+    element.size.height -= shadow.corner_radii.top_right + shadow.corner_radii.bottom_left;
+    alpha *= 1. - saturate(0.5 - quad_sdf(input.position.xy, element, shadow.shape_corner_radii));
   }
 
   return input.color * float4(1., 1., 1., alpha);
@@ -1373,4 +1382,82 @@ bool has_border(Edges_ScaledPixels border_widths) {
 
 bool is_shaped(Quad quad) {
   return has_rounded_corners(quad.corner_radii) || has_border(quad.border_widths);
+}
+
+// Agent's addition: what lies under an element, blurred. See `src/fast/backdrop.rs`.
+
+struct BackdropPassInput {
+  float4 position [[position]];
+  float2 unit;
+};
+
+vertex BackdropPassInput backdrop_pass_vertex(uint vertex_id [[vertex_id]]) {
+  float2 unit = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+  return BackdropPassInput{float4(unit.x * 2. - 1., 1. - unit.y * 2., 0., 1.), unit};
+}
+
+// The element's part of the frame, in fewer pixels.
+fragment float4 backdrop_shrink_fragment(BackdropPassInput input [[stage_in]],
+                                         constant float4 &region [[buffer(0)]],
+                                         constant float4 &values [[buffer(1)]],
+                                         texture2d<float> frame [[texture(0)]]) {
+  constexpr sampler inside(coord::pixel, filter::linear, address::clamp_to_edge);
+  float2 position = region.xy + input.unit * region.zw;
+  // Nothing beside the element runs into it.
+  float2 first = region.xy + 0.5;
+  float2 last = region.xy + region.zw - 0.5;
+  float spread = values.x;
+  float4 color = float4(0.);
+  for (int corner = 0; corner < 4; ++corner) {
+    float2 side = float2(corner & 1 ? 1. : -1., corner & 2 ? 1. : -1.);
+    color += frame.sample(inside, clamp(position + side * spread, first, last));
+  }
+  return color * 0.25;
+}
+
+// One direction of a Gaussian blur, which mirrors what is at the element's edges.
+fragment float4 backdrop_blur_fragment(BackdropPassInput input [[stage_in]],
+                                       constant float4 &values [[buffer(1)]],
+                                       texture2d<float> source [[texture(0)]]) {
+  constexpr sampler mirrored(filter::linear, address::mirrored_repeat);
+  float2 direction = values.xy;
+  float sigma = values.z;
+  int radius = int(ceil(sigma * 3.));
+  float4 color = float4(0.);
+  float total = 0.;
+  for (int tap = -radius; tap <= radius; ++tap) {
+    float weight = exp(-0.5 * float(tap * tap) / (sigma * sigma));
+    color += source.sample(mirrored, input.unit + direction * float(tap)) * weight;
+    total += weight;
+  }
+  return color / total;
+}
+
+struct BackdropFragmentInput {
+  float4 position [[position]];
+};
+
+vertex BackdropFragmentInput backdrop_vertex(
+    uint vertex_id [[vertex_id]],
+    constant PolychromeSprite &sprite [[buffer(0)]],
+    constant Size_DevicePixels *viewport_size [[buffer(1)]]) {
+  float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+  ClippedVertex clipped =
+      clip_to_mask(unit_vertex, sprite.bounds, sprite.content_mask.bounds);
+  return BackdropFragmentInput{to_device_position_impl(clipped.position, viewport_size)};
+}
+
+fragment float4 backdrop_fragment(BackdropFragmentInput input [[stage_in]],
+                                  constant PolychromeSprite &sprite [[buffer(0)]],
+                                  constant float4 &region [[buffer(1)]],
+                                  texture2d<float> blurred [[texture(0)]]) {
+  constexpr sampler inside(filter::linear, address::clamp_to_edge);
+  float4 color = blurred.sample(inside, (input.position.xy - region.xy) / region.zw);
+  color.rgb /= max(color.a, 0.001);
+  // The weights of CSS `saturate()`.
+  float gray = dot(color.rgb, float3(0.213, 0.715, 0.072));
+  color.rgb = saturate(mix(float3(gray), color.rgb, float(sprite.tile.bounds.origin.y) / 1024.));
+  color.a *= sprite.opacity *
+             saturate(0.5 - quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii));
+  return color;
 }

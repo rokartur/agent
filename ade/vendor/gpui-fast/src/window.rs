@@ -1631,6 +1631,8 @@ pub struct Window {
     modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
+    // Agent's addition: see `Window::set_interface_scale`.
+    pub(crate) interface_scale: f32,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
     appearance: WindowAppearance,
     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
@@ -2646,7 +2648,11 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move |event| {
                 handle
-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
+                    .update(&mut cx, |_, window, cx| {
+                        // Agent's change.
+                        let event = window.input_from_platform(event);
+                        window.dispatch_event(event, cx)
+                    })
                     .with_context(|| {
                         format!("dispatching input for window {:?}", handle.window_id())
                     })
@@ -2684,7 +2690,7 @@ impl Window {
                 // updated, in which case the event stays with GPUI.
                 handle
                     .update(&mut cx, |_, window, _| {
-                        window.hit_test_native_view(position)
+                        window.hit_test_native_view(window.own_point(position))
                     })
                     .ok()
                     .flatten()
@@ -2845,6 +2851,7 @@ impl Window {
             modifiers,
             capslock,
             scale_factor,
+            interface_scale: 1.,
             bounds_observers: SingleSubscriberSet::new(),
             appearance,
             appearance_observers: SingleSubscriberSet::new(),
@@ -3533,16 +3540,17 @@ impl Window {
     /// the platform window, then notifies observers. Normally called automatically
     /// by the platform's resize callback, but exposed publicly for test infrastructure.
     pub fn bounds_changed(&mut self, cx: &mut App) {
-        let scale_factor = self.platform_window.scale_factor();
+        // Agent's change: an interface of another size has pixels of its own.
+        let scale_factor = self.platform_window.scale_factor() * self.interface_scale;
         if self.scale_factor != scale_factor {
             self.scale_factor = scale_factor;
             if let Some(layout_engine) = self.layout_engine.as_mut() {
                 layout_engine.clear_layout_cache();
             }
         }
-        self.viewport_size = self.platform_window.content_size();
+        self.viewport_size = self.platform_window.content_size().map(|side| side / self.interface_scale);
         cx.sync_window_update_display(self);
-        self.mouse_position = self.platform_window.mouse_position();
+        self.mouse_position = self.own_point(self.platform_window.mouse_position());
 
         self.refresh();
 
@@ -3705,7 +3713,8 @@ impl Window {
     /// During drawing this is a consistent frame snapshot. Outside drawing it
     /// reflects the latest platform sample, not a synchronous geometry query.
     pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
-        self.platform_window.visual_viewport_bounds()
+        let scale = self.interface_scale;
+        self.platform_window.visual_viewport_bounds().map(|side| side / scale)
     }
 
     /// Returns a conservative rectangle avoiding platform-known obscured content.
@@ -3713,7 +3722,8 @@ impl Window {
     /// Intersects the visual viewport with the full layout area inset by system
     /// safe areas and keyboard occlusion. Unknown overlays cannot be excluded.
     pub fn fully_visible_bounds(&self) -> Bounds<Pixels> {
-        let insets = self.platform_window.insets().effective();
+        let scale = self.interface_scale;
+        let insets = self.platform_window.insets().effective().map(|side| *side / scale);
         let viewport = self.viewport_size();
         let left = insets.left.max(Pixels::ZERO).min(viewport.width);
         let top = insets.top.max(Pixels::ZERO).min(viewport.height);
@@ -3766,7 +3776,7 @@ impl Window {
 
     /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
     pub fn show_window_menu(&self, position: Point<Pixels>) {
-        self.platform_window.show_window_menu(position)
+        self.platform_window.show_window_menu(position.map(|side| side * self.interface_scale))
     }
 
     /// Handle window movement for Linux and macOS.
@@ -4132,7 +4142,7 @@ impl Window {
     /// within `snapped_size`, since rounding the edges can make the painted quad smaller. Larger
     /// radii are kept, as `paint_quad` allows radii to exceed the bounds.
     #[inline]
-    fn snap_corner_radii(
+    pub(crate) fn snap_corner_radii(
         &self,
         corner_radii: Corners<Pixels>,
         size: Size<Pixels>,
@@ -5529,11 +5539,23 @@ impl Window {
         corner_radii: Corners<Pixels>,
         shadows: &[BoxShadow],
     ) {
+        self.paint_drop_shadows_of(bounds, corner_radii, shadows, false);
+    }
+
+    /// Agent's change: the shadows of an element whose backdrop shows leave out the element itself.
+    pub(crate) fn paint_drop_shadows_of(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        shadows: &[BoxShadow],
+        backdrop: bool,
+    ) {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.scale_factor();
         let content_mask = self.snapped_content_mask();
         let opacity = self.element_opacity();
+        let element = self.snap_bounds(bounds);
         for shadow in shadows {
             if shadow.inset {
                 continue;
@@ -5544,7 +5566,7 @@ impl Window {
                 continue;
             }
             let blur_radius = shadow.blur_radius.scale(scale_factor);
-            self.next_frame.scene.insert_primitive(Shadow {
+            let mut shadow = Shadow {
                 order: 0,
                 blur_radius,
                 // Leave room for the tail of the blur.
@@ -5556,7 +5578,11 @@ impl Window {
                 shape_corner_radii: corner_radii.scale(scale_factor),
                 inset: false.into(),
                 pad: 0,
-            });
+            };
+            if backdrop {
+                crate::fast::backdrop::cut_out(&mut shadow, element);
+            }
+            self.next_frame.scene.insert_primitive(shadow);
         }
     }
 
@@ -7981,6 +8007,7 @@ impl Window {
         self.on_next_frame(|window, cx| {
             if let Some(mut input_handler) = window.platform_window.take_input_handler() {
                 if let Some(bounds) = input_handler.selected_bounds(window, cx) {
+                    let bounds = window.platform_bounds(bounds);
                     window.platform_window.update_ime_position(bounds);
                 }
                 window.platform_window.set_input_handler(input_handler);
