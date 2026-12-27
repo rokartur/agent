@@ -135,14 +135,6 @@ impl Linked {
     }
 }
 
-impl IntoElement for Linked {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Linked {
     type RequestLayoutState = ();
     type PrepaintState = Vec<AnyElement>;

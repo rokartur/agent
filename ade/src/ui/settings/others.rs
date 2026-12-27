@@ -28,8 +28,24 @@ pub(super) fn page(place: &Place, window: &mut Window, cx: &mut App) -> AnyEleme
         "browser" => crate::ui::browser::settings_page(place.project.is_some(), window, cx),
         "devices" => crate::ui::device::settings_page(window, cx),
         "voice" => crate::ui::voice::settings_page(place.chat_project.as_deref(), window, cx),
+        "connections" => {
+            // A session starts on another computer in the chat's project.
+            let project = place.chat_project.clone();
+            let environments = window.use_keyed_state(SharedString::from(format!("environments/{}", project.as_deref().unwrap_or_default())), cx, |window, cx| EnvironmentsSettings::new(project, window, cx));
+            both(environments, window.use_keyed_state("linked hosts", cx, LinkedHostsSettings::new))
+        }
+        "access" => {
+            let clients = window.use_keyed_state("client access", cx, ClientAccessSettings::new);
+            let list = clients.read(cx).clients.clone();
+            let manage = move |window: &mut Window, cx: &mut App| scroll_to_top(list.bounds(), window, cx);
+            both(clients, window.use_keyed_state("external mcp", cx, |window, cx| ExternalMcpSettings::new(manage, window, cx)))
+        }
         section => wait(section, cx),
     }
+}
+
+fn both(first: impl IntoElement, second: impl IntoElement) -> AnyElement {
+    div().flex().flex_col().gap(px(16.)).min_w_0().child(first).child(second).into_any_element()
 }
 
 /// The agents' own settings of a page (`agent-defaults.tsx`): "general", "chat" or "labs". It calls `behavior::sections`
