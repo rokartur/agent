@@ -74,8 +74,8 @@ fn rest(now: &str, sent: &str) -> String {
 }
 
 /// The name of a conversation and who is in it, while they are changed.
-struct Edit {
-    name: Entity<InputState>,
+pub(super) struct Edit {
+    pub(super) name: Entity<InputState>,
     members: Vec<String>,
     _name: Subscription,
 }
@@ -84,8 +84,8 @@ pub struct RoomPage {
     ctx: Ctx,
     /// Empty for a new one.
     id: String,
-    edit: Option<Edit>,
-    message: Entity<TextareaState>,
+    pub(super) edit: Option<Edit>,
+    pub(super) message: Entity<TextareaState>,
     /// Whether the field's hint says the bots are read-only.
     locked: Option<bool>,
     /// The member the arrows chose in the list of names.
@@ -301,7 +301,7 @@ impl RoomPage {
             let author = if message.author.is_empty() { div().child("You").into_any_element() } else { bot_name(id("author"), names.get(message.author.as_str()).copied(), true, window, cx) };
             let files = message.attachments.iter().enumerate().map(|(at, path)| {
                 let file = div().id(id(&format!("file-{at}"))).child(quiet(SharedString::from(folder_name(path).to_string()), cx));
-                tooltip::tip(file, path.clone())
+                tooltip::tip(file, path.clone().into())
             });
             let files: Vec<_> = files.collect();
             let row = said(message.author.is_empty(), id("row"), cx)

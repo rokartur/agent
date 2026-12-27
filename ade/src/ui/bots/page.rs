@@ -80,6 +80,15 @@ impl BotsPage {
         cx.notify();
     }
 
+    /// The page of the place, when it is a `T`.
+    #[cfg(test)]
+    pub(super) fn other<T: 'static>(&self) -> Option<Entity<T>> {
+        match &self.page {
+            Some(Shown::Other(page)) => page.clone().downcast::<T>().ok(),
+            _ => None,
+        }
+    }
+
     fn open(&self, window: &mut Window, cx: &mut Context<Self>) -> Shown {
         match self.place.clone() {
             BotPlace::Inbox => Shown::Other(cx.new(InboxPage::new).into()),

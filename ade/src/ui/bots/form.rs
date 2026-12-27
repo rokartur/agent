@@ -104,7 +104,7 @@ pub struct BotForm {
     picked: bool,
     /// The figure under the pointer, tried on.
     tried: Option<u32>,
-    name: Entity<InputState>,
+    pub(super) name: Entity<InputState>,
     role: Entity<InputState>,
     instructions: Entity<TextareaState>,
     wish: Entity<TextareaState>,

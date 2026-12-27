@@ -150,7 +150,7 @@ pub struct ImportPage {
     ctx: Ctx,
     /// Empty for a new one.
     id: String,
-    start: Option<Entity<Start>>,
+    pub(super) start: Option<Entity<Start>>,
     one: Option<Entity<One>>,
 }
 
@@ -181,14 +181,14 @@ impl Render for ImportPage {
 
 // ---- Where from, and what -------------------------------------------------------------------------------------------
 
-struct Start {
+pub(super) struct Start {
     ctx: Ctx,
     /// The import a newer export goes to; empty for a new one.
     into: String,
     path: Entity<InputState>,
-    found: Option<Rc<Packages>>,
+    pub(super) found: Option<Rc<Packages>>,
     /// The conversations to take, by package.
-    chosen: Vec<HashSet<String>>,
+    pub(super) chosen: Vec<HashSet<String>>,
     asking: bool,
     local: Held<String>,
     _changes: [Subscription; 2],
@@ -231,7 +231,7 @@ impl Start {
         cx.notify();
     }
 
-    fn read_at(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn read_at(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         self.path.update(cx, |field, cx| field.set_value(path, window, cx));
         self.read(cx);
     }
