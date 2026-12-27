@@ -321,6 +321,8 @@ async function launchNative(
   );
   const page = new NativePage(app) as unknown as Page;
   natives.set(port, page as unknown as NativePage);
+  // A key pressed before the window has its first content goes nowhere.
+  await page.locator("main").first().waitFor({ timeout: 5_000 }).catch(() => {});
   child.once("exit", () => natives.delete(port));
   return {
     page,

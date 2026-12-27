@@ -101,11 +101,13 @@ test("a reply draws code, a table, details and diagrams; dollars stay text with 
   const line = reply.getByText("const answer = 42;").first();
   await toTop(app.page.getByTestId("chat"));
   await expect.poll(async () => (await hues(line)).size).toBeGreaterThan(1);
-  const height = async () => (await line.boundingBox())!.height;
-  await expect.poll(height).toBeGreaterThan(30);
+  // The native tree has each row of a wrapped line on its own.
+  const further = reply.getByText(/^wide wide/);
+  await expect.poll(() => further.count()).toBeGreaterThan(1);
   await reply.getByRole("button", { name: "Wrap lines" }).click();
   await expect(reply.getByRole("button", { name: "Wrap lines" })).toHaveAttribute("aria-pressed", "false");
-  await expect.poll(height).toBeLessThan(30);
+  await expect(further).toHaveCount(0);
+  await expect(line).toHaveText(CODE);
   await reply.getByRole("button", { name: "Copy code" }).first().click();
   await expect.poll(() => app.page.evaluate(() => navigator.clipboard.readText())).toBe(CODE);
   await expect(reply.getByRole("button", { name: "Copy table" })).toBeAttached();
