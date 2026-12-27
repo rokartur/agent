@@ -94,7 +94,7 @@ pub fn section(data: &Value, held: &Held<Value>, busy: bool, disabled: bool, edi
         text(div(), 400, 14., 20.)
             .child(div().child(tr(first, cx)))
             .child(div().child(tr(second, cx)))
-            .child(div().id("example").overflow_x_scroll().font(mono.clone()).whitespace_nowrap().children(EXAMPLE.lines().map(|line| div().child(SharedString::from(line)))))
+            .child(div().id("example").flex().overflow_x_scroll().font(mono.clone()).whitespace_nowrap().child(div().flex_none().children(EXAMPLE.lines().map(|line| div().child(SharedString::from(line))))))
     });
     body.push(div().id("how to").child(head.font_weight(FontWeight::NORMAL)).children(how).into_any_element());
     let words = "Edit custom_providers in ~/.agents/settings.json on this device. Save the file, then reload the list. New sessions use your changes.";

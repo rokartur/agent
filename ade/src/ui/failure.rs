@@ -77,6 +77,6 @@ fn show(view: EntityId, message: SharedString, window: &mut Window, cx: &mut App
         .child(div().id("title").role(Role::Heading).aria_level(2).font_weight(gpui_kit::FontWeight::MEDIUM).child(tr("Could not display this view", cx)))
         .child(div().text_color(secondary).child(tr("Try opening this view again. You can still use the other panels.", cx)))
         .children(said)
-        .child(Button::new("retry").size_of(Size::Sm).label(tr("Try again", cx)).on_click(move |_, _, cx| cx.notify(view)))
+        .child(Button::new("retry").size_of(Size::Sm).label(tr("Try again", cx)).on_click(move |_, _, cx| cx.retry_render(view)))
         .into_any_element()
 }

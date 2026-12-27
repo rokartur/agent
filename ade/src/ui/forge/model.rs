@@ -111,11 +111,7 @@ pub fn group_rows<'a>(rows: Vec<&'a ForgeRow>, by: Grouping) -> Vec<(String, Vec
         names.sort_unstable();
         names.dedup();
     }
-    names
-        .into_iter()
-        .map(|name| (name.to_string(), rows.iter().copied().filter(|row| of(row) == name).collect::<Vec<_>>()))
-        .filter(|(_, rows)| !rows.is_empty())
-        .collect()
+    names.into_iter().map(|name| (name.to_string(), rows.iter().copied().filter(|row| of(row) == name).collect::<Vec<_>>())).filter(|(_, rows)| !rows.is_empty()).collect()
 }
 
 /// The rows a Shift-drag covers, from the row it began on to the row it is over, in the list's order.
@@ -190,7 +186,13 @@ pub fn watch_key(session: &str, number: u64) -> String {
 /// Empty when there is nothing to add.
 pub fn watch_note(state: Option<&ForgeWatchState>, ended: Option<&str>) -> String {
     match (state, ended) {
-        (Some(state), _) if state.watching => if state.status == WATCHING { String::new() } else { state.status.clone() },
+        (Some(state), _) if state.watching => {
+            if state.status == WATCHING {
+                String::new()
+            } else {
+                state.status.clone()
+            }
+        }
         (_, Some(ended)) if !ended.is_empty() => format!("The watch ended: {ended}"),
         _ => String::new(),
     }

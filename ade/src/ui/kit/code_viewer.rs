@@ -15,6 +15,7 @@ use gpui_kit::{
 
 use super::button::{Button, Size, Variant};
 use super::code_lines::{Metrics, RowLook, Rows, Sign, SignAt, code_lines};
+use super::sideways;
 use super::typeset::spaced;
 use crate::highlight::{self, Highlighted};
 use crate::look::elements::{self, Hook};
@@ -355,12 +356,10 @@ impl RenderOnce for CodeViewer {
         let region = div()
             .relative()
             .child(
-                div()
-                    .id("code")
+                sideways::keeps(div().id("code"), &scroll)
                     .data("tag", "pre")
                     .role(gpui_kit::Role::Region)
                     .aria_label(format!("{label} code"))
-                    .track_scroll(&scroll)
                     .overflow_scroll()
                     .when(collapsed, |region| region.max_h(COLLAPSED))
                     .child(div().id("text").data("tag", "span").flex().min_w_full().when(wrap, |row| row.w_full()).child(code_lines("lines", code.clone(), metrics).caret(caret))),

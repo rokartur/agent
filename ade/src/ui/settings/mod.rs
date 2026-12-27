@@ -174,11 +174,15 @@ impl SettingsPage {
             cx.observe(&window_shown, |_, _, cx| cx.notify()),
             cx.observe_window_bounds(window, |_, _, cx| cx.notify()),
             // The page hears its keys, Escape first, also when what had the keyboard is gone.
-            // A list or a dialog that closes has the focus until it gives it back, which may come after this frame.
+            // A closing list or dialog gives the focus back in the same step, which may come after this frame. Where nothing
+            // has it there is nothing to wait for, and the key that drew this frame is the page's already.
             cx.on_focus_lost(window, |page, window, cx| {
-                let Some(gone) = window.focused(cx) else { return page.focus.focus(window, cx) };
+                let lost = window.focused(cx);
+                if lost.is_none() {
+                    return page.focus.focus(window, cx);
+                }
                 cx.defer_in(window, move |page, window, cx| {
-                    if window.focused(cx).is_none_or(|now| now == gone) {
+                    if window.focused(cx) == lost {
                         page.focus.focus(window, cx);
                     }
                 });
@@ -405,9 +409,11 @@ impl SettingsPage {
         }
         self.landing = None;
         layout::want(SharedString::default(), window, cx);
-        if let Some(at) = &mut self.navigated {
-            at.hash = SharedString::default();
-        }
+        // A page opened at a row names it in `initial`; without this it would land there again with every frame.
+        let shape = self.shape(window, cx);
+        let mut at = self.location(&shape);
+        at.hash = SharedString::default();
+        self.navigated = Some(at);
         cx.notify();
     }
 
@@ -467,7 +473,7 @@ impl SettingsPage {
             .text_color(muted)
             .child(div().flex_none().child(tr("Settings", cx)))
             .child(nav::chevron(cx))
-            .child(div().id("settings-breadcrumb-current").min_w_0().truncate().text_color(strong).child(tr(&section.title, cx)));
+            .child(div().id("settings-breadcrumb-current").data("aria-current", "page").min_w_0().truncate().text_color(strong).child(tr(&section.title, cx)));
         div()
             .flex()
             .h(px(48.))

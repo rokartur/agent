@@ -184,9 +184,9 @@ impl Render for InboxPage {
     }
 }
 
-/// A card in its list. Its badge makes a card half a pixel higher than a whole one, and the web's list takes whole heights.
+/// A card in its list. The line of its text is 22.4 px high, and the web's list takes whole heights.
 fn row_of(card: impl IntoElement) -> Div {
-    div().pb(px(7.5)).child(card)
+    div().pb(px(7.6)).child(card)
 }
 
 fn entry_card(entry: &InboxEntry, view: &View, acts: &Entity<Acts>, now: u64, window: &mut Window, cx: &mut App) -> AnyElement {

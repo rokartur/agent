@@ -10,7 +10,7 @@ use ade_host::bots::View;
 use gpui_kit::base::{Align, ElementExt as _, Placement, Positioner, TOP_PRIORITY};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, BoxShadow, Canvas, Context, Div, ElementId, Entity, Global, Hsla, PathBuilder, Pixels, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window, canvas,
+    AnyElement, App, Bounds, BoxShadow, Canvas, Context, Div, ElementId, Entity, FocusHandle, Global, Hsla, PathBuilder, Pixels, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window, canvas,
     deferred, div, point, px, rgb, white,
 };
 
@@ -262,6 +262,8 @@ struct Resting {
     over: bool,
     over_card: bool,
     focused: bool,
+    /// What had the window's focus when it was drawn last.
+    elsewhere: Option<FocusHandle>,
     open: bool,
     /// Closed by Escape: it does not open again before the pointer came anew.
     dismissed: bool,
@@ -330,8 +332,9 @@ impl Resting {
     }
 }
 
-/// `child` with the bot's card beside it while the pointer rests on it, or the keyboard is on it (`focused`).
-pub fn with_card(id: impl Into<ElementId>, bot: &str, view: &Rc<View>, focused: bool, child: impl IntoElement, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+/// `child` with the bot's card beside it while the pointer rests on it, or the keyboard is on it (`focused`). `own` are
+/// the controls of `child`: the focus that lands anywhere else, such as in a page that opens, closes the card at once.
+pub fn with_card(id: impl Into<ElementId>, bot: &str, view: &Rc<View>, focused: bool, own: &[&FocusHandle], child: impl IntoElement, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let id = id.into();
     let state = window.use_keyed_state(part(&id, "card"), cx, |_, _| Resting::default());
     // A menu that opens at the pointer would be covered, and what is dragged has the pointer to itself.
@@ -350,13 +353,23 @@ pub fn with_card(id: impl Into<ElementId>, bot: &str, view: &Rc<View>, focused: 
             }
         });
     }
+    let now = window.focused(cx);
+    if state.read(cx).elsewhere != now {
+        let left = now.as_ref().is_some_and(|now| !own.contains(&now));
+        state.update(cx, |resting, cx| {
+            resting.elsewhere = now;
+            if left && resting.open && !resting.over_card {
+                resting.hide(cx);
+            }
+        });
+    }
     let time = cx.background_executor().now();
     let (opacity, away, moving) = pose(state.read(cx), look(cx).reduced_motion, time);
     if moving {
         window.request_animation_frame();
     }
     let card = (opacity > 0. && !covered).then(|| view.bots.iter().find(|one| one.id == bot)).flatten().map(|bot| {
-        let (over, side) = (state.clone(), Rc::new(Cell::new(Placement::Right)));
+        let (over, pressed, side) = (state.clone(), state.clone(), Rc::new(Cell::new(Placement::Right)));
         let look = look(cx);
         let surface = text(crate::ui::popup(cx), 400, 13., 18.)
             .id("bots-peek")
@@ -376,6 +389,13 @@ pub fn with_card(id: impl Into<ElementId>, bot: &str, view: &Rc<View>, focused: 
                 over.update(cx, |resting, cx| {
                     resting.over_card = *is;
                     resting.moved(cx);
+                })
+            })
+            .on_mouse_down_out(move |_, _, cx| {
+                pressed.update(cx, |resting, cx| {
+                    if !resting.over {
+                        resting.hide(cx);
+                    }
                 })
             })
             .child(card(bot, view, window, cx));

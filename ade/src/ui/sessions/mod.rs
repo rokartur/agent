@@ -698,7 +698,9 @@ impl Sessions {
             })
         });
         let error = self.error.clone().or_else(|| self.list.error(cx).cloned()).map(|error| alert(error, cx));
-        let status = text(div(), 400, 12., 16.).id("status").role(Role::Status).min_h(px(16.)).text_color(look(cx).text_secondary).child(self.status(rows.len(), cx));
+        let says = self.status(rows.len(), cx);
+        // Without a word it takes no room, only its gap.
+        let status = text(div(), 400, 12., 16.).id("status").role(Role::Status).text_color(look(cx).text_secondary).when(!says.is_empty(), |status| status.child(says));
         let height = (rows.len() as f32 * ROW).min(f32::from(window.viewport_size().height) * 0.42);
         let count = rows.len();
         let list =
@@ -741,6 +743,8 @@ impl Render for Sessions {
         };
         let content = div()
             .track_focus(&self.focus)
+            // Its Control keys come before the commands that have the same (`keys/dispatch.rs`).
+            .when(self.managed(cx).is_some(), |content| content.key_context("SavedSessions"))
             .on_key_up(cx.listener(|list, _, _, _| list.held = None))
             .flex()
             .flex_col()

@@ -17,7 +17,10 @@ use gpui_kit::base::motion::{Spring, Transition, spring};
 use gpui_kit::base::{self};
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable, HighlightStyle, InspectedPart, Role, ScrollHandle, SharedString, Stateful, StyleRefinement, StyledText, Subscription, Window, canvas, div, point, px, rgb, transparent_black};
+use gpui_kit::{
+    AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable, HighlightStyle, InspectedPart, Role, ScrollHandle, SharedString, Stateful, StyleRefinement, StyledText,
+    Subscription, Window, canvas, div, point, px, rgb, transparent_black,
+};
 
 use super::input::InputState;
 use super::overlay::{arrive, ease_enter, ease_spring, ease_standard};

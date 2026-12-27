@@ -34,7 +34,8 @@ impl Detail {
             rows.push(self.field("base", tr("Base branch", cx), text(item, "baseRefName"), "Change base", |base| ForgeAction::SetBase { base }, window, cx));
         }
         let stack = self.rows.as_ref().and_then(|rows| rows.iter().find(|row| row.number == self.number)).map(|row| row.stack.clone()).filter(|stack| stack.len() > 1);
-        let menus = div().flex().flex_wrap().items_center().gap(px(8.)).children(stack.map(|stack| self.stack_menu(stack, cx))).child(self.checks(shown, cx)).children(self.merge_menu(shown, mergeable, cx));
+        let menus =
+            div().flex().flex_wrap().items_center().gap(px(8.)).children(stack.map(|stack| self.stack_menu(stack, cx))).child(self.checks(shown, cx)).children(self.merge_menu(shown, mergeable, cx));
         rows.push(menus.into_any_element());
         let standing: SharedString = match shown.state.as_str() {
             "MERGED" => "Merged.".into(),
@@ -125,7 +126,12 @@ impl Detail {
                         div().flex_1().min_w_0().truncate().child(check.name.clone()).into_any_element()
                     } else {
                         let (session, url) = (session.clone(), check.url.clone());
-                        plain(("check", at), check.name.clone(), move |_, window, cx| data::open_link(&session, &url, window, cx), window, cx).flex_1().min_w_0().truncate().child(check.name.clone()).into_any_element()
+                        plain(("check", at), check.name.clone(), move |_, window, cx| data::open_link(&session, &url, window, cx), window, cx)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(check.name.clone())
+                            .into_any_element()
                     };
                     let button = |id: &'static str, label: &'static str, action: ForgeCiAction| {
                         let (this, name) = (this.clone(), check.name.clone());
@@ -142,17 +148,30 @@ impl Detail {
                         .child(div().w(px(56.)).flex_none().text_color(color).child(check.outcome.clone()))
                         .child(name)
                         .when(check.actions && check.outcome == "failed", |row| {
-                            row.child(button("logs", "Logs", ForgeCiAction::Logs { url: check.url.clone() })).child(button("rerun", "Rerun failed", ForgeCiAction::Rerun { url: check.url.clone(), failed_only: true }))
+                            row.child(button("logs", "Logs", ForgeCiAction::Logs { url: check.url.clone() })).child(button(
+                                "rerun",
+                                "Rerun failed",
+                                ForgeCiAction::Rerun { url: check.url.clone(), failed_only: true },
+                            ))
                         })
                         .into_any_element()
                 })
                 .collect();
             let log = log.map(|(name, text)| {
-                ScrollArea::plain("log", ScrollbarAxis::Vertical).name(format!("Log of {name}")).focusable().mt(px(8.)).max_h(px(320.)).w(px(360.)).child(xs(div()).font_family(mono_family(cx)).child(text))
+                ScrollArea::plain("log", ScrollbarAxis::Vertical)
+                    .name(format!("Log of {name}"))
+                    .focusable()
+                    .mt(px(8.))
+                    .max_h(px(320.))
+                    .w(px(360.))
+                    .child(xs(div()).font_family(mono_family(cx)).child(text))
             });
             div().child(sm(div()).id("checks").role(Role::List).aria_label("Checks").w(px(360.)).flex().flex_col().gap(px(4.)).children(rows)).children(log)
         };
-        Popover::new("checks-popover").trigger(move |trigger| Button::new("open").track_focus(&trigger.focus).variant(Variant::Secondary).label(summary)).content(move |_, window, cx| content(window, cx)).into_any_element()
+        Popover::new("checks-popover")
+            .trigger(move |trigger| Button::new("open").track_focus(&trigger.focus).variant(Variant::Secondary).label(summary))
+            .content(move |_, window, cx| content(window, cx))
+            .into_any_element()
     }
 
     fn run_stack(&mut self, merge: bool, window: &mut Window, cx: &mut Context<Detail>) {
@@ -224,8 +243,18 @@ impl Detail {
                 })
             };
             let buttons = div().flex().gap(px(8.)).child(button("merge-stack", "Merge stack", true)).child(button("rebase-stack", "Rebase stack", false));
-            sm(div()).w(px(360.)).flex().flex_col().gap(px(8.)).child(div().id("layers").role(Role::List).aria_label("Stack").flex().flex_col().gap(px(4.)).children(rows)).child(buttons).children(confirm_bar("stack-state", &state, cx))
+            sm(div())
+                .w(px(360.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(div().id("layers").role(Role::List).aria_label("Stack").flex().flex_col().gap(px(4.)).children(rows))
+                .child(buttons)
+                .children(confirm_bar("stack-state", &state, cx))
         };
-        Popover::new("stack-popover").trigger(move |trigger| Button::new("open").track_focus(&trigger.focus).variant(Variant::Secondary).label(place)).content(move |_, window, cx| content(window, cx)).into_any_element()
+        Popover::new("stack-popover")
+            .trigger(move |trigger| Button::new("open").track_focus(&trigger.focus).variant(Variant::Secondary).label(place))
+            .content(move |_, window, cx| content(window, cx))
+            .into_any_element()
     }
 }

@@ -15,16 +15,18 @@ export default {
     arrow: {
       web: async (page) => {
         await page.keyboard.press("a");
-        await drag(page, 400, 300, 480, 340);
+        await drag(page, 380, 350, 440, 410);
       },
-      gpui: ["key a", "drag 400 300 to 480 340"],
+      gpui: ["key a", "drag 380 350 to 440 410"],
     },
     rectangle: {
       web: async (page) => {
         await page.keyboard.press("r");
-        await drag(page, 420, 290, 500, 330);
+        await drag(page, 460, 350, 520, 410);
       },
-      gpui: ["key r", "drag 420 290 to 500 330"],
+      gpui: ["key r", "drag 460 350 to 520 410"],
     },
+    // The ring of the dialog itself, after a key.
+    erase: { web: (page) => page.keyboard.press("e"), gpui: ["key e"] },
   },
 } satisfies Steps;

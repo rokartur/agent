@@ -1,6 +1,6 @@
 //! What the bots' pages do in a window over a real store of bots.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Mutex;
@@ -16,6 +16,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, TestAppContext, VisualTestContext, Window, div, px, size};
 use serde_json::{Value, json};
 
+use super::faces::with_card;
 use super::state::{BOTS, bots};
 use super::{BotsPage, answers, bots_to_ask};
 use crate::look::{self, Choice};
@@ -173,6 +174,30 @@ fn a_name_is_picked_with_enter_and_the_next_enter_sends(cx: &mut TestAppContext)
     desk.key("enter", cx);
     desk.until(cx, "the message", |desk, cx| desk.view(cx).rooms[0].messages.iter().any(|message| message.text == "hello"));
     desk.until(cx, "an empty field", |_, cx| field.read_with(cx, |field, _| field.value().is_empty()));
+}
+
+#[gpui_kit::test]
+fn a_bots_card_gives_way_to_what_takes_the_focus(cx: &mut TestAppContext) {
+    let (own, other) = cx.update(|cx| (cx.focus_handle(), cx.focus_handle()));
+    let on = Rc::new(Cell::new(false));
+    let (held, page, resting) = (own.clone(), other.clone(), on.clone());
+    let drawn: Drawn = Rc::new(move |window, cx| {
+        let Some(view) = bots(cx).data(cx).cloned() else { return div().into_any_element() };
+        let row = div().id("row").track_focus(&held).size(px(40.));
+        let page = div().id("page").track_focus(&page).size(px(40.));
+        div().child(with_card("card", "a", &view, resting.get(), &[&held], row, window, cx)).child(page).into_any_element()
+    });
+    let (desk, cx) = open(json!({ "bots": [bot("a", "Ana")] }), None, Some(drawn), cx);
+    assert!(!desk.shows("bots-peek", cx));
+    on.set(true);
+    assert!(desk.shows("bots-peek", cx), "the keyboard is on the bot");
+    cx.update(|window, cx| own.focus(window, cx));
+    assert!(desk.shows("bots-peek", cx), "its own control has the focus");
+    cx.update(|window, cx| other.focus(window, cx));
+    desk.until(cx, "no card", |desk, cx| {
+        cx.executor().advance_clock(Duration::from_millis(50));
+        !desk.shows("bots-peek", cx)
+    });
 }
 
 #[gpui_kit::test]

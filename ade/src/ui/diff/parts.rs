@@ -18,7 +18,14 @@ pub fn hint(words: &'static str, cx: &App) -> Div {
 }
 
 /// A `<select>` of the review's bars: small, with a border.
-pub fn small_pick(id: &'static str, label: &'static str, value: impl Into<SharedString>, choices: impl IntoIterator<Item = Choice>, change: impl Fn(&SharedString, &mut Window, &mut App) + 'static, cx: &App) -> Select {
+pub fn small_pick(
+    id: &'static str,
+    label: &'static str,
+    value: impl Into<SharedString>,
+    choices: impl IntoIterator<Item = Choice>,
+    change: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Select {
     let look = look(cx);
     let select = Select::new(id, label, value).options(choices).on_change(change);
     text(select, 400, 12., 16.).native().h(px(22.)).min_h(px(22.)).rounded(px(0.)).border_color(look.border).bg(look.background).text_color(look.foreground)

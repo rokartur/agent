@@ -278,7 +278,10 @@ impl Document {
             .enumerate()
             .map(|(order, run)| run.with_document_order(order as u64))
             .collect();
-        let texts = runs.iter().map(TextSelectionRun::bounds).collect();
+        // A line is as wide as the document, as on a page: a quick drag from before the first letter to behind the last
+        // may never stand on a letter.
+        let wide = |text: Bounds<Pixels>| Bounds::from_corners(point(bounds.left().min(text.left()), text.top()), point(bounds.right().max(text.right()), text.bottom()));
+        let texts = runs.iter().map(|run| wide(run.bounds())).collect();
         let registration = TextSelectionRegistration::new(hitbox.clone(), bounds).with_text_bounds(texts).with_rendered_element(&self.handle, window, cx).in_paint_order();
         self.handle.register(registration, window, cx);
         let projection = self.handle.update_runs(&runs, cx);

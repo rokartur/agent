@@ -201,16 +201,16 @@ export class Element {
     return this.offsetHeight;
   }
   get scrollWidth() {
-    return Math.round(this.node.raw.box[2] + (this.node.raw.scroll?.[2] ?? 0));
+    return Math.round(this.node.raw.box[2] + (this.node.scroll?.[2] ?? 0));
   }
   get scrollHeight() {
-    return Math.round(this.node.raw.box[3] + (this.node.raw.scroll?.[3] ?? 0));
+    return Math.round(this.node.raw.box[3] + (this.node.scroll?.[3] ?? 0));
   }
   get scrollLeft() {
-    return (this.node.raw.scroll?.[0] ?? 0) + 0;
+    return (this.node.scroll?.[0] ?? 0) + 0;
   }
   get scrollTop() {
-    return (this.node.raw.scroll?.[1] ?? 0) + 0;
+    return (this.node.scroll?.[1] ?? 0) + 0;
   }
   set scrollLeft(left: number) {
     this.scrollTo({ left });

@@ -132,7 +132,10 @@ impl History {
         self.shown.clear();
         self.rows.reset(0, cx);
         self.asked += 1;
-        self.query.focus_handle(cx).focus(window, cx);
+        // What is typed changes the field that has the focus; as Escape empties it, the dialog closes and gives the focus back.
+        if !typed {
+            self.query.focus_handle(cx).focus(window, cx);
+        }
         self.wait = Some(cx.spawn(async move |this, cx| {
             if typed {
                 cx.background_executor().timer(TYPED).await;

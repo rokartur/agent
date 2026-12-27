@@ -22,7 +22,7 @@ use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::textarea::Textarea;
 use crate::ui::kit::{focus_ring, focus_visible};
-use crate::ui::projects::raw::{Area, Text, alert, footer, note, small_button};
+use crate::ui::projects::raw::{Area, Text, alert, footer, note, paragraph, small_button};
 
 /// Under this width the fields that stand side by side stand under each other.
 const NARROW: f32 = 576.;
@@ -350,7 +350,7 @@ impl Editor {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(note("The task gets an address when it is saved. Whoever can send to it can start the task, so check a signature when the sender offers one.", cx))
+            .child(paragraph("The task gets an address when it is saved. Whoever can send to it can start the task, so check a signature when the sender offers one.", cx))
             .child(signed)
             .children(signature)
             .child(self.input(Part::ReplayKey, "Ignore a repeated request with the same", Some(Field::ReplayKey)).description("A request whose key was seen in the last 7 days starts nothing."))

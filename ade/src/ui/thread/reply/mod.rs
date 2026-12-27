@@ -119,6 +119,9 @@ fn kind(command: &str, reply: &SessionReply) -> Kind {
 }
 
 type On<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
+type Says<T> = Rc<dyn Fn(&App) -> T>;
+type Asks = Rc<dyn Fn(Reason, &mut Window, &mut App) -> bool>;
+type Presses = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App) -> bool>;
 
 /// A page as the dialog knows it.
 #[derive(Clone)]
@@ -127,12 +130,12 @@ struct Shown {
     view: AnyView,
     width: f32,
     padded: bool,
-    head: Rc<dyn Fn(&App) -> (SharedString, Option<SharedString>)>,
-    first: Rc<dyn Fn(&App) -> Option<FocusHandle>>,
+    head: Says<(SharedString, Option<SharedString>)>,
+    first: Says<Option<FocusHandle>>,
     started: On<()>,
     renew: On<Panel>,
-    pressed: Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App) -> bool>,
-    ask: Rc<dyn Fn(Reason, &mut Window, &mut App) -> bool>,
+    pressed: Presses,
+    ask: Asks,
     _heard: Rc<Subscription>,
 }
 
