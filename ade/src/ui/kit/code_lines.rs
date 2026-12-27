@@ -639,7 +639,10 @@ impl CodeLines {
         });
         let (places_text, text, on, gutters) = (places.clone(), own.clone(), press.clone(), gutters_text);
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if phase.bubble() && event.button == MouseButton::Left && text.is_hovered(window) && !gutters.iter().any(|gutter| gutter.is_hovered(window))
+            if phase.bubble()
+                && event.button == MouseButton::Left
+                && text.is_hovered(window)
+                && !gutters.iter().any(|gutter| gutter.is_hovered(window))
                 && let Some((row, side)) = at(&places_text, event.position)
             {
                 on(Press::Text, row, side, window, cx);

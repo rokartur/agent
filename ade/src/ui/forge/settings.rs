@@ -331,7 +331,14 @@ impl SourceControl {
     /// A field of one line with its label over it.
     #[allow(clippy::too_many_arguments)]
     fn line(
-        &mut self, key: impl Into<String>, label: impl Into<SharedString>, placeholder: &'static str, live: bool, show: impl Fn(&ForgeSettings) -> String + 'static, apply: impl Fn(&mut ForgeSettings, &str) + 'static, window: &mut Window,
+        &mut self,
+        key: impl Into<String>,
+        label: impl Into<SharedString>,
+        placeholder: &'static str,
+        live: bool,
+        show: impl Fn(&ForgeSettings) -> String + 'static,
+        apply: impl Fn(&mut ForgeSettings, &str) + 'static,
+        window: &mut Window,
         cx: &mut Context<SourceControl>,
     ) -> (Entity<InputState>, Input) {
         let Text::Line(state) = self.text(key.into(), placeholder, 0, live, Rc::new(show), Rc::new(apply), window, cx) else { unreachable!("a field keeps its kind") };
@@ -341,7 +348,15 @@ impl SourceControl {
 
     #[allow(clippy::too_many_arguments)]
     fn lines(
-        &mut self, key: &str, label: &'static str, placeholder: &'static str, rows: usize, live: bool, show: impl Fn(&ForgeSettings) -> String + 'static, apply: impl Fn(&mut ForgeSettings, &str) + 'static, window: &mut Window,
+        &mut self,
+        key: &str,
+        label: &'static str,
+        placeholder: &'static str,
+        rows: usize,
+        live: bool,
+        show: impl Fn(&ForgeSettings) -> String + 'static,
+        apply: impl Fn(&mut ForgeSettings, &str) + 'static,
+        window: &mut Window,
         cx: &mut Context<SourceControl>,
     ) -> Textarea {
         let Text::Lines(state) = self.text(key.into(), placeholder, rows, live, Rc::new(show), Rc::new(apply), window, cx) else { unreachable!("a field keeps its kind") };
@@ -353,7 +368,15 @@ impl SourceControl {
     }
 
     /// A box with its text, whose change is written at once.
-    fn check(&self, id: impl Into<SharedString>, label: &'static str, on: bool, change: impl Fn(&mut SourceControl, bool, &mut Window, &mut Context<SourceControl>) + 'static, window: &mut Window, cx: &mut Context<SourceControl>) -> AnyElement {
+    fn check(
+        &self,
+        id: impl Into<SharedString>,
+        label: &'static str,
+        on: bool,
+        change: impl Fn(&mut SourceControl, bool, &mut Window, &mut Context<SourceControl>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<SourceControl>,
+    ) -> AnyElement {
         let page = cx.weak_entity();
         let change = Rc::new(change);
         let pressed = move |on: bool, window: &mut Window, cx: &mut App| {
@@ -363,7 +386,15 @@ impl SourceControl {
     }
 
     /// A choice whose change is written at once.
-    fn choose(&self, id: impl Into<SharedString>, label: impl Into<SharedString>, value: String, choices: Vec<Choice>, change: impl Fn(&mut ForgeSettings, String) + 'static, cx: &mut Context<SourceControl>) -> Select {
+    fn choose(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        value: String,
+        choices: Vec<Choice>,
+        change: impl Fn(&mut ForgeSettings, String) + 'static,
+        cx: &mut Context<SourceControl>,
+    ) -> Select {
         let page = cx.weak_entity();
         let changed = move |value: &SharedString, _: &mut Window, cx: &mut App| {
             let _ = page.update(cx, |page, cx| page.change(|draft| change(draft, value.to_string()), cx));
@@ -441,7 +472,14 @@ impl SourceControl {
             }
             let choices = [Choice::new("", "The CLI's active account")].into_iter().chain(names.into_iter().map(|name| Choice::new(name.clone(), name))).collect();
             let edit = edit.clone();
-            fields = fields.child(div().flex().items_center().child(self.choose(id("account"), format!("Account on {host}"), setting.account.clone(), choices, move |draft, account| edit(draft, &|setting| setting.account = account.clone()), cx)));
+            fields = fields.child(div().flex().items_center().child(self.choose(
+                id("account"),
+                format!("Account on {host}"),
+                setting.account.clone(),
+                choices,
+                move |draft, account| edit(draft, &|setting| setting.account = account.clone()),
+                cx,
+            )));
         }
         let label = if provider == Provider::Bitbucket { "Bitbucket access token reference".to_string() } else { format!("Token reference for {host}") };
         let (show, apply) = reference(|setting| &mut setting.token);
@@ -479,15 +517,22 @@ impl SourceControl {
         let secondary = look(cx).text_secondary;
         let scanning = self.scanning.is_some() || self.hosts.read(cx).loading;
         let git = self.hosts.data(cx).map(|view| if view.git.is_empty() { "Git is not installed".to_string() } else { view.git.clone() }).unwrap_or_default();
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(heading("Hosts").flex_1())
-            .child(xs(div()).text_color(secondary).child(git))
-            .child(Button::new("rescan").variant(Variant::Ghost).size_of(Size::Sm).label(if scanning { "Scanning..." } else { "Rescan" }).disabled(scanning).on_click(cx.listener(|page, _, _, cx| page.rescan(cx))));
+        let head = div().flex().items_center().gap(px(8.)).child(heading("Hosts").flex_1()).child(xs(div()).text_color(secondary).child(git)).child(
+            Button::new("rescan")
+                .variant(Variant::Ghost)
+                .size_of(Size::Sm)
+                .label(if scanning { "Scanning..." } else { "Rescan" })
+                .disabled(scanning)
+                .on_click(cx.listener(|page, _, _, cx| page.rescan(cx))),
+        );
         let error = if self.scan_error.is_empty() { self.hosts.error(cx).cloned() } else { Some(self.scan_error.clone()) };
-        let extra: Vec<(String, Provider)> = self.draft.iter().flat_map(|draft| &draft.hosts).filter(|host| !KNOWN.iter().any(|(_, _, server)| *server == host.host.to_lowercase())).map(|host| (host.host.clone(), host.provider)).collect();
+        let extra: Vec<(String, Provider)> = self
+            .draft
+            .iter()
+            .flat_map(|draft| &draft.hosts)
+            .filter(|host| !KNOWN.iter().any(|(_, _, server)| *server == host.host.to_lowercase()))
+            .map(|host| (host.host.clone(), host.provider))
+            .collect();
         let mut rows = Vec::new();
         for (host, provider) in KNOWN.iter().map(|(provider, _, server)| (server.to_string(), *provider)).chain(extra) {
             rows.push(self.host_row(&host, provider, window, cx));
@@ -547,7 +592,8 @@ impl SourceControl {
             }
         };
         shown.push(self.choose("style", "Writing style", now.into(), choices(&styles), style, cx).w_full().into_any_element());
-        let (_, model) = self.line("writer-model", "Writing model", "Use the agent’s default model", true, |draft| draft.writer_model.clone(), |draft, text| draft.writer_model = text.into(), window, cx);
+        let (_, model) =
+            self.line("writer-model", "Writing model", "Use the agent’s default model", true, |draft| draft.writer_model.clone(), |draft, text| draft.writer_model = text.into(), window, cx);
         shown.push(model.into_any_element());
         if draft.writing_style == WritingStyle::Custom {
             let told = self.lines("writing", "Writing instructions", "", 3, true, |draft| draft.writing_instructions.clone(), |draft, text| draft.writing_instructions = text.into(), window, cx);
@@ -592,12 +638,15 @@ impl SourceControl {
             return shown;
         }
         let agent = reviewer(&draft.review_guide_model).0.to_string();
-        shown.push(self.choose("reviewer", "Review agent", agent, choices(&[("codex", "Codex"), ("claude", "Claude")]), |draft, agent| draft.review_guide_model = agent, cx).w_full().into_any_element());
+        shown.push(
+            self.choose("reviewer", "Review agent", agent, choices(&[("codex", "Codex"), ("claude", "Claude")]), |draft, agent| draft.review_guide_model = agent, cx).w_full().into_any_element(),
+        );
         let model = |draft: &mut ForgeSettings, text: &str| draft.review_guide_model = format!("{}:{text}", reviewer(&draft.review_guide_model).0);
         let (_, input) = self.line("review-model", "Review model", "Use the review agent’s default", true, |draft| reviewer(&draft.review_guide_model).1.into(), model, window, cx);
         shown.push(input.into_any_element());
         shown.push(hint("The review agent reads a temporary copy of the pull request. Local edits and linked files stay out of the copy.", cx));
-        let told = self.lines("guide", "Review guide instructions", "", 2, true, |draft| draft.review_guide_instructions.clone(), |draft, text| draft.review_guide_instructions = text.into(), window, cx);
+        let told =
+            self.lines("guide", "Review guide instructions", "", 2, true, |draft| draft.review_guide_instructions.clone(), |draft, text| draft.review_guide_instructions = text.into(), window, cx);
         shown.push(told.into_any_element());
         shown
     }
@@ -730,12 +779,29 @@ impl Render for SourceControl {
         self.drawn.clear();
         let mut shown = self.hosts(window, cx);
         shown.push(heading("Accounts").into_any_element());
-        shown.push(hint(
-            "A repository's own account wins over its owner's, then the host's, then the CLI's active one. A saved token or a token in the environment wins over all of them.",
+        shown.push(hint("A repository's own account wins over its owner's, then the host's, then the CLI's active one. A saved token or a token in the environment wins over all of them.", cx));
+        let owners = self.lines(
+            "owners",
+            "Accounts by owner",
+            "github.com/acme = work-login",
+            2,
+            false,
+            |draft| map_lines(&draft.owner_accounts),
+            |draft, text| draft.owner_accounts = lines_map(text),
+            window,
             cx,
-        ));
-        let owners = self.lines("owners", "Accounts by owner", "github.com/acme = work-login", 2, false, |draft| map_lines(&draft.owner_accounts), |draft, text| draft.owner_accounts = lines_map(text), window, cx);
-        let repos = self.lines("repos", "Accounts by repository", "github.com/acme/api = work-login", 2, false, |draft| map_lines(&draft.repo_accounts), |draft, text| draft.repo_accounts = lines_map(text), window, cx);
+        );
+        let repos = self.lines(
+            "repos",
+            "Accounts by repository",
+            "github.com/acme/api = work-login",
+            2,
+            false,
+            |draft| map_lines(&draft.repo_accounts),
+            |draft, text| draft.repo_accounts = lines_map(text),
+            window,
+            cx,
+        );
         shown.extend([owners.into_any_element(), repos.into_any_element()]);
         shown.extend(self.writing(window, cx));
         shown.extend(self.guides(window, cx));
@@ -815,7 +881,13 @@ impl Render for AppLogin {
                 .child(div().id("told").role(Role::Status).child(tr("Enter this code on GitHub", cx)))
                 .child(
                     // A press takes the whole code, as selecting it did.
-                    div().id("code").aria_label(code.clone()).font_family(mono_family(cx)).cursor_text().on_click(move |_, _, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copied.to_string()))).child(code),
+                    div()
+                        .id("code")
+                        .aria_label(code.clone())
+                        .font_family(mono_family(cx))
+                        .cursor_text()
+                        .on_click(move |_, _, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copied.to_string())))
+                        .child(code),
                 )
                 .child(Button::new("open").size_of(Size::Sm).label(tr("Open GitHub device sign-in", cx)).on_click(|_, window, cx| data::open_link("", "https://github.com/login/device", window, cx)));
         }

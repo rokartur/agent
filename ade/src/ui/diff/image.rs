@@ -75,10 +75,29 @@ pub fn view(path: &str, pair: &Held<Pair>, cx: &App) -> AnyElement {
             Shown::Picture(image, wide) => {
                 let wide = *wide;
                 let picture = img(image.clone()).object_fit(ObjectFit::Contain).max_h(px(320.)).max_w_full().with_fallback(broken);
-                div().id(label).when_some(wide, |picture, wide| picture.data("natural-width", wide)).role(Role::Image).aria_label(label).flex().justify_center().max_w_full().child(picture).into_any_element()
+                div()
+                    .id(label)
+                    .when_some(wide, |picture, wide| picture.data("natural-width", wide))
+                    .role(Role::Image)
+                    .aria_label(label)
+                    .flex()
+                    .justify_center()
+                    .max_w_full()
+                    .child(picture)
+                    .into_any_element()
             }
         };
-        div().id(SharedString::from(format!("side-{label}"))).role(Role::Figure).flex().flex_col().flex_1().w_0().min_w_0().items_center().child(div().mb(px(4.)).text_color(secondary).child(label)).child(inside)
+        div()
+            .id(SharedString::from(format!("side-{label}")))
+            .role(Role::Figure)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .w_0()
+            .min_w_0()
+            .items_center()
+            .child(div().mb(px(4.)).text_color(secondary).child(label))
+            .child(inside)
     };
     xs(div())
         .id("pair")

@@ -21,8 +21,8 @@ use std::time::Duration;
 use gpui_kit::component::input::{self, InputEvent, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, KeyDownEvent, ListAlignment, ListOffset, ListState, Pixels, ScrollHandle, SharedString, Subscription, Task,
-    WeakEntity, Window, px,
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, KeyDownEvent, ListAlignment, ListOffset, ListState, Pixels, ScrollHandle, SharedString,
+    Subscription, Task, WeakEntity, Window, px,
 };
 
 use super::code_lines::{Press, Spot};

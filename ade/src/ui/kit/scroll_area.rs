@@ -318,7 +318,21 @@ impl ScrollArea {
 
     /// `overflow: auto`, with the system's scrollbars and no fade.
     pub fn plain(id: impl Into<ElementId>, axis: ScrollbarAxis) -> ScrollArea {
-        ScrollArea { id: id.into(), axis, kind: Kind::System, name: None, role: Role::Region, cells: None, ground: None, handle: None, focus: None, stop: false, wide: false, children: Vec::new(), style: StyleRefinement::default() }
+        ScrollArea {
+            id: id.into(),
+            axis,
+            kind: Kind::System,
+            name: None,
+            role: Role::Region,
+            cells: None,
+            ground: None,
+            handle: None,
+            focus: None,
+            stop: false,
+            wide: false,
+            children: Vec::new(),
+            style: StyleRefinement::default(),
+        }
     }
 
     /// What it holds, for a screen reader.
