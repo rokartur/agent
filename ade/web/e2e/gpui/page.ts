@@ -590,6 +590,11 @@ export class Page extends Queries {
     return read(await this.request<Shown>("tree"));
   }
 
+  /** Everything the window says of itself, for a search of what must not show. */
+  content() {
+    return this.outline();
+  }
+
   async outline() {
     return outline(
       await this.tree().catch(

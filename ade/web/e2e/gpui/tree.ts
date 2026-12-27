@@ -210,6 +210,8 @@ export class Node {
         return text(raw.shortcut);
       case "placeholder":
         return text(raw.placeholder);
+      case "type":
+        return raw.role === "PasswordInput" ? "password" : this.role === "textbox" ? "text" : null;
       case "readonly":
       case "aria-readonly":
         return text(raw.readonly);
