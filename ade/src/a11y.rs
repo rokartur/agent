@@ -16,7 +16,7 @@ pub fn follow_reduced_motion(cx: &mut App) {
         #[cfg(windows)]
         ade_core::windows::observe_animation_setting(changed);
         #[cfg(target_os = "linux")]
-        cx.background_spawn(portal::observe(changed)).detach();
+        gpui_kit::AppContext::background_spawn(cx, portal::observe(changed)).detach();
         cx.spawn(async move |cx| {
             while changes.recv().await.is_ok() {
                 cx.update(|cx| {

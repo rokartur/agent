@@ -365,9 +365,6 @@ pub mod mac {
     }
 }
 
-/// shortcut: sound plays on macOS alone; add an output through cpal and a decoder before a gpui release for Linux or
-/// Windows.
-
 #[cfg(not(target_os = "macos"))]
 #[path = "sound_other.rs"]
 pub mod other;

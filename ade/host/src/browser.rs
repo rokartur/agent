@@ -436,7 +436,7 @@ async fn open_tab(webview: Window, id: String, address: BrowserAddress, bounds: 
     // The first page takes it when it commits, as every later one does.
     inner.view.zoom = zoom.map_or(1., zoom_of);
     let (events, receiver) = async_channel::unbounded();
-    let tab = Arc::new(Tab { id: id.clone(), label: label.clone(), window: window.clone(), policy: policy.clone(), profile, inner: Mutex::new(inner), cdp: Cdp::default(), events: receiver, agent });
+    let tab = Arc::new(Tab { id: id.clone(), label: label.clone(), window: window.clone(), policy, profile, inner: Mutex::new(inner), cdp: Cdp::default(), events: receiver, agent });
     browsers.tabs.lock().unwrap().insert(label.clone(), tab.clone());
     let created = match spec(&app, &tab, url, bounds, events) {
         Ok(spec) => View::open(&app, spec).await,

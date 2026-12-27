@@ -487,8 +487,8 @@ impl Recordings {
 
 pub struct Media(Arc<Recordings>);
 
-impl Media {
-    pub fn new() -> Media {
+impl Default for Media {
+    fn default() -> Media {
         Media(Recordings::new(LIMITS))
     }
 }
