@@ -28,7 +28,7 @@ impl RenderOnce for Textarea {
         // The engine keeps 10 px beside the text and 8 over it, so that a drag from its edge still selects.
         let edges = Edges { left: px(2.), right: px(2.), ..Edges::default() };
         let mut inside = kit::Textarea::new(&self.state).appearance(false).bordered(false).disabled(self.field.disabled).readonly(self.field.read_only).aria_label(self.field.label.clone());
-        let style = inner_style(&self.field.style, edges);
+        let style = inner_style(&self.field, edges, cx);
         gpui_kit::Styled::style(&mut inside).refine(&style);
         frame(self.field, &focus, 80., inside, window, cx)
     }

@@ -8,6 +8,6 @@ export default defineConfig({
   timeout: 60_000,
   reporter: "line",
   // A real scale of 2, as on a Retina screen: emulating it rounds text to whole CSS pixels, which the screen does not.
-  use: { baseURL: url, channel: "chromium", launchOptions: { args: ["--force-device-scale-factor=2"] } },
+  use: { baseURL: url, channel: "chromium", launchOptions: { args: ["--force-device-scale-factor=2"], ignoreDefaultArgs: ["--hide-scrollbars"] } },
   webServer: { command: "bunx vite --config look/vite.config.ts", cwd: `${import.meta.dirname}/..`, url },
 });

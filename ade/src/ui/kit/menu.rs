@@ -9,7 +9,7 @@
 //!             .item(Item::new("Rename").icon("pencil").on_select(|window, cx| …))
 //!             .submenu(Item::new("Sort by"), |items, _, _| items.item(Item::new("Name").checked(true)))
 //!             .separator()
-//!             .item(Item::new("Delete").icon("trash-2").danger())
+//!             .item(Item::new("Delete").icon("delete").danger())
 //!     })
 //! ```
 

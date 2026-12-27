@@ -21,15 +21,7 @@ pub struct EmptyState {
 
 impl EmptyState {
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> EmptyState {
-        EmptyState {
-            id: id.into(),
-            icon: None,
-            title: title.into(),
-            description: None,
-            body: Vec::new(),
-            actions: Vec::new(),
-            style: StyleRefinement::default(),
-        }
+        EmptyState { id: id.into(), icon: None, title: title.into(), description: None, body: Vec::new(), actions: Vec::new(), style: StyleRefinement::default() }
     }
 
     pub fn icon(mut self, icon: impl IntoElement) -> EmptyState {
