@@ -25,7 +25,7 @@ mod tests;
 use ade_core::bots::{Access, Bot, Job, Kind, Memory};
 
 pub use page::BotsPage;
-pub use panel::{Listed, figure, in_projects, landing_project, lands_in_project, miniatures, news, panel, row, taker, view};
+pub use panel::{Listed, carried, figure, in_projects, landing_project, lands_in_project, miniatures, news, panel, row, view};
 pub use session::{Asking, answers, bots_to_ask, give, on_item, session_bot};
 pub use state::{BOTS, bots, change, shown};
 
