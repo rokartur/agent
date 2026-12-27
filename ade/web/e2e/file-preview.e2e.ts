@@ -148,7 +148,6 @@ test("Open in runs only the chosen stand-in editor, reveals in the file manager 
   await expect(vscode).toHaveCount(0);
   await app.page.keyboard.press("Escape");
   await expect(openWith).toHaveCount(0);
-  const guide = files.getByRole("treeitem", { name: /guide\.md/ });
   // The tree has the keyboard for its rows.
   const [tree, current] = [files.getByRole("tree"), files.locator("[data-current]")];
   await tree.focus();

@@ -353,7 +353,7 @@ test("notebook preview renders Markdown and stored output, never rich active con
 // Optional synthetic test frame. No camera, microphone, system audio or personal media.
 if (process.env.ADE_TEST_FFMPEG) {
   test("a short local WebM exposes controls and never starts playing on its own", async ({ launch }) => {
-    const { app, files, item, back } = await open(launch, (cwd) => {
+    const { app, item, back } = await open(launch, (cwd) => {
       execFileSync(process.env.ADE_TEST_FFMPEG!, [
         "-nostdin",
         "-loglevel",
