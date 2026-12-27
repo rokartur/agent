@@ -74,7 +74,6 @@ pub struct Tasks {
     groups: Vec<&'static str>,
     shown: Vec<Card>,
     rows: Rows,
-    waited: bool,
     _heard: [Subscription; 2],
 }
 
@@ -88,14 +87,9 @@ impl Tasks {
                     this.find(cx);
                 }
             }),
-            cx.observe_in(&desk.wait, window, |this, _, window, cx| {
-                let pending = this.desk.pending(cx);
-                if std::mem::replace(&mut this.waited, pending) && !pending {
-                    this.rows.go(0, window, cx);
-                }
-            }),
+            cx.observe(&desk.wait, |_, _, cx| cx.notify()),
         ];
-        let mut this = Tasks { waited: desk.pending(cx), desk, reply, scope: scope.unwrap_or_else(|| "all".into()), query, groups: Vec::new(), shown: Vec::new(), rows: Rows::new(0, cx), _heard: heard };
+        let mut this = Tasks { desk, reply, scope: scope.unwrap_or_else(|| "all".into()), query, groups: Vec::new(), shown: Vec::new(), rows: Rows::new(0, cx), _heard: heard };
         this.find(cx);
         this
     }
@@ -104,12 +98,14 @@ impl Tasks {
         self.rows.handle(0)
     }
 
-    pub fn renew(&mut self, reply: Rc<SessionReply>, window: &mut Window, cx: &mut Context<Tasks>) {
+    pub fn renew(&mut self, reply: Rc<SessionReply>, cx: &mut Context<Tasks>) {
         self.reply = reply;
         self.find(cx);
-        if !self.desk.pending(cx) {
-            self.rows.go(0, window, cx);
-        }
+    }
+
+    /// Puts the focus on the first task. The answer's page asks for it: a list that was just replaced must not.
+    pub fn settle(&mut self, window: &mut Window, cx: &mut Context<Tasks>) {
+        self.rows.go(0, window, cx);
     }
 
     /// The group that shows; all of them when the chosen one has none left.

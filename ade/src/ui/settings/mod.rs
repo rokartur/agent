@@ -174,9 +174,13 @@ impl SettingsPage {
             cx.observe(&window_shown, |_, _, cx| cx.notify()),
             cx.observe_window_bounds(window, |_, _, cx| cx.notify()),
             // The page hears its keys, Escape first, also when what had the keyboard is gone.
-            // A closing list or dialog gives the focus back in the same step, which may come after this frame.
-            cx.on_focus_lost(window, |_, window, cx| {
+            // A closing list or dialog gives the focus back in the same step, which may come after this frame. Where nothing
+            // has it there is nothing to wait for, and the key that drew this frame is the page's already.
+            cx.on_focus_lost(window, |page, window, cx| {
                 let lost = window.focused(cx);
+                if lost.is_none() {
+                    return page.focus.focus(window, cx);
+                }
                 cx.defer_in(window, move |page, window, cx| {
                     if window.focused(cx) == lost {
                         page.focus.focus(window, cx);
@@ -405,9 +409,11 @@ impl SettingsPage {
         }
         self.landing = None;
         layout::want(SharedString::default(), window, cx);
-        if let Some(at) = &mut self.navigated {
-            at.hash = SharedString::default();
-        }
+        // A page opened at a row names it in `initial`; without this it would land there again with every frame.
+        let shape = self.shape(window, cx);
+        let mut at = self.location(&shape);
+        at.hash = SharedString::default();
+        self.navigated = Some(at);
         cx.notify();
     }
 

@@ -172,6 +172,11 @@ export class Node {
     return undefined;
   }
 
+  /** How far it is scrolled and can be, `[left, top, most left, most top]`; a field's box tells it for the field. */
+  get scroll() {
+    return this.raw.scroll ?? this.fieldBox?.scroll;
+  }
+
   get description() {
     const box = this.fieldBox;
     return this.raw.description ?? (box?.description || box?.data?.description);
@@ -344,7 +349,7 @@ type Simple = (node: Node) => boolean;
 type Step = { combinator: " " | ">" | "+" | "~"; test: Simple };
 
 // No role is only theirs: the app names them, `.data("tag", "summary")`, as it can any other element.
-const NAMED = ["canvas", "mark", "summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe"];
+const NAMED = ["canvas", "mark", "summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe", "rect", "polyline"];
 
 const TAGS: Record<string, string[]> = {
   a: ["link"],

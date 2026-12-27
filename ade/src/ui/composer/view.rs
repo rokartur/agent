@@ -1631,7 +1631,7 @@ impl Composer {
         let thread = &self.conversation.read(cx).shown.thread;
         let (usage, cost) = (thread.usage.filter(|(_, size)| *size > 0), thread.cost);
         let picks = !facts.config.is_empty() || !self.agents(cx).is_empty() || usage.is_some();
-        if !picks && permissions.is_none() && !(row && facts.info.is_some()) {
+        if !picks && permissions.is_none() && workspace.is_none() {
             return None;
         }
         // A composer at rest hides the pickers and keeps the edge of their row.

@@ -197,7 +197,7 @@ pub(super) struct Start {
 impl Start {
     fn new(into: String, acts: &Entity<Acts>, window: &mut Window, cx: &mut Context<Start>) -> Start {
         let path = cx.new(|cx| InputState::new(window, cx));
-        let local = query::query("import-local", bots_import_local, cx);
+        let local = query::fresh("import-local", bots_import_local, cx);
         let typed = cx.subscribe_in(&path, window, |start, _, event: &InputEvent, _, cx| match event {
             InputEvent::PressEnter { .. } => start.read(cx),
             _ => cx.notify(),

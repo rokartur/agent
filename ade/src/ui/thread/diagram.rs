@@ -47,7 +47,10 @@ fn drawing(source: &str, colors: &Colors) -> Result<String, String> {
         "securityLevel": "strict",
         "fontFamily": "Inter, system-ui, sans-serif",
         "maxEdges": 2048,
+        // The room the web's renderer gives a node and between two; this one draws a node 12 px wider for its height.
+        "flowchart": { "minNodeWidth": 0, "padding": 12, "nodeSpacing": 48, "rankSpacing": 48, "diagramPadding": 8 },
         "themeVariables": {
+            "useGradient": false, "nodeBorder": colors.border,
             "background": colors.ground, "primaryColor": colors.fill, "primaryBorderColor": colors.border, "primaryTextColor": colors.ink,
             "secondaryColor": colors.inner, "tertiaryColor": colors.ground, "lineColor": colors.ink, "textColor": colors.ink, "titleColor": colors.ink,
             "edgeLabelBackground": colors.ground, "clusterBkg": colors.inner, "clusterBorder": colors.border, "noteBkgColor": colors.fill,

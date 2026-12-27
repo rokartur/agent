@@ -262,6 +262,11 @@ pub fn choose(options: PathPromptOptions, cx: &mut App) -> Task<Result<Vec<std::
 fn perform(act: WindowAct, window: &mut Window, cx: &mut App) {
     match act {
         WindowAct::Raise => {
+            // Closing the window hides the app, and only an activation the system grants would show it again.
+            #[cfg(target_os = "macos")]
+            if let Some(main) = objc2_foundation::MainThreadMarker::new() {
+                objc2_app_kit::NSApplication::sharedApplication(main).unhideWithoutActivation();
+            }
             cx.activate(true);
             window.activate_window();
         }

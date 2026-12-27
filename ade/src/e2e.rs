@@ -367,14 +367,28 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             FAILS.set(request["view"].as_str().map(|view| (view.to_string(), request["message"].as_str().unwrap_or_default().to_string())));
             reply(Ok(Value::Null));
         }
-        Some("reload") => reply(in_window(&label, cx, |window, cx| {
-            window.replace_root(cx, |window, cx| {
-                let workspace = cx.new(|cx| crate::ui::workspace::Workspace::new(window, cx));
-                gpui_kit::component::Root::new(workspace, window, cx)
+        Some("reload") => {
+            // The old view goes first: what the new one shares with it, like an open thread, is read again as well.
+            let emptied = in_window(&label, cx, |window, cx| {
+                window.replace_root(cx, |window, cx| {
+                    let none = cx.new(|_| gpui_kit::EmptyView);
+                    gpui_kit::component::Root::new(none, window, cx)
+                });
             });
-            cx.defer(|cx| crate::query::invalidate("", cx));
-            Value::Null
-        })),
+            if let Err(error) = emptied {
+                return reply(Err(error));
+            }
+            cx.defer(move |cx| {
+                reply(in_window(&label, cx, |window, cx| {
+                    window.replace_root(cx, |window, cx| {
+                        let workspace = cx.new(|cx| crate::ui::workspace::Workspace::new(window, cx));
+                        gpui_kit::component::Root::new(workspace, window, cx)
+                    });
+                    cx.defer(|cx| crate::query::invalidate("", cx));
+                    Value::Null
+                }));
+            });
+        }
         // As the close button of its title bar.
         Some("stored") => reply(Ok(json!(crate::storage::all(cx)))),
         Some("page") => {

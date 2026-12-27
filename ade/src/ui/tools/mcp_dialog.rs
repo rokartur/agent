@@ -238,7 +238,7 @@ fn content(server: &Rc<Server>, form: &Entity<Form>, dialog: &Handle, window: &m
     }
     let of = form.clone();
     let reach = SegmentedControl::new("transport", "How the Agent CLI reaches it", ["Command", "URL"], usize::from(http)).idle(secondary).on_choose(move |at, _, cx| edit(&of, cx, |form| form.http = at == 1));
-    parts.push(div().flex().child(reach).into_any_element());
+    parts.push(reach.into_any_element());
     if http {
         let words = if server.first.url_hidden && editing {
             "A key in the query is hidden as ••••. Leave the URL as it is to keep it, or type the whole URL again."
