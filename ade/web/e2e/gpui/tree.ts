@@ -283,6 +283,9 @@ export function read(shown: Shown): Node {
     owned.set(popup.raw.role === "Dialog" ? popup : node, stands);
   }
   for (const node of nodes) {
+    // The kit's dialog is the layer over the whole window; to a page it is the panel in it.
+    const layer = node.raw.id === "dialog" && node.raw.parent !== null ? nodes[node.raw.parent] : undefined;
+    if (layer?.raw.role === "Dialog") [layer.raw.box, layer.raw.clip] = [node.raw.box, node.raw.clip];
     node.parent = owned.get(node) ?? (node.raw.parent === null ? root : nodes[node.raw.parent]);
     // What the kit's button cannot say of itself, a child says for it.
     if (node.raw.data?.["of-parent"] !== undefined) {
@@ -313,7 +316,7 @@ type Simple = (node: Node) => boolean;
 type Step = { combinator: " " | ">" | "+" | "~"; test: Simple };
 
 // No role is only theirs: the app names them, `.data("tag", "summary")`, as it can any other element.
-const NAMED = ["summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe"];
+const NAMED = ["canvas", "summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe"];
 
 const TAGS: Record<string, string[]> = {
   a: ["link"],
@@ -527,7 +530,7 @@ export type RoleOptions = {
 export function byRole(scope: Node, role: string, options: RoleOptions = {}) {
   const state = (wanted: boolean | undefined, value: unknown) =>
     wanted === undefined || String(value ?? false) === String(wanted);
-  return [...scope.within()].filter(
+  const found = [...scope.within()].filter(
     (node) =>
       node.role === role &&
       (options.includeHidden || node.visible) &&
@@ -539,6 +542,9 @@ export function byRole(scope: Node, role: string, options: RoleOptions = {}) {
       state(options.disabled, node.disabled) &&
       (options.level === undefined || node.raw.level === options.level),
   );
+  // While a list is open, everything beside it is hidden from a reader, the choices of closed selects too.
+  const listed = role === "option" ? found.filter((node) => node.raw.role) : [];
+  return listed.length ? listed : found;
 }
 
 /** What the window shows, for a failure's report. */
