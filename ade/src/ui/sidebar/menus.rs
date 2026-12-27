@@ -122,10 +122,10 @@ impl Node {
     /// The command whose keys do the same for the open thread.
     fn command(&self) -> Option<&'static str> {
         match self.act {
-            Act::PopOut => Some("thread.popout"),
-            Act::Settle | Act::Unsettle => Some("thread.settle"),
-            Act::Pin | Act::Unpin => Some("thread.pin"),
-            Act::RegenerateTitle => Some("thread.regenerateTitle"),
+            Act::PopOut => Some("ade::PopOutTab"),
+            Act::Settle | Act::Unsettle => Some("ade::SettleThread"),
+            Act::Pin | Act::Unpin => Some("ade::PinThread"),
+            Act::RegenerateTitle => Some("ade::RegenerateTitle"),
             _ => None,
         }
     }
@@ -169,8 +169,16 @@ pub struct About<'a> {
     pub has_project: bool,
     pub confirms_delete: bool,
     pub presets: &'a [Resolved],
-    /// The keys of a command, such as `⌘⇧P` for `thread.pin`.
+    /// The keys of a command, such as `⌘⇧P` for `ade::PinThread`.
     pub keys: Option<&'a dyn Fn(&str) -> Option<String>>,
+}
+
+pub fn dismiss_woke() -> Node {
+    node(Act::DismissWoke, "Dismiss Woke notification")
+}
+
+pub fn project_settings() -> Node {
+    node(Act::ProjectSettings, "Project settings")
 }
 
 pub fn snoozes(presets: &[Resolved]) -> Vec<Node> {
@@ -300,7 +308,7 @@ impl About<'_> {
     }
 
     fn settings(&self) -> Option<Node> {
-        self.has_project.then(|| node(Act::ProjectSettings, "Project settings"))
+        self.has_project.then(project_settings)
     }
 
     /// The menu of a row: its status, editing and order, moving and copying, removing.
@@ -384,7 +392,7 @@ pub fn draft_menu(path: bool, branch: bool, project: bool) -> Vec<Node> {
     copies.extend(path.then(|| node(Act::CopyPath, "Path")));
     copies.extend(branch.then(|| node(Act::CopyBranch, "Branch")));
     let mut nodes = vec![node(Act::Copies, "Copy").disabled(copies.is_empty()).children(copies)];
-    nodes.extend(project.then(|| node(Act::ProjectSettings, "Project settings")));
+    nodes.extend(project.then(project_settings));
     nodes.push(node(Act::Discard, "Discard draft").danger().separated(true));
     nodes
 }
@@ -395,7 +403,7 @@ pub fn project_menu(pinned: bool, hidden: bool, settings: bool, bots: bool) -> V
     nodes.extend(bots.then(|| node(Act::NewBot, "New bot…")));
     nodes.push(node(Act::CopyPath, "Copy path"));
     nodes.push(node(Act::PinProject(!pinned), if pinned { "Unpin project" } else { "Pin project" }));
-    nodes.extend(settings.then(|| node(Act::ProjectSettings, "Project settings")));
+    nodes.extend(settings.then(project_settings));
     nodes.push(node(Act::SleepProject, "Sleep project"));
     nodes.push(node(Act::HideProject(!hidden), if hidden { "Show project" } else { "Hide project" }));
     nodes
@@ -585,7 +593,7 @@ mod tests {
     #[test]
     fn an_entry_shows_the_keys_that_do_the_same() {
         let presets = presets();
-        let keys = |command: &str| [("thread.pin", "⌘⇧P"), ("thread.settle", "⌘⇧S"), ("thread.popout", "⌘⇧O")].iter().find(|(id, _)| *id == command).map(|(_, keys)| keys.to_string());
+        let keys = |command: &str| [("ade::PinThread", "⌘⇧P"), ("ade::SettleThread", "⌘⇧S"), ("ade::PopOutTab", "⌘⇧O")].iter().find(|(id, _)| *id == command).map(|(_, keys)| keys.to_string());
         let menu = About { keys: Some(&keys), ..open(&presets) }.title_menu();
         let shown: Vec<_> = menu.iter().filter_map(|node| Some((node.label.as_str(), node.detail.as_deref()?))).collect();
         assert_eq!(shown, [("Pop out into window", "⌘⇧O"), ("Pin thread", "⌘⇧P"), ("Settle thread", "⌘⇧S")]);
