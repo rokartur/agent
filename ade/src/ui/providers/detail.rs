@@ -51,6 +51,8 @@ pub fn mark(entry: &ProviderEntry, size: f32, cx: &App) -> AnyElement {
     let accent = u32::from_str_radix(entry.accent.strip_prefix('#').unwrap_or_default(), 16).ok().map(|color| Hsla::from(gpui_kit::rgb(color)));
     let initial: String = entry.name.chars().take(1).flat_map(char::to_uppercase).collect();
     text(div(), 600, 10., 10.)
+        .id("mark")
+        .data("accent", &entry.accent)
         .flex()
         .flex_none()
         .items_center()

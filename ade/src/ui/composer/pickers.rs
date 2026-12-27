@@ -315,6 +315,11 @@ impl Pickers {
         }
     }
 
+    /// The name of the session's agent; None for one that is not offered.
+    pub fn agent_name(&self) -> Option<String> {
+        self.session.agents.iter().find(|harness| harness.command == self.session.agent).map(|harness| harness.name.clone())
+    }
+
     // --- The panel ---------------------------------------------------------------------------------------------------
 
     fn turn(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -630,7 +635,7 @@ fn usage(window: &mut Window, cx: &mut App) {
 fn bars(choices: &[Choice], value: &str) -> Option<AnyElement> {
     let level = models::effort_bars(choices, value)?;
     let bar = |at: usize| div().w(px(2.)).h(px(2. + at as f32 * 2.)).rounded(px(1.)).bg(gpui_kit::black()).opacity(if at <= level { 1. } else { 0.22 });
-    Some(Bars { draw: (1..=5).map(bar).collect() }.into_any_element())
+    Some(div().id("bars").data("effort-bars", value).flex().flex_none().child(Bars { draw: (1..=5).map(bar).collect() }).into_any_element())
 }
 
 /// The bars take the color of the text around them, which is known only while they are drawn.
@@ -971,6 +976,8 @@ impl Pickers {
                     .children(rail),
             )
             .child(div().flex().flex_1().flex_col().min_w_0().child(field).children(none).children(rows))
+            .id("browser")
+            .data("model-picker-content", "")
             .into_any_element()
     }
 

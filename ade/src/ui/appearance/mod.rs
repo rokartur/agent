@@ -385,11 +385,3 @@ mod tests {
         assert_eq!(over["--border"], "color-mix(in oklab, oklch(0.32 0.03 235) 87.5%, var(--foreground))");
     }
 }
-
-/// The themes to choose from: the id, the name, and whether it is the dark or the light half of it.
-pub fn choices(_: &App) -> Vec<(SharedString, SharedString, bool)> {
-    Vec::new()
-}
-
-/// Shows the half of a theme from now on.
-pub fn choose(_id: &str, _dark: bool, _: &mut App) {}

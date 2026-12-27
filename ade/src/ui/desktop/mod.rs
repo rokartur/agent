@@ -14,7 +14,6 @@ pub mod prompt_link;
 pub mod snapshots;
 #[cfg(test)]
 pub mod stage;
-pub mod star;
 #[cfg(test)]
 mod tests;
 pub mod updates;
@@ -89,11 +88,6 @@ impl Desktop {
             host::on_in("desktop-links", window, cx, |desktop, _: Value, window, cx| desktop.if_ready(Desktop::take_links, window, cx)),
             host::on_in("opened", window, cx, |desktop, _: Value, window, cx| desktop.if_ready(Desktop::take_opened, window, cx)),
             host::on_in("desktop-control", window, cx, |desktop, _: Value, window, cx| desktop.if_ready(Desktop::take_control, window, cx)),
-            host::on_in(ade_host::onboarding::EVENT, window, cx, |_, state: Value, window, cx| {
-                if state["star_dismissed"] == true {
-                    star::dismissed_elsewhere(window, cx);
-                }
-            }),
         ];
         changes.extend(hotkey::listen(window, cx));
         // Reading the state puts the saved zoom on the window.
@@ -290,4 +284,6 @@ impl Render for Desktop {
 }
 
 /// Updates the app, the agents' programs and the other computers in one go (`UpdateEverything`).
-pub fn update_everything(_: &mut Window, _: &mut App) {}
+pub fn update_everything(_: &mut Window, cx: &mut App) {
+    everything_dialog::open_update_everything(cx);
+}

@@ -634,12 +634,17 @@ export class Locator extends Queries {
     return run(this.owner, script, (root) => this.find(root), arg);
   }
 
-  async dispatchEvent(type: string, init: Wheel = {}) {
+  async dispatchEvent(type: string, init: Wheel & { key?: string; code?: string; repeat?: boolean } = {}) {
     if (type === "click") return this.click();
     if (type === "contextmenu") return this.click({ button: "right" });
     if (type === "wheel") {
       const [x, y, width, height] = (await this.ready({}, () => null)).raw.box;
       return this.owner.mouse.gesture({ x: x + width / 2, y: y + height / 2 }, init);
+    }
+    // A key the keyboard says is still down.
+    if (type === "keydown" && init.repeat) {
+      await this.focusIn(await this.ready({}, () => null));
+      return this.owner.request("key", { key: keystroke(init.code ?? init.key ?? ""), held: true });
     }
     throw new Unsupported(`${this.what}.dispatchEvent(${type}): the app has no DOM events`);
   }

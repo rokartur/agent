@@ -25,6 +25,8 @@ pub use self::floating::Floating;
 pub use self::servers::ServersStatus;
 pub use self::settings::settings_page;
 pub use self::tab::Browser;
+#[cfg(feature = "driver")]
+pub use self::tab::told;
 
 /// The window agents' tabs show in.
 const MAIN: &str = ade_host::browser::automation::WINDOW;

@@ -1,83 +1,15 @@
-//! Pictures of windows and devices: what the device keeps of its choices, what can be captured, and what a capture
-//! sounds like (`snapshot-feedback.ts`, `window-snapshot-model.ts`). The dialogs are in `capture.rs`, the hotkey in
-//! `hotkey.rs`.
+//! Pictures of windows and devices: what can be captured, and what a capture sounds like (`snapshot-feedback.ts`,
+//! `window-snapshot-model.ts`). The dialogs are in `capture.rs`, the hotkey in `hotkey.rs`, what the device keeps of the
+//! user's choices in the settings.
 
 use std::io::Write as _;
 use std::sync::OnceLock;
 
 use ade_host::media::{CaptureSource, DeviceKind, MediaFile, MediaPermissions, MediaSources, Permission, PrivacyPane};
 use base64::Engine as _;
-use gpui_kit::{App, Image, ImageFormat};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use gpui_kit::{Image, ImageFormat};
 
-use crate::storage;
-
-const KEY: &str = "ade.snapshots.v1";
-const SHORTCUT: [&str; 2] = ["ShiftLeft", "ShiftRight"];
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Sound {
-    #[default]
-    SoftPop,
-    CameraShutter,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Preferences {
-    #[serde(rename = "snapShotEnabled")]
-    pub enabled: bool,
-    /// The two modifiers whose press together takes a snapshot, by the physical key.
-    #[serde(rename = "snapShotShortcut")]
-    pub shortcut: [String; 2],
-    #[serde(rename = "snapShotIncludeAccessibility")]
-    pub include_accessibility: bool,
-    #[serde(rename = "snapShotPlaySound")]
-    pub play_sound: bool,
-    #[serde(rename = "snapShotSound")]
-    pub sound: Sound,
-    #[serde(rename = "snapShotFlash")]
-    pub flash: bool,
-    #[serde(rename = "snapShotAnimations")]
-    pub animations: bool,
-}
-
-/// Whether `code` names a modifier on one side of the keyboard.
-pub fn is_modifier(code: &str) -> bool {
-    let key = code.strip_suffix("Left").or(code.strip_suffix("Right"));
-    key.is_some_and(|key| matches!(key, "Shift" | "Control" | "Alt" | "Meta"))
-}
-
-impl Preferences {
-    /// Field by field: what is not there or not of its kind takes its default, and a pair that cannot be a shortcut
-    /// turns the hotkey off.
-    fn read(saved: &Value) -> Preferences {
-        let pair: Option<[String; 2]> = serde_json::from_value(saved["snapShotShortcut"].clone()).ok();
-        let pair = pair.filter(|[first, second]| first != second && is_modifier(first) && is_modifier(second));
-        let not_off = |name: &str| saved[name] != Value::Bool(false);
-        Preferences {
-            enabled: saved["snapShotEnabled"] == Value::Bool(true) && pair.is_some(),
-            shortcut: pair.unwrap_or_else(|| SHORTCUT.map(Into::into)),
-            include_accessibility: not_off("snapShotIncludeAccessibility"),
-            play_sound: not_off("snapShotPlaySound"),
-            sound: serde_json::from_value(saved["snapShotSound"].clone()).unwrap_or_default(),
-            flash: not_off("snapShotFlash"),
-            animations: not_off("snapShotAnimations"),
-        }
-    }
-}
-
-pub fn preferences(cx: &App) -> Preferences {
-    Preferences::read(&storage::load(KEY, cx).unwrap_or_default())
-}
-
-pub fn update_preferences(change: impl FnOnce(&mut Preferences), cx: &mut App) -> Preferences {
-    let mut next = preferences(cx);
-    change(&mut next);
-    storage::save(KEY, &next, cx);
-    next
-}
+use crate::ui::settings::snapshots::{Snapshots, Sound};
 
 const RATE: u32 = 48_000;
 
@@ -118,14 +50,14 @@ pub fn told_test(line: &str) -> bool {
 }
 
 /// Plays the cue for a capture the user just asked for, once. A result or an error plays nothing.
-pub fn play(preferences: &Preferences) {
-    if !preferences.play_sound {
+pub fn play(preferences: &Snapshots) {
+    if !preferences.snap_shot_play_sound {
         return;
     }
     // The system's player takes a file; one of each sound is made in a run and stays until the system clears its
     // temporary files.
     static FILES: [OnceLock<Option<std::path::PathBuf>>; 2] = [OnceLock::new(), OnceLock::new()];
-    let sound = preferences.sound;
+    let sound = preferences.snap_shot_sound;
     let samples = cue(sound);
     let loudest = samples.iter().fold(0f32, |most, sample| most.max(sample.abs()));
     if told_test(&format!("sound {} {loudest}", samples.len() as u32 * 1000 / RATE)) {
@@ -208,43 +140,8 @@ pub fn permission_hint(permissions: &MediaPermissions) -> Option<(PrivacyPane, &
 #[cfg(test)]
 pub mod tests {
     use ade_host::media::{DeviceSource, WindowSource};
-    use gpui_kit::TestAppContext;
-    use serde_json::json;
 
     use super::*;
-
-    #[gpui_kit::test]
-    fn the_choices_are_independent_and_an_unknown_sound_is_ignored(cx: &mut TestAppContext) {
-        crate::host::tests::host(cx, |_| {});
-        cx.update(|cx| {
-            let defaults = preferences(cx);
-            assert_eq!(
-                serde_json::to_value(&defaults).unwrap(),
-                json!({
-                    "snapShotEnabled": false,
-                    "snapShotShortcut": ["ShiftLeft", "ShiftRight"],
-                    "snapShotIncludeAccessibility": true,
-                    "snapShotPlaySound": true,
-                    "snapShotSound": "soft-pop",
-                    "snapShotFlash": true,
-                    "snapShotAnimations": true,
-                })
-            );
-            let changed = update_preferences(|next| (next.sound, next.play_sound, next.flash) = (Sound::CameraShutter, false, false), cx);
-            assert_eq!(preferences(cx), changed);
-            assert_eq!(changed, Preferences { sound: Sound::CameraShutter, play_sound: false, flash: false, ..defaults.clone() });
-            storage::set(KEY, r#"{"snapShotSound":"unknown"}"#, cx);
-            assert_eq!(preferences(cx), defaults);
-        });
-    }
-
-    #[test]
-    fn invalid_saved_shortcuts_cannot_activate_window_capture() {
-        for pair in [json!(null), json!(["MetaLeft", "MetaLeft"]), json!(["ShiftRight", "KeyA"]), json!(["ShiftLeft"]), json!(["ShiftLeft", ["MetaRight"]])] {
-            assert!(!Preferences::read(&json!({ "snapShotEnabled": true, "snapShotShortcut": pair })).enabled, "{pair}");
-        }
-        assert!(Preferences::read(&json!({ "snapShotEnabled": true, "snapShotShortcut": ["MetaLeft", "AltRight"] })).enabled);
-    }
 
     #[test]
     fn a_cue_is_short_and_never_loud() {
