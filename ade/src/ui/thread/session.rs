@@ -13,6 +13,7 @@ use ade_host::project_sources::CloneSnapshot;
 use ade_host::sidebar::views::sidebar_views_recover_folder;
 use ade_host::thread::{self as host_thread, RewindScope};
 use ade_host::window::SessionInfo;
+use gpui_kit::component::input::{MovePageDown, MovePageUp};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, InspectedPart, KeyDownEvent, Pixels, Render, Role, SharedString, Size as Area, Subscription, Task, Window, canvas, div, px, relative};
 
@@ -1038,6 +1039,15 @@ impl Thread {
 
     // Keys.
 
+    /// The message field would move its caret by a page and keep the key.
+    fn turn_page(&mut self, forward: bool, window: &Window, cx: &mut Context<Thread>) {
+        let in_field = self.ground.read(cx).field.as_ref().is_some_and(|field| field.is_focused(window));
+        if in_field && self.can_compose(cx) && self.served() {
+            cx.stop_propagation();
+            self.transcript.update(cx, |transcript, cx| transcript.scroll_page(forward, cx));
+        }
+    }
+
     /// The keys of the message field that move the transcript, once the field and its menus had them.
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Thread>) {
         self.hint = None;
@@ -1054,10 +1064,6 @@ impl Thread {
                 if !event.is_held {
                     transcript.update(cx, |transcript, cx| transcript.toggle_details(cx));
                 }
-            }
-            "pageup" | "pagedown" if !keys.modified() => {
-                cx.stop_propagation();
-                transcript.update(cx, |transcript, cx| transcript.scroll_page(key.key == "pagedown", cx));
             }
             "down" if keys.alt && !keys.control && !keys.shift && !keys.platform => {
                 cx.stop_propagation();
@@ -1548,6 +1554,9 @@ impl Render for Thread {
         let inset = if self.lane { px(0.) } else { px(self.window.read(cx).inset) };
         let name = if self.lane { format!("lane-{}", self.id) } else { "chat".into() };
         let ground = div().id(if self.lane { "lane" } else { "chat" }).data("testid", name).data("thread", &self.id).relative().size_full().track_focus(&self.focus).on_key_down(cx.listener(Self::key));
+        let ground = ground
+            .capture_action(cx.listener(|this, _: &MovePageUp, window, cx| this.turn_page(false, window, cx)))
+            .capture_action(cx.listener(|this, _: &MovePageDown, window, cx| this.turn_page(true, window, cx)));
         if let Some(interface) = self.interface(window, cx) {
             return ground.pr(inset).child(interface);
         }
