@@ -137,6 +137,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             let running = task::spawn(async move { commands::invoke(app, &label, &command, args).await });
             cx.background_spawn(async move { reply(running.await.unwrap_or_else(|error| Err(format!("the command ended early: {error}")))) }).detach();
         }
+        Some("entities") => reply(Ok(json!(cx.entity_count()))),
         Some("windows") => reply(Ok(json!(host::labels(cx)))),
         Some("pid") => reply(Ok(json!(std::process::id()))),
         Some("close") => reply(in_window(&label.clone(), cx, |window, cx| host::press_close(&label, window, cx)).map(|()| Value::Null)),
