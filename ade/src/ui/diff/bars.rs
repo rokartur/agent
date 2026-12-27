@@ -28,7 +28,11 @@ fn quiet(id: &'static str) -> Button {
 
 /// "name (branch) [worktree] · 3", as a checkout is listed.
 fn checkout_name(checkout: &CheckoutInfo) -> String {
-    let branch = if checkout.detached || checkout.branch.is_empty() { "detached" } else { &checkout.branch };
+    let branch = match (checkout.detached, checkout.branch.as_str()) {
+        (true, _) => "detached",
+        (_, "") => "HEAD",
+        (_, branch) => branch,
+    };
     let count = if checkout.changed_count > 0 { format!(" · {}", checkout.changed_count) } else { String::new() };
     format!("{} ({branch}){}{count}", checkout.repo_name, if checkout.linked { " [worktree]" } else { "" })
 }
@@ -258,7 +262,7 @@ impl Diff {
                     diff.choose(diff.mode, diff.scope.clone(), Some(value.to_string()), cx);
                 });
             };
-            small_pick("checkout", "Repository checkout", own, choices, change, cx).max_w(px(208.))
+            small_pick("checkout", "Repository checkout", own, choices, change, cx).h(px(26.)).min_h(px(26.)).max_w(px(208.))
         });
         let badge = |ground| div().flex_none().rounded(radius::SM).px(px(6.)).py(px(2.)).font_weight(FontWeight::MEDIUM).bg(ground);
         let branch: SharedString = if snapshot.branch.is_empty() { "HEAD".into() } else { snapshot.branch.clone().into() };
