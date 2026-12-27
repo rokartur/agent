@@ -69,7 +69,7 @@ pub struct Levels {
     pub off: bool,
 }
 
-pub fn levels(levels: Levels, choose: impl Fn(usize, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
+pub fn levels(levels: Levels, choose: impl Fn(usize, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> base::RadioGroup {
     let (choose, of) = (Rc::new(choose), levels.levels.len());
     let cards = levels.levels.into_iter().enumerate().map(|(at, (title, about, more))| {
         let choose = choose.clone();
@@ -94,7 +94,7 @@ pub fn copy_line(cx: &App) -> Div {
 }
 
 /// The sign-ins that wait, each with the button that opens it for the owner's answer.
-pub fn pending_list(pending: &[PendingView], now: u64, review: impl Fn(&str, &mut Window, &mut App) + 'static, cx: &App) -> impl IntoElement + use<> {
+pub fn pending_list(pending: &[PendingView], now: u64, review: impl Fn(&str, &mut Window, &mut App) + 'static, cx: &App) -> Stateful<Div> {
     let review = Rc::new(review);
     let listed = pending.iter().map(|waiting| {
         let (id, review) = (waiting.id.clone(), review.clone());

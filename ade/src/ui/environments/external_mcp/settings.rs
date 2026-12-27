@@ -319,8 +319,7 @@ pub fn notice(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let mcp = view(cx);
     // The window draws again as the sign-ins change: it holds no view of its own that would.
     let root = window.current_view();
-    let watched = window.use_keyed_state("external-mcp-notice", cx, |_, cx| cx.observe(&*mcp, move |_, _, cx| cx.notify(root)));
-    let _ = watched;
+    window.use_keyed_state("external-mcp-notice", cx, |_, cx| cx.observe(&*mcp, move |_, _, cx| App::notify(cx, root)));
     let pending = &mcp.data(cx)?.pending;
     let line = notice_line(pending);
     (!line.is_empty()).then(|| {

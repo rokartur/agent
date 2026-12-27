@@ -6,7 +6,7 @@ use std::time::Duration;
 use ade_host::onboarding::ProjectScan;
 use gpui_kit::base::{Root, TestSupportExt as _};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, ElementId, Entity, TestAppContext, px, size};
+use gpui_kit::{AnyWindowHandle, ElementId, SharedString, TestAppContext, size};
 
 use super::model::tests::{DAY, NOW, candidate};
 use super::projects::Projects;
