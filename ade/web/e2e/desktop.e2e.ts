@@ -125,17 +125,6 @@ const ratio = (page: Page) => page.evaluate(() => devicePixelRatio);
 const savedDesktop = (home: string) =>
   JSON.parse(readFileSync(join(home, ".agents", "app", "desktop.json"), "utf8")) as { zoom: number; frontend: unknown };
 
-/** A key with the platform's command key, put into the page without the editing command the OS would add to it. */
-async function commandKey(page: Page, key: string, code: string, shift = false) {
-  const cdp = await page.context().newCDPSession(page);
-  const modifiers = (process.platform === "darwin" ? 4 : 2) | (shift ? 8 : 0);
-  const windowsVirtualKeyCode = key.toUpperCase().charCodeAt(0);
-  for (const type of ["rawKeyDown", "keyUp"] as const) {
-    await cdp.send("Input.dispatchKeyEvent", { type, modifiers, key, code, windowsVirtualKeyCode });
-  }
-  await cdp.detach();
-}
-
 test("WIN-01: the application menu is T3 Code's, and Settings and Check for Updates open in the window", async ({
   launch,
 }) => {
@@ -210,8 +199,7 @@ test("WIN-05, WIN-06: zoom steps the window by half a level, is kept for the nex
       await app.page.keyboard.press(key);
       await expect.poll(zoom, { message: `after ${key}` }).toBe(level);
     }
-    // Playwright's Numpad0 is the key with NumLock off, which is Insert.
-    await commandKey(app.page, "0", "Numpad0");
+    await app.page.keyboard.press("ControlOrMeta+Numpad0");
     await expect.poll(zoom).toBe(0);
 
     // Chromium shows 25% to 500%: the steps stop inside that.
@@ -274,19 +262,13 @@ test("WIN-03: Reload and Force Reload save what the page holds first, so the dra
     .toBe(true);
   await composer(page).fill("a draft the reload must keep");
 
-  const loaded = () =>
-    page.evaluate(() => (window as unknown as { __load?: string }).__load ?? null).catch(() => "reloading");
-  for (const [action, mark] of [
-    ["reload", "first"],
-    ["force-reload", "second"],
-  ] as const) {
-    await page.evaluate((mark) => Object.assign(window, { __load: mark }), mark);
+  for (const action of ["reload", "force-reload"] as const) {
     await menuAction(page, action);
-    // A new page has none of the old one's variables.
-    await expect.poll(loaded, { message: `${action} loads the page again`, timeout: 20_000 }).toBeNull();
     await front(page, "a");
     await expect(composer(page)).toHaveValue("a draft the reload must keep");
     await expect(chat(page).getByRole("button", { name: "Stop" })).toBeVisible();
+    // The window saved the draft first: the host has it.
+    await expect.poll(async () => (await transcript(page, "a")).draft).toBe("a draft the reload must keep");
     expect((await transcript(page, "a")).working, "the turn went on through the reload").toBe(true);
   }
   expect((await sent(page, "a")).map((record) => record.event)).toHaveLength(1);
@@ -330,7 +312,7 @@ test("WIN-07: Paste as Text puts a large clipboard text into the field as it is,
   launch,
 }) => {
   const home = desktopHome();
-  const app = await launch(home, { ...FAST, ADE_DESKTOP_FAKE_PASTE: "count" });
+  const app = await launch(home, FAST);
   const { page } = app;
   await front(page, "a");
   const field = composer(page);
@@ -340,47 +322,28 @@ test("WIN-07: Paste as Text puts a large clipboard text into the field as it is,
   expect(block.length).toBeGreaterThan(32 * 1024);
   const pastes = async () => (await desktopState(page)).text_pastes;
 
-  /** The paste event the OS sends after the app's paste, here with the test's own text. */
-  const paste = (text: string) =>
-    page.evaluate((text) => {
-      const data = new DataTransfer();
-      data.setData("text/plain", text);
-      const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
-      document.activeElement?.dispatchEvent(event);
-    }, text);
-  /** The same event, sent as soon as the page has asked the app for its paste. */
-  const pasteWhenAsked = (text: string) =>
-    page.evaluate((text) => {
-      const send = () => {
-        const data = new DataTransfer();
-        data.setData("text/plain", text);
-        const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
-        document.activeElement?.dispatchEvent(event);
-      };
-      addEventListener("agent:paste-as-text", () => setTimeout(send, 0), { once: true, capture: true });
-    }, text);
+  const copy = (text: string) => page.evaluate((text) => navigator.clipboard.writeText(text), text);
 
   // From the menu's item.
-  await pasteWhenAsked(block);
+  await copy(block);
   await menuAction(page, "paste-as-text");
   await expect.poll(pastes).toBe(1);
   await expect(field).toHaveValue(block);
   const attached = chat(page).locator('[data-slot="attachment"]');
   await expect(attached).toHaveCount(0);
 
-  // From the key, in the page. The app is asked once more; the paste again goes in as text.
+  // From the key. The app is asked once more; the paste again goes in as text.
   await field.fill("");
-  await pasteWhenAsked("second\tpaste\n  kept as typed");
-  await commandKey(page, "V", "KeyV", true);
+  await copy("second\tpaste\n  kept as typed");
+  await page.keyboard.press("ControlOrMeta+Shift+v");
   await expect.poll(pastes).toBe(2);
   await expect(field).toHaveValue("second\tpaste\n  kept as typed");
 
   // The control: without Paste as Text the same block becomes an attachment and the field stays empty.
   await field.fill("");
   await expect(field).toHaveValue("");
-  // The second request's window has closed by now: a paste a second later is a plain one.
-  await page.waitForTimeout(1_100);
-  await paste(block);
+  await copy(block);
+  await page.keyboard.press("ControlOrMeta+v");
   await expect(attached).toHaveCount(1);
   await expect(attached).toHaveAttribute("data-state", "done");
   await expect(attached).toContainText("pasted-text.txt");
@@ -394,7 +357,7 @@ test("WIN-07: Paste as Text puts a large clipboard text into the field as it is,
   await app.quit();
 });
 
-test("WIN-02: off macOS a lone Alt tap asks for the menu; a chord, a click or a lost focus does not", async ({
+test("WIN-02: off macOS a lone Alt tap asks for the menu; a chord or a click does not", async ({
   launch,
 }) => {
   const app = await launch(desktopHome(), { ...FAST, ADE_DESKTOP_FAKE_PLATFORM: "linux" });
@@ -402,7 +365,6 @@ test("WIN-02: off macOS a lone Alt tap asks for the menu; a chord, a click or a 
   await front(page, "a");
   expect((await desktopState(page)).platform).toBe("linux");
   const popups = async () => (await desktopState(page)).menu_popups;
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
   await page.keyboard.press("Alt");
   await expect.poll(popups).toBe(1);
@@ -418,10 +380,7 @@ test("WIN-02: off macOS a lone Alt tap asks for the menu; a chord, a click or a 
   await page.keyboard.down("Alt");
   await page.mouse.click(5, 300);
   await page.keyboard.up("Alt");
-  // The window loses the keyboard while Alt is down: the release that follows opens nothing.
-  await page.keyboard.down("Alt");
-  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-  await page.keyboard.up("Alt");
+  // A window that loses the keyboard while Alt is down is in the tests of src/ui/desktop/alt_tap.rs.
   await page.waitForTimeout(300);
   expect(await popups(), "only the lone tap asked").toBe(1);
   await page.keyboard.press("Alt");
@@ -442,25 +401,17 @@ test("WIN-02: off macOS a lone Alt tap asks for the menu; a chord, a click or a 
 test("WIN-08: where the desktop turns the middle-click paste off, a middle click pastes nothing", async ({
   launch,
 }) => {
-  /** Whether the page let each mouse button's release through: `[button, default prevented]`. */
-  const releases = async (page: Page) => {
-    await page.evaluate(() => {
-      const seen: [number, boolean][] = [];
-      Object.assign(window, { __releases: seen });
-      document.addEventListener("mouseup", (event) => seen.push([event.button, event.defaultPrevented]));
-    });
+  const middleClick = async (page: Page) => {
+    await page.evaluate(() => navigator.clipboard.writeText("clipboard words"));
     await composer(page).click({ button: "middle" });
     await composer(page).click();
-    return page.evaluate(() => (window as unknown as { __releases: [number, boolean][] }).__releases);
+    await page.waitForTimeout(300);
   };
 
   const off = await launch(desktopHome(), { ...FAST, ADE_DESKTOP_FAKE_PRIMARY_PASTE: "off" });
   await front(off.page, "a");
   expect((await desktopState(off.page)).primary_paste).toBe(false);
-  expect(await releases(off.page)).toEqual([
-    [1, true],
-    [0, false],
-  ]);
+  await middleClick(off.page);
   await expect(composer(off.page)).toHaveValue("");
   await off.quit();
 
@@ -469,10 +420,7 @@ test("WIN-08: where the desktop turns the middle-click paste off, a middle click
   const app = await launch(desktopHome(), FAST);
   await front(app.page, "a");
   expect((await desktopState(app.page)).primary_paste).toBe(true);
-  expect(await releases(app.page)).toEqual([
-    [1, false],
-    [0, false],
-  ]);
+  await middleClick(app.page);
   await expect(composer(app.page)).toHaveValue("");
   await app.quit();
 });

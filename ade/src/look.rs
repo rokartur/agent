@@ -185,7 +185,7 @@ pub struct Look {
     pub terminal: Font,
     accent_text: String,
     /// The View menu's size of the whole interface, 1 is the actual one.
-    zoom: f32,
+    pub zoom: f32,
 }
 
 impl Global for Look {}

@@ -183,6 +183,11 @@ pub struct Desktop {
 }
 
 impl Desktop {
+    /// The platform the window behaves for: this one, or the one a test asks for.
+    pub fn platform(&self) -> Platform {
+        self.env.harness.platform.unwrap_or_else(Platform::current)
+    }
+
     /// `args` and `cwd` are this launch's: its links wait for the page.
     pub fn new(env: Env, args: &[String], cwd: &Path) -> Desktop {
         let settings = Arc::new(Settings::open(env.root.join("desktop.json")));
@@ -498,7 +503,7 @@ pub struct DesktopState {
     platform: Platform,
     /// 0 is the actual size; one step is half a level, and the size is 1.2 to the power of the level.
     zoom: f64,
-    /// A development run: its frontend is the dev server's, not a bundled one.
+    /// The interface comes from a development server. It never does: it is part of the app.
     development: bool,
     /// Whether a middle click may paste the selection; false only where the desktop turns that off.
     pub primary_paste: bool,
@@ -523,9 +528,9 @@ pub async fn desktop_state(app: AppHandle, webview: Window) -> Result<DesktopSta
         let zoom = *desktop.zoom.lock().unwrap();
         let _ = webview.act(WindowAct::Zoom(ZOOM_BASE.powf(zoom)));
         DesktopState {
-            platform: desktop.env.harness.platform.unwrap_or_else(Platform::current),
+            platform: desktop.platform(),
             zoom,
-            development: cfg!(debug_assertions),
+            development: false,
             primary_paste: desktop.primary_paste.enabled(),
             menu: menu::outline(&application_menu(webview.app_handle())),
             menu_popups: desktop.menu_popups.load(Ordering::Relaxed),

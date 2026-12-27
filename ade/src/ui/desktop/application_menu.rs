@@ -1,7 +1,7 @@
 //! What every window of the app does for the shell around it (`DesktopPopout` in `desktop-shell.tsx`, `desktop-paste.ts`):
 //! "Paste as Text", the application menu off macOS, and the wait for a quiet moment of the star prompt.
 
-use ade_host::desktop::menu::Item;
+use ade_host::desktop::menu::{Item, Platform};
 use ade_host::desktop::{Desktop, application_menu, desktop_menu_popup, desktop_paste_text, menu_event};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Keystroke, KeyDownEvent, Modifiers, MouseDownEvent, ScrollWheelEvent, Stateful, Subscription, Window, canvas, point, px};
@@ -22,7 +22,7 @@ pub fn listens(root: Stateful<Div>, window: &mut Window, cx: &mut App) -> Statef
         .on_action(|_: &OpenApplicationMenu, window, cx| open(window, cx))
         .capture_any_mouse_down(|_, _, cx| star::touched(cx))
         .capture_key_down(|_, _, cx| star::touched(cx));
-    if cfg!(target_os = "macos") {
+    if host::app(cx).try_state::<Desktop>().is_none_or(|desktop| desktop.platform() == Platform::Macos) {
         return root;
     }
     let tap = window.use_keyed_state("alt-tap", cx, |_, _| AltTap::default());
@@ -44,9 +44,7 @@ pub fn listens(root: Stateful<Div>, window: &mut Window, cx: &mut App) -> Statef
             });
         },
     );
-    if !window.is_window_active() {
-        tap.update(cx, |tap, _| tap.reset());
-    }
+    tap.update(cx, |tap, _| tap.active(window.is_window_active()));
     root.capture_key_down(move |event: &KeyDownEvent, _, cx| keys.update(cx, |tap, _| tap.key_down(&event.keystroke.key)))
         .capture_key_up(move |event, _, cx| up.update(cx, |tap, _| tap.key_up(&event.keystroke.key)))
         .on_modifiers_changed(move |event, window, cx| {

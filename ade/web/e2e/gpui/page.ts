@@ -47,6 +47,7 @@ const KEYS: Record<string, string> = {
   minus: "-",
   numpadadd: "+",
   numpadsubtract: "-",
+  numpad0: "0",
 };
 const MODIFIERS: Record<string, string> = {
   control: "ctrl",

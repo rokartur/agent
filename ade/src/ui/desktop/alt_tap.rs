@@ -14,6 +14,7 @@ pub struct AltTap {
     held: HashSet<String>,
     armed: bool,
     was: Modifiers,
+    active: bool,
 }
 
 impl AltTap {
@@ -41,9 +42,13 @@ impl AltTap {
         self.armed = false;
     }
 
-    /// Key releases that happen while unfocused never arrive.
-    pub fn reset(&mut self) {
-        *self = AltTap::default();
+    /// Whether the window has the keyboard. The releases of keys let go of elsewhere never arrive, so what was held is
+    /// forgotten when it goes.
+    pub fn active(&mut self, now: bool) {
+        if self.active && !now {
+            *self = AltTap::default();
+        }
+        self.active = now;
     }
 }
 
@@ -90,9 +95,10 @@ mod tests {
     #[test]
     fn losing_the_focus_disarms_and_forgets_the_held_keys() {
         let mut tap = AltTap::default();
+        tap.active(true);
         tap.modifiers(Modifiers::alt());
         tap.key_down("tab");
-        tap.reset();
+        tap.active(false);
         assert!(!tap.modifiers(Modifiers::none()));
         tap.modifiers(Modifiers::alt());
         assert!(tap.modifiers(Modifiers::none()));
