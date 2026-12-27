@@ -5,7 +5,7 @@ import { paintedTheme } from "./theme";
 // Usage reads real files: the Agent CLI's journals under `~/.agents/sessions`, its price catalog under
 // `~/.agents/cache`, and the ADE session logs. Every test seeds those on a home of its own and drives the page, so a
 // figure on screen is checked against the records that made it.
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./gpui/axe";
 import type { Locator, Page } from "@playwright/test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

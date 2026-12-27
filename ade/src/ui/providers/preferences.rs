@@ -327,7 +327,7 @@ fn routing_list(order: bool, data: &Value, off: bool, window: &mut Window, cx: &
     let listed = if rows.is_empty() {
         div().min_h(px(40.)).child(muted("No matching models.", cx)).into_any_element()
     } else {
-        div().min_h(px(40.)).child(long_list("routing", rows.len(), ROW, most, draw, window, cx).name(labels[usize::from(second)])).into_any_element()
+        div().min_h(px(40.)).child(long_list("routing", Role::ListBox, rows.len(), ROW, most, draw, window, cx).name(labels[usize::from(second)])).into_any_element()
     };
     let step = |up: bool, label: &'static str, end: usize| {
         let shift = shift.clone();

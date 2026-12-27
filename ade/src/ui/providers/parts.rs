@@ -138,8 +138,9 @@ pub fn line(children: impl IntoIterator<Item = AnyElement>) -> Div {
 }
 
 /// A list of `count` rows of `height` px each, up to `most` px high, which draws those in view and five beside them.
+/// The rows of a `ListBox` are its options.
 pub fn long_list(
-    id: &'static str, count: usize, height: f32, most: f32, row: impl Fn(usize, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App,
+    id: &'static str, role: Role, count: usize, height: f32, most: f32, row: impl Fn(usize, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App,
 ) -> ScrollArea {
     let handle = window.use_keyed_state(ElementId::Name(format!("{id} place").into()), cx, |_, _| ScrollHandle::new()).read(cx).clone();
     let (total, view) = (count as f32 * height, (count as f32 * height).min(most));
@@ -147,9 +148,12 @@ pub fn long_list(
     let first = ((top / height) as usize).saturating_sub(5);
     let last = count.min(((top + view) / height).ceil() as usize + 5);
     let rows: Vec<_> = (first..last)
-        .map(|at| div().id(at).role(Role::ListItem).absolute().left_0().right_0().top(px(at as f32 * height)).h(px(height)).child(row(at, window, cx)))
+        .map(|at| {
+            let place = div().id(at).when(role == Role::List, |place| place.role(Role::ListItem));
+            place.absolute().left_0().right_0().top(px(at as f32 * height)).h(px(height)).child(row(at, window, cx))
+        })
         .collect();
-    ScrollArea::plain(id, ScrollbarAxis::Vertical).track_scroll(&handle).h(px(view)).child(div().relative().flex_none().h(px(total)).children(rows))
+    ScrollArea::plain(id, ScrollbarAxis::Vertical).track_scroll(&handle).h(px(view)).child(div().id("list").role(role).relative().flex_none().h(px(total)).children(rows))
 }
 
 /// Brings the row `at` of the [`long_list`] of these sizes into view whenever it is another one than before.

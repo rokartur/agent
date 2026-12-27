@@ -526,6 +526,9 @@ fn tree(window: &Window, cx: &App) -> Value {
                 if let Some(size) = node.size_of_set() {
                     value["of"] = size.into();
                 }
+                if let Some(rows) = node.row_count() {
+                    value["rows"] = rows.into();
+                }
             }
             value
         })

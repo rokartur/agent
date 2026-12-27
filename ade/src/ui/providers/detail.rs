@@ -339,7 +339,7 @@ impl Providers {
         if models.len() >= VIRTUAL_FROM {
             let (border, line, ground) = (fade(look(cx).border, 0.6), fade(look(cx).border, 0.5), look(cx).surface);
             let row = |at: usize, _: &mut Window, cx: &mut App| div().h_full().border_b_1().border_color(line).child(model_row(at, &models[at], cx)).into_any_element();
-            let list = long_list("models", models.len(), 56., 382., row, window, cx).name("Models");
+            let list = long_list("models", Role::List, models.len(), 56., 382., row, window, cx).name("Models");
             part = part.child(div().overflow_hidden().rounded(radius::XL).border_1().border_color(border).bg(ground).child(list));
         } else if !models.is_empty() {
             let rows = models.iter().enumerate().map(|(at, model)| model_row(at, model, cx)).collect();

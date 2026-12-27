@@ -229,6 +229,8 @@ export class Node {
         return text(raw.place);
       case "aria-setsize":
         return text(raw.of);
+      case "aria-rowcount":
+        return text(raw.rows);
       case "aria-valuenow":
         return text(raw.now);
       case "aria-valuemin":
