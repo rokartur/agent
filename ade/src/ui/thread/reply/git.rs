@@ -407,7 +407,7 @@ impl Render for Git {
                 let words = match &self.preview.words {
                     None if self.preview.error.is_none() => status("git-reading", "Reading diff…").m_auto().text_color(secondary).into_any_element(),
                     // Long lines are not folded; the pane moves sideways too.
-                    words => pane("git-patch", true, &self.patch.0, &self.patch.1, window, cx, mono(cx).data("tag", "pre").p(px(16.)).whitespace_nowrap().child(selectable("git-patch-text", plain(words.clone().unwrap_or_default())))).flex_1().into_any_element(),
+                    words => pane("git-patch", true, &self.patch.0, &self.patch.1, window, cx, mono(cx).p(px(16.)).whitespace_nowrap().child(selectable("git-patch-text", plain(words.clone().unwrap_or_default())))).flex_1().into_any_element(),
                 };
                 div().id("git-diff").role(Role::Region).aria_label(format!("Diff for {path}")).flex_1().min_w_0().min_h_0().flex().flex_col().child(head).child(words).into_any_element()
             }

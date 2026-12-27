@@ -58,7 +58,7 @@ impl Sidebar {
         let field = self.search.clone();
         let inside =
             kit::Input::new(&self.search).appearance(false).bordered(false).focus_bordered(false).role(Role::SearchInput).aria_label(tr("Search threads", cx)).p_0().pl(px(28.)).h(px(28.)).text_size(px(14.)).line_height(px(21.));
-        text(div().id("search"), 500, 14., 21.)
+        text(div().id("search").data("field", ""), 500, 14., 21.)
             .relative()
             .flex()
             .items_center()
