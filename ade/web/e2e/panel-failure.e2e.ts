@@ -11,6 +11,7 @@ import {
   frontendState,
   menuAction,
 } from "./desktop-fixtures";
+import type { App as NativeApp } from "./gpui/app";
 
 test("WIN-25: a failed panel is recoverable while drafts and the native frontend menu stay available", async ({
   launch,
@@ -18,20 +19,11 @@ test("WIN-25: a failed panel is recoverable while drafts and the native frontend
   const home = desktopHome();
   const app = await launch(home, { ...FAST, AGENT_FEATURE_FLAGS: "phones" });
   const { page } = app;
+  const driver = (app.browser as unknown as { native: NativeApp }).native;
   await front(page, "a");
   await composer(page).fill("Keep this draft during recovery.");
-  // Fail only the creation of a new Device panel, including React's own immediate retry.
-  // Leave the shell, error view and all existing panels unaffected.
-  const restore = await page.evaluateHandle(() => {
-    const original = Element.prototype.setAttribute;
-    Element.prototype.setAttribute = function (name, value) {
-      if (name === "data-testid" && value === "device") throw new Error("Fixture device view failed");
-      return original.call(this, name, value);
-    };
-    return () => {
-      Element.prototype.setAttribute = original;
-    };
-  });
+  // Fail only the drawing of the Device panel. Leave the window, the error view and all existing panels unaffected.
+  await driver.request("fail", { view: "device", message: "Fixture device view failed" });
   const toggle = page.getByRole("button", { name: "Right panel", exact: true });
   if ((await toggle.getAttribute("aria-pressed")) === "false") await toggle.click();
   await page.getByRole("button", { name: "New panel tab", exact: true }).click();
@@ -51,8 +43,7 @@ test("WIN-25: a failed panel is recoverable while drafts and the native frontend
   await menuAction(page, "restore-frontend");
   await expect.poll(async () => (await frontendState(page)).saved).toBeNull();
   await expect(failure).toBeVisible();
-  await restore.evaluate((reset) => reset());
-  await restore.dispose();
+  await driver.request("fail");
   await failure.getByRole("button", { name: "Try again" }).click();
   await expect(failure).toHaveCount(0);
   await expect(page.getByTestId("device")).toBeVisible();

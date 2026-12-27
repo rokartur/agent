@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Locator } from "@playwright/test";
 import { expect, invoke, newHome, readIndex, seedIndex, type Launch } from "./app";
 import { storedBlobs } from "./media-fixtures";
-import { attentionTest as test, byAttention } from "./sidebar-helpers";
+import { attentionTest as test } from "./sidebar-helpers";
 import { paintedTheme } from "./theme";
 
 const session = (cwd: string, id: string, updated: number, more: Record<string, unknown> = {}) => ({
@@ -456,7 +456,6 @@ test("BAR-27: pull request cards follow device style and both shelves keep their
       // The window's page was loaded anew here; the app starts anew.
       await quit();
       ({ page, quit } = await launch(home));
-      await byAttention(page);
       await expect(row()).toBeVisible();
     };
     await style(true);

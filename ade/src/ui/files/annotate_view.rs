@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable as _, Font, FontWeight, Hsla, KeyDownEvent, LineCap, LineJoin, MouseButton, MouseDownEvent, PathBuilder,
+    AnyElement, App, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable as _, Font, FontWeight, Hsla, KeyDownEvent, Keystroke, LineCap, LineJoin, MouseButton, MouseDownEvent, PathBuilder,
     PathStyle, Pixels, Point, RenderImage, Rgba, Role, SharedString, StrokeOptions, Subscription, SvgRenderer, SvgSize, Task, TextRun, Window, base, canvas, div, img, point, px, size,
 };
 
@@ -17,8 +17,9 @@ use super::kind::extension;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
 use crate::ui::icons::icon;
+use crate::ui::keys;
 use crate::ui::kit::button::{Button, Variant};
-use crate::ui::kit::dialog::{Dialog, Handle, Header, Initial, body};
+use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::{focus_ring, focus_visible, press, tooltip};
 
 const NAMES: [&str; 6] = ["Accent", "Red", "Amber", "Green", "White", "Black"];
@@ -82,6 +83,7 @@ struct Annotate {
     dialog: Option<Handle>,
     done: Done,
     _working: Task<()>,
+    _keys: Subscription,
 }
 
 impl Annotate {
@@ -205,7 +207,7 @@ impl Annotate {
         }
         (self.saving, self.error) = (true, None);
         cx.notify();
-        let (picture, shapes, accent, svg) = (picture.clone(), self.history.shapes.clone(), look(cx).accent, cx.svg_renderer());
+        let (picture, shapes, accent, svg) = (picture.clone(), self.history.shapes.clone(), look(cx).system_accent, cx.svg_renderer());
         let marked = cx.background_spawn(async move { mark(&picture, &shapes, accent, svg) });
         self._working = cx.spawn_in(window, async move |this, cx| {
             let marked = marked.await;
@@ -229,28 +231,33 @@ impl Annotate {
         cx.notify();
     }
 
-    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Annotate>) {
-        // Without a picture the tools are off, and their keys with them. In a label the keys are text.
-        if self.natural().is_none() || self.label.is_some() || self.saving {
-            return;
+    /// A key pressed in the dialog, before a control in it or the dialog has it; false leaves it to them.
+    fn key(&mut self, stroke: &Keystroke, window: &mut Window, cx: &mut Context<Annotate>) -> bool {
+        let modifiers = stroke.modifiers;
+        if stroke.key == "escape" && !modifiers.modified() && self.focus.is_focused(window) {
+            if let Some(dialog) = self.dialog.clone() {
+                window.defer(cx, move |window, cx| dialog.escape(window, cx));
+            }
+            return true;
         }
-        let keys = &event.keystroke;
-        let modifiers = keys.modifiers;
-        if (modifiers.platform || modifiers.control) && !modifiers.shift && keys.key == "z" {
+        // Without a picture the tools are off, and their keys with them. In a label the keys are text.
+        if self.natural().is_none() || self.label.is_some() || self.saving || !self.focus.contains_focused(window, cx) {
+            return false;
+        }
+        if (modifiers.platform || modifiers.control) && !modifiers.shift && stroke.key == "z" {
             self.undo(cx);
         } else if modifiers.platform || modifiers.control || modifiers.alt {
-            return;
-        } else if keys.key == "enter" && self.focus.is_focused(window) {
+            return false;
+        } else if stroke.key == "enter" && self.focus.is_focused(window) {
             // On a button it presses that one.
             self.finish(window, cx);
-        } else if let Some(tool) = Tool::of_key(&keys.key) {
+        } else if let Some(tool) = Tool::of_key(&stroke.key) {
             self.tool = tool;
             cx.notify();
         } else {
-            return;
+            return false;
         }
-        cx.stop_propagation();
-        window.prevent_default();
+        true
     }
 
     fn toolbar(&self, window: &mut Window, cx: &mut Context<Annotate>) -> AnyElement {
@@ -270,7 +277,7 @@ impl Annotate {
                 )
             })
             .collect();
-        let accent = look(cx).accent;
+        let accent = look(cx).system_accent;
         let colors: Vec<_> = INKS
             .into_iter()
             .zip(NAMES)
@@ -321,7 +328,7 @@ impl Annotate {
         let wide = (f32::from(room.width) * 0.96).min(1152.) - 34.;
         let fit = (wide / width).min(f32::from(room.height) * 0.7 / height).min(1.);
         let shown = size(px(width * fit), px(height * fit));
-        let accent = look(cx).accent;
+        let accent = look(cx).system_accent;
         let shapes: Vec<Shape> = self.history.shapes.iter().chain(&self.draft).cloned().collect();
         let this = cx.weak_entity();
         let ink = canvas(
@@ -434,7 +441,8 @@ impl Square {
 fn draw(shape: &Shape, origin: Point<Pixels>, fit: f32, accent: Hsla, window: &mut Window, cx: &mut App) {
     let to = |place: At| origin + point(px(place.x * fit), px(place.y * fit));
     let ink = color(shape.ink, accent);
-    let line = |width: f32| PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions { line_width: width * fit, line_cap: LineCap::Round, line_join: LineJoin::Round, ..StrokeOptions::default() }));
+    let line =
+        |width: f32| PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions { line_width: width * fit, line_cap: LineCap::Round, line_join: LineJoin::Round, ..StrokeOptions::default() }));
     let mut paint = |path: PathBuilder| {
         if let Ok(path) = path.build() {
             window.paint_path(path, ink);
@@ -567,16 +575,7 @@ impl Render for Annotate {
             Some(Err(error)) => line("failed", Role::Alert, error).into_any_element(),
             Some(Ok(picture)) => self.stage(&picture, window, cx),
         };
-        body()
-            .id("annotate")
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key))
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(toolbar)
-            .children(self.error.clone().map(|error| line("error", Role::Alert, error)))
-            .child(content)
+        body().id("annotate").flex().flex_col().gap(px(12.)).child(toolbar).children(self.error.clone().map(|error| line("error", Role::Alert, error))).child(content)
     }
 }
 
@@ -603,6 +602,12 @@ pub fn annotate(name: String, bytes: Vec<u8>, done: impl Fn(String, Vec<u8>, &mu
                 cx.notify();
             });
         });
+        let (this, own) = (cx.weak_entity(), window.window_handle());
+        let heard = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() == own && !keys::taken(cx) && this.update(cx, |view, cx| view.key(&event.keystroke, window, cx)).unwrap_or(false) {
+                keys::take(cx);
+            }
+        });
         Annotate {
             name: name.clone(),
             picture: None,
@@ -619,6 +624,7 @@ pub fn annotate(name: String, bytes: Vec<u8>, done: impl Fn(String, Vec<u8>, &mu
             dialog: None,
             done: Rc::new(done),
             _working: opening,
+            _keys: heard,
         }
     });
     let (shown, asked, focus) = (view.clone(), view.clone(), view.read(cx).focus.clone());
@@ -629,7 +635,7 @@ pub fn annotate(name: String, bytes: Vec<u8>, done: impl Fn(String, Vec<u8>, &mu
         div().child(Header::new(dialog).title(title.clone()).description(description)).child(shown.clone())
     })
     .name(label)
-    .initial_focus(Initial::This(focus))
+    .holds_focus(&focus)
     .on_ask(move |_, window, cx| {
         asked.update(cx, |view, cx| {
             if view.label.is_some() {
@@ -639,7 +645,7 @@ pub fn annotate(name: String, bytes: Vec<u8>, done: impl Fn(String, Vec<u8>, &mu
             !view.saving
         })
     })
-    .w_auto()
+    .w(px(1152.))
     .max_w((window.viewport_size().width * 0.96).min(px(1152.)))
     .open(window, cx);
     view.update(cx, |view, _| view.dialog = Some(dialog));
@@ -673,7 +679,10 @@ mod tests {
         let copy = image::load_from_memory(&png).unwrap().to_rgba8();
         assert_eq!(copy.dimensions(), (320, 200));
         let color = |x, y| copy.get_pixel(x, y).0;
-        assert_eq!([color(160, 100), color(128, 50), color(160, 150), color(4, 4), color(160, 170)], [[239, 68, 68, 255], [34, 197, 94, 255], [10, 132, 255, 255], [32, 96, 160, 255], [32, 96, 160, 255]]);
+        assert_eq!(
+            [color(160, 100), color(128, 50), color(160, 150), color(4, 4), color(160, 170)],
+            [[239, 68, 68, 255], [34, 197, 94, 255], [10, 132, 255, 255], [32, 96, 160, 255], [32, 96, 160, 255]]
+        );
         // The label is there.
         assert!((20..100).any(|x| (10..32).any(|y| color(x, y) == [255, 255, 255, 255])));
     }

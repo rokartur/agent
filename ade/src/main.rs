@@ -9,6 +9,7 @@ mod a11y;
 mod badge;
 mod bench;
 mod broadcast;
+mod chooser;
 mod clipboard;
 #[cfg(feature = "driver")]
 mod e2e;
@@ -62,10 +63,6 @@ fn main() {
         unsafe { std::env::set_var("HOME", home.path()) };
     }
     let root = ade_host::root();
-    #[cfg(target_os = "macos")]
-    if ui::appearance::smooths(&root) {
-        antialias();
-    }
     let store = match ade_host::prepare(&root, &args, bench) {
         Ok(store) => Ok(store),
         Err(Refused::Elsewhere) => return,
@@ -74,11 +71,14 @@ fn main() {
     };
     let (host, requests) = shell::app();
     let app = application().with_assets(ui::icons::Icons);
-    // Before `run`: a link that launches the app arrives before its window exists.
-    let linked = host.clone();
+    // Before `run`: a link that launches the app arrives before the host is ready for it, and waits here until then.
+    let early = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (linked, waiting) = (host.clone(), early.clone());
     app.on_open_urls(move |urls| {
         if linked.try_state::<desktop::Desktop>().is_some() {
             desktop::deliver(&linked, &urls, std::path::Path::new("/"));
+        } else {
+            waiting.borrow_mut().extend(urls);
         }
     });
     let raised = host.clone();
@@ -89,6 +89,7 @@ fn main() {
         dock_icon();
         // Linux and Windows post notifications under this identity; macOS takes the bundle's.
         cx.set_app_identity(shell::IDENTIFIER, PRODUCT);
+        ui::failure::install(cx);
         a11y::follow_reduced_motion(cx);
         storage::install((!bench).then_some(root.as_path()), cx);
         prefs::install(cx);
@@ -102,31 +103,23 @@ fn main() {
                     eprintln!("ade: {error}");
                     exit(1);
                 }
+                let early = early.take();
+                if !early.is_empty() {
+                    desktop::deliver(&host, &early, std::path::Path::new("/"));
+                }
                 if asked == Some(bench::Bench::Start) {
                     bench::first_frame(started, cx);
                 }
             }
             Err(error) => {
                 eprintln!("ade: {error}");
+                #[cfg(feature = "driver")]
+                e2e::listen(cx);
                 recovery::open(cx);
             }
         }
     });
     drop(bench_home);
-}
-
-/// `-webkit-font-smoothing: antialiased`: glyphs keep their weight instead of being thickened. For this run alone.
-#[cfg(target_os = "macos")]
-fn antialias() {
-    use objc2::runtime::AnyObject;
-    use objc2_foundation::{NSArgumentDomain, NSMutableDictionary, NSNumber, NSString, NSUserDefaults, ns_string};
-    let defaults = NSUserDefaults::standardUserDefaults();
-    // SAFETY: the domain's name is a constant of Foundation, and a number is a property list value.
-    unsafe {
-        let domain: objc2::rc::Retained<NSMutableDictionary<NSString, AnyObject>> = NSMutableDictionary::dictionaryWithDictionary(&defaults.volatileDomainForName(NSArgumentDomain));
-        domain.insert(ns_string!("AppleFontSmoothing"), &*NSNumber::new_i32(0));
-        defaults.setVolatileDomain_forName(&domain, NSArgumentDomain);
-    }
 }
 
 /// A bare `target/*/ade` has no bundle to take its Dock icon from; build.rs compiles Agent.app's when actool is installed.

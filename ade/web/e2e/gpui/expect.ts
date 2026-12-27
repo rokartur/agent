@@ -46,7 +46,10 @@ const value = (got: string | null | undefined, wanted: unknown): Check => ({
 type Matcher = (nodes: Node[], ...args: never[]) => Check;
 
 const ELEMENT: Record<string, Matcher> = {
-  toBeVisible: single((node) => ({ pass: node.visible, got: node.visible ? "visible" : "hidden" })),
+  toBeVisible: (nodes, options?: { visible?: boolean }) => {
+    const wanted = options?.visible ?? true;
+    return single((node) => ({ pass: node.visible === wanted, got: node.visible ? "visible" : "hidden" }), !wanted)(nodes);
+  },
   toBeHidden: single((node) => ({ pass: !node.visible, got: node.visible ? "visible" : "hidden" }), true),
   toBeAttached: (nodes, options?: { attached?: boolean }) => ({
     pass: nodes.length > 0 === (options?.attached ?? true),
@@ -57,12 +60,14 @@ const ELEMENT: Record<string, Matcher> = {
     texts(
       nodes,
       wanted,
-      (node, one) => equals(node.text, one, options?.ignoreCase) || equals(node.spaced, one, options?.ignoreCase),
+      (node, one) => equals(node.text, one, options?.ignoreCase) || equals(node.spaced, one, options?.ignoreCase) ||
+        // The lines of an editor were elements of their own, whose text a page joins.
+        equals(node.text.replaceAll("\n", ""), one, options?.ignoreCase),
       true,
     ),
   toContainText: (nodes, wanted: Match | Match[]) => texts(nodes, wanted, containsText, false),
   toHaveValue: single((node) => ({ pass: false, got: node })),
-  toBeFocused: single((node) => ({ pass: !!node.raw.focused, got: node.raw.focused ? "focused" : "not focused" })),
+  toBeFocused: single((node) => ({ pass: node.focused, got: node.focused ? "focused" : "not focused" })),
   toBeDisabled: single((node) => ({ pass: node.disabled, got: node.disabled ? "disabled" : "enabled" })),
   toBeEnabled: single((node) => ({ pass: !node.disabled, got: node.disabled ? "disabled" : "enabled" })),
   toBeEditable: single((node) => ({
@@ -89,7 +94,12 @@ function matcher(name: string, args: unknown[]): ((nodes: Node[]) => Check) | nu
         ),
       );
     case "toHaveJSProperty":
-      // The one the tests ask for: how wide the pixels of a picture are.
+      // The two the tests ask for: how far a progress bar is, and how wide the pixels of a picture are.
+      if (args[0] === "value")
+        return single((node) => {
+          const now = node.attribute("aria-valuenow");
+          return { pass: now !== null && Math.abs(Number(now) - Number(args[1])) < 1e-6, got: now };
+        });
       if (args[0] !== "naturalWidth") return null;
       return single((node) => {
         const width = node.attribute("natural-width");
@@ -165,8 +175,10 @@ function element(locator: Locator, settings: Settings, negated: boolean): unknow
 }
 
 function window(page: Page, settings: Settings): unknown {
+  const title = () => playwright.poll(() => page.title(), settings);
   return {
-    toHaveTitle: (title: Match) => playwright.poll(() => page.title(), settings).toMatch(title),
+    toHaveTitle: (wanted: Match) => title().toMatch(wanted),
+    not: { toHaveTitle: (wanted: Match) => title().not.toMatch(wanted) },
   };
 }
 

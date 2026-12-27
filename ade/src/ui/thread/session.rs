@@ -30,6 +30,7 @@ use super::prose::readable;
 use super::transcript::{Act, Can, LANE, Transcript};
 use super::{clone, earlier};
 use crate::live::LiveEvent;
+use crate::look::elements::{self, Hook};
 use crate::look::{ChatWidth, fade, look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::composer::Composer;
@@ -40,7 +41,7 @@ use crate::ui::kit::dialog::{self, Dialog, Handle, Header};
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::nav::{self, Go, OpenFile, Page, Shown};
 use crate::ui::navigation::is_scratch;
-use crate::ui::tabs::{Ask, Status, TabContent};
+use crate::ui::tabs::{self, Ask, Status, TabContent};
 use crate::ui::appearance::backdrop;
 use crate::ui::diagnostics::{model::is_triage_prompt, triage};
 use crate::ui::environments::linked::{self, LinkRequests, LinkedCall};
@@ -163,7 +164,7 @@ fn live_region(id: &'static str, count: usize, words: SharedString) -> impl Into
     let told = undrawn(words.to_string());
     // The turn's status is one for a page's reader too; what its details say is only said.
     let role = if id == "said" { Role::Status } else { Role::Label };
-    let region = div().id((id, count)).data(id, "").role(role).absolute().size_0().a11y_synthetic_children(move |builder| {
+    let region = div().id((id, count)).data(id, "").role(role).absolute().size(px(1.)).overflow_hidden().a11y_synthetic_children(move |builder| {
         let node = builder.parent_node();
         node.set_value(words.to_string());
         node.set_live(gpui_kit::accesskit::Live::Polite);
@@ -209,6 +210,8 @@ pub struct Thread {
     /// The offer to go on elsewhere, and other computers that ask to be let in: they hear the host all the time.
     proposal: Entity<MoveProposal>,
     requests: Entity<LinkRequests>,
+    /// What the plugins of the session's agent say, for as long as the thread is attached.
+    plugins: Entity<super::plugins::Plugins>,
     handoff: Option<(bool, Entity<Handoff>)>,
     clones: Held<Vec<CloneSnapshot>>,
     offline_folded: bool,
@@ -231,6 +234,7 @@ pub struct Thread {
 impl Thread {
     pub fn new(session: String, lane: bool, window: &mut Window, cx: &mut Context<Thread>) -> Thread {
         let conversation = conversation(&session, cx);
+        conversation.update(cx, |conversation, cx| conversation.opened(cx));
         let transcript = cx.new(|cx| Transcript::new(conversation.clone(), window, cx));
         let ground = ground(&session, lane, window, cx);
         let sessions = data::sessions(cx);
@@ -271,8 +275,10 @@ impl Thread {
         let view = ipc::new_id();
         let turn = Turn::of(&conversation.read(cx).shown);
         let ended = conversation.read(cx).shown.ended;
+        let plugins = super::plugins::Plugins::of(&session, cx);
         let mut thread = Thread {
             id: session,
+            plugins,
             lane,
             view,
             info: None,
@@ -350,7 +356,8 @@ impl Thread {
             self.show_session(false, window, cx);
         }
         if let Some(seen) = self.conversation.read(cx).last(cx) {
-            let id = self.id.clone();
+            let (id, live) = (self.id.clone(), self.conversation.read(cx).live.clone());
+            live.update(cx, |live, _| live.saw(seen));
             host::blocking(move |app| host_thread::mark_seen(app.state(), id, seen), cx).detach();
         }
     }
@@ -556,6 +563,8 @@ impl Thread {
             panel: self.panel(cx),
         };
         self.ground.update(cx, |ground, cx| ground.set(state, cx));
+        let fed = facts.served && self.left.is_none() && !blocked && !self.private() && self.info.as_ref().is_some_and(|info| info.remote_host.is_none());
+        self.plugins.update(cx, |plugins, cx| plugins.feed(fed, cx));
         self.now.update(cx, |now, cx| now.set_connected(connected, cx));
         let reasons = self.reasons(cx);
         let free = |reason: fn(&BranchOptions) -> &String| reasons.as_ref().is_none_or(|reasons| reason(reasons).is_empty());
@@ -869,8 +878,9 @@ impl Thread {
                         this.composer = None;
                         this.facts = None;
                         this.reload(cx);
+                        // Closing tells this view so, which is being changed here.
                         if let Some((_, dialog)) = shown {
-                            dialog.close(window, cx);
+                            window.defer(cx, move |window, cx| dialog.close(window, cx));
                         }
                         this.notice = result.into();
                     }
@@ -893,7 +903,7 @@ impl Thread {
     fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Thread>) {
         match act {
             Act::Link { url, modified } => self.open(&url, modified, window, cx),
-            Act::Browser(url) => nav::go(Go::Browser { url: Some(url), remember: true }, window, cx),
+            Act::Browser(url) => nav::go(Go::Browser { url: Some(url), remember: false }, window, cx),
             Act::Outside(url) => self.open_outside(url, cx),
             Act::Watch(call) => linked::watch(LinkedCall { environment: call.environment, session: call.session }, window, cx),
             Act::Edit(text) => self.wish(Wish::Edit(text), cx),
@@ -1101,24 +1111,6 @@ impl Thread {
         true
     }
 
-    /// F6: the transcript and the message field are an area each.
-    fn area(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Thread>) -> bool {
-        let list = self.transcript.focus_handle(cx);
-        let field = self.ground.read(cx).field.clone().or_else(|| self.composer.as_ref().map(|composer| composer.focus_handle(cx)));
-        let stops: Vec<FocusHandle> = [(!self.blank(cx)).then_some(list), field].into_iter().flatten().collect();
-        let inside = self.composer.as_ref().is_some_and(|composer| composer.focus_handle(cx).contains_focused(window, cx));
-        let at = stops.iter().position(|stop| stop.contains_focused(window, cx)).or_else(|| inside.then(|| stops.len() - 1));
-        let to = match (at, forward) {
-            (None, true) => Some(0),
-            (None, false) => stops.len().checked_sub(1),
-            (Some(at), true) => Some(at + 1),
-            (Some(at), false) => at.checked_sub(1),
-        };
-        let Some(stop) = to.and_then(|to| stops.get(to)) else { return false };
-        stop.focus(window, cx);
-        true
-    }
-
     // An agent with an interface of its own.
 
     fn restart(&mut self, chat: bool, window: &mut Window, cx: &mut Context<Thread>) {
@@ -1186,11 +1178,18 @@ impl TabContent for Thread {
         Some(self.status.clone())
     }
 
+    /// The transcript and the composer.
+    fn areas(&self, cx: &App) -> Vec<tabs::Area> {
+        let field = self.ground.read(cx).field.clone();
+        let composer = self.composer.as_ref().map(|composer| composer.focus_handle(cx)).or(field.clone());
+        let list = (!self.blank(cx)).then(|| self.transcript.focus_handle(cx)).map(|list| tabs::Area { first: Some(list.clone()), within: list });
+        list.into_iter().chain(composer.map(|within| tabs::Area { within, first: field })).collect()
+    }
+
     fn ask(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match ask {
             Ask::Insert(insert) => self.wish(Wish::Insert(insert), cx),
             Ask::Focus => self.wish(Wish::Focus, cx),
-            Ask::Area(forward) => return self.area(forward, window, cx),
             Ask::Command(command) => return self.command(&command, window, cx),
             _ => return false,
         }
@@ -1236,6 +1235,8 @@ impl Thread {
             .on_click(|_, window, cx| nav::go(Go::Page(Page::Projects), window, cx));
         let project = crate::ui::kit::tooltip::tip(project, info.folder.clone().into());
         div()
+            .id("welcome")
+            .data("class", "welcome")
             .flex()
             .flex_col()
             .items_center()
@@ -1243,7 +1244,7 @@ impl Thread {
             .mx_auto()
             .mb(px(18.))
             .w(width)
-            .child(text(div(), 400, 30., 36.).id("welcome").role(Role::Heading).w_full().text_center().child("What should we work on?"))
+            .child(text(div(), 400, 30., 36.).id("question").role(Role::Heading).aria_level(1).w_full().text_center().child("What should we work on?"))
             .child(project)
             .into_any_element()
     }
@@ -1261,8 +1262,8 @@ impl Thread {
                 this.log_open = Some(!open);
                 cx.notify();
             }));
-            let lines = open.then(|| text(div(), 400, 12., 16.).my(px(4.)).font_family(crate::look::mono_family(cx)).child(readable("setup-lines", facts.log.join("\n"))));
-            div().child(head).children(lines)
+            let lines = open.then(|| text(div(), 400, 12., 16.).id("setup-text").data("tag", "pre").my(px(4.)).font_family(crate::look::mono_family(cx)).child(readable("setup-lines", facts.log.join("\n"))));
+            div().id("setup-details").data("tag", "details").child(head).children(lines)
         });
         let skip = (blocked && !self.missing() && setup != "missing").then(|| small("skip-setup", "Continue without setup", Variant::Secondary).on_click(cx.listener(|this, _, window, cx| this.resume_setup(window, cx))));
         let section = text(div(), 400, 14., 20.)
@@ -1341,6 +1342,12 @@ impl Thread {
         }
         self.problem = SharedString::default();
         let (path, cancels) = (clone.path.clone(), clone.cancels);
+        if discard {
+            // Without the clone nothing holds the messages that wait, and they must not go to an empty checkout.
+            let others = self.sessions.data(cx).into_iter().flat_map(|list| list.iter()).filter(|session| session.project == path).map(|session| session.id.clone());
+            let held: Vec<String> = others.chain([self.id.clone()]).collect();
+            held.iter().for_each(|id| crate::ui::composer::pause_queue(id, cx));
+        }
         let changed = host::call(
             move |app| async move {
                 use ade_host::project_sources::{project_clone_cancel, project_clone_discard, project_clone_retry};
@@ -1553,6 +1560,11 @@ impl Render for Thread {
         let served = self.served();
 
         let mut top: Vec<AnyElement> = self.head.iter().map(|head| slot(head.clone().into_any_element()).into_any_element()).collect();
+        if !self.lane {
+            // The page's heading, for a screen reader alone.
+            let title = session.as_ref().map(|session| session.title.clone()).filter(|title| !title.is_empty()).unwrap_or_else(|| "Agent".into());
+            top.push(div().id("name").role(Role::Heading).aria_level(1).aria_label(title).absolute().size(px(1.)).into_any_element());
+        }
         top.push(live_region("said", self.said.ended * 8 + self.said.status as usize, self.said.text.into()).into_any_element());
         top.push(live_region("turn-detail", self.spoken.0, self.spoken.1.clone()).into_any_element());
         top.extend(self.setup(window, cx));
@@ -1619,9 +1631,8 @@ impl Render for Thread {
         }
         let backdrop = blank.then(|| backdrop::behind(column, inset, window, cx)).flatten();
         let ends = (tall - px(340.)).clamp(px(0.), px(100.));
-        ground.child(self.measure(cx)).children(backdrop).child(
-            div().relative().size_full().pr(inset).flex().flex_col().when(blank, |body| body.justify_center().pb(ends)).children(top).child(transcript).children(under),
-        ).children(self.composer.as_ref().map(|_| crate::ui::composer::parts::drop_zone(&self.id, cx)))
+        let body = div().data("class", "chat-body").data("empty", blank).relative().size_full().pr(inset).flex().flex_col().when(blank, |body| body.justify_center().pb(ends)).children(backdrop).children(top).child(transcript).children(under);
+        ground.child(self.measure(cx)).child(elements::hook(body, Hook::Chat, cx)).children(self.composer.as_ref().map(|_| crate::ui::composer::parts::drop_zone(&self.id, cx)))
     }
 }
 

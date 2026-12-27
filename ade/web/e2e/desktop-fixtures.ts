@@ -15,7 +15,7 @@ import type { Page } from "@playwright/test";
 import type { Action, CliCommandState_Serialize, DesktopState, FrontendState_Serialize } from "../src/desktop-bindings";
 import { desktopFrontendMiddleware, worktreeKey } from "../src/desktop-frontend-vite";
 import type { SessionInfo_Serialize, Transcript_Serialize } from "../src/bindings";
-import { expect, invoke, newHome, seedIndex, type Launch } from "./app";
+import { expect, invoke, NATIVE, newHome, seedIndex, type Launch } from "./app";
 import { Page as NativePage } from "./gpui/page";
 
 /** The fake agent answers in three chunks, at once. */
@@ -46,6 +46,9 @@ const shellWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
  * process the harness started is then the app itself, as its DevTools check asks.
  */
 export async function launchWith(launch: Launch, home: string, args: string[], env: Record<string, string> = {}) {
+  // The native harness passes them on. A script would lose its library too: macOS drops DYLD_ variables on the way
+  // through /bin/sh.
+  if (NATIVE) return launch(home, env, { args });
   const app = process.env.ADE_APP;
   if (!app) throw new Error("ADE_APP names the built app's executable");
   const script = join(home, "launch-with-arguments.sh");
@@ -78,6 +81,12 @@ export async function notice(page: Page, ...texts: string[]) {
 
 /** Waits for the workspace with session `id` in front. */
 export async function front(page: Page, id: string) {
+  // A maximized panel covers the chat, which the native app then does not draw; its window says whose session it is.
+  if (page instanceof NativePage) {
+    const workspace = page.locator("main#workspace");
+    await expect(workspace).toHaveAttribute("data-session-in-front", id, { timeout: 20_000 });
+    if ((await page.locator("[data-panel-mode]").getAttribute("data-panel-mode")) === "maximized") return;
+  }
   await expect(chat(page)).toHaveAttribute("data-thread", id, { timeout: 20_000 });
 }
 
@@ -281,21 +290,29 @@ export const frontendPage = (mark: string) =>
   `<script>const load = String(Math.random()).slice(2); addEventListener("message", (event) => {` +
   ` if (event.data === "agent-test:which") event.source.postMessage({ shows: ${JSON.stringify(mark)}, load }, "*"); });</script>`;
 
+/** What `expression` is in the custom frontend's own page; null while there is no such page or it does not answer. */
+export async function inFrame<T>(page: Page, expression: string): Promise<T | null> {
+  const native = page as unknown as NativePage;
+  const pages = await native.request<{ label: string }[]>("pages");
+  const frame = pages.find((one) => one.label.startsWith("custom-frontend-"));
+  if (!frame) return null;
+  const answer = await native
+    .request<{ result?: { value?: string } }>("call", {
+      page: frame.label,
+      method: "Runtime.evaluate",
+      params: { expression: `JSON.stringify(${expression})`, returnByValue: true },
+    })
+    .catch(() => null);
+  return JSON.parse(answer?.result?.value ?? "null") as T | null;
+}
+
 /** What the frame shows now: its page's mark and load number; null while no page of `frontendPage` answers in it. */
 export async function frameShows(page: Page) {
   if (page instanceof NativePage) {
-    const pages = await page.request<{ label: string }[]>("pages");
-    const frame = pages.find((one) => one.label.startsWith("custom-frontend-"));
-    if (!frame) return null;
-    const expression = 'JSON.stringify({ shows: document.title, load: typeof load === "string" ? load : "" })';
-    const answer = await page
-      .request<{ result?: { value?: string } }>("call", {
-        page: frame.label,
-        method: "Runtime.evaluate",
-        params: { expression, returnByValue: true },
-      })
-      .catch(() => null);
-    const shown = JSON.parse(answer?.result?.value ?? "null") as { shows: string; load: string } | null;
+    const shown = await inFrame<{ shows: string; load: string }>(
+      page,
+      '({ shows: document.title, load: typeof load === "string" ? load : "" })',
+    );
     return shown?.load ? shown : null;
   }
   return page.evaluate(

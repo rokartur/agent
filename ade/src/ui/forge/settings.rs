@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 
 use super::data;
 use super::model::is_web;
-use super::parts::{alert, boxed, labelled_check, pick, plain, sm, xs};
+use super::parts::{alert, beside, boxed, labelled_check, pick, plain, sm, xs};
 use crate::host;
 use crate::i18n::tr;
 use crate::look::{look, mono_family, text};
@@ -25,7 +25,7 @@ use crate::query::{self, Held};
 use crate::ui::data as shared;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::{Input, InputState};
-use crate::ui::kit::select::Choice;
+use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::textarea::Textarea;
 use crate::ui::kit::toast_stack::{self, Toast};
 
@@ -363,12 +363,12 @@ impl SourceControl {
     }
 
     /// A choice whose change is written at once.
-    fn choose(&self, id: impl Into<SharedString>, label: impl Into<SharedString>, value: String, choices: Vec<Choice>, change: impl Fn(&mut ForgeSettings, String) + 'static, cx: &mut Context<SourceControl>) -> AnyElement {
+    fn choose(&self, id: impl Into<SharedString>, label: impl Into<SharedString>, value: String, choices: Vec<Choice>, change: impl Fn(&mut ForgeSettings, String) + 'static, cx: &mut Context<SourceControl>) -> Select {
         let page = cx.weak_entity();
         let changed = move |value: &SharedString, _: &mut Window, cx: &mut App| {
             let _ = page.update(cx, |page, cx| page.change(|draft| change(draft, value.to_string()), cx));
         };
-        pick(id.into(), label, value, choices, changed).into_any_element()
+        pick(id.into(), label, value, choices, changed)
     }
 
     fn link(&self, id: impl Into<SharedString>, label: &'static str, url: &str, window: &mut Window, cx: &mut Context<SourceControl>) -> AnyElement {
@@ -441,18 +441,18 @@ impl SourceControl {
             }
             let choices = [Choice::new("", "The CLI's active account")].into_iter().chain(names.into_iter().map(|name| Choice::new(name.clone(), name))).collect();
             let edit = edit.clone();
-            fields = fields.child(self.choose(id("account"), format!("Account on {host}"), setting.account.clone(), choices, move |draft, account| edit(draft, &|setting| setting.account = account.clone()), cx));
+            fields = fields.child(div().flex().items_center().child(self.choose(id("account"), format!("Account on {host}"), setting.account.clone(), choices, move |draft, account| edit(draft, &|setting| setting.account = account.clone()), cx)));
         }
         let label = if provider == Provider::Bitbucket { "Bitbucket access token reference".to_string() } else { format!("Token reference for {host}") };
         let (show, apply) = reference(|setting| &mut setting.token);
         let (state, input) = self.line(id("token"), label, REFERENCE, true, show, apply, window, cx);
-        fields = fields.child(div().min_w(px(256.)).flex_1().child(input)).children(self.secret(&state, window, cx));
+        fields = fields.child(div().flex_none().w(px(256.)).child(input)).children(self.secret(&state, window, cx));
         if provider == Provider::Bitbucket {
             let (show, apply) = reference(|setting| &mut setting.email);
             let (_, email) = self.line(id("email"), "Atlassian email", "", true, show, apply, window, cx);
             let (show, apply) = reference(|setting| &mut setting.api_token);
             let (state, token) = self.line(id("api-token"), "Atlassian API token reference", REFERENCE, true, show, apply, window, cx);
-            fields = fields.child(email).child(token).children(self.secret(&state, window, cx));
+            fields = fields.child(beside(email)).child(beside(token)).children(self.secret(&state, window, cx));
             if let Some(status) = status.as_ref().filter(|status| is_web(&status.link)) {
                 fields = fields.child(self.link(id("create-token"), "Create an API token with the required scopes", &status.link, window, cx));
             }
@@ -522,7 +522,7 @@ impl SourceControl {
             .flex_wrap()
             .items_end()
             .gap(px(8.))
-            .child(div().flex_1().child(Input::new(&self.new_host, "Self-hosted host").labelled()))
+            .child(beside(Input::new(&self.new_host, "Self-hosted host")))
             .child(kind)
             .child(Button::new("add-host").variant(Variant::Secondary).label("Add host").disabled(empty).on_click(add));
         let error = error.map(|error| alert("hosts-error", error, cx));
@@ -546,7 +546,7 @@ impl SourceControl {
                 _ => WritingStyle::RepoConventions,
             }
         };
-        shown.push(self.choose("style", "Writing style", now.into(), choices(&styles), style, cx));
+        shown.push(self.choose("style", "Writing style", now.into(), choices(&styles), style, cx).w_full().into_any_element());
         let (_, model) = self.line("writer-model", "Writing model", "Use the agent’s default model", true, |draft| draft.writer_model.clone(), |draft, text| draft.writer_model = text.into(), window, cx);
         shown.push(model.into_any_element());
         if draft.writing_style == WritingStyle::Custom {
@@ -578,7 +578,7 @@ impl SourceControl {
             shown.push(self.check("pull-project", "Pull automatically in this project", on, own, window, cx));
         }
         let methods = [("", "The one last used in the repository"), ("squash", "Squash and merge"), ("merge", "Create a merge commit"), ("rebase", "Rebase and merge")];
-        shown.push(self.choose("merge-method", "Default merge method", draft.merge_method, choices(&methods), |draft, method| draft.merge_method = method, cx));
+        shown.push(self.choose("merge-method", "Default merge method", draft.merge_method, choices(&methods), |draft, method| draft.merge_method = method, cx).w_full().into_any_element());
         shown
     }
 
@@ -592,7 +592,7 @@ impl SourceControl {
             return shown;
         }
         let agent = reviewer(&draft.review_guide_model).0.to_string();
-        shown.push(self.choose("reviewer", "Review agent", agent, choices(&[("codex", "Codex"), ("claude", "Claude")]), |draft, agent| draft.review_guide_model = agent, cx));
+        shown.push(self.choose("reviewer", "Review agent", agent, choices(&[("codex", "Codex"), ("claude", "Claude")]), |draft, agent| draft.review_guide_model = agent, cx).w_full().into_any_element());
         let model = |draft: &mut ForgeSettings, text: &str| draft.review_guide_model = format!("{}:{text}", reviewer(&draft.review_guide_model).0);
         let (_, input) = self.line("review-model", "Review model", "Use the review agent’s default", true, |draft| reviewer(&draft.review_guide_model).1.into(), model, window, cx);
         shown.push(input.into_any_element());
@@ -619,7 +619,7 @@ impl SourceControl {
             let (_, name) = self.line(format!("linear-{at}-name"), "Workspace name", "", true, show, apply, window, cx);
             let (show, apply) = of(|linear| &mut linear.key, true);
             let (state, key) = self.line(format!("linear-{at}-key"), "Linear API key reference", REFERENCE, true, show, apply, window, cx);
-            let mut row = account(format!("linear-{at}")).child(name).child(div().min_w(px(256.)).flex_1().child(key)).children(self.secret(&state, window, cx));
+            let mut row = account(format!("linear-{at}")).child(beside(name)).child(div().flex_none().w(px(256.)).child(key)).children(self.secret(&state, window, cx));
             if !self.project.is_empty() {
                 let (shown, project) = (self.project.clone(), self.project.clone());
                 let show = move |draft: &ForgeSettings| draft.linear.get(at).and_then(|linear| linear.teams.get(&shown)).map(|teams| teams.join(", ")).unwrap_or_default();
@@ -629,7 +629,7 @@ impl SourceControl {
                     }
                 };
                 let (_, teams) = self.line(format!("linear-{at}-teams"), "Linear teams for this project", "ENG, OPS", false, show, apply, window, cx);
-                row = row.child(teams);
+                row = row.child(beside(teams));
             }
             rows.push(row.child(self.removes(format!("linear-{at}-remove"), move |draft| drop(draft.linear.remove(at)), cx)));
         }
@@ -656,7 +656,7 @@ impl SourceControl {
             let (_, email) = self.line(format!("jira-{at}-email"), "Jira email", "", true, show, apply, window, cx);
             let (show, apply) = of(|jira| &mut jira.token);
             let (state, token) = self.line(format!("jira-{at}-token"), "Jira API token reference", REFERENCE, true, show, apply, window, cx);
-            let mut row = account(format!("jira-{at}")).child(site).child(email).child(div().min_w(px(256.)).flex_1().child(token)).children(self.secret(&state, window, cx));
+            let mut row = account(format!("jira-{at}")).child(beside(site)).child(beside(email)).child(div().flex_none().w(px(256.)).child(token)).children(self.secret(&state, window, cx));
             if !self.project.is_empty() {
                 let (shown, project) = (self.project.clone(), self.project.clone());
                 let show = move |draft: &ForgeSettings| draft.jira.get(at).and_then(|jira| jira.projects.get(&shown)).map(|projects| projects.join(", ")).unwrap_or_default();
@@ -666,7 +666,7 @@ impl SourceControl {
                     }
                 };
                 let (_, projects) = self.line(format!("jira-{at}-projects"), "Jira projects for this project", "ENG, SUP", false, show, apply, window, cx);
-                row = row.child(projects);
+                row = row.child(beside(projects));
             }
             rows.push(row.child(self.removes(format!("jira-{at}-remove"), move |draft| drop(draft.jira.remove(at)), cx)));
         }
@@ -815,7 +815,7 @@ impl Render for AppLogin {
                 .child(div().id("told").role(Role::Status).child(tr("Enter this code on GitHub", cx)))
                 .child(
                     // A press takes the whole code, as selecting it did.
-                    div().id("code").aria_label(code.clone()).font_family(mono_family(cx)).font_weight(FontWeight::SEMIBOLD).cursor_text().on_click(move |_, _, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copied.to_string()))).child(code),
+                    div().id("code").aria_label(code.clone()).font_family(mono_family(cx)).cursor_text().on_click(move |_, _, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copied.to_string()))).child(code),
                 )
                 .child(Button::new("open").size_of(Size::Sm).label(tr("Open GitHub device sign-in", cx)).on_click(|_, window, cx| data::open_link("", "https://github.com/login/device", window, cx)));
         }

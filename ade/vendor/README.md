@@ -5,13 +5,13 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
 
 - text stands on the pixel row Blink gives it (`gpui-fast/src/text_system/line.rs`,
   `src/fast/glyphs.rs`), and halves of a pixel round up as there (`src/util.rs`);
-- layout keeps fractions of a pixel, to 1/64, through the whole tree, nested roots such as a list's rows too; only what
+- layout keeps fractions of a pixel, cut to 1/64 as Blink cuts them, line heights of text too, through the whole tree, nested roots such as a list's rows too; only what
   is painted snaps to whole pixels. An element is still given its snapped bounds, and one that lays out children of its
   own takes the exact ones from `Window::exact_bounds` (`src/util.rs`, `src/window.rs`, `src/element.rs`,
   `src/fast/taffy.rs`, `text.rs`, `retained.rs`, `splice.rs`, `src/elements/list.rs`, `uniform_list.rs`,
   `container_query.rs`);
 - `ListState::set_item_heights` says how high each row of a list will about be before it is drawn, and a jump past the
-  end over such rows is laid out back from the end (`src/elements/list.rs`, `src/fast/list_height_hint.rs`);
+  end over such rows is laid out back from the end (`src/elements/list.rs`, `src/fast/list_height_hint.rs`); `bounds_for_item` counts the padding above;
 - weight 500 of a macOS font is its medium face, not the regular one and 500 and 600 of the
   system font weigh exactly that (`gpui-fast-apple/src/fast/font_traits.rs`);
 - `.transition_colors(duration)` on an element with an id moves its background, border, text color and opacity to a new
@@ -21,6 +21,19 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
   (`gpui-fast/src/text_system/line_wrapper.rs`);
 - `App::cover_text` paints over parts of every line of text, for Broadcast mode
   (`gpui-fast/src/text_system/covered.rs`, `line.rs`);
+- `App::entity_count` counts what is alive (`gpui-fast/src/app.rs`);
+- `App::on_render_failure` draws something else for a view whose `render` panics (`gpui-fast/src/render_guard.rs`);
+- `.backdrop_blur(radius, saturation)` blurs what lies under an element, `backdrop-filter`, and its shadow is cut out
+  where the element stands (`gpui-fast/src/fast/backdrop.rs`, `src/style.rs`, `src/window.rs`,
+  `gpui-fast-apple/src/fast/backdrop.rs`, `fast/frame.rs`, `fast/rounded_clip.rs`, `src/metal_renderer.rs`,
+  `src/shaders.metal`). Only the Metal renderer does it: `blurs_backdrops()` says so;
+- an element can have an `outline`, a `picture` over its background color and, with `.style_last(…)`, a style over all
+  its others, as an `!important` rule is (`gpui-fast/src/fast/decoration.rs`, `src/style.rs`, `src/elements/div.rs`);
+- `TextSystem::set_thickens_glyphs` turns the smoothing that thickens glyphs on macOS on and off while the app runs
+  (`gpui-fast-apple/src/fast/text_system.rs`, `src/text_system.rs`);
+- `Window::set_interface_scale` draws a window's interface larger or smaller than the platform's pixels, as a browser
+  zooms a page; places and events are turned over where they pass between the two (`gpui-fast/src/fast/scaled.rs`,
+  `src/window.rs`, `src/platform.rs`, `src/fast/beyond_window`);
 - with nothing focused, keys and modifier changes go to the element with the key context `Body`, as a page's go to its
   body, not to the root of the tree above it (`gpui-fast/src/window.rs`, `src/key_dispatch.rs`);
 - `Window::inspect` records what a frame drew, and `.data(name, value)` names an element there, for the end to end tests (`gpui-fast/src/window/inspected.rs`,

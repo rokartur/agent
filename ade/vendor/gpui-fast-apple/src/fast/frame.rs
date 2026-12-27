@@ -19,7 +19,9 @@ impl MetalRenderer {
         viewport_size: Size<DevicePixels>,
         surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
     ) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
-        if scene.layers.frames.is_empty() {
+        // Agent's change: `encode_fast_batches` is what draws backdrops.
+        let backdrops = crate::fast::backdrop::has_backdrop(scene);
+        if scene.layers.frames.is_empty() && !backdrops {
             return self.draw_primitives_to_texture(
                 scene,
                 instance_bindings,
@@ -48,6 +50,7 @@ impl MetalRenderer {
                 alpha,
             },
             surface_textures,
+            backdrops,
         )?;
         Ok(command_buffer)
     }
@@ -63,6 +66,7 @@ impl MetalRenderer {
         command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
         clear: MTLClearColor,
         surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
+        backdrops: bool,
     ) -> Result<()> {
         let depth_texture = self.depth_texture_matching(texture)?;
         let encoder = new_command_encoder_for_texture(
@@ -73,17 +77,26 @@ impl MetalRenderer {
             clear,
         )?;
         crate::fast::rounded_clip::default_mask(&encoder);
+        // Agent's change: a backdrop needs a new pass, and what is under it drawn in order. So its scene goes the way
+        // of a rounded clip's: at one depth, without the pass that draws the opaque quads first.
+        let mut pass = crate::fast::backdrop::Pass {
+            encoder,
+            command_buffer,
+            texture,
+            depth: depth_texture,
+            whole: backdrops,
+        };
         let result = self.encode_fast_batches(
             scene,
             instance_bindings,
             writer,
             viewport_size,
-            &encoder,
+            &mut pass,
             &mut Vec::new(),
             surface_textures,
-            None,
+            backdrops.then_some(1.),
         );
-        encoder.endEncoding();
+        pass.encoder.endEncoding();
         result
     }
 
@@ -94,7 +107,7 @@ impl MetalRenderer {
         instance_bindings: &InstanceBindings,
         writer: &mut InstanceBufferWriter,
         viewport_size: Size<DevicePixels>,
-        command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+        pass: &mut crate::fast::backdrop::Pass,
         clips: &mut Vec<crate::fast::rounded_clip::Clip>,
         surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
         parent_depth: Option<f64>,
@@ -105,29 +118,44 @@ impl MetalRenderer {
         } else {
             quad_depth_scale(scene.quads.len())
         };
-        // SAFETY: Metal copies both values, which match every vertex shader's
-        // `GlobalInputIndex_ViewportSize` and `GlobalInputIndex_DepthScale` arguments.
-        unsafe {
-            command_encoder.setVertexBytes_length_atIndex(
-                ptr::NonNull::from(&viewport_size).cast(),
-                mem::size_of_val(&viewport_size),
-                GlobalInputIndex::ViewportSize as usize,
-            );
-            command_encoder.setVertexBytes_length_atIndex(
-                ptr::NonNull::from(&depth_scale).cast(),
-                mem::size_of_val(&depth_scale),
-                GlobalInputIndex::DepthScale as usize,
-            );
-        }
+        // Agent's change: the encoder is held by its own handle, for a backdrop puts another in the pass.
+        let mut encoder = pass.encoder.clone();
+        bind_frame(&encoder, viewport_size, depth_scale);
 
         if parent_depth.is_none() {
-            self.draw_opaque_quads(scene.quads.len(), instance_bindings, command_encoder);
+            self.draw_opaque_quads(scene.quads.len(), instance_bindings, &encoder);
         }
-        command_encoder.setDepthStencilState(Some(&self.depth_test_state));
+        encoder.setDepthStencilState(Some(&self.depth_test_state));
 
         let mut quad_cursor: u32 = 0;
         let mut path_tile_cursor = 0;
         for batch in scene.batches() {
+            if pass.whole {
+                let backdrops = crate::fast::backdrop::in_batch(scene, &batch);
+                for sprite in backdrops {
+                    let mut state = mem::take(&mut self.fast_backdrops);
+                    let drawn = state.draw(
+                        &self.device,
+                        || super::shader_library(&self.device),
+                        sprite,
+                        viewport_size,
+                        pass,
+                        |encoder| {
+                            encoder.setDepthStencilState(Some(&self.depth_test_state));
+                            crate::fast::rounded_clip::bind(encoder, clips, &self.device)
+                        },
+                    );
+                    self.fast_backdrops = state;
+                    encoder = pass.encoder.clone();
+                    drawn?;
+                    bind_frame(&encoder, viewport_size, depth_scale);
+                    encoder.setDepthStencilState(Some(&self.depth_test_state));
+                }
+                if !backdrops.is_empty() {
+                    continue;
+                }
+            }
+            let command_encoder = &*encoder;
             // Quad shaders assign each quad its own depth.
             // In every other batch type, the depth is fixed to the position of the quad cursor.
             let (znear, zfar) = if let Some(depth) = parent_depth {
@@ -180,19 +208,16 @@ impl MetalRenderer {
                         range.clone(),
                         writer,
                         viewport_size,
-                        command_encoder,
+                        pass,
                         clips,
                         surface_textures,
                         znear,
                     )? {
-                        // The nested scene used its own depth constants and tile runs.
-                        unsafe {
-                            command_encoder.setVertexBytes_length_atIndex(
-                                ptr::NonNull::from(&depth_scale).cast(),
-                                mem::size_of_val(&depth_scale),
-                                GlobalInputIndex::DepthScale as usize,
-                            );
-                        }
+                        // The nested scene used its own depth constants and tile runs, and with a backdrop its own
+                        // encoder.
+                        encoder = pass.encoder.clone();
+                        bind_frame(&encoder, viewport_size, depth_scale);
+                        encoder.setDepthStencilState(Some(&self.depth_test_state));
                         self.fast_layers.note_composited(scene);
                     } else {
                         self.draw_polychrome_sprites(
@@ -220,5 +245,27 @@ impl MetalRenderer {
         }
 
         Ok(())
+    }
+}
+
+/// What every vertex shader of a frame reads.
+fn bind_frame(
+    encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+    viewport_size: Size<DevicePixels>,
+    depth_scale: f32,
+) {
+    // SAFETY: Metal copies both values, which match every vertex shader's
+    // `GlobalInputIndex_ViewportSize` and `GlobalInputIndex_DepthScale` arguments.
+    unsafe {
+        encoder.setVertexBytes_length_atIndex(
+            ptr::NonNull::from(&viewport_size).cast(),
+            mem::size_of_val(&viewport_size),
+            GlobalInputIndex::ViewportSize as usize,
+        );
+        encoder.setVertexBytes_length_atIndex(
+            ptr::NonNull::from(&depth_scale).cast(),
+            mem::size_of_val(&depth_scale),
+            GlobalInputIndex::DepthScale as usize,
+        );
     }
 }

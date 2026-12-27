@@ -8,17 +8,21 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, HighlightStyle, InspectedPart, InspectorElementId, InteractiveText, LayoutId, Pixels, SharedString, StyledText, TextLayout, UnderlineStyle, Window, fill, px,
+    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Element, ElementId, GlobalElementId, HighlightStyle, InspectedPart, InspectorElementId, LayoutId, Pixels, Role, SharedString, StyledText, TextLayout, UnderlineStyle, Window, div, fill,
+    px,
 };
 
 use super::links::panel_links;
 use crate::look::{fade, look};
 use crate::prefs;
 use crate::ui::kit::markdown::{Markdown, image_source};
+use crate::ui::kit::{focus_ring, focus_visible};
 use crate::ui::kit::selectable::{self, Instead, Place, Selectable, Texts, selectable};
 
 /// What a click on a link does with its address.
 pub type OnLink = Rc<dyn Fn(&str, bool, &mut Window, &mut App)>;
+/// What another button than the first does on a link or, as told, on a picture's.
+pub type OnAux = Rc<dyn Fn(&str, bool, &ClickEvent, &mut Window, &mut App)>;
 
 /// What finding marks in a row: the query in lower case, and which of its matches there is the one shown.
 #[derive(Clone, Debug, PartialEq)]
@@ -149,7 +153,7 @@ pub fn spoken_at(drawn: &str, spoken: &str, index: usize) -> Option<usize> {
 
 /// Text as it was written, its line ends and blanks kept, wrapped where its place ends.
 pub fn plain(text: impl Into<SharedString>) -> Words {
-    Words { text: text.into(), before: "\n", links: None, runs: Vec::new(), drawn: None }
+    Words { text: text.into(), before: "\n", links: None, aux: None, runs: Vec::new(), found: Vec::new(), taps: Vec::new(), drawn: None }
 }
 
 /// Such a text with its web addresses as links, which `on_link` opens.
@@ -161,7 +165,11 @@ pub struct Words {
     text: SharedString,
     before: &'static str,
     links: Option<(ElementId, OnLink)>,
+    aux: Option<OnAux>,
     runs: Vec<(Range<usize>, HighlightStyle)>,
+    /// Its web addresses, and what takes their clicks and the focus over the text.
+    found: Vec<(Range<usize>, SharedString)>,
+    taps: Vec<AnyElement>,
     drawn: Option<(AnyElement, TextLayout)>,
 }
 
@@ -172,10 +180,35 @@ impl Words {
         self
     }
 
+    /// What the other buttons do on a link of it.
+    pub fn on_aux(mut self, on_aux: OnAux) -> Words {
+        self.aux = Some(on_aux);
+        self
+    }
+
     /// Parts of it in another style.
     pub fn styled(mut self, runs: Vec<(Range<usize>, HighlightStyle)>) -> Words {
         self.runs = runs;
         self
+    }
+
+    /// What takes the clicks and the focus of link `ix` over `bounds`; one that takes several lines is one link.
+    fn tap(&self, ix: usize, line: usize, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        let (_, on_link) = self.links.as_ref()?;
+        let (on_link, url) = (on_link.clone(), self.found[ix].1.clone());
+        let mut tap = div().id(SharedString::from(format!("link {ix} {line}"))).relative().size_full().cursor_pointer();
+        if line == 0 {
+            let focus = window.use_keyed_state(("link", ix), cx, |_, cx| cx.focus_handle().tab_stop(true)).read(cx).clone();
+            let ring = focus_visible(&focus, window).then(|| focus_ring(px(2.), 0., 2., cx));
+            tap = tap.track_focus(&focus).role(Role::Link).data("href", url.clone()).aria_label(url.clone()).children(ring);
+        }
+        if let Some(on_aux) = self.aux.clone() {
+            let url = url.clone();
+            tap = tap.on_aux_click(move |event, window, cx| on_aux(&url, false, event, window, cx));
+        }
+        let mut tap = tap.on_click(move |event, window, cx| on_link(&url, event.modifiers().secondary(cx), window, cx)).into_any_element();
+        tap.prepaint_as_root(bounds.origin, bounds.size.map(AvailableSpace::Definite), window, cx);
+        Some(tap)
     }
 }
 
@@ -184,7 +217,7 @@ impl Element for Words {
     type PrepaintState = Option<Place>;
 
     fn id(&self) -> Option<ElementId> {
-        None
+        self.links.as_ref().map(|(id, _)| id.clone())
     }
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
@@ -193,22 +226,16 @@ impl Element for Words {
 
     fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
         let mut runs = std::mem::take(&mut self.runs);
-        let links: Vec<(Range<usize>, SharedString)> = match &self.links {
+        self.found = match &self.links {
             Some(_) => panel_links(&self.text).into_iter().map(|(start, url)| (start..start + url.len(), url.to_string().into())).collect(),
             None => Vec::new(),
         };
         let underline = HighlightStyle { underline: Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false }), ..Default::default() };
-        runs.extend(links.iter().map(|(range, _)| (range.clone(), underline)));
+        runs.extend(self.found.iter().map(|(range, _)| (range.clone(), underline)));
         runs.sort_by_key(|(range, _)| range.start);
         let text = StyledText::new(self.text.clone()).with_highlights(runs);
         let layout = text.layout().clone();
-        let mut element = match self.links.take().filter(|_| !links.is_empty()) {
-            Some((id, on_link)) => {
-                let (ranges, urls): (Vec<_>, Vec<_>) = links.into_iter().unzip();
-                InteractiveText::new(id, text).on_click(ranges, move |ix, window, cx| on_link(&urls[ix], window.modifiers().secondary(cx), window, cx)).into_any_element()
-            }
-            None => text.into_any_element(),
-        };
+        let mut element = text.into_any_element();
         let id = element.request_layout(window, cx);
         self.drawn = Some((element, layout));
         (id, ())
@@ -217,8 +244,11 @@ impl Element for Words {
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Option<Place> {
         let (element, layout) = self.drawn.as_mut()?;
         element.prepaint(window, cx);
+        let layout = layout.clone();
+        let boxes: Vec<_> = self.found.iter().map(|(range, _)| selectable::lines(&layout, bounds, range.clone())).collect();
+        self.taps = boxes.into_iter().enumerate().flat_map(|(ix, boxes)| boxes.into_iter().enumerate().map(move |(line, bounds)| (ix, line, bounds))).filter_map(|(ix, line, bounds)| self.tap(ix, line, bounds, window, cx)).collect();
         selectable::separate(self.before);
-        selectable::add(self.text.clone(), layout.clone(), bounds, Instead::Same)
+        selectable::add(self.text.clone(), layout, bounds, Instead::Same)
     }
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), place: &mut Option<Place>, window: &mut Window, cx: &mut App) {
@@ -230,6 +260,9 @@ impl Element for Words {
             }
         }
         element.paint(window, cx);
+        for tap in &mut self.taps {
+            tap.paint(window, cx);
+        }
     }
 }
 

@@ -1,9 +1,11 @@
 //! Settings → SnapShots: the shortcut that takes a window's picture into a draft, what goes with it, and the permissions
 //! macOS asks for (`settings-snapshots.tsx`); the preferences are the ones of `snapshot-feedback.ts`, in the same place.
 
+use std::cell::RefCell;
+
 use ade_host::media::{MediaPermissions, Permission, PrivacyPane, media_open_privacy, media_permissions};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, FocusHandle, SharedString, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, FocusHandle, SharedString, Subscription, Task, Window, div, px};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::Place;
@@ -120,23 +122,57 @@ fn down(flags: u64) -> Vec<&'static str> {
     MODIFIERS.iter().filter(|(bit, _)| flags & bit != 0).map(|(_, name)| *name).collect()
 }
 
-/// The modifier keys that are down in the event under way.
-#[cfg(target_os = "macos")]
-fn down_now() -> Vec<&'static str> {
-    use objc2_app_kit::NSApplication;
-    let app = objc2_foundation::MainThreadMarker::new().map(NSApplication::sharedApplication);
-    app.and_then(|app| app.currentEvent()).map(|event| down(event.modifierFlags().0 as u64)).unwrap_or_default()
+thread_local! {
+    /// Who records: it hears which modifier keys are down each time one goes down or up.
+    static HEARD: RefCell<Option<async_channel::Sender<Vec<&'static str>>>> = const { RefCell::new(None) };
+}
+
+fn tell(down: Vec<&'static str>) {
+    HEARD.with_borrow(|heard| {
+        if let Some(heard) = heard {
+            let _ = heard.try_send(down);
+        }
+    });
+}
+
+/// The modifier keys a test holds down, by their places.
+#[cfg(feature = "driver")]
+pub fn held(places: &[&str]) {
+    tell(MODIFIERS.iter().map(|(_, name)| *name).filter(|name| places.contains(name)).collect());
+}
+
+/// Listens for the modifier keys from now on, for as long as the app runs. gpui tells a window only that Shift is down:
+/// not which one, and nothing when the other joins it.
+#[cfg(all(target_os = "macos", not(test)))]
+fn listen() {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use objc2_app_kit::NSEvent;
+    const FLAGS_CHANGED: u64 = 1 << 12;
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let monitor = block2::RcBlock::new(|event: *mut AnyObject| -> *mut AnyObject {
+            // SAFETY: the local monitor only receives NSEvent instances, of type flagsChanged.
+            let flags = unsafe { &*event.cast::<NSEvent>() }.modifierFlags();
+            tell(down(flags.0 as u64));
+            event
+        });
+        // SAFETY: installed once on the main thread. AppKit copies the block, keeping it for the process lifetime. The
+        // unmodified event still reaches its view.
+        let _: *mut AnyObject = unsafe { msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: FLAGS_CHANGED, handler: &*monitor] };
+    });
 }
 
 /// The host takes snapshots on macOS alone.
-#[cfg(not(target_os = "macos"))]
-fn down_now() -> Vec<&'static str> {
-    down(0)
-}
+#[cfg(not(all(target_os = "macos", not(test))))]
+fn listen() {}
 
 #[derive(Default)]
 struct Recorder {
     keys: Option<Recording>,
+    /// Another app came to the front.
+    behind: Option<Subscription>,
+    modifiers: Option<Task<()>>,
     /// The saved shortcut no longer listens, so the keys can be pressed.
     armed: bool,
     first: Option<&'static str>,
@@ -148,7 +184,7 @@ fn stop(recorder: &Entity<Recorder>, cx: &mut App) {
         return;
     }
     recorder.update(cx, |recorder, cx| {
-        (recorder.keys, recorder.armed, recorder.first) = (None, false, None);
+        (recorder.keys, recorder.behind, recorder.modifiers, recorder.armed, recorder.first) = (None, None, None, false, None);
         cx.notify();
     });
     let (started, recorder) = (start(cx), recorder.downgrade());
@@ -174,8 +210,29 @@ fn record(recorder: &Entity<Recorder>, focus: &FocusHandle, window: &mut Window,
             cx.defer(move |cx| stop(&recorder, cx));
         }
     });
+    listen();
+    let (told, hears) = async_channel::unbounded();
+    HEARD.set(Some(told));
     recorder.update(cx, |recorder, cx| {
-        *recorder = Recorder { keys: Some(keys), ..Recorder::default() };
+        let modifiers = cx.spawn(async move |recorder, cx| {
+            while let Ok(down) = hears.recv().await {
+                let Some(recorder) = recorder.upgrade() else { return };
+                // In a turn of its own: the last key ends the recording, and this task with it.
+                cx.update(|cx| cx.defer(move |cx| pressed(&recorder, &down, cx)));
+            }
+        });
+        // The keys belong to another app as soon as it has the front.
+        let behind = cx.observe_window_activation(window, |_, window, cx| {
+            #[cfg(feature = "driver")]
+            if crate::e2e::FRONT.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
+            if !window.is_window_active() {
+                let recorder = cx.entity();
+                cx.defer(move |cx| stop(&recorder, cx));
+            }
+        });
+        *recorder = Recorder { keys: Some(keys), behind: Some(behind), modifiers: Some(modifiers), ..Recorder::default() };
         cx.notify();
     });
     let (paused, recorder) = (watch(Vec::new(), cx), recorder.clone());
@@ -194,11 +251,11 @@ fn record(recorder: &Entity<Recorder>, focus: &FocusHandle, window: &mut Window,
     .detach();
 }
 
-fn pressed(recorder: &Entity<Recorder>, cx: &mut App) {
+fn pressed(recorder: &Entity<Recorder>, down: &[&'static str], cx: &mut App) {
     if !recorder.read(cx).armed {
         return;
     }
-    let (down, first) = (down_now(), recorder.read(cx).first);
+    let first = recorder.read(cx).first;
     let second = first.and_then(|first| down.contains(&first).then(|| down.iter().find(|key| **key != first)).flatten());
     if let (Some(first), Some(second)) = (first, second) {
         change(cx, |kept| kept.snap_shot_shortcut = vec![first.into(), (*second).into()]);
@@ -273,8 +330,6 @@ pub(super) fn rows(_: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyEleme
                 record(&toggle, &held, window, cx);
             }
         });
-    let listener = recorder.clone();
-    let button = div().child(button).on_modifiers_changed(move |_, _, cx| pressed(&listener, cx));
     let reset = Button::new("reset").variant(Variant::Ghost).size_of(Size::Sm).label(tr("Reset shortcut", cx)).disabled(busy || recording);
     let reset = reset.on_click(move |_, window, cx| configure(Box::new(|kept| kept.snap_shot_shortcut = Snapshots::default().snap_shot_shortcut), window, cx));
     let words = if recording && armed { "Hold two modifier keys together. Press Escape to cancel." } else { "Arrows indicate the left and right sides of the keyboard." };

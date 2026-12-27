@@ -76,9 +76,9 @@ impl Render for QueueList {
                     .children(entry.error.clone().map(|error| text(div(), 400, 12., 16.).id("error").role(Role::Alert).text_color(look.danger).child(error)));
                 let tools = div().flex().flex_none().items_center().gap(px(2.));
                 let tools = if edited {
-                    tools.child(text(div(), 400, 12., 16.).px(px(4.)).text_color(look.text_muted).child(tr("Editing in the composer", cx))).child(
-                        small(("cancel", id)).child(tr("Cancel", cx)).name(tr("Cancel editing queued message", cx)).on_click(cx.listener(|_, _, _, cx| cx.emit(QueueEvent::CancelEdit))),
-                    )
+                    tools
+                        .child(text(div(), 400, 12., 16.).px(px(4.)).text_color(look.text_muted).child(tr("Editing in the composer", cx)))
+                        .child(small(("cancel", id)).child(tr("Cancel", cx)).name(tr("Cancel editing queued message", cx)).on_click(cx.listener(|_, _, _, cx| cx.emit(QueueEvent::CancelEdit))))
                 } else {
                     let list = self.queue.clone();
                     let step = move |by: isize| {
@@ -151,12 +151,13 @@ impl Render for QueueList {
             .gap(px(4.))
             .px(px(4.))
             .pt(px(4.))
-            .child(
-                text(div(), 400, 12., 16.).flex().min_h(px(24.)).items_center().gap(px(8.)).px(px(8.)).text_color(look.text_muted).child(tr_with("{count} queued", &[("count", &total)], cx)).when(queue.paused, |head| {
-                    head.child(div().rounded_full().border_1().border_color(look.border).px(px(6.)).text_color(look.text_secondary).child(tr("Paused", cx)))
+            .child(text(div(), 400, 12., 16.).flex().min_h(px(24.)).items_center().gap(px(8.)).px(px(8.)).text_color(look.text_muted).child(tr_with("{count} queued", &[("count", &total)], cx)).when(
+                queue.paused,
+                |head| {
+                    head.child(div().data("queue-paused", "").rounded_full().border_1().border_color(look.border).px(px(6.)).text_color(look.text_secondary).child(tr("Paused", cx)))
                         .child(div().ml_auto().child(small("resume").child(tr("Resume", cx)).on_click(cx.listener(|_, _, _, cx| cx.emit(QueueEvent::Resume)))))
-                }),
-            )
+                },
+            ))
             .child(div().id("rows").role(Role::List).aria_label(tr("Queued messages", cx)).flex().flex_col().min_w_0().gap(px(4.)).children(rows))
             .when(queue.folds(), |list| {
                 // The fold cannot close over the message being edited.
@@ -173,10 +174,16 @@ impl Render for QueueList {
                         .px(px(8.))
                         .py(px(2.))
                         .text_color(look.text_secondary)
-                        .map(|fold| if stuck { fold.opacity(0.5) } else { fold.cursor_pointer().hover(move |style| style.bg(over).text_color(bright)).on_click(cx.listener(move |this, _, _, cx| {
-                            this.unfolded = !open;
-                            cx.notify();
-                        })) })
+                        .map(|fold| {
+                            if stuck {
+                                fold.opacity(0.5)
+                            } else {
+                                fold.cursor_pointer().hover(move |style| style.bg(over).text_color(bright)).on_click(cx.listener(move |this, _, _, cx| {
+                                    this.unfolded = !open;
+                                    cx.notify();
+                                }))
+                            }
+                        })
                         .child(if open { tr("Show fewer", cx) } else { tr_with("Show all {count} queued", &[("count", &total)], cx) }),
                 )
             })

@@ -6,11 +6,12 @@ use std::rc::Rc;
 use ade_host::forge::{ForgeConfirm, ForgeOutcome};
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, SharedString, Subscription, Task, Window, div, px, transparent_black};
+use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, SharedString, Subscription, Task, Window, div, px};
 
 use super::data;
 use super::model::is_web;
 use crate::i18n::tr;
+use crate::look::elements::Asks;
 use crate::look::{duration, fade, look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Variant};
@@ -158,6 +159,7 @@ pub fn confirm_bar(id: &'static str, state: &Entity<Confirmed>, cx: &mut App) ->
             .id(part(&id, "ask"))
             .role(Role::AlertDialog)
             .aria_label(ask.title)
+            .child(Asks)
             .flex()
             .flex_wrap()
             .items_center()
@@ -243,9 +245,14 @@ pub fn field(
         .data("field", &label)
         .flex()
         .gap(px(8.))
-        .child(div().flex_1().min_w_0().child(Input::new(&input, label)))
+        .child(beside(Input::new(&input, label)))
         .child(Button::new("send").variant(Variant::Secondary).label(action).disabled(busy || empty).on_click(press))
         .into_any_element()
+}
+
+/// A field in a row of others with its label over it: as wide as a page's own `<input>`, for it does not grow.
+pub fn beside(input: Input) -> Div {
+    div().flex_none().w(px(182.)).child(input.labelled())
 }
 
 /// A pull request's or issue's text, which anyone can write on a public repository: only its web links open.
@@ -310,9 +317,9 @@ pub fn pressable(
     (button, focus)
 }
 
-/// A select of the system as the page's filters are: its text and an arrow, without a box.
+/// A `<select>` as the page's filters are: its text and an arrow, without a box.
 pub fn pick(id: impl Into<ElementId>, label: impl Into<SharedString>, value: impl Into<SharedString>, choices: impl IntoIterator<Item = Choice>, change: impl Fn(&SharedString, &mut Window, &mut App) + 'static) -> Select {
-    Select::new(id, label, value).options(choices).on_change(change).w_auto().h(px(24.)).min_h(px(24.)).px(px(0.)).gap(px(4.)).border_0().rounded(radius::SM).bg(transparent_black()).text_size(px(16.)).line_height(px(24.))
+    Select::new(id, label, value).options(choices).on_change(change).bare().h(px(21.)).min_h(px(21.)).rounded(px(0.)).text_size(px(16.)).line_height(px(21.))
 }
 
 /// Choices whose value is their label.
@@ -339,6 +346,7 @@ pub fn check(id: impl Into<ElementId>, name: impl Into<SharedString>, checked: b
         .role(Role::CheckBox)
         .aria_label(name)
         .aria_toggled(if checked { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False })
+        .aria_disabled(disabled)
         .track_focus(&focus.tab_stop(!disabled))
         .relative()
         .flex_none()

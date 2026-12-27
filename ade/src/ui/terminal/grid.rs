@@ -32,7 +32,8 @@ impl Place {
         let (text, scale) = (window.text_system(), window.scale_factor());
         let font = text.resolve_font(&look.font);
         let width = text.advance(font, look.size, 'W').map_or(look.size * 0.6, |advance| advance.width);
-        let height = text.ascent(font, look.size) + text.descent(font, look.size).abs();
+        // A page measures a font in whole pixels.
+        let height = text.ascent(font, look.size).round() + text.descent(font, look.size).abs().round();
         let cell = size(px((f32::from(width) * scale).floor().max(1.) / scale), px((f32::from(height) * scale - 0.01).ceil().max(1.) / scale));
         let cells = |length: Pixels, cell: Pixels| (f32::from(length).floor() / f32::from(cell)).floor().max(0.) as u16;
         Place { origin: bounds.origin, cell, cols: cells(bounds.size.width - px(SCROLLBAR), cell.width).max(2), rows: cells(bounds.size.height, cell.height).max(1) }

@@ -3,11 +3,11 @@
 
 use ade_core::review::git::{CheckoutInfo, DiffScope, ReviewMode, ReviewSnapshot};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, ClickEvent, Context, Div, Empty, FontWeight, KeyDownEvent, Role, SharedString, Stateful, Window, div, px};
+use gpui_kit::{AnyElement, ClickEvent, Context, Div, Empty, Focusable as _, FontWeight, KeyDownEvent, Role, SharedString, Stateful, Window, div, px};
 
 use super::Diff;
 use super::model::{counts, default_scope, eval_builder, reach};
-use super::parts::small_pick;
+use super::parts::{hint, small_pick};
 use super::recorded;
 use crate::look::{fade, look, mono_family, radius, text};
 use crate::prefs;
@@ -95,7 +95,8 @@ impl Diff {
             tip(div().id("place").max_w(px(176.)).truncate().text_color(look.text_muted).child(format!("{}{line}", found.file)), found.file.clone())
         });
         let step = |id: &'static str, name: &'static str, image: &str, forward: bool| quiet(id).name(name).icon(image, 14.).disabled(none).on_click(cx.listener(move |diff, _: &ClickEvent, _, cx| diff.step(forward, cx)));
-        let field = xs(Input::new(&self.query, "Search diff lines")).h(px(26.)).min_h(px(26.)).rounded(radius::SM).border_1().border_color(look.border).bg(look.background).px(px(8.)).py(px(4.));
+        let edge = if self.query.focus_handle(cx).is_focused(window) { fade(look.foreground, 0.4) } else { look.border };
+        let field = xs(Input::new(&self.query, "Search diff lines")).h(px(26.)).min_h(px(26.)).rounded(radius::SM).border_1().border_color(edge).bg(look.background).px(px(8.)).py(px(4.));
         let leave = cx.listener(|diff, event: &KeyDownEvent, window, cx| {
             if event.keystroke.key == "escape" {
                 cx.stop_propagation();
@@ -117,7 +118,7 @@ impl Diff {
             .px(px(12.))
             .py(px(6.))
             .child(icon("search", 14.).flex_none().text_color(look.text_muted))
-            .child(div().flex_1().min_w_0().child(field))
+            .child(div().relative().flex_1().min_w_0().child(field).when(self.query.read(cx).value().is_empty(), |field| field.child(hint("Find in diff…", cx).left(px(9.)).top(px(5.)))))
             .child(div().id("counter").role(Role::Status).aria_label(counter.clone()).flex_none().text_color(look.text_secondary).child(counter))
             .children(place)
             .child(step("previous", "Previous match", "chevron-up", false))
@@ -184,10 +185,10 @@ impl Diff {
 
     fn mode_tab(&self, mode: ReviewMode, window: &mut Window, cx: &mut Context<Diff>) -> Stateful<Div> {
         let (label, own) = (if mode == ReviewMode::Changes { "/changes" } else { "/git" }, self.mode == mode);
-        let (tab, _) = pressable(label, label, (radius::SM, 0.), false, cx.listener(move |diff, _: &ClickEvent, _, cx| diff.switch(mode, cx)), window, cx);
+        let (tab, _) = pressable(label, label, (px(0.), 0.), false, cx.listener(move |diff, _: &ClickEvent, _, cx| diff.switch(mode, cx)), window, cx);
         let look = look(cx);
         let strong = look.foreground;
-        let tab = tab.role(Role::Tab).aria_selected(own).rounded(radius::SM).px(px(8.)).py(px(2.)).font_weight(FontWeight::MEDIUM).child(label);
+        let tab = tab.role(Role::Tab).aria_selected(own).px(px(8.)).py(px(2.)).font_weight(FontWeight::MEDIUM).child(label);
         if own { tab.bg(look.surface_muted).text_color(strong) } else { tab.text_color(look.text_secondary).hover(move |tab| tab.text_color(strong)) }
     }
 
@@ -248,7 +249,7 @@ impl Diff {
         let (served, remote) = reach.map_or((false, false), |reach| (reach.served, reach.remote));
         let checkouts = self.checkouts.data(cx).cloned().unwrap_or_default();
         let current = self.checkout.as_ref().is_none_or(|own| checkouts.iter().any(|checkout| checkout.path == *own && checkout.is_current));
-        let tabs = div().id("mode").role(Role::TabList).aria_label("Review mode").flex().rounded(radius::SM).border_1().border_color(look.border).bg(look.background).p(px(2.));
+        let tabs = div().id("mode").role(Role::TabList).aria_label("Review mode").flex().border_1().border_color(look.border).bg(look.background).p(px(2.));
         let tabs = tabs.child(self.mode_tab(ReviewMode::Changes, window, cx)).child(self.mode_tab(ReviewMode::Git, window, cx));
         let ends = info.as_ref().is_some_and(|info| info.remote_cwd.as_deref().is_none_or(str::is_empty) && info.branch.as_ref().is_some_and(|branch| !branch.is_empty()) && !info.project.is_empty() && info.project != info.cwd);
         let finish = (git && current && !remote && ends).then(|| self.finish.clone());
@@ -264,7 +265,7 @@ impl Diff {
             };
             small_pick("checkout", "Repository checkout", own, choices, change, cx).h(px(26.)).min_h(px(26.)).max_w(px(208.))
         });
-        let badge = |ground| div().flex_none().rounded(radius::SM).px(px(6.)).py(px(2.)).font_weight(FontWeight::MEDIUM).bg(ground);
+        let badge = |ground| div().flex_none().px(px(6.)).py(px(2.)).font_weight(FontWeight::MEDIUM).bg(ground);
         let branch: SharedString = if snapshot.branch.is_empty() { "HEAD".into() } else { snapshot.branch.clone().into() };
         let on = if snapshot.detached {
             badge(look.surface_muted).text_color(look.warning).child("detached HEAD").into_any_element()
@@ -297,9 +298,10 @@ impl Diff {
                 .on_click(cx.listener(|diff, _: &ClickEvent, _, cx| diff.command("/code-review".into(), true, cx)))
         });
         let (this, base) = (cx.weak_entity(), snapshot.base_ref.clone());
+        let refused = running || served && (remote || !current);
         let build = dropdown_menu("eval-builder")
-            .disabled(running || served && (remote || !current))
-            .trigger(|trigger| dropdown_menu::Button::new("open", "Eval Builder", trigger).icon("wand-sparkles", 14.))
+            .disabled(refused)
+            .trigger(move |trigger| dropdown_menu::Button::new("open", "Eval Builder", trigger).disabled(refused).icon("wand-sparkles", 14.))
             .content(move |items, _, _| {
                 let run = |label: &'static str, reviewer: bool| {
                     let (this, command) = (this.clone(), eval_builder(reviewer, &base));

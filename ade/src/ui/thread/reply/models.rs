@@ -13,6 +13,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable as _, Re
 use super::WIDTH;
 use super::parts::{Desk, GROUPS, NextGroup, PreviousGroup, Rows, bind_groups, inner, status};
 use crate::look::{look, radius, text};
+use crate::ui::keys;
 use crate::ui::kit::focus_ring;
 use crate::ui::thread::controls::plain_button;
 
@@ -41,6 +42,9 @@ fn found<'a>(first: &str, query: &str, provider: &str, answer: &'a [SessionChoic
 
 /// The next level to the left or to the right of `level`.
 fn next(levels: &[String], level: &str, left: bool) -> Option<String> {
+    if levels.is_empty() {
+        return None;
+    }
     let at = levels.iter().position(|one| one == level).map_or(-1, |at| at as isize);
     let to = (at + if left { -1 } else { 1 }).clamp(0, levels.len() as isize - 1);
     levels.get(to as usize).cloned()
@@ -246,7 +250,7 @@ impl Render for Models {
             div().id("providers").role(Role::Toolbar).aria_label("Model providers").flex().flex_wrap().gap(px(4.)).children(tabs)
         });
         let focus = self.query.focus_handle(cx);
-        let input = field::Input::new(&self.query).appearance(false).bordered(false).focus_bordered(false).aria_label("Filter models").h_auto().p_0();
+        let input = field::Input::new(&self.query).appearance(false).bordered(false).focus_bordered(false).role(Role::EditableComboBox).aria_label("Filter models").h_auto().p_0();
         let input = text(div(), 400, 14., 20.).relative().rounded(radius::MD).border_1().border_color(border).p(px(8.)).child(input).when(focus.is_focused(window), |input| input.child(focus_ring(radius::MD, 0., 1., cx)));
         let count = self.found(cx).len();
         let none = (count == 0).then(|| {
@@ -298,7 +302,9 @@ impl Render for Models {
                     }))
                     .capture_action(cx.listener(|this, _: &field::Enter, window, cx| {
                         cx.stop_propagation();
-                        this.pick(this.index, window, cx);
+                        if !keys::held(cx) {
+                            this.pick(this.index, window, cx);
+                        }
                     }))
                     .child(input),
             )

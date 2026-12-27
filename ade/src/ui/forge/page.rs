@@ -10,14 +10,14 @@ use std::rc::Rc;
 use ade_host::forge::{self, ForgeAction, ForgeConfirm, ForgeOutcome, ForgeRepo, ForgeRow, ForgeScope, ForgeSettings, ForgeView};
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, Keystroke, MouseButton, MouseDownEvent, Role, SharedString, Subscription, Task, Window, div, px};
 
 use super::data;
 use super::detail::{Detail, PullRequestRef};
 use super::links::{LinkedList, Open};
 use super::model::{Filter, GROUPS, Grouping, Sorting, drag_selection, filter_rows, group_rows, is_web, opens_in_app, parse_item_url, restore_view, sort_rows, view_of};
 use super::new_issue::{Done, NewIssue};
-use super::parts::{Confirmed, alert, confirm_bar, input, kind_tab, named, pick, plain, sm, status};
+use super::parts::{Confirmed, alert, beside, confirm_bar, input, kind_tab, named, pick, plain, sm, status};
 use super::tracker::{TrackerPage, list_row, trackers};
 use super::tracker_model::Tracker;
 use crate::host;
@@ -564,7 +564,7 @@ impl Items {
             .when(hosts, |header| {
                 header
                     .children(self.filters(all, cx))
-                    .child(div().flex_1().min_w(px(192.)).child(Input::new(&self.search, tr("Filter", cx))))
+                    .child(div().flex_1().min_w(px(192.)).child(beside(Input::new(&self.search, tr("Filter", cx)))))
                     .when(files, |header| header.child(Button::new("new-issue").variant(Variant::Ghost).label(tr("New issue", cx)).on_click(cx.listener(|page, _, window, cx| page.toggle_filing(window, cx)))))
                     .child(Button::new("refresh").variant(Variant::Ghost).label(tr("Refresh", cx)).on_click(cx.listener(|page, _, _, cx| page.list.update(cx, |list, cx| list.refetch(cx)))))
             })
@@ -611,6 +611,7 @@ impl Items {
                 },
                 cx,
             )
+            .text_size(px(14.))
         });
         let busy = self.bulk.read(cx).busy;
         sm(div())
@@ -620,7 +621,7 @@ impl Items {
             .items_center()
             .gap(px(8.))
             .children(choose)
-            .child(div().w(px(180.)).child(Input::new(&self.view_name, tr("View name", cx))))
+            .child(beside(Input::new(&self.view_name, tr("View name", cx))))
             .child(
                 Button::new("save-view")
                     .variant(Variant::Ghost)
@@ -652,8 +653,8 @@ impl Items {
             .into_any_element()
     }
 
-    fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Items>) {
-        let keys = &event.keystroke;
+    /// Hears a key while the page is drawn, wherever the focus is.
+    fn key(&mut self, keys: &Keystroke, cx: &mut Context<Items>) {
         if keys.key == "escape" {
             self.picked.clear();
             cx.notify();
@@ -715,12 +716,20 @@ impl Render for Items {
         let rows = self.list.data(cx).cloned();
         let all: &[ForgeRow] = rows.as_deref().map_or(&[], Vec::as_slice);
         let look = look(cx).tokens.clone();
+        let (page, own) = (cx.weak_entity(), window.window_handle());
+        // Its state lives as long as it is drawn, and so does what listens.
+        window.use_keyed_state("keys", cx, |_, cx| {
+            cx.observe_keystrokes(move |_, event, window, cx| {
+                if window.window_handle() == own {
+                    let _ = page.update(cx, |page, cx| page.key(&event.keystroke, cx));
+                }
+            })
+        });
         let page = div()
             .id("forge")
             .role(Role::Region)
             .aria_label(tr("Pull requests and issues", cx))
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|page, event, _, cx| page.key(event, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|page, _, _, _| page.drag = None))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|page, _, _, _| page.drag = None))
             .flex()

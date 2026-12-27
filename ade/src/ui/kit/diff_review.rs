@@ -18,10 +18,10 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::component::input::{InputEvent, TextareaState};
+use gpui_kit::component::input::{self, InputEvent, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, ListAlignment, ListOffset, ListState, Pixels, ScrollHandle, SharedString, Subscription, Task,
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, KeyDownEvent, ListAlignment, ListOffset, ListState, Pixels, ScrollHandle, SharedString, Subscription, Task,
     WeakEntity, Window, px,
 };
 
@@ -33,7 +33,7 @@ use block::Block;
 pub use model::{
     Author, Column, DiffComment, DiffFile, File, Hunk, Lines, Match, Row, RowKind, Side, Status, Target, View, find, is_test_file, occurrences, parse_git_patch, parse_patch, plural, relocate,
 };
-use model::{Edge, Gap, files, gaps, target};
+use model::{Edge, Gap, files, gaps, positions, target};
 use moves::{Sway, Turn};
 
 /// Files with more changed lines than this wait for "Load diff".
@@ -46,6 +46,13 @@ const CHUNK: usize = 80;
 const UNDO: Duration = Duration::from_secs(6);
 
 pub type Picks = fn(&File) -> bool;
+
+const CONTEXT: &str = "DiffReview";
+
+/// The window's own copy cuts the blanks at the ends, which are part of a line of source: here the key is the review's.
+pub fn install(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new(if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" }, input::Copy, Some(CONTEXT))]);
+}
 
 pub struct Options {
     /// Comments only: nothing is accepted or rejected.
@@ -279,6 +286,8 @@ pub struct DiffReview {
     colors: HashMap<SharedString, [Option<Entity<Highlighted>>; 2]>,
     /// How far each part of a block is scrolled sideways.
     scrolls: HashMap<(SharedString, usize), ScrollHandle>,
+    /// A found place, by its block, row and bytes, that is still to be brought into view along its line.
+    sideways: Option<(SharedString, usize, Range<usize>)>,
     focus: FocusHandle,
     tree_focus: FocusHandle,
     line_focus: Ids,
@@ -320,6 +329,13 @@ enum Goal {
     },
     /// The change stays this far under the list's top.
     Keep(SharedString, Pixels),
+    /// So does the line of a file, on either of its sides.
+    KeepLine {
+        file: SharedString,
+        side: Side,
+        line: usize,
+        under: Pixels,
+    },
 }
 
 impl EventEmitter<Event> for DiffReview {}
@@ -384,6 +400,7 @@ impl DiffReview {
             blocks: HashMap::new(),
             colors: HashMap::new(),
             scrolls: HashMap::new(),
+            sideways: None,
             focus: cx.focus_handle(),
             tree_focus: cx.focus_handle(),
             line_focus: HashMap::new(),
@@ -501,6 +518,7 @@ impl DiffReview {
         let block = self.block(at, found.hunk);
         let row = block.shown_at(found.row);
         self.goal = Some(Goal::Line { block: block.id.clone(), row, center: true });
+        self.sideways = Some((block.id.clone(), row, found.range.clone()));
         self.changed = true;
     }
 
@@ -709,7 +727,7 @@ impl DiffReview {
         if std::mem::take(&mut self.changed) || turned {
             let settled = self.build();
             let keys: Vec<_> = settled.iter().map(|item| self.name_of(item)).collect();
-            if std::mem::take(&mut self.moves) && !self.options.bare && !look(cx).reduced_motion && pane > px(0.) {
+            if std::mem::take(&mut self.moves) && !self.options.bare && !look(cx).reduced_motion {
                 self.turn(&settled, &keys, cx);
             }
             let items = self.turning(&settled, &keys);
@@ -732,8 +750,13 @@ impl DiffReview {
             self.list.remeasure();
             self.list.set_item_heights(0, self.items.iter().map(|item| self.about(item, cx)).collect::<Vec<_>>());
         }
-        if let Some(goal) = self.goal.take() {
-            self.reach(goal, cx);
+        // The place depends on the room there is, which the first layout finds.
+        if self.list.viewport_bounds().size.height > px(0.) {
+            if let Some(goal) = self.goal.take() {
+                self.reach(goal, cx);
+            }
+        } else if self.goal.is_some() && !self.files.is_empty() {
+            window.request_animation_frame();
         }
     }
 
@@ -777,12 +800,21 @@ impl DiffReview {
                     self.list.scroll_to(self.above(item_ix, px(0.), under, cx));
                 }
             }
+            Goal::KeepLine { file, side, line, under } => {
+                let place = self.items.iter().enumerate().find_map(|(at, item)| {
+                    let Item::Lines(block, range) = item else { return None };
+                    let row = (block.file.id == file).then(|| block.find(side, line)).flatten()?.1;
+                    range.contains(&row).then(|| (at, self.into_lines(block, range, row)))
+                });
+                if let Some((item_ix, into)) = place {
+                    self.list.scroll_to(self.above(item_ix, into, under, cx));
+                }
+            }
             Goal::Line { block, row, center } => {
                 let at = find(&|item| matches!(item, Item::Lines(own, range) if own.id == block && range.contains(&row)));
                 let Some((item_ix, Item::Lines(block, range))) = at.map(|at| (at, &self.items[at])) else { return };
                 // Lines that wrap are not counted here: the row is then a little under the place it is brought to.
-                let pad = if self.edge(block, range.start) { px(4.) } else { px(0.) };
-                let into = pad + draw::LINE * (row - range.start) as f32;
+                let into = self.into_lines(block, range, row);
                 let place = self.list.bounds_for_item(item_ix).map(|bounds| bounds.top() + into);
                 let seen = place.is_some_and(|place| place >= view.top() + px(80.) && place + draw::LINE <= view.bottom());
                 if !seen {
@@ -800,13 +832,36 @@ impl DiffReview {
         }
     }
 
-    /// A switch of the layout leaves the current change where it is.
+    /// How far down an entry one of its rows is, while none of them wraps.
+    fn into_lines(&self, block: &Block, range: &Range<usize>, row: usize) -> Pixels {
+        let pad = if self.edge(block, range.start) { px(4.) } else { px(0.) };
+        pad + draw::LINE * (row - range.start) as f32
+    }
+
+    /// A switch of the layout leaves the current change where it is, or the line in the middle while that is out of view.
     fn keep_in_place(&mut self) {
-        let Some(current) = self.current.clone() else { return };
-        let at = self.items.iter().position(|item| matches!(item, Item::Hunk(file, hunk) if self.files[*file].hunks[*hunk].id == current));
-        if let Some(bounds) = at.and_then(|at| self.list.bounds_for_item(at)) {
-            self.goal = Some(Goal::Keep(current, bounds.top() - self.list.viewport_bounds().top()));
+        let view = self.list.viewport_bounds();
+        let current = self.current.clone().and_then(|current| {
+            let at = self.items.iter().position(|item| matches!(item, Item::Hunk(file, hunk) if self.files[*file].hunks[*hunk].id == current))?;
+            let bounds = self.list.bounds_for_item(at).filter(|bounds| bounds.bottom() > view.top() && bounds.top() < view.bottom())?;
+            Some(Goal::Keep(current, bounds.top() - view.top()))
+        });
+        if let Some(goal) = current.or_else(|| self.middle()) {
+            self.goal = Some(goal);
         }
+    }
+
+    /// The line in the middle of the list, or the last one over it.
+    fn middle(&self) -> Option<Goal> {
+        let view = self.list.viewport_bounds();
+        let top = self.list.logical_scroll_top().item_ix;
+        let over = |at: &usize| self.list.bounds_for_item(*at).is_some_and(|bounds| bounds.top() <= view.center().y);
+        let (at, block, range) = (top..self.items.len()).take_while(over).filter_map(|at| if let Item::Lines(block, range) = &self.items[at] { Some((at, block, range)) } else { None }).last()?;
+        let start = self.list.bounds_for_item(at)?.top();
+        let down = (view.center().y - start - self.into_lines(block, range, range.start)) / draw::LINE;
+        let row = (range.start + down.max(0.) as usize).min(range.end.checked_sub(1)?);
+        let (side, line) = block.columns().find_map(|column| positions(block.row(row, column)?, column).last())?;
+        Some(Goal::KeepLine { file: block.file.id.clone(), side, line, under: start + self.into_lines(block, range, row) - view.top() })
     }
 
     fn scrolled(&mut self, cx: &mut Context<DiffReview>) {

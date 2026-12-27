@@ -21,6 +21,7 @@ mod dropdown_menu;
 mod empty_state;
 mod environments;
 mod external_mcp;
+mod fresh_start;
 mod hover_card;
 mod input;
 mod kbd;
@@ -37,6 +38,7 @@ mod scroll_area;
 mod search_field;
 mod segmented_control;
 mod select;
+mod sidebar_parts;
 mod sidebar_settings;
 mod skeleton;
 mod split_bar;
@@ -87,6 +89,7 @@ const PAGES: &[(&str, Page)] = &[
     ("empty_state", empty_state::page),
     ("environments", environments::page),
     ("external_mcp", external_mcp::page),
+    ("fresh_start", fresh_start::page),
     ("hover_card", hover_card::page),
     ("input", input::page),
     ("kbd", kbd::page),
@@ -106,6 +109,7 @@ const PAGES: &[(&str, Page)] = &[
     ("search_field", search_field::page),
     ("segmented_control", segmented_control::page),
     ("select", select::page),
+    ("sidebar_parts", sidebar_parts::page),
     ("sidebar_settings", sidebar_settings::page),
     ("skeleton", skeleton::page),
     ("split_bar", split_bar::page),

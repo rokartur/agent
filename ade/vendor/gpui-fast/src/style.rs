@@ -279,6 +279,15 @@ pub struct Style {
     /// The fill color of this element
     pub background: Option<Fill>,
 
+    /// Agent's addition: how what lies under this element is changed before the element is painted, `backdrop-filter`.
+    pub backdrop: Option<crate::Backdrop>,
+
+    /// Agent's addition: a picture over the background color.
+    pub picture: Option<crate::BackgroundPicture>,
+
+    /// Agent's addition: a line around the element that takes no room.
+    pub outline: Option<crate::ElementOutline>,
+
     /// The border color of this element
     pub border_color: Option<Hsla>,
 
@@ -718,7 +727,12 @@ impl Style {
             .to_pixels(rem_size)
             .clamp_radii_for_quad_size(bounds.size);
 
-        window.paint_drop_shadows(bounds, corner_radii, &self.box_shadow);
+        // Agent's change: what is under the element is blurred before its background covers it.
+        let backdrop = self.backdrop.filter(|_| crate::blurs_backdrops());
+        window.paint_drop_shadows_of(bounds, corner_radii, &self.box_shadow, backdrop.is_some());
+        if let Some(backdrop) = backdrop {
+            window.paint_backdrop(bounds, corner_radii, backdrop);
+        }
 
         let background_color = self.background.as_ref().and_then(Fill::color);
         if background_color.is_some_and(|color| !color.is_transparent()) {
@@ -747,6 +761,9 @@ impl Style {
             ));
         }
 
+        // Agent's addition.
+        crate::fast::decoration::paint_picture(self, bounds, corner_radii, window);
+
         window.paint_inset_shadows(bounds, corner_radii, &self.box_shadow);
 
         crate::fast::rounded_clip::paint_children(self, bounds, window, cx, continuation);
@@ -764,6 +781,9 @@ impl Style {
                 self.border_style,
             ));
         }
+
+        // Agent's addition.
+        crate::fast::decoration::paint_outline(self, bounds, corner_radii, window);
 
         #[cfg(debug_assertions)]
         if self.debug_below {
@@ -812,6 +832,9 @@ impl Default for Style {
             flex_shrink: 1.0,
             flex_basis: Length::Auto,
             background: None,
+            backdrop: None,
+            picture: None,
+            outline: None,
             border_color: None,
             border_style: BorderStyle::default(),
             corner_radii: Corners::default(),

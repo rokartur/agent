@@ -10,8 +10,8 @@ use gpui_kit::{App, AppContext as _, Context, Entity, Global};
 use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use super::attachments::{Attachment, LIMITS, Sized, check, media_kind};
 use super::attachments::MediaKind;
+use super::attachments::{Attachment, LIMITS, Sized, check, media_kind};
 use super::pasted_keys::names_saved_key;
 use crate::storage;
 
@@ -64,7 +64,13 @@ impl Entry {
             return "(empty)".into();
         }
         let images = self.files.iter().filter(|file| file.kind.starts_with("image/")).count();
-        let noun = if images == count { "image" } else if images == 0 { "file" } else { "attachment" };
+        let noun = if images == count {
+            "image"
+        } else if images == 0 {
+            "file"
+        } else {
+            "attachment"
+        };
         format!("({count} {noun}{})", if count == 1 { "" } else { "s" })
     }
 }

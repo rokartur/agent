@@ -12,8 +12,9 @@ use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Subscriptio
 use super::add::{add, describe, icon_of};
 use super::data::{environments, launch, refresh, show};
 use super::job::HostAction;
-use super::model::{AUTO, LOCAL, Status, WEIGHTS, ago, now_ms, host_status, local_status, weight_summary};
+use super::model::{AUTO, LOCAL, Status, WEIGHTS, ago, host_status, local_status, now_ms, weight_summary};
 use super::parts::{Section, beside, environment_icon, framed, note, plain, problem, short_note, sm, small, status, truncated, xs};
+use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
@@ -23,7 +24,6 @@ use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::tooltip::tip;
 use crate::ui::nav::{Go, go};
-use crate::host;
 
 /// The page as the settings show it.
 pub struct EnvironmentsSettings {
@@ -171,13 +171,7 @@ impl EnvironmentsSettings {
         let can_serve = !windows && matches!(local.tailscale, Some(Backend::Running)) && !local.tagged && !view.agent.is_empty();
         let id = || LOCAL.to_string();
         let name = if local.name.is_empty() { "This computer".to_string() } else { local.name.clone() };
-        let head = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.))
-            .child(text(truncated(name), 500, 14., 20.))
-            .child(Badge::new("local-status", state.label).tone(state.tone).small());
+        let head = div().flex().flex_wrap().items_center().gap(px(8.)).child(text(truncated(name), 500, 14., 20.)).child(Badge::new("local-status", state.label).tone(state.tone).small());
         let start = self.project.is_some() && !view.remote_only;
         let buttons = div()
             .mt(px(4.))
@@ -185,16 +179,11 @@ impl EnvironmentsSettings {
             .flex_wrap()
             .gap(px(8.))
             .when(start, |row| row.child(small("start", Variant::Secondary, "New session here").on_click(cx.listener(|this, _, window, cx| this.start(LOCAL.into(), window, cx)))))
-            .when(!view.remote_only && !installed, |row| {
-                row.child(self.does("accept", "Accept sessions…", busy || !can_serve, Action::ServiceInstall { id: id() }, cx).variant(Variant::Secondary))
-            })
+            .when(!view.remote_only && !installed, |row| row.child(self.does("accept", "Accept sessions…", busy || !can_serve, Action::ServiceInstall { id: id() }, cx).variant(Variant::Secondary)))
             .when(!view.remote_only && installed, |row| {
-                row.child(self.does("repair", "Repair…", busy, Action::ServiceInstall { id: id() }, cx))
-                    .child(self.does("restart", "Restart listener…", busy, Action::ServiceRestart { id: id() }, cx))
+                row.child(self.does("repair", "Repair…", busy, Action::ServiceInstall { id: id() }, cx)).child(self.does("restart", "Restart listener…", busy, Action::ServiceRestart { id: id() }, cx))
             })
-            .when((installed || local.serve_tailnet) && !windows, |row| {
-                row.child(self.does("stop", "Stop accepting…", busy || view.agent.is_empty(), Action::ServiceUninstall { id: id() }, cx))
-            });
+            .when((installed || local.serve_tailnet) && !windows, |row| row.child(self.does("stop", "Stop accepting…", busy || view.agent.is_empty(), Action::ServiceUninstall { id: id() }, cx)));
         let about = div()
             .flex_1()
             .min_w_0()
@@ -207,15 +196,8 @@ impl EnvironmentsSettings {
             .when(!local.service_log.is_empty() && installed, |about| about.child(short_note(format!("Log: {}", local.service_log), cx)))
             .child(buttons);
         let hint = "Off by default: until you turn it on, this computer opens no network port and accepts no session from another computer.";
-        Section::new("local", "This computer", hint).child(
-            framed(cx)
-                .flex()
-                .items_start()
-                .gap(px(12.))
-                .p(px(12.))
-                .child(div().mt(px(2.)).flex_none().child(environment_icon("", "laptop", 20.)))
-                .child(about),
-        )
+        Section::new("local", "This computer", hint)
+            .child(framed(cx).flex().items_start().gap(px(12.)).p(px(12.)).child(div().mt(px(2.)).flex_none().child(environment_icon("", "laptop", 20.))).child(about))
     }
 
     fn host(&self, index: usize, host: &HostView, view: &EnvironmentsView, busy: bool, cx: &mut Context<EnvironmentsSettings>) -> impl IntoElement {
@@ -245,9 +227,8 @@ impl EnvironmentsSettings {
             cx.notify();
         }));
         let id = host.id.clone();
-        let start = (self.project.is_some() && host.name.is_some()).then(|| {
-            small("start", Variant::Secondary, "New session").disabled(!host.online).on_click(cx.listener(move |this, _, window, cx| this.start(id.clone(), window, cx)))
-        });
+        let start = (self.project.is_some() && host.name.is_some())
+            .then(|| small("start", Variant::Secondary, "New session").disabled(!host.online).on_click(cx.listener(move |this, _, window, cx| this.start(id.clone(), window, cx))));
         let row = div()
             .flex()
             .items_center()
@@ -257,12 +238,7 @@ impl EnvironmentsSettings {
             .child(div().flex_1().min_w_0().child(title).when(!state.detail.is_empty(), |about| about.child(short_note(state.detail, cx))))
             .children(start)
             .child(manage);
-        framed(cx)
-            .id(("host", index))
-            .role(Role::ListItem)
-            .aria_label(host.label.clone())
-            .child(row)
-            .when(open, |row| row.child(self.manage(host, view.remote_only, busy, cx)))
+        framed(cx).id(("host", index)).role(Role::ListItem).aria_label(host.label.clone()).child(row).when(open, |row| row.child(self.manage(host, view.remote_only, busy, cx)))
     }
 
     /// What was found on a computer, and what can be done to it.
@@ -337,7 +313,8 @@ impl EnvironmentsSettings {
 
     fn computers(&self, view: &EnvironmentsView, busy: bool, cx: &mut Context<EnvironmentsSettings>) -> impl IntoElement {
         let list = if view.hosts.is_empty() {
-            let install = "Install Tailscale from tailscale.com/download on this computer and on your others, sign in to the same account on each, then refresh. Without it no other computer can be reached.";
+            let install =
+                "Install Tailscale from tailscale.com/download on this computer and on your others, sign in to the same account on each, then refresh. Without it no other computer can be reached.";
             let missing = matches!(view.local.tailscale, Some(Backend::Missing));
             let none: SharedString = if missing { tr(install, cx) } else { "No other computer yet. Add one by its Tailscale name, or set one up over ssh.".into() };
             sm().text_color(look(cx).text_secondary).child(none).into_any_element()
@@ -355,9 +332,7 @@ impl EnvironmentsSettings {
         }
         let select = self.select("default", "Default environment", chosen.clone(), choices, |name| move |app: AppHandle| host_side::environment_default(app.state(), app.state(), name), cx);
         let hint = "Computers on your tailnet signed in as you. A session there uses that computer's files, shell and accounts.";
-        Section::new("computers", "Your computers", hint)
-            .child(list)
-            .child(sm().flex().items_center().gap(px(8.)).child("New sessions start on").child(select))
+        Section::new("computers", "Your computers", hint).child(list).child(sm().flex().items_center().gap(px(8.)).child("New sessions start on").child(select))
     }
 
     fn select<W: FnOnce(AppHandle) -> Result<EnvironmentsView, String> + Send + 'static>(

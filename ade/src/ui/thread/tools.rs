@@ -112,7 +112,7 @@ fn summary(calls: &[Rc<Call>]) -> String {
 
 /// `Code`: output and commands, wrapped as they are.
 pub fn code(words: impl Into<SharedString>, cx: &App) -> Div {
-    text(div(), 400, 12., 16.).min_w_0().overflow_hidden().rounded(radius::MD).bg(look(cx).surface_muted).p(px(8.)).font_family(mono_family(cx)).child(plain(words))
+    text(div(), 400, 12., 16.).data("tag", "pre").min_w_0().overflow_hidden().rounded(radius::MD).bg(look(cx).surface_muted).p(px(8.)).font_family(mono_family(cx)).child(plain(words))
 }
 
 type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -225,6 +225,7 @@ impl Transcript {
         let color = if calls.iter().any(|call| call.failed()) { danger } else { secondary };
         let now = super::times::now();
         let head = disclosure("calls", open, Some(kind_icon(&last.kind)), summary(&calls), running, color, cx.listener(move |this, _, _, cx| this.toggle(id, None, cx)));
+        let head = if calls.iter().any(|call| call.failed()) { head.data("class", "text-danger") } else { head };
         let mut column = div().flex().flex_col().gap(px(4.)).child(head);
         let inline = self.inline_diffs(cx);
         for (ix, call) in calls.iter().enumerate() {

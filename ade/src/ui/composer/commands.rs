@@ -20,8 +20,8 @@ use super::citations::{self, Quote, comment_place, insert_quote, known_quotes, q
 use super::history::{self, Search, SearchState};
 use super::markdown::Edit;
 use super::mentions::{Chip, ChipKind};
-use super::sending::with;
 use super::send::{is_command, requires_confirmation, requires_modifier};
+use super::sending::with;
 use super::tokens::regex;
 use super::view::{Composer, Destination};
 use super::{limits, models};
@@ -127,7 +127,10 @@ impl Render for Feedback {
 /// The dialog of what the commands of `id` answer. A choice in it runs as another command.
 pub(super) fn replies(id: &str, cx: &mut Context<Composer>) -> Entity<Replies> {
     let (runs, closes) = (cx.weak_entity(), cx.weak_entity());
-    let run = Rc::new(move |command: String, window: &mut Window, cx: &mut App| drop(runs.update(cx, |this, cx| this.run(command, window, cx))));
+    let run = Rc::new(move |command: String, window: &mut Window, cx: &mut App| {
+        // The second click of a double one comes before the dialog shows that it waits.
+        let _ = runs.update(cx, |this, cx| if !this.handling { this.run(command, window, cx) });
+    });
     let close = Rc::new(move |window: &mut Window, cx: &mut App| drop(closes.update(cx, |this, cx| this.close_panel(window, cx))));
     let id = id.to_string();
     cx.new(|cx| Replies::new(id, run, close, cx))
@@ -171,8 +174,16 @@ impl Composer {
         self.tell(SessionAction::Command, command, cx);
     }
 
+    /// What the session answers stands over the field, a refusal too: it is news, not a problem.
     pub(super) fn to_background(&mut self, cx: &mut Context<Self>) {
-        self.tell(SessionAction::Background, String::new(), cx);
+        self.problem = SharedString::default();
+        let id = self.id.clone();
+        let told = host::call(move |app| ipc::session_action(app, id, SessionAction::Background, String::new()), cx);
+        cx.spawn(async move |this, cx| {
+            let words = told.await.map_or_else(|problem| problem.to_string(), |reply| reply.text);
+            let _ = this.update(cx, |this, cx| this.note(words, cx));
+        })
+        .detach();
     }
 
     fn tell(&mut self, action: SessionAction, text: String, cx: &mut Context<Self>) {
@@ -434,9 +445,10 @@ impl Composer {
     /// The question before full access is about the mode the user saw: a mode that changed meanwhile ends it.
     pub(super) fn follow_dangerous(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((asked, value, _)) = &self.dangerous else { return };
-        let same = self.facts.config.iter().find(|option| option.id == asked.id).is_some_and(|now| {
-            now.category == asked.category && now.current == asked.current && now.mode_revision == asked.mode_revision && now.choices.iter().any(|choice| choice.value == *value)
-        });
+        let same =
+            self.facts.config.iter().find(|option| option.id == asked.id).is_some_and(|now| {
+                now.category == asked.category && now.current == asked.current && now.mode_revision == asked.mode_revision && now.choices.iter().any(|choice| choice.value == *value)
+            });
         if let Some((_, _, dialog)) = self.dangerous.take_if(|_| !same) {
             window.defer(cx, move |window, cx| dialog.close(window, cx));
             self.report("The permission mode changed. Review it again before allowing full access.", cx);

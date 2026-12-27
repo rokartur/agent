@@ -91,12 +91,12 @@ fn rows(id: &'static str, name: &'static str, heads: Vec<Head>, names: Vec<Share
         .child(ScrollArea::plain(id, ScrollbarAxis::Vertical).focusable().track_scroll(&scroll).max_h(px(HIGHEST - HEAD)).child(div().relative().w_full().h(px(count as f32 * ROW)).children(drawn)))
 }
 
-/// The button of a row, which is as large as its cell's text.
+/// The button of a row, which is as large as its text.
 fn row_button(id: impl Into<ElementId>, name: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> base::Button {
     let id = id.into();
     let focus = window.use_keyed_state(part(&id, "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
     let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 1., cx));
-    base::Button::new(id).track_focus(&focus).accessibility_label(name).relative().w_full().min_w_0().text_left().children(ring)
+    base::Button::new(id).track_focus(&focus).accessibility_label(name).relative().max_w_full().min_w_0().justify_start().text_left().children(ring)
 }
 
 /// What requests cost: a floor when some have no price, with a dot when a price set here is in it.
@@ -133,14 +133,18 @@ pub fn models(models: Rc<Vec<ModelTotals>>, tokens: bool, providers: Rc<Vec<Stri
         let look = look(cx);
         let (foreground, quiet, bar) = (look.foreground, look.text_secondary, color(&model.provider, &providers, cx));
         let button = row_button(("open", at), model.model.clone(), window, cx)
+            .h(px(26.))
             .cursor_pointer()
             .text_color(foreground)
             .on_click(move |_, window, cx| choose(&key, window, cx))
-            .child(div().flex().items_center().gap(px(8.)).child(mark(&model.provider, 14., cx)).child(div().min_w_0().truncate().child(model.model.clone())))
-            .when(amount > 0. && peak > 0., |button| button.child(div().mt(px(6.)).h(px(2.)).max_w(px(192.)).child(div().h_full().rounded_full().min_w(px(8.)).w(relative((amount / peak) as f32)).bg(bar))));
+            .child(div().min_w_0().flex().items_center().gap(px(8.)).child(mark(&model.provider, 14., cx)).child(div().min_w_0().truncate().child(model.model.clone())));
+        let share_bar = (amount > 0. && peak > 0.).then(|| {
+            let filled = div().h_full().rounded_full().min_w(px(8.)).w(relative((amount / peak) as f32)).bg(bar);
+            div().mt(px(6.)).h(px(2.)).w_full().max_w(px(192.)).child(filled)
+        });
         let mut cells = vec![
             text(cell("rank", Some(32.), false), 400, 12., 16.).text_color(quiet).child((at + 1).to_string()).into_any_element(),
-            cell("model", None, false).child(button).into_any_element(),
+            cell("model", None, false).child(div().flex().flex_col().items_start().min_w_0().child(button).children(share_bar)).into_any_element(),
             cell("cost", Some(104.), true).child(cost("cost", model.cost_unknown, model.cost_partial, model.totals.cost_usd, model.totals.custom_records > 0, cx)).into_any_element(),
         ];
         if wide {
@@ -179,7 +183,7 @@ pub fn sessions(list: Rc<Vec<UsageSessionRow>>, now: i64, open: Choose, window: 
             Tooltip::text("This session ran in the CLI and was never opened in Agent. Open it from the Agent CLI list.").on(div().id("closed").role(Role::Button).aria_label(row.title.clone()).aria_disabled(true).min_w_0().child(words)).into_any_element()
         } else {
             let (id, open) = (row.id.clone(), open.clone());
-            row_button(("open", at), row.title.clone(), window, cx).cursor_pointer().on_click(move |_, window, cx| open(&id, window, cx)).child(words).into_any_element()
+            div().flex().child(row_button(("open", at), row.title.clone(), window, cx).cursor_pointer().on_click(move |_, window, cx| open(&id, window, cx)).child(words.min_w_0())).into_any_element()
         };
         let mut cells = vec![cell("session", None, false).child(title).into_any_element()];
         if wide {

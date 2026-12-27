@@ -62,8 +62,7 @@ impl Recovery {
                 .child(small("discard", Variant::Danger, "Confirm discard", cx).on_click(move |_, _, cx| left.discard(cx)))
         } else {
             row.child(
-                small("show", Variant::Secondary, if shown { "Hide unsaved edit" } else { "Show unsaved edit" }, cx)
-                    .on_click(cx.listener(move |this, _, window, cx| this.toggle(&left, window, cx))),
+                small("show", Variant::Secondary, if shown { "Hide unsaved edit" } else { "Show unsaved edit" }, cx).on_click(cx.listener(move |this, _, window, cx| this.toggle(&left, window, cx))),
             )
             .when(shown, |row| {
                 row.child(small("give-up", Variant::Danger, "Discard unsaved edit", cx).on_click(cx.listener(move |this, _, _, cx| {
@@ -86,7 +85,9 @@ impl Recovery {
             .border_color(look.border)
             .p(px(12.))
             .child(text(div(), 500, 14., 20.).child(label.clone()))
-            .children(field.map(|field| Textarea::new(field, label).read_only(true).h(px(144.)).w_full().rounded(radius::SM).bg(look.background).p(px(8.)).font_family(mono_family(cx)).text_size(px(12.)).line_height(px(16.))))
+            .children(field.map(|field| {
+                Textarea::new(field, label).read_only(true).h(px(144.)).w_full().rounded(radius::SM).bg(look.background).p(px(8.)).font_family(mono_family(cx)).text_size(px(12.)).line_height(px(16.))
+            }))
             .child(row)
     }
 }

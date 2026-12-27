@@ -24,6 +24,7 @@ use crate::ui::kit::menu::{Item, Items};
 use crate::ui::kit::focus_ring;
 use crate::ui::kit::overlay::Initial;
 use crate::ui::kit::toast_stack::{self, Toast};
+use crate::ui::tabs::Ask;
 use crate::ui::{browser, data};
 
 /// What is named: the thread in the title bar, or the device's tab.
@@ -91,11 +92,11 @@ impl Workspace {
             });
         }
         if matches!(tab, Tab::Browser { .. }) {
-            row("Duplicate", false, |workspace, tab, _, cx| workspace.duplicate(tab, cx));
-            let muted = selection::browser_view(&self.browsers, &key).muted;
+            row("Duplicate", false, |workspace, tab, window, cx| workspace.duplicate(tab, window, cx));
+            let muted = self.browser_view(&key, cx).muted;
             row(if muted { "Unmute tab" } else { "Mute tab" }, false, |workspace, tab, window, cx| {
                 let key = tab_key(tab);
-                let muted = selection::browser_view(&workspace.browsers, &key).muted;
+                let muted = workspace.browser_view(&key, cx).muted;
                 workspace.mute(&key, !muted, window, cx);
             });
         }
@@ -146,15 +147,31 @@ impl Workspace {
         context_menu(tab, menu).into_any_element()
     }
 
+    /// Where a browser tab is and whether it is muted: as it says itself while it is open.
+    fn browser_view(&self, key: &str, cx: &App) -> selection::BrowserView {
+        let view = selection::browser_view(&self.browsers, key);
+        match self.tabs.get(key).and_then(|open| open.status.as_ref()) {
+            Some(status) => {
+                let status = status.read(cx);
+                selection::BrowserView { location: status.location.clone(), muted: status.muted, ..view }
+            }
+            None => view,
+        }
+    }
+
     /// The same page once more beside it, in the same profile.
-    fn duplicate(&mut self, tab: &Tab, cx: &mut Context<Self>) {
-        let source = selection::browser_view(&self.browsers, &tab_key(tab));
+    fn duplicate(&mut self, tab: &Tab, window: &mut Window, cx: &mut Context<Self>) {
+        let source = self.browser_view(&tab_key(tab), cx);
         let Tab::Browser { profile, .. } = tab else { return };
         let fresh = browser_tab(profile.clone());
         let key = tab_key(&fresh);
-        self.browsers.insert(key.clone(), selection::BrowserView { muted: source.muted, location: source.location, ..Default::default() });
         self.selection = None;
         self.edit(|panes| panes.insert_beside(&tab_key(tab), fresh), cx);
+        // Silent before its page is there to play.
+        self.ask(&key, Ask::Mute(source.muted), window, cx);
+        if let Some(url) = source.location {
+            self.ask(&key, Ask::Browse { url, remember: false }, window, cx);
+        }
         self.focus_tab(&key, cx);
     }
 
@@ -264,13 +281,12 @@ impl Workspace {
         })
         .w(px(384.))
         .initial_focus(Initial::This(keep))
-        .on_close(move |_, cx| {
+        .on_close(move |window, cx| {
             // Closed with its tab, the next one in front has asked for the keyboard already.
-            let _ = back.update(cx, |workspace, cx| {
-                if workspace.keyboard.is_none() {
-                    workspace.focus_tab(&tab_key(&first), cx);
-                }
-            });
+            let kept = back.read_with(cx, |workspace, cx| workspace.keyboard.is_none().then(|| workspace.chip(&tab_key(&first), cx)));
+            if let Ok(Some(chip)) = kept {
+                window.defer(cx, move |window, cx| chip.focus(window, cx));
+            }
         })
         .open(window, cx);
     }
@@ -283,7 +299,12 @@ impl Workspace {
         });
         let events = cx.subscribe_in(&field, window, |workspace, _, event: &kit::InputEvent, window, cx| match event {
             kit::InputEvent::PressEnter { .. } => workspace.named(true, true, window, cx),
-            kit::InputEvent::Blur => workspace.named(true, false, window, cx),
+            kit::InputEvent::Blur => {
+                // A thread's name is left as it was by a press on a button; one on anything else keeps what is written.
+                let thread = matches!(&workspace.renaming, Some(Renaming { what: Named::Thread(_), .. }));
+                let on_button = window.focused(cx).is_some_and(|focus| focus.tab_stop) && !window.context_stack().iter().any(|context| context.contains("Input"));
+                workspace.named(!(thread && on_button), false, window, cx);
+            }
             _ => {}
         });
         self.renaming = Some(Renaming { what, original, field, _events: events });

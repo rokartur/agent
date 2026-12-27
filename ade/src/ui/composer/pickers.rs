@@ -144,7 +144,17 @@ impl Pickers {
         if self.session == session {
             return;
         }
+        let before = self.rows(cx).len();
         self.session = session;
+        // The panel was opened before the agent told its models.
+        if before == 0 && self.panel.is_some() {
+            let rows = self.rows(cx);
+            let provider = self.first_provider(&rows);
+            if let Some(panel) = &mut self.panel {
+                panel.provider = provider;
+                panel.rail = (0..=names(&rows).len()).map(|_| cx.focus_handle()).collect();
+            }
+        }
         if let Some((model, effort)) = &self.wanted
             && self.model().is_some_and(|option| option.current == *model)
         {
@@ -154,6 +164,12 @@ impl Pickers {
             self.wanted = None;
         }
         cx.notify();
+    }
+
+    /// The tab the panel opens with: that of the model in use.
+    fn first_provider(&self, rows: &[Choice]) -> String {
+        let current = self.model().and_then(|option| rows.iter().find(|row| row.value == option.current)).or(rows.first());
+        current.map(|row| models::provider_of(row).to_string()).unwrap_or_default()
     }
 
     fn model(&self) -> Option<&ConfigOption> {
@@ -350,8 +366,7 @@ impl Pickers {
             }
         });
         let rows = self.rows(cx);
-        let current = self.model().and_then(|option| rows.iter().find(|row| row.value == option.current)).or(rows.first());
-        let provider = current.map(|row| models::provider_of(row).to_string()).unwrap_or_default();
+        let provider = self.first_provider(&rows);
         self.error = SharedString::default();
         let rail = (0..=names(&rows).len()).map(|_| cx.focus_handle()).collect();
         self.panel = Some(Panel { search, provider, list: cx.focus_handle(), at: None, rail, over: None, managing: None, scroll: ScrollHandle::new(), follows: false, _heard: vec![written, pressed] });
@@ -716,7 +731,12 @@ fn line(cx: &App) -> AnyElement {
 
 /// The color of a row's own look: a label over a description.
 fn two_lines(label: SharedString, more: SharedString, cx: &App) -> gpui_kit::Div {
-    div().flex().flex_col().min_w_0().child(div().truncate().child(label)).when(!more.is_empty(), |words| words.child(text(div(), 400, 12., 16.).truncate().text_color(look(cx).text_muted).child(more)))
+    div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .child(div().truncate().child(label))
+        .when(!more.is_empty(), |words| words.child(text(div(), 400, 12., 16.).truncate().text_color(look(cx).text_muted).child(more)))
 }
 
 impl Pickers {
@@ -727,11 +747,10 @@ impl Pickers {
         let followed = this.clone();
         let look = look(cx);
         let (over, picked) = (this.clone(), this.clone());
-        let model = matches!(act, Act::Model(_));
         div()
             .id(("act", at))
-            .when(model, |row| row.data("model-picker-row", ""))
             .role(if checked.is_some() { Role::MenuItemRadio } else { Role::MenuItem })
+            .when_some(checked, |row, checked| row.aria_toggled(if checked { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False }))
             .aria_label(name)
             .relative()
             .flex()
@@ -743,7 +762,7 @@ impl Pickers {
             .pl(px(10.))
             .pr(px(if checked.is_some() { 32. } else { 12. }))
             .text_color(look.foreground)
-            .when(chosen, |row| row.bg(look.surface_muted))
+            .when(chosen, |row| row.bg(look.surface_muted).aria_active_descendant().data("active-descendant", ""))
             .when_some(follows, |row, scroll| {
                 row.on_prepaint(move |bounds, window, cx| {
                     let view = scroll.bounds();
@@ -796,7 +815,8 @@ impl Pickers {
             let name = SharedString::from(models::label(&choice).to_string());
             let (current, favorite) = (value == option.current, favorites.contains(&value));
             let more = SharedString::from(if sections { String::new() } else { choice.description.clone() });
-            let words = two_lines(name.clone(), more, cx).when(hidden.contains(&value), |words| words.child(text(div(), 400, 12., 16.).text_color(look(cx).text_muted).child(tr("Hidden · in use", cx))));
+            let words =
+                two_lines(name.clone(), more, cx).when(hidden.contains(&value), |words| words.child(text(div(), 400, 12., 16.).text_color(look(cx).text_muted).child(tr("Hidden · in use", cx))));
             let words = div().flex().min_w_0().items_center().gap(px(8.)).when(picked.contains(&value), |row| row.child(icon("check", 14.))).child(words);
             let at = *next;
             *next += 3;
@@ -807,11 +827,21 @@ impl Pickers {
                 let glyph = div().flex().text_color(look(cx).text_muted).child(icon(if favorite { "star-fill" } else { "star" }, 16.));
                 tip(Self::row(this, at + 1, Act::Star(value.clone()), label, None, glyph, starring, cx), tr(if favorite { "Remove favorite" } else { "Add favorite" }, cx))
             };
-            let manage = Self::manage(this, at + 2, &value, &name, managing.as_ref() == Some(&value), (neighbour(&all, &favorites, &value, false).is_some(), neighbour(&all, &favorites, &value, true).is_some()), hidden.contains(&value), cx);
+            let manage = Self::manage(
+                this,
+                at + 2,
+                &value,
+                &name,
+                managing.as_ref() == Some(&value),
+                (neighbour(&all, &favorites, &value, false).is_some(), neighbour(&all, &favorites, &value, true).is_some()),
+                hidden.contains(&value),
+                cx,
+            );
             let hovered = this.clone();
             drawn.push(
                 div()
                     .id(("model", at))
+                    .data("model-picker-row", "")
                     .flex()
                     .flex_none()
                     .items_center()
@@ -1038,7 +1068,8 @@ impl Pickers {
             let name = SharedString::from(format!("{title}: {shown}"));
             move |trigger| PickerButton { id: "trigger".into(), trigger, name, icon: glyph, label: if alone { SharedString::default() } else { shown }, tip: title, keys, disabled }
         };
-        let choices: Vec<(SharedString, SharedString, String, bool)> = option.choices.iter().map(|choice| (models::label(choice).to_string().into(), choice.description.clone().into(), choice.value.clone(), choice.value == option.current)).collect();
+        let choices: Vec<(SharedString, SharedString, String, bool)> =
+            option.choices.iter().map(|choice| (models::label(choice).to_string().into(), choice.description.clone().into(), choice.value.clone(), choice.value == option.current)).collect();
         let (this, levels, option) = (cx.entity(), option.choices.clone(), Rc::new(option.clone()));
         let content = move |items: Items, _: &mut Window, cx: &mut App| {
             let rows: Vec<Item> = choices
@@ -1049,11 +1080,9 @@ impl Pickers {
                     if as_bars {
                         words = words.children(bars(&levels, value));
                     }
-                    let item = Item::new(name.clone()).checked(*checked);
+                    let item = Item::new(name.clone()).chosen(*checked);
                     let item = if more.is_empty() { item } else { item.py(px(6.)) };
-                    item
-                        .child(words.child(two_lines(name.clone(), more.clone(), cx)))
-                        .on_select(move |_, cx| this.update(cx, |this, cx| this.choose(&option, &picked, cx)))
+                    item.child(words.child(two_lines(name.clone(), more.clone(), cx))).on_select(move |_, cx| this.update(cx, |this, cx| this.choose(&option, &picked, cx)))
                 })
                 .collect();
             items.label(title.clone()).items(rows).min_w(px(192.)).max_w(px(320.))
@@ -1084,7 +1113,7 @@ impl Pickers {
             .content(move |items, _, _| {
                 let rows = agents.iter().map(|agent| {
                     let (this, command) = (this.clone(), agent.command.join(" "));
-                    Item::new(agent.name.clone()).checked(command == current).on_select(move |window, cx| this.update(cx, |this, cx| this.act(Act::Agent(command.clone()), false, window, cx)))
+                    Item::new(agent.name.clone()).chosen(command == current).on_select(move |window, cx| this.update(cx, |this, cx| this.act(Act::Agent(command.clone()), false, window, cx)))
                 });
                 items.label(heading.clone()).items(rows.collect::<Vec<_>>()).min_w(px(192.))
             })
@@ -1165,7 +1194,15 @@ fn levels(this: &Entity<Pickers>, effort: &ConfigOption, model: &str, name: &Sha
             .items_end()
             .cursor_pointer()
             .on_click(move |_, window, cx| this.update(cx, |this, cx| this.choose_with_effort(&model, &value, window, cx)))
-            .child(div().w_full().h(relative(((index as f32 + 1.) * 100. / count).round() / 100.)).rounded(px(2.)).bg(color).opacity(if on { 0.8 } else { 0.25 }).group_hover(group, |bar| bar.opacity(1.)));
+            .child(
+                div()
+                    .w_full()
+                    .h(relative(((index as f32 + 1.) * 100. / count).round() / 100.))
+                    .rounded(px(2.))
+                    .bg(color)
+                    .opacity(if on { 0.8 } else { 0.25 })
+                    .group_hover(group, |bar| bar.opacity(1.)),
+            );
         tip(bar, label).into_any_element()
     });
     div().flex().flex_none().h(px(24.)).items_end().gap(px(2.)).px(px(4.)).children(bars).into_any_element()
@@ -1174,7 +1211,8 @@ fn levels(this: &Entity<Pickers>, effort: &ConfigOption, model: &str, name: &Sha
 /// The label that says why the speed options are missing.
 fn plan_label(cx: &App) -> impl IntoElement {
     let why = tr("Fast and Ultrafast are unavailable with this ChatGPT connection. Use an existing Codex CLI login for speed options your account supports.", cx);
-    let label = text(div(), 400, 12., 16.).id("plan").aria_label(why.clone()).flex().items_center().gap(px(8.)).text_color(look(cx).text_muted).child(brand("openai", 14.)).child(tr("Using ChatGPT plan", cx));
+    let label =
+        text(div(), 400, 12., 16.).id("plan").aria_label(why.clone()).flex().items_center().gap(px(8.)).text_color(look(cx).text_muted).child(brand("openai", 14.)).child(tr("Using ChatGPT plan", cx));
     tip(label, why)
 }
 

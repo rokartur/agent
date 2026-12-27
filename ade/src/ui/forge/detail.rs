@@ -313,7 +313,7 @@ impl Detail {
     pub fn removable(&self, label: &'static str, none: &'static str, names: Vec<String>, remove: Option<fn(String) -> ForgeAction>, window: &mut Window, cx: &mut Context<Detail>) -> AnyElement {
         let busy = self.busy(cx);
         let look = look(cx).tokens.clone();
-        let mut row = xs(div()).flex().flex_wrap().items_center().gap(px(4.)).text_color(look.text_secondary).child(format!("{label}: {}", if names.is_empty() { none } else { "" }));
+        let mut row = xs(div()).flex().flex_wrap().items_center().gap(px(4.)).text_color(look.text_secondary).child(if names.is_empty() { format!("{label}: {none}") } else { format!("{label}:") });
         for name in names {
             let of = name.clone();
             let cross = remove.map(|remove| {
@@ -374,7 +374,7 @@ impl Detail {
             .gap(px(8.))
             .child(Button::new("save-description").variant(Variant::Secondary).label(tr("Save description", cx)).disabled(self.busy(cx)).on_click(save))
             .child(Button::new("cancel-description").variant(Variant::Ghost).label(tr("Cancel", cx)).on_click(cancel));
-        Some(div().flex().flex_col().gap(px(8.)).child(Textarea::new(editor, tr("Description", cx))).child(buttons).into_any_element())
+        Some(div().flex().flex_col().gap(px(8.)).child(Textarea::new(editor, tr("Description", cx)).labelled()).child(buttons).into_any_element())
     }
 
     pub fn edit(rows: usize, source: String, window: &mut Window, cx: &mut Context<Detail>) -> Edit {

@@ -92,7 +92,7 @@ test("a download cut short or a release signed by another key is removed, and th
   launch,
 }) => {
   test.skip(!PACKAGE, NO_PACKAGE);
-  const home = newHome();
+  const home = unwarned(newHome());
   const feed = folder("feed");
   const before = fingerprint();
   const app = await launch(home, { ADE_UPDATE_FEED_DIR: feed });
@@ -579,6 +579,7 @@ test.describe("with other computers", () => {
     const [alpha, beta] = hosts as [(typeof hosts)[0], (typeof hosts)[0]];
     const [old, newest] = [installedCli(here), nextCli()];
     const npm = oldGemini(here.home, here.bin);
+    unwarned(here.home);
     const app = await launch(here.home, {
       PATH: here.path,
       SSH_AUTH_SOCK: "",
@@ -677,6 +678,7 @@ test.describe("with other computers", () => {
     // beta's agent cannot say what is newer: its server refuses to list the releases.
     releases.refused.add("beta");
     const { here, hosts } = await startHosts(["alpha", "beta"], releases, PASSPHRASE);
+    unwarned(here.home);
     const [alpha, beta] = hosts as [(typeof hosts)[0], (typeof hosts)[0]];
     const [old, newest] = [installedCli(alpha), nextCli()];
     const feed = folder("no-app-release");
@@ -969,7 +971,8 @@ function plist(file: string, key: string) {
 }
 
 /** Whether the package under test takes a test's signer: cargo's debug profile, by the folder it was built in. */
-const debugBuild = () => packaged!.split(sep).includes("debug");
+// look/e2e.sh names the profile it packaged; a build of its own lies in the profile's folder.
+const debugBuild = () => process.env.ADE_PROFILE === "debug" || packaged!.split(sep).includes("debug");
 const RELEASE_BUILD = "Only a debug build takes the signer a test names; the unit tests cover the platform's own.";
 
 type Signer = { trust: string; key?: KeyObject };
@@ -1179,6 +1182,18 @@ async function expectData(page: Page, home: string, settings: Record<string, unk
   expect(JSON.parse(readFileSync(join(home, ".agents", "settings.json"), "utf8"))).toMatchObject(settings);
 }
 
+/**
+ * A home whose window has put this computer's warnings away. The sidebar's footer has no room for one beside the pill: on
+ * a machine that builds at the same time, which is overloaded, it would push the pill under the sidebar's edge.
+ */
+function unwarned(home: string) {
+  const app = join(home, ".agents", "app");
+  mkdirSync(app, { recursive: true });
+  const hidden = ["memory", "disk", "cpu", "io"].map((kind) => ({ host: "local", kind, since: null, until: 9e12 }));
+  writeFileSync(join(app, "window.json"), JSON.stringify({ "ade.host-pressure.hide.v1": JSON.stringify(hidden) }));
+  return home;
+}
+
 async function openAbout(page: Page) {
   await page.keyboard.press("ControlOrMeta+Comma");
   const settings = page.getByRole("region", { name: "Settings" });
@@ -1324,14 +1339,12 @@ function previousVersion(dir: string) {
   }
 }
 
-/** Starts the copy outside CDP, as the system starts it after an update, and waits for it to exit. The DevTools port
- * keeps its stderr unredirected and its update checks off should it get that far; it is the bench's (app.ts), so no
- * launch of the suite can hold it. */
+/** Starts the copy without the driver's port, as the system starts it after an update, and waits for it to exit.
+ * `--harness` keeps its update checks off should it get that far. */
 async function startOutsideCdp(home: string) {
   const tmp = join(home, "tmp");
   mkdirSync(tmp, { recursive: true });
-  const port = Number(process.env.ADE_E2E_PORT ?? 9333) + 1;
-  const child = spawn(copy.exe, [`--remote-debugging-port=${port}`], {
+  const child = spawn(copy.exe, ["--harness"], {
     env: {
       ...process.env,
       HOME: home,

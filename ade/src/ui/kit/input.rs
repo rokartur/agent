@@ -16,6 +16,7 @@ use gpui_kit::{App, Div, Edges, Entity, EntityId, FocusHandle, Focusable as _, H
 pub use kit::{InputContentType, InputState};
 
 use super::focus_ring;
+use crate::look::elements::Asks;
 use crate::look::{duration, fade, look, radius, text};
 
 /// What a text field shows besides its text, the same for one line and for many.
@@ -25,6 +26,7 @@ pub(super) struct Field {
     pub label_shown: bool,
     pub description: Option<SharedString>,
     pub muted: Option<Hsla>,
+    pub described_by: Option<SharedString>,
     pub error: Option<SharedString>,
     pub invalid: bool,
     pub disabled: bool,
@@ -51,6 +53,12 @@ macro_rules! field_methods {
             /// The color of that line, the muted one without it.
             pub fn muted(mut self, color: gpui_kit::Hsla) -> Self {
                 self.field.muted = Some(color);
+                self
+            }
+
+            /// What a line elsewhere says of it, for a screen reader: `aria-describedby`.
+            pub fn described_by(mut self, text: impl Into<gpui_kit::SharedString>) -> Self {
+                self.field.described_by = Some(text.into());
                 self
             }
 
@@ -159,9 +167,14 @@ impl RenderOnce for Input {
             }
         };
         let (up, down) = (keys(true), keys(false));
+        // While a secret is typed no theme's CSS applies.
+        let secret = matches!(self.content, Some(InputContentType::Password)).then_some(Asks);
         let inside =
-            div().flex().flex_1().min_w_0().capture_action(move |_: &kit::MoveUp, window, cx| up(window, cx)).capture_action(move |_: &kit::MoveDown, window, cx| down(window, cx)).child(inside);
+            div().children(secret).flex().flex_1().min_w_0().capture_action(move |_: &kit::MoveUp, window, cx| up(window, cx)).capture_action(move |_: &kit::MoveDown, window, cx| down(window, cx)).child(inside);
+        // A masked field tells nobody its text and one with a text none its placeholder, only an end to end test.
         frame(self.state.entity_id(), self.field, &focus, 32., inside, window, cx)
+            .data("value", self.state.read(cx).value())
+            .data("placeholder", self.state.read(cx).presentation().placeholder().clone())
     }
 }
 
@@ -211,7 +224,7 @@ pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32
     });
     let message = |line: SharedString, color| text(div(), 400, 12., 16.).pt(px(8.)).text_color(color).child(line);
     // The kit's own field says none of these, so an end to end test hears them of the box around it.
-    let said = field.error.clone().or_else(|| field.description.clone()).unwrap_or_default();
+    let said = field.error.clone().or_else(|| field.description.clone()).or_else(|| field.described_by.clone()).unwrap_or_default();
     div()
         .id(("text-field", id))
         .data("field", "")

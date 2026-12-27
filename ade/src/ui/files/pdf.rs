@@ -4,6 +4,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use gpui_kit::{RenderImage, SharedString};
+use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::find::Pattern;
 use super::xml::Refusal;
@@ -173,6 +174,29 @@ impl Pdf {
     pub fn select(&self, from: (usize, f32, f32), to: (usize, f32, f32)) -> Selection {
         self.system().select(from, to)
     }
+
+    /// The word at a place, or all of its line.
+    pub fn around(&self, (page, x, y): (usize, f32, f32), line: bool) -> Selection {
+        let system = self.system();
+        let text = system.text(page);
+        let holds = |area: &Area| (area.x..=area.x + area.width).contains(&x) && (area.y..=area.y + area.height).contains(&y);
+        // A part of the text and where it stands, if that is at the place.
+        let at = |start: usize, part: &str| system.areas(page, start, part.encode_utf16().count()).into_iter().find(holds);
+        let mut start = 0;
+        for whole in text.split('\n') {
+            if let Some(area) = at(start, whole).filter(|_| !whole.trim().is_empty()) {
+                let selected = |text: &str, area| Selection { text: text.trim().into(), lines: vec![(page, area)] };
+                if line {
+                    return selected(whole, area);
+                }
+                let units = |bytes: usize| start + whole[..bytes].encode_utf16().count();
+                let word = whole.split_word_bound_indices().find_map(|(from, word)| Some((word, at(units(from), word)?)));
+                return word.map_or_else(Selection::default, |(word, area)| selected(word, area));
+            }
+            start += whole.encode_utf16().count() + 1;
+        }
+        Selection::default()
+    }
 }
 
 #[cfg(test)]
@@ -260,6 +284,11 @@ mod tests {
         let selected = pdf.select((0, 0.01, 0.13), (1, 0.9, 0.3));
         assert!(selected.text.contains("Sample page 1") && selected.text.contains("Needle page 2"), "{selected:?}");
         assert_eq!(selected.lines.iter().map(|(page, _)| *page).collect::<Vec<_>>(), [0, 1]);
+        // The word under a double click, its line under a third, and nothing on empty paper.
+        let line = drawn.lines.iter().find(|(_, words)| words.contains("Sample")).unwrap().0;
+        let (x, y) = (line.x + line.width * 0.1, line.y + line.height / 2.);
+        assert_eq!((pdf.around((0, x, y), false).text.as_str(), pdf.around((0, x, y), true).text.as_str()), ("Sample", "Sample page 1"));
+        assert_eq!(pdf.around((0, 0.9, 1.2), false), Selection::default());
         assert!(matches!(Pdf::open(b"%PDF-1.7 nothing", None), Err(Refused::Error(_))));
     }
 
@@ -296,8 +325,8 @@ mod tests {
         assert_eq!((drawn.image.size(0).width.0, drawn.image.size(0).height.0), (400, 310));
         let (area, target) = &drawn.links[0];
         assert_eq!(*target, Target::Page(1));
-        // What was 20 from the left is now 20 from the top.
-        assert!((area.y - 20. / 310.).abs() < 0.01 && (area.x - 339. / 400.).abs() < 0.01, "{area:?}");
+        // What was 20 from the left is now 20 from the top, all in parts of the width.
+        assert!((area.y - 20. / 400.).abs() < 0.01 && (area.x - 339. / 400.).abs() < 0.01, "{area:?}");
         let hits = pdf.hits(0, &Pattern::new("sample").unwrap());
         assert!(hits.len() == 1 && hits[0].height > hits[0].width, "{hits:?}");
     }

@@ -146,6 +146,8 @@ fn at_once(act: impl FnOnce(ade_host::shell::AppHandle) -> Answer + Send + 'stat
 pub(super) fn rows(_: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let title = tr("Background activity", cx);
     let held = state(window, cx);
+    // The login item is a file, which may be gone or back since the page was last open.
+    window.use_keyed_state("opened", cx, |_, cx| cx.defer(|cx| query::invalidate(STATE, cx)));
     // The turns that run and the hold change without an event.
     again("refresh", Duration::from_secs(5), |cx| query::invalidate(STATE, cx), window, cx);
     let schedule = schedule(window, cx);
@@ -159,7 +161,12 @@ pub(super) fn rows(_: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyEleme
     let failure = changes.read(cx).failure.clone();
     let status = |at: At, words: SharedString, cx: &App| {
         let failed = failure.as_ref().filter(|(failed, _)| *failed == at).map(|(_, error)| problem(error.clone(), cx));
-        div().children(failed).child(div().id("status").role(Role::Status).child(words))
+        let named = match at {
+            At::Awake => "keep-awake-status",
+            At::Resume => "resume-report",
+            _ => "background-pause",
+        };
+        div().children(failed).child(div().id("status").data("testid", named).role(Role::Status).child(words))
     };
     let guard = |locked: bool, title: SharedString, control: AnyElement, window: &mut Window, cx: &mut App| {
         if !locked {
@@ -315,7 +322,7 @@ fn interval_row(interval: &'static Interval, stored: u32, failures: usize, locke
     let error = invalid.then(|| problem(interval.error(cx), cx));
     let title = tr(interval.title, cx);
     let border = look(cx).border;
-    let field = Input::new(&input, title.clone()).invalid(invalid).disabled(locked).w(px(80.)).px(px(8.)).rounded(radius::LG).border_color(border).bg(gpui_kit::transparent_black());
+    let field = Input::new(&input, title.clone()).number(interval.range(), 1.).invalid(invalid).disabled(locked).w(px(80.)).px(px(8.)).rounded(radius::LG).border_color(border).bg(gpui_kit::transparent_black());
     // Escape puts the saved value back first; pressed again it closes the page.
     let field = div().flex_none().child(field).capture_action(move |_: &Escape, window, cx| {
         let kept = typed.read(cx).stored.to_string();

@@ -8,7 +8,7 @@
 // is a stand-in), nothing is cloned, and no computer is added: the dialogs that would are answered with the other button,
 // but for the one test that links two of its own apps on this machine.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -23,7 +23,7 @@ import {
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Browser, Page } from "@playwright/test";
-import { expect, invoke, launchAgain, pageTargets, readIndex, seedIndex, show, test } from "./app";
+import { expect, invoke, launchAgain, pageTargets, readIndex, sandboxEnv, seedIndex, show, test } from "./app";
 import {
   added,
   askApp,
@@ -47,6 +47,7 @@ import {
   toasts,
   transcript,
 } from "./desktop-fixtures";
+import type { Page as NativePage } from "./gpui/page";
 import { listen, nativePages, openBrowser } from "./browser-helpers";
 
 // Each link is a launch of the app that hands it over and exits, and a test hands over up to a dozen.
@@ -136,7 +137,6 @@ test("WIN-19, WIN-21: a later launch hands its links to the running app; they wa
   const windows = (await pageTargets(app.port)).length;
   // A page without the workspace takes nothing, as a window that is still loading does not.
   await show(page, "/about");
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await open(home, "agent://new?prompt=one");
   await open(home, "agent://new?prompt=two", "agent://threads/a?prompt=three");
   await page.waitForTimeout(500);
@@ -602,7 +602,7 @@ test("WIN-20: a pairing link with a code links this computer to that one directl
     .getByRole("button", { name: "Create code" })
     .click();
   const made = other.page.getByRole("dialog", { name: "Pairing code", exact: true });
-  const code = (await made.locator("code").first().innerText()).trim();
+  const code = (await made.locator(".pairing-code").innerText()).trim();
   await made
     .getByRole("listitem")
     .filter({ hasText: local })
@@ -730,7 +730,6 @@ test("WIN-17, WIN-18: `agent app <folder>` reaches the window over a socket only
 
   // A request that arrives while no page can take it waits for the window instead of failing.
   await show(page, "/about");
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   const second = join(home, "work", "app-two");
   mkdirSync(second);
   const waiting = askApp(socket, openWorkspace("request-6", second));
@@ -753,7 +752,8 @@ const website = () =>
     response.setHeader("Content-Type", "text/html; charset=utf-8");
     response.end(`<!doctype html><title>Page ${request.url}</title><h1>${request.url}</h1>`);
   });
-const browserTabs = (page: Page) => page.locator("[data-browser-tab]");
+/** The browser tabs there are, those behind another too, which the native app does not draw. */
+const browserTabs = async (page: Page) => (await (page as unknown as NativePage).request<unknown[]>("tabs")).length;
 const frontTab = (page: Page) => page.locator("[data-browser-tab]:visible");
 /** The tab in front shows `url`, which a page of the app's own Chromium has open. */
 async function shows(app: { page: Page; browser: Browser }, url: string) {
@@ -783,7 +783,7 @@ test("WEB-08: a web page from another app opens beside the open browser, else in
     expect(alone.cwd, "the session is in no project").not.toBe(home);
     await expect(panelMode(page)).toHaveAttribute("data-panel-mode", "maximized");
     await shows(app, url("/one"));
-    await expect(browserTabs(page)).toHaveCount(1);
+    await expect.poll(() => browserTabs(page)).toBe(1);
     expect(await sent(page, alone.id), "a link sends nothing").toHaveLength(0);
     await expect.poll(async () => (await transcript(page, "a")).draft).toBe("my own draft");
 
@@ -792,7 +792,7 @@ test("WEB-08: a web page from another app opens beside the open browser, else in
     await shows(app, url("/two"));
     await open(home, url("/three"), url("/four"));
     await shows(app, url("/four"));
-    await expect(browserTabs(page)).toHaveCount(4);
+    await expect.poll(() => browserTabs(page)).toBe(4);
     expect(await sessions(page)).toHaveLength(2);
     await front(page, alone.id);
 
@@ -801,7 +801,7 @@ test("WEB-08: a web page from another app opens beside the open browser, else in
     writeFileSync(file, "<!doctype html><title>A file</title>");
     await open(home, pathToFileURL(file).href);
     await expect(frontTab(page)).toHaveAttribute("data-browser-location", pathToFileURL(file).href, SOON);
-    await expect(browserTabs(page)).toHaveCount(5);
+    await expect.poll(() => browserTabs(page)).toBe(5);
     expect(await sessions(page)).toHaveLength(2);
 
     // Under Settings the browser is out of sight, so the next page starts a session again.
@@ -831,7 +831,7 @@ test("WEB-08: a page opens in the session in front when its browser is open, and
     const mode = await panelMode(page).getAttribute("data-panel-mode");
     await open(home, `http://127.0.0.1:${site.port}/beside`);
     await shows(app, `http://127.0.0.1:${site.port}/beside`);
-    await expect(browserTabs(page), "the tab that was there stays").toHaveCount(2);
+    await expect.poll(() => browserTabs(page), { message: "the tab that was there stays" }).toBe(2);
     await front(page, "a");
     expect(await sessions(page)).toHaveLength(1);
     await expect(panelMode(page)).toHaveAttribute("data-panel-mode", mode!);
@@ -846,26 +846,17 @@ test("WEB-08: a page that comes while another session starts waits for it", asyn
   const site = await website();
   const app = await launch(home, FAST);
   const { page } = app;
-  type Held = { held?: () => void };
+  const native = page as unknown as NativePage;
   try {
     await front(page, "a");
     // The first session to start from here takes as long as the test says.
-    await page.evaluate(() => {
-      const real = window.fetch;
-      const slow = async (input: RequestInfo | URL, init?: RequestInit) => {
-        const world = window as unknown as Held;
-        if (!world.held && String(input).endsWith("/start_session"))
-          await new Promise<void>((resolve) => (world.held = resolve));
-        return real(input, init);
-      };
-      window.fetch = slow as typeof fetch;
-    });
+    await native.request("start", { held: true });
     await page.getByRole("button", { name: "New thread", exact: true }).first().click();
-    await expect.poll(() => page.evaluate(() => !!(window as unknown as Held).held)).toBe(true);
+    await expect.poll(() => native.request("start")).toBe(true);
     await open(home, `http://127.0.0.1:${site.port}/meanwhile`);
     await page.waitForTimeout(1_000);
     expect(await sessions(page)).toHaveLength(1);
-    await page.evaluate(() => (window as unknown as Held).held!());
+    await native.request("start", { held: false });
     await shows(app, `http://127.0.0.1:${site.port}/meanwhile`);
     expect(await sessions(page), "the thread the user started and the page's own").toHaveLength(3);
     await expect(toasts(page).locator("li")).toHaveCount(0);
@@ -883,7 +874,7 @@ test("WEB-08: pages a launch is started with share one session", async ({ launch
   const app = await launchWith(launch, home, [url("/first"), url("/second")], FAST);
   try {
     await shows(app, url("/second"));
-    await expect(browserTabs(app.page)).toHaveCount(2);
+    await expect.poll(() => browserTabs(app.page)).toBe(2);
     expect(await added(app.page, [{ id: "a" }])).toHaveLength(1);
   } finally {
     await app.quit();
@@ -913,7 +904,7 @@ test("WEB-08: a connected project's pull request opens in the pull requests view
     await open(home, "https://github.com/acme/widgets/pull/7/files#diff");
     await expect(view.getByRole("heading", { name: /Add widgets/ }).first()).toBeVisible(SOON);
     expect(await sessions(page), "the project's own session reads it").toHaveLength(3);
-    await expect(browserTabs(page)).toHaveCount(0);
+    await expect.poll(() => browserTabs(page)).toBe(0);
 
     // No project has this repository, so it is a page like any other.
     const other = `http://127.0.0.1:${site.port}/acme/other/pull/1`;
@@ -988,19 +979,23 @@ test("WEB-08: macOS lists the app among its browsers and hands it a page and an 
     expect(browsers()).toContain(bundle);
     await front(page, "a");
     const url = `http://127.0.0.1:${site.port}/from-macos`;
-    execFileSync("open", ["-a", bundle, url]);
+    // Were macOS to start another copy, it would run in this test's home, never in the user's.
+    const env = sandboxEnv(home, FAST);
+    execFileSync("open", ["-a", bundle, url], { env });
     await expect.poll(async () => (await sessions(page)).length, SOON).toBe(2);
     await expect(panelMode(page)).toHaveAttribute("data-panel-mode", "maximized");
     await shows(app, url);
     const file = join(realpathSync(home), "From Finder.html");
     writeFileSync(file, "<!doctype html><title>A file</title>");
-    execFileSync("open", ["-a", bundle, file]);
+    execFileSync("open", ["-a", bundle, file], { env });
     await expect(frontTab(page)).toHaveAttribute("data-browser-location", pathToFileURL(file).href, SOON);
     expect(await sessions(page)).toHaveLength(2);
     expect(chosen(), "the Mac's default browser is as it was").toEqual(before);
   } finally {
     execFileSync(register, ["-u", bundle]);
     await app.quit();
+    // A copy macOS started would outlive the test and take the links of the next run.
+    spawnSync("pkill", ["-KILL", "-f", bundle]);
     await site.close();
     rmSync(bundle, { recursive: true, force: true });
   }

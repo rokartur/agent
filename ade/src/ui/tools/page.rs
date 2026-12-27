@@ -11,7 +11,7 @@ use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Role, ScrollHandle, SharedString, Task, Window, div, px};
 
-use super::layout::{Confirm, Row, about, controls, files, group, iconed, prose, section, small, state_badge};
+use super::layout::{Confirm, Row, about, controls, files, group, iconed, section, small, state_badge};
 use super::{extras, mcp, skills};
 use crate::i18n::tr;
 use crate::look::{look, radius, text};
@@ -214,7 +214,7 @@ fn trust(tools: &Tools, project: &str, info: &ProjectInfo, cli: bool, cx: &App) 
     let rows = std::iter::once(row.into_any_element()).chain(external_imports(tools, project, &info.external_imports, error, cx));
     let words = format!("Trust covers `{}`, the folder the Agent CLI records in `trusted_projects`.", info.trust_root);
     let rows = group(rows.collect(), cx);
-    section("tools-trust", "This project", cx).description(about(prose(words), cx)).child(rows).into_any_element()
+    section("tools-trust", "This project", cx).description(about(words, cx)).child(rows).into_any_element()
 }
 
 /// What the CLI asks at start, once per project: may its AGENTS.md or CLAUDE.md import files from outside it.

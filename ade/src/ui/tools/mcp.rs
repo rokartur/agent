@@ -47,7 +47,7 @@ pub fn sections(tools: &Tools, view: &Rc<ToolSettingsView>, window: &mut Window,
     let words = format!("Every session on this device gets these, from `{}`.", path_of(view, McpScope::Global));
     let add = add(tools, "add", "Add server", McpScope::Global);
     let rows = group(rows, cx);
-    let mut parts = vec![section("tools-mcp", "MCP servers", cx).description(about(prose(words), cx)).action(add).child(rows).into_any_element()];
+    let mut parts = vec![section("tools-mcp", "MCP servers", cx).description(about(words, cx)).action(add).child(rows).into_any_element()];
     if tools.project.is_some() {
         parts.push(of_project(tools, view, local, window, cx));
     }
@@ -74,7 +74,7 @@ fn of_project(tools: &Tools, view: &Rc<ToolSettingsView>, local: Vec<&McpServerR
         path_of(view, McpScope::ProjectAgents)
     );
     let rows = group(rows, cx);
-    section("tools-mcp-project", "This project's servers", cx).description(about(prose(words), cx)).action(add(tools, "add", "Add to project", McpScope::ProjectAgents)).child(rows).into_any_element()
+    section("tools-mcp-project", "This project's servers", cx).description(about(words, cx)).action(add(tools, "add", "Add to project", McpScope::ProjectAgents)).child(rows).into_any_element()
 }
 
 fn server(tools: &Tools, view: &ToolSettingsView, row: &McpServerRow, window: &mut Window, cx: &mut App) -> AnyElement {

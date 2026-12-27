@@ -11,7 +11,10 @@ use ade_host::files::{file_blame, format_file, read_editor_draft, read_text_file
 use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::component::input::{Editor, EditorState, GutterStyle, InputEvent, TabSize};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Role, SharedString, Subscription, Task, Window, canvas, div, fill, point, px};
+use gpui_kit::{
+    AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, InspectedPart, KeyDownEvent, Pixels, Role, SharedString, Subscription, Task, Window,
+    canvas, div, point, px,
+};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::drafts::Draft;
@@ -20,6 +23,7 @@ use super::{columns, comments, editor_keys, review};
 use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, mono_family, text};
+use crate::ui::keys;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::scroll_area::{Kind, Scrollbars};
 use crate::ui::nav::OpenFile;
@@ -159,9 +163,13 @@ impl FileEditor {
                 view.reread(cx);
             }
         });
-        // Heard before the window's own keys: Cmd+D, Cmd+F and Cmd+/ belong to an editor that has the keyboard.
+        // Heard before the text's own keys: Cmd+D, Cmd+F and Cmd+/ belong to an editor that has the keyboard, unless a
+        // command has them there.
         let this = cx.weak_entity();
         let pressed = cx.intercept_keystrokes(move |event, window, cx| {
+            if keys::taken(cx) {
+                return;
+            }
             let _ = this.update(cx, |view, cx| {
                 let Some(open) = &view.open else { return };
                 let typing = open.editor.focus_handle(cx).is_focused(window);
@@ -345,7 +353,10 @@ impl FileEditor {
             // Read here: the editor itself may be what asks, in the middle of its own update.
             let Some(turn) = this.read_with(cx, |view, _| view.open.as_ref().map(|open| open.turn.clone())) else { return };
             let _turn = turn.lock().await;
-            FileEditor::write_all(&this, cx).await;
+            // With nothing to write it says nothing, so a late autosave leaves a formatter's message where it is.
+            if this.read_with(cx, |view, _| view.open.as_ref().is_some_and(|open| open.dirty && !open.blocked)) {
+                FileEditor::write_all(&this, cx).await;
+            }
         })
     }
 
@@ -478,8 +489,9 @@ impl FileEditor {
             // What was typed meanwhile wins over the formatting.
             if this.read_with(cx, |view, _| view.open.as_ref().is_some_and(|open| open.dirty)) {
                 cx.update(|cx| FileEditor::save(&this, cx)).await;
-            } else {
-                this.update(cx, |view, cx| view.reread(cx));
+            } else if let Some(reading) = this.update(cx, |view, cx| view.rereading(cx)) {
+                // Waited for: the reading would clear the failure that is told after it.
+                reading.await;
             }
             if let Some(failure) = failure {
                 this.update(cx, |view, cx| view.fail(failure, cx));
@@ -490,14 +502,17 @@ impl FileEditor {
 
     /// Takes the disk's text when nothing here is unsaved, else marks the conflict.
     pub fn reread(&mut self, cx: &mut Context<FileEditor>) {
-        let Some(open) = &self.open else { return };
-        if open.turn.try_lock().is_none() {
-            return;
+        if let Some(reading) = self.rereading(cx) {
+            reading.detach();
         }
+    }
+
+    fn rereading(&mut self, cx: &mut Context<FileEditor>) -> Option<Task<()>> {
+        self.open.as_ref().filter(|open| open.turn.try_lock().is_some())?;
         self.readings += 1;
         let request = self.readings;
         let reading = self.read(cx);
-        cx.spawn(async move |this, cx| {
+        Some(cx.spawn(async move |this, cx| {
             let read = reading.await;
             let _ = this.update(cx, |view, cx| {
                 if view.readings != request {
@@ -508,8 +523,7 @@ impl FileEditor {
                     Err(error) => view.fail(error, cx),
                 }
             });
-        })
-        .detach();
+        }))
     }
 
     fn compare(&mut self, disk: Option<String>, revision: Option<String>, cx: &mut Context<FileEditor>) {
@@ -787,6 +801,39 @@ impl FileEditor {
     }
 }
 
+/// Tells the end to end tests the lines that show with the words in them, and what is selected, as the elements of the
+/// web's editor did. A frame tells of its elements before it paints them.
+fn told(editor: &EditorState, bounds: Bounds<Pixels>, window: &mut Window) {
+    if !window.is_inspected() {
+        return;
+    }
+    let (text, selections) = (editor.value(), editor.selections());
+    let part = |class: &str, bounds| InspectedPart { data: vec![("class", class.into())], bounds, ..Default::default() };
+    // The editor's value says all of this too, so the text of what it stands in leaves it out.
+    window.inspects_part(InspectedPart { data: vec![("again", String::new())], bounds, ..Default::default() }, |window| {
+        let mut start = 0;
+        for (row, line) in text.split('\n').enumerate() {
+            let own = start..start + line.len();
+            start = own.end + 1;
+            let Some(bounds) = editor.row_bounds(row) else { continue };
+            for (selected, _) in &selections {
+                let here = selected.start.max(own.start)..selected.end.min(own.end);
+                if let Some(bounds) = Some(here).filter(|here| here.start < here.end).and_then(|here| editor.range_to_bounds(&here)) {
+                    window.inspects_part(part("cm-selectionBackground", bounds), |_| {});
+                }
+            }
+            let caret = selections.iter().map(|(selected, reversed)| if *reversed { selected.start } else { selected.end }).any(|caret| (own.start..=own.end).contains(&caret));
+            window.inspects_part(part(if caret { "cm-line cm-activeLine" } else { "cm-line" }, bounds), |window| {
+                for (at, word) in line.split_word_bound_indices() {
+                    if let Some(bounds) = editor.range_to_bounds(&(own.start + at..own.start + at + word.len())) {
+                        window.inspects_part(InspectedPart { text: Some(word.into()), bounds, ..Default::default() }, |_| {});
+                    }
+                }
+            });
+        }
+    });
+}
+
 impl Render for FileEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<FileEditor>) -> impl IntoElement {
         self.go_to_line(window);
@@ -807,13 +854,19 @@ impl Render for FileEditor {
                 .children((!ready).then(|| Button::new("retry").size_of(Size::Sm).variant(Variant::Secondary).label(tr("Retry", cx)).on_click(cx.listener(|this, _, _, cx| this.load(cx)))))
         });
         let look = look(cx);
-        let (size, mono) = (look.choice.code_size, mono_family(cx));
+        let (size, mono) = (look.choice.fixed(look.choice.code_size), mono_family(cx));
         // Where the web's editor has its numbers and its text: the kit keeps room for three digits, more on their left and
         // a wide margin on the right of the lines.
         let digits = self.open.as_ref().map_or(1, |open| open.editor.read(cx).text().lines_len().max(9).ilog10() + 1) as f32;
         let digit = f32::from(columns::shaped("0", px(size), gpui_kit::font(mono.clone()), window));
         let left = PADDING + digit * digits.max(3.) - ((digit * digits + 8.).max(27.) - 3.);
-        let gutter = GutterStyle::default().with_gap(px(-2.)).with_line_number_color(look.text_secondary).with_active_line_number_color(look.text_secondary).with_line_number_font_family(mono.clone()).with_line_number_font_size(px(size));
+        // The web's numbers end with a line of 1 px in light alone.
+        let gutter = GutterStyle::default()
+            .with_gap(px(if look.dark { -3. } else { -2. }))
+            .with_line_number_color(look.text_secondary)
+            .with_active_line_number_color(look.text_secondary)
+            .with_line_number_font_family(mono.clone())
+            .with_line_number_font_size(px(size));
         let editor = self.open.as_ref().map(|open| {
             let editor = Editor::new(&open.editor)
                 .appearance(false)
@@ -828,35 +881,29 @@ impl Render for FileEditor {
                 .role(Role::MultilineTextInput)
                 .aria_label(self.file.path.clone());
             // Its ground ends with its text: under it is the panel's.
-            let (state, ground, line) = (open.editor.clone(), look.surface, size + 7.);
+            let rows = open.editor.read(cx).display_map().display_row_count();
+            let (state, line) = (open.editor.clone(), size + 7.);
+            let high = rows as f32 * line + 2. * TOP;
             let rest = canvas(
-                |_, _, _| (),
-                move |bounds, (), window, cx| {
-                    let state = state.read(cx);
-                    let high = state.display_map().display_row_count() as f32 * line + 2. * TOP;
-                    window.inspects_scroll(state.scroll_offset(), point(px(0.), (px(high) - bounds.size.height).max(px(0.))));
-                    // The kit counts an empty rest of the view as content, so the last line itself tells where the text ends.
-                    let last = state.row_bounds(state.text().lines_len().saturating_sub(1));
-                    if let Some(end) = last.map(|last| last.bottom() + px(TOP)).filter(|end| *end < bounds.bottom()) {
-                        window.paint_quad(fill(Bounds::from_corners(point(bounds.left(), end), bounds.bottom_right()), ground));
+                move |bounds, window, cx| {
+                    let now = state.read(cx).display_map().display_row_count();
+                    let high = now as f32 * line + 2. * TOP;
+                    window.inspects_scroll(state.read(cx).scroll_offset(), point(px(0.), (px(high) - bounds.size.height).max(px(0.))));
+                    // The lines were wrapped anew for this frame: the next one has their height.
+                    if now != rows {
+                        let state = state.clone();
+                        cx.defer(move |cx| state.update(cx, |_, cx| cx.notify()));
                     }
                 },
+                |_, (), _, _| {},
             );
-            let editor = div().data("class", "cm-editor cm-content").h_full().ml(px(-left)).mr(px(-RIGHT)).child(editor);
+            let state = open.editor.clone();
+            let lines = canvas(move |bounds, window, cx| told(state.read(cx), bounds, window), |_, (), _, _| {}).absolute().inset_0();
+            let editor = div().data("class", "cm-editor cm-content").relative().h_full().ml(px(-left)).mr(px(-RIGHT)).child(editor).child(lines);
             let text = div().data("class", "overflow-auto").relative().size_full().overflow_hidden().child(editor).child(rest.absolute().inset_0());
-            if !open.finder.read(cx).is_open() {
-                return text;
-            }
             // The panels stand right under the text, or at the end of the view when it is longer.
-            let rows = open.editor.read(cx).display_map().display_row_count();
-            let high = rows as f32 * (size + 7.) + 2. * TOP;
-            div()
-                .flex()
-                .flex_col()
-                .size_full()
-                .bg(look.surface)
-                .child(div().w_full().h(px(high)).min_h_0().flex_shrink_1().child(text))
-                .child(div().flex_none().w_full().child(open.finder.clone()))
+            let panels = open.finder.read(cx).is_open().then(|| div().flex_none().w_full().child(open.finder.clone()));
+            div().flex().flex_col().size_full().child(div().w_full().h(px(high)).min_h_0().flex_shrink_1().child(text)).children(panels)
         });
         let (matches, matched) = self.open.as_ref().map(|open| open.finder.read(cx).found(cx)).unwrap_or_default();
         let attribution = self.attribution.clone().map(|own| {

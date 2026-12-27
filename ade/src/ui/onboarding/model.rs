@@ -208,11 +208,20 @@ pub enum SignInStatus {
 pub enum AgentStep {
     Install,
     TerminalSignIn,
-    SignIn { status: SignInStatus, message: Option<String> },
+    SignIn {
+        status: SignInStatus,
+        message: Option<String>,
+    },
     /// The page the user opens, which the host opens on the click.
-    OpenPage { host: String },
-    PasteCode { host: String },
-    Credentials { fields: Vec<CredentialField> },
+    OpenPage {
+        host: String,
+    },
+    PasteCode {
+        host: String,
+    },
+    Credentials {
+        fields: Vec<CredentialField>,
+    },
 }
 
 /// An open agent's numbered steps and the index of the current one: their count once all are done. `opened` says that

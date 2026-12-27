@@ -19,10 +19,25 @@ export async function dragOver(page: Page, place: Locator) {
   const { x, y, width, height } = (await place.boundingBox())!;
   const half = Math.min(8, height / 2);
   await page.mouse.move(x + 0.5, y + half);
+  // A hand rests on the text before it presses: the row under the pointer is drawn by then.
+  await new Promise((done) => setTimeout(done, 50));
   await page.mouse.down();
   await page.mouse.move(x + width / 2, y + height / 2, { steps: 3 });
   await page.mouse.move(x + width + 1, y + height - half, { steps: 3 });
   await page.mouse.up();
+}
+
+/** Turns the wheel up to the first row: the native tree has what the list draws, and a sent prompt moves to the top. */
+export const toTop = (thread: Locator) => turnWheel(thread, -20_000);
+
+/** The same down to the last one. */
+export const toEnd = (thread: Locator) => turnWheel(thread, 20_000);
+
+/** Beside the rows: a page an answer drew takes the wheel for itself. */
+async function turnWheel(thread: Locator, by: number) {
+  const { x, y, width, height } = (await thread.getByRole("log").boundingBox())!;
+  await thread.page().mouse.move(x + width - 24, y + height / 2);
+  await thread.page().mouse.wheel(0, by);
 }
 
 /** Every text `place` takes from now on, and when: a fast turn's words are gone before a test asks for them. */
@@ -51,7 +66,7 @@ export function heard(place: Locator) {
   };
 }
 
-const selection = (field: Locator) => field.page().locator("[data-selection]").filter({ has: field }).last();
+const selection = (field: Locator) => field.page().locator("[data-selection]").filter({ has: field.page().getByRole("textbox", { name: "Message" }) }).last();
 
 /** Where the selection in the message field starts and ends, counted as a page counts letters. */
 export async function selected(field: Locator) {
@@ -70,7 +85,7 @@ export async function caretTo(field: Locator, at: number) {
 export async function paste(field: Locator, text: string) {
   const page = field.page();
   await (page as unknown as Native).clipboard(text);
-  await page.keyboard.press("ControlOrMeta+V");
+  await page.keyboard.press("ControlOrMeta+v");
 }
 
 /** The color `place` is drawn in: of what it paints often, the one that differs most from the ground at its corner. */
@@ -155,7 +170,12 @@ export async function roundOf(place: Locator) {
 export function pageCalled(page: Page, name: string) {
   const ask = async <T>(op: string, fields: Record<string, unknown>) =>
     JSON.parse((await (page as unknown as Native).request<string>(op, { name, ...fields })) ?? "null") as T;
-  const frame = <T>(script: string) => ask<T>("frame", { script, inside: false });
+  const frame = async <T>(script: string) => {
+    // The web view stands in the window before its page is there.
+    const loaded = () => ask<boolean>("frame", { script: `!!document.querySelector("iframe")`, inside: false });
+    await expect.poll(() => loaded().catch(() => false)).toBe(true);
+    return ask<T>("frame", { script, inside: false });
+  };
   /** The value of `script` in the document itself, where it may run scripts. */
   const inside = <T>(script: string) => ask<T>("frame", { script, inside: true });
   const text = (selector: string) =>

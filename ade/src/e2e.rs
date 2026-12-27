@@ -10,13 +10,16 @@ use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpListener;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use ade_host::shell::{Channel, task};
 use gpui_kit::driver::Session;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, PinchEvent, PlatformInput, TouchPhase, Window, point, px};
+use gpui_kit::{
+    AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PinchEvent,
+    PlatformInput, TouchPhase, Window, point, px,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -37,10 +40,47 @@ thread_local! {
     static FOCUSED: std::cell::RefCell<HashMap<String, Vec<Option<gpui_kit::WeakFocusHandle>>>> = Default::default();
 }
 
+thread_local! {
+    /// The view that a test wants to fail, and what with.
+    static FAILS: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Panics where the view of this name is drawn, when a test asked for that.
+pub fn fails(view: &str) {
+    let message = FAILS.with_borrow(|fails| fails.as_ref().filter(|(name, _)| name == view).map(|(_, message)| message.clone()));
+    if let Some(message) = message {
+        panic!("{message}");
+    }
+}
+
 type Answer = std::sync::mpsc::Sender<Value>;
 
 /// Whether a test holds a key that is no modifier: the system does not know of it.
 pub static HOLDING: AtomicBool = AtomicBool::new(false);
+
+/// Whether a test keeps what ends once the window loses the front.
+pub static FRONT: AtomicBool = AtomicBool::new(false);
+
+/// What a test does with the next of something: nothing (0), let it wait (1), or it waits already (2).
+pub struct Hold(AtomicU8);
+
+/// Whether the window stands for one that is still loading.
+pub static LOADING: AtomicBool = AtomicBool::new(false);
+
+/// The start of a session, and the removal of the copy of an edit.
+pub static START: Hold = Hold(AtomicU8::new(0));
+pub static REMOVAL: Hold = Hold(AtomicU8::new(0));
+
+impl Hold {
+    /// Waits for as long as a test holds it, which holds only the first one.
+    pub async fn waits(&self, cx: &gpui_kit::AsyncApp) {
+        if self.0.compare_exchange(1, 2, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+            while self.0.load(Ordering::Relaxed) == 2 {
+                cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
+            }
+        }
+    }
+}
 
 /// The pointer and the clicks of each window.
 #[derive(Default)]
@@ -98,12 +138,26 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             let (app, command, args) = (host::app(cx), request["command"].as_str().unwrap_or_default().to_string(), request["args"].clone());
             if command == "quit" {
                 reply(Ok(Value::Null));
-                return cx.defer(host::quit);
+                // As the page's own command did, it asks nothing, also while a turn runs.
+                if !ade_host::window::working(app.state()) {
+                    return cx.defer(host::quit);
+                }
+                let saved = crate::ui::drafts::flush(cx);
+                return cx
+                    .spawn(async move |_| {
+                        if let Err(error) = saved.await {
+                            eprintln!("ade: {error}");
+                        }
+                        ade_host::window::quit(&app);
+                    })
+                    .detach();
             }
             let running = task::spawn(async move { commands::invoke(app, &label, &command, args).await });
             cx.background_spawn(async move { reply(running.await.unwrap_or_else(|error| Err(format!("the command ended early: {error}")))) }).detach();
         }
+        Some("entities") => reply(Ok(json!(cx.entity_count()))),
         Some("windows") => reply(Ok(json!(host::labels(cx)))),
+        Some("pid") => reply(Ok(json!(std::process::id()))),
         Some("close") => reply(in_window(&label.clone(), cx, |window, cx| host::press_close(&label, window, cx)).map(|()| Value::Null)),
         Some("covered") => reply(in_window(&label, cx, |window, cx| {
             window.inspect(true);
@@ -117,7 +171,22 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             FOCUSED.with_borrow_mut(|told| told.insert(label.clone(), handles));
             tree(window, cx)
         })),
-        Some("input") => reply(line(&label, request["line"].as_str().unwrap_or_default(), cx)),
+        // A press may say what it is for: the window drew since the test looked, and something else may lie there now.
+        Some("input") => {
+            let there = match &request["on"] {
+                Value::Null => Ok(true),
+                on => in_window(&label, cx, |window, cx| {
+                    window.render_frame(cx);
+                    let shown = tree(window, cx);
+                    shown["nodes"].as_array().is_some_and(|nodes| nodes.iter().any(|node| node["box"] == on["box"] && node["id"] == on["id"]))
+                }),
+            };
+            reply(match there {
+                Ok(true) => line(&label, request["line"].as_str().unwrap_or_default(), cx),
+                Ok(false) => Err("it moved".into()),
+                Err(error) => Err(error),
+            });
+        }
         Some("insert") => {
             // As a paste or an input method gives it: whole, into the field with the focus.
             let text = request["text"].as_str().unwrap_or_default().to_string();
@@ -130,6 +199,9 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         Some("modifiers") => {
             let held = |name: &str| request["held"].as_array().is_some_and(|held| held.iter().any(|one| one == name));
             let modifiers = Modifiers { control: held("ctrl"), alt: held("alt"), shift: held("shift"), platform: held("cmd") || held("win"), function: false };
+            // The places of those a test named by one, such as `ShiftLeft`.
+            let places: Vec<&str> = request["places"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            crate::ui::settings::snapshots::held(&places);
             reply(in_window(&label, cx, |window, cx| {
                 let capslock = window.capslock();
                 window.dispatch_event(PlatformInput::ModifiersChanged(ModifiersChangedEvent { modifiers, capslock }), cx);
@@ -140,6 +212,22 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             HOLDING.store(request["key"] == true, Ordering::Relaxed);
             reply(Ok(Value::Null));
         }
+        Some("front") => {
+            FRONT.store(request["held"] == true, Ordering::Relaxed);
+            reply(Ok(Value::Null));
+        }
+        // Holds the next one or lets it go, and answers whether one waits.
+        Some(op @ ("start" | "removal")) => {
+            let hold = if op == "start" { &START } else { &REMOVAL };
+            if let Some(held) = request["held"].as_bool() {
+                hold.0.store(held.into(), Ordering::Relaxed);
+            }
+            reply(Ok(json!(hold.0.load(Ordering::Relaxed) == 2)));
+        }
+        Some("raise") => reply(in_window(&label, cx, |window, _| {
+            window.activate_window();
+            Value::Null
+        })),
         Some("focus") => {
             let node = request["node"].as_u64().unwrap_or(u64::MAX) as usize;
             reply(
@@ -155,8 +243,8 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             // As the system drags them in: over the window, then dropped at the point. `drag` stops halfway, without
             // paths the drag leaves the window again.
             let paths: Vec<std::path::PathBuf> = arg(&request, "paths").unwrap_or_default();
-            let (x, y) = arg(&request, "at").unwrap_or_default();
-            let position = point(px(x), px(y));
+            let (x, y): (f32, f32) = arg(&request, "at").unwrap_or_default();
+            let position = point(px(x / grown(cx)), px(y / grown(cx)));
             let mut steps = vec![FileDropEvent::Exited];
             if !paths.is_empty() {
                 steps = vec![FileDropEvent::Entered { position, paths: ExternalPaths(paths.into()) }, FileDropEvent::Pending { position }];
@@ -191,9 +279,9 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             cx.defer(move |cx| reply(probe::click(&name, x, y, cx).map(|()| Value::Null).ok_or_else(|| "no such page".into())));
         }
         Some("pinch") => {
-            let (x, y, by) = arg(&request, "at").unwrap_or_default();
+            let (x, y, by): (f32, f32, f32) = arg(&request, "at").unwrap_or_default();
             reply(in_window(&label, cx, |window, cx| {
-                let position = point(px(x), px(y));
+                let position = point(px(x / grown(cx)), px(y / grown(cx)));
                 for (delta, phase) in [(0., TouchPhase::Started), (by, TouchPhase::Moved), (0., TouchPhase::Ended)] {
                     window.dispatch_event(PlatformInput::Pinch(PinchEvent { position, delta, phase, modifiers: Modifiers::default() }), cx);
                     window.render_frame(cx);
@@ -276,6 +364,10 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             reply(Ok(json!(crate::storage::get(key, cx))));
         }
         // A page read again: the view starts anew from what is stored, and asks for everything again.
+        Some("fail") => {
+            FAILS.set(request["view"].as_str().map(|view| (view.to_string(), request["message"].as_str().unwrap_or_default().to_string())));
+            reply(Ok(Value::Null));
+        }
         Some("reload") => reply(in_window(&label, cx, |window, cx| {
             window.replace_root(cx, |window, cx| {
                 let workspace = cx.new(|cx| crate::ui::workspace::Workspace::new(window, cx));
@@ -287,8 +379,16 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         // As the close button of its title bar.
         Some("stored") => reply(Ok(json!(crate::storage::all(cx)))),
         Some("page") => {
-            let page = match request["page"].as_str().unwrap_or("/") {
-                "/" => crate::ui::nav::Go::Panes,
+            // A window that is still loading takes nothing of what others hand the app: `/about` stands for one.
+            let route = request["page"].as_str().unwrap_or("/");
+            let loading = route == "/about";
+            if LOADING.swap(loading, Ordering::Relaxed) && !loading {
+                for event in ["desktop-links", "opened", "desktop-control"] {
+                    let _ = host::app(cx).emit_to("main", event, ());
+                }
+            }
+            let page = match route {
+                "/" | "/about" => crate::ui::nav::Go::Panes,
                 route if route.starts_with("/settings") => crate::ui::nav::Go::Page(crate::ui::nav::Page::Settings(Some(route.into()))),
                 route if route.starts_with("/welcome") => {
                     let review = route.contains("review=1");
@@ -297,6 +397,48 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
                 route => return reply(Err(format!("no page {route}"))),
             };
             reply(in_window(&label, cx, |window, cx| crate::ui::nav::go(page, window, cx)).map(|()| Value::Null));
+        }
+        // The pointer past the window's edge, where the kit's driver does not go: a held button drags on, or is let go.
+        Some("outside") => {
+            let (x, y): (f32, f32) = arg(&request, "at").unwrap_or_default();
+            let position = point(px(x / grown(cx)), px(y / grown(cx)));
+            let held = request["held"] == true;
+            reply(in_window(&label, cx, |window, cx| {
+                let event = if held {
+                    PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: Some(MouseButton::Left), ..Default::default() })
+                } else {
+                    PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, click_count: 1, ..Default::default() })
+                };
+                window.dispatch_event(event, cx);
+                window.render_frame(cx);
+                Value::Null
+            }));
+        }
+        // Keys the moment something of this name shows, sooner than a test could look for it.
+        Some("once") => {
+            let (name, keys) = (request["name"].as_str().unwrap_or_default().to_string(), arg::<Vec<String>>(&request, "keys").unwrap_or_default());
+            cx.spawn(async move |cx| {
+                for _ in 0..15_000 {
+                    let done = cx.update(|cx| {
+                        in_window(&label, cx, |window, cx| {
+                            if !window.inspected().iter().any(|inspected| inspected.node.as_ref().and_then(|node| node.label()) == Some(name.as_str())) {
+                                return false;
+                            }
+                            for key in &keys {
+                                let _ = input::key(&json!({ "key": key }), window, cx);
+                            }
+                            true
+                        })
+                    });
+                    match done {
+                        Ok(false) => cx.background_executor().timer(std::time::Duration::from_millis(2)).await,
+                        Ok(true) => return reply(Ok(Value::Null)),
+                        Err(error) => return reply(Err(error)),
+                    }
+                }
+                reply(Err(format!("{name} did not show")));
+            })
+            .detach();
         }
         // Halves of key presses, gestures and thumb buttons.
         Some(op @ ("key" | "wheel" | "thumb")) => {
@@ -357,6 +499,8 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             cx.background_spawn(async move { reply(running.await.unwrap_or_else(|error| Err(format!("the stream ended early: {error}")))) }).detach();
         }
         Some("device_frames") => reply(Ok(json!(*FRAMES.lock().unwrap()))),
+        // The host's last events by name, each with the window it was for, for a test whose view shows nothing.
+        Some("events") => reply(Ok(json!(*EVENTS.lock().unwrap()))),
         // The browser tabs there are, those behind another too, which the window does not draw.
         Some("tabs") => reply(Ok(json!(crate::ui::browser::told(cx)))),
         Some("call") => {
@@ -381,10 +525,14 @@ fn window(label: &str, cx: &App) -> Result<AnyWindowHandle, String> {
 /// One line of the kit's driver, for the window of `label`.
 fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
     let handle = window(label, cx)?;
-    let mut driver = cx.global_mut::<Drivers>().0.remove(label).unwrap_or_default();
+    // As in Playwright, two clicks are never a double click: a driver counts those that come soon after one another.
+    let alone = line.starts_with("click ");
+    let mut driver = if alone { Session::new() } else { cx.global_mut::<Drivers>().0.remove(label).unwrap_or_default() };
     driver.add_window(handle);
-    let answer = driver.execute(line, cx);
-    cx.global_mut::<Drivers>().0.insert(label.into(), driver);
+    let answer = driver.execute(&placed(line, grown(cx)), cx);
+    if !alone {
+        cx.global_mut::<Drivers>().0.insert(label.into(), driver);
+    }
     let answer: Value = answer.and_then(|answer| serde_json::from_str(&answer).ok()).unwrap_or(Value::Null);
     match answer["error"].as_str() {
         Some(error) => Err(error.into()),
@@ -392,9 +540,29 @@ fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
     }
 }
 
+/// How many of the pixels the tests count in one of the interface's is. A larger interface filled more of the page's
+/// pixels; the View menu's zoom gave the page fewer, as it does here.
+fn grown(cx: &App) -> f32 {
+    // The window of a store that cannot be read has no look.
+    cx.try_global::<look::Look>().map_or(1., |look| look.choice.interface_size / 16.)
+}
+
+/// `line` with the numbers that stand in it as places, the two after its first word and after `to`, in the interface's
+/// pixels.
+fn placed(line: &str, grown: f32) -> String {
+    let takes = line.split(' ').next().is_some_and(|verb| ["click", "move", "down", "up", "drag", "scroll"].contains(&verb));
+    if grown == 1. || !takes {
+        return line.into();
+    }
+    let place = |word: &str| word.parse::<f32>().map_or_else(|_| word.into(), |number| (number / grown).to_string());
+    line.split(' ').map(place).collect::<Vec<_>>().join(" ")
+}
+
 /// What the window shows: each element after the one it stands in, `parent` by its place in the list.
 fn tree(window: &Window, cx: &App) -> Value {
-    let rect = |bounds: gpui_kit::Bounds<gpui_kit::Pixels>| json!([f32::from(bounds.origin.x), f32::from(bounds.origin.y), f32::from(bounds.size.width), f32::from(bounds.size.height)]);
+    let grown = grown(cx);
+    let side = |side: gpui_kit::Pixels| f32::from(side) * grown;
+    let rect = |bounds: gpui_kit::Bounds<gpui_kit::Pixels>| json!([side(bounds.origin.x), side(bounds.origin.y), side(bounds.size.width), side(bounds.size.height)]);
     let nodes: Vec<Value> = window
         .inspected()
         .iter()
@@ -411,7 +579,7 @@ fn tree(window: &Window, cx: &App) -> Value {
             }
             put("text", json!(inspected.text));
             if let Some((offset, most)) = inspected.scroll {
-                put("scroll", json!([-f32::from(offset.x), -f32::from(offset.y), f32::from(most.x), f32::from(most.y)]));
+                put("scroll", json!([-side(offset.x), -side(offset.y), side(most.x), side(most.y)]));
             }
             put("focusable", json!(inspected.focus.is_some()));
             put("focused", json!(inspected.focused));
@@ -437,6 +605,9 @@ fn tree(window: &Window, cx: &App) -> Value {
                 if let Some(toggled) = node.toggled() {
                     value["toggled"] = format!("{toggled:?}").to_lowercase().into();
                 }
+                if let Some(popup) = node.has_popup() {
+                    value["popup"] = format!("{popup:?}").to_lowercase().into();
+                }
                 if let Some(live) = node.live() {
                     value["live"] = format!("{live:?}").to_lowercase().into();
                 }
@@ -460,14 +631,22 @@ fn tree(window: &Window, cx: &App) -> Value {
                 if let Some(size) = node.size_of_set() {
                     value["of"] = size.into();
                 }
+                if let Some(rows) = node.row_count() {
+                    value["rows"] = rows.into();
+                }
             }
             value
         })
         .collect();
     let size = window.viewport_size();
-    let theme = if crate::look::look(cx).dark { "dark" } else { "light" };
-    let (marks, variables) = crate::ui::appearance::told(cx);
-    json!({ "size": [f32::from(size.width), f32::from(size.height)], "title": window.window_title(), "active": window.is_window_active(), "scale": window.scale_factor() * look::look(cx).zoom, "theme": theme, "look": { "attributes": marks, "variables": variables }, "nodes": nodes })
+    let look = cx.try_global::<look::Look>();
+    let theme = if look.is_some_and(|look| look.dark) { "dark" } else { "light" };
+    let (marks, variables) = look.map(|_| crate::ui::appearance::told(cx)).unwrap_or_default();
+    // The app under test is never the active one: its focus is in the window it has over its others.
+    let handle = window.window_handle();
+    let first = || cx.window_stack().is_some_and(|stack| stack.first() == Some(&handle));
+    let active = window.is_window_active() || cx.active_window().is_none() && first();
+    json!({ "size": [side(size.width), side(size.height)], "title": window.window_title(), "active": active, "scale": window.scale_factor() / grown, "theme": theme, "look": { "attributes": marks, "variables": variables }, "nodes": nodes })
 }
 
 /// An argument of a command by the name the page gave it; one left out is `null`.
@@ -488,6 +667,17 @@ fn heard<T: Serialize + Send + 'static>(args: &Value) -> Channel<T> {
         HEARD.lock().unwrap().entry(name.clone()).or_default().extend(serde_json::to_value(event));
         true
     })
+}
+
+static EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Keeps the name of an event of the host, not what it carries.
+pub fn served(event: &ade_host::shell::Event) {
+    let mut events = EVENTS.lock().unwrap();
+    if events.len() == 400 {
+        events.remove(0);
+    }
+    events.push(format!("{} {}", event.name, event.window.as_deref().unwrap_or("*")));
 }
 
 /// Puts a file on the clipboard as Finder copies it: the engine only reads such an entry.

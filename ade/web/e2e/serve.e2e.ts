@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { join } from "node:path";
 import { enableThreadWindows, freeCliKeys, invoke, poppedTab, readIndex, seedIndex, withPopup } from "./app";
 import { expect, findExisting, openExisting, test, transcriptOf } from "./serve-fixture";
-import { LINE, badge, chosen, copies, wheelLines } from "./reading";
+import { LINE, badge, chosen, copies, toTop, wheelLines } from "./reading";
 import { paintedTheme } from "./theme";
 import { checkQuestionLayout } from "./serve-question";
 // An append exposes duplicate execution as an extra line on disk.
@@ -38,11 +38,12 @@ async function showWork(page: Page) {
     .locator('[data-row="footer"]')
     .getByRole("button", { name: /^Worked for / })
     .first();
+  // The thread holds its newest prompt in view until the user scrolls.
+  await expect(async () => {
+    await toTop(chat(page));
+    await expect(head).toBeInViewport({ timeout: 500 });
+  }).toPass();
   await expect(head).toHaveAttribute("aria-expanded", "false");
-  // The thread holds its end or its newest prompt in view until the user scrolls. A head above it that only the script
-  // scrolled to is taken away again a frame later, at times between the press and its release.
-  await chat(page).getByRole("log", { name: "Thread" }).hover();
-  await page.mouse.wheel(0, -10_000);
   await expect(head).toBeInViewport();
   await head.click();
   await expect(head).toHaveAttribute("aria-expanded", "true");
@@ -446,7 +447,7 @@ for (const keyboard of [false, true])
       await allowOnce.click();
       await showWork(page);
       await expect(replies(page)).toHaveText([/Starting a receipt\./, /Signed\./, /One receipt\./]);
-      const note = (window: Page) => chat(window).getByText("Steered: " + steering, { exact: true });
+      const note = (window: Page) => chat(window).getByText("* agent: Steered: " + steering, { exact: true });
       await expect(note(page)).toHaveCount(1);
       await expect.poll(() => observer.lines.filter((line) => line.turn === "end")).toHaveLength(2);
       const turns = (lines: typeof observer.lines) => lines.map((line) => line.turn ?? line.steered).filter(Boolean);
@@ -1191,6 +1192,8 @@ test("SES-02: the terminal and window share one permission, including after the 
 test("SES-12: a managed window limits the terminal only during its turn", async ({ shared }) => {
   const { cwd, home, model } = shared;
   const first = await shared.open();
+  // The pickers stand in one menu where the chat is narrow.
+  await first.page.setViewportSize({ width: 1640, height: 920 });
   await startProject(first.page, cwd);
   const server = await shared.attach();
   await server.requireControls();
@@ -1202,6 +1205,7 @@ test("SES-12: a managed window limits the terminal only during its turn", async 
     readIndex(home).map((record) => (record.id === id ? { ...record, max_mode: "ask" } : record)),
   );
   const { page } = await shared.open();
+  await page.setViewportSize({ width: 1640, height: 920 });
   const picker = chat(page).getByRole("button", { name: /^Mode: ask$/i });
   await expect(picker).toBeVisible();
   await picker.click();

@@ -242,7 +242,7 @@ impl RenderOnce for HoverCard {
                         .rounded(radius::PANEL)
                         .border_1()
                         .border_color(look.border)
-                        .bg(look.surface_raised)
+                        .map(|card| crate::look::glass(card, cx))
                         .p(px(12.))
                         .text_color(look.foreground)
                         .shadow(shadow())

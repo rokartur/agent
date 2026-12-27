@@ -40,6 +40,7 @@ trait Ask {
 struct Star {
     shown: bool,
     asking: bool,
+    dismissed: bool,
     /// The last input in any window of the app.
     touched: Option<Instant>,
 }
@@ -51,6 +52,7 @@ fn is_dismissed(cx: &App) -> bool {
 }
 
 fn dismiss_here(cx: &mut App) {
+    cx.default_global::<Star>().dismissed = true;
     storage::set(DISMISSED, "true", cx);
 }
 
@@ -74,7 +76,15 @@ pub fn record_prompt_sent(window: &Window, cx: &mut App) {
 
 fn record(ask: Rc<dyn Ask>, cx: &mut App) -> Task<()> {
     let star = cx.default_global::<Star>();
-    if star.shown || star.asking || is_dismissed(cx) {
+    let (shown, asking, dismissed) = (star.shown, star.asking, star.dismissed);
+    if asking || is_dismissed(cx) {
+        return Task::ready(());
+    }
+    if shown {
+        // It asks once per run. A dismissal of this run comes back to where the prompt keeps it.
+        if dismissed {
+            dismiss_here(cx);
+        }
         return Task::ready(());
     }
     let sent = storage::get(SENT, cx).and_then(|sent| sent.parse::<u64>().ok()).unwrap_or(0) + 1;
@@ -138,7 +148,8 @@ impl Ask for Real {
             loop {
                 let left = cx.update(|cx| {
                     let since = cx.global::<Star>().touched.map_or(IDLE, |at| cx.background_executor().now() - at);
-                    let active = window.update(cx, |_, window, _| window.is_window_active()).unwrap_or(false);
+                    // One that a test drives never is in front.
+                    let active = window.update(cx, |_, window, _| window.is_window_active() || window.is_inspected()).unwrap_or(false);
                     // A window out of focus is looked at again a full wait later.
                     if active { IDLE.saturating_sub(since) } else { IDLE }
                 });

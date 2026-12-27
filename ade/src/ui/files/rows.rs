@@ -6,7 +6,8 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, Point, Role, ScrollHandle, SharedString, Style, StyledText, Window, fill, point, px, relative, size,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, Point, Role, ScrollHandle, SharedString, Style, StyledText,
+    Window, fill, point, px, relative, size,
 };
 
 use super::lines::Track;

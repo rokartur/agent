@@ -8,12 +8,12 @@ use ade_host::shell::AppHandle;
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Subscription, Task, Window, div, px};
 use serde_json::Value;
 
 use super::data::{self, text};
 use super::model::is_web;
-use super::parts::{alert, area, body, boxed, input, pick, plain, sm, xs};
+use super::parts::{alert, area, beside, body, boxed, input, pick, plain, sm, xs};
 use super::tracker_model::{Tracker, TrackerIssue};
 use crate::host;
 use crate::i18n::tr;
@@ -125,8 +125,8 @@ impl TrackerPage {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(Input::new(&filing.title, tr("Issue title", cx)))
-            .child(Textarea::new(&filing.body, tr("Issue description", cx)))
+            .child(Input::new(&filing.title, tr("Issue title", cx)).labelled())
+            .child(Textarea::new(&filing.body, tr("Issue description", cx)).labelled())
             .when(!filing.error.is_empty(), |form| form.child(alert("error", filing.error.clone(), cx)))
             .child(
                 div()
@@ -188,7 +188,7 @@ impl Render for TrackerPage {
                 div()
                     .flex()
                     .gap(px(8.))
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.search, tr("Search issues", cx))))
+                    .child(beside(Input::new(&self.search, tr("Search issues", cx))))
                     .child(Button::new("search").variant(Variant::Secondary).label(tr("Search", cx)).on_click(cx.listener(|page, _, _, cx| page.look_for(cx))))
                     .child(Button::new("new").variant(Variant::Ghost).label(tr("New issue", cx)).on_click(cx.listener(|page, _, window, cx| page.start_filing(window, cx)))),
             )
@@ -320,7 +320,7 @@ impl Render for Issue {
                     .children(body("body", &self.session, &issue.body))
                     .child(div().id("comments").role(Role::List).aria_label(tr("Comments", cx)).flex().flex_col().gap(px(8.)).children(comments))
                     .when(!self.error.is_empty(), |page| page.child(alert("error", self.error.clone(), cx)))
-                    .child(Textarea::new(&self.comment, tr("Comment", cx)))
+                    .child(Textarea::new(&self.comment, tr("Comment", cx)).labelled())
                     .child(div().flex().gap(px(8.)).children(buttons)),
             )
             .into_any_element()
@@ -329,7 +329,7 @@ impl Render for Issue {
 
 /// The title of an open item, cut where it does not fit.
 pub fn heading(title: &str) -> gpui_kit::Stateful<gpui_kit::Div> {
-    div().id("title").role(Role::Heading).aria_level(2).aria_label(title.to_string()).min_w_0().flex_1().truncate().text_size(px(18.)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD).child(title.to_string())
+    div().id("title").role(Role::Heading).aria_level(2).aria_label(title.to_string()).min_w_0().flex_1().truncate().text_size(px(18.)).line_height(px(28.)).child(title.to_string())
 }
 
 /// The trackers the settings name.

@@ -3,7 +3,7 @@
 //! and keys ask; the other files draw.
 
 mod actions;
-mod card;
+pub mod card;
 mod dialogs;
 mod facts;
 mod filters;
@@ -50,12 +50,14 @@ pub use self::layout_editor::LayoutEditor;
 pub use self::marks::status_glyph;
 use self::model::{Asked, Checkout, Dragged, Item, partition, threads};
 use self::prefs::Prefs;
-pub use self::settings::{Navigation, Part, Rows};
+pub use self::pill::Shown as ShownUpdate;
+pub use self::settings::Navigation;
 pub use self::undo::{Revert, Undo, offer};
 use super::keys::Command;
 use super::kit::segmented_control::SegmentedControl;
 use super::nav::{self, Page, Shown};
 use super::{data, navigation};
+use crate::look::elements::{self, Hook};
 use crate::look::look;
 use crate::query::{self, Held};
 use crate::{i18n, storage};
@@ -658,14 +660,14 @@ impl Render for Sidebar {
         let border = look(cx).border;
         // The notes stand over the list, or scroll with it between the bots and the projects.
         let (above, head) = match head {
-            Some(head) => (Vec::new(), Some(div().flex().flex_col().child(head).child(div().h(px(1.)).m(px(8.)).bg(border)).children(notes).into_any_element())),
+            Some(head) => (Vec::new(), Some(div().flex().flex_col().child(head).children(notes).into_any_element())),
             None => (notes, None),
         };
         let list = self.list_view(head, window, cx);
         let switches = self.switches(window, cx);
         let foot = self.foot(window, cx);
         let start_error = (!self.start_error.is_empty()).then(|| filters::message("start-error", self.start_error.clone(), cx));
-        div()
+        let list_of_sessions = div()
             .id("sidebar")
             .role(Role::Complementary)
             .aria_label(i18n::tr("Sessions", cx))
@@ -686,7 +688,8 @@ impl Render for Sidebar {
             .child(list)
             .children(switches)
             .child(foot)
-            .children(start_error)
+            .children(start_error);
+        elements::hook(list_of_sessions, Hook::Sidebar, cx)
     }
 }
 

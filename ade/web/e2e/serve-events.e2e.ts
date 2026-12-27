@@ -9,6 +9,7 @@ import { freeCliKeys } from "./app";
 import { browserSettings, nativePages } from "./browser-helpers";
 import { png } from "./media-fixtures";
 import { sample as samplePdf } from "./pdf-fixture";
+import { toTop } from "./reading";
 import { capture, chat, dialog, input, openSource, replies, submit } from "./serve-command-fixture";
 import { test, expect } from "./serve-fixture";
 
@@ -146,6 +147,8 @@ test("EVT-02 Code nests its tools and keeps success and failure details", async 
   shared.model.replies.push({ text: "Checked the transcript." });
   await submit(reopened.page, "Check the transcript.");
   await expect(replies(reopened.page).last()).toContainText("Checked the transcript.");
+  // Its row stands above the view, where nothing is drawn.
+  await toTop(chat(reopened.page));
   await expect(chat(reopened.page).getByRole("button", { name: /^Code / })).toHaveCount(1);
   await expect(chat(reopened.page).locator("[data-tool-progress], [data-script]")).toHaveCount(0);
 });
@@ -424,11 +427,18 @@ test("TOOL-37 a named agent type takes the prompt and tools of its Markdown file
     expect(child.model).toBe("second");
     expect((child.tools as { name: string }[]).map((tool) => tool.name).sort()).toEqual(["Grep", "Read"]);
   }
-  const cards = chat(page).locator('[data-row="tools"] pre');
-  await expect(cards.filter({ hasText: '"subagent_type": "counter"' })).toHaveCount(2);
-  for (const answer of ["Six pairs of pears.", "Two pairs of plums."])
-    await expect(cards.filter({ hasText: answer })).toHaveCount(1);
-  await expect(cards.last()).toContainText("Unknown subagent_type `florist`. Use /agents to list available");
+  const rows = chat(page).locator('[data-row="tools"]');
+  await expect(rows.last().locator("pre").last()).toContainText("Unknown subagent_type `florist`. Use /agents to list available");
+  for (const [fruit, answer] of [
+    ["Plums", "Two pairs of plums."],
+    ["Pears", "Six pairs of pears."],
+  ] as const) {
+    // The native list draws the rows around the view alone.
+    const row = rows.filter({ hasText: fruit });
+    await row.scrollIntoViewIfNeeded();
+    await expect(row.locator("pre").filter({ hasText: '"subagent_type": "counter"' })).toHaveCount(1);
+    await expect(row.locator("pre").filter({ hasText: answer })).toHaveCount(1);
+  }
   await capture(page, "agent-type");
   await submit(page, "/tasks ");
   const tasks = dialog(page, "/tasks");

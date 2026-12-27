@@ -3,6 +3,7 @@
 //! `mix_srgb` and `fade`. The appearance settings write `Choice`; the kit's own controls take their theme from here.
 
 pub mod color;
+pub mod elements;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -12,7 +13,7 @@ use std::time::Duration;
 pub use color::{fade, mix, mix_srgb};
 use gpui_kit::component::input::CursorBlink;
 use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, ThemeSet};
-use gpui_kit::{App, BoxShadow, Font, FontFallbacks, FontFeatures, FontWeight, Global, Hsla, Pixels, SharedString, Window, WindowAppearance, point, px};
+use gpui_kit::{App, BoxShadow, Font, FontFallbacks, FontFeatures, FontWeight, Global, Hsla, Pixels, SharedString, Styled, Window, WindowAppearance, blurs_backdrops, point, px};
 
 macro_rules! tokens {
     ($($field:ident: $variable:literal,)*) => {
@@ -126,8 +127,9 @@ pub struct Choice {
     pub mono: Vec<String>,
     pub composer: Vec<String>,
     pub terminal: Vec<String>,
-    /// The size a rem is, 16 by default.
+    /// The size a rem is, 16 by default. The whole interface is drawn as much larger, so a rem of its pixels stays 16.
     pub interface_size: f32,
+    /// This and the next two are real pixels, whatever the interface's size: `fixed` gives them to a view.
     pub prompt_size: f32,
     pub code_size: f32,
     pub terminal_size: f32,
@@ -143,6 +145,8 @@ pub struct Choice {
     pub shared_panel_width: bool,
     /// The corners, in the order of `radius::VARIABLES`.
     pub radii: [f32; 8],
+    /// What the theme's CSS gives single elements.
+    pub elements: elements::Elements,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -151,6 +155,13 @@ pub enum ChatWidth {
     Comfortable,
     Wide,
     Full,
+}
+
+impl Choice {
+    /// A size in real pixels, in those of the interface.
+    pub fn fixed(&self, size: f32) -> f32 {
+        size * 16. / self.interface_size
+    }
 }
 
 impl Default for Choice {
@@ -177,6 +188,7 @@ impl Default for Choice {
             html_preview_width: ChatWidth::Comfortable,
             shared_panel_width: false,
             radii: radius::DEFAULT,
+            elements: elements::Elements::new(),
         }
     }
 }
@@ -215,6 +227,17 @@ pub fn look(cx: &App) -> &Look {
     cx.global::<Look>()
 }
 
+/// The raised ground of what floats over the page: the page shows through it, blurred, by as much as the glass setting
+/// leaves. It is solid where the engine cannot blur.
+pub fn glass<E: Styled>(element: E, cx: &App) -> E {
+    let look = look(cx);
+    if look.choice.glass >= 1. || !blurs_backdrops() {
+        return element.bg(look.surface_raised);
+    }
+    let (blur, saturate) = if look.dark { (16., 1.08) } else { (12., 1.14) };
+    element.bg(fade(look.surface_raised, look.choice.glass)).backdrop_blur(px(blur), saturate)
+}
+
 /// Loads the fonts, reads the system and paints `choice`; call it in each new window, whose appearance it follows.
 pub fn install(choice: Choice, window: &mut Window, cx: &mut App) {
     if !cx.has_global::<Look>() {
@@ -228,11 +251,18 @@ pub fn install(choice: Choice, window: &mut Window, cx: &mut App) {
             let (dark, look) = (Theme::global(cx).is_dark(), look(cx));
             if dark != look.dark {
                 paint(look.choice.clone(), dark, look.accent_text.clone(), cx);
+                // What else follows the system goes with it.
+                let mut system = cx.try_global::<Emulated>().copied().unwrap_or_default();
+                system.dark = Some(dark);
+                cx.set_global(system);
+                if cx.has_global::<crate::ui::appearance::Appearance>() {
+                    crate::ui::appearance::refresh(cx);
+                }
             }
         })
         .detach();
     }
-    window.set_rem_size(rem(cx));
+    window.set_interface_scale(scale(cx), cx);
     read_accent(cx);
     window
         .observe_window_appearance(|window, cx| {
@@ -287,7 +317,7 @@ impl Global for Emulated {}
 pub fn painted(cx: &App) -> BTreeMap<String, String> {
     let look = look(cx);
     let (sheet, over) = if look.dark { (DARK, &look.choice.darks) } else { (LIGHT, &look.choice.light) };
-    let names = sheet.lines().filter_map(|line| Some(line.split_once(": ")?.0)).chain(over.keys().map(String::as_str));
+    let names = sheet.lines().filter_map(|line| Some(line.split_once(": ")?.0)).chain(over.keys().map(String::as_str)).chain(["--system-accent"]);
     names.filter_map(|name| Some((name.to_string(), variable(look.dark, over, &look.accent_text, name)?))).collect()
 }
 
@@ -319,18 +349,16 @@ pub fn zoom(scale: f32, cx: &mut App) {
     resize(cx);
 }
 
-fn rem(cx: &App) -> Pixels {
+/// How much larger than its own pixels the interface is drawn: by the size the settings give it and the View menu's.
+pub fn scale(cx: &App) -> f32 {
     let look = look(cx);
-    px(look.choice.interface_size * look.zoom)
+    look.choice.interface_size / 16. * look.zoom
 }
 
 fn resize(cx: &mut App) {
-    let rem = rem(cx);
+    let scale = scale(cx);
     for window in cx.windows() {
-        let _ = window.update(cx, |_, window, _| {
-            window.set_rem_size(rem);
-            window.refresh();
-        });
+        let _ = window.update(cx, |_, window, cx| window.set_interface_scale(scale, cx));
     }
 }
 

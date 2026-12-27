@@ -87,7 +87,7 @@ export class Element {
     return this.node.text;
   }
   get innerText() {
-    return this.node.spaced;
+    return this.node.inner;
   }
   get value() {
     return this.node.raw.value ?? "";
@@ -177,7 +177,8 @@ export class Element {
 
   getBoundingClientRect() {
     const [x, y, width, height] = this.node.raw.box;
-    return { x, y, width, height, left: x, top: y, right: x + width, bottom: y + height };
+    const box = { x, y, width, height, left: x, top: y, right: x + width, bottom: y + height };
+    return Object.defineProperty(box, "toJSON", { value: () => ({ ...box }) }) as typeof box & { toJSON(): typeof box };
   }
   getClientRects() {
     return this.node.visible ? [this.getBoundingClientRect()] : [];
@@ -201,10 +202,10 @@ export class Element {
     return Math.round(this.node.raw.box[3] + (this.node.raw.scroll?.[3] ?? 0));
   }
   get scrollLeft() {
-    return this.node.raw.scroll?.[0] ?? 0;
+    return (this.node.raw.scroll?.[0] ?? 0) + 0;
   }
   get scrollTop() {
-    return this.node.raw.scroll?.[1] ?? 0;
+    return (this.node.raw.scroll?.[1] ?? 0) + 0;
   }
   set scrollLeft(left: number) {
     this.scrollTo({ left });
@@ -317,7 +318,9 @@ export async function run(
     querySelectorAll: (selector: string) => look.element(look.root).querySelectorAll(selector),
     getElementById: (id: string) => look.element(look.root).querySelector(`#${id}`),
     elementFromPoint(x: number, y: number) {
-      const over = [...look.root.within()].filter(
+      // A box that has no role, no words and no name is a layer the app lays out with: it takes no press.
+      const told = ({ raw }: Node) => raw.role !== undefined || raw.text !== undefined || raw.data !== undefined;
+      const over = [...look.root.within()].filter(told).filter(
         ({ visibleBox: box }) => box && x >= box[0] && x < box[0] + box[2] && y >= box[1] && y < box[1] + box[3],
       );
       return over.length ? look.element(over.at(-1)!) : null;
@@ -382,8 +385,17 @@ export async function run(
     const result: unknown = await (script as (...args: unknown[]) => unknown)(...(subject ? [given, arg] : [arg]));
     await Promise.all(look.done);
     if (result instanceof Element) throw new Unsupported("a script that gives an element back");
-    return result === undefined ? undefined : (JSON.parse(JSON.stringify(result) ?? "null") as unknown);
+    return plain(result);
   } finally {
     uninstall();
   }
+}
+
+/** What a page gives back of a value: plain, with `undefined` kept, which JSON turns into `null` in a list. */
+function plain(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(plain);
+  if (typeof value === "function") return undefined;
+  if (typeof value !== "object" || value === null) return value;
+  if ("toJSON" in value && typeof value.toJSON === "function") return plain((value.toJSON as () => unknown)());
+  return Object.fromEntries(Object.entries(value).map(([name, own]) => [name, plain(own)]));
 }

@@ -136,6 +136,8 @@ pub struct MetalRenderer {
     shows_native_views: bool,
     pub(crate) fast_layers: crate::fast::layers::TileCache,
     pub(crate) fast_missed_present: crate::fast::missed_present::MissedPresent,
+    // Agent's addition.
+    fast_backdrops: crate::fast::backdrop::Backdrops,
     pub(crate) command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     path_tiles_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     shadows_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
@@ -263,19 +265,7 @@ impl MetalRenderer {
         opaque: bool,
         instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
     ) -> Result<Self> {
-        #[cfg(feature = "runtime_shaders")]
-        let library = device
-            .newLibraryWithSource_options_error(
-                &NSString::from_str(SHADERS_SOURCE_FILE),
-                Some(&objc2_metal::MTLCompileOptions::new()),
-            )
-            .context("building Metal library")?;
-        #[cfg(not(feature = "runtime_shaders"))]
-        let library = device
-            .newLibraryWithData_error(&dispatch2::DispatchData::from_static_bytes(
-                SHADERS_METALLIB,
-            ))
-            .context("loading Metal library")?;
+        let library = shader_library(&device)?;
 
         // Shared memory can be used only if CPU and GPU share the same memory space.
         // https://developer.apple.com/documentation/metal/setting-resource-storage-modes
@@ -402,6 +392,7 @@ impl MetalRenderer {
             shows_native_views: false,
             fast_layers: Default::default(),
             fast_missed_present: crate::fast::missed_present::MissedPresent::default(),
+            fast_backdrops: Default::default(),
             command_queue,
             path_tiles_pipeline_state,
             shadows_pipeline_state,
@@ -483,6 +474,11 @@ impl MetalRenderer {
         if shows_native_views != self.shows_native_views {
             self.shows_native_views = shows_native_views;
             layer.setOpaque(self.opaque && !shows_native_views);
+        }
+        // Agent's change: a backdrop reads the frame's own texture, which the layer otherwise keeps to itself.
+        let framebuffer_only = !crate::fast::backdrop::has_backdrop(scene);
+        if layer.framebufferOnly() != framebuffer_only {
+            layer.setFramebufferOnly(framebuffer_only);
         }
         // A frame presented with the window's resize transaction first waits for
         // the frames already committed, so none drawn at an older size is
@@ -1422,6 +1418,25 @@ fn build_pipeline_state(
     device
         .newRenderPipelineStateWithDescriptor_error(&descriptor)
         .with_context(|| format!("creating {label} render pipeline"))
+}
+
+fn shader_library(
+    device: &ProtocolObject<dyn MTLDevice>,
+) -> Result<Retained<ProtocolObject<dyn MTLLibrary>>> {
+    #[cfg(feature = "runtime_shaders")]
+    let library = device
+        .newLibraryWithSource_options_error(
+            &NSString::from_str(SHADERS_SOURCE_FILE),
+            Some(&objc2_metal::MTLCompileOptions::new()),
+        )
+        .context("building Metal library")?;
+    #[cfg(not(feature = "runtime_shaders"))]
+    let library = device
+        .newLibraryWithData_error(&dispatch2::DispatchData::from_static_bytes(
+            SHADERS_METALLIB,
+        ))
+        .context("loading Metal library")?;
+    Ok(library)
 }
 
 fn build_depth_stencil_state(

@@ -64,7 +64,13 @@ fn widths(rows: &[Vec<String>], look: &Cells, room: f32, window: &Window) -> Vec
             let whole = value.lines().map(wide).fold(0f32, f32::max);
             size.1 = size.1.max(whole);
             // The head does not wrap.
-            size.0 = size.0.max(if head { whole } else if look.most.is_finite() { look.least } else { value.split_whitespace().map(wide).fold(0f32, f32::max) });
+            size.0 = size.0.max(if head {
+                whole
+            } else if look.most.is_finite() {
+                look.least
+            } else {
+                value.split_whitespace().map(wide).fold(0f32, f32::max)
+            });
             size.1 = size.1.max(size.0);
         }
     }
@@ -89,13 +95,27 @@ pub fn table(rows: Rc<Vec<Vec<String>>>, name: Option<SharedString>, look: Cells
                 .px(px(look.pad.0))
                 .py(px(if head { look.head_pad } else { look.pad.1 }))
                 .border_color(look.border)
-                .map(|cell| if look.boxed { cell.border_l_1().when(index == 0, |cell| cell.border_t_1()).when(column + 1 == widths.len(), |cell| cell.border_r_1()).border_b_1() } else { cell.border_r_1().border_b_1() })
+                .map(|cell| {
+                    if look.boxed {
+                        cell.border_l_1().when(index == 0, |cell| cell.border_t_1()).when(column + 1 == widths.len(), |cell| cell.border_r_1()).border_b_1()
+                    } else {
+                        cell.border_r_1().border_b_1()
+                    }
+                })
                 .when(head, |cell| cell.font_weight(FontWeight::MEDIUM).whitespace_nowrap())
                 .child(words(value, if column == 0 { "\n" } else { "\t" }))
         });
         div().id(("row", index)).role(Role::Row).flex().w(px(total)).when_some(look.head.filter(|_| head), |row, ground| row.bg(ground)).when_some(stripe, |row, ground| row.bg(ground)).children(cells)
     });
-    div().id("table").role(Role::Table).when_some(name, |table, name| table.aria_label(name)).font_features(crate::ui::kit::tabular()).text_size(px(look.size)).line_height(px(look.line)).children(body).into_any_element()
+    div()
+        .id("table")
+        .role(Role::Table)
+        .when_some(name, |table, name| table.aria_label(name))
+        .font_features(crate::ui::kit::tabular())
+        .text_size(px(look.size))
+        .line_height(px(look.line))
+        .children(body)
+        .into_any_element()
 }
 
 /// Finds out how wide it stands and asks for another frame when that changed: `table` needs the number before it draws.

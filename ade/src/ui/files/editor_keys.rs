@@ -19,8 +19,12 @@ struct Change {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
-    MoveLine { down: bool },
-    CopyLine { down: bool },
+    MoveLine {
+        down: bool,
+    },
+    CopyLine {
+        down: bool,
+    },
     BlankLine,
     DeleteLine,
     SelectLine,
@@ -28,6 +32,11 @@ pub enum Key {
     NextSame,
     AllSame,
     Bracket,
+    /// The start or the end of the text.
+    Edge {
+        end: bool,
+        extend: bool,
+    },
 }
 
 /// `mac` is a Mac's keyboard; there Ctrl+L selects the line, elsewhere Alt+L.
@@ -44,6 +53,7 @@ pub fn key(keystroke: &Keystroke, mac: bool, cx: &App) -> Option<Key> {
         ("/", true, _, false) => Key::Comment,
         ("d", true, false, false) => Key::NextSame,
         ("\\" | "|", true, true, false) => Key::Bracket,
+        (key @ ("home" | "end"), true, extend, false) => Key::Edge { end: key == "end", extend },
         _ => return None,
     })
 }
@@ -62,6 +72,7 @@ pub fn press(key: Key, language: &str, editor: &mut EditorState, window: &mut Wi
         Key::NextSame => next_same(&text, &selections),
         Key::AllSame => all_same(&text, &selections),
         Key::Bracket => bracket(&text, &selections),
+        Key::Edge { end, extend } => Some(edge(&text, &selections, end, extend)),
     };
     let Some(change) = change else { return };
     if change.edits.is_empty() {
@@ -189,6 +200,13 @@ fn select_line(text: &str, selections: &[Selection]) -> Change {
     Change { edits: Vec::new(), selections: blocks(text, selections).into_iter().map(|block| (block.start..(block.end + 1).min(text.len()), false)).collect() }
 }
 
+fn edge(text: &str, selections: &[Selection], end: bool, extend: bool) -> Change {
+    let to = if end { text.len() } else { 0 };
+    let kept = selections.first().filter(|_| extend).map(|(range, reversed)| if *reversed { range.end } else { range.start });
+    let from = kept.unwrap_or(to);
+    Change { edits: Vec::new(), selections: vec![(from.min(to)..from.max(to), to < from)] }
+}
+
 fn indent(line: &str) -> usize {
     line.len() - line.trim_start().len()
 }
@@ -202,13 +220,12 @@ enum Marks {
 
 fn marks(language: &str) -> Option<Marks> {
     Some(match language {
-        "js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx" | "c" | "h" | "ino" | "cpp" | "c++" | "cc" | "cxx" | "hpp" | "h++" | "hh" | "hxx" | "cs" | "java" | "kt" | "kts" | "swift" | "go" | "rs" | "php"
-        | "scala" | "dart" | "groovy" | "gradle" | "jenkinsfile" | "sass" | "scss" | "less" | "styl" | "proto" | "d" | "m" | "mm" | "zig" | "glsl" | "vert" | "frag" | "v" | "sv" | "svh" | "json5" | "jsonc" | "fs" | "pas" => {
-            Marks::Line("//")
-        }
-        "sh" | "bash" | "zsh" | "fish" | "ksh" | "pkgbuild" | "py" | "pyw" | "bzl" | "bazel" | "build" | "rb" | "gemfile" | "rakefile" | "jbuilder" | "podspec" | "yaml" | "yml" | "toml" | "dockerfile" | "containerfile" | "makefile"
-        | "mk" | "cmake" | "pl" | "pm" | "r" | "ps1" | "psd1" | "psm1" | "jl" | "nix" | "conf" | "properties" | "ini" | "in" | "tcl" | "ex" | "exs" | "coffee" | "cr" | "graphql" | "gql" | "tf" | "hcl" | "gitignore"
-        | "dockerignore" | "editorconfig" | "env" => Marks::Line("#"),
+        "js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx" | "c" | "h" | "ino" | "cpp" | "c++" | "cc" | "cxx" | "hpp" | "h++" | "hh" | "hxx" | "cs" | "java" | "kt" | "kts" | "swift"
+        | "go" | "rs" | "php" | "scala" | "dart" | "groovy" | "gradle" | "jenkinsfile" | "sass" | "scss" | "less" | "styl" | "proto" | "d" | "m" | "mm" | "zig" | "glsl" | "vert" | "frag" | "v"
+        | "sv" | "svh" | "json5" | "jsonc" | "fs" | "pas" => Marks::Line("//"),
+        "sh" | "bash" | "zsh" | "fish" | "ksh" | "pkgbuild" | "py" | "pyw" | "bzl" | "bazel" | "build" | "rb" | "gemfile" | "rakefile" | "jbuilder" | "podspec" | "yaml" | "yml" | "toml"
+        | "dockerfile" | "containerfile" | "makefile" | "mk" | "cmake" | "pl" | "pm" | "r" | "ps1" | "psd1" | "psm1" | "jl" | "nix" | "conf" | "properties" | "ini" | "in" | "tcl" | "ex" | "exs"
+        | "coffee" | "cr" | "graphql" | "gql" | "tf" | "hcl" | "gitignore" | "dockerignore" | "editorconfig" | "env" => Marks::Line("#"),
         "sql" | "lua" | "hs" | "elm" | "vhd" | "vhdl" | "ada" => Marks::Line("--"),
         "clj" | "cljs" | "cljc" | "edn" | "lisp" | "el" | "cl" | "scm" | "ss" | "rkt" | "asm" | "s" | "wat" | "wast" => Marks::Line(";"),
         "tex" | "ltx" | "sty" | "cls" | "erl" | "hrl" => Marks::Line("%"),
@@ -451,6 +468,14 @@ mod tests {
     }
 
     #[test]
+    fn the_caret_goes_to_an_edge_of_the_text_and_can_select_the_way() {
+        let edge = |marked, end, extend| after(marked, |text, selections| Some(edge(text, selections, end, extend))).unwrap();
+        assert_eq!((edge("a\nb|\nc", false, false), edge("a\n<b>\nc", true, false)), ("|a\nb\nc".into(), "a\nb\nc|".into()));
+        assert_eq!((edge("a\nb|\nc", false, true), edge("a\n<b>\nc", true, true)), ("<a\nb>\nc".into(), "a\n<b\nc>".into()));
+        assert_eq!(super::edge("ab", &[(1..1, false)], false, true).selections, [(0..1, true)]);
+    }
+
+    #[test]
     fn comments_go_on_and_off() {
         let toggled = |marked, language: &str| after(marked, |text, selections| comment(text, selections, language));
         assert_eq!(toggled("  a|b", "rs").unwrap(), "  // a|b");
@@ -494,7 +519,7 @@ mod tests {
             let key = |stroke: &'static str| super::key(&Keystroke::parse_with_os(stroke, os).unwrap(), true, cx);
             assert_eq!(key("alt-up"), Some(Key::MoveLine { down: false }));
             assert_eq!(key("shift-alt-down"), Some(Key::CopyLine { down: true }));
-            assert_eq!([key("secondary-/"), key("secondary-d"), key("ctrl-l")], [Some(Key::Comment), Some(Key::NextSame), Some(Key::SelectLine)]);
+            assert_eq!([key("secondary-/"), key("secondary-d"), key(if cfg!(target_os = "macos") { "ctrl-l" } else { "alt-l" })], [Some(Key::Comment), Some(Key::NextSame), Some(Key::SelectLine)]);
             assert_eq!([key("up"), key("secondary-alt-up"), key("d"), key("secondary-shift-d")], [None; 4]);
         });
     }

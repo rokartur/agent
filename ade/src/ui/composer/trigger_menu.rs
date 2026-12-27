@@ -13,12 +13,18 @@ use ade_host::environments::EnvironmentsView;
 use ade_host::forge::{ForgeKind, ForgeScope};
 use ade_host::ipc::SessionAction;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, Context, Entity, EventEmitter, Focusable as _, Keystroke, MouseButton, Pixels, Role, ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px, relative, uniform_list};
+use gpui_kit::{
+    App, Bounds, Context, Entity, EventEmitter, Focusable as _, Keystroke, MouseButton, Pixels, Role, ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px,
+    relative, uniform_list,
+};
 
 use super::field::Field;
 use super::layout::NARROW_VIEW;
 use super::markdown::Edit;
-use super::menu_items::{At, Item, ItemKind, MentionSources, Named, PullRequests, argument_menu, command_menu, empty_menu_text, mention_menu, mention_paths, menu_label, menu_loading, pull_request_menu, skill_menu, strip_frontmatter};
+use super::menu_items::{
+    At, Item, ItemKind, MentionSources, Named, PullRequests, argument_menu, command_menu, empty_menu_text, mention_menu, mention_paths, menu_label, menu_loading, pull_request_menu, skill_menu,
+    strip_frontmatter,
+};
 use super::models;
 use super::triggers::{Trigger, TriggerKind, detect_trigger, insert_skill_command, replace_trigger};
 use crate::host;
@@ -212,7 +218,8 @@ impl TriggerMenu {
     }
 
     fn arguments(&self, value: &str) -> Vec<Item> {
-        let efforts = self.offer.config.iter().find(|option| option.id == "effort");
+        // Only a session server's commands take them.
+        let efforts = self.offer.config.iter().find(|option| self.offer.served && option.id == "effort");
         let efforts: Vec<String> = efforts.into_iter().flat_map(|option| option.choices.iter().map(|choice| choice.value.clone())).collect();
         argument_menu(value, &self.offer.commands, &efforts)
     }
@@ -259,7 +266,20 @@ impl TriggerMenu {
         match trigger.kind {
             TriggerKind::Mention => {
                 let id = session.clone();
-                read(&mut self.files, |cx| query::query(format!("composer/{session}/files"), move |app| { let id = id.clone(); async move { ade_host::thread::session_files(app.state(), id).await } }, cx), cx);
+                read(
+                    &mut self.files,
+                    |cx| {
+                        query::query(
+                            format!("composer/{session}/files"),
+                            move |app| {
+                                let id = id.clone();
+                                async move { ade_host::thread::session_files(app.state(), id).await }
+                            },
+                            cx,
+                        )
+                    },
+                    cx,
+                );
                 let id = session.clone();
                 read(&mut self.relations, |cx| query::blocking(format!("composer/{session}/relations"), move |app| ade_host::branches::branch_relations(app.state(), app.state(), id.clone()), cx), cx);
                 read(&mut self.machines, |cx| query::blocking("composer/machines", |app| ade_host::environments::environments_view(app.state(), app.state()), cx), cx);
@@ -304,11 +324,15 @@ impl TriggerMenu {
         let files = host.unwrap_or_else(|| data(&self.files, cx).map(|files| mention_paths(files, query)).unwrap_or_default());
         let side_chats = data(&self.relations, cx).map(|relations| {
             let offered = relations.side_chats.iter().filter(|side| side.prompted && !side.archived);
-            offered.map(|side| Named { id: side.id.clone(), label: if side.title.is_empty() { tr("Side chat", cx).to_string() } else { side.title.clone() }, more: format!("ade://session/{} ", side.id) }).collect()
+            offered
+                .map(|side| Named { id: side.id.clone(), label: if side.title.is_empty() { tr("Side chat", cx).to_string() } else { side.title.clone() }, more: format!("ade://session/{} ", side.id) })
+                .collect()
         });
         let machines = data(&self.machines, cx).map(|view| {
             let local = if view.local.name.is_empty() { tr("This computer", cx).to_string() } else { view.local.name.clone() };
-            let hosts = view.hosts.iter().map(|host| (Named { id: host.id.replace('@', "%40"), label: host.label.clone(), more: String::new() }, host.online || matches!(host.listener, ade_host::environments::Listener::Up { .. })));
+            let hosts = view.hosts.iter().map(|host| {
+                (Named { id: host.id.replace('@', "%40"), label: host.label.clone(), more: String::new() }, host.online || matches!(host.listener, ade_host::environments::Listener::Up { .. }))
+            });
             std::iter::once((Named { id: "local".into(), label: local, more: String::new() }, true)).chain(hosts).collect()
         });
         let side_chats: Vec<Named> = side_chats.unwrap_or_default();
@@ -472,9 +496,12 @@ impl TriggerMenu {
         let disabled = item.disabled;
         text(div(), 400, 12., 16.)
             .id(at)
+            .when_some(item.group, |row, group| row.data("group", group))
             .role(Role::ListBoxOption)
             .aria_selected(active)
-            .aria_label(SharedString::from(item.name.clone().unwrap_or_else(|| [&item.label, &item.description, &item.hint].into_iter().filter(|part| !part.is_empty()).cloned().collect::<Vec<_>>().join(" "))))
+            .aria_label(SharedString::from(
+                item.name.clone().unwrap_or_else(|| [&item.label, &item.description, &item.hint].into_iter().filter(|part| !part.is_empty()).cloned().collect::<Vec<_>>().join(" ")),
+            ))
             .flex()
             .w_full()
             .h(px(height))
@@ -526,10 +553,7 @@ async fn pulls(app: ade_host::shell::AppHandle, session: String) -> Result<Optio
     let query = ade_host::forge::ForgeQuery { state: "all".into(), ..Default::default() };
     let rows = ade_host::forge::forge_query(app.state(), scope(), ForgeKind::PullRequests, query).await?;
     let linked = ade_host::forge::forge_links(app.state(), session.clone()).await.unwrap_or_default();
-    Ok(Some(Pulls {
-        rows: rows.into_iter().map(|row| (row.number, row.title)).collect(),
-        linked: linked.into_iter().filter(|link| link.kind == "pr").map(|link| (link.number, link.title)).collect(),
-    }))
+    Ok(Some(Pulls { rows: rows.into_iter().map(|row| (row.number, row.title)).collect(), linked: linked.into_iter().filter(|link| link.kind == "pr").map(|link| (link.number, link.title)).collect() }))
 }
 
 impl Render for TriggerMenu {

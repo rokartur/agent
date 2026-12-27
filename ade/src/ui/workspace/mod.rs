@@ -18,7 +18,7 @@ use ade_core::layout::{Layout, Tab};
 use ade_host::window::SessionInfo;
 use ade_host::worktrees::ActionsView;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, AnyWindowHandle, Context, Entity, FocusHandle, Focusable as _, Pixels, SharedString, Size, Subscription, Window, div, px};
+use gpui_kit::{AnyView, AnyWindowHandle, Context, Entity, FocusHandle, Focusable as _, Pixels, SharedString, Size, Subscription, WeakFocusHandle, Window, div, px};
 
 use super::dock::layout::{self as panes, Id, Origin, Panes, Region, lane, tab_key, terminal_owner};
 use super::dock::selection::{self, BrowserViews, Closed, Range};
@@ -102,10 +102,14 @@ pub struct Workspace {
     away: Vec<Away>,
     /// The tabs last in front, the newest first, for ctrl-tab.
     recent: Vec<String>,
+    /// What had the keyboard, the newest first, for F6.
+    focused: Vec<WeakFocusHandle>,
     threads: recent::Recent,
     was_sheet: bool,
     /// Gets the keyboard once it is drawn.
     keyboard: Option<String>,
+    /// The conversation the chat was sent to, whose field gets the keyboard once the list has it.
+    awaited: Option<String>,
     sidebar: Entity<sidebar::Sidebar>,
     desktop: Entity<desktop::Desktop>,
     pub quit: Entity<Quit>,
@@ -113,6 +117,9 @@ pub struct Workspace {
     open: bool,
     /// The sidebar over the panes of a narrow window.
     drawer: bool,
+    /// Has the keyboard as the drawer opens, so that Escape is the drawer's, and what had it before.
+    drawer_focus: FocusHandle,
+    before_drawer: Option<FocusHandle>,
     pub drag: Option<Drag>,
     page: Option<OpenPage>,
     /// The right panel covers the panes.
@@ -252,15 +259,19 @@ impl Workspace {
             browsers: BrowserViews::new(),
             away: Vec::new(),
             recent: Vec::new(),
+            focused: Vec::new(),
             threads: recent::Recent::default(),
             was_sheet: false,
             keyboard: None,
+            awaited: None,
             sidebar: cx.new(|cx| sidebar::Sidebar::new(window, cx)),
             desktop,
             quit,
             width,
             open,
             drawer: false,
+            drawer_focus: cx.focus_handle(),
+            before_drawer: None,
             drag: None,
             page: None,
             maximized: false,
@@ -363,7 +374,9 @@ impl Workspace {
         // Without a project there is nothing to review: the panel stays closed for it.
         let nothing = self.list.first().is_none_or(|session| is_scratch(&session.project));
         let review = nothing && panes.right.as_ref().is_some_and(|dock| matches!(&dock.node, panes::Node::Group(group) if group.shown() == Some(&Tab::Diff)));
-        self.panes = Some(if review { panes.open_dock(Region::Right, false) } else { panes });
+        let panes = if review { panes.open_dock(Region::Right, false) } else { panes };
+        self.recent = panes.touch_recent(&self.recent);
+        self.panes = Some(panes);
     }
 
     /// Brings the views in line with the list, the chat and the panes.
@@ -509,6 +522,10 @@ impl Workspace {
                 window.defer(cx, move |window, cx| chip.focus(window, cx));
             }
         }
+        if self.awaited.is_some() && self.keyboard.as_deref() == Some("chat") && self.awaited != self.chat_id() {
+            return;
+        }
+        self.awaited = None;
         let Some(key) = self.keyboard.take() else { return };
         // Whoever covers the panes keeps it.
         if self.page.is_some() || self.panes.is_none() {
@@ -548,7 +565,6 @@ impl Workspace {
             crate::look::ChatWidth::Wide => Some(60.),
             crate::look::ChatWidth::Full => None,
         };
-        let rem = look.choice.interface_size;
         let chat = self.chat_id();
         let (setting, locked) = self.details_setting.data(cx).map_or((true, false), |setting| **setting);
         let wanted = if locked { setting } else { prefs::get(cx).thread_details.unwrap_or(setting) };
@@ -558,7 +574,7 @@ impl Workspace {
             _ => Details::Hidden,
         };
         let pane = self.chat_size.borrow().map(|size| (f32::from(size.width), f32::from(size.height)));
-        self.canvas = navigation::canvas(pane, lane, rem, details);
+        self.canvas = navigation::canvas(pane, lane, 16., details);
         self.canvas.open &= chat.is_some();
         let front = self.panes.as_ref().is_some_and(|panes| panes.in_front("chat"));
         match chat.filter(|_| self.canvas.open && front) {
@@ -641,10 +657,10 @@ impl Workspace {
             file: self.file.clone(),
         };
         if *self.shown.read(cx) != next {
-            self.shown.update(cx, |shown, cx| {
-                *shown = next;
-                cx.notify();
-            });
+            // A window that draws keeps what is notified from those who observe it: they hear it after the frame.
+            self.shown.update(cx, |shown, _| *shown = next);
+            let shown = self.shown.clone();
+            cx.defer(move |cx| shown.update(cx, |_, cx| cx.notify()));
         }
         self.tell_keys(window, cx);
         let reader = self.tabs.get("chat").and_then(|open| open.status.as_ref()).and_then(|status| status.read(cx).reader.clone()).filter(|_| prefs::get(cx).screen_reader_window_title);
@@ -675,6 +691,7 @@ impl Workspace {
 
     fn visit(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
         self.show_panes(window, cx);
+        self.awaited = None;
         self.visits.visit(Some(id));
     }
 
@@ -719,7 +736,7 @@ impl Workspace {
         self.visit(id.clone(), window, cx);
         self.edit(|panes| panes.remove(&format!("lane:{id}")), cx);
         self.uncover_chat(window, cx);
-        self.keyboard = Some("chat".into());
+        (self.keyboard, self.awaited) = (Some("chat".into()), Some(id));
     }
 
     fn show_lane(&mut self, id: String, replace: Option<String>, window: &Window, cx: &mut Context<Self>) {
@@ -897,9 +914,14 @@ impl Workspace {
         cx.notify();
     }
 
-    pub fn toggle_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if Self::compact(window) {
-            self.drawer = !self.drawer;
+            if self.drawer {
+                return self.close_drawer(window, cx);
+            }
+            self.drawer = true;
+            self.before_drawer = window.focused(cx);
+            self.drawer_focus.focus(window, cx);
         } else {
             self.open = !self.open;
             navigation::store_sidebar_open(self.open, cx);
@@ -1043,7 +1065,8 @@ impl Workspace {
                 {
                     forge::starts_anew(session, cx);
                 }
-                if panes::tab_session(&tab).is_some() {
+                // The palette goes back to the composer so, and a link to what it opened.
+                if tab == Tab::Chat || panes::tab_session(&tab).is_some() {
                     self.keyboard = Some(tab_key(&tab));
                 }
                 self.edit(|panes| panes.show(tab), cx);
@@ -1268,7 +1291,16 @@ impl Render for Workspace {
         self.offer_scripts(window, cx);
         self.give_keyboard(window, cx);
         let (compact, shown) = (Self::compact(window), self.sidebar_shown(window));
-        let root = super::root(cx).id("workspace").role(gpui_kit::Role::Main).data("class", "workspace").data("compact", compact).data("sidebar", shown).relative().flex().overflow_hidden().on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
+        let root = super::root(cx).id("workspace").role(gpui_kit::Role::Main).data("class", "workspace").data("compact", compact).data("sidebar", shown).data("session-in-front", self.chat_id().unwrap_or_default()).relative().flex().overflow_hidden().on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
+        let root = root.capture_any_mouse_down(cx.listener(|workspace, _, window, cx| workspace.remember_focus(window, cx))).capture_key_down(cx.listener(
+            |workspace, event: &gpui_kit::KeyDownEvent, window, cx| {
+                workspace.remember_focus(window, cx);
+                if event.keystroke.key == "escape" && workspace.threads.cancel() {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            },
+        ));
         let root = desktop::listens(root, window, cx);
         if self.panes.is_none() {
             return root;

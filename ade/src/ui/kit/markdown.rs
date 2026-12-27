@@ -17,8 +17,8 @@ use std::sync::Arc;
 use base64::Engine as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, FontWeight, GlobalElementId, Hsla, Image, ImageFormat, ImageSource, InspectorElementId, LayoutId, Pixels, SharedString, Style,
-    Window, canvas, div, img, px, relative, size,
+    AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, Font, FontWeight, GlobalElementId, Hsla, Image, ImageFormat, ImageSource, InspectedPart, InspectorElementId, LayoutId, Pixels, SharedString, Style,
+    Window, canvas, div, img, px, relative, size, transparent_black,
 };
 
 use flow::{Chip, Content, Part, Side, Type, flow};
@@ -30,6 +30,7 @@ use segment::{Segment, segments};
 use super::code_viewer::{CodeViewer, transcript_mono};
 use super::selectable::{self, selectable};
 use super::typeset::{Even, above_and_below, baseline, snapped};
+use crate::look::elements::{self, Hook};
 use crate::look::{duration, fade, look, radius, resting, text};
 use crate::ui::icons::icon;
 
@@ -42,10 +43,11 @@ pub struct Prose {
     line: f32,
     color: Hsla,
     even: Even,
+    ticked: bool,
 }
 
 pub fn prose(text: impl Into<SharedString>, size: f32, line: f32, color: Hsla) -> Prose {
-    Prose { text: text.into(), size, line, color, even: Even::Auto }
+    Prose { text: text.into(), size, line, color, even: Even::Auto, ticked: false }
 }
 
 impl Prose {
@@ -54,13 +56,25 @@ impl Prose {
         self.even = Even::Pretty;
         self
     }
+
+    /// The words between backticks are code, only in another face: a `<code>` without a look of its own.
+    pub fn ticked(mut self) -> Prose {
+        self.ticked = true;
+        self
+    }
 }
 
 impl RenderOnce for Prose {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = ElementId::Name(self.text.clone());
-        let content = window.use_keyed_state(id.clone(), cx, |_, _| Content::plain(&self.text)).read(cx).clone();
-        let look = Type { size: px(self.size), line: px(self.line), color: self.color, even: self.even, ..Type::plain(cx) };
+        let content = window.use_keyed_state(id.clone(), cx, |_, _| if self.ticked { Content::ticked(&self.text) } else { Content::plain(&self.text) }).read(cx).clone();
+        // The family of what it stands in: a dialog's is not the window's.
+        let font = Font { weight: FontWeight::NORMAL, ..window.text_style().font() };
+        let mut look = Type { font, size: px(self.size), line: px(self.line), color: self.color, even: self.even, ..Type::plain(cx) };
+        if self.ticked {
+            look.fixed = true;
+            look.chip = Chip { scale: 1., pad: 0., pad_y: 0., back: transparent_black(), ..look.chip };
+        }
         div().id(id).min_w_0().child(flow("lines", content, look, ""))
     }
 }
@@ -232,6 +246,31 @@ enum Node {
     Formula(Formula),
     Details { summary: SharedString, open: bool, body: Vec<Node> },
     Notes(Vec<Vec<Part>>),
+}
+
+impl Node {
+    /// What it says, for the tests to know of a block that is not drawn.
+    fn said(&self) -> String {
+        let one = |parts: &[Part]| {
+            let said = parts.iter().map(|part| match part {
+                Part::Text(content) => content.text.to_string(),
+                Part::Image { alt, .. } => alt.to_string(),
+                Part::Formula(_) => String::new(),
+            });
+            said.collect::<String>()
+        };
+        let all = |nodes: &[Node]| nodes.iter().map(Node::said).collect::<Vec<_>>().join("\n");
+        match self {
+            Node::Heading { parts, .. } | Node::Paragraph(parts) => one(parts),
+            Node::Code { code, .. } => code.to_string(),
+            Node::Quote(nodes) | Node::Alert(_, nodes) => all(nodes),
+            Node::List(list) => list.items.iter().map(|(_, nodes)| all(nodes)).collect::<Vec<_>>().join("\n"),
+            Node::Table(table) => table.rows.iter().map(|row| row.iter().map(|cell| one(cell)).collect::<Vec<_>>().join("\t")).collect::<Vec<_>>().join("\n"),
+            Node::Details { summary, body, .. } => format!("{summary}\n{}", all(body)),
+            Node::Notes(notes) => notes.iter().map(|parts| one(parts)).collect::<Vec<_>>().join("\n"),
+            Node::Rule | Node::Formula(_) => String::new(),
+        }
+    }
 }
 
 struct List {
@@ -939,6 +978,21 @@ impl RenderOnce for Markdown {
                 ..plain
             },
         };
+        let own = if answer { elements::words(Hook::Markdown, cx) } else { Default::default() };
+        let size = own.font_size.map_or(body.size, |size| size.to_pixels(px(16.)));
+        let body = Type {
+            size,
+            line: own.line_height.map_or(body.line, |line| line.to_pixels(size.into(), px(16.))),
+            weight: own.font_weight.map_or(body.weight, |weight| weight.0),
+            color: own.color.unwrap_or(body.color),
+            font: Font {
+                style: own.font_style.unwrap_or(body.font.style),
+                fallbacks: if own.font_family.is_some() { own.font_fallbacks } else { body.font.fallbacks.clone() },
+                family: own.font_family.unwrap_or(body.font.family.clone()),
+                ..body.font.clone()
+            },
+            ..body
+        };
         let draw = Rc::new((self.anchors, self.wrap, self.on_link, self.on_aux, self.fences, self.images, self.pictures));
         let gap = if answer { px(10.4) } else { px(12.) };
         let (dress, in_item, last) = (self.dress, self.in_item, blocks.len().checked_sub(1).filter(|_| self.streaming));
@@ -946,6 +1000,7 @@ impl RenderOnce for Markdown {
         let blocks = blocks.into_iter().enumerate().map(|(index, node)| {
             let (draw, body) = (draw.clone(), body.clone());
             Lazy {
+                node: Some(node.clone()),
                 id: ("block", index).into(),
                 place: places.clone().map(|places| (places, index)),
                 build: Some(Box::new(move |window, cx| {
@@ -957,7 +1012,8 @@ impl RenderOnce for Markdown {
                 })),
             }
         });
-        selectable(self.id, div().flex().flex_col().min_w_0().w_full().gap(gap).children(blocks))
+        let column = div().flex().flex_col().min_w_0().w_full().gap(gap).children(blocks);
+        selectable(self.id, if answer { elements::hook(column, Hook::Markdown, cx) } else { column })
     }
 }
 
@@ -965,12 +1021,13 @@ type Build = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
 /// A block of a long document that is built only near the view, in the place of its last height until then.
 pub fn lazy(id: impl Into<ElementId>, build: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static) -> impl IntoElement {
-    Lazy { id: id.into(), place: None, build: Some(Box::new(build)) }
+    Lazy { id: id.into(), node: None, place: None, build: Some(Box::new(build)) }
 }
 
 /// A block that is built only in view; out of it, a box of the height it had.
 struct Lazy {
     id: ElementId,
+    node: Option<Rc<Node>>,
     place: Option<(Places, usize)>,
     build: Option<Build>,
 }
@@ -1045,6 +1102,9 @@ impl Element for Lazy {
             }
         }
         window.with_element_state(id.expect("it has an id"), |_: Option<Seen>, _| ((), Seen { width: bounds.size.width, height, out }));
+        if let Some(node) = self.node.as_ref().filter(|_| block.is_none() && window.is_inspected()) {
+            window.inspects_part(InspectedPart { text: Some(node.said()), bounds, ..Default::default() }, |_| {});
+        }
         block
     }
 

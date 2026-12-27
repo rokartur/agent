@@ -4,7 +4,7 @@
 use ade_host::secret_provider::secret_provider;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Task, Toggled, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Task, Toggled, Window, div, px, rgb};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -130,19 +130,20 @@ fn connection(now: &Settings, window: &mut Window, cx: &mut App) -> Vec<AnyEleme
 /// A native radio with its label and what it means.
 fn radio(id: &'static str, label: &'static str, about: &'static str, chosen: bool, disabled: bool, window: &mut Window, cx: &mut App) -> gpui_kit::base::Button {
     let look = look(cx);
-    let (accent, border, ground, secondary) = (look.accent, look.border_strong, look.surface, look.text_secondary);
+    let secondary = look.text_secondary;
+    // The web's radio is the browser's own, in the browser's colors.
+    let (accent, border, ground) = if look.dark { (0x99c8ff, 0x858585, 0x3b3b3b) } else { (0x0075ff, 0x767676, 0xffffff) };
     let dot = div()
         .flex_none()
-        .mt(px(3.))
         .size(px(13.))
         .rounded_full()
         .border_1()
-        .border_color(if chosen { accent } else { border })
-        .bg(if chosen { accent } else { ground })
+        .border_color(rgb(if chosen { accent } else { border }))
+        .bg(rgb(ground))
         .flex()
         .items_center()
         .justify_center()
-        .when(chosen, |dot| dot.child(div().size(px(5.)).rounded_full().bg(gpui_kit::white())));
+        .when(chosen, |dot| dot.child(div().size(px(7.5)).rounded_full().bg(rgb(accent))));
     text(press(id, label, radius::SM, 1., window, cx), 400, 14., 20.)
         .role(Role::RadioButton)
         .aria_toggled(if chosen { Toggled::True } else { Toggled::False })

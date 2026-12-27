@@ -65,6 +65,16 @@ fn user_agent() -> String {
 }
 
 pub fn builder<'a>(profile: Option<&std::path::Path>) -> WebViewBuilder<'a> {
+    if let Some(profile) = profile {
+        // The cookies of a session last as long as its store, and WebKit drops that with the profile's last page.
+        thread_local!(static STORES: RefCell<HashMap<[u8; 16], Retained<WKWebsiteDataStore>>> = RefCell::default());
+        let id = store_id(profile);
+        // SAFETY: on the main thread.
+        let store = unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&NSUUID::from_bytes(id), main_thread()) };
+        STORES.with_borrow_mut(|stores| {
+            stores.entry(id).or_insert(store);
+        });
+    }
     let builder = WebViewBuilder::new().with_user_agent(user_agent()).with_background_throttling(wry::BackgroundThrottlingPolicy::Disabled).with_focused(false);
     match profile {
         Some(profile) => builder.with_data_store_identifier(store_id(profile)),
@@ -374,6 +384,8 @@ impl Delegate {
                     self.hear(Heard::Frame(Frame::AddressChanged { url }));
                 }
             }
+            // WebKit takes this back before it says that the load failed: the failure says so itself, after what failed.
+            _ if !loading && self.ivars().under_way.get() => {}
             "loading" => self.hear(Heard::Frame(Frame::LoadingStateChanged { is_loading: loading })),
             // Where the page can go changed without a load, as `pushState` does.
             _ if !loading => self.hear(Heard::Frame(Frame::LoadingStateChanged { is_loading: false })),
@@ -442,8 +454,14 @@ impl Mac {
     }
 
     fn world(name: &str) -> Retained<WKContentWorld> {
+        // WebKit drops a named world, and all its scripts keep in the pages, with the last hold on it.
+        thread_local!(static WORLDS: RefCell<HashMap<String, Retained<WKContentWorld>>> = RefCell::default());
+        if name.is_empty() {
+            // SAFETY: on the main thread.
+            return unsafe { WKContentWorld::pageWorld(main_thread()) };
+        }
         // SAFETY: on the main thread.
-        unsafe { if name.is_empty() { WKContentWorld::pageWorld(main_thread()) } else { WKContentWorld::worldWithName(&NSString::from_str(name), main_thread()) } }
+        WORLDS.with_borrow_mut(|worlds| worlds.entry(name.into()).or_insert_with(|| unsafe { WKContentWorld::worldWithName(&NSString::from_str(name), main_thread()) }).clone())
     }
 
     fn controller(&self) -> Retained<WKUserContentController> {
@@ -634,8 +652,12 @@ impl Native for Mac {
 
     #[cfg(feature = "driver")]
     fn crash(&self) {
-        // SAFETY: WebKit's own method for its tests, without arguments.
-        unsafe { msg_send![&*self.view, _killWebContentProcess] }
+        // As a crash ends it: WebKit's own way to end the process is no crash to its delegate.
+        let (process, ..) = self.facts();
+        if process > 0 {
+            // SAFETY: a signal to the page's process.
+            unsafe { libc::kill(process, libc::SIGKILL) };
+        }
     }
 
     #[cfg(feature = "driver")]
@@ -778,6 +800,10 @@ impl Native for Mac {
         }
         let Some(engine) = self.delegate.ivars().engine.upgrade() else { return };
         engine.later(async move { png.recv().await.ok().flatten() }, move |png| answer(png.ok_or_else(none)));
+    }
+
+    fn hovers(&self) -> bool {
+        self.view.window().is_some_and(|window| window.isKeyWindow())
     }
 
     fn pointer(&self, pointer: Pointer) {

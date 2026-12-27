@@ -13,6 +13,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable as _, Re
 use super::parts::{Desk, GROUPS, NextGroup, PreviousGroup, Rows, alert, bind_groups, copy, inner, small};
 use super::{Page, WIDTH};
 use crate::look::{look, radius, text};
+use crate::ui::keys;
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::search_field::SearchField;
 use crate::ui::kit::tooltip::tip;
@@ -289,13 +290,13 @@ impl Render for History {
                     }))
                     .capture_action(cx.listener(|this, _: &field::Enter, window, cx| {
                         cx.stop_propagation();
-                        if let Some(choice) = this.shown.get(this.active).filter(|_| !this.desk.pending(cx)) {
+                        if let Some(choice) = this.shown.get(this.active).filter(|_| !keys::held(cx) && !this.desk.pending(cx)) {
                             this.desk.run(choice.command.clone(), window, cx);
                         }
                     }))
                     .child(SearchField::new(&self.query, "Filter choices")),
             )
-            .child(text(div(), 400, 12., 16.).id("found").role(Role::Status).min_h(px(16.)).text_color(secondary).child(readable("found-text", says)))
+            .child(text(div(), 400, 12., 16.).id("found").data("tag", "pre").role(Role::Status).min_h(px(16.)).text_color(secondary).child(readable("found-text", says)))
             .child(self.rows.draw("prompts", "Choices", 40., high * 0.41, inner(WIDTH, window), draw))
             .children(alert(problem, cx))
             .child(div().flex().flex_wrap().items_center().gap(px(8.)).children(previous).children(next).children(retry).child(div().flex_1()).child(copies).child(done))

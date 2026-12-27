@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, invoke, newHome, seedIndex, test } from "./app";
+import { toTop } from "./reading";
 
 test.skip(process.platform === "win32", "The PTY fixture uses a POSIX script.");
 for (const mode of ["react", "context", "context after restart", "ignore"]) {
@@ -88,6 +89,8 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
       if (reaction === "react") {
         await expect.poll(() => ended("owner")).toBe(3);
         expect(prompts("owner").at(-1)).toEqual([text]);
+        // The prompt that woke it stands at the top of the view, its notice right above.
+        await toTop(page.getByTestId("chat"));
         await expect(page.getByText("Woke on command", { exact: true })).toBeVisible();
       } else if (reaction === "context") {
         await expect(page.getByText("Kept for the next prompt (command)", { exact: true })).toBeVisible();

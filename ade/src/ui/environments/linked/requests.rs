@@ -160,18 +160,6 @@ impl Render for LinkRequests {
             )
         });
         let cards: Vec<_> = cards.collect();
-        div()
-            .id("link-requests")
-            .role(Role::Region)
-            .aria_label("Requests to link a computer")
-            .mx_auto()
-            .flex()
-            .flex_col()
-            .w_full()
-            .max_w(px(768.))
-            .gap(px(8.))
-            .px(px(12.))
-            .pb(px(8.))
-            .children(cards)
+        div().id("link-requests").role(Role::Region).aria_label("Requests to link a computer").mx_auto().flex().flex_col().w_full().max_w(px(768.)).gap(px(8.)).px(px(12.)).pb(px(8.)).children(cards)
     }
 }

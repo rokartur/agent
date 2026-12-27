@@ -228,7 +228,7 @@ impl Importing {
         let empty = self.query.read(cx).value().trim().is_empty();
         let search = Button::new("search").variant(Variant::Secondary).size_of(Size::Sm).label(if searching { "Searching…" } else { "Search" }).disabled(empty || busy.is_some() || searching);
         let search = search.on_click(cx.listener(|this, _, _, cx| this.search(cx)));
-        let line = div().flex().items_end().gap(px(8.)).child(div().flex_1().min_w_0().child(Input::new(&self.query, "Search Open VSX").labelled())).child(search);
+        let line = div().flex().items_end().gap(px(8.)).child(div().w(px(185.)).min_w_0().child(Input::new(&self.query, "Search Open VSX").labelled())).child(search);
         let secondary = look(cx).text_secondary;
         let rows = self.found.iter().flatten().enumerate().map(|(at, row)| {
             let words = div()
@@ -313,7 +313,7 @@ impl Importing {
 pub(super) fn import(page: Page, window: &mut Window, cx: &mut App) {
     let state = cx.new(|cx| Importing::new(page, window, cx));
     let wide = width(608., window);
-    Dialog::new(move |dialog, _, cx| state.update(cx, |state, cx| state.draw(dialog, cx))).name("Import a theme").w(wide).open(window, cx);
+    Dialog::of(&state, |state, dialog, _, cx| state.draw(dialog, cx)).name("Import a theme").w(wide).open(window, cx);
 }
 
 // ---- export ----

@@ -15,7 +15,10 @@ use ade_host::thread::DraftFresh;
 use ade_host::window::SessionInfo;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, Keystroke, KeyUpEvent, ModifiersChangedEvent, Pixels, Role, SharedString, Subscription, Task, WeakEntity, Window, WindowId, div, px};
+use gpui_kit::{
+    AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, KeyUpEvent, Keystroke, ModifiersChangedEvent, Pixels, Role, SharedString, Subscription, Task, WeakEntity,
+    Window, WindowId, div, px,
+};
 use serde_json::Value;
 
 use super::actions::{Action, Press, mid_turn, primary_action};
@@ -23,7 +26,7 @@ use super::attachments::{Arrived, Attachment, inbox};
 use super::background::Background;
 use super::chips::{QuoteActs, citations_row, mentions_row, terminal_row};
 use super::citations::{self, known_quotes};
-use super::field::{Around, Field, FieldEvent, Suggested};
+use super::field::{Around, Field, FieldEvent, PAD, Suggested, letters};
 use super::files::{Files, FilesEvent};
 use super::goals::{self, Adapter};
 use super::layout::{COMPACT_WIDTH, NARROW_VIEW, Rest, collapses};
@@ -46,6 +49,7 @@ use super::stash_drawer::{StashDrawer, StashEvent};
 use super::trigger_menu::{MenuEvent, Offer, TriggerMenu};
 use super::workspace_paths::{WorkspacePaths, prefix};
 use crate::i18n::{tr, tr_with};
+use crate::look::elements::{self, Asks, Hook};
 use crate::look::{fade, look, text};
 use crate::prefs::{self, FollowUp, SendShortcut};
 use crate::query::{self, Held};
@@ -75,7 +79,7 @@ use crate::{host, storage};
 /// A composer of this width or less does without the words of "Open provider settings".
 const SMALL: f32 = 460.;
 /// A text over this many lines takes the field's whole row.
-const ONE_LINE: Pixels = px(1.5 * 22.75 + 8.);
+const ONE_LINE: f32 = 1.5;
 
 /// The draft as the host keeps it.
 #[derive(Clone, Default, PartialEq)]
@@ -273,6 +277,8 @@ pub struct Composer {
     expanded: bool,
     /// It takes more than one line now.
     tall: bool,
+    /// The one-line row was pressed: the field is drawn, so that it can take the focus.
+    unfolded: bool,
     width: Pixels,
     /// Where the field is in the window: what flies there needs it.
     pub(super) place: Option<Bounds<Pixels>>,
@@ -325,6 +331,8 @@ impl EventEmitter<()> for Composer {}
 impl Composer {
     /// The composer of session `id`; `lane` is one beside the chat. The conversation's records are read already.
     pub fn new(id: String, lane: bool, window: &mut Window, cx: &mut Context<Composer>) -> Composer {
+        // The window's keys hear a press before the composer does: only so it knows a held key from a new press.
+        keys::install(window, cx);
         let ground = ground(&id, lane, window, cx);
         let conversation = ground.read(cx).conversation.clone();
         let (text, paths, armed) = {
@@ -333,7 +341,7 @@ impl Composer {
         };
         let folded = super::pastes::fold(&text, &super::pastes::pastes_of(&id, cx).borrow());
         let field = cx.new(|cx| Field::new(&id, &folded, window, cx));
-        let files = cx.new(|_| Files::new(&id, &paths));
+        let files = cx.new(|cx| Files::new(&id, &paths, cx));
         let menu = cx.new(|cx| TriggerMenu::new(&id, &field, cx));
         let folders = cx.new(|cx| WorkspacePaths::new(&id, &field, cx));
         let parallel = cx.new(|_| Parallel::new(&id));
@@ -355,9 +363,16 @@ impl Composer {
         let fresh = cx.new(|_| FreshStart::new(id.clone(), armed, true));
         let saved = Saved { text, paths, fresh: armed };
         let draft = {
-            let (id, this) = (id.clone(), cx.weak_entity());
+            let (id, this, live) = (id.clone(), cx.weak_entity(), conversation.read(cx).live.downgrade());
             cx.new(|_| {
                 Writer::new(saved, move |next: &Saved, before: &Saved, cx: &mut App| {
+                    // The session as other views keep it goes along: opened again, it starts with this draft.
+                    let keep = |saved: &Saved| {
+                        let (live, saved) = (live.clone(), saved.clone());
+                        move |cx: &mut App| drop(live.update(cx, |live, _| live.drafted(saved.text, saved.paths, saved.fresh)))
+                    };
+                    keep(next)(cx);
+                    let undo = keep(before);
                     let (id, next, before) = (id.clone(), next.clone(), before.clone());
                     let fresh = DraftFresh { previous: before.fresh, value: next.fresh };
                     let saving = host::blocking(move |app| ade_host::thread::save_draft(app, id, next.text, Some(next.paths), Some(before.text), Some(before.paths), Some(fresh)), cx);
@@ -370,6 +385,8 @@ impl Composer {
                                     cx.notify();
                                 }
                             });
+                        } else {
+                            cx.update(undo);
                         }
                         saved
                     })
@@ -399,6 +416,7 @@ impl Composer {
             cx.observe(&approvals, |_, _, cx| cx.notify()),
             cx.observe(&outside, |_, _, cx| cx.notify()),
             cx.observe(&reviews, |_, _, cx| cx.notify()),
+            cx.observe_global::<crate::ui::appearance::Appearance>(|_, cx| cx.notify()),
             cx.observe_self(|this, cx| {
                 let problem = tr(&this.problem, cx);
                 this.replies.update(cx, |replies, cx| replies.wait(this.waiting, problem, cx));
@@ -472,19 +490,12 @@ impl Composer {
             }
         }));
         let sent = conversation.clone();
-        let folders_keys = (menu.clone(), folders.clone(), drawer.clone());
         let (session, weak) = (id.clone(), cx.weak_entity());
         field.update(cx, |field, _| {
             field.history(move |cx| {
                 let conversation = sent.read(cx);
                 let (prompts, _) = crate::ui::thread::earlier::sent_prompts(conversation.rows(), usize::MAX);
                 super::history::entries(prompts.into_iter().map(|prompt| super::history::Entry { id: prompt.row.to_string(), text: prompt.text }))
-            });
-            field.menu(move |stroke, window, cx| {
-                let (menu, folders, drawer) = &folders_keys;
-                // One list over the field at a time: the drawer gives way to the menu of a trigger.
-                let drawn = !menu.read(cx).is_open() && drawer.update(cx, |drawer, cx| drawer.key(stroke, keys::held(cx), cx));
-                drawn || folders.update(cx, |folders, cx| folders.key(stroke, window, cx)) || menu.update(cx, |menu, cx| menu.key(stroke, window, cx))
             });
             field.on_paste(move |pasted, window, cx| {
                 let back = weak.clone();
@@ -562,6 +573,7 @@ impl Composer {
             background: None,
             expanded: false,
             tall: false,
+            unfolded: false,
             width: px(0.),
             place: None,
             todos: false,
@@ -738,7 +750,9 @@ impl Composer {
         let known = self.known(&value, cx);
         let known = if *self.around.known == known { self.around.known.clone() } else { Rc::new(known) };
         let cli = facts.state.served.then(|| self.conversation.read(cx).shown.thread.transcript.clone()).flatten();
+        let own = [(facts.state.served, "CliHistory"), (facts.state.served && facts.has("worktree"), "CliWorktree"), (self.live(cx), "CliTurn")];
         let around = Around {
+            contexts: own.into_iter().filter_map(|(is, name)| is.then_some(name)).collect(),
             rich,
             known,
             placeholder: facts.state.missing_agent.then(|| tr("Enable a provider in Settings to send a message", cx)),
@@ -759,7 +773,7 @@ impl Composer {
         };
         if self.around != around {
             self.around = around.clone();
-            self.field.update(cx, |field, cx| field.around(around, window, cx));
+            self.field.update(cx, |field, cx| field.around(around, cx));
         }
         let folders = facts.state.served && prefix(&value).is_some();
         let mut commands = facts.commands.clone();
@@ -770,7 +784,7 @@ impl Composer {
             remote: facts.remote(),
             served: facts.state.served,
             commands,
-            config: if facts.state.served { facts.config.clone() } else { Vec::new() },
+            config: facts.config.clone(),
             agent: facts.agent.clone(),
             show_skills: skills,
             hidden_skills: facts.hidden_skills.clone(),
@@ -853,6 +867,16 @@ impl Composer {
             Some(held) => Saved { text: held.text.clone(), paths: held.paths.clone(), fresh: true },
             None => Saved { text: draft_text(self.field.read(cx).full(cx)), paths: self.files.read(cx).paths(), fresh: fresh.armed() },
         };
+        if *self.draft.read(cx).latest() == saved {
+            return;
+        }
+        // Another view of the thread, as after a step back and forward, starts from here and not from what was read first.
+        let live = self.conversation.read(cx).live.clone();
+        live.update(cx, |live, _| {
+            if let Some(transcript) = &mut live.transcript {
+                (transcript.draft, transcript.draft_attachments, transcript.draft_fresh) = (saved.text.clone(), saved.paths.clone(), saved.fresh);
+            }
+        });
         self.draft.update(cx, |draft, cx| draft.update(saved, cx));
     }
 
@@ -1047,7 +1071,17 @@ impl Composer {
         if self.field.read(cx).state.read(cx).is_composing() {
             return false;
         }
-        (self.facts.state.served && (self.served_key(stroke, repeated, window, cx) || self.command_key(stroke, repeated, window, cx))) || self.field.update(cx, |field, cx| field.key(stroke, window, cx))
+        (self.facts.state.served && (self.served_key(stroke, repeated, window, cx) || self.command_key(stroke, repeated, window, cx)))
+            || (self.field.read(cx).leads_menus(cx) && self.menu_key(stroke, repeated, window, cx))
+            || self.field.update(cx, |field, cx| field.key(stroke, window, cx))
+    }
+
+    /// An open list over the field has the keys that steer it. It reads and writes the field, so the field must not be the
+    /// one that asks it. One list at a time: the drawer gives way to the menu of a trigger.
+    fn menu_key(&mut self, stroke: &Keystroke, repeated: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        (!self.menu.read(cx).is_open() && self.drawer.update(cx, |drawer, cx| drawer.key(stroke, repeated, cx)))
+            || self.paths.update(cx, |paths, cx| paths.key(stroke, window, cx))
+            || self.menu.update(cx, |menu, cx| menu.key(stroke, window, cx))
     }
 
     /// The keys that work with the focus outside the field: on the thread, on a button, or nowhere.
@@ -1229,10 +1263,21 @@ impl Composer {
         let menu = parts::add_menu(&pictures, mentions, audio, self.around.disabled, &self.field.focus_handle(cx), act, cx);
         let look = look(cx);
         let bubble = self.folder_note.as_ref().map(|(words, _)| {
-            let bubble = text(div(), 400, 12., 16.).id("folder-note").data("in", "chat").role(Role::Status).absolute().bottom(px(40.)).left_0().w(px(288.)).rounded(px(8.)).bg(look.surface_raised).p(px(8.)).text_color(look.text_secondary);
+            let bubble = text(div(), 400, 12., 16.)
+                .id("folder-note")
+                .data("owner", "composer-add")
+                .role(Role::Status)
+                .absolute()
+                .bottom(px(40.))
+                .left_0()
+                .w(px(288.))
+                .rounded(px(8.))
+                .bg(look.surface_raised)
+                .p(px(8.))
+                .text_color(look.text_secondary);
             parts::above(bubble.shadow(vec![super::outline(look.composer_outline), crate::look::shadow(0.1, 4., 12., 0.)]).child(words.clone()))
         });
-        div().relative().flex_none().child(menu).children(bubble).into_any_element()
+        div().id("add-place").data("owns", "composer-add").relative().flex_none().child(menu).children(bubble).into_any_element()
     }
 
     /// Rows of the file tree are named after the whole draft: a selection in it is kept, not written over.
@@ -1310,10 +1355,12 @@ impl Composer {
     fn notes(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let act = |act: fn(&mut Composer, &mut Window, &mut Context<Composer>)| {
             let this = cx.weak_entity();
-            move |window: &mut Window, cx: &mut App| drop(this.update(cx, |this, cx| {
-                act(this, window, cx);
-                cx.notify();
-            }))
+            move |window: &mut Window, cx: &mut App| {
+                drop(this.update(cx, |this, cx| {
+                    act(this, window, cx);
+                    cx.notify();
+                }))
+            }
         };
         let small = |id: &'static str, label: &str, variant: Variant, run| parts::small(id, tr(label, cx), variant, act(run));
         let mut notes = Vec::new();
@@ -1339,7 +1386,7 @@ impl Composer {
             let again = small("attach-again", "Attach again", Variant::Secondary, |this, window, cx| this.add(Add::Files, window, cx));
             let remove = small("remove-lost", "Remove unavailable attachments", Variant::Ghost, |this, _, _| this.lost_stash = None);
             let words = tr_with("Attachments unavailable after a restart or 24 hours: {names}", &[("names", names)], cx);
-            notes.push(parts::offer("stash-lost", words, false, vec![again, remove], cx));
+            notes.push(parts::offer("stash-lost", words, true, vec![again, remove], cx));
         }
         if !self.notice.is_empty() {
             notes.push(div().data("composer-notice", "").child(pill::note("notice", tr(&self.notice, cx), false, cx)).into_any_element());
@@ -1421,8 +1468,7 @@ impl Composer {
 
     /// The box with the field in it.
     fn form_box(&mut self, collapsed: bool, value: &SharedString, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let answering = self.form().is_some_and(|form| form.read(cx).is_editor(cx));
-        let recording = !answering && self.dictation.read(cx).recording(cx);
+        let recording = self.dictation.read(cx).recording(cx);
         let count = self.files.read(cx).list.len();
         let primary = self.primary(value, count, cx);
         let this = cx.weak_entity();
@@ -1432,14 +1478,20 @@ impl Composer {
         let wide = self.expanded || recording || strip.is_some();
 
         let inside = if collapsed {
-            let expand = Rc::new(move |window: &mut Window, cx: &mut App| drop(this.update(cx, |this, cx| this.focus_field(window, cx))));
+            let expand = Rc::new(move |window: &mut Window, cx: &mut App| {
+                drop(this.update(cx, |this, cx| {
+                    this.unfolded = true;
+                    this.focus_field(window, cx);
+                }))
+            });
             let placeholder = self.offer.clone().or_else(|| self.around.placeholder.clone()).unwrap_or_else(|| tr("Ask Agent…  @ files, / commands, $ skills", cx));
             vec![parts::collapsed(value, placeholder, &self.around.known, primary, expand, cx)]
         } else {
             let measured = this.clone();
             let field = div().id("message").data("slot", "prompt-input-body").relative().w_full().min_w_0().child(self.field.clone()).on_prepaint(move |bounds, window, cx| {
-                let tall = bounds.size.height > ONE_LINE;
                 let _ = measured.update(cx, |this, cx| {
+                    // Other things stand in the field too, such as the mode of its vim keys, so its height alone does not tell.
+                    let tall = bounds.size.height > letters(cx).1 * ONE_LINE + PAD * 2. && this.field.read(cx).wraps(cx).unwrap_or(true);
                     this.place = Some(bounds);
                     if this.tall != tall {
                         this.tall = tall;
@@ -1475,12 +1527,22 @@ impl Composer {
                 let label = if self.width < px(SMALL) { SharedString::default() } else { tr("Open provider settings", cx) };
                 actions.push(parts::setting("provider-settings", "circle-alert", label, |window, cx| nav::go(Go::Page(Page::Settings(Some("Providers".into()))), window, cx), cx));
             }
-            let voice = if answering { None } else { self.dictation.update(cx, |dictation, cx| dictation.button(true, cx)) };
+            let voice = self.dictation.update(cx, |dictation, cx| dictation.button(true, cx));
             let phase = self.dictation.read(cx).phase_name(cx);
             let group = div().id("send-group").data("voice", phase).flex().flex_none().items_center().rounded(px(12.)).bg(fade(look(cx).foreground, 0.07)).children(voice).children(primary);
             let actions = div().flex().flex_none().items_center().gap(px(8.)).children(actions).child(group);
             let add = self.add_menu(cx);
-            let over = over.map(|over| text(div(), 400, 12., 16.).id("too-long").data("chat-composer-validation", "prompt-length").role(Role::Alert).px(px(12.)).pt(px(4.)).text_color(look(cx).danger).child(SharedString::from(over)).into_any_element());
+            let over = over.map(|over| {
+                text(div(), 400, 12., 16.)
+                    .id("too-long")
+                    .data("chat-composer-validation", "prompt-length")
+                    .role(Role::Alert)
+                    .px(px(12.))
+                    .pt(px(4.))
+                    .text_color(look(cx).danger)
+                    .child(SharedString::from(over))
+                    .into_any_element()
+            });
             if wide {
                 let row = div().flex().w_full().items_end().justify_between().child(add).child(actions);
                 strip.into_iter().chain([field.into_any_element()]).chain(over).chain([row.into_any_element()]).collect()
@@ -1496,17 +1558,14 @@ impl Composer {
         let line = match (high, within) {
             (true, true) => look.foreground,
             (true, false) => look.border_strong,
-            (false, true) => fade(look.focus_outline, 0.65),
+            // Neutral, so that no accent here reads as the action to take: 45 % of the text's color is the focus here.
+            (false, true) => fade(look.foreground, 0.45 * 0.65),
             _ => look.composer_outline,
         };
-        let mut shadows = vec![crate::look::shadow(0.05, 1., 2., 0.)];
-        if within {
-            let mut ring = crate::look::shadow(0., 0., 0., 3.);
-            ring.color = fade(look.focus_outline, 0.18);
-            shadows.push(ring);
-        }
+        // A glow around the box: a shadow would show through its glass.
+        let ring = within.then(|| div().absolute().inset(px(-3.)).rounded(px(19.)).border(px(3.)).border_color(fade(look.foreground, 0.45 * 0.18)));
         let places = (self.menu.clone(), self.paths.clone(), self.drawer.clone());
-        div()
+        let form = div()
             .id("composer-form")
             .role(Role::Form)
             .aria_label(tr("Composer", cx))
@@ -1520,39 +1579,53 @@ impl Composer {
             .border_1()
             .border_color(line)
             .rounded(px(16.))
-            .bg(fade(look.surface_raised, look.choice.glass))
-            .shadow(shadows)
+            .map(|form| crate::look::glass(form, cx))
+            .shadow(vec![crate::look::shadow(0.05, 1., 2., 0.)])
             .max_h(px(480.).min(window.viewport_size().height * 0.56))
             .overflow_y_scroll()
-            .on_prepaint(move |bounds, _, cx| anchor(&places, bounds, cx))
-            .children(inside)
-            .into_any_element()
+            .on_prepaint(move |bounds, _, cx| anchor(&places, bounds.dilate(px(1.)), cx))
+            .children(inside);
+        div().relative().flex().flex_none().flex_col().children(ring).child(elements::hook(form, Hook::ComposerBox, cx)).into_any_element()
     }
 
-    /// The row under the field: where the thread runs on the left, its agent on the right.
-    fn tray(&mut self, collapsed: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The row under the field, with its height: where the thread runs on the left, its agent on the right.
+    fn tray(&mut self, collapsed: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<(f32, AnyElement)> {
         let facts = self.facts.clone();
-        let answering = self.form().is_some_and(|form| form.read(cx).is_editor(cx));
         let branch = facts.info.as_ref().is_some_and(|info| info.branch.is_some());
-        let row = facts.state.blank || branch;
-        let workspace = facts.info.as_ref().filter(|_| row).map(|info| crate::ui::projects::workspace_controls(info, window, cx));
+        // Under a started thread the row stays only where the appearance keeps it.
+        let row = facts.state.blank || cx.try_global::<crate::ui::appearance::Appearance>().is_none_or(|appearance| appearance.shown.persist_composer_context_strip);
+        let workspace = facts.info.as_ref().filter(|_| row && (facts.state.blank || branch)).map(|info| crate::ui::projects::workspace_controls(info, window, cx));
         let permissions = (row && facts.state.missing_agent).then(|| {
             let foreground = fade(look(cx).foreground, 0.7);
             let over = look(cx).surface_muted;
-            let button = text(div(), 400, 12., 16.).id("permissions").role(Role::Button).tab_index(0).flex().h(px(24.)).items_center().gap(px(4.)).px(px(7.)).rounded(px(6.)).cursor_pointer().text_color(foreground);
+            let button = text(div(), 400, 12., 16.)
+                .id("permissions")
+                .role(Role::Button)
+                .tab_index(0)
+                .flex()
+                .h(px(24.))
+                .items_center()
+                .gap(px(4.))
+                .px(px(7.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .text_color(foreground);
             let button = button.hover(move |style| style.bg(over)).child(crate::ui::icons::icon("shield", 12.)).child(tr("Permissions", cx));
             let button = button.on_click(|_, window, cx| nav::go(Go::Page(Page::Settings(Some("Providers".into()))), window, cx));
             crate::ui::kit::tooltip::tip(button, tr("Configure an agent before selecting permissions", cx))
         });
         let thread = &self.conversation.read(cx).shown.thread;
         let (usage, cost) = (thread.usage.filter(|(_, size)| *size > 0), thread.cost);
-        let picks = !answering && !collapsed && (!facts.config.is_empty() || !self.agents(cx).is_empty() || usage.is_some());
+        let picks = !facts.config.is_empty() || !self.agents(cx).is_empty() || usage.is_some();
         if !picks && permissions.is_none() && !(row && facts.info.is_some()) {
             return None;
         }
+        // A composer at rest hides the pickers and keeps the edge of their row.
+        let height = if collapsed && permissions.is_none() && workspace.is_none() { parts::TRAY - 24. } else { parts::TRAY };
         let meta = row.then(|| div().flex().flex_1().min_w_0().items_center().children(workspace).children(permissions));
-        let pickers = picks.then(|| div().flex().min_w_0().items_center().ml_auto().child(self.pickers.clone()).children(usage.map(|usage| parts::context_usage(usage, cost, cx))));
-        Some(parts::tray().data("class", "composer-meta").children(meta).children(pickers).into_any_element())
+        let pickers = (picks && !collapsed).then(|| div().flex().min_w_0().items_center().ml_auto().child(self.pickers.clone()).children(usage.map(|usage| parts::context_usage(usage, cost, cx))));
+        let tray = parts::tray(height).data("class", "composer-meta composer-pickers").children(meta).children(pickers);
+        Some((height, tray.into_any_element()))
     }
 
     fn open_file(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -1609,7 +1682,8 @@ fn branch_menu(mut commands: Vec<Command>, served: bool) -> Vec<Command> {
         ("fork", "Fork this thread from its last reply", "", true),
     ];
     let own = own.into_iter().filter(|(name, ..)| !served || *name != "btw");
-    let own: Vec<Command> = own.map(|(name, description, hint, waits)| Command { name: name.into(), description: description.into(), hint: hint.into(), wait_for_turn: Some(waits), ..Command::default() }).collect();
+    let own: Vec<Command> =
+        own.map(|(name, description, hint, waits)| Command { name: name.into(), description: description.into(), hint: hint.into(), wait_for_turn: Some(waits), ..Command::default() }).collect();
     commands.retain(|command| !own.iter().any(|own| own.name == command.name));
     commands.extend(own);
     commands
@@ -1622,9 +1696,11 @@ impl Render for Composer {
             return div().into_any_element();
         }
         let value = self.field.read(cx).value(cx);
+        let focused = self.focus.contains_focused(window, cx);
+        self.unfolded &= !focused;
         let collapsed = collapses(Rest {
             narrow: window.viewport_size().width < px(NARROW_VIEW),
-            focused: self.focus.contains_focused(window, cx),
+            focused: focused || self.unfolded,
             text: &value,
             wrapped: self.tall,
             files: self.files.read(cx).list.len(),
@@ -1633,14 +1709,18 @@ impl Render for Composer {
             editing: self.queue.read(cx).editing.is_some(),
         });
         let above = self.above(window, cx);
-        let form = self.form_box(collapsed, &value, window, cx);
-        let tray = self.tray(collapsed, window, cx);
+        let approvals = !self.facts.private() && !self.facts.state.offline && self.approvals.read(cx).shows(cx);
+        // An answer in writing has the message field's place; the draft waits until a follow-up brings the field back.
+        let answering = self.form().is_some_and(|form| form.read(cx).is_editor(cx));
+        let form = (!answering).then(|| self.form_box(collapsed, &value, window, cx));
+        let tray = if answering { None } else { self.tray(collapsed, window, cx) };
+        let (ground, tray) = tray.map(|(height, tray)| (parts::tray_ground(height, cx), tray)).unzip();
         let exits = self.exit_until.is_some_and(|until| Instant::now() < until) && value.is_empty();
         let exits = exits.then(|| text(div(), 400, 14., 20.).id("exit-hint").role(Role::Status).text_color(look(cx).text_secondary).child(tr("Press Ctrl+C again to exit", cx)));
         let said = div().id("said").role(Role::Status).absolute().size(px(1.)).overflow_hidden().opacity(0.).child(self.said.clone());
         let asks = self.asked.is_some();
         let this = cx.weak_entity();
-        div()
+        let wrap = div()
             .id("composer")
             .relative()
             .track_focus(&self.focus)
@@ -1650,6 +1730,7 @@ impl Render for Composer {
             .min_h_0()
             .gap(px(8.))
             .when(asks, |wrap| wrap.overflow_y_scroll())
+            .when(answering && !self.facts.state.blank, |wrap| wrap.mb(px(-4.)))
             .on_drop(cx.listener(|this, dropped: &FileDrag, window, cx| this.drop_files(dropped, window, cx)))
             .on_drop(cx.listener(|this, dropped: &Carried, window, cx| this.drop_session(dropped, window, cx)))
             .on_key_up(cx.listener(Self::released))
@@ -1664,14 +1745,15 @@ impl Render for Composer {
                     }
                 });
             })
+            .children((asks || approvals).then_some(Asks))
             .children(above)
             .children(exits)
-            .child(div().relative().flex().flex_none().flex_col().gap(px(8.)).children(tray.is_some().then(|| parts::tray_ground(cx))).child(form).children(tray))
+            .child(div().relative().flex().flex_none().flex_col().gap(px(8.)).children(ground).children(form).children(tray))
             .children(self.background.as_ref().map(|(rows, _)| rows.clone()))
             .child(self.menu.clone())
             .child(self.paths.clone())
-            .child(said)
-            .into_any_element()
+            .child(said);
+        elements::hook(wrap, Hook::Composer, cx).into_any_element()
     }
 }
 

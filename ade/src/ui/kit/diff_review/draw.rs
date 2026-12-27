@@ -18,12 +18,13 @@ use crate::look::{duration, fade, floating, look, mix, radius, text};
 use crate::ui::composer::limits::grouped;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant, spinner};
-use crate::ui::kit::code_lines::{Metrics, code_lines};
+use crate::ui::kit::code_lines::{Metrics, code_lines, width};
 use crate::ui::kit::dropdown_menu::dropdown_menu;
 use crate::ui::kit::input::{Field, inner_style};
 use crate::ui::kit::menu;
 use crate::ui::kit::popover::{Align, Initial, Popover};
 use crate::ui::kit::scroll_area::{Kind, ScrollArea, Scrollbars};
+use crate::ui::kit::selectable::selectable;
 use crate::ui::kit::text_shimmer::TextShimmer;
 use crate::ui::kit::tooltip::{Tooltip, tip};
 use crate::ui::kit::markdown::image_source;
@@ -99,7 +100,8 @@ fn entry(review: &Entity<DiffReview>, item: Item, window: &mut Window, cx: &mut 
         Item::Strip(at, hunk) => own.slots.strip.clone().map(|draw| (draw, *at, *hunk)),
         Item::Instead(at) => own.slots.instead.clone().map(|(_, draw)| (draw, *at, None)),
         Item::Turn(turn) => {
-            let (turn, room) = (turn.clone(), own.list.viewport_bounds().size.height);
+            // The list is being laid out, so it cannot be asked how high it is; no more than the window shows of it.
+            let (turn, room) = (turn.clone(), window.viewport_size().height);
             let (mut rows, mut high) = (Vec::new(), px(0.));
             for item in turn.items.iter() {
                 if high > room {
@@ -432,7 +434,7 @@ impl DiffReview {
             .gap(px(8.))
             .text_color(look.text_muted)
             .child(div().flex_none().child(hunk.range()))
-            .children(hunk.heading.clone().map(|heading| div().min_w_0().truncate().font(look.mono.clone()).child(heading)));
+            .children(hunk.heading.clone().map(|heading| div().relative().top(px(0.5)).min_w_0().truncate().font(look.mono.clone()).child(heading)));
         let current = self.current.as_ref() == Some(&hunk.id);
         let id = hunk.id.clone();
         text(div(), 400, 12., 16.)
@@ -515,7 +517,7 @@ impl DiffReview {
         }
     }
 
-    fn lines(&mut self, block: Rc<Block>, range: Range<usize>, cx: &mut Context<DiffReview>) -> AnyElement {
+    fn lines(&mut self, block: Rc<Block>, range: Range<usize>, window: &mut Window, cx: &mut Context<DiffReview>) -> AnyElement {
         let metrics = self.metrics(&block, &range, cx);
         let last = range.end == block.len();
         let caret = block.file.streaming && last && block.hunk == Some(block.file.hunks.len() - 1);
@@ -532,10 +534,26 @@ impl DiffReview {
         let (decided, ground) = (self.decided(&block).is_some(), ground(&block, cx));
         let place: SharedString = format!("{}:{}", block.id, range.start).into();
         let inside = if metrics.wrap {
+            self.sideways.take_if(|(id, ..)| *id == block.id);
             lines.into_any_element()
         } else {
             let edge = self.edge(&block, range.end);
             let scroll = self.scrolls.entry((block.id.clone(), if self.options.bare { range.start / CHUNK } else { 0 })).or_default();
+            if let Some((row, found)) = self.sideways.as_ref().filter(|(id, row, _)| *id == block.id && range.contains(row)).map(|(_, row, found)| (*row, found.clone())) {
+                let room = scroll.bounds().size.width;
+                if room > px(0.) {
+                    if let Some(text) = block.columns().find_map(|column| block.row(row, column)).map(|row| row.text.clone()) {
+                        let [from, to] = [found.start, found.end].map(|at| width(text.get(..at).unwrap_or(&text), &metrics, window));
+                        let gone = -scroll.offset().x;
+                        if from < gone || metrics.gutter + to - gone > room {
+                            scroll.set_offset(point(-from, scroll.offset().y));
+                        }
+                    }
+                    self.sideways = None;
+                } else {
+                    window.request_animation_frame();
+                }
+            }
             let row = div().flex().min_w_full().child(lines);
             // What stands between two edges scrolls as one; the last part of it has the bar.
             if edge {
@@ -690,7 +708,7 @@ impl DiffReview {
             }
             Item::Lines(block, range) => {
                 self.color(&block.file.clone(), true, cx);
-                self.lines(block, range, cx)
+                self.lines(block, range, window, cx)
             }
             Item::Thread(block, row) => self.thread_card(block, row, window, cx),
             Item::End => div().h(px(64.)).into_any_element(),
@@ -712,8 +730,13 @@ impl DiffReview {
         if let Some((file, Some(hunk))) = at.and_then(|at| self.items[at].place()) {
             let head = (0..=at.unwrap_or(top)).rev().find(|at| self.items[*at] == Item::Hunk(file, hunk));
             if let Some(head) = head.filter(|head| y(*head).is_none_or(|y| y < under)) {
-                let end = (head..self.items.len()).find(|at| self.items[*at].place() != Some((file, Some(hunk)))).and_then(y);
-                stuck.push((div().id("stuck-hunk").occlude().w_full().child(self.hunk_header(file, hunk, window, cx)).into_any_element(), end.map_or(under, |end| under.min(end - HUNK))));
+                // In the long list it is part of the first lines, and leaves with them.
+                let leaves = |item: &Item| item.place() != Some((file, Some(hunk))) || self.options.bare && matches!(item, Item::Lines(_, range) if range.start >= CHUNK);
+                let end = (head..self.items.len()).find(|at| leaves(&self.items[*at]));
+                if end.is_none_or(|end| end >= top) {
+                    let end = end.and_then(y);
+                    stuck.push((div().id("stuck-hunk").occlude().w_full().child(self.hunk_header(file, hunk, window, cx)).into_any_element(), end.map_or(under, |end| under.min(end - HUNK))));
+                }
             }
         }
         if let Some((file, _)) = self.items.get(top).and_then(Item::place).filter(|_| !self.options.bare) {
@@ -1006,10 +1029,12 @@ impl Render for DiffReview {
             let streaming = self.given.iter().any(|file| file.streaming);
             let look = look(cx);
             let (title, description) = self.options.empty.clone();
+            // Words of the caller's own stand without the picture.
+            let own = self.options.empty != Options::default().empty;
             let mark = div().flex().size(px(40.)).items_center().justify_center().rounded(radius::PANEL).bg(look.surface_muted).text_color(look.text_muted).child(icon("diff", 16.));
             let empty = div().flex().flex_col().size_full().items_center().justify_center().gap(px(8.)).p(px(24.)).text_center();
             empty
-                .child(mark)
+                .children((!own).then_some(mark))
                 .child(div().font_weight(gpui_kit::FontWeight::MEDIUM).child(if streaming { "Waiting for edits".into() } else { title }))
                 .child(div().text_color(look.text_muted).child(description))
                 .into_any_element()
@@ -1053,7 +1078,7 @@ impl Render for DiffReview {
                     });
                 },
             );
-            let inside = div().id("review-files").data("slot", "diff-review-files").relative().size_full().child(entries.size_full()).child(over.absolute().top_0().left_0().size_full()).child(Scrollbars::new("list-bars", &room, ScrollbarAxis::Vertical, Kind::System));
+            let inside = div().id("review-files").data("slot", "diff-review-files").relative().size_full().child(selectable("code", entries.size_full())).child(over.absolute().top_0().left_0().size_full()).child(Scrollbars::new("list-bars", &room, ScrollbarAxis::Vertical, Kind::System));
             // Another layout comes in from a third of its strength.
             if self.switched > 0 && !look(cx).reduced_motion {
                 let fade = Animation::new(Duration::from_millis(150)).with_easing(|at| motion::along(Duration::from_secs_f32(at), Duration::from_secs(1), motion::ENTER));
@@ -1081,6 +1106,7 @@ impl Render for DiffReview {
             .role(Role::Region)
             .aria_label("Review changes")
             .data("owns", cx.entity_id())
+            .key_context(CONTEXT)
             .track_focus(&self.focus)
             .relative()
             .flex()
@@ -1092,8 +1118,7 @@ impl Render for DiffReview {
             .bg(look.background)
             .text_color(look.foreground)
             .on_key_down(cx.listener(DiffReview::key))
-            .on_action(|_: &gpui_kit::component::input::Copy, window, cx| {
-                // The root of the window cuts the blanks at the ends, which are part of a line of source.
+            .on_action(|_: &input::Copy, window, cx| {
                 let text = base::TextSelection::selected_text(window, cx);
                 if text.is_empty() {
                     cx.propagate();
@@ -1136,7 +1161,7 @@ impl DiffReview {
         } else {
             self.files_button(cx).into_any_element()
         };
-        let bar = div().flex().flex_none().items_center().border_b_1().border_color(look(cx).border).pl(px(12.)).pr(px(6.));
+        let bar = div().id("review-toolbar").data("slot", "diff-review-toolbar").flex().flex_none().items_center().border_b_1().border_color(look(cx).border).pl(px(12.)).pr(px(6.));
         if self.options.plain {
             return bar.h(px(44.)).gap(px(8.)).child(title);
         }

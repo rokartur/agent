@@ -9,6 +9,7 @@ use jiff::Zoned;
 
 use super::layout::{Row, described, ruled, glyph_button, native_select, number_field, text_button, text_field};
 use crate::look::look;
+use crate::ui::icons::icon;
 use crate::ui::kit::markdown::prose;
 use crate::ui::kit::select::Choice;
 use crate::ui::kit::switch::Switch;

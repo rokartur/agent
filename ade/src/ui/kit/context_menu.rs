@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gpui_kit::base::{ElementExt as _, Root, RootPlugin};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, Context, ElementId, Entity, KeyDownEvent, MouseButton, Pixels, Point, Window, div, point, px, size};
+use gpui_kit::{App, Bounds, Context, ElementId, Entity, KeyDownEvent, MouseButton, Pixels, Point, SharedString, Window, div, point, px, size};
 
 use super::menu::{Build, Dress, Items, Tree, panel};
 use super::overlay::{Align, Floating, Initial, Kind, Motion, Place, Popup, Side};
@@ -36,20 +36,38 @@ pub fn install(cx: &mut App) {
 
 /// Opens a menu with its corner at `at`, in place of one that is open.
 pub fn open(at: Point<Pixels>, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static, window: &mut Window, cx: &mut App) {
+    open_named(at, None, content, window, cx);
+}
+
+/// The same with what a screen reader calls it.
+pub fn open_named(at: Point<Pixels>, name: Option<SharedString>, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static, window: &mut Window, cx: &mut App) {
     let Some(menus) = Root::read(window, cx).plugin::<ContextMenus>() else { return };
     let popup = menus.read(cx).popup.clone();
     Popup::close(&popup, window, cx);
     menus.update(cx, |menus, cx| {
         menus.at.set(Bounds::new(at, size(px(0.), px(0.))));
         menus.content = Some(Rc::new(content));
+        menus.tree.update(cx, |tree, _| tree.name = name);
         cx.notify();
     });
     Popup::ask(&popup, true, window, cx);
 }
 
+/// Closes the one that is open.
+pub fn close(window: &mut Window, cx: &mut App) {
+    if let Some(menus) = Root::read(window, cx).plugin::<ContextMenus>() {
+        let popup = menus.read(cx).popup.clone();
+        Popup::close(&popup, window, cx);
+    }
+}
+
 /// Opens it under a thing, where the keyboard has it.
 pub fn open_under(thing: Bounds<Pixels>, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static, window: &mut Window, cx: &mut App) {
-    open(point(thing.left() + px(12.), thing.bottom() + px(8.)), content, window, cx);
+    open(under(thing), content, window, cx);
+}
+
+fn under(thing: Bounds<Pixels>) -> Point<Pixels> {
+    point(thing.left() + px(12.), thing.bottom() + px(8.))
 }
 
 /// Whether `event` asks for a context menu.
@@ -59,20 +77,26 @@ pub fn asked_by(event: &KeyDownEvent) -> bool {
 
 /// Gives an element its context menu. The keys work while the focus is in it.
 pub fn context_menu<E: InteractiveElement + ParentElement>(element: E, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static) -> E {
+    named_context_menu(element, None, content)
+}
+
+/// The same with what a screen reader calls the menu.
+pub fn named_context_menu<E: InteractiveElement + ParentElement>(element: E, name: Option<SharedString>, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static) -> E {
     let content: Build = Rc::new(content);
     let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::default();
     let (pointed, measured) = (content.clone(), bounds.clone());
+    let called = name.clone();
     element
         .on_prepaint(move |bounds, _, _| measured.set(bounds))
         .on_mouse_down(MouseButton::Right, move |event, window, cx| {
             let content = pointed.clone();
-            open(event.position, move |items, window, cx| content(items, window, cx), window, cx);
+            open_named(event.position, called.clone(), move |items, window, cx| content(items, window, cx), window, cx);
             cx.stop_propagation();
         })
         .on_key_down(move |event, window, cx| {
             if asked_by(event) {
                 let content = content.clone();
-                open_under(bounds.get(), move |items, window, cx| content(items, window, cx), window, cx);
+                open_named(under(bounds.get()), name.clone(), move |items, window, cx| content(items, window, cx), window, cx);
                 cx.stop_propagation();
             }
         })

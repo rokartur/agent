@@ -335,7 +335,7 @@ impl Git {
             },
         )
         .absolute()
-        .size_full()
+        .inset_0()
     }
 
     /// What the panes copy: the open file's changes, or the list as text.
@@ -403,7 +403,7 @@ impl Render for Git {
             .children(ring);
         let side = match &self.opened {
             Some((_, path)) => {
-                let head = tip(text(div(), 500, 12., 16.).id("git-path").role(Role::Heading).border_b_1().border_color(border).px(px(16.)).py(px(8.)).child(div().truncate().child(path.clone())), path.clone());
+                let head = tip(text(div(), 500, 12., 16.).id("git-path").role(Role::Heading).aria_level(3).border_b_1().border_color(border).px(px(16.)).py(px(8.)).child(div().truncate().child(path.clone())), path.clone());
                 let words = match &self.preview.words {
                     None if self.preview.error.is_none() => status("git-reading", "Reading diff…").m_auto().text_color(secondary).into_any_element(),
                     // Long lines are not folded; the pane moves sideways too.

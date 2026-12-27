@@ -45,14 +45,14 @@ fn a_card_under_the_pointer_is_tried_on_and_a_click_keeps_it_until_undone(cx: &m
     assert!(tried.0 != before.0 && tried.1 == before.1, "{tried:?}");
     assert_ne!(ground(cx), plain);
     assert_eq!(kept(cx), None);
-    cx.update(|window, cx| window.hover("title", cx));
+    cx.update(|window, cx| window.hover("undo", cx));
     cx.run_until_parked();
     assert_eq!((themes(cx), ground(cx)), (before.clone(), plain));
 
     click(("theme", 1usize), cx);
     assert_eq!(themes(cx), (tried.0.clone(), tried.0.clone()));
     assert!(kept(cx).unwrap().contains(&tried.0));
-    cx.update(|window, cx| window.hover("title", cx));
+    cx.update(|window, cx| window.hover("undo", cx));
     click("undo", cx);
     assert_eq!(themes(cx), before);
     click("redo", cx);
@@ -79,12 +79,8 @@ fn a_theme_that_is_brought_in_is_used_at_once(cx: &mut TestAppContext) {
     click("import", cx);
     let text = r##"{"name":"Night","mode":"light","colors":{"background":"#ffeedd","foreground":"#221100","primary.background":"#cc3300"}}"##;
     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.into()));
-    cx.update(|window, cx| {
-        let field = window.within("dialog").find_all("textarea").first().map(|field| field.bounds().center());
-        if let Some(at) = field {
-            window.click_at("dialog", at - window.find("dialog").bounds().origin, cx);
-        }
-    });
+    let field = cx.update(|window, _| window.within("dialog").find_all("input-state").last().map(|field| field.bounds().center())).expect("the field for the text of a theme");
+    cx.simulate_click(field, gpui_kit::Modifiers::default());
     cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" });
     cx.run_until_parked();
     cx.update(|window, cx| window.within("dialog").click("import", cx));

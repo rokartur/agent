@@ -14,7 +14,7 @@ import { join } from "node:path";
 import type { Relations } from "../src/side-chat-bindings";
 import { expect, invoke, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
 import type { Launch } from "./app";
-import { dragOver } from "./reading";
+import { dragOver, toTop } from "./reading";
 
 /** The folder under a test's home with the witness's script and what it was sent. It is not the app's. */
 const WITNESS = "witness-agent";
@@ -634,11 +634,13 @@ test("Fork from this response opens a fork up to that reply in a worktree of its
   const stop = main.getByRole("button", { name: "Stop", exact: true });
   await send(main, "hold");
   await expect(stop).toBeVisible();
+  await toTop(main);
   await first.hover();
   await expect(first.getByRole("button", { name: "Copy message", exact: true })).toBeVisible();
   await expect(forkFrom(first)).toHaveCount(0);
   await stop.click();
   await expect(stop).toHaveCount(0);
+  await toTop(main);
   await first.hover();
   await expect(forkFrom(first)).toBeVisible();
   expect(branches(home, false)).toEqual([id]);
@@ -1132,7 +1134,7 @@ test("deleting a session from the sidebar deletes its side chats with it, and it
   const { app, page } = await open(launch, home);
   const kept = () => ["s", "c", "f", "o", "oc"].map((id) => traces(home, id).log);
   const ALL = [true, true, true, true, true];
-  const ask = page.locator('[role="alertdialog"], [role="dialog"]').filter({ hasText: 'Delete thread "Source"?' });
+  const ask = page.getByRole("alertdialog").filter({ hasText: 'Delete thread "Source"?' });
   const fromMenu = async () => {
     await row(page, "s").click({ button: "right" });
     await page.getByRole("menuitem", { name: "Delete…", exact: true }).click();

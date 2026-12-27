@@ -47,7 +47,7 @@ fn the_search_goes_to_a_row_of_another_page(cx: &mut TestAppContext) {
     let (_home, page, cx) = open(None, cx);
     settle(cx);
     page.update_in(cx, |page, window, cx| page.focus_search(window, cx));
-    cx.simulate_input("panel animation");
+    cx.simulate_input("separate fonts");
     settle(cx);
     cx.simulate_keystrokes("enter");
     stage::until(cx, "the page of the row", |cx| section(&page, cx) == "appearance");
@@ -63,6 +63,12 @@ fn a_row_that_is_asked_for_comes_into_view(cx: &mut TestAppContext) {
     page.update_in(cx, |page, window, cx| page.reveal("/settings/labs", window, cx));
     settle(cx);
     assert_eq!(section(&page, cx), "labs");
+    // The warning covers the rows of the app itself, not the agents' own above them.
+    page.update_in(cx, |page, window, cx| page.reveal("/settings/labs#thread-groups", window, cx));
+    settle(cx);
+    assert!(page.read_with(cx, |page, _| page.landing.is_some()));
+    page.update_in(cx, |page, window, cx| page.reveal("/settings/labs#agent-rtk", window, cx));
+    stage::until(cx, "the section above the warning", |cx| page.read_with(cx, |page, _| page.landing.is_none()));
 }
 
 #[gpui_kit::test]
