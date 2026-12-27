@@ -1041,7 +1041,7 @@ impl Transcript {
                 let read = cx.listener(|this: &mut Transcript, _, _, cx| {
                     if let Some(picked) = &this.picked {
                         let owner = format!("{}-{}", this.session, picked.id);
-                        this.reader.update(cx, |reader, cx| reader.read_text(&owner, picked.rest.clone().into(), 0, cx));
+                        this.reader.update(cx, |reader, cx| reader.read(&owner, &picked.rest, cx));
                     }
                 });
                 bar.child(controls::bar_button("read", "volume-2", "Read from here", "Read from here", false, cx, read))
