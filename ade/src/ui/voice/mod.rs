@@ -2,11 +2,14 @@
 //! `microphone-tests.tsx`, `audio*.ts*`).
 
 pub mod controller;
+pub mod dictation;
 pub mod dictionary;
 pub mod filler;
+mod mound;
 pub mod prefs;
 pub mod read_aloud;
 pub mod reading;
+pub mod recorder;
 pub mod settings_model;
 pub mod sound;
 
