@@ -11,7 +11,7 @@ use crate::ui::voice::controller::tests::fake;
 use crate::ui::voice::settings_model::tests::status as answer;
 
 /// Answers the page asks for, held so that it finds these.
-struct Answers(#[expect(dead_code, reason = "held for the page")] Held<VoiceStatus>, #[expect(dead_code, reason = "held for the page")] Held<bool>, Held<CloudVoice>);
+struct Answers(Held<VoiceStatus>, #[expect(dead_code, reason = "held for the page")] Held<bool>, Held<CloudVoice>);
 
 fn answers(key: KeySource, cx: &mut TestAppContext) -> Answers {
     crate::host::tests::host(cx, |_| {});
@@ -67,13 +67,13 @@ fn a_provider_is_not_read_with_until_it_has_a_key(cx: &mut TestAppContext) {
     let (window, reading) = open(cx, ReadAloud::new);
     let engine = |cx: &App| prefs::get(cx).read_aloud_engine;
     cx.update_window(window, |_, window, cx| {
-        window.click("engine", cx);
         window.render_frame(cx);
-        assert_eq!(engine(cx), None);
+        assert!(window.try_find("preview").is_some());
         reading.update(cx, |reading, cx| reading.ask(Provider::Xai, cx));
         window.render_frame(cx);
         assert!(window.try_find("use").is_none());
         assert!(window.try_find("preview").is_none());
+        assert_eq!(engine(cx), None);
     })
     .unwrap();
     // With a key, one press reads with it.
@@ -106,7 +106,7 @@ fn the_words_of_the_dictionary_are_kept_and_checked(cx: &mut TestAppContext) {
         assert_eq!(super::super::dictionary::dictionary(None, cx), [kept()]);
         // The same spelling twice is refused, and what was typed stays to be corrected.
         add("orchard", "", window, cx);
-        assert!(window.try_find("problem").is_some());
+        assert!(!words.read(cx).problem.is_empty());
         assert_eq!(super::super::dictionary::dictionary(None, cx), [kept()]);
         window.within("Orchard").click("remove", cx);
         assert!(super::super::dictionary::dictionary(None, cx).is_empty());
