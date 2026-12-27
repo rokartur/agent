@@ -35,7 +35,7 @@ pub struct Welcome {
     projects: Entity<Projects>,
     pair_phone: bool,
     /// Runs until the landing: nothing can be changed or left before it.
-    importing: bool,
+    pub(super) importing: bool,
     /// Kept picks stay for later: Start came before the project list was read, or while it is hidden.
     keep_choices: bool,
     leave: Leave,

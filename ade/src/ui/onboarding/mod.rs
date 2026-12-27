@@ -177,6 +177,11 @@ pub fn open(review: bool, setup: Option<String>, window: &mut Window, cx: &mut A
         let Some(main) = crate::host::window("main", cx) else { return };
         let _ = main.update(cx, |_, window, cx| {
             let _ = gate.update(cx, |gate, cx| {
+                // From Start until the landing, leaving would drop the import or the landing.
+                if matches!(&gate.shows, Shows::Welcome(welcome) if welcome.read(cx).importing) {
+                    toast_stack::show(Toast::info("Finishing setup").id("welcome-finishing").description("One moment."), window, cx);
+                    return;
+                }
                 (gate.shows, gate.asked) = (Shows::Waiting, Some((review, setup)));
                 gate.decide(window, cx);
             });
