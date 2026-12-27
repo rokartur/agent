@@ -305,6 +305,24 @@ fn runs(rows: &[Row]) -> impl Iterator<Item = (Range<usize>, Range<usize>)> {
 
 pub type Ranges = Vec<Range<usize>>;
 
+/// The words of a line and what is between them, as Chromium cuts it: "a.b" and "a:b" are three, while "1.5" is one.
+fn split(text: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    for word in text.split_word_bounds() {
+        let mut from = 0;
+        for (at, sign) in word.match_indices(['.', ':']) {
+            let digit = |char: Option<char>| char.is_some_and(char::is_numeric);
+            if word.len() == sign.len() || digit(word[..at].chars().next_back()) && digit(word[at + 1..].chars().next()) {
+                continue;
+            }
+            words.extend([&word[from..at], sign]);
+            from = at + 1;
+        }
+        words.push(&word[from..]);
+    }
+    words
+}
+
 /// The words that differ between a removed line and the added one it is paired with, none when they share less than half.
 fn changed_words(before: &str, after: &str) -> Option<(Ranges, Ranges)> {
     let length = |text: &str| text.chars().map(char::len_utf16).sum::<usize>();
@@ -312,8 +330,7 @@ fn changed_words(before: &str, after: &str) -> Option<(Ranges, Ranges)> {
     if before == after || old > 1000 || new > 1000 {
         return None;
     }
-    let a: Vec<&str> = before.split_word_bounds().collect();
-    let b: Vec<&str> = after.split_word_bounds().collect();
+    let (a, b) = (split(before), split(after));
     let (mut removed, mut added) = (Ranges::new(), Ranges::new());
     let extend = |ranges: &mut Ranges, at: &mut usize, word: &str| {
         let end = *at + word.len();
@@ -914,8 +931,13 @@ mod tests {
     fn the_words_that_differ_are_marked_and_a_rewritten_line_is_not() {
         let hunk = &one("@@ -1,2 +1,2 @@\n-let total = count + 1;\n+let total = count + 20;\n-a b c\n+something else entirely").hunks[0];
         let partners = partners(&hunk.rows);
-        let marks = |row: usize| words(&hunk.rows, row, partners[&row]);
-        assert_eq!([marks(0), marks(1), marks(2), marks(3)], [vec![20..21], vec![20..22], vec![], vec![]]);
+        let marks = |row: usize| words(&hunk.rows, row, partners[&row]).iter().map(|range| (range.start, range.end)).collect::<Vec<_>>();
+        assert_eq!([marks(0), marks(1), marks(2), marks(3)], [vec![(20, 21)], vec![(20, 22)], vec![], vec![]]);
+    }
+
+    #[test]
+    fn a_name_after_a_dot_is_a_word_of_its_own() {
+        assert_eq!(split("a.b_c 1.5 e.g. x::y don't"), ["a", ".", "b_c", " ", "1.5", " ", "e", ".", "g", ".", " ", "x", ":", ":", "y", " ", "don't"]);
     }
 
     #[test]
@@ -926,8 +948,8 @@ mod tests {
 
     #[test]
     fn lines_that_changed_only_in_blanks_can_be_hidden() {
-        let hunk = &one("@@ -1,2 +1,2 @@\n-if(a){\n+if (a) {\n-x\n+y").hunks[0];
-        assert_eq!(without_whitespace(&hunk.rows).len(), 4);
+        let hunk = &one("@@ -1,2 +1,2 @@\n-if(a){\n-x\n+if (a) {\n+y").hunks[0];
+        assert_eq!(without_whitespace(&hunk.rows), *hunk.rows);
         let hunk = &one("@@ -1 +1 @@\n-if(a){\n+if (a) {").hunks[0];
         let rows = without_whitespace(&hunk.rows);
         assert_eq!(rows, [Row { kind: RowKind::Context, text: "if (a) {".into(), old: Some(1), new: Some(1) }]);

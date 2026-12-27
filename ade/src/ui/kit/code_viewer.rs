@@ -34,7 +34,7 @@ struct Text {
     code: SharedString,
     lines: Vec<Range<usize>>,
     /// A patch's kinds and its old and new numbers; empty for code.
-    patch: Vec<(Line, Option<usize>, Option<usize>)>,
+    patch: Vec<Numbered>,
     colors: Entity<Highlighted>,
     first: usize,
     numbers: bool,
@@ -88,8 +88,11 @@ impl Rows for Text {
     }
 }
 
+/// A patch's line with its number in the old and in the new file.
+type Numbered = (Line, Option<usize>, Option<usize>);
+
 /// A patch's text without its signs, what each line is, and the new version alone.
-fn read_patch(patch: &str) -> (String, Vec<(Line, Option<usize>, Option<usize>)>, String) {
+fn read_patch(patch: &str) -> (String, Vec<Numbered>, String) {
     let (mut text, mut after) = (Vec::new(), Vec::new());
     let mut lines = Vec::new();
     let (mut old, mut new) = (1, 1);

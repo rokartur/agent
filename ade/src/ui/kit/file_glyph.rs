@@ -18,7 +18,8 @@ pub fn file_glyph(name: &str, cx: &App) -> AnyElement {
     let extension = name.rsplit('.').next().unwrap_or(name).to_lowercase();
     let letters = |letters: &'static str, tone: [u32; 2], size: f32, ground: bool| {
         let tone = color(tone);
-        text(div(), 700, size, size)
+        // The web asks for bold, a weight its theme does not have.
+        text(div(), 400, size, size)
             .flex()
             .flex_none()
             .size(px(14.))

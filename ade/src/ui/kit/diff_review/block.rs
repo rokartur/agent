@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Hsla, Pixels, SharedString, WeakEntity, Window, div, px};
 
-use super::model::{Column, File, Gap, Ranges, Row, RowKind, Side, occurrences, pairs, partners, positions, without_whitespace, words};
+use super::model::{Column, File, Ranges, Row, RowKind, Side, occurrences, pairs, partners, positions, without_whitespace, words};
 use super::{Decision, DiffReview};
 use crate::highlight;
 use crate::look::{fade, look, text};
@@ -55,9 +55,8 @@ impl Block {
         Block { flat, given, ..Block::of_rows(review, id, file, at, Some(hunk), rows, split) }
     }
 
-    pub fn of_gap(review: WeakEntity<DiffReview>, id: SharedString, file: Rc<File>, at: usize, gap: &Gap, from: usize, count: usize, split: bool) -> Block {
-        let rows = file.unchanged(gap, from, count).into();
-        Block::of_rows(review, id, file, at, None, rows, split)
+    pub fn of_gap(review: WeakEntity<DiffReview>, id: SharedString, file: Rc<File>, at: usize, rows: Vec<Row>, split: bool) -> Block {
+        Block::of_rows(review, id, file, at, None, rows.into(), split)
     }
 
     fn of_rows(review: WeakEntity<DiffReview>, id: SharedString, file: Rc<File>, at: usize, hunk: Option<usize>, rows: Rc<[Row]>, split: bool) -> Block {

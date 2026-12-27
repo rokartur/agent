@@ -16,8 +16,8 @@ use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant, spinner};
 use crate::ui::kit::code_lines::{Metrics, code_lines};
 use crate::ui::kit::input::{Field, inner_style};
-use crate::ui::kit::kbd::Kbd;
-use crate::ui::kit::menu::{self, Menu};
+use crate::ui::kit::dropdown_menu::dropdown_menu;
+use crate::ui::kit::menu;
 use crate::ui::kit::popover::{Align, Initial, Popover};
 use crate::ui::kit::scroll_area::{Kind, ScrollArea, Scrollbars};
 use crate::ui::kit::text_shimmer::TextShimmer;
@@ -27,7 +27,7 @@ use crate::ui::kit::{focus_ring, focus_visible, motion, tabular};
 pub const LINE: Pixels = px(24.);
 /// Of a file's header and of a change's.
 const HEADER: Pixels = px(40.);
-const HUNK: Pixels = px(36.);
+pub const HUNK: Pixels = px(36.);
 /// What is left of `radius::PANEL` inside of a 6 px padding.
 const ROW: Pixels = px(9.84);
 
@@ -42,8 +42,52 @@ fn word(id: &'static str, label: &'static str, cx: &App) -> Button {
 
 /// A button with its name and its key over it.
 fn keyed(id: &'static str, label: &'static str, keys: Option<&'static str>, button: Button) -> AnyElement {
-    let tooltip = Tooltip::rich(move |_, _| div().flex().items_center().gap(px(8.)).child(label).children(keys.map(Kbd::new)));
+    let tooltip = Tooltip::rich(move |_, _| div().flex().items_center().gap(px(8.)).child(label).children(keys.map(Caps)));
     tooltip.on(div().id(id).child(button.name(label))).into_any_element()
+}
+
+/// The keys of a shortcut, as this control draws them: tinted with the text's own color.
+#[derive(IntoElement)]
+struct Caps(&'static str);
+
+impl RenderOnce for Caps {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let color = window.text_style().color;
+        let caps = self.0.split('+').map(|key| {
+            let (sign, name) = match (key, cfg!(target_os = "macos")) {
+                ("mod", true) => ("⌘".into(), "Command"),
+                ("mod", false) => ("Ctrl".into(), "Control"),
+                ("enter", true) => ("↵".into(), "Enter"),
+                ("enter", false) => ("Enter".into(), "Enter"),
+                ("escape", _) => ("esc".into(), "Escape"),
+                _ => (key.to_uppercase(), key),
+            };
+            text(div(), 500, 12., 16.)
+                .id(key)
+                .role(Role::Label)
+                .aria_label(name)
+                .font_family(look(cx).popup.family.clone())
+                .flex()
+                .flex_none()
+                .h(px(18.))
+                .min_w(px(18.))
+                .items_center()
+                .justify_center()
+                .px(px(3.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(fade(color, 0.2))
+                .bg(fade(color, 0.1))
+                .child(sign)
+        });
+        div().flex().flex_none().items_center().gap(px(2.)).children(caps)
+    }
+}
+
+/// What a block's rows stand on: a gap's have a ground of their own, but for its gutter.
+fn ground(block: &Block, cx: &App) -> Hsla {
+    let look = look(cx);
+    if block.hunk.is_none() { mix(look.surface_muted, 0.3, look.background) } else { look.background }
 }
 
 fn small(cx: &App) -> Div {
@@ -336,8 +380,6 @@ impl DiffReview {
     fn metrics(&self, block: &Block, range: &Range<usize>, cx: &App) -> Metrics {
         let look = look(cx);
         let digits = self.digits.get() * block.file.digits() as f32;
-        // The lines of a gap stand on a ground of their own.
-        let back = if block.hunk.is_none() { mix(look.surface_muted, 0.3, look.background) } else { look.background };
         Metrics {
             font: look.mono.clone(),
             size: px(14.),
@@ -348,7 +390,7 @@ impl DiffReview {
             before: px(0.),
             after: px(16.),
             pad: (if range.start == 0 { px(4.) } else { px(0.) }, if range.end == block.len() { px(4.) } else { px(0.) }),
-            back,
+            back: look.background,
             rule: look.border,
         }
     }
@@ -367,7 +409,7 @@ impl DiffReview {
             lines = lines.on_press(move |press, row, side, window, cx| drop(this.update(cx, |this, cx| this.press(&block, press, row, side, window, cx))));
         }
         let look = look(cx);
-        let decided = self.decided(&block).is_some();
+        let (decided, ground) = (self.decided(&block).is_some(), ground(&block, cx));
         let place: SharedString = format!("{}:{}", block.id, range.start).into();
         let inside = if metrics.wrap {
             lines.into_any_element()
@@ -383,7 +425,7 @@ impl DiffReview {
                 area.into_any_element()
             }
         };
-        let mut whole = div().id(place).w_full().bg(metrics.back).text_color(look.foreground).when(decided, |whole| whole.opacity(0.6)).child(inside);
+        let mut whole = div().id(place).w_full().bg(ground).text_color(look.foreground).when(decided, |whole| whole.opacity(0.6)).child(inside);
         if let Some(hunk) = block.hunk.map(|hunk| block.file.hunks[hunk].id.clone()) {
             whole = whole.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.choose(&hunk, cx)));
         }
@@ -423,19 +465,19 @@ impl DiffReview {
             .child(div().min_w_0().truncate().font_weight(gpui_kit::FontWeight::MEDIUM).child(title))
             .children(first.target.change().map(|change| div().flex_none().text_color(look.text_muted).child(change)))
             .children(left.first().filter(|_| !open).map(|(comment, _)| div().min_w_0().flex_1().truncate().text_color(look.text_muted).child(format!("· {}", comment.text.replace('\n', " ")))));
-        let (border, subtle, back) = (look.border, look.border_subtle, look.surface);
+        let (border, subtle, back, family) = (look.border, look.border_subtle, look.surface, look.popup.family.clone());
         let body = open.then(|| {
             let rows: Vec<_> = items.iter().enumerate().map(|(index, (comment, deleted))| self.comment(&block, comment, *deleted, index == 0, window, cx)).collect();
             div().flex().flex_col().border_t_1().border_color(subtle).children(rows)
         });
-        let ground = metrics.back;
+        let ground = ground(&block, cx);
         div()
             .id(SharedString::from(format!("{}:thread-{row}", block.id)))
             .bg(ground)
             .py(px(6.))
             .pl(metrics.gutter)
             .pr(px(12.))
-            .child(text(div(), 400, 14., 20.).flex().flex_col().overflow_hidden().rounded(radius::PANEL).border_1().border_color(border).bg(back).child(head).children(body))
+            .child(text(div(), 400, 14., 20.).font_family(family).flex().flex_col().overflow_hidden().rounded(radius::PANEL).border_1().border_color(border).bg(back).child(head).children(body))
             .into_any_element()
     }
 
@@ -685,8 +727,12 @@ impl DiffReview {
         let this = cx.weak_entity();
         let muted = look(cx).surface_muted;
         let over = look(cx).foreground;
-        Menu::new("view-options")
-            .align(Align::End)
+        // Its rows have their mark in a column of its own, as those of the dropdown menu.
+        let row = |name: &'static str, on: bool, cx: &App| {
+            let mark = div().size(px(16.)).when(on, |mark| mark.child(icon("check", 16.).text_color(look(cx).text_secondary)));
+            menu::Item::new(name).checked(on).leading(mark).stays_open().gap(px(10.)).rounded(ROW)
+        };
+        dropdown_menu("view-options")
             .trigger(move |trigger| glyph("options", "View options", "settings-2").tooltip("View options").track_focus(&trigger.focus).when(trigger.open, |button| button.bg(muted).text_color(over)))
             .content(move |items, _, cx| {
                 let Some(review) = this.upgrade() else { return items };
@@ -696,7 +742,8 @@ impl DiffReview {
                 };
                 let (blanks, lines) = (review.clone(), review);
                 items
-                    .item(menu::Item::new("Hide whitespace").checked(hide).stays_open().on_select(move |_, cx| {
+                    .w(px(208.))
+                    .item(row("Hide whitespace", hide, cx).on_select(move |_, cx| {
                         blanks.update(cx, |this, cx| {
                             this.keep_in_place();
                             this.hide_whitespace = !hide;
@@ -705,7 +752,7 @@ impl DiffReview {
                             this.redraw(cx);
                         })
                     }))
-                    .item(menu::Item::new("Wrap lines").checked(wrap || split).disabled(split).stays_open().on_select(move |_, cx| {
+                    .item(row("Wrap lines", wrap || split, cx).disabled(split).on_select(move |_, cx| {
                         lines.update(cx, |this, cx| {
                             this.keep_in_place();
                             this.wrap = !wrap;
@@ -761,10 +808,10 @@ impl DiffReview {
                             .border_1()
                             .border_color(if focused { look.foreground } else { look.border_strong })
                             .bg(look.surface_muted)
-                            .child(div().flex_1().min_w_0().min_h(px(40.)).max_h(px(256.)).child(inside))
+                            .child(div().relative().flex_1().min_w_0().min_h(px(40.)).max_h(px(256.)).child(inside).children(focused.then(|| focus_ring(px(6.), 0., 1., cx))))
                             .child(div().flex().flex_none().items_center().pr(px(6.)).child(button)),
                     )
-                    .child(small(cx).flex().items_center().gap(px(4.)).px(px(4.)).child(Kbd::new("mod+enter")).child("to send ·").child(Kbd::new("escape")).child("to close"))
+                    .child(small(cx).flex().items_center().gap(px(4.)).px(px(4.)).child(Caps("mod+enter")).child("to send ·").child(Caps("escape")).child("to close"))
             });
         let returns = self.line_focus.get(&draft.block);
         Some(match returns {
@@ -836,7 +883,7 @@ impl Render for DiffReview {
                         }
                         this.stuck(cx)
                     });
-                    window.with_content_mask(Some(ContentMask { bounds, ..Default::default() }), |window| {
+                    window.with_content_mask(Some(ContentMask { bounds }), |window| {
                         heads
                             .into_iter()
                             .map(|(mut head, y)| {
@@ -847,14 +894,14 @@ impl Render for DiffReview {
                     })
                 },
                 |bounds, heads, window, cx| {
-                    window.with_content_mask(Some(ContentMask { bounds, ..Default::default() }), |window| {
+                    window.with_content_mask(Some(ContentMask { bounds }), |window| {
                         for mut head in heads {
                             head.paint(window, cx);
                         }
                     });
                 },
             );
-            let inside = div().relative().size_full().child(entries.size_full()).child(over.absolute().size_full()).child(Scrollbars::new("list-bars", &room, ScrollbarAxis::Vertical, Kind::System));
+            let inside = div().relative().size_full().child(entries.size_full()).child(over.absolute().top_0().left_0().size_full()).child(Scrollbars::new("list-bars", &room, ScrollbarAxis::Vertical, Kind::System));
             // Another layout comes in from a third of its strength.
             if self.switched > 0 && !look(cx).reduced_motion {
                 let fade = Animation::new(Duration::from_millis(150)).with_easing(|at| motion::along(Duration::from_secs_f32(at), Duration::from_secs(1), motion::ENTER));

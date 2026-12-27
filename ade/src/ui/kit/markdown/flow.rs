@@ -209,7 +209,7 @@ struct Segment {
 }
 
 enum Shape {
-    Line(ShapedLine),
+    Line(Box<ShapedLine>),
     Formula(Pixels),
 }
 
@@ -334,7 +334,7 @@ fn segments(content: &Content, look: &Type, range: Range<usize>, window: &mut Wi
         let (_, size, pad) = look.face(kind);
         let shape = match formula {
             Some(index) => Shape::Formula(content.formulas[index].1.width(look.size)),
-            None => Shape::Line(window.text_system().shape_line(text, size, &runs, None)),
+            None => Shape::Line(Box::new(window.text_system().shape_line(text, size, &runs, None))),
         };
         segments.push(Segment { range, before: if mark.note { px(2.) } else { px(0.) }, kind, shape, pad, whole: look.chip.whole });
         at = end;
@@ -715,7 +715,7 @@ impl Flow {
                     }
                 });
             })
-            .when_some(target.title.clone(), |element, title| crate::ui::kit::tooltip::tip(element, title))
+            .when_some(target.title.clone(), crate::ui::kit::tooltip::tip)
             .when_some(on_link, |element, on_link| element.on_click(move |event, window, cx| on_link(&target, event, window, cx)))
             .when_some(on_aux, |element, on_aux| element.on_aux_click(move |event, window, cx| on_aux(&other, event, window, cx)))
             .children(ring)
