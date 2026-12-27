@@ -70,9 +70,7 @@ impl Workspace {
             "ade::RecentThreadPrevious" => self.step_threads(-1, window, cx),
             "ade::FocusNextPane" => self.step_area(true, window, cx),
             "ade::FocusPreviousPane" => self.step_area(false, window, cx),
-            // The key asks to be held or pressed again; the palette means it.
-            "ade::Quit" if keys::pressing(id, cx) => self.quit.update(cx, |quit, cx| quit.pressed(cx)),
-            "ade::Quit" => self.save_and_quit(cx),
+            "ade::Quit" => self.quit.update(cx, |quit, cx| quit.leave(cx)),
             "ade::ToggleBroadcast" => prefs::change(cx, |prefs| prefs.broadcast_mode = !prefs.broadcast_mode),
             "ade::NewSession" => self.start_thread(false, window, cx),
             "ade::NewScratchSession" => self.start_in(String::new(), None, window, cx),
@@ -163,6 +161,9 @@ impl Workspace {
     }
 
     fn pick_workspace(&mut self, intent: Intent, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(intent, Intent::Base) && self.working(cx) {
+            return self.problem("Wait for the current turn to finish before changing branches.", cx);
+        }
         match self.chat().filter(|chat| data::is_local_project(chat)).map(|chat| chat.id.clone()) {
             Some(id) => projects::pick_workspace(id, intent, window, cx),
             None => self.problem("Open a local project first to choose a worktree.", cx),

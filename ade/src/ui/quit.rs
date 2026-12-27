@@ -15,14 +15,17 @@ const HOLD: Duration = Duration::from_millis(1200);
 /// How soon a second press follows the first.
 const TWICE: Duration = Duration::from_millis(500);
 
-/// The user means it: the window saves and quits.
-pub struct Leave;
+/// The app stayed open: what the user wrote could not be saved.
+pub struct Failed(pub String);
 
 #[derive(Default)]
 pub struct Quit {
     asking: Option<Asking>,
     last: Option<Instant>,
     count: usize,
+    /// When the shortcut was last heard to be down, and whether its key repeats by now.
+    #[cfg(not(target_os = "macos"))]
+    beat: Option<(Instant, bool)>,
     _changes: Vec<Subscription>,
 }
 
@@ -33,38 +36,100 @@ struct Asking {
     _end: Task<()>,
 }
 
-impl EventEmitter<Leave> for Quit {}
+impl EventEmitter<Failed> for Quit {}
 
 impl Quit {
+    /// Once in a window: from then on Quit's key is held or pressed twice there.
     pub fn new(window: &mut Window, cx: &mut Context<Quit>) -> Quit {
+        keys::skip(window, ["ade::Quit"], cx);
+        let (this, own) = (cx.weak_entity(), window.window_handle());
         let changes = vec![
+            // After the keymap's own listener, which `skip` has started.
+            cx.intercept_keystrokes(move |event, window, cx| {
+                if window.window_handle() != own || event.keystroke.is_modifier_key() {
+                    return;
+                }
+                let (quits, repeats) = (!keys::taken(cx) && keys::pressing("ade::Quit", cx), keys::held(cx));
+                if quits {
+                    keys::take(cx);
+                }
+                let _ = this.update(cx, |quit, cx| match (quits, repeats) {
+                    (true, false) => quit.pressed(cx),
+                    (true, true) => quit.repeated(),
+                    (false, false) => quit.cancel(cx),
+                    (false, true) => {}
+                });
+            }),
             host::on_in("quit-menu", window, cx, |quit: &mut Quit, _: (), _, cx| quit.finish(cx)),
             host::on_in("quit", window, cx, |quit, _: (), _, cx| quit.ask(false, false, cx)),
             cx.observe_window_activation(window, |quit, window, cx| {
                 if !window.is_window_active() {
-                    quit.last = None;
-                    quit.release(cx);
+                    quit.cancel(cx);
                 }
             }),
         ];
         Quit { _changes: changes, ..Quit::default() }
     }
 
+    /// Saves what is not saved yet and quits, unless the user goes on with a document that is being edited.
+    pub fn leave(&mut self, cx: &mut Context<Quit>) {
+        cx.spawn(async move |this, cx| {
+            // Not before this window is free: the document it edits asks about its edits in it.
+            if !cx.update(super::settings::memory::can_leave) {
+                return;
+            }
+            let saved = cx.update(super::drafts::flush).await;
+            let _ = this.update(cx, |_, cx| match saved {
+                Ok(()) => ade_host::window::quit(&host::app(cx)),
+                Err(error) => cx.emit(Failed(format!("Agent stayed open because saving failed. {error}"))),
+            });
+        })
+        .detach();
+    }
+
+    #[cfg(target_os = "macos")]
+    fn repeated(&mut self) {}
+
+    #[cfg(not(target_os = "macos"))]
+    fn repeated(&mut self) {
+        self.beat = Some((Instant::now(), true));
+    }
+
+    /// Whether the shortcut is still down.
+    #[cfg(target_os = "macos")]
+    fn is_down(&self) -> bool {
+        held()
+    }
+
+    /// Elsewhere a held key is known by its repeats, of which the first takes up to 700 ms.
+    #[cfg(not(target_os = "macos"))]
+    fn is_down(&self) -> bool {
+        self.beat.is_some_and(|(at, repeats)| at.elapsed() < Duration::from_millis(if repeats { 150 } else { 700 }))
+    }
+
+    fn cancel(&mut self, cx: &mut Context<Quit>) {
+        self.last = None;
+        self.release(cx);
+    }
+
     /// The shortcut went down; a repeat of a held key is no press.
-    pub fn pressed(&mut self, cx: &mut Context<Quit>) {
+    fn pressed(&mut self, cx: &mut Context<Quit>) {
         let mode = prefs::get(cx).confirm_quit;
         let now = Instant::now();
         if mode == ConfirmQuit::Direct || self.last.is_some_and(|last| now - last <= TWICE) {
             return self.finish(cx);
         }
         self.last = Some(now);
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.beat = Some((now, false));
+        }
         self.ask(mode == ConfirmQuit::DoubleClick, true, cx);
     }
 
     fn finish(&mut self, cx: &mut Context<Quit>) {
-        self.last = None;
-        self.release(cx);
-        cx.emit(Leave);
+        self.cancel(cx);
+        self.leave(cx);
     }
 
     fn release(&mut self, cx: &mut Context<Quit>) {
@@ -80,15 +145,15 @@ impl Quit {
             let began = Instant::now();
             while began.elapsed() < if twice { TWICE } else { HOLD } {
                 cx.background_executor().timer(Duration::from_millis(40)).await;
-                if key && !twice && !held() {
+                let Ok(down) = this.read_with(cx, |quit, _| quit.is_down()) else { return };
+                if key && !twice && !down {
                     let _ = this.update(cx, |quit, cx| quit.release(cx));
                     return;
                 }
             }
             let _ = this.update(cx, |quit, cx| {
                 if twice {
-                    quit.last = None;
-                    quit.release(cx);
+                    quit.cancel(cx);
                 } else {
                     quit.finish(cx);
                 }
@@ -115,12 +180,6 @@ fn held() -> bool {
     let modifiers = 54..=63;
     // SAFETY: it reads the state of the keyboard for this login session (0) and takes any key code.
     (0..127).any(|key| !modifiers.contains(&key) && unsafe { CGEventSourceKeyState(0, key) })
-}
-
-// shortcut: elsewhere the shortcut asks for a second press only; follow its key-up once the keymap passes one on.
-#[cfg(not(target_os = "macos"))]
-fn held() -> bool {
-    false
 }
 
 impl Render for Quit {

@@ -260,7 +260,7 @@ impl CleanupRules {
         }
         fields = fields.child(note("Rules select candidates for review. Active or shared checkouts are always kept. Final deletion also checks for ignored files and local changes.", cx));
         fields = if editor.of.locked {
-            fields.children(super::managed_by(window, cx))
+            fields.children(crate::ui::settings::policy::managed_by(window, cx))
         } else {
             let save = this.clone();
             fields.child(div().flex().child(small_button("save-rules", "Save cleanup rules", Variant::Secondary).w_full().disabled(off).on_click(move |_, _, cx| save.update(cx, |this, cx| this.save(cx)))))
