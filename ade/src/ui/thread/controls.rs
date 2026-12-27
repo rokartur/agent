@@ -47,10 +47,15 @@ pub fn icon_button(id: impl Into<ElementId>, label: impl Into<SharedString>, gly
 
 /// A square button with an icon alone, whose tooltip is its name.
 pub fn square(id: impl Into<ElementId>, label: impl Into<SharedString>, glyph: &str, size: f32, glyph_size: f32, cx: &App) -> Button {
+    let label = label.into();
+    tip(bare_square(id, label.clone(), glyph, size, glyph_size, cx), label)
+}
+
+/// The same without the tooltip, for one that says more than its name.
+pub fn bare_square(id: impl Into<ElementId>, label: impl Into<SharedString>, glyph: &str, size: f32, glyph_size: f32, cx: &App) -> Button {
     let look = look(cx);
     let (muted, foreground) = (look.surface_muted, look.foreground);
-    let label = label.into();
-    let button = plain_button(id, label.clone())
+    plain_button(id, label)
         .relative()
         .flex()
         .flex_none()
@@ -60,8 +65,7 @@ pub fn square(id: impl Into<ElementId>, label: impl Into<SharedString>, glyph: &
         .rounded(radius::MD)
         .text_color(look.text_secondary)
         .hover(move |button| button.bg(muted).text_color(foreground))
-        .child(icon(glyph, glyph_size));
-    tip(button, label)
+        .child(icon(glyph, glyph_size))
 }
 
 /// `FindBar`: a find field over a view. Its keys are the caller's.

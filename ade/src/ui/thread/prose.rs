@@ -53,6 +53,11 @@ pub fn markdown(id: impl Into<ElementId>, text: SharedString, streaming: bool, o
         .fences(Rc::new(move |fence, window, cx| super::fences::draw(fence, streaming, window, cx)))
 }
 
+/// Plain text to select in, outside of a row.
+pub fn readable(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Selectable {
+    selectable(id, plain(text))
+}
+
 /// One row to select in, with what is marked over its texts.
 pub fn document(id: impl Into<ElementId>, child: impl IntoElement, marks: Option<Marks>, spoken: Option<Spoken>, cx: &App) -> Selectable {
     let look = look(cx);

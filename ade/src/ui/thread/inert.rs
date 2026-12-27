@@ -94,7 +94,7 @@ struct Clean<'a> {
 
 impl Clean<'_> {
     fn tag(&self, tag: &Tag) {
-        let name = tag.name.to_ascii_lowercase();
+        let name = tag.name.to_string().to_ascii_lowercase();
         let starts = tag.kind == TagKind::StartTag;
         let mut skipped = self.skipped.borrow_mut();
         if let Some((within, depth)) = skipped.as_ref() {
@@ -123,7 +123,7 @@ impl Clean<'_> {
         }
         out.push_str(&format!("<{name}"));
         for attribute in &tag.attrs {
-            let key = attribute.name.local.as_ref().to_ascii_lowercase();
+            let key = attribute.name.local.to_string().to_ascii_lowercase();
             if key.starts_with("on") || ATTRIBUTES.contains(&key.as_str()) || !key.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b':')) {
                 continue;
             }
