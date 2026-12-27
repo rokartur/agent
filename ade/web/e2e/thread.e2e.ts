@@ -1309,6 +1309,8 @@ test("CHAT-29: sent skill and session chips distinguish missing sessions and ign
 });
 
 test("CHAT-56: mixed history stays virtualized while scrolling past rich replies", async ({ launch }) => {
+  // Each of its 190 frames asks the app for all it shows.
+  test.setTimeout(240_000);
   const home = newHome();
   seedIndex(home, [session(home, "long", 1)]);
   const image = png(40, 20, [160, 64, 32]).toString("base64");

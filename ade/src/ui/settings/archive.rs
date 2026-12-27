@@ -24,7 +24,7 @@ const VIEW: fn() -> View = || View { show_archived: true, show_hidden: true, ..V
 
 fn unarchive(work: &Entity<Work>, id: String, cx: &mut App) {
     let done = |_, cx: &mut App| {
-        for key in [data::SIDEBAR, data::SESSIONS, data::VIEWS, data::ACTIVITY] {
+        for key in [data::SIDEBAR, data::SESSIONS, data::VIEWS, data::ACTIVITY, "branch-options"] {
             query::invalidate(key, cx);
         }
     };

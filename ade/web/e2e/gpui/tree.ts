@@ -101,6 +101,12 @@ export class Node {
     );
   }
 
+  /** It has the keyboard, or is the row a focused list says it is at. */
+  get focused(): boolean {
+    if (this.raw.focused) return true;
+    return this.raw.data?.["active-descendant"] !== undefined && upward(this.parent, (node) => !!node.raw.focused);
+  }
+
   /** What `innerText` was: a `pre` keeps its lines and tabs. */
   get inner(): string {
     return this.raw.data?.tag === "pre" ? this.texts.join("") : this.spaced;

@@ -1192,6 +1192,8 @@ test("SES-02: the terminal and window share one permission, including after the 
 test("SES-12: a managed window limits the terminal only during its turn", async ({ shared }) => {
   const { cwd, home, model } = shared;
   const first = await shared.open();
+  // The pickers stand in one menu where the chat is narrow.
+  await first.page.setViewportSize({ width: 1640, height: 920 });
   await startProject(first.page, cwd);
   const server = await shared.attach();
   await server.requireControls();
@@ -1203,6 +1205,7 @@ test("SES-12: a managed window limits the terminal only during its turn", async 
     readIndex(home).map((record) => (record.id === id ? { ...record, max_mode: "ask" } : record)),
   );
   const { page } = await shared.open();
+  await page.setViewportSize({ width: 1640, height: 920 });
   const picker = chat(page).getByRole("button", { name: /^Mode: ask$/i });
   await expect(picker).toBeVisible();
   await picker.click();

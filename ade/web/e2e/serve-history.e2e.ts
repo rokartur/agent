@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./gpui/axe";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { workspaceViewport } from "./app";

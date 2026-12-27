@@ -762,7 +762,7 @@ impl Pickers {
             .pl(px(10.))
             .pr(px(if checked.is_some() { 32. } else { 12. }))
             .text_color(look.foreground)
-            .when(chosen, |row| row.bg(look.surface_muted))
+            .when(chosen, |row| row.bg(look.surface_muted).aria_active_descendant().data("active-descendant", ""))
             .when_some(follows, |row, scroll| {
                 row.on_prepaint(move |bounds, window, cx| {
                     let view = scroll.bounds();

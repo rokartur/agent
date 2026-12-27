@@ -169,7 +169,7 @@ fn one_long_turn_of_the_wheel_reaches_the_first_row_and_the_last(cx: &mut TestAp
     let middle = thread.transcript.read_with(cx, |this, _| this.list.viewport_bounds().center());
     let turn = |by: f32, cx: &mut VisualTestContext| {
         cx.simulate_event(ScrollEvent { position: middle, delta: ScrollDelta::Pixels(point(px(0.), px(by))), ..ScrollEvent::default() });
-        for _ in 0..12 {
+        for _ in 0..60 {
             settled(cx);
         }
     };
