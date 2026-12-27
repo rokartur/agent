@@ -187,6 +187,15 @@ fn open_main(show: bool, cx: &mut App) {
         .detach_and_log_err(cx);
         return;
     }
+    if ui::sessions::streams::asked() {
+        gpui_kit::open_window(window_options(cx), cx, |window, cx| {
+            look::install(ui::appearance::choice(cx), window, cx);
+            host::opened("main", window, cx);
+            cx.new(|cx| ui::sessions::streams::Streams::new(window, cx))
+        })
+        .detach_and_log_err(cx);
+        return;
+    }
     let options = WindowOptions { show, focus: show, ..window_options(cx) };
     gpui_kit::open_window(options, cx, |window, cx| {
         look::install(ui::appearance::choice(cx), window, cx);

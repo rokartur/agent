@@ -4,6 +4,7 @@
 mod model;
 pub mod previous;
 pub mod queue;
+pub mod streams;
 
 use std::rc::Rc;
 
