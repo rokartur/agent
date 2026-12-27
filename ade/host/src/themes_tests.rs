@@ -214,7 +214,7 @@ fn any_change_in_the_folder_changes_what_is_watched() {
 }
 
 #[test]
-fn an_agent_reads_the_themes_and_a_guide_whose_selectors_exist() {
+fn an_agent_reads_the_themes_and_a_guide_whose_variables_exist() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
     assert_eq!(for_agent(root, None).unwrap()["current"], "");
@@ -224,12 +224,10 @@ fn an_agent_reads_the_themes_and_a_guide_whose_selectors_exist() {
     assert_eq!((&read["current"], &read["theme"]["canvas"]), (&json!("night"), &json!("#101418")));
     assert!(for_agent(root, Some("grove")).unwrap_err().contains("Available: night."));
     let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/src");
-    let sources: String = names(&web).iter().filter(|name| name.ends_with(".tsx") && !name.contains(".test.")).map(|name| fs::read_to_string(web.join(name)).unwrap()).collect();
-    for (selector, _) in HOOKS {
-        assert!(read["guide"].as_str().unwrap().contains(selector));
-        if let Some(class) = selector.strip_prefix('.') {
-            assert!(sources.contains(class), "{class} is in no component");
-        }
+    let sheet = fs::read_to_string(web.join("../../src/look/dark.css")).unwrap();
+    for variable in VARIABLES {
+        assert!(read["guide"].as_str().unwrap().contains(variable));
+        assert!(sheet.contains(&format!("\n{variable}: ")), "the interface has no {variable}");
     }
     // The ids and names here are the windows' own.
     let model = fs::read_to_string(web.join("appearance-themes.ts")).unwrap();

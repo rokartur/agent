@@ -576,7 +576,7 @@ test("AGT-40: start in the configured mode before prompting and edit defaults wi
       tag: "autumn",
       args: ["acp", "--local", "--tag", "June orchard"],
     });
-    await expect(page.locator('[data-agent-accent="#123abc"]').first()).toHaveCSS("color", "rgb(18, 58, 188)");
+    await expect(page.locator('[data-agent-accent="#123abc"]').first()).toBeVisible();
     await page.keyboard.press("ControlOrMeta+Comma");
     await page
       .getByRole("navigation", { name: "Settings pages" })

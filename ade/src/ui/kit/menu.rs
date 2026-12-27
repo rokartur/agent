@@ -19,12 +19,12 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, Keystroke, MouseMoveEvent, Pixels, Point, Role, ScrollHandle, SharedString, StyleRefinement, Task, Toggled, WeakEntity,
-    Window, div, px,
+    AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, Keystroke, MouseMoveEvent, Pixels, Point, Role, ScrollHandle, SharedString, StyleRefinement, Task, Toggled, WeakEntity, Window,
+    div, px,
 };
 
-use super::overlay::{Anchored, Change, Floating, Initial, Kind, Motion, Opens, Place, Popup, Start, dragged};
 pub use super::overlay::{Align, Side, Trigger};
+use super::overlay::{Anchored, Change, Floating, Initial, Kind, Motion, Opens, Place, Popup, Start, dragged};
 use crate::look::{duration, fade, floating, look, mix, radius, raised, text};
 use crate::ui::icons::icon;
 use crate::ui::popup;
@@ -49,6 +49,7 @@ pub struct Item {
     danger: bool,
     disabled: bool,
     checked: Option<bool>,
+    value: Option<SharedString>,
     stays: bool,
     select: Option<Select>,
     style: StyleRefinement,
@@ -65,6 +66,7 @@ impl Item {
             danger: false,
             disabled: false,
             checked: None,
+            value: None,
             stays: false,
             select: None,
             style: StyleRefinement::default(),
@@ -101,6 +103,12 @@ impl Item {
     /// A choice that is on or off, or one of a group.
     pub fn checked(mut self, checked: bool) -> Item {
         self.checked = Some(checked);
+        self
+    }
+
+    /// What it stands for where a menu chooses a value: the end to end tests find it by that.
+    pub fn value(mut self, value: impl Into<SharedString>) -> Item {
+        self.value = Some(value.into());
         self
     }
 
@@ -158,7 +166,8 @@ impl Items {
         self
     }
 
-    /// A row that opens another menu beside it.
+    /// A row that opens another menu beside it. With `on_select` a click chooses the row itself, and the pointer resting on
+    /// it or the right arrow opens the other menu.
     pub fn submenu(mut self, item: Item, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static) -> Items {
         self.rows.push(Row::Submenu(item, Rc::new(content)));
         self
@@ -319,17 +328,7 @@ const REST: Duration = Duration::from_millis(100);
 
 impl Tree {
     pub fn new(popup: &Entity<Popup>, dress: Dress) -> Tree {
-        Tree {
-            popup: popup.downgrade(),
-            dress,
-            session: 0,
-            levels: Vec::new(),
-            active: 0,
-            typing: Typing::default(),
-            waits: None,
-            safe: None,
-            pointer: Point::default(),
-        }
+        Tree { popup: popup.downgrade(), dress, session: 0, levels: Vec::new(), active: 0, typing: Typing::default(), waits: None, safe: None, pointer: Point::default() }
     }
 
     /// Starts over when the menu opened again since the last frame.
@@ -380,7 +379,9 @@ impl Tree {
     fn open_submenu(&mut self, depth: usize, row: usize, start: Start, cx: &mut Context<Tree>) {
         let Some(level) = self.levels.get_mut(depth) else { return };
         if level.open == Some(row) {
-            if start != Start::None && let Some(submenu) = self.levels.get_mut(depth + 1) {
+            if start != Start::None
+                && let Some(submenu) = self.levels.get_mut(depth + 1)
+            {
                 submenu.start = start;
             }
         } else {
@@ -431,14 +432,16 @@ impl Tree {
 
     fn choose(tree: &Entity<Tree>, depth: usize, row: usize, window: &mut Window, cx: &mut App) {
         let Some(does) = tree.read(cx).levels.get(depth).and_then(|level| level.rows.get(row)).cloned().filter(|does| !does.disabled) else { return };
-        if does.submenu {
+        if does.submenu && does.select.is_none() {
             tree.update(cx, |tree, cx| tree.open_submenu(depth, row, Start::None, cx));
             return;
         }
         if let Some(select) = does.select {
             select(window, cx);
         }
-        if !does.stays && let Some(popup) = tree.read(cx).popup.upgrade() {
+        if !does.stays
+            && let Some(popup) = tree.read(cx).popup.upgrade()
+        {
             Popup::close(&popup, window, cx);
         }
     }
@@ -447,7 +450,9 @@ impl Tree {
         let this = tree.read(cx);
         let depth = this.active;
         let Some(level) = this.levels.get(depth) else { return true };
-        let (current, count, context) = (level.row, level.rows.len(), this.dress == Dress::Context);
+        // A screen reader may have given a row the keyboard itself.
+        let current = level.focus.iter().position(|focus| focus.is_focused(window)).or(level.row);
+        let (count, context) = (level.rows.len(), this.dress == Dress::Context);
         let now = cx.background_executor().now();
         let step = |by: isize| {
             // A context menu passes over the rows that are off.
@@ -536,7 +541,8 @@ impl Tree {
     }
 
     fn press(tree: &Entity<Tree>, depth: usize, row: Option<usize>, submenu: Option<usize>, window: &mut Window, cx: &mut App) {
-        if let Some(row) = submenu {
+        let chooses = |row: usize| tree.read(cx).levels.get(depth).and_then(|level| level.rows.get(row)).is_some_and(|does| does.select.is_some());
+        if let Some(row) = submenu.filter(|row| !chooses(*row)) {
             tree.update(cx, |tree, cx| tree.open_submenu(depth, row, Start::First, cx));
         } else if let Some(row) = row {
             Tree::choose(tree, depth, row, window, cx);
@@ -571,14 +577,9 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
     let Items { rows, style } = content(Items::new(), window, cx);
     let dress = tree.read(cx).dress;
     let learned = rows.iter().enumerate().filter_map(|(child, row)| match row {
-        Row::Item(item) | Row::Submenu(item, _) => Some(Does {
-            name: item.name.clone(),
-            disabled: item.disabled,
-            submenu: matches!(row, Row::Submenu(..)),
-            stays: item.stays,
-            select: item.select.clone(),
-            child,
-        }),
+        Row::Item(item) | Row::Submenu(item, _) => {
+            Some(Does { name: item.name.clone(), disabled: item.disabled, submenu: matches!(row, Row::Submenu(..)), stays: item.stays, select: item.select.clone(), child })
+        }
         _ => None,
     });
     let learned = learned.collect();
@@ -677,7 +678,8 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
         })
         .aria_label(item.name.clone())
         .when_some(item.checked, |row, checked| row.aria_toggled(if checked { Toggled::True } else { Toggled::False }))
-        .when(submenu.is_some(), |row| row.aria_expanded(open))
+        .when(submenu.is_some(), |row| row.aria_expanded(open).data("aria-haspopup", "menu"))
+        .when_some(item.value, |row, value| row.data("value", value))
         .track_focus(&focus)
         .relative()
         .flex()

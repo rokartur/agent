@@ -33,9 +33,9 @@ const NO_ADB: &str = "adb is not installed, so Android devices are not listed.";
 /// The bounds of a recording. Tests shorten them.
 #[derive(Clone, Copy)]
 struct Limits {
-    /// A recording ends after this long; the page collects it then.
+    /// A recording ends after this long; the window collects it then.
     length: Duration,
-    /// How late the page may be before the recorder is ended for it.
+    /// How late the window may be before the recorder is ended for it.
     late: Duration,
     /// How long an ended recording waits to be collected before it is dropped.
     uncollected: Duration,
@@ -143,7 +143,7 @@ pub enum PrivacyPane {
     FullDiskAccess,
 }
 
-/// Where the capture tools are, read when the page asks. Tests build their own.
+/// Where the capture tools are, read when the window asks. Tests build their own.
 #[derive(Clone, Debug, Default)]
 struct Tools {
     /// The folder of `ADE_MEDIA_TOOLS`: the only place tools and windows come from, and where what would be opened
@@ -386,7 +386,7 @@ fn megabytes(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
 }
 
-/// The running recording, one at a time, and the finished one the page has not collected yet.
+/// The running recording, one at a time, and the finished one the window has not collected yet.
 struct Recordings {
     limits: Limits,
     running: Mutex<Option<(String, record::Recording)>>,
@@ -419,7 +419,7 @@ impl Recordings {
         Ok(RecordingInfo { id, name: target.name(), limit_seconds: length.as_secs() as u32 })
     }
 
-    /// The page ends a recording at its length. When it does not, the recorder is ended for it, and a recording that
+    /// The window ends a recording at its length. When it does not, the recorder is ended for it, and a recording that
     /// still nobody collects is dropped: a page that went away leaves no recorder running.
     fn watch(self: &Arc<Self>, id: String) {
         let (owner, limits) = (Arc::downgrade(self), self.limits);
@@ -466,7 +466,7 @@ impl Recordings {
         let bytes = std::fs::read(&file).map_err(|error| error.to_string())?;
         let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let clip = MediaClip { id: id.to_string(), name, mime: mime_of(&file).to_string(), bytes: bytes.len() as u32, seconds };
-        // Only the newest waits: a recording the page never collected does not stay in memory behind it.
+        // Only the newest waits: a recording the window never collected does not stay in memory behind it.
         *self.clip.lock().unwrap() = Some((id.to_string(), bytes));
         Ok(clip)
     }
@@ -493,7 +493,7 @@ impl Media {
     }
 }
 
-/// `path` when it is one of the store's own attachments: the page names the file, so it gets no other.
+/// `path` when it is one of the store's own attachments: the window names the file, so it gets no other.
 fn attachment(blobs: &Path, path: &str) -> Result<PathBuf, String> {
     let refused = || "This file is not one of the app's attachments.".to_string();
     let path = ade_core::workspace::canonicalize(path).map_err(|_| refused())?;
@@ -540,7 +540,7 @@ fn downloads(tools: &Tools) -> Result<PathBuf, String> {
     tools.fake.as_ref().or(tools.home.as_ref()).map(|base| base.join("Downloads")).ok_or_else(|| "The Downloads folder is not known.".to_string())
 }
 
-pub(crate) fn download_folder() -> Result<PathBuf, String> {
+pub fn download_folder() -> Result<PathBuf, String> {
     downloads(&Tools::read())
 }
 
@@ -1160,7 +1160,7 @@ mod tests {
         let info = recordings.start(&tools, &CaptureSource::Window { id: 41 }).unwrap();
         ready(dir.path());
         eventually("the recorder is ended at the limit", || dir.path().join("ended").exists());
-        // The page may still collect it.
+        // The window may still collect it.
         let clip = recordings.stop(&tools, &info.id).unwrap();
         assert_eq!(clip.bytes, 10);
         assert!(clip.seconds <= 2.0, "{}", clip.seconds);

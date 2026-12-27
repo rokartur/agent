@@ -30,6 +30,7 @@ use crate::ui::kit::switch::Switch;
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::kit::tooltip::{Tooltip, tip};
 use crate::ui::kit::{focus_ring, focus_visible};
+use crate::ui::settings::layout::anchor;
 
 /// A row's key and condition as the editor has them.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -406,6 +407,7 @@ impl KeysPage {
         };
         let key = text(base::Button::new((ElementId::from(id.clone()), "key")), 400, 14., 20.)
             .track_focus(&focus)
+            .data("keybinding-capture", "")
             .accessibility_label(label)
             .disabled(off)
             .relative()
@@ -491,7 +493,9 @@ impl KeysPage {
         let blocked = problem.is_some_and(|(blocking, _)| blocking);
         let menu = self.row_menu(row, row.id.clone(), focus.contains_focused(window, cx), off, cx);
         let controls = div().children(menu).children(self.key_control(&row.id, &row.command, name, &draft, dirty, blocked, off, window, cx).into_iter().flatten());
-        self.layout(row.id.clone(), texts, controls, window).group(row.id.clone()).track_focus(&focus.tab_stop(false)).role(Role::Group).aria_label(row.title.clone()).into_any_element()
+        let line = self.layout(row.id.clone(), texts, controls, window).group(row.id.clone()).track_focus(&focus.tab_stop(false)).role(Role::Group).aria_label(row.title.clone());
+        // A link of the settings names the command.
+        anchor(div(), format!("keybinding-{}", row.command), window, cx).data("keybinding-row", &row.command).child(line).into_any_element()
     }
 
     fn new_row(&mut self, command: &Command, off: bool, window: &mut Window, cx: &mut Context<KeysPage>) -> AnyElement {
@@ -567,7 +571,7 @@ impl KeysPage {
         let look = look(cx);
         let strong = look.border_strong;
         let narrow = window.viewport_size().width < px(640.);
-        let field = text(Field::new(&self.search).appearance(false).bordered(false).focus_bordered(false).aria_label(name), 400, 14., 20.).h_auto().p_0();
+        let field = text(Field::new(&self.search).appearance(false).bordered(false).focus_bordered(false).role(Role::SearchInput).aria_label(name), 400, 14., 20.).h_auto().p_0();
         let search = div()
             .id("search")
             .relative()
@@ -639,7 +643,7 @@ impl Render for KeysPage {
             .disabled(locked)
             .on_change(|on, _, cx| prefs::change(cx, |preferences| preferences.ade_navigation_keys = on));
         let texts = div().child(title(tr("Use ADE navigation shortcuts", cx))).child(Self::description(cx).child(pretty(&tr_with(explained, &[("keys", &keys)], cx))));
-        let navigation = self.layout("ade-navigation-keys", texts, div().child(switch), window).into_any_element();
+        let navigation = anchor(div(), "ade-navigation-keys", window, cx).child(self.layout("navigation", texts, div().child(switch), window)).into_any_element();
 
         let issues = state.issues();
         let warnings = (!issues.is_empty()).then(|| {
@@ -664,7 +668,8 @@ impl Render for KeysPage {
             .into_iter()
             .map(|of| {
                 let rows: Vec<_> = of.rows.iter().map(|row| self.key_row(row, off, window, cx)).collect();
-                section(of.title, tr(of.title, cx), None, window, cx).child(group(rows, cx))
+                let id = of.title.split(' ').next().unwrap_or_default().to_lowercase();
+                section(format!("keybindings-{id}"), tr(of.title, cx), None, window, cx).child(group(rows, cx))
             })
             .collect();
 

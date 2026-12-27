@@ -1,6 +1,6 @@
 //! What a launch, a later launch or the OS hands the app: links and folders. A link is an `agent://` one, or a web page
 //! or HTML file, which macOS hands the app chosen as the default browser. Links wait here, in arrival order, until the
-//! page takes them; the page reads them, since only it knows what a draft or a session is.
+//! window takes them; the window reads them, since only it knows what a draft or a session is.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -37,7 +37,7 @@ fn file_url(argument: &str) -> Option<String> {
 }
 
 /// Sorts a launch's arguments: links, folders (relative ones against the launch's `cwd`), and flags such as
-/// `--remote-debugging-port=`, which are the launch's own. A URL of another scheme is nothing this app opens.
+/// `--harness`, which are the launch's own. A URL of another scheme is nothing this app opens.
 pub fn asked(arguments: &[String], cwd: &Path) -> Asked {
     let mut asked = Asked::default();
     for argument in arguments {
@@ -52,7 +52,7 @@ pub fn asked(arguments: &[String], cwd: &Path) -> Asked {
     asked
 }
 
-/// Links the page has not taken yet. One that arrives before the page loads, or while it reloads, waits.
+/// Links the window has not taken yet. One that arrives before the window is up, or while it reloads, waits.
 #[derive(Default)]
 pub struct Links(Mutex<Vec<String>>);
 
@@ -81,12 +81,12 @@ mod tests {
         let (cwd, absolute, joined) = if cfg!(windows) { (r"C:\home\me", r"D:\work\app", r"C:\home\me\project") } else { ("/home/me", "/work/app", "/home/me/project") };
         let cwd = Path::new(cwd);
         let arguments =
-            ["--remote-debugging-port=9333", "agent://new?prompt=fix+it", "AGENT://thread/7", "agent:pair?x=1", "project", "", "https://example.com/x", "ssh://example.com/x", "-psn_0_1", absolute]
+            ["--harness", "agent://new?prompt=fix+it", "AGENT://thread/7", "agent:pair?x=1", "project", "", "https://example.com/x", "ssh://example.com/x", "-psn_0_1", absolute]
                 .map(String::from);
         let asked = asked(&arguments, cwd);
         assert_eq!(asked.links, ["agent://new?prompt=fix+it", "AGENT://thread/7", "agent:pair?x=1", "https://example.com/x"]);
         assert_eq!(asked.folders, [joined, absolute]);
-        // A link is passed on as it came, a malformed one too: the page says what is wrong with it.
+        // A link is passed on as it came, a malformed one too: the window says what is wrong with it.
         assert_eq!(super::asked(&["agent://%zz".to_string()], cwd).links, ["agent://%zz"]);
         assert_eq!(super::asked(&["agentx://new".to_string(), "agen".to_string()], cwd).links, [""; 0]);
     }

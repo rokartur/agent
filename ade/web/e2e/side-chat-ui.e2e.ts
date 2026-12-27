@@ -14,6 +14,7 @@ import { join } from "node:path";
 import type { Relations } from "../src/side-chat-bindings";
 import { expect, invoke, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
 import type { Launch } from "./app";
+import { dragOver } from "./reading";
 
 /** The folder under a test's home with the witness's script and what it was sent. It is not the app's. */
 const WITNESS = "witness-agent";
@@ -252,15 +253,10 @@ async function open(launch: Launch, home: string) {
 async function selectReply(page: Page) {
   const bar = page.getByRole("toolbar", { name: "Selection actions" });
   // A selection left from before is the same text: taken away first, so this one is a new one.
-  await page.evaluate(() => getSelection()!.removeAllRanges());
+  const log = page.getByTestId("chat").getByRole("log");
+  if (await bar.count()) await log.click({ position: { x: 3, y: 3 } });
   await expect(bar).toHaveCount(0);
-  await page.evaluate(() => {
-    const paragraph = document.querySelector('[data-testid="chat"] [data-row="text"] [data-cite-source] p')!;
-    const range = document.createRange();
-    range.selectNodeContents(paragraph);
-    getSelection()!.removeAllRanges();
-    getSelection()!.addRange(range);
-  });
+  await dragOver(page, page.getByTestId("chat").locator('[data-row="text"] [data-cite-source]').first());
   await expect(bar).toBeVisible();
   return bar;
 }

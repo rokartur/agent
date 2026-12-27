@@ -246,11 +246,8 @@ test("CHAT-36: a stashed prompt that names a saved key is not restored on anothe
   try {
     const { page, attach, back } = await delegated(shared, other);
     const field = input(page);
-    await field.evaluate((node, key) => {
-      const data = new DataTransfer();
-      data.setData("text/plain", key);
-      node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
-    }, "ghp_FAKEfakeFAKEfakeFAKE0123456789abcd");
+    await page.evaluate((key) => navigator.clipboard.writeText(key), "ghp_FAKEfakeFAKEfakeFAKE0123456789abcd");
+    await field.press("ControlOrMeta+v");
     const keys = page.getByRole("dialog", { name: "Secure pasted keys" });
     await keys.getByRole("button", { name: "Secure key", exact: true }).click();
     await expect(keys).toHaveCount(0);

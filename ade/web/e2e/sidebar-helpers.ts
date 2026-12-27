@@ -1,5 +1,6 @@
 // What the sidebar's suites share: sessions and device preferences seeded into a home, the rows the list shows, its
 // shelves and menus, and the page's copies and drags. Not a suite itself (`playwright.config.ts` runs `*.e2e.ts`).
+import { memoryClipboard } from "./desktop-fixtures";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
@@ -103,34 +104,21 @@ export async function pick(page: Page, ...path: string[]) {
   }
 }
 
-/** What Copy puts on the clipboard, without the system's: the page's `writeText` records it. */
-export async function recordCopies(page: Page) {
-  await page.evaluate(() => {
-    const copied: string[] = [];
-    (window as unknown as { copied: string[] }).copied = copied;
-    navigator.clipboard.writeText = async (text: string) => void copied.push(text);
-  });
-  return () => page.evaluate(() => (window as unknown as { copied: string[] }).copied);
-}
+/** What the clipboard holds now. */
+export const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
 
-/** An HTML drag of one row onto another, as the list's handlers take it: dragstart, then dragover and drop. */
+/** What Copy puts on the clipboard, without the system's. */
+export const recordCopies = memoryClipboard;
+
+/** Drags one row onto the middle of another with the pointer. */
 export async function dragRow(page: Page, from: Locator, to: Locator) {
-  await from.evaluate((source) => {
-    const data = new DataTransfer();
-    (window as unknown as { dragData: DataTransfer }).dragData = data;
-    source.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: data }));
-  });
+  await from.hover();
+  await page.mouse.down();
+  const start = (await from.boundingBox())!;
+  await page.mouse.move(start.x + start.width / 2 + 6, start.y + start.height / 2, { steps: 2 });
   // The list draws its Pinned and Active boundaries for the drag before anything lands.
   await page.waitForTimeout(150);
-  await to.evaluate((target) => {
-    const data = (window as unknown as { dragData: DataTransfer }).dragData;
-    const box = target.getBoundingClientRect();
-    const at = { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 };
-    for (const type of ["dragenter", "dragover", "drop"])
-      target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data, ...at }));
-  });
-  await from.evaluate((source) => {
-    const data = (window as unknown as { dragData: DataTransfer }).dragData;
-    source.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: data }));
-  });
+  const target = (await to.boundingBox())!;
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 4 });
+  await page.mouse.up();
 }

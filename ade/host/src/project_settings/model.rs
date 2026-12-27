@@ -1,6 +1,6 @@
-//! The shapes the project settings commands exchange with the page. Arguments arrive camelCase from Tauri; the results
+//! The shapes the project settings commands exchange with the window. Arguments arrive camelCase from the interface; the results
 //! keep these field names (snake_case), like every other command. `contract.json` next to this file holds one sample of
-//! each result and is checked by a test here and by the page's own test, so the two sides cannot drift apart silently.
+//! each result and is checked by a test here, so no shape changes silently.
 
 use serde::{Deserialize, Serialize};
 
@@ -193,7 +193,7 @@ pub struct Preview {
     pub unchanged: bool,
     pub diff: Vec<DiffLine>,
     pub effects: Vec<Effect>,
-    /// `apply` refuses unless the page passes `acknowledged`: the change removes something.
+    /// `apply` refuses unless the window passes `acknowledged`: the change removes something.
     pub needs_acknowledgement: bool,
     /// How long the token lives.
     pub expires_in_ms: u64,

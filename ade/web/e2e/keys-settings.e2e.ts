@@ -2,11 +2,11 @@
 // keybindings.json. A key recorded there is saved in the words 0.1.138 reads and works on the next press, and Reset to
 // default, Unassign, a new rule with a when condition and Remove change the file as T3 Code's editor does. What only a
 // browser shows of the editor itself is in keys-settings.pw.ts.
-import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, seedIndex, test } from "./app";
+import AxeBuilder from "./gpui/axe";
 import { paintedTheme } from "./theme";
 
 const session = (id: string) => ({ id, title: id.toUpperCase(), cwd: process.cwd(), updated: 1, command: [] });
@@ -80,7 +80,7 @@ test("a key recorded in Settings is saved in the file's words, works on the next
       .include('[id^="keybindings-"]')
       .setLegacyMode()
       .analyze();
-    expect(violations.filter(({ impact }) => impact === "serious" || impact === "critical")).toEqual([]);
+    expect(violations).toEqual([]);
   }
   await shoot(app.page, "app");
   let row = settings.locator('[data-keybinding-row="ade::ToggleSidebar"]');
@@ -199,7 +199,7 @@ test("Unassign, a new keybinding with a when condition and Remove change keybind
   await expect(settings.getByText(/^Agent 0\.1\.138 and older read only a key or null for each command/)).toBeVisible();
 
   await closeSettings(app.page, settings);
-  const composer = app.page.locator('textarea[data-slot="prompt-input-textarea"]').first();
+  const composer = app.page.getByRole("textbox", { name: "Message", exact: true }).first();
   await composer.focus();
   await app.page.keyboard.press("ControlOrMeta+Shift+KeyY");
   await expect(sidebar, "the rule does not hold in the composer").toBeVisible();

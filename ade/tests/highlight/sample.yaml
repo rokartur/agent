@@ -1,0 +1,23 @@
+# A workflow.
+name: "Build"
+on: { push: { branches: [main, 'release/*'] } }
+env:
+  COUNT: 3
+  RATIO: 1.5
+  ON: true
+  NOTHING: ~
+jobs: &jobs
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run
+        run: |
+          echo "$HOME"
+          cargo test
+      - <<: *jobs
+        text: >-
+          folded
+        date: 2026-01-02T03:04:05Z
+        tagged: !!str 12
+...

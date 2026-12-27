@@ -48,7 +48,7 @@ const MAX_ZOOM: f64 = 5.;
 /// The longest side a page is laid out at: the largest viewport the window offers, at the largest zoom.
 const MAX_VIEWPORT_SIDE: f64 = 3840. * MAX_ZOOM;
 
-/// The window's page hears about its tabs on these events; each payload names its tab.
+/// The window hears about its tabs on these events; each payload names its tab.
 pub const STATE_EVENT: &str = "browser-state";
 pub const PICK_EVENT: &str = "browser-pick";
 pub const KEY_EVENT: &str = "browser-key";
@@ -92,7 +92,7 @@ struct Tab {
     agent: Option<Arc<automation::AgentTab>>,
 }
 
-/// What the window's page shows of a tab.
+/// What the window shows of a tab.
 #[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserState {
@@ -224,7 +224,7 @@ impl Inner {
 
     /// The main frame set out for `url`.
     fn started(&mut self, url: &Url) {
-        // CEF can report loading before the main-frame start. A Stop issued in between
+        // The web view can report loading before the main-frame start. A Stop issued in between
         // belongs to this load, even if a redirect or a queued start reaches us later.
         if !self.view.loading {
             self.stopped = false;
@@ -271,7 +271,7 @@ impl Inner {
         if loading && !self.view.loading {
             self.stopped = false;
         }
-        // CEF sends the final loading=false after the frame's load-end/error.
+        // The web view sends the final loading=false after the frame's load-end/error.
         // A later failure from a dying renderer no longer owns this navigation.
         if !loading {
             self.pending = None;
@@ -280,7 +280,7 @@ impl Inner {
     }
 
     fn renderer_terminated(&mut self) {
-        // CEF may still report a navigation failure for the dead renderer. Only a
+        // The web view may still report a navigation failure for the dead renderer. Only a
         // new main-frame start can own a failure after this point.
         self.pending = None;
         let url = self.view.shown.clone();
@@ -1024,7 +1024,7 @@ pub async fn browser_profile_clear(webview: Window, browsers: State<'_, Browsers
             clear_cookies(&tab, &child).await?;
             clear_cache(&tab, &child).await?;
         }
-        // Chromium may hold what the profile's tabs left, or the profile is one that is not deleted whole: the default
+        // The web view may hold what the profile's tabs left, or the profile is one that is not deleted whole: the default
         // one, or one that stays.
         _ if held || !remove => {
             // No tab ever opened in it, so nothing is kept there.
@@ -1036,7 +1036,7 @@ pub async fn browser_profile_clear(webview: Window, browsers: State<'_, Browsers
             }
             clear_closed_profile(&webview, &profile).await?;
         }
-        // Removed, and Chromium does not hold it: its directory goes whole.
+        // Removed, and no web view holds it: its directory goes whole.
         _ => {}
     }
     swept(&app, &root, &browsers.loaded.lock().unwrap())
@@ -1220,7 +1220,7 @@ pub fn browser_forget(store: State<Mutex<Store>>, url: Option<String>) -> Result
 mod tests {
     use super::*;
 
-    /// The types the window's page sends and hears, registered as `ipc.rs` registers its own for `bindings.ts`: each
+    /// The types the window sends and hears, registered as `ipc.rs` registers its own for `bindings.ts`: each
     /// exports under a name of its own.
     #[test]
     fn the_ipc_types_export_to_typescript() {
@@ -1537,7 +1537,7 @@ mod tests {
         inner.view.audible = true;
         inner.view.title = "Song".into();
         at(&mut inner, "https://example.com/next", "https://example.com/next");
-        // CEF's mute is the browser's, not the document's.
+        // The mute is the tab's, not the document's.
         assert!(inner.view.muted);
         assert!(!inner.view.audible);
         assert_eq!(inner.view.title, "");

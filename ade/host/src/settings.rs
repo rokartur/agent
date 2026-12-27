@@ -91,17 +91,17 @@ pub struct SettingField {
 #[derive(Debug, Serialize)]
 pub struct MachineLoad {
     /// Percent of all cores together.
-    cpu: Option<f32>,
-    cores: usize,
-    memory: Option<Space>,
-    disk: Option<Space>,
+    pub cpu: Option<f32>,
+    pub cores: usize,
+    pub memory: Option<Space>,
+    pub disk: Option<Space>,
 }
 
 /// Bytes in use out of all there are.
-#[derive(Debug, Serialize)]
-struct Space {
-    used: u64,
-    total: u64,
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Space {
+    pub used: u64,
+    pub total: u64,
 }
 
 fn machine_load() -> MachineLoad {
@@ -168,6 +168,8 @@ pub(crate) fn view(store: &Store, project: Option<&str>) -> SettingsView {
     let layers = layers(store, project, &defaults);
     let group = |title: String, note: Option<&str>, keys: &[Key]| SettingsGroup { title, note: note.map(str::to_string), fields: keys.iter().map(|key| field(store, key, &layers)).collect() };
     let mut pages: Vec<SettingsGroup> = schema(&defaults).into_iter().map(|(title, keys)| group(title, None, &keys)).collect();
+    // By name, whether serde_json sorts an object's keys or, as another crate of the tree may ask it to, keeps their order.
+    pages.iter_mut().for_each(|page| page.fields.sort_by(|a, b| a.path.cmp(&b.path)));
     if project.is_some() {
         for page in &mut pages {
             page.fields.retain(|field| project_key(&field.path));

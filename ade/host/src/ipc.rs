@@ -1,5 +1,6 @@
-//! The one seam between ade-core and the web: plain commands, and each session's records as one Channel message per
-//! frame to every window. The TypeScript side of every type here is generated into `ade/web/src/bindings.ts`.
+//! The one seam between ade-core and the window: plain functions, and each session's records as one Channel message
+//! per frame to every window. The phone page speaks the same types: their TypeScript side is generated into
+//! `ade/web/src/bindings.ts`.
 
 mod antigravity;
 pub(crate) mod app_approval;
@@ -46,7 +47,7 @@ use state::SessionState;
 use crate::shell::Channel;
 use crate::shell::{AppHandle, State, Window};
 
-/// One frame at 120 Hz: a burst of records reaches the page at most this often (mechanic 1 in `plans/ade.md`).
+/// One frame at 120 Hz: a burst of records reaches the window at most this often (mechanic 1 in `plans/ade.md`).
 const FRAME: Duration = Duration::from_millis(8);
 
 #[derive(Clone, Debug, Serialize, specta::Type)]
@@ -1853,7 +1854,7 @@ pub(crate) async fn choose(app: AppHandle, id: String, bot: &str, category: &str
     Ok(())
 }
 
-#[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
+#[derive(Clone, Debug, serde::Deserialize, Serialize, specta::Type)]
 pub struct SessionChoice {
     pub label: String,
     pub command: String,
@@ -1863,17 +1864,17 @@ pub struct SessionChoice {
 
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
 pub struct PluginPanel {
-    title: String,
-    hint: String,
-    plugin: String,
-    rows: Vec<PanelRow>,
+    pub title: String,
+    pub hint: String,
+    pub plugin: String,
+    pub rows: Vec<PanelRow>,
 }
 
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
-struct PanelRow {
-    label: String,
-    detail: String,
-    command: String,
+pub struct PanelRow {
+    pub label: String,
+    pub detail: String,
+    pub command: String,
 }
 
 impl PluginPanel {
@@ -1898,7 +1899,7 @@ impl PluginPanel {
 }
 
 /// A single-use capability, scoped to the adapter that opened the document.
-/// There is deliberately no command to write to a path supplied by the page.
+/// There is deliberately no command to write to a path supplied by the window.
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
 pub struct MemoryDocument {
     pub ticket: u64,
@@ -1925,7 +1926,7 @@ pub struct SessionGitCheckout {
     pub files: Vec<SessionGitFile>,
 }
 
-#[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
+#[derive(Clone, Debug, serde::Deserialize, Serialize, specta::Type)]
 pub struct SessionGitFile {
     pub path: String,
     pub status: String,
@@ -2018,13 +2019,13 @@ pub struct SessionTask {
 
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
 pub struct SessionModel {
-    id: String,
+    pub id: String,
     /// Empty from an older agent.
     #[serde(default)]
-    provider: String,
-    levels: Vec<String>,
-    current: String,
-    pinned: bool,
+    pub provider: String,
+    pub levels: Vec<String>,
+    pub current: String,
+    pub pinned: bool,
 }
 
 #[derive(Debug, Default, serde::Deserialize, Serialize, specta::Type)]
@@ -2071,10 +2072,10 @@ pub struct SessionReply {
 /// What `/resume` adds to a row of `agent connect --sessions`.
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
 pub struct SavedSession {
-    session: String,
-    branch: String,
+    pub session: String,
+    pub branch: String,
     /// The newest messages as role and first line, only in a preview.
-    messages: Vec<(String, String)>,
+    pub messages: Vec<(String, String)>,
 }
 
 impl SessionReply {
@@ -2130,7 +2131,7 @@ impl SessionReply {
     }
 }
 
-#[derive(Debug, serde::Deserialize, specta::Type)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionAction {
     WorkspacePaths,
@@ -2176,7 +2177,7 @@ pub async fn session_handoff(app: AppHandle, id: String, text: String, handoff: 
     control(&app, &id, transfer::command(&text, handoff)?).await
 }
 
-/// Use a closed set of operations. The page cannot override protocol ids, limits, or session routing.
+/// Use a closed set of operations. The window cannot override protocol ids, limits, or session routing.
 pub async fn session_action(app: AppHandle, id: String, action: SessionAction, text: String) -> Result<SessionReply, String> {
     let method = match action {
         SessionAction::Command if text.trim_start().starts_with('/') => "command",

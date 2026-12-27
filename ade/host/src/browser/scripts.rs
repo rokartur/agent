@@ -64,8 +64,8 @@ pub const KEYS_SCRIPT: &str = r#"(() => {
 })();"#;
 
 /// Whether the page sounds, for the tab's speaker: reports `{ audible }` through the binding when a media element of
-/// the document starts or stops playing with sound. CEF tells an app no such thing short of taking the page's audio
-/// stream away from the speakers, so this is the document's own view: it misses Web Audio, an element that was never
+/// the document starts or stops playing with sound. Not every system web view tells an app that,
+/// so this is the document's own view: it misses Web Audio, an element that was never
 /// in the document, one inside a shadow tree and a frame of another site. Muting the tab does not change it, as the
 /// page plays on, unheard.
 pub const AUDIO_SCRIPT: &str = r#"(() => {

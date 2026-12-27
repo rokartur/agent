@@ -1,4 +1,4 @@
-//! Extended Git & Review Tauri commands: `/changes` vs `/git` snapshots, multi-repo/worktree discovery,
+//! Extended Git & Review commands: `/changes` vs `/git` snapshots, multi-repo/worktree discovery,
 //! file and hunk staging/unstaging/discarding, and safe commit confirmation with structured error recovery.
 
 use std::path::{Path, PathBuf};
@@ -20,7 +20,7 @@ pub enum ReviewCommitResponse {
 }
 
 /// Resolves the target checkout directory for a session, restricting any explicit `checkout` to the session's
-/// discovered repositories and worktrees so the webview cannot run git in arbitrary directories.
+/// discovered repositories and worktrees so the window cannot run git in arbitrary directories.
 pub(crate) fn resolve_allowed_checkout(session_cwd: &Path, checkout: Option<&str>) -> Result<PathBuf, String> {
     let Some(requested) = checkout.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(session_cwd.to_path_buf());

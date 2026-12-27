@@ -32,7 +32,7 @@ impl Channel {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "kebab-case")]
 pub enum Status {
     /// This build cannot update itself; `message` says why and what to do instead.
@@ -53,7 +53,7 @@ pub enum Status {
 }
 
 /// The step an error or refusal came from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "kebab-case")]
 pub enum Step {
     Check,
@@ -70,7 +70,7 @@ pub struct ReleaseNote {
     pub body: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct UpdateState {
     pub status: Status,
     pub channel: Channel,
@@ -95,7 +95,7 @@ pub struct UpdateState {
     pub not_applied_version: Option<String>,
     /// This version failed to start after an update, so Agent put back `current_version`.
     pub rolled_back_from: Option<String>,
-    /// One more on every change in this run of the app: the page keeps the highest it has seen, so a command's answer
+    /// One more on every change in this run of the app: the window keeps the highest it has seen, so a command's answer
     /// that arrives after a newer event cannot take it back.
     pub revision: u64,
 }

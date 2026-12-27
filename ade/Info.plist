@@ -2,9 +2,17 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- The browser opens what the user types, plain http and the local network included. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>ADE records your voice while you dictate a prompt.</string>
+	<string>Agent records your voice only while you dictate or record audio.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>ADE turns your dictation into prompt text.</string>
+	<string>Agent turns your dictation into text on this Mac.</string>
 </dict>
 </plist>

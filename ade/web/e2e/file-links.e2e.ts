@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
+import { EDITOR, onLine } from "./editor";
 
 test("a reply opens the referenced source line and asks before reading an outside file", async ({ launch }) => {
   const home = newHome();
@@ -30,37 +31,27 @@ test("a reply opens the referenced source line and asks before reading an outsid
   const { page } = app;
   const chat = page.getByTestId("chat");
   await chat.getByRole("link", { name: "Source", exact: true }).click();
-  const source = page.getByTestId("file");
-  await expect(source.locator(".cm-activeLine")).toHaveText("const selected = 2;");
-  await expect(source.locator(".cm-content")).toBeFocused();
-  const keyword = source.locator(".cm-activeLine span").filter({ hasText: /^const$/ });
-  const number = source.locator(".cm-activeLine span").filter({ hasText: /^2$/ });
-  await expect(keyword).toBeVisible();
-  await expect(number).toBeVisible();
-  expect(await keyword.evaluate((el) => getComputedStyle(el).color)).not.toBe(
-    await number.evaluate((el) => getComputedStyle(el).color),
-  );
+  const source = page.locator(EDITOR);
+  await onLine(page, "const selected = 2;");
+  await expect(source).toBeFocused();
+  // Its colors are in the scene files_editor of web/look.
   const readSource = () => readFileSync(join(cwd, "src", "index.ts"), "utf8");
   const original = readSource();
   await page.keyboard.type("edited");
-  await expect(source.locator(".cm-activeLine")).toHaveText("const editedselected = 2;");
+  await onLine(page, "const editedselected = 2;");
   await expect.poll(readSource).toBe(original.replace("selected", "editedselected"));
-  await expect(source.locator(".cm-content")).toBeFocused();
+  await expect(source).toBeFocused();
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(readSource).toBe(original);
   // The inline thread title opens its actions menu. The reply remains beside the file.
   await expect(chat).toBeVisible();
   await chat.getByRole("link", { name: "HTML", exact: true }).click();
-  await expect(page.locator('[data-testid="file"]:visible .cm-activeLine')).toHaveText("<p>Line two</p>");
+  await onLine(page, "<p>Line two</p>");
   await chat.getByRole("link", { name: "Reference", exact: true }).click();
   const modal = page.getByRole("dialog", { name: /reference\.txt/ });
   await expect(modal).toContainText("Read-only");
   await expect(modal).not.toContainText(marker);
-  const pick = async (path: string) => {
-    const chooser = page.waitForEvent("filechooser");
-    await modal.getByRole("button", { name: "Choose file" }).click();
-    await (await chooser).setFiles(path);
-  };
+  const pick = (path: string) => modal.getByRole("button", { name: "Choose file" }).setInputFiles(path);
   await pick(mismatch);
   await expect(modal.getByRole("alert")).toContainText("different name");
   await expect(modal).not.toContainText("Not selected");

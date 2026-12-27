@@ -268,14 +268,18 @@ impl LineWrapper {
             }
             TruncateFrom::End => {
                 for (ix, grapheme) in line.grapheme_indices(true) {
-                    if width + suffix_width < truncate_width {
+                    // Agent's change: what fits exactly stays, and what stands before the affix is not cut off,
+                    // blanks and signs neither, as `text-overflow: ellipsis` has it.
+                    if width + suffix_width <= truncate_width {
                         truncate_ix = ix;
                     }
 
                     width += self.width_for_grapheme(grapheme);
 
                     if width.floor() > truncate_width {
-                        return Some(trim_truncation_end(&line[..truncate_ix]).len()..line.len());
+                        // Agent's change: the first character stays beside the affix, as `text-overflow: ellipsis` has it.
+                        let first = line.graphemes(true).next().map_or(0, str::len);
+                        return Some(truncate_ix.max(first)..line.len());
                     }
                 }
             }
@@ -408,7 +412,8 @@ impl LineWrapper {
                 if line >= max_lines - 1 && !text[ix + grapheme.len()..].trim().is_empty() {
                     // Newline on the last allowed line with real content
                     // below. Truncate here.
-                    let truncated = trim_truncation_end(&text[..truncate_ix]);
+                    // Agent's change: only the blanks a line ends with go, as with `line-clamp`.
+                    let truncated = text[..truncate_ix].trim_end();
                     let result = SharedString::from(format!("{truncated}{truncation_affix}"));
                     let runs = truncate_runs(
                         runs,
@@ -495,7 +500,8 @@ impl LineWrapper {
             }
 
             if line >= max_lines - 1 && width > wrap_width {
-                let truncated = trim_truncation_end(&text[..truncate_ix]);
+                // Agent's change: only the blanks a line ends with go, as with `line-clamp`.
+                let truncated = text[..truncate_ix].trim_end();
                 let result = SharedString::from(format!("{truncated}{truncation_affix}"));
                 let runs = truncate_runs(
                     runs,
@@ -535,19 +541,6 @@ impl LineWrapper {
             .map(|character| self.width_for_char(character))
             .sum()
     }
-}
-
-fn trim_truncation_end(text: &str) -> &str {
-    let end = text
-        .grapheme_indices(true)
-        .rev()
-        .find(|(_, grapheme)| {
-            !grapheme
-                .chars()
-                .all(|character| character.is_whitespace() || character.is_ascii_punctuation())
-        })
-        .map_or(0, |(index, grapheme)| index + grapheme.len());
-    &text[..end]
 }
 
 #[inline(always)]

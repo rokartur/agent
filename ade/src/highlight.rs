@@ -1,58 +1,204 @@
-//! Syntax highlighting for the diff and the editor from `syntect` with a reduced syntax set (see `build.rs`), named
-//! with the kit theme's highlight names so the colors follow the app's theme.
+//! Code's colors: whole texts and growing ones, made off the main thread in the two themes the web's code blocks and
+//! diffs use whatever theme the app wears. The editor instead names its spans and takes the app theme's colors.
 
+use std::collections::{HashMap, VecDeque};
+use std::hash::{BuildHasher as _, RandomState};
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use gpui_kit::base::input::{EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter, InputHighlighterFactory, Rope};
-use gpui_kit::component::diff::DiffState;
-use gpui_kit::component::{ActiveTheme as _, Theme};
-use gpui_kit::{App, Context, Entity, HighlightStyle, SharedString, Window};
-use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
-use syntect::util::LinesWithEndings;
+use gpui_kit::{Context, HighlightStyle, Hsla, SharedString, Task, Window, rgb};
 
-/// Loading the set takes a few milliseconds, so it happens on the first highlight.
-static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(|| syntect::dumps::from_binary(include_bytes!(concat!(env!("OUT_DIR"), "/syntaxes.packdump"))));
+use crate::textmate::{self, Colors, Engine, PLAIN, State};
+
+/// One line's colors by where each ends.
+pub type Line = Arc<[(usize, Colors)]>;
+
+/// The color of highlighted code that no rule colors.
+pub fn plain(dark: bool) -> Hsla {
+    color(*PLAIN, dark)
+}
+
+fn color(colors: Colors, dark: bool) -> Hsla {
+    rgb(if dark { colors.dark } else { colors.light }).into()
+}
+
+/// The colored ranges of a line.
+pub fn colors(line: &Line, dark: bool) -> impl Iterator<Item = (Range<usize>, Hsla)> {
+    let mut start = 0;
+    line.iter().map(move |(end, colors)| (std::mem::replace(&mut start, *end)..*end, color(*colors, dark)))
+}
+
+fn line(engine: &mut Engine, text: &str, state: Option<&State>) -> (Line, State) {
+    let (tokens, state) = engine.line(text.strip_suffix('\r').unwrap_or(text), state);
+    let mut runs: Vec<(usize, Colors)> = Vec::new();
+    for (end, scopes) in tokens {
+        match runs.last_mut() {
+            Some((last, colors)) if *colors == scopes.colors => *last = end,
+            _ => runs.push((end, scopes.colors)),
+        }
+    }
+    (runs.into(), state)
+}
+
+/// Finished texts, so code scrolled away and back, or a block drawn again, has its colors at once.
+#[derive(Default)]
+struct Cache {
+    texts: HashMap<u64, Arc<Vec<Line>>>,
+    order: VecDeque<u64>,
+    lines: usize,
+}
+
+/// About 50 MB of dense code.
+const CACHED_LINES: usize = 200_000;
+
+static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Mutex::default);
+static HASHER: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+
+impl Cache {
+    fn put(&mut self, key: u64, lines: Arc<Vec<Line>>) {
+        self.lines += lines.len();
+        if let Some(old) = self.texts.insert(key, lines) {
+            self.lines -= old.len();
+        } else {
+            self.order.push_back(key);
+        }
+        while self.lines > CACHED_LINES && self.order.len() > 1 {
+            let oldest = self.order.pop_front().and_then(|key| self.texts.remove(&key));
+            self.lines -= oldest.map_or(0, |lines| lines.len());
+        }
+    }
+}
+
+/// The colors of one text, which come after it: a view shows the plain text and draws again when this notifies. A text
+/// that only grew keeps the lines it has, and of one still growing the last line waits until it ends.
+pub struct Highlighted {
+    language: SharedString,
+    code: SharedString,
+    growing: bool,
+    lines: Arc<Vec<Line>>,
+    state: Option<State>,
+    /// Where the first line without colors starts; past the end once all have them.
+    at: usize,
+    work: Option<Task<()>>,
+}
+
+/// So many lines at a time, so a long file's first screen has its colors before the rest is read.
+const CHUNK: usize = 400;
+
+struct Chunk {
+    lines: Vec<Line>,
+    state: Option<State>,
+    at: usize,
+}
+
+fn chunk(engine: &Mutex<Engine>, code: &str, growing: bool, mut at: usize, mut state: Option<State>) -> Chunk {
+    let mut engine = engine.lock().expect("no panic while held");
+    let mut lines = Vec::new();
+    while lines.len() < CHUNK && at <= code.len() {
+        let end = code[at..].find('\n').map(|end| at + end);
+        if end.is_none() && growing {
+            break;
+        }
+        let end = end.unwrap_or(code.len());
+        let (colors, next) = line(&mut engine, &code[at..end], state.as_ref());
+        lines.push(colors);
+        state = Some(next);
+        at = end + 1;
+    }
+    Chunk { lines, state, at }
+}
+
+impl Highlighted {
+    pub fn new(language: impl Into<SharedString>, code: impl Into<SharedString>, growing: bool, cx: &mut Context<Self>) -> Self {
+        let mut this = Self { language: language.into(), code: SharedString::default(), growing: false, lines: Arc::default(), state: None, at: 0, work: None };
+        this.set(code.into(), growing, cx);
+        this
+    }
+
+    pub fn line(&self, index: usize) -> Option<&Line> {
+        self.lines.get(index)
+    }
+
+    pub fn set(&mut self, code: SharedString, growing: bool, cx: &mut Context<Self>) {
+        let done = self.at.min(self.code.len());
+        // Past the end stands the last line's color, which holds while nothing was added to that line.
+        let grew = code.as_bytes().get(..done) == Some(&self.code.as_bytes()[..done]) && (self.at <= done || code.len() == done || code.as_bytes()[done] == b'\n');
+        if !grew || self.at == 0 {
+            (self.lines, self.state, self.at, self.work) = (Arc::default(), None, 0, None);
+        }
+        let same = grew && self.growing == growing && self.code == code;
+        (self.code, self.growing) = (code, growing);
+        if same && self.work.is_some() || self.at > self.code.len() {
+            return;
+        }
+        if self.at == 0
+            && !growing
+            && let Some(lines) = CACHE.lock().expect("no panic while held").texts.get(&self.key())
+        {
+            (self.lines, self.at) = (lines.clone(), self.code.len() + 1);
+            return;
+        }
+        if self.work.is_none() {
+            self.work = Some(self.run(cx));
+        }
+    }
+
+    fn key(&self) -> u64 {
+        HASHER.hash_one((&*self.language, &*self.code))
+    }
+
+    fn run(&self, cx: &mut Context<Self>) -> Task<()> {
+        let language = self.language.clone();
+        cx.spawn(async move |this, cx| {
+            let Some(engine) = cx.background_executor().spawn(async move { textmate::find(&language) }).await else { return };
+            loop {
+                let Ok((code, growing, at, state)) = this.read_with(cx, |this, _| (this.code.clone(), this.growing, this.at, this.state.clone())) else { return };
+                let engine = engine.clone();
+                let found = cx.background_executor().spawn(async move { chunk(&engine, &code, growing, at, state) }).await;
+                let more = this.update(cx, |this, cx| {
+                    if !found.lines.is_empty() {
+                        Arc::make_mut(&mut this.lines).extend(found.lines);
+                        (this.state, this.at) = (found.state, found.at);
+                        cx.notify();
+                    }
+                    if this.at > this.code.len() {
+                        CACHE.lock().expect("no panic while held").put(this.key(), this.lines.clone());
+                    }
+                    // The text may have grown meanwhile.
+                    let more = this.at <= this.code.len() && (!this.growing || this.code[this.at..].contains('\n'));
+                    if !more {
+                        this.work = None;
+                    }
+                    more
+                });
+                if !more.unwrap_or(false) {
+                    return;
+                }
+            }
+        })
+    }
+}
 
 /// Highlight names, ordered and non-overlapping.
-pub type Names = Vec<(Range<usize>, &'static str)>;
-
-/// Highlights `diff` now and again on each theme change: the light and dark themes color apart, and the diff keeps the
-/// styles it was given.
-pub fn highlight_diff<V: 'static>(diff: &Entity<DiffState>, cx: &mut Context<V>) {
-    fn set(diff: &Entity<DiffState>, cx: &mut App) {
-        let theme = cx.theme().highlight_theme.clone();
-        diff.update(cx, |diff, cx| diff.set_syntax_highlighter(self::diff(theme), cx));
-    }
-    set(diff, cx);
-    let diff = diff.clone();
-    cx.observe_global::<Theme>(move |_, cx| set(&diff, cx)).detach();
-}
-
-/// The diff's highlighter: `language` is the name the kit's diff detects from the path (`rust`, `typescript`, `tsx`).
-pub fn diff(theme: Arc<impl HighlightStyleResolver + 'static>) -> impl Fn(&str, &str) -> Vec<(Range<usize>, HighlightStyle)> + Send + Sync + 'static {
-    move |language, text| {
-        let Some(syntax) = find(language) else { return Vec::new() };
-        names(syntax, text).into_iter().filter_map(|(range, name)| Some((range, theme.style(name)?))).collect()
-    }
-}
+type Names = Vec<(Range<usize>, &'static str)>;
 
 /// Past this a file is reparsed on no keystroke and shows unhighlighted.
-/// shortcut: syntect has no incremental mode and this parses on the UI thread; parse off it when larger files matter.
+/// shortcut: this parses the whole file on the UI thread; keep each line's state and start at the edit when larger files matter.
 const EDITOR_MAX: usize = 128 * 1024;
 
 /// The editor's highlighters, one per open file, for languages the set has.
 pub fn editor() -> InputHighlighterFactory {
     Rc::new(|language| {
-        let syntax = find(language)?;
-        Some(Box::new(EditorHighlighter { language: language.to_string().into(), syntax, names: Names::new(), folds: Vec::new() }) as Box<dyn InputHighlighter>)
+        let engine = textmate::find(language)?;
+        Some(Box::new(EditorHighlighter { language: language.to_string().into(), engine, names: Names::new(), folds: Vec::new() }) as Box<dyn InputHighlighter>)
     })
 }
 
 struct EditorHighlighter {
     language: SharedString,
-    syntax: &'static SyntaxReference,
+    engine: Arc<Mutex<Engine>>,
     names: Names,
     folds: Vec<FoldRange>,
 }
@@ -64,7 +210,7 @@ impl InputHighlighter for EditorHighlighter {
 
     fn update(&mut self, _: Option<InputEdit>, text: &Rope, folding: bool, _: &mut Window, _: &mut Context<EditorState>) {
         let text = if text.len() <= EDITOR_MAX { text.to_string() } else { String::new() };
-        self.names = names(self.syntax, &text);
+        self.names = names(&mut self.engine.lock().expect("no panic while held"), &text);
         self.folds = if folding { brace_folds(&text) } else { Vec::new() };
     }
 
@@ -127,46 +273,40 @@ fn brace_folds(text: &str) -> Vec<FoldRange> {
     folds.dedup_by_key(|fold| fold.start_line);
     folds
 }
-/// The syntax for a language name, a file extension or a file name, or none for one the set leaves out.
-pub fn find(language: &str) -> Option<&'static SyntaxReference> {
-    let token = match language {
-        "make" => "Makefile",
-        "markdown" => "md",
-        other => other,
-    };
-    SYNTAXES.find_syntax_by_token(token).filter(|syntax| !syntax.name.is_empty() && syntax.name != "Plain Text")
-}
 
-pub fn names(syntax: &SyntaxReference, text: &str) -> Names {
-    let mut parser = ParseState::new(syntax);
-    let mut scopes = ScopeStack::new();
+fn names(engine: &mut Engine, text: &str) -> Names {
     let mut found = Names::new();
-    let mut push = |range: Range<usize>, scopes: &ScopeStack| {
-        // The innermost scope that names something wins, so a string's quotes color as the string.
-        let Some(name) = scopes.scopes.iter().rev().find_map(|scope| name_of(*scope)) else { return };
-        if range.is_empty() {
-            return;
-        }
-        match found.last_mut() {
-            Some((last, last_name)) if last.end == range.start && *last_name == name => last.end = range.end,
-            _ => found.push((range, name)),
-        }
-    };
-    let mut offset = 0;
-    for line in LinesWithEndings::from(text) {
-        // A line syntect cannot parse keeps the scopes it started with; the next one starts from them.
-        if let Ok(operations) = parser.parse_line(line, &SYNTAXES) {
-            let mut cursor = 0;
-            for (index, operation) in operations {
-                push(offset + cursor..offset + index, &scopes);
-                let _ = scopes.apply(&operation);
-                cursor = index;
+    let (mut offset, mut state) = (0, None);
+    for line in text.split_inclusive('\n') {
+        let (tokens, next) = engine.line(line.trim_end_matches(['\n', '\r']), state.as_ref());
+        state = Some(next);
+        let mut start = offset;
+        for (end, scopes) in tokens {
+            let range = std::mem::replace(&mut start, offset + end)..offset + end;
+            // The innermost scope that names something wins, so a string's quotes color as the string.
+            let Some(name) = scopes.names().find_map(name_of) else { continue };
+            let name = if defines(name, scopes.names()) { DEFINITION } else { name };
+            match found.last_mut() {
+                Some((last, last_name)) if last.end == range.start && *last_name == name => last.end = range.end,
+                _ => found.push((range, name)),
             }
-            push(offset + cursor..offset + line.len(), &scopes);
         }
         offset += line.len();
     }
     found
+}
+
+/// The theme's name for a variable or a function where it is made, which the web's editor gives a color of its own. The
+/// kit has no better one that nothing here uses.
+const DEFINITION: &str = "variant";
+
+fn defines<'a>(name: &str, mut scopes: impl Iterator<Item = &'a str>) -> bool {
+    match name {
+        "variable" | "constant" => scopes.any(|scope| scope.starts_with("meta.definition.variable")),
+        // A function's name in no call is where it is made.
+        "function" => scopes.all(|scope| !scope.contains("call") && !scope.starts_with("support.")),
+        _ => false,
+    }
 }
 
 /// TextMate scope prefixes and the theme's name for each; the first that matches wins, and `None` leaves the color to
@@ -217,87 +357,133 @@ const NAMES: [(&str, Option<&str>); 43] = [
     ("punctuation", Some("punctuation")),
 ];
 
-fn name_of(scope: Scope) -> Option<&'static str> {
-    let scope = scope.build_string();
+fn name_of(scope: &str) -> Option<&'static str> {
     let is = |prefix: &str| scope.strip_prefix(prefix).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
-    // `fn`, `class` and `let` declare, `int` and `bool` are types: Sublime scopes both `storage.type`.
-    if is("storage.type") && ["function", "class", "struct", "enum", "trait", "impl", "interface", "module", "namespace", "let", "var", "const", "type."].iter().any(|word| scope.contains(word)) {
+    // `const` is `storage.type.ts` and `int` is `storage.type.numeric.go`: only what a grammar names further is a type.
+    if is("storage.type") && (scope.split('.').count() == 3 || ["function", "class", "struct", "enum", "interface", "module", "namespace", "var"].iter().any(|word| scope.contains(word))) {
         return Some("keyword");
+    }
+    if is("support.type.property-name") {
+        return Some("property");
     }
     NAMES.iter().find(|(prefix, _)| is(prefix)).and_then(|(_, name)| *name)
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::component::highlighter::HighlightTheme;
+    use std::collections::BTreeMap;
+    use std::path::Path;
 
-    use super::{diff, find, names};
+    use gpui_kit::{AppContext as _, SharedString, TestAppContext};
+
+    use super::{Highlighted, line, names};
+    use crate::textmate;
 
     fn named(language: &str, code: &str) -> Vec<(&'static str, String)> {
-        names(find(language).expect("a syntax in the set"), code).into_iter().map(|(range, name)| (name, code[range].to_string())).collect()
+        let engine = textmate::find(language).expect("a grammar in the pack");
+        names(&mut engine.lock().unwrap(), code).into_iter().map(|(range, name)| (name, code[range].to_string())).collect()
     }
 
     #[test]
-    fn rust_and_typescript_are_highlighted() {
+    fn the_editor_names_rust_and_typescript() {
         let rust = named("rust", "fn main() { let s = \"hi\"; } // done\n");
         assert!(rust.contains(&("keyword", "fn".into())), "{rust:?}");
         assert!(rust.contains(&("string", "\"hi\"".into())), "{rust:?}");
-        assert!(rust.contains(&("comment", "// done\n".into())), "{rust:?}");
+        assert!(rust.contains(&("comment", "// done".into())), "{rust:?}");
         let ts = named("typescript", "const n: number = 1;\n");
         assert!(ts.contains(&("number", "1".into())), "{ts:?}");
-        assert!(ts.iter().any(|(name, text)| *name == "keyword" && text == "const"), "{ts:?}");
-        assert!(!named("tsx", "const a = <div />;\n").is_empty());
+        assert!(ts.contains(&("keyword", "const".into())), "{ts:?}");
+        assert!(ts.contains(&("variant", "n".into())), "{ts:?}");
+        let calls = named("typescript", "function made() {}\nmade();\n");
+        assert!(calls.contains(&("variant", "made".into())) && calls.contains(&("function", "made".into())), "{calls:?}");
+    }
+
+    type Runs = Vec<(String, String, String)>;
+
+    /// Characters whose color differs from Shiki's, all characters, and the first lines that differ. Blank ones show no color.
+    fn against_shiki(folder: &Path) -> Vec<(String, usize, usize, Vec<String>)> {
+        let expected: BTreeMap<String, Vec<Runs>> = serde_json::from_str(&std::fs::read_to_string(folder.join("shiki.json")).unwrap()).unwrap();
+        let measure = |(file, lines): (String, Vec<Runs>)| {
+            let engine = textmate::find(file.rsplit_once('.').unwrap().1).expect("a grammar in the pack");
+            let mut engine = engine.lock().unwrap();
+            let (mut state, mut wrong, mut all, mut first) = (None, 0, 0, Vec::new());
+            for (index, runs) in lines.into_iter().enumerate() {
+                let text: String = runs.iter().map(|(text, ..)| text.as_str()).collect();
+                let (own, next) = line(&mut engine, &text, state.as_ref());
+                state = Some(next);
+                let expected = runs.iter().flat_map(|(text, light, dark)| text.chars().map(move |char| (char, light.clone(), dark.clone())));
+                let mut differs = String::new();
+                for ((at, _), (char, light, dark)) in text.char_indices().zip(expected) {
+                    let (_, colors) = own.iter().find(|(end, _)| *end > at).unwrap_or_else(|| panic!("{file}:{} has no color at {at}", index + 1));
+                    let (own_light, own_dark) = (format!("#{:06x}", colors.light), format!("#{:06x}", colors.dark));
+                    if char.is_whitespace() {
+                        continue;
+                    }
+                    all += 1;
+                    if own_light != light || own_dark != dark {
+                        wrong += 1;
+                        differs.push(char);
+                    }
+                }
+                if !differs.is_empty() && first.len() < 8 {
+                    first.push(format!("{}: {text}   <- {differs}", index + 1));
+                }
+            }
+            (file, wrong, all, first)
+        };
+        std::thread::scope(|scope| {
+            let threads: Vec<_> = expected.into_iter().map(|file| scope.spawn(move || measure(file))).collect();
+            threads.into_iter().map(|thread| thread.join().unwrap()).collect()
+        })
     }
 
     #[test]
-    fn the_diff_paints_rust_and_typescript_in_the_theme_colors() {
-        let theme = HighlightTheme::default_dark();
-        let keyword = theme.style.syntax.style("keyword").expect("the theme colors keywords");
-        let highlight = diff(theme);
-        assert!(highlight("rust", "fn main() {}\n").contains(&(0..2, keyword)));
-        assert!(highlight("typescript", "const n = 1;\n").contains(&(0..5, keyword)));
-        assert!(highlight("text", "fn main() {}\n").is_empty());
-    }
-
-    #[test]
-    fn the_diff_names_and_extensions_find_a_syntax_and_the_left_out_ones_none() {
-        for language in [
-            "rust",
-            "rs",
-            "typescript",
-            "ts",
-            "tsx",
-            "javascript",
-            "js",
-            "json",
-            "toml",
-            "yaml",
-            "yml",
-            "markdown",
-            "md",
-            "html",
-            "css",
-            "bash",
-            "sh",
-            "python",
-            "py",
-            "go",
-            "c",
-            "cpp",
-            "swift",
-            "java",
-            "ruby",
-            "sql",
-            "diff",
-            "make",
-            "lua",
-            "zig",
-            "xml",
-        ] {
-            assert!(find(language).is_some(), "`{language}` has no syntax");
+    fn colors_are_those_of_shiki() {
+        for (file, wrong, all, lines) in against_shiki(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/highlight")) {
+            assert_eq!(wrong, 0, "{file}: {wrong} of {all}\n{}", lines.join("\n"));
         }
-        for language in ["text", "txt", "haskell", "no-such-language"] {
-            assert!(find(language).is_none(), "`{language}` found a syntax");
+    }
+
+    /// `ADE_HIGHLIGHT=<folder> cargo nextest run --run-ignored all measured --no-capture` over any files, after
+    /// `bun look/grammars.ts expect <folder>`.
+    #[test]
+    #[ignore = "needs a folder of files"]
+    fn colors_measured_on_a_folder() {
+        for (file, wrong, all, lines) in against_shiki(Path::new(&std::env::var("ADE_HIGHLIGHT").unwrap())) {
+            println!("{file}: {wrong} of {all}\n{}", lines.join("\n"));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_growing_text_keeps_its_lines_and_waits_with_the_last(cx: &mut TestAppContext) {
+        let code = |text: &str| SharedString::from(text.to_string());
+        let colors = cx.new(|cx| Highlighted::new("rust", "let a = 1;\nlet b", true, cx));
+        cx.run_until_parked();
+        let first = colors.read_with(cx, |colors, _| (colors.line(0).cloned(), colors.line(1).cloned()));
+        assert!(first.0.is_some() && first.1.is_none());
+        colors.update(cx, |colors, cx| colors.set(code("let a = 1;\nlet b = \"x\";"), false, cx));
+        cx.run_until_parked();
+        colors.read_with(cx, |colors, _| {
+            assert!(std::ptr::eq(&**colors.line(0).unwrap(), &**first.0.as_ref().unwrap()), "the first line was made again");
+            assert!(colors.line(1).unwrap().len() > 2);
+        });
+        // The same text again comes from the cache, at once.
+        let again = cx.new(|cx| Highlighted::new("rust", "let a = 1;\nlet b = \"x\";", false, cx));
+        assert!(again.read_with(cx, |colors, _| colors.line(1).is_some()));
+        colors.update(cx, |colors, cx| colors.set(code("other"), false, cx));
+        assert!(colors.read_with(cx, |colors, _| colors.line(0).is_none()));
+    }
+
+    #[test]
+    fn names_people_write_find_a_grammar() {
+        for language in [
+            "rust", "rs", "TS", "tsx", "js", "json", "toml", "yml", "md", "bash", "sh", "zsh", "py", "go", "c", "cpp", "swift", "java", "ruby", "sql", "diff", "make", "docker", "lua", "zig", "xml",
+            "haskell",
+        ] {
+            assert!(textmate::find(language).is_some(), "`{language}` has no grammar");
+        }
+        for language in ["text", "", "no-such-language"] {
+            assert!(textmate::find(language).is_none(), "`{language}` found a grammar");
         }
     }
 }

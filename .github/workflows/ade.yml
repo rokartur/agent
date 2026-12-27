@@ -1,12 +1,28 @@
 name: ade
 
-# The workspace's format and ade-core, its default member. tauri.yml builds, lints and tests the app.
+# The desktop app: lint, the tests on each system, the page phones get, the package for each system with a first frame,
+# and the end to end suite on the app. release.yml calls it with `release` to sign the packages, and attaches them to
+# the release.
 on:
   push:
     branches: [main]
     paths: [ade/**, .github/workflows/ade.yml]
   pull_request:
     paths: [ade/**, .github/workflows/ade.yml]
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+  # gh workflow run ade.yml --ref <branch> -f os='["windows-latest"]' -f e2e='keys.e2e.ts --repeat-each=5'
+  workflow_dispatch:
+    inputs:
+      os:
+        description: Systems, a JSON list
+        default: '["macos-latest", "windows-latest", "ubuntu-24.04"]'
+      e2e:
+        description: Playwright arguments for the end to end tests; the run then skips the others
+        default: ""
 
 permissions:
   contents: read
@@ -20,32 +36,46 @@ env:
 
 jobs:
   # Lint is a job of its own, so clippy runs beside the tests instead of before them.
-  core:
-    timeout-minutes: 30
+  check:
+    if: ${{ !inputs.release && !inputs.e2e }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { task: lint, os: macos-latest }
-          - { task: test, os: macos-latest }
-          - { task: test, os: ubuntu-24.04 }
-          - { task: test, os: windows-latest }
+        task: [lint, test]
+        os: ${{ fromJSON(inputs.os || '["macos-latest", "windows-latest", "ubuntu-24.04"]') }}
     name: ${{ matrix.task }}-${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    env:
+      ICONS_DEPLOY_KEY: ${{ secrets.ICONS_DEPLOY_KEY }}
     defaults:
       run:
         working-directory: ade
         shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - &checkout
+        uses: actions/checkout@v7
+      # A fork's pull request gets no secrets, so it builds and tests with the kit's Lucide icons.
+      - &icons
+        if: env.ICONS_DEPLOY_KEY != ''
+        run: scripts/iconly.sh
       # C: is slow on Windows runners and D: holds the checkout, as in cli.yml.
-      - if: runner.os == 'Windows'
+      - &windows_drive
+        if: runner.os == 'Windows'
         run: printf '%s\n' 'CARGO_HOME=D:\.cargo' "TEMP=$RUNNER_TEMP" "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       # ade/rust-toolchain.toml pins the version; rustup installs it on the first cargo call.
       - if: matrix.task == 'lint'
         run: rustup component add clippy rustfmt
+      # The window, its system web view for the browser tab, sound, and Xvfb with Mesa's software Vulkan for a first
+      # frame. ade_core::ports reads a worktree's servers from lsof, which the runner's list of tools does not name.
+      - &linux_packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lsof libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libvulkan-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev xvfb mesa-vulkan-drivers
       # libghostty-vt-sys builds Ghostty with Zig; revision 2ebb50d needs 0.17.x.
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+      - &zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.1
       - id: cache
@@ -53,15 +83,406 @@ jobs:
         with:
           workspaces: ade
           key: ${{ matrix.task }}
+      - if: matrix.task == 'lint' && runner.os == 'macOS'
+        run: cargo fmt --check
       - if: matrix.task == 'lint'
-        run: |
-          cargo fmt --check
-          cargo clippy --all-targets --locked -- -D warnings
-      # ade_core::ports reads a worktree's servers from lsof, which the runner's list of tools does not name.
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lsof
+        run: cargo clippy --all-targets --locked -- -D warnings
       - if: matrix.task == 'test'
         run: cargo test --locked
+      # The release signer and package.sh, with OpenSSL's own signatures to compare.
+      - if: matrix.task == 'test' && runner.os == 'Linux'
+        run: ADE_UPDATES_OPENSSL="$(command -v openssl)" python3 scripts/sign-update_test.py
       # Ghostty's sources and Zig caches are half the saved target (about 490 MB); the crate links only ghostty-install.
       - if: steps.cache.outputs.cache-hit != 'true'
         run: rm -rf target/debug/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}
+
+  # The page phones and browsers get from the app, in a touch browser.
+  web:
+    if: ${{ !inputs.release && !inputs.e2e }}
+    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ade/web
+        shell: bash
+    steps:
+      - *checkout
+      - &node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - &bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      # @rokartur/ui is private on GitHub Packages (ade/web/.npmrc routes its scope there). The job's GITHUB_TOKEN got 403
+      # (run 49114692542), so a classic token with only read:packages reads it. A fork's pull request gets no secrets, so
+      # its install fails.
+      - &npm_token
+        run: echo "//npm.pkg.github.com/:_authToken=$PACKAGES_TOKEN" > ~/.npmrc
+        env:
+          PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+      - &install
+        run: bun install --frozen-lockfile
+      - run: |
+          bun run lint
+          bun run fmt
+          bun run typecheck
+          bun run test
+      - &page
+        run: bun run build
+      - run: |
+          bunx playwright install --with-deps chromium --only-shell
+          bun run e2e:mobile
+
+  package:
+    if: ${{ !inputs.e2e }}
+    timeout-minutes: 60
+    # Fat LTO takes minutes of each build, so only the package that ships pays for it.
+    env:
+      ICONS_DEPLOY_KEY: ${{ secrets.ICONS_DEPLOY_KEY }}
+      CARGO_PROFILE_RELEASE_LTO: ${{ inputs.release && 'fat' || 'off' }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ inputs.release && '1' || '16' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os || '["macos-latest", "windows-latest", "ubuntu-24.04"]') }}
+    name: package-${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: ade
+        shell: bash
+    steps:
+      - *checkout
+      # Only this step and the keychain's see the certificate: other steps run package scripts from npm.
+      - id: signing
+        if: inputs.release && runner.os == 'macOS'
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+        run: |
+          if [ -n "$DEVELOPER_ID_P12" ]; then
+            echo "identity=Developer ID Application: Artur Rok (N529W98U62)" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::DEVELOPER_ID_P12 is not set, so this release ships without ADE-macos-arm64.zip"
+          fi
+      - if: inputs.release
+        name: Tag matches Cargo.toml
+        run: test "${GITHUB_REF_NAME#v}" = "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+      # ADR 0007: an installed Agent on Windows or Linux takes a package as its update only with the manifest the release
+      # key signs. Without the key the release fails here, before the build, rather than ship packages that never update.
+      # The step sees whether the secret is set, not the secret.
+      - if: inputs.release && runner.os != 'macOS'
+        name: Update signing key is set
+        env:
+          KEY_SET: ${{ secrets.ADE_WINDOWS_SIGNING_KEY != '' }}
+        run: |
+          if [ "$KEY_SET" != true ]; then
+            echo "::error::ADE_WINDOWS_SIGNING_KEY is not set, so the Windows and Linux packages cannot carry their signed update manifest"
+            exit 1
+          fi
+      # A release ships the Iconly icons; a missing deploy key fails it instead of shipping Lucide.
+      - if: inputs.release || env.ICONS_DEPLOY_KEY != ''
+        run: scripts/iconly.sh
+      - *windows_drive
+      - *linux_packages
+      - *zig
+      - id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ade
+          key: package
+      - *node
+      - *bun
+      - *npm_token
+      - run: bun install --frozen-lockfile && bun run build
+        working-directory: ade/web
+      - run: cargo build --release --locked -p ade -p ade-host --bins
+      - if: steps.signing.outputs.identity
+        name: Keychain with the Developer ID certificate and the notary key
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: |
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password=$(uuidgen)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$DEVELOPER_ID_P12" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$keychain" -P "$DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          printf '%s' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+          xcrun notarytool store-credentials ade-notary --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --keychain "$keychain"
+          rm "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/notary.p8"
+      # Ad hoc signed on macOS without the Developer ID. A release on Windows and Linux signs the update manifest, and the
+      # Windows zip, with the release key (ADR 0007). The key reaches package.sh alone, which pipes it to sign-update.py
+      # alone: this shell drops it from its environment, so tee and every other program run without it.
+      - name: Package
+        env:
+          ADE_SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
+          ADE_WINDOWS_SIGNING_KEY: ${{ inputs.release && runner.os != 'macOS' && secrets.ADE_WINDOWS_SIGNING_KEY || '' }}
+        run: |
+          key=$ADE_WINDOWS_SIGNING_KEY
+          unset ADE_WINDOWS_SIGNING_KEY
+          ADE_UPDATE_SIGNING_KEY=$key scripts/package.sh | tee -a "$GITHUB_STEP_SUMMARY"
+      # --bench-start prints the milliseconds to the first frame on screen and quits, so a window that never draws fails
+      # here.
+      - name: First frame
+        run: |
+          case "$RUNNER_OS" in
+            macOS) dist/Agent.app/Contents/MacOS/ade-tauri --bench-start ;;
+            Windows) timeout 120 dist/ADE/ade-tauri.exe --bench-start ;;
+            Linux) HOME=$(mktemp -d) timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" dist/ADE/ade-tauri --bench-start ;;
+          esac | tee first-frame.json
+          jq -erR 'fromjson? | .first_paint_ms | "first_frame_ms \(.)"' first-frame.json | tee -a "$GITHUB_STEP_SUMMARY"
+      # No other test on Windows hears speech with a real model. Whisper has no whisper-server there, so it runs in the
+      # app's own engine as Moonshine does. The files are pinned: a changed one fails its checksum.
+      - name: Speech models of the packaged app
+        if: runner.os == 'Windows' && !inputs.release
+        run: |
+          speech=$(mktemp -d)
+          cd "$speech"
+          curl -fsSL --retry 3 -o jfk.wav https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.8.2/samples/jfk.wav
+          curl -fsSL --retry 3 -o moonshine-tiny-Q8_0.gguf https://huggingface.co/handy-computer/moonshine-tiny-gguf/resolve/f5c11906eba3f44cf305eed30feb9cbfb0b4b9d0/moonshine-tiny-Q8_0.gguf
+          curl -fsSL --retry 3 -o ggml-tiny-q5_1.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin
+          sha256sum -c <<'EOF'
+          59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e  jfk.wav
+          2fd348d7b38f97d309cc3ec6848f3f57f537b80244950f07d2637e463f95a3a1  moonshine-tiny-Q8_0.gguf
+          818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7  ggml-tiny-q5_1.bin
+          EOF
+          cd "$OLDPWD"
+          export ADE_TEST_APP=$(cygpath -w "$PWD/dist/ADE/ade-tauri.exe")
+          export ADE_TEST_SPEECH_MODELS="$(cygpath -w "$speech/moonshine-tiny-Q8_0.gguf");$(cygpath -w "$speech/ggml-tiny-q5_1.bin")"
+          export ADE_TEST_SPEECH_WAV=$(cygpath -w "$speech/jfk.wav")
+          cargo test -p ade-host --release --locked a_built_app_transcribes_speech_with_real_models -- --ignored
+      # Nor does another test there load audio.cpp. This downloads it and the smallest voices, as Settings does, each
+      # checked against its pinned SHA-256, and has the app's own process read a sentence with them.
+      - name: Voices of the packaged app
+        if: runner.os == 'Windows' && !inputs.release
+        run: |
+          export ADE_TEST_APP=$(cygpath -w "$PWD/dist/ADE/ade-tauri.exe")
+          export ADE_TEST_VOICES_HOME=$(cygpath -w "$(mktemp -d)")
+          export ADE_TEST_VOICES="piper-lessac pocket-tts-small"
+          cargo test -p ade-host --release --locked a_built_app_reads_with_real_voices -- --ignored --nocapture
+          # Then the word timing, 205 MB, finds the words of what they said.
+          cargo test -p ade-host --release --locked a_built_app_finds_the_words_of_real_voices -- --ignored --nocapture
+      - if: steps.signing.outputs.identity
+        run: scripts/notarize.sh dist/Agent.app dist/ADE-macos-arm64.zip
+      # The release's gate, right before the upload: a Windows or Linux package goes up only as an installed Agent will
+      # check it after the download, its update manifest signed by RELEASE_KEY for this tag's version, every file listed,
+      # and the Windows zip with ADR 0007's detached signature, which package.sh wrote. No key is read here.
+      - if: inputs.release && runner.os != 'macOS'
+        name: Package carries its signed update manifest
+        run: |
+          python=python3
+          "$python" -c '' 2> /dev/null || python=python
+          if [ "$RUNNER_OS" = Windows ]; then
+            check=(dist/ADE-windows-x86_64.zip --target windows-x86_64 --detached dist/ADE-windows-x86_64.zip.sig)
+          else
+            check=(dist/ADE-linux-x86_64.tar.gz --target linux-x86_64)
+          fi
+          "$python" scripts/sign-update.py verify "${check[@]}" --version "${GITHUB_REF_NAME#v}" | tee -a "$GITHUB_STEP_SUMMARY"
+      # release.yml attaches these to the release.
+      - if: ${{ !(inputs.release && runner.os == 'macOS' && !steps.signing.outputs.identity) }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ade-app-${{ matrix.os }}
+          path: ade/dist/ADE-*
+          retention-days: 7
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: rm -rf target/release/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}
+
+  # The app the end to end tests drive: the package with the `driver` feature, and the CLI for the shared sessions.
+  e2e-app:
+    if: ${{ !inputs.release }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os || '["macos-latest", "windows-latest", "ubuntu-24.04"]') }}
+    name: e2e-app-${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    env:
+      ICONS_DEPLOY_KEY: ${{ secrets.ICONS_DEPLOY_KEY }}
+    defaults:
+      run:
+        working-directory: ade
+        shell: bash
+    steps:
+      - *checkout
+      - *icons
+      - *windows_drive
+      - *linux_packages
+      - *zig
+      - id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            ade
+            cli
+          key: e2e
+      - *node
+      - *bun
+      - *npm_token
+      - working-directory: ade/web
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+      - run: |
+          cargo build --locked -p ade --features driver
+          cargo build --locked -p ade-host --bins
+          ADE_PROFILE=debug scripts/package.sh
+      - run: cargo build --locked
+        working-directory: cli
+      - name: Pack the app for the end to end tests
+        working-directory: .
+        run: |
+          case "$RUNNER_OS" in
+            macOS) app=Agent.app cli=agent ;;
+            Windows) app=ADE cli=agent.exe ;;
+            Linux) app=ADE cli=agent ;;
+          esac
+          tar -czf e2e-app.tar.gz "ade/dist/$app" "cli/target/debug/$cli"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: e2e-app-${{ matrix.os }}
+          path: e2e-app.tar.gz
+          retention-days: 1
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: rm -rf target/debug/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}
+
+  e2e:
+    needs: e2e-app
+    # One system's failed build does not hold back the others' tests.
+    if: ${{ !cancelled() && !inputs.release }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os || '["macos-latest", "windows-latest", "ubuntu-24.04"]') }}
+        shard: ${{ fromJSON(inputs.e2e && '[1]' || '[1, 2, 3, 4]') }}
+    name: e2e-${{ matrix.os }}-${{ matrix.shard }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: ade/web
+        shell: bash
+    steps:
+      # The runner's Git would check fixtures out with CRLF.
+      - if: runner.os == 'Windows'
+        working-directory: .
+        run: git config --system core.autocrlf false
+      - *checkout
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-app-${{ matrix.os }}
+      - working-directory: .
+        run: tar -xzf e2e-app.tar.gz && rm e2e-app.tar.gz
+      - *node
+      - *bun
+      # The window's own libraries, and for the tests: xclip fills the primary selection, gsettings turns its paste off,
+      # xdg-utils opens links, dunst shows the notifications xdotool clicks, rg answers the agent's Glob and Grep.
+      - *linux_packages
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends xclip dunst ripgrep ffmpeg poppler-utils pulseaudio pulseaudio-utils xdotool gsettings-desktop-schemas libglib2.0-bin xdg-utils desktop-file-utils
+      # The agent's Glob and Grep run rg, which the macOS and Windows images do not promise. Pinned as in cli.yml.
+      - if: runner.os == 'macOS'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSLO --retry 3 https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-aarch64-apple-darwin.tar.gz
+          echo "3750b2e93f37e0c692657da574d7019a101c0084da05a790c83fd335bad973e4  ripgrep-15.2.0-aarch64-apple-darwin.tar.gz" | shasum -a 256 -c
+          # The tests' agent has its own PATH, and looks in Homebrew's folder too.
+          tar xzf ripgrep-15.2.0-aarch64-apple-darwin.tar.gz -C /opt/homebrew/bin --strip-components=1 ripgrep-15.2.0-aarch64-apple-darwin/rg
+      - if: runner.os == 'Windows'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSLO --retry 3 https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-pc-windows-msvc.zip
+          echo "71b2fef860abe467217a538ff31de02f5258807c0129f771846f87bd029aafc5  ripgrep-15.2.0-x86_64-pc-windows-msvc.zip" | sha256sum -c
+          7z e -y -org-bin ripgrep-15.2.0-x86_64-pc-windows-msvc.zip ripgrep-15.2.0-x86_64-pc-windows-msvc/rg.exe > /dev/null
+          cygpath -w "$PWD/rg-bin" >> "$GITHUB_PATH"
+      - *npm_token
+      - *install
+      # sidebar-devices.e2e.ts pairs a phone, which is a headless Chromium. The tests get a HOME of their own on Linux.
+      - run: |
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/ms-playwright" >> "$GITHUB_ENV"
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ms-playwright" bunx playwright install chromium --only-shell
+      # folder-chooser.e2e.ts picks a folder of a WSL distribution and environments.e2e.ts sets one up. WSL 1 needs no
+      # virtual machine, which a runner may not start. Without the distribution those tests are skipped, which the run's
+      # page then says.
+      - name: WSL distribution for the end to end tests
+        id: wsl
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        working-directory: .
+        env:
+          ROOTFS: alpine-minirootfs-3.22.8-x86_64.tar.gz
+          ROOTFS_SHA256: 2d7f46af9b7e86ad64ebeba3fe9b75b62dd5b259e708afb2ab21268f627696e5
+        run: |
+          set -e
+          cd "$RUNNER_TEMP"
+          curl -fsSLO --retry 3 "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/$ROOTFS"
+          echo "$ROOTFS_SHA256  $ROOTFS" | sha256sum -c
+          export WSL_UTF8=1
+          wsl.exe --import ade-e2e "$(cygpath -w "$RUNNER_TEMP/ade-e2e")" "$(cygpath -w "$RUNNER_TEMP/$ROOTFS")" --version 1
+          wsl.exe --set-default ade-e2e
+          wsl.exe --list --verbose
+          wsl.exe --distribution ade-e2e --exec uname -a
+          echo ADE_TEST_WSL=ade-e2e >> "$GITHUB_ENV"
+      - if: steps.wsl.outcome == 'failure'
+        run: echo "::warning title=No WSL distribution::folder-chooser.e2e.ts skips Open WSL folder (PRJ-01) and environments.e2e.ts skips the WSL distribution (HOST-08), so this run proves neither."
+      # The window adds only a WSL 2 distribution by its button. It needs a virtual machine, which may hang where it
+      # cannot start.
+      - name: WSL 2 distribution for the end to end tests
+        id: wsl2
+        if: runner.os == 'Windows' && steps.wsl.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 6
+        working-directory: .
+        env:
+          ROOTFS: alpine-minirootfs-3.22.8-x86_64.tar.gz
+        run: |
+          set -e
+          cd "$RUNNER_TEMP"
+          export WSL_UTF8=1
+          timeout 150 wsl.exe --import ade-e2e-two "$(cygpath -w "$RUNNER_TEMP/ade-e2e-two")" "$(cygpath -w "$RUNNER_TEMP/$ROOTFS")" --version 2
+          timeout 150 wsl.exe --distribution ade-e2e-two --exec uname -a
+          wsl.exe --list --verbose
+          echo ADE_TEST_WSL2=ade-e2e-two >> "$GITHUB_ENV"
+      - if: steps.wsl2.outcome == 'failure'
+        run: echo "::warning title=No WSL 2 distribution::environments.e2e.ts skips Add and check in the WSL tab (HOST-08), so this run does not prove that button."
+      - name: End to end tests
+        working-directory: ade
+        env:
+          E2E: ${{ inputs.e2e || format('--shard={0}/4', matrix.shard) }}
+        run: |
+          case "${{ runner.os }}" in
+            macOS)
+              exe=$PWD/dist/Agent.app/Contents/MacOS/ade-tauri
+              # The tests' windows stay behind, and the app has a clipboard of its own.
+              clang -dynamiclib -fobjc-arc -framework AppKit scripts/e2e-behind.m -o "$RUNNER_TEMP/behind.dylib"
+              export ADE_TEST_BEHIND=$RUNNER_TEMP/behind.dylib
+              ;;
+            Windows) exe=$(cygpath -w "$PWD/dist/ADE/ade-tauri.exe") ;;
+            Linux)
+              exe=$PWD/dist/ADE/ade-tauri
+              # Keep Xvfb ready when the last window closes just as the next test opens its own.
+              display=(xvfb-run -a -s "-screen 0 1280x800x24 -noreset")
+              export HOME=$(mktemp -d)
+              # This display is the tests' own, so primary-paste.e2e.ts may take its selection.
+              export ADE_TEST_ISOLATED_X11=1
+              ;;
+          esac
+          cd web
+          # shellcheck disable=SC2086
+          ADE_APP=$exe "${display[@]}" bun run e2e $E2E
+      - name: Window state from failed end to end tests
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ade-window-errors-${{ matrix.os }}-${{ matrix.shard }}
+          path: ade/web/test-results/**/error-context.md
+          if-no-files-found: ignore
+          retention-days: 7

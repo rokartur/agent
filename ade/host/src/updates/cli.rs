@@ -3,7 +3,7 @@
 //! output and exit code, and can stop it. A stop leaves the installed binary: the CLI swaps it by one rename, at the end.
 //!
 //! The start answers at once: `agent --version` and the update run on a thread of the job, so a slow CLI never holds
-//! the window. Each change counts `revision` up, so the page keeps the newest state in whatever order a command's
+//! the window. Each change counts `revision` up, so the window keeps the newest state in whatever order a command's
 //! answer and the events arrive.
 
 use std::io::{BufRead, BufReader};
@@ -12,11 +12,11 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::tools;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "kebab-case")]
 pub enum CliStatus {
     Idle,
@@ -29,7 +29,7 @@ pub enum CliStatus {
     Missing,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct CliUpdate {
     pub status: CliStatus,
     /// The binary the update runs, as found on PATH.
@@ -40,7 +40,7 @@ pub struct CliUpdate {
     pub output: Vec<String>,
     pub exit_code: Option<i32>,
     pub message: Option<String>,
-    /// One more on every change in this run of the app: the page keeps the highest it has seen, so a command's answer
+    /// One more on every change in this run of the app: the window keeps the highest it has seen, so a command's answer
     /// that arrives after a newer event cannot take it back.
     pub revision: u64,
 }
@@ -497,7 +497,7 @@ mod tests {
             let done = wait_for(&job, |state| state.status != CliStatus::Running);
             assert_eq!((done.status, done.version_before.as_deref(), done.version_after.as_deref(), done.exit_code), (CliStatus::Updated, Some("0.1.149"), Some("0.1.150"), Some(0)));
             assert!(done.output.contains(&"Download v0.1.150".to_string()));
-            // Every later state counts on from the answer, so the page keeps the end whatever arrives last.
+            // Every later state counts on from the answer, so the window keeps the end whatever arrives last.
             let seen = seen.lock().unwrap().clone();
             assert_eq!(seen.last(), Some(&(CliStatus::Updated, done.revision)));
             let revisions: Vec<u64> = std::iter::once(started.revision).chain(seen.iter().map(|(_, revision)| *revision)).collect();

@@ -207,6 +207,8 @@ impl Kit {
 
 pub fn kit_window(cx: &mut TestAppContext, view: impl FnOnce(&mut Window, &mut App) -> gpui_kit::AnyView) -> Kit {
     cx.executor().allow_parking();
+    // The host reads the keys on a thread of its own.
+    cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let app = crate::host::tests::host(cx, |app| {
         app.manage(Mutex::new(Store::open(root.path()).unwrap()));

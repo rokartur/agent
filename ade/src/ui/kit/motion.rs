@@ -2,10 +2,11 @@
 
 use std::time::Duration;
 
-use gpui_kit::base::{Easing, LinearStop, Spring};
+use gpui_kit::base::{Easing, LinearStop, Spring, Transition, spring, transition};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, ElementId, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, ElementId, SharedString, Window, div, px};
 
+use super::{part, tabular};
 use crate::look::{duration, look};
 
 /// The web gives a spring the time it seems to take, which is 1/1.2 of its period.
@@ -18,6 +19,9 @@ pub const SMOOTH: Spring = spring_of(200);
 pub const MORPH: Spring = spring_of(210);
 /// The ring of a chosen card, the only one that goes a little too far.
 pub const GLIDE: Spring = spring_of(294).with_damping(0.86);
+
+/// `motionTokens.duration.roll`.
+const ROLL: Duration = Duration::from_millis(320);
 
 pub const ENTER: [f32; 4] = [0.23, 1., 0.32, 1.];
 pub const STANDARD: [f32; 4] = [0.2, 0., 0., 1.];
@@ -94,4 +98,60 @@ pub fn crossfade<E: IntoElement>(id: impl Into<ElementId>, text: &SharedString, 
         .relative()
         .children(was.map(|(was, gone)| div().absolute().left_0().w_full().top(px(-away * gone)).opacity(1. - gone).child(draw(was))))
         .child(div().relative().top(px(away * (1. - come))).opacity(come).child(draw(text.clone())))
+}
+
+/// How a digit's wheel comes to its new place.
+#[derive(Clone, Copy)]
+pub enum Turning {
+    /// As in `RollingNumber`.
+    Sprung,
+    /// As in `AnimatedCounter`.
+    Eased,
+}
+
+/// A number whose digits turn to their new values like wheels, the way the whole number went; a digit is gone when it is
+/// `1 / fades` of the font's `size` from its place.
+#[allow(clippy::too_many_arguments)]
+pub fn wheels(id: ElementId, value: f64, written: &str, size: f32, line: f32, fades: f32, turning: Turning, window: &mut Window, cx: &mut App) -> Div {
+    struct Wheel {
+        digit: u32,
+        target: f32,
+    }
+    let last = window.use_keyed_state(part(&id, "value"), cx, |_, _| (value, true));
+    if last.read(cx).0 != value {
+        last.update(cx, |last, _| *last = (value, value >= last.0));
+    }
+    let up = last.read(cx).1;
+    let count = written.chars().count();
+    let chars: Vec<AnyElement> = written
+        .chars()
+        .enumerate()
+        .map(|(index, char)| {
+            let Some(digit) = char.to_digit(10) else { return SharedString::from(char.to_string()).into_any_element() };
+            // A place counts from the right, so that a number that grows a digit keeps the wheels it has.
+            let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), (count - index).to_string().into());
+            let wheel = window.use_keyed_state(id.clone(), cx, |_, _| Wheel { digit, target: digit as f32 });
+            if wheel.read(cx).digit != digit {
+                wheel.update(cx, |wheel, _| {
+                    let steps = if up { (digit + 10 - wheel.digit) % 10 } else { (wheel.digit + 10 - digit) % 10 };
+                    wheel.target += if up { steps as f32 } else { -(steps as f32) };
+                    wheel.digit = digit;
+                });
+            }
+            let target = wheel.read(cx).target;
+            let at = match turning {
+                Turning::Sprung => spring(part(&id, "turn"), target, SMOOTH.with_epsilon(0.002), window, cx),
+                Turning::Eased => transition(part(&id, "turn"), target, Transition::new(ROLL).easing(easing(STANDARD)), window, cx),
+            };
+            if at == target {
+                return SharedString::from(char.to_string()).into_any_element();
+            }
+            let glyphs = [at.floor(), at.ceil()].map(|glyph| {
+                let away = glyph - at;
+                div().absolute().left_0().top(px(away * size)).opacity((1. - fades * away.abs()).max(0.)).child(SharedString::from((glyph.rem_euclid(10.) as u32).to_string()))
+            });
+            div().relative().child(div().opacity(0.).child("0")).children(glyphs).into_any_element()
+        })
+        .collect();
+    div().flex().flex_none().line_height(px(line)).whitespace_nowrap().font_features(tabular()).children(chars)
 }

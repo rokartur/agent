@@ -114,7 +114,7 @@ pub fn can_mark_unread(store: State<Mutex<Store>>, sessions: State<crate::ipc::S
     store.session(&id).is_some_and(|meta| sessions.can_mark_unread(&store, &meta))
 }
 
-/// A second shortcut can arrive before the first change reaches the webview.
+/// A second shortcut can arrive before the first change reaches the window.
 /// Read and invert the current value under the same lock as the write.
 pub fn toggle_thread_read(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, id: String) -> Result<(), String> {
     let mut store = store.lock().unwrap();
@@ -210,7 +210,7 @@ pub async fn session_card(cwd: String, branch_only: Option<bool>) -> Result<Card
     .map_err(|error| error.to_string())
 }
 
-/// Keep the full transcript and draft out of the webview's hover cache.
+/// Keep the full transcript and draft out of the window's hover cache.
 pub async fn session_reply(app: crate::shell::AppHandle, id: String) -> Result<String, String> {
     use ade_core::event::Event;
     crate::shell::task::spawn_blocking(move || {

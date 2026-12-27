@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { paintedTheme } from "./theme";
 import AxeBuilder from "@axe-core/playwright";
-import type { CDPSession, Locator, Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { appendFileSync, mkdirSync, statSync, truncateSync } from "node:fs";
 import { join } from "node:path";
+import { badge, heard, inkOf } from "./reading";
 import {
   enableThreadWindows,
   expect,
@@ -52,18 +53,9 @@ async function openActivity(window: Page) {
   return page;
 }
 
-async function activityViewport(page: Page, cdp: CDPSession, width: number, height: number, deviceScaleFactor: number) {
-  await cdp.send("Emulation.setDeviceMetricsOverride", {
-    width,
-    height,
-    deviceScaleFactor,
-    mobile: false,
-    // Let CEF own the native surface size. Waiting for its resize can stall the CDP command.
-    dontSetVisibleSize: true,
-  });
-  await expect
-    .poll(() => page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]))
-    .toEqual([width, height, deviceScaleFactor]);
+async function activityViewport(page: Page, width: number, height: number) {
+  await page.setViewportSize({ width, height });
+  await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight])).toEqual([width, height]);
 }
 
 async function checkAccessibility(page: Page) {
@@ -223,8 +215,7 @@ test("a narrow window goes back from the reply to its filter and selected row", 
   );
   const app = await launch(home);
   const page = await openActivity(app.page);
-  const cdp = await app.page.context().newCDPSession(app.page);
-  await activityViewport(app.page, cdp, 460, 680, 1);
+  await activityViewport(app.page, 460, 680);
   const query = page.getByRole("searchbox", { name: "Filter activity" });
   await expect(query).toBeVisible();
   await query.fill("distinctive");
@@ -243,14 +234,13 @@ test("a narrow window goes back from the reply to its filter and selected row", 
     [1100, 462],
     [1680, 620],
   ]) {
-    await activityViewport(app.page, cdp, width, 780, 1);
+    await activityViewport(app.page, width, 780);
     await expect(article).toBeVisible();
     await expect.poll(() => article.evaluate((element) => element.getBoundingClientRect().x)).toBe(split);
     await expect(item).toBeInViewport();
     await expect(page.getByRole("button", { name: "Open session" })).toBeInViewport();
     expect(await page.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   }
-  await cdp.detach();
   await app.quit();
 });
 
@@ -393,7 +383,6 @@ test("Activity preserves its accessible controls with reduced motion at each ref
   const region = await openActivity(app.page);
   const first = region.getByRole("button", { name: /^Keep focus in the command palette/ });
   await expect(first).toBeVisible();
-  const cdp = await app.page.context().newCDPSession(app.page);
   const shots = process.env.ADE_ACTIVITY_SHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
   for (const [size, width, height] of [
@@ -401,7 +390,7 @@ test("Activity preserves its accessible controls with reduced motion at each ref
     ["default", 1100, 780],
     ["wide", 1440, 900],
   ] as const) {
-    await activityViewport(app.page, cdp, width, height, 2);
+    await activityViewport(app.page, width, height);
     const article = region.getByRole("article", { name: rows[0][0] });
     for (const colorScheme of ["light", "dark"] as const) {
       await paintedTheme(app.page, colorScheme);
@@ -415,9 +404,6 @@ test("Activity preserves its accessible controls with reduced motion at each ref
       }
       const accessibility = async (reducedMotion: "no-preference" | "reduce") => {
         await app.page.emulateMedia({ colorScheme, reducedMotion });
-        await expect
-          .poll(() => app.page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches))
-          .toBe(reducedMotion === "reduce");
         await checkAccessibility(app.page);
         return region.ariaSnapshot();
       };
@@ -443,7 +429,6 @@ test("Activity preserves its accessible controls with reduced motion at each ref
       }
     }
   }
-  await cdp.detach();
   await app.quit();
 });
 
@@ -456,16 +441,6 @@ test("the bell opens the oldest and newest waiting sessions and marks the remain
   const app = await launch(home);
   const { page } = app;
   const waiting = page.getByRole("list", { name: "Waiting sessions" });
-  const badge: number[] = [];
-  // Observe only the public numeric setting on the running app's own IPC. Nothing is replaced or intercepted.
-  page.on("response", (response) => {
-    const url = new URL(response.url());
-    if (url.pathname !== "/set_badge" || (url.hostname !== "ipc.localhost" && url.protocol !== "ipc:")) return;
-    const request = response.request();
-    if (request.method() !== "POST" || !response.ok()) return;
-    const value = request.postDataJSON()?.count;
-    if (Number.isSafeInteger(value)) badge.push(value);
-  });
   const show = async (count: number) => {
     const bell = page.getByRole("button", { name: `Notifications, ${count} waiting` });
     await expect(bell).toHaveText("9+");
@@ -495,14 +470,14 @@ test("the bell opens the oldest and newest waiting sessions and marks the remain
     await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", id);
     await expect(waiting).toHaveCount(0);
     await expect.poll(() => unread(home, id)).toBe(false);
-    await expect.poll(() => badge.at(-1)).toBe(count - 1);
+    await expect.poll(() => badge(page)).toBe(count - 1);
   }
   await show(102);
   await page.getByRole("button", { name: "Mark all read" }).click();
   await expect(page.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
   expect(unread(home, "job-1")).toBe(false);
   expect(unread(home, "job-102")).toBe(false);
-  await expect.poll(() => badge.at(-1)).toBe(0);
+  await expect.poll(() => badge(page)).toBe(0);
   await app.quit();
 });
 
@@ -559,9 +534,10 @@ test("BAR-26 the same result glyph appears on the row, hover card and bell", asy
   const glyph = async (target: Locator, status: string) => {
     const icon = target.locator(`.sb-glyph[data-status="${status}"]`);
     await expect(icon).toBeVisible();
-    return icon.evaluate((element) => [element.outerHTML, getComputedStyle(element.firstElementChild!).color]);
+    const { width, height } = (await icon.boundingBox())!;
+    return [await icon.getAttribute("aria-label"), width, height, await inkOf(icon)];
   };
-  const expected = new Map<string, string[]>();
+  const expected = new Map<string, unknown[]>();
   for (const id of ["idle", "failed", "done"]) {
     const row = page.locator(`[data-session="${id}"]`);
     const value = await glyph(row, id);
@@ -625,21 +601,14 @@ test("NAV-05: each finished turn of a hidden session is new text in the live reg
   const { page } = app;
   await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "active");
   const region = page.locator("[data-background-announcement]");
-  await region.evaluate((element) => {
-    const added: string[] = [];
-    Object.assign(window, { added });
-    new MutationObserver((changes) => {
-      for (const { addedNodes } of changes)
-        for (const node of addedNodes) if (node instanceof HTMLElement) added.push(node.textContent ?? "");
-    }).observe(element, { childList: true });
-  });
-  const added = () => page.evaluate(() => (window as unknown as { added: string[] }).added);
+  const { said, stop } = heard(region);
   const finished = "HIDDEN: Finished";
   const repeated = finished + "\u00a0";
   for (const words of [[finished], [finished, repeated], [finished, repeated, finished]]) {
     await invoke(page, "send_prompt", { id: "hidden", text: "Check this", attachments: [] });
-    await expect.poll(added).toEqual(words);
+    await expect.poll(() => said).toEqual(words);
   }
+  await stop();
   await app.quit();
 });
 

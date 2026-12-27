@@ -1,4 +1,4 @@
-//! Terminals on a PTY in Rust, drawn by xterm.js in the page (#495). Output goes to the page as raw bytes, at most
+//! Terminals on a PTY in Rust, drawn by the window, and by xterm.js on the phone page (#495). Output goes to the window as raw bytes, at most
 //! one Channel message per frame.
 
 use std::collections::HashMap;
@@ -181,6 +181,12 @@ pub struct History {
     tab: String,
     /// Whether the first message of the output is what the tab kept, empty for a new one.
     restore: bool,
+}
+
+impl History {
+    pub fn new(tab: String, restore: bool) -> Self {
+        Self { tab, restore }
+    }
 }
 
 const HISTORY_DIR: &str = "terminal-tabs";

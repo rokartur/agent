@@ -155,6 +155,14 @@ impl Node {
         }
     }
 
+    fn sizes(&self, split: Id) -> Option<&[u32]> {
+        match self {
+            Node::Split { id, sizes, .. } if *id == split => Some(sizes),
+            Node::Split { children, .. } => children.iter().find_map(|child| child.sizes(split)),
+            Node::Group(_) => None,
+        }
+    }
+
     /// Without its empty groups; a split left with one child is that child.
     fn pruned(self) -> Option<Node> {
         match self {
@@ -532,6 +540,11 @@ impl Panes {
         let Some((region, shown)) = self.group_of(&key) else { return self.restore(tab, None) };
         let front = self.activate(shown.id, shown.position(&key).unwrap_or_default());
         if region == Region::Center { front } else { front.open_dock(region, true) }
+    }
+
+    /// The shares of the children of a split.
+    pub fn sizes(&self, split: Id) -> Option<&[u32]> {
+        self.roots().find_map(|(_, node)| node.sizes(split))
     }
 
     pub fn resize(&self, split: Id, sizes: &[u32]) -> Panes {

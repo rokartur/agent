@@ -126,7 +126,8 @@ impl RenderOnce for Input {
             .disabled(self.field.disabled)
             .readonly(self.field.read_only)
             .aria_label(self.field.label.clone())
-            .when_some(self.content, |inside, content| inside.content_type(content));
+            .when_some(self.content, |inside, content| inside.content_type(content))
+            .when(self.numbers.is_some(), |inside| inside.role(gpui_kit::Role::NumberInput));
         let edges = Edges { left: px(12.), right: px(12.), ..Edges::default() };
         let style = inner_style(&self.field, edges, cx);
         inside.style().refine(&style);
@@ -143,13 +144,8 @@ impl RenderOnce for Input {
             }
         };
         let (up, down) = (keys(true), keys(false));
-        let inside = div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .capture_action(move |_: &kit::MoveUp, window, cx| up(window, cx))
-            .capture_action(move |_: &kit::MoveDown, window, cx| down(window, cx))
-            .child(inside);
+        let inside =
+            div().flex().flex_1().min_w_0().capture_action(move |_: &kit::MoveUp, window, cx| up(window, cx)).capture_action(move |_: &kit::MoveDown, window, cx| down(window, cx)).child(inside);
         frame(self.state.entity_id(), self.field, &focus, 32., inside, window, cx)
     }
 }
@@ -171,7 +167,7 @@ pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32
     let look = look(cx);
     let invalid = field.invalid || field.error.is_some();
     let focused = focus.is_focused(window) && !field.disabled;
-    let corners = field.style.corner_radii.top_left.map_or(radius::CONTROL, |corner| corner.to_pixels(window.rem_size()));
+    let corners = field.style.corner_radii.top_left.map_or(radius::CONTROL.into(), |corner| corner.to_pixels(window.rem_size()));
     let border = match (invalid, focused) {
         (true, _) => look.danger,
         (false, true) => look.ring,
@@ -199,8 +195,15 @@ pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32
         text(div(), 500, 14., 20.).id("label").mb(px(6.)).on_click(move |_, window, cx| focus.focus(window, cx)).child(field.label)
     });
     let message = |line: SharedString, color| text(div(), 400, 12., 16.).pt(px(8.)).text_color(color).child(line);
+    // The kit's own field says none of these, so an end to end test hears them of the box around it.
+    let said = field.error.clone().or_else(|| field.description.clone()).unwrap_or_default();
     div()
         .id(("text-field", id))
+        .data("field", "")
+        .data("aria-invalid", invalid)
+        .data("aria-disabled", field.disabled)
+        .data("description", said)
+        .data("aria-readonly", field.read_only)
         .flex()
         .flex_col()
         .min_w_0()

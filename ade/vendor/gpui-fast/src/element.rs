@@ -116,6 +116,13 @@ pub trait Element: 'static + Sized {
         None
     }
 
+    /// Agent's change: what the end to end tests know this element by, see [`InteractiveElement::data`].
+    ///
+    /// [`InteractiveElement::data`]: crate::InteractiveElement::data
+    fn inspected_data(&self) -> &[(&'static str, String)] {
+        &[]
+    }
+
     /// Write accessibility properties to the given node.
     /// Called only when `a11y_role()` returns `Some`.
     ///
@@ -491,6 +498,20 @@ impl<E: Element> Drawable<E> {
                     }
                 }
 
+                // Agent's change: for the end to end tests, see `window/inspected.rs`.
+                let role = window.inspection.on.then(|| self.element.a11y_role());
+                let inspected = role.flatten().is_some()
+                    || (role.is_some() && (global_id.is_some() || !self.element.inspected_data().is_empty()));
+                if inspected {
+                    let node = role.flatten().map(|role| {
+                        let mut node = accesskit::Node::new(role);
+                        self.element.write_a11y_info(&mut node);
+                        node
+                    });
+                    let id = self.element.id().map(|id| id.to_string());
+                    window.inspection_opens(id, node, self.element.inspected_data().to_vec(), bounds);
+                }
+
                 let node_id = window.next_frame.dispatch_tree.push_node();
                 let scope = crate::fast::layout_key::enter_prepaint_scope(window, fast_layout_key);
                 let mut prepaint = self.element.prepaint(
@@ -503,6 +524,9 @@ impl<E: Element> Drawable<E> {
                 );
                 crate::fast::layout_key::exit_prepaint_scope(window, scope);
                 window.next_frame.dispatch_tree.pop_node();
+                if inspected {
+                    window.inspection_closes();
+                }
 
                 if pushed_a11y_node {
                     if let Some(global_id) = global_id.as_ref() {
@@ -650,7 +674,9 @@ impl<E: Element> Drawable<E> {
             | ElementDrawPhase::Painted => panic!("cannot measure after painting"),
         };
 
-        window.layout_bounds(layout_id).size
+        // Agent's change: the exact size, so rows of a list add up as they do in a browser.
+        window.layout_bounds(layout_id);
+        window.exact_bounds.size
     }
 }
 

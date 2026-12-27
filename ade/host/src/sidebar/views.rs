@@ -1,4 +1,4 @@
-//! The sidebar's T3 Code views: the device's sidebar preferences and each session's sidebar state, which the page
+//! The sidebar's T3 Code views: the device's sidebar preferences and each session's sidebar state, which the window
 //! partitions into T3's sections and shelves (`ade/web/src/sidebar-model.ts`). A session keeps what T3 has per thread
 //! and ADE's record has no field for (snooze time, settle time, group, tags, auto-settle opt-out) in its `sidebar`
 //! extension, which `SessionMeta::extra` carries through every rewrite of the record. Preferences live under
@@ -25,7 +25,7 @@ const AUTO_SETTLE_FILE: &str = "sidebar-auto-settle-since.json";
 /// The first line of a draft the row shows, in characters.
 const PREVIEW: usize = 200;
 
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 pub struct ViewsState {
     /// The device's `sidebar` object, unknown keys too.
     pub prefs: Value,
@@ -34,7 +34,7 @@ pub struct ViewsState {
     pub scratch: String,
 }
 
-#[derive(Debug, Serialize, PartialEq, specta::Type)]
+#[derive(Clone, Debug, Serialize, PartialEq, specta::Type)]
 pub struct SessionView {
     pub id: String,
     pub updated: u64,
@@ -52,7 +52,7 @@ pub struct SessionView {
     pub links: Vec<(String, u64)>,
     /// The machine an attached session runs on; None on this one.
     pub host: Option<String>,
-    /// Filled by the page from `sessions`, which reads the branch.
+    /// Filled by the window from `sessions`, which reads the branch.
     pub branch: Option<String>,
     pub preview: String,
     /// The whole unsent draft and its attachments, so a discarded draft can come back with Undo.

@@ -1,11 +1,11 @@
 //! The application menu, after T3 Code's `apps/desktop/src/window/DesktopApplicationMenu.ts` at 3f4e5a2: the same
-//! menus, items, order and accelerators, with "T3 Code" read as the app's own name.
+//! menus, items, order and accelerators, with "T3 Code" read as the app's own name, but for its custom frontend.
 //!
 //! Its hidden duplicates (the extra zoom accelerators) are the window's own keys, and it has no developer tools: the
 //! interface is no web page.
 
 use serde::{Deserialize, Serialize};
-/// What a menu item of ours does. The page asks for the same things by name (`desktop_menu_action`).
+/// What a menu item of ours does. The window asks for the same things by name (`desktop_menu_action`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "kebab-case")]
 pub enum Action {
@@ -21,12 +21,12 @@ pub enum Action {
     Delete,
     SelectAll,
     PasteAsText,
-    /// Asks the page to save what it holds, then reloads; reloads anyway when the page does not answer.
+    /// Asks the window to save what it holds, then reloads; reloads anyway when the window does not answer.
     Reload,
     ForceReload,
-    /// The page takes the reload from here: it saves what it holds first, and stays when that fails.
+    /// The window takes the reload from here: it saves what it holds first, and stays when that fails.
     ReloadHeld,
-    /// The page saved what it holds: reload at once.
+    /// The window saved what it holds: reload at once.
     ReloadNow,
     ForceReloadNow,
     CustomFrontend,
@@ -66,7 +66,7 @@ impl Action {
         Action::Minimize,
     ];
 
-    /// The name the page uses, which is also how serde writes the action.
+    /// The name the window uses, which is also how serde writes the action.
     pub fn name(self) -> &'static str {
         match self {
             Action::Settings => "settings",
@@ -124,7 +124,7 @@ impl Platform {
         }
     }
 
-    /// The platform a name stands for; the test harness shows the page another one than the app runs on.
+    /// The platform a name stands for; the test harness shows the window another one than the app runs on.
     pub fn named(name: &str) -> Option<Platform> {
         [Platform::Macos, Platform::Windows, Platform::Linux].into_iter().find(|platform| platform.name() == name)
     }
@@ -165,8 +165,6 @@ pub enum Item {
         text: String,
         accelerator: Option<&'static str>,
     },
-    /// A row that only says something.
-    Label(String),
     Submenu {
         text: String,
         items: Vec<Item>,
@@ -183,10 +181,6 @@ pub struct Top {
 /// What the menu depends on besides the platform.
 pub struct Shown<'a> {
     pub app: &'a str,
-    /// The saved custom frontend's folder or address, and whether the window uses it now.
-    pub frontend: Option<(&'a str, bool)>,
-    /// A development run loads the frontend of its own dev server, so "bundled" would be the wrong word.
-    pub development: bool,
 }
 
 fn action(action: Action, text: &str, accelerator: Option<&'static str>) -> Item {
@@ -225,7 +219,7 @@ pub fn template(platform: Platform, shown: &Shown) -> Vec<Top> {
     if !mac {
         file.extend([action(Action::Settings, "Settings...", Some("CmdOrCtrl+,")), Item::Separator]);
     }
-    // Cmd/Ctrl+W belongs to the page's tab close; it must never close the window.
+    // Cmd/Ctrl+W closes a tab of the window; it must never close the window itself.
     file.push(match platform {
         Platform::Macos => action(Action::CloseWindow, "Close Window", None),
         Platform::Windows => action(Action::Quit, "Exit", None),
@@ -233,8 +227,8 @@ pub fn template(platform: Platform, shown: &Shown) -> Vec<Top> {
     });
     menus.push(Top { text: "File".into(), items: file });
 
-    // The OS's own editing items reach Chromium through the responder chain on macOS. Elsewhere `muda` has none
-    // that reach a web view, so the same commands go to the focused frame; their keys are Chromium's own, shown here.
+    // On macOS the OS's own editing items act on what has the focus, a web view included. Elsewhere there are none, so
+    // the same commands are the app's own; their keys are the ones the fields and the pages know, shown here.
     let mut edit = if mac {
         vec![native(Native::Undo, "Undo"), native(Native::Redo, "Redo"), Item::Separator, native(Native::Cut, "Cut"), native(Native::Copy, "Copy"), native(Native::Paste, "Paste")]
     } else {
@@ -258,14 +252,6 @@ pub fn template(platform: Platform, shown: &Shown) -> Vec<Top> {
     menus.push(Top { text: "Edit".into(), items: edit });
 
     let mut view = vec![action(Action::Reload, "Reload", Some("CmdOrCtrl+R")), action(Action::ForceReload, "Force Reload", Some("Shift+CmdOrCtrl+R"))];
-    view.push(action(Action::CustomFrontend, "Use Custom Frontend…", None));
-    if let Some((source, active)) = shown.frontend {
-        view.push(Item::Label(source.into()));
-        if !active {
-            view.push(Item::Label("Saved frontend unavailable".into()));
-        }
-        view.push(action(Action::RestoreFrontend, if shown.development { "Restore Default Frontend" } else { "Restore Bundled Frontend" }, None));
-    }
     view.extend([
         Item::Separator,
         action(Action::ZoomReset, "Actual Size", Some("CmdOrCtrl+0")),
@@ -287,19 +273,28 @@ pub fn template(platform: Platform, shown: &Shown) -> Vec<Top> {
     menus
 }
 
-/// The template as lines, one per row: `View › Zoom In [CmdOrCtrl+=]`.
-pub fn outline(menus: &[Top]) -> Vec<String> {
-    fn rows(path: &str, items: &[Item], lines: &mut Vec<String>) {
+/// The template as lines, one per row: `View › Zoom In`.
+pub fn texts(menus: &[Top]) -> Vec<String> {
+    lines(menus, false)
+}
+
+/// The same with the keys, `View › Zoom In [CmdOrCtrl+=]`.
+#[cfg(test)]
+fn outline(menus: &[Top]) -> Vec<String> {
+    lines(menus, true)
+}
+
+fn lines(menus: &[Top], keys: bool) -> Vec<String> {
+    fn rows(path: &str, items: &[Item], keys: bool, lines: &mut Vec<String>) {
         for item in items {
             match item {
                 Item::Separator => lines.push(format!("{path} › ---")),
                 Item::Native { text, .. } => lines.push(format!("{path} › {text}")),
-                Item::Action { text, accelerator: Some(accelerator), .. } => lines.push(format!("{path} › {text} [{accelerator}]")),
-                Item::Action { text, accelerator: None, .. } => lines.push(format!("{path} › {text}")),
-                Item::Label(text) => lines.push(format!("{path} › ({text})")),
+                Item::Action { text, accelerator: Some(accelerator), .. } if keys => lines.push(format!("{path} › {text} [{accelerator}]")),
+                Item::Action { text, .. } => lines.push(format!("{path} › {text}")),
                 Item::Submenu { text, items } => {
                     lines.push(format!("{path} › {text}"));
-                    rows(&format!("{path} › {text}"), items, lines);
+                    rows(&format!("{path} › {text}"), items, keys, lines);
                 }
             }
         }
@@ -307,7 +302,7 @@ pub fn outline(menus: &[Top]) -> Vec<String> {
     let mut lines = Vec::new();
     for menu in menus {
         lines.push(menu.text.clone());
-        rows(&menu.text, &menu.items, &mut lines);
+        rows(&menu.text, &menu.items, keys, &mut lines);
     }
     lines
 }
@@ -353,7 +348,6 @@ fn labelled_item(item: Item, labels: &Labels) -> Item {
     match item {
         Item::Native { role, text } => Item::Native { role, text: labels.native(role, &text) },
         Item::Action { action, text, accelerator } => Item::Action { action, text: labels.get(&text).into(), accelerator },
-        Item::Label(text) if text == "Saved frontend unavailable" => Item::Label(labels.get(&text).into()),
         Item::Submenu { text, items } => Item::Submenu { text: labels.get(&text).into(), items: items.into_iter().map(|item| labelled_item(item, labels)).collect() },
         item => item,
     }
@@ -370,7 +364,7 @@ mod tests {
     use super::*;
 
     fn shown() -> Shown<'static> {
-        Shown { app: "Agent", frontend: None, development: false }
+        Shown { app: "Agent" }
     }
 
     #[test]
@@ -492,23 +486,6 @@ mod tests {
     }
 
     #[test]
-    fn the_view_menu_shows_the_saved_frontend() {
-        let view = |frontend, development| {
-            let menus = template(Platform::Macos, &Shown { app: "Agent", frontend, development });
-            let lines = outline(&menus);
-            let from = lines.iter().position(|line| line == "View › Use Custom Frontend…").unwrap();
-            lines[from..from + 5].to_vec()
-        };
-        assert_eq!(view(None, false)[1], "View › ---");
-        assert_eq!(view(Some(("http://127.0.0.1:5173", true)), false)[..4], ["View › Use Custom Frontend…", "View › (http://127.0.0.1:5173)", "View › Restore Bundled Frontend", "View › ---"]);
-        assert_eq!(
-            view(Some(("/work/R&D/dist", false)), false),
-            ["View › Use Custom Frontend…", "View › (/work/R&D/dist)", "View › (Saved frontend unavailable)", "View › Restore Bundled Frontend", "View › ---"]
-        );
-        assert_eq!(view(Some(("/work/dist", true)), true)[2], "View › Restore Default Frontend");
-    }
-
-    #[test]
     fn every_action_has_one_name() {
         for action in Action::ALL {
             assert_eq!(serde_json::to_value(action).unwrap(), action.name(), "the page and the menu use one name");
@@ -529,7 +506,7 @@ mod tests {
         const KEYS: [&str; 16] = [",", "=", "-", "0", "A", "C", "F", "I", "R", "V", "W", "X", "Y", "Z", "F11", "+"];
         let mut seen = 0;
         for platform in [Platform::Macos, Platform::Windows, Platform::Linux] {
-            for line in outline(&template(platform, &Shown { app: "Agent", frontend: Some(("x", false)), development: true })) {
+            for line in outline(&template(platform, &Shown { app: "Agent" })) {
                 let Some(accelerator) = line.strip_suffix(']').and_then(|line| line.rsplit_once(" [")).map(|(_, accelerator)| accelerator) else { continue };
                 let (modifiers, key) = accelerator.rsplit_once('+').unwrap_or(("", accelerator));
                 assert!(KEYS.contains(&key.to_uppercase().as_str()), "{line}");

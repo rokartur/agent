@@ -1,4 +1,4 @@
-//! Device-wide session defaults. The webview gets account names and Headroom variable names, never values.
+//! Device-wide session defaults. The window gets account names and Headroom variable names, never values.
 use super::{EFFORTS, files, visible};
 use serde::Serialize;
 use serde_json::{Map, Value, json};

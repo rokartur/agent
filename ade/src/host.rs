@@ -61,11 +61,15 @@ pub fn install(app: AppHandle, requests: async_channel::Receiver<Request>, cx: &
     .detach();
     cx.on_system_notification_response(|response, cx| notice::clicked(&crate::host::app(cx), &response.tag));
     cx.on_app_quit(|cx| {
-        ade_host::stop(&crate::host::app(cx));
+        if runs(cx) {
+            ade_host::stop(&crate::host::app(cx));
+        }
         async {}
     })
     .detach();
     bind_menu(cx);
+    #[cfg(all(target_os = "macos", not(test)))]
+    answer_termination(cx);
 }
 
 /// Calls `heard` with the payload of each event `name` of the host for this window. One that `T` cannot read is said
@@ -168,6 +172,14 @@ pub fn caller(window: &Window, cx: &App) -> ade_host::shell::Window {
     app(cx).caller(&label(window, cx))
 }
 
+/// The labels of the open windows, the main one first.
+#[cfg(feature = "driver")]
+pub fn labels(cx: &App) -> Vec<String> {
+    let mut labels: Vec<String> = cx.global::<Shared>().0.read(cx).windows.keys().cloned().collect();
+    labels.sort_by_key(|label| (label != "main", label.clone()));
+    labels
+}
+
 pub fn window(label: &str, cx: &App) -> Option<AnyWindowHandle> {
     cx.global::<Shared>().0.read(cx).windows.get(label).copied()
 }
@@ -187,7 +199,7 @@ fn serve(request: Request, cx: &mut App) {
                 let _ = handle.update(cx, |_, window, cx| perform(act, window, cx));
             });
         }
-        Request::Badge(count) => set_badge(count),
+        Request::Badge(count) => crate::badge::set(count, cx),
         Request::Notify { key, title, body } => {
             #[cfg(all(target_os = "macos", not(test)))]
             ade_core::badge::allow();
@@ -197,14 +209,9 @@ fn serve(request: Request, cx: &mut App) {
         Request::Pick { folder, start, answer, .. } => {
             // shortcut: gpui's chooser opens where the last one was; pass `start` once it takes a folder.
             let _ = start;
-            let picked = cx.prompt_for_paths(PathPromptOptions { files: !folder, directories: folder, multiple: false, prompt: None });
+            let picked = choose(PathPromptOptions { files: !folder, directories: folder, multiple: false, prompt: None }, cx);
             cx.background_spawn(async move {
-                let picked = match picked.await {
-                    Ok(Ok(paths)) => Ok(paths.and_then(|paths| paths.into_iter().next())),
-                    Ok(Err(error)) => Err(error.to_string()),
-                    Err(_) => Ok(None),
-                };
-                let _ = answer.send(picked).await;
+                let _ = answer.send(picked.await.map(|paths| paths.into_iter().next())).await;
             })
             .detach();
         }
@@ -212,16 +219,38 @@ fn serve(request: Request, cx: &mut App) {
         Request::View(label, act) => crate::pages::act(&label, act, cx),
         Request::ForgetProfile(folder) => crate::pages::forget_profile(&folder),
         Request::Exit(code) => {
-            let shell = cx.global::<Shared>().0.clone();
-            shell.update(cx, |shell, _| shell.leaving = true);
             if code == 0 {
-                cx.quit();
+                end(cx);
             } else {
                 ade_host::stop(&app(cx));
                 std::process::exit(code);
             }
         }
     }
+}
+
+/// The files the end to end tests choose next, in place of the system's chooser.
+#[cfg(feature = "driver")]
+#[derive(Default)]
+pub struct Chosen(pub Option<Vec<std::path::PathBuf>>);
+
+#[cfg(feature = "driver")]
+impl Global for Chosen {}
+
+/// What was picked in the system's chooser of files or folders; nothing when it was cancelled.
+pub fn choose(options: PathPromptOptions, cx: &mut App) -> Task<Result<Vec<std::path::PathBuf>, String>> {
+    #[cfg(feature = "driver")]
+    if let Some(chosen) = cx.default_global::<Chosen>().0.take() {
+        return Task::ready(Ok(chosen));
+    }
+    let picked = cx.prompt_for_paths(options);
+    cx.background_spawn(async move {
+        match picked.await {
+            Ok(Ok(paths)) => Ok(paths.unwrap_or_default()),
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(_) => Ok(Vec::new()),
+        }
+    })
 }
 
 /// The size of the whole interface, set by the View menu; `look` multiplies it into the rem.
@@ -271,17 +300,7 @@ fn edit_action(edit: Edit) -> Box<dyn Action> {
     }
 }
 
-#[cfg(all(target_os = "macos", not(test)))]
-fn set_badge(count: Option<u32>) {
-    let app = objc2_app_kit::NSApplication::sharedApplication(objc2_foundation::MainThreadMarker::new().expect("gpui runs on the main thread"));
-    let label = count.filter(|count| *count > 0).map(|count| objc2_foundation::NSString::from_str(&count.to_string()));
-    app.dockTile().setBadgeLabel(label.as_deref());
-}
-
-#[cfg(not(all(target_os = "macos", not(test))))]
-fn set_badge(_: Option<u32>) {}
-
-/// Tauri's accelerator, `CmdOrCtrl+Shift+V`, as gpui writes a keystroke.
+/// An accelerator of the host's menu, `CmdOrCtrl+Shift+V`, as gpui writes a keystroke.
 fn keystroke(accelerator: &str) -> String {
     let parts: Vec<String> = accelerator
         .split('+')
@@ -300,7 +319,6 @@ fn menu_items(items: Vec<Item>, shown: &mut Vec<(String, Box<dyn Action>)>, cx: 
         .map(|item| match item {
             Item::Separator => MenuItem::Separator,
             Item::Submenu { text, items } => MenuItem::submenu(Menu::new(text).items(menu_items(items, shown, cx))),
-            Item::Label(text) => MenuItem::action(text, gpui_kit::NoAction).disabled(true),
             Item::Action { action, text, accelerator } => {
                 let chosen = MenuItemChosen(action.name().into());
                 let key = match keys::menu_command(action.name()) {
@@ -406,25 +424,88 @@ fn about() {
 #[cfg(not(target_os = "macos"))]
 fn about() {}
 
-/// Quits, unless a turn runs: then the main window asks first, with the overlay of `ui::quit`.
+/// Whether the host started: over a store it cannot read only the recovery window opens.
+fn runs(cx: &App) -> bool {
+    app(cx).try_state::<ade_host::Launch>().is_some()
+}
+
+/// The app ends now, whatever is open or not saved.
+pub fn end(cx: &mut App) {
+    let shell = cx.global::<Shared>().0.clone();
+    shell.update(cx, |shell, _| shell.leaving = true);
+    ade_host::window::exiting();
+    cx.quit();
+}
+
+/// Quits once what the user wrote is saved. While a turn runs the main window asks first, with the overlay of `ui::quit`.
 pub fn quit(cx: &mut App) {
-    match ade_host::quitting(&app(cx)) {
-        ade_host::Leave::Now | ade_host::Leave::Hide => cx.quit(),
-        ade_host::Leave::Ask => {
-            let _ = app(cx).emit_to("main", "quit", ());
+    if !runs(cx) || window("main", cx).is_none() {
+        return end(cx);
+    }
+    let asks = ade_host::quitting(&app(cx)) == ade_host::Leave::Ask;
+    let _ = app(cx).emit_to("main", if asks { "quit" } else { "quit-menu" }, ());
+}
+
+/// The Dock, a logout or another app asks this one to end: whether it may at once. Else it asks its user or saves
+/// first, and ends by itself.
+#[cfg(target_os = "macos")]
+fn may_end(cx: &mut App) -> bool {
+    if cx.global::<Shared>().0.read(cx).leaving || !runs(cx) || window("main", cx).is_none() {
+        return true;
+    }
+    if !crate::ui::drafts::pending(cx) && !ade_host::window::working(app(cx).state()) && crate::ui::settings::memory::can_leave(cx) {
+        ade_host::window::exiting();
+        return true;
+    }
+    quit(cx);
+    false
+}
+
+/// gpui's delegate has no `applicationShouldTerminate:`, so AppKit would end the app without a question.
+#[cfg(all(target_os = "macos", not(test)))]
+fn answer_termination(cx: &App) {
+    use std::cell::OnceCell;
+
+    use objc2::ffi::class_addMethod;
+    use objc2::runtime::{AnyObject, Imp, Sel};
+    use objc2::{msg_send, sel};
+    thread_local!(static APP: OnceCell<gpui_kit::AsyncApp> = const { OnceCell::new() });
+    extern "C-unwind" fn should_terminate(_: &AnyObject, _: Sel, _: *mut AnyObject) -> usize {
+        // NSTerminateNow is 1, NSTerminateCancel 0.
+        APP.with(|app| app.get().is_none_or(|app| app.clone().update(may_end))) as usize
+    }
+    APP.with(|app| drop(app.set(cx.to_async())));
+    let application = objc2_app_kit::NSApplication::sharedApplication(objc2_foundation::MainThreadMarker::new().expect("gpui runs on the main thread"));
+    // SAFETY: the method has the signature AppKit calls it with (an NSUInteger for the sender), and is added to the class
+    // of gpui's delegate on the thread that calls it.
+    unsafe {
+        let delegate: *mut AnyObject = msg_send![&application, delegate];
+        if let Some(delegate) = delegate.as_ref() {
+            let class = std::ptr::from_ref(delegate.class()).cast_mut();
+            let method: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> usize = should_terminate;
+            class_addMethod(class, sel!(applicationShouldTerminate:), std::mem::transmute::<_, Imp>(method), c"Q@:@".as_ptr());
         }
     }
 }
 
+/// What the window's close button does.
+#[cfg(feature = "driver")]
+pub fn press_close(label: &str, window: &mut Window, cx: &mut App) {
+    if may_close(label, window, cx) {
+        window.remove_window();
+    }
+}
+
 /// The user closes `window`: whether it may go. A main window whose work goes on only hides.
-fn may_close(label: &str, window: &mut Window, cx: &mut App) -> bool {
+pub fn may_close(label: &str, window: &mut Window, cx: &mut App) -> bool {
     if label != "main" || cx.global::<Shared>().0.read(cx).leaving {
         return true;
     }
     match ade_host::closing(&app(cx)) {
+        // The window goes with the app, once what it holds is saved.
         ade_host::Leave::Now => {
-            cx.quit();
-            true
+            quit(cx);
+            false
         }
         ade_host::Leave::Hide => {
             perform(WindowAct::Hide, window, cx);

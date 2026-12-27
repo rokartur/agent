@@ -3,8 +3,8 @@
 //! message text is read, and what no file states stays unknown instead of being filled in: a request without a billed
 //! cost or a catalog price is counted as unpriced, never as free.
 //!
-//! The page sends the bucket edges, because the browser knows the user's time zone and its DST (`Intl`); the buckets
-//! are `[edges[i], edges[i + 1])`.
+//! The window sends the bucket edges, cut in the user's time zone with its DST; the buckets are
+//! `[edges[i], edges[i + 1])`.
 
 mod access;
 mod claude;
@@ -16,8 +16,7 @@ pub(crate) use files::rfc3339_ms;
 pub mod credits;
 pub mod quota;
 
-use access::UsageAgent;
-pub use access::{UsageAccess, UsageAccessInput};
+pub use access::{UsageAccess, UsageAccessAgent, UsageAccessChoice, UsageAccessInput, UsageAccessState, UsageAgent};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, BufReader};
@@ -54,10 +53,10 @@ pub struct UsageSummaryInput {
 #[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomPrice {
-    input: f64,
-    output: f64,
-    cache_read: f64,
-    cache_write: f64,
+    pub input: f64,
+    pub output: f64,
+    pub cache_read: f64,
+    pub cache_write: f64,
 }
 
 impl CustomPrice {
@@ -122,9 +121,9 @@ impl UsageTokens {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, specta::Type)]
 pub struct UsageBucket {
-    /// The bucket's position in the edges the page sent.
+    /// The bucket's position in the edges the window sent.
     pub index: u32,
     pub provider: String,
     pub model: String,
@@ -1184,7 +1183,7 @@ fn root(store: &Mutex<Store>) -> PathBuf {
     store.lock().unwrap().root.clone()
 }
 
-/// Which agents' own history the user allowed the page to read. Opens nothing but the answers' file.
+/// Which agents' own history the user allowed the window to read. Opens nothing but the answers' file.
 pub async fn usage_access(store: State<'_, Mutex<Store>>) -> Result<UsageAccess, String> {
     let root = root(&store);
     crate::shell::task::spawn_blocking(move || access::read(&root)).await.map_err(|error| format!("Reading usage access stopped early ({error}). Nothing was changed. Try again."))

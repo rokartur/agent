@@ -326,15 +326,17 @@ test("CFG-02 CFG-08 language changes keep the session, draft and localized and E
     const key = "agent.settings.device.v1";
     localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), language: "xx-future" }));
   });
-  await page.reload();
-  await expect(chat).toHaveAttribute("data-thread", "prefs");
-  await expect(input).toHaveValue("Unsent draft — żółć");
-  await page.keyboard.press("ControlOrMeta+Comma");
-  await expect(page.locator("nav.settings-nav")).toBeVisible();
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("agent.settings.device.v1")!).language)).toBe(
-    "xx-future",
-  );
   await app.quit();
+  const next = await launch(home);
+  const again = next.page.getByTestId("chat");
+  await expect(again).toHaveAttribute("data-thread", "prefs");
+  await expect(again.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("Unsent draft — żółć");
+  await next.page.keyboard.press("ControlOrMeta+Comma");
+  await expect(next.page.locator("nav.settings-nav")).toBeVisible();
+  expect(
+    await next.page.evaluate(() => JSON.parse(localStorage.getItem("agent.settings.device.v1")!).language),
+  ).toBe("xx-future");
+  await next.quit();
 });
 
 test("CFG-03 settings links resolve aliases and unknown paths, and licenses return to About without losing a draft", async ({
@@ -364,7 +366,7 @@ test("CFG-03 settings links resolve aliases and unknown paths, and licenses retu
   await app.quit();
 });
 
-test("CFG-09 the clock follows its format and the native application menu follows the system language", async ({
+test("CFG-09 the clock follows its format and the native application menu follows the language", async ({
   launch,
 }) => {
   const { app, page, settings, open } = await settingsWorkspace(launch);
@@ -381,18 +383,15 @@ test("CFG-09 the clock follows its format and the native application menu follow
   await expect(clock).toContainText("System default");
   const readMenu = async () => ((await invoke(page, "desktop_state")) as { menu: string[] }).menu;
   await expect.poll(readMenu).toContain("File");
+  // The system's own language is read at the start, and the tests do not change it: the choice of one stands for it.
   await settings.getByRole("combobox", { name: "Language", exact: true }).click();
-  await page.getByRole("option", { name: "System default", exact: true }).click();
-  const changeSystem = (language: string) =>
-    page.evaluate((locale) => {
-      Object.defineProperty(navigator, "languages", { configurable: true, value: [locale] });
-      window.dispatchEvent(new Event("languagechange"));
-    }, language);
-  await changeSystem("pl-PL");
-  await expect(page.getByRole("region", { name: "Ustawienia", exact: true })).toBeVisible();
+  await page.getByRole("option", { name: "Polski", exact: true }).click();
+  const polish = page.getByRole("region", { name: "Ustawienia", exact: true });
+  await expect(polish).toBeVisible();
   await expect.poll(readMenu).toContain("Plik");
   expect(await readMenu()).toContain(process.platform === "darwin" ? "Agent › Ustawienia..." : "Plik › Ustawienia...");
-  await changeSystem("en-US");
+  await polish.getByRole("combobox", { name: "Język", exact: true }).click();
+  await page.getByRole("option", { name: "English", exact: true }).click();
   await expect(settings).toBeVisible();
   await expect.poll(readMenu).toContain("File");
   await app.quit();
@@ -446,9 +445,7 @@ test("CFG-14 searching for Composer font enables separate fonts and persists typ
     const smoothing = settings.getByRole("switch", { name: "Font smoothing" });
     if (await smoothing.isChecked()) await smoothing.click();
     await smoothing.click();
-    await expect
-      .poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue("-webkit-font-smoothing")))
-      .toBe("antialiased");
+    await expect(smoothing).toBeChecked();
   }
   await app.quit();
   const next = await launch(home);

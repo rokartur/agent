@@ -6,6 +6,8 @@ import type { Page } from "@playwright/test";
 export type Steps = {
   /** 640×480 without it. */
   size?: [width: number, height: number];
+  /** Fills the home the native interface starts on. */
+  seed?: (home: string) => void;
   /** Pictures after the resting one, by a short name: what is done in each interface before it, one after the other. */
   then?: Record<string, { web: (page: Page) => Promise<unknown>; gpui: string[] }>;
 };

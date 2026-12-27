@@ -72,7 +72,7 @@ const ROLES: [&str; 18] = [
     "update",
 ];
 
-#[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct PublishedTheme {
     pub id: String,
     /// The file as written.
@@ -196,8 +196,8 @@ fn after_string(text: &str) -> &str {
     ""
 }
 
-/// Whether this CSS could load a file. It is there to say so early: escapes can get past it, and what a window applies
-/// is cleaned by `appearance-css.ts`, whatever is in the file.
+/// Whether this CSS could load a file. It is there to say so early: escapes can get past it, and a window
+/// cleans what it applies, whatever is in the file.
 fn loads_files(css: &str) -> bool {
     let css = css.to_ascii_lowercase();
     let (mut rest, mut code) = (css.as_str(), String::new());
@@ -526,32 +526,35 @@ pub fn for_agent(root: &Path, id: Option<&str>) -> Result<serde_json::Map<String
 
 /// What an agent needs to restyle the app; `agent_theme_read` returns it.
 fn guide() -> String {
-    let hooks: String = HOOKS.iter().map(|(selector, styles)| format!("\n- {selector}: {styles}")).collect();
     format!(
         r##"A theme file is JSON with "name", "appearance" ("light" or "dark") and colors. "canvas" and "accent" (hex) make a full palette. "colors" sets single roles over it, and "variants.light" or "variants.dark" gives the colors of the other appearance. Colors are literal: hex, rgb(), oklch() and the like. Prefer colors over CSS.
 Roles: {}.
 
-"css" applies after the app's styles, once the person turns on Allow custom CSS in Settings, Appearance; until then only the colors show, so tell them. Use :root[data-theme=dark] or :root[data-theme=light] for one appearance. It cannot load files: no @import, no image-set(), and url() only with data: or #id. It holds {} KiB, and it is paused while Agent asks the person something.
-For a background image, copy a JPEG, PNG or WebP file of up to 16 MB to <themesDir>/<themeId>.jpg (or .png, .webp), beside the theme file. CSS shows it with var(--theme-background-image), such as `.chat-body {{ background: var(--theme-background-image) center / cover no-repeat; }}`. Delete the file to remove it.
-If a rule has no effect, the app's own rule is more specific: add !important. Terminal text and code follow the colors, not the CSS.
-
-Stable selectors (other class names change between releases):{hooks}
+"css" sets variables of the interface, once the person turns on Allow custom CSS in Settings, Appearance; until then only the colors show, so tell them. Agent draws its interface itself, so only what the root sets applies: rules for :root, html, body or *, also as :root[data-theme=dark] or :root[data-theme=light] for one appearance, and in @media (prefers-color-scheme), (prefers-contrast) or (prefers-reduced-motion). There it reads variables, which may name each other with var(), plus font-family and font-size. Rules for single elements are kept and do nothing. It cannot load files: no @import, no image-set(), and url() only with data: or #id. It holds {} KiB.
+Colors: {}, and more of the same kind. Corners: --radius-sm, --radius-md, --radius-lg, --radius-xl, --radius-2xl, --radius-control, --radius-panel, --radius-surface, as px or rem.
+Text that could not be read on its background is changed until it can.
 
 You cannot see the result. Make small changes, then ask the person how it looks. To undo, set "agent", the stock theme, or another built-in one. An empty "current" means no theme was set for this computer."##,
         ROLES.join(", "),
-        MAX_CSS / 1024
+        MAX_CSS / 1024,
+        VARIABLES.join(", ")
     )
 }
 
-const HOOKS: [(&str, &str); 8] = [
-    (".session-list", "the sidebar"),
-    (".chat-body", "the chat area, behind the messages"),
-    (".transcript-markdown", "the agent's text"),
-    (".transcript-code", "a code block"),
-    (".composer-wrap", "the composer"),
-    (".composer-editor", "the composer's text"),
-    (".thread-details", "the thread details panel"),
-    ("[data-slot=\"button\"]", "a button"),
+/// Colors a theme's CSS can set that no role of the file names, among them.
+const VARIABLES: [&str; 12] = [
+    "--background",
+    "--surface",
+    "--surface-raised",
+    "--foreground",
+    "--text-muted",
+    "--border",
+    "--accent",
+    "--control-on",
+    "--success",
+    "--warning",
+    "--details-surface",
+    "--composer-outline",
 ];
 
 #[cfg(test)]

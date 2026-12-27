@@ -11,7 +11,7 @@
 //! (speech/keys.rs, speech/sign_in.rs). Only a choice made in Settings does that, never the app's own choice of an
 //! engine, and a place that fails is an error that names it.
 //!
-//! The page starts a recording with `dictation_start` and gets its events on a channel, in order, ending with
+//! The window starts a recording with `dictation_start` and gets its events on a channel, in order, ending with
 //! `Stopped`. One recording runs at a time: a new start ends the one before it without a result.
 //!
 //! The settings page's Voice panel is the CLI's `/voice settings`: `voice_settings_set` writes the language and a
@@ -19,7 +19,7 @@
 //! remove the models (speech/models.rs). A model the CLI cannot run is kept in this app's own settings, so `/voice` goes
 //! on with the Whisper model it has.
 //!
-//! A reply is read aloud by the system's voices in the page, or here (speech/reading.rs): by a local voice
+//! A reply is read aloud by the system's voices in the window, or here (speech/reading.rs): by a local voice
 //! (speech/voices.rs, speech/speaker.rs) or by a cloud provider with the same keys.
 
 mod away;
@@ -28,6 +28,7 @@ mod cloud;
 mod inputs;
 mod keys;
 mod models;
+pub use models::{ModelState, VoiceModel};
 mod native;
 pub mod pcm;
 // On macOS `ade-voice` runs it, and the app only talks to it.
@@ -39,6 +40,8 @@ pub mod speaker;
 pub mod transcriber;
 pub mod voices;
 mod whisper;
+pub use keys::{CloudProvider, CloudVoice, KeySource};
+pub use sign_in::{SignIn, SignInStatus};
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -51,7 +54,7 @@ use crate::shell::{AppHandle, State};
 
 use ade_core::store::Store;
 use away::ENVIRONMENT;
-use cloud::Provider;
+pub use cloud::{CloudModel, Provider};
 
 /// How long `dictation_available` trusts its last answer. Answering looks for tools on `PATH` and, with the Apple
 /// engine, asks `tccd` over XPC, so the composer's button never pays for it on every render.
@@ -123,7 +126,7 @@ pub enum DictationEvent {
         name: String,
         seconds: f32,
     },
-    /// `code` is one the page has a label for: `microphone-blocked`, `microphone-missing`, `microphone-failed`,
+    /// `code` is one the window has a label for: `microphone-blocked`, `microphone-missing`, `microphone-failed`,
     /// `speech-blocked`, `unavailable`, `start-failed`, `no-speech`, `transcription-failed`, `interrupted`; `cloud-failed` and
     /// `environment-failed` when the place the recording was for did not take it.
     Error {
@@ -171,7 +174,7 @@ pub struct VoiceStatus {
     pub models: Vec<models::VoiceModel>,
 }
 
-/// Why a recording did not start or did not end well: a code the page has a label for, and a sentence for the user.
+/// Why a recording did not start or did not end well: a code the window has a label for, and a sentence for the user.
 #[derive(Clone, Debug, PartialEq)]
 struct Failure {
     code: &'static str,
@@ -190,7 +193,7 @@ impl std::fmt::Display for Failure {
     }
 }
 
-/// Where a recording's events go: the page's channel in the app, a list in a test.
+/// Where a recording's events go: the window's channel in the app, a list in a test.
 #[derive(Clone)]
 struct Events(Arc<dyn Fn(DictationEvent) + Send + Sync>);
 
@@ -208,7 +211,7 @@ impl Events {
     }
 }
 
-/// What the page asks of a running recording.
+/// What the window asks of a running recording.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Control {
     /// End it and deliver its text or audio.
@@ -226,7 +229,7 @@ fn asked(control: &mpsc::Receiver<Control>, wait: Duration) -> Option<Control> {
     }
 }
 
-/// The WAV of the last audio recording, until the page takes it.
+/// The WAV of the last audio recording, until the window takes it.
 type Clip = Arc<Mutex<Option<Vec<u8>>>>;
 
 /// The running recording. Dropping it cancels it.
@@ -240,7 +243,7 @@ impl Drop for Active {
     }
 }
 
-/// What this device has for voice input, read when the page asks. Tests build their own.
+/// What this device has for voice input, read when the window asks. Tests build their own.
 #[derive(Clone, Debug, Default)]
 struct Setup {
     /// The words of `ADE_FAKE_DICTATION`. With them no microphone is opened and no other engine is looked at.
@@ -457,7 +460,7 @@ fn refused(engine: &VoiceEngine) -> bool {
     engine.reason.as_deref() == Some(SPEECH_DENIED)
 }
 
-/// Whether the page offers voice input: also after a refusal, so that pressing the button says what to allow.
+/// Whether the window offers voice input: also after a refusal, so that pressing the button says what to allow.
 fn offered(engines: &[VoiceEngine]) -> bool {
     engines.iter().any(|engine| engine.available || refused(engine))
 }

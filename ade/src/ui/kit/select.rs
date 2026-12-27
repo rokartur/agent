@@ -14,7 +14,7 @@ use std::time::Duration;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::motion::Transition;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ElementId, Entity, Keystroke, MouseMoveEvent, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Task, Window, div, point, px, transparent_black};
+use gpui_kit::{AnyElement, App, Bounds, ElementId, Entity, InspectedPart, Keystroke, MouseMoveEvent, PathBuilder, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Task, TextRun, Window, canvas, div, point, px, transparent_black};
 
 use super::dropdown_menu::chevron;
 use super::menu::Typing;
@@ -31,11 +31,12 @@ pub struct Choice {
     pub(super) disabled: bool,
     pub(super) keywords: Vec<SharedString>,
     pub(super) row: Option<AnyElement>,
+    pub(super) group: Option<SharedString>,
 }
 
 impl Choice {
     pub fn new(value: impl Into<SharedString>, label: impl Into<SharedString>) -> Choice {
-        Choice { value: value.into(), label: label.into(), disabled: false, keywords: Vec::new(), row: None }
+        Choice { value: value.into(), label: label.into(), disabled: false, keywords: Vec::new(), row: None, group: None }
     }
 
     pub fn disabled(mut self, disabled: bool) -> Choice {
@@ -54,6 +55,12 @@ impl Choice {
         self.row = Some(row.into_any_element());
         self
     }
+
+    /// Starts a group with it, under this heading.
+    pub fn group(mut self, heading: impl Into<SharedString>) -> Choice {
+        self.group = Some(heading.into());
+        self
+    }
 }
 
 type Change = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
@@ -70,6 +77,7 @@ pub struct Select {
     options: Vec<Choice>,
     shown: Option<AnyElement>,
     disabled: bool,
+    native: bool,
     change: Option<Change>,
     style: StyleRefinement,
     list: StyleRefinement,
@@ -87,6 +95,7 @@ impl Select {
             options: Vec::new(),
             shown: None,
             disabled: false,
+            native: false,
             change: None,
             style: StyleRefinement::default(),
             list: StyleRefinement::default(),
@@ -129,6 +138,13 @@ impl Select {
 
     pub fn disabled(mut self, disabled: bool) -> Select {
         self.disabled = disabled;
+        self
+    }
+
+    /// Looks as a page's own `<select>` with a border does: on the ground, as wide as its widest option, and with the
+    /// small arrow of the system at its edge.
+    pub fn native(mut self) -> Select {
+        self.native = true;
         self
     }
 
@@ -264,8 +280,42 @@ fn letter(stroke: &Keystroke) -> Option<String> {
 
 const MOTION: Motion = Motion { enter: duration::STANDARD, exit: duration::INSTANT, slide: duration::STANDARD, from: 6., to: 3. };
 
+/// What a `<select>` has beside its words, its border counted: 13 px before them, 21 px with the arrow after them.
+const NATIVE: f32 = 34.;
+
+/// The style of a page's own `<select>`, under what its caller writes over it.
+fn native(options: &[Choice], placeholder: Option<&SharedString>, own: &StyleRefinement, window: &mut Window, cx: &mut App) -> StyleRefinement {
+    let font = gpui_kit::Font { weight: Default::default(), ..window.text_style().font() };
+    let run = TextRun { len: 0, font, color: Default::default(), background_color: None, underline: None, strikethrough: None };
+    let labels = options.iter().map(|choice| &choice.label).chain(placeholder);
+    let widest = labels.map(|label| f32::from(window.text_system().shape_line(label.clone(), px(14.), &[TextRun { len: label.len(), ..run.clone() }], None).width)).fold(0., f32::max);
+    // Blink gives it whole device pixels.
+    let width = (widest * 2.).ceil() / 2. + NATIVE;
+    let style = StyleRefinement::default().w(px(width)).flex_none().h(px(32.)).min_h(px(32.)).pl(px(12.)).pr(px(20.)).border_color(look(cx).border).rounded(radius::LG).bg(transparent_black());
+    let mut style = style;
+    style.refine(own);
+    style
+}
+
+/// The arrow of a `<select>`, over the room `native` keeps for it.
+fn arrow(cx: &App) -> impl IntoElement + use<> {
+    let color = look(cx).foreground;
+    let draw = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        let mut path = PathBuilder::stroke(px(1.));
+        let middle = bounds.center();
+        path.move_to(point(bounds.left(), middle.y - px(2.)));
+        path.line_to(point(middle.x, middle.y + px(2.)));
+        path.line_to(point(bounds.right(), middle.y - px(2.)));
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    };
+    canvas(|_, _, _| (), draw).absolute().right(px(1.5)).top_0().bottom_0().w(px(7.))
+}
+
 impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let own = if self.native { native(&self.options, self.placeholder.as_ref(), &self.style, window, cx) } else { self.style };
         let part = |name: &str| ElementId::NamedChild(Arc::new(self.id.clone()), name.to_string().into());
         let popup = Popup::of(self.id.clone(), Kind::Menu, window, cx);
         let state = window.use_keyed_state(part("select"), cx, |_, _| State {
@@ -305,7 +355,7 @@ impl RenderOnce for Select {
         });
         let this = popup.read(cx);
         let (open, focus, at) = (this.is_open(), this.trigger.clone(), this.at.clone());
-        let control = control(&self.id, self.label.clone(), &self.value, chosen, self.placeholder, self.shown, self.disabled, open, &focus, &self.style, &state, window, cx);
+        let control = control(&self.id, self.label.clone(), &self.value, chosen, self.placeholder, self.shown, self.disabled, self.native, open, &focus, &own, &state, window, cx);
         let floating = MOTION.sample(&self.id, open, window, cx).map(|(opacity, shift)| {
             let (state, popup, options, style) = (state.clone(), popup.clone(), self.options, self.list);
             Floating {
@@ -324,9 +374,7 @@ impl RenderOnce for Select {
             .flex_col()
             .min_w_0()
             .gap(px(6.))
-            .when(self.label_shown, |select| {
-                select.child(text(div(), 500, 14., 20.).id(part("label")).on_click(move |_, window, cx| focus.focus(window, cx)).child(self.label))
-            })
+            .when(self.label_shown, |select| select.child(text(div(), 500, 14., 20.).id(part("label")).on_click(move |_, window, cx| focus.focus(window, cx)).child(self.label)))
             .child(Anchored { child: control, popup, opens, at, floating, over: None })
             .children(self.description.map(|line| text(div(), 400, 12., 16.).text_color(muted).child(line)))
     }
@@ -341,6 +389,7 @@ fn control(
     placeholder: Option<SharedString>,
     shown: Option<AnyElement>,
     disabled: bool,
+    native: bool,
     open: bool,
     focus: &gpui_kit::FocusHandle,
     style: &StyleRefinement,
@@ -357,7 +406,7 @@ fn control(
     let ring = focus_visible(focus, window);
     let look = look(cx);
     let (strong, muted, back, pressed) = (look.border_strong, look.text_muted, look.surface_muted, look.surface_pressed);
-    let corners = style.corner_radii.top_left.map_or(radius::CONTROL, |corner| corner.to_pixels(window.rem_size()));
+    let corners = style.corner_radii.top_left.map_or(radius::CONTROL.into(), |corner| corner.to_pixels(window.rem_size()));
     let border = match (ring, open) {
         (_, true) => strong,
         (true, _) => look.ring,
@@ -371,6 +420,7 @@ fn control(
         .aria_label(label)
         .aria_expanded(open)
         .aria_value(line.clone())
+        .data("value", value)
         .track_focus(&focus.clone().tab_stop(!disabled))
         .relative()
         .flex()
@@ -393,8 +443,8 @@ fn control(
         .when(!disabled, |control| {
             control
                 .cursor_pointer()
-                .when(!open && !ring, |control| control.hover(move |style| style.border_color(strong).bg(back)))
-                .when(!open && ring, |control| control.hover(move |style| style.bg(back)))
+                .when(!open && !ring && !native, |control| control.hover(move |style| style.border_color(strong).bg(back)))
+                .when(!open && ring && !native, |control| control.hover(move |style| style.bg(back)))
                 .active(move |style| style.border_color(strong).bg(pressed))
                 .on_key_down(move |event, window, cx| closed_key(&keys, &event.keystroke, window, cx))
         })
@@ -402,9 +452,23 @@ fn control(
             Some(shown) => div().flex_1().min_w_0().child(shown),
             None => div().flex_1().min_w_0().truncate().relative().top(px((1. - roll) * direction * 0.35 * 14.)).opacity(roll).when(empty, |line| line.text_color(muted)).child(line),
         })
-        .child(div().flex_none().text_color(muted).child(turned))
+        .map(|control| if native { control.child(arrow(cx)) } else { control.child(div().flex_none().text_color(muted).child(turned)) })
         .when(ring, |control| control.child(focus_ring(corners, 1., 1., cx)))
+        .when(cfg!(debug_assertions) && !open, |control| control.child(told(state)))
         .into_any_element()
+}
+
+/// Tells the end to end tests what a closed control would offer, as a page's `select` has its options.
+fn told(state: &Entity<State>) -> impl IntoElement {
+    let state = state.downgrade();
+    let tell = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+        let Some(state) = state.upgrade().filter(|_| window.is_inspected()) else { return };
+        for row in state.read(cx).rows.iter() {
+            let data = vec![("tag", "option".into()), ("value", row.value.to_string()), ("label", row.label.to_string())];
+            window.inspects_part(InspectedPart { data, bounds, ..Default::default() }, |_| {});
+        }
+    };
+    canvas(tell, |_, (), _, _| {}).absolute().size_0()
 }
 
 /// Letters typed on the closed control change its value without opening the list.
@@ -434,13 +498,16 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
         }
         state.update(cx, |state, _| state.reveal = false);
     }
-    let rows = options.into_iter().enumerate().map(|(index, choice)| {
+    let rows = options.into_iter().enumerate().map(|(index, mut choice)| {
+        let heading = choice.group.take();
         let (moved, released, clicked) = (state.downgrade(), (state.clone(), menu.clone()), (state.clone(), menu.clone()));
         let chosen = choice.value == value;
         let disabled = choice.disabled;
         text(div().id(("option", index)), 400, 14., 20.)
             .role(Role::ListBoxOption)
+            .data("value", &choice.value)
             .aria_label(choice.label.clone())
+            .data("value", &choice.value)
             .aria_selected(chosen)
             .relative()
             .flex()
@@ -477,6 +544,13 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
                 None => option.child(div().min_w_0().truncate().child(choice.label)),
             })
             .when(chosen, |option| option.child(div().absolute().right(px(10.)).top_0().bottom_0().flex().items_center().child(icon("check", 16.))))
+            .map(|option| match heading {
+                // Both are one child of the list, so that a row keeps its place among them.
+                Some(heading) => {
+                    div().flex().flex_none().flex_col().child(text(div(), 400, 12., 16.).px(px(10.)).pt(px(6.)).pb(px(4.)).text_color(muted).child(heading)).child(option).into_any_element()
+                }
+                None => option.into_any_element(),
+            })
     });
     let mut panel = text(popup(cx), 400, 14., 20.)
         .id("options")
@@ -538,16 +612,14 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
     let measured = (state.downgrade(), scroll.clone());
     panel
         .when(offset < px(0.), |panel| panel.child(arrow(true)))
-        .child(
-            div().id("rows").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().track_scroll(&scroll).children(rows).on_prepaint(move |_, _, cx| {
-                if measured.1.max_offset().y != most {
-                    let state = measured.0.clone();
-                    cx.defer(move |cx| {
-                        let _ = state.update(cx, |_, cx| cx.notify());
-                    });
-                }
-            }),
-        )
+        .child(div().id("rows").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().track_scroll(&scroll).children(rows).on_prepaint(move |_, _, cx| {
+            if measured.1.max_offset().y != most {
+                let state = measured.0.clone();
+                cx.defer(move |cx| {
+                    let _ = state.update(cx, |_, cx| cx.notify());
+                });
+            }
+        }))
         .when(offset > -most, |panel| panel.child(arrow(false)))
         .into_any_element()
 }

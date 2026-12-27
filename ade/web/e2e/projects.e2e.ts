@@ -288,7 +288,7 @@ test("BAR-10: project glyph, emoji, file and fallback survive edits and reload",
     cwd = join(home, "clean-demo");
   mkdirSync(cwd);
   seedIndex(home, [{ id: "owner", title: "Project", cwd, updated: 1, command: [] }]);
-  const { page, quit } = await launch(home);
+  let { page, quit } = await launch(home);
   try {
     const open = async () => {
       await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "owner");
@@ -296,8 +296,8 @@ test("BAR-10: project glyph, emoji, file and fallback survive edits and reload",
       await page.getByTestId("project-icon-picker").locator("summary").click();
     };
     await open();
-    const picker = page.getByTestId("project-icon-picker");
-    const mark = picker.locator("summary .sb-mark");
+    let picker = page.getByTestId("project-icon-picker");
+    let mark = picker.locator("summary .sb-mark");
     await expect(mark).toHaveText("CD");
     await picker.getByRole("button", { name: "Use bot icon" }).click();
     await expect(mark).toHaveAttribute("data-glyph", "bot");
@@ -310,12 +310,17 @@ test("BAR-10: project glyph, emoji, file and fallback survive edits and reload",
     await upload.setInputFiles({ name: "broken.png", mimeType: "image/png", buffer: Buffer.from("broken") });
     await expect(picker.getByRole("alert")).toContainText("could not be opened");
     await expect(mark).toHaveText("👩‍🔬");
-    const png = await page.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1]);
+    // One transparent pixel.
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
     await upload.setInputFiles({ name: "icon.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
     await expect(mark.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
     await expect(picker.getByRole("button", { name: "Use monogram" })).toBeEnabled();
-    await page.reload();
+    await quit();
+    ({ page, quit } = await launch(home));
     await open();
+    picker = page.getByTestId("project-icon-picker");
+    mark = picker.locator("summary .sb-mark");
     await expect(mark.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
     await picker.getByRole("button", { name: "Use monogram" }).click();
     await expect(mark).toHaveText("CD");

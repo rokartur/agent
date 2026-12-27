@@ -25,7 +25,16 @@ cargo fmt --check
 
 CI runs these three checks on each pull request, the tests on Linux, macOS and Windows.
 
-The ADE app on Tauri (`ade/tauri` and its web frontend `ade/web`) needs [Bun](https://bun.sh), CMake and Ninja. Its design system, `@rokartur/ui`, is private on GitHub Packages: `bun install` needs `//npm.pkg.github.com/:_authToken=<token>` in `~/.npmrc`, a classic token with `read:packages` from an account the package lists. Its checks:
+The desktop app is the gpui crate in `ade`, with its background work in `ade/host` and `ade/core`. It needs CMake and Zig 0.17.1, on macOS Xcode for the icon, and on Linux the packages `.github/workflows/ade.yml` installs. Its checks:
+
+```sh
+cd ade
+cargo test --locked
+cargo clippy --all-targets --locked -- -D warnings
+cargo fmt --check
+```
+
+`ade/web` is the page phones and browsers get from the app. It needs [Bun](https://bun.sh). Its design system, `@rokartur/ui`, is private on GitHub Packages: `bun install` needs `//npm.pkg.github.com/:_authToken=<token>` in `~/.npmrc`, a classic token with `read:packages` from an account the package lists. Its checks:
 
 ```sh
 cd ade/web
@@ -34,34 +43,16 @@ bun run lint
 bun run fmt
 bun run typecheck
 bun run test
-bun run icons
-bun run tauri build
-cd .. && cargo clippy -p ade-tauri --all-targets --locked -- -D warnings
+bun run build
 ```
 
-On Linux `cargo test -p ade-tauri --locked` records from a PulseAudio server of its own, so it needs `sudo apt-get install ffmpeg pulseaudio pulseaudio-utils`.
-
-On a Mac with a logged-in desktop, BetterDisplay and macOS Accessibility permission for the test process, build and test the current checkout on a dedicated virtual display:
+To package the app, build the page as above, then:
 
 ```sh
-ade/scripts/test-studio.sh
+cd ade
+cargo build --release --locked -p ade -p ade-host --bins
+scripts/package.sh
 ```
-
-To test an existing bundle, set `ADE_APP` to the absolute path of its executable inside `Contents/MacOS`.
-
-[Bonker](https://github.com/andreaskruszakin/Bonker) runs the tests and answers for their `@playwright/test` imports. Playwright stays installed for its types and its browsers. The runner accepts Playwright filters and prints the directory containing the test report and window positions. Set `ADE_TEST_DISPLAY` to choose another virtual display name.
-
-`bun run tauri dev` starts the app on the Vite dev server: a change to the web code reloads in the window without restarting the Rust side.
-
-### Bundled Chromium updates
-
-The CEF updates workflow checks the ADE lockfile against cef-rs releases, and
-the CEF build in the package, `cef_build` in `ade/scripts/package-tauri.sh`,
-against newer builds of its branch and the desktop Chromium stable channels
-every day. Triage each desktop security release within one day and ship the
-patched CEF build within seven calendar days of the Chromium release. If
-upstream has no patched build, record the blocker and affected platforms in the
-update issue and check upstream daily.
 
 ## Pull requests
 

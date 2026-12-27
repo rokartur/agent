@@ -7,8 +7,10 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { delimiter, join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { memoryClipboard } from "./desktop-fixtures";
+import type { Page as NativePage } from "./gpui/page";
 import { fakeTools, removeFakeTools } from "./media-fixtures";
 import { expect, invoke, newHome, readSession, seedIndex, seedSession, test } from "./app";
+import { dragOver, hues, pageCalled, roundOf, sizeOf, wordIn } from "./reading";
 
 const session = (cwd: string, id: string, updated: number) => ({
   id,
@@ -24,15 +26,17 @@ const turn = (...events: unknown[]) => [
   ...events,
   { type: "turn_end", stop_reason: "end_turn", tokens: null },
 ];
+const native = (page: Page) => page as unknown as NativePage;
 /** Resolves once two frames have painted: the thread places its rows in the frame after a render. */
 const frames = (page: Page) =>
   page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 
+const CODE = "const answer = 42; // " + Array.from({ length: 50 }, () => "wide").join(" ");
 const rich = [
   "Here is the fix:",
   "",
   "```ts",
-  "const answer = 42;",
+  CODE,
   "```",
   "",
   "| step | result |",
@@ -60,19 +64,25 @@ const rich = [
 test("the prompt bubble keeps its rounded corners and padding in both themes", async ({ launch }) => {
   const home = newHome();
   seedIndex(home, [session(home, "t", 1)]);
-  seedSession(home, "t", records([prompt("Check the shape"), ...turn({ type: "agent_text", text: "Done." })]));
+  const long = Array.from({ length: 60 }, () => "wide").join(" ");
+  const asked = [prompt("Check the shape"), ...turn({ type: "agent_text", text: "Done." }), prompt(long)];
+  seedSession(home, "t", records(asked));
   const app = await launch(home);
-  const bubble = app.page
-    .getByTestId("chat")
-    .locator('[data-row="user"]')
-    .getByText("Check the shape", { exact: true })
-    .locator("..");
+  const rows = app.page.getByTestId("chat").locator('[data-row="user"]');
+  const words = rows.first().getByText("Check the shape", { exact: true });
+  const bubble = rows.first().locator(".bubble");
   for (const colorScheme of ["light", "dark"] as const) {
     await app.page.emulateMedia({ colorScheme });
     await expect(app.page.locator("html")).toHaveAttribute("data-theme", colorScheme);
-    await expect(bubble).toHaveCSS("border-radius", "16px");
-    await expect(bubble).toHaveCSS("padding", "12px");
-    await expect(bubble).toHaveCSS("max-width", "80%");
+    // The piece `thread_rows` compares its colors and its exact corners with the page's.
+    expect(await roundOf(bubble)).toBeGreaterThan(8);
+    const [inside, around] = [(await words.boundingBox())!, (await bubble.boundingBox())!];
+    expect(inside.x - around.x).toBeCloseTo(12, 0);
+    expect(inside.y - around.y).toBeCloseTo(12, 0);
+    // A prompt that fills its lines takes four fifths of the column.
+    const [wide, column] = [await rows.last().locator(".bubble").boundingBox(), await rows.last().boundingBox()];
+    expect(wide!.width / column!.width).toBeGreaterThan(0.7);
+    expect(wide!.width / column!.width).toBeLessThan(0.81);
   }
   await app.quit();
 });
@@ -84,21 +94,20 @@ test("a reply draws code, a table, details and diagrams; dollars stay text with 
   seedIndex(home, [session(home, "t", 1)]);
   seedSession(home, "t", records([prompt("Fix it"), ...turn({ type: "agent_text", text: rich })]));
   const app = await launch(home);
-  await app.browser.contexts()[0]!.grantPermissions(["clipboard-read", "clipboard-write"]);
   const reply = app.page.getByTestId("chat").locator('[data-row="text"]');
 
   await expect(reply.getByRole("button", { name: "Wrap lines" })).toHaveAttribute("aria-pressed", "true");
   // The line is highlighted in tokens, wraps as `wordWrap` says until "Wrap lines" turns it off, and copies without
   // its line numbers.
   const line = reply.getByText("const answer = 42;").first();
-  await expect.poll(() => line.locator("span[style]").count()).toBeGreaterThan(1);
-  const space = () => line.evaluate((element) => getComputedStyle(element).whiteSpace);
-  await expect.poll(space).toBe("pre-wrap");
+  await expect.poll(async () => (await hues(line)).size).toBeGreaterThan(1);
+  const height = async () => (await line.boundingBox())!.height;
+  await expect.poll(height).toBeGreaterThan(30);
   await reply.getByRole("button", { name: "Wrap lines" }).click();
   await expect(reply.getByRole("button", { name: "Wrap lines" })).toHaveAttribute("aria-pressed", "false");
-  await expect.poll(space).toBe("pre");
+  await expect.poll(height).toBeLessThan(30);
   await reply.getByRole("button", { name: "Copy code" }).first().click();
-  await expect.poll(() => app.page.evaluate(() => navigator.clipboard.readText())).toBe("const answer = 42;");
+  await expect.poll(() => app.page.evaluate(() => navigator.clipboard.readText())).toBe(CODE);
   await expect(reply.getByRole("button", { name: "Copy table" })).toBeAttached();
 
   await expect(reply.getByText("hidden line")).toBeHidden();
@@ -156,7 +165,6 @@ test("a web link's menu copies it; a script link opens nothing (CHAT-49, CHAT-50
   seedSession(home, "t", records([prompt("Links"), ...turn({ type: "agent_text", text })]));
   const tools = fakeTools();
   const app = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
-  await app.browser.contexts()[0]!.grantPermissions(["clipboard-read", "clipboard-write"]);
   const reply = app.page.getByTestId("chat").locator('[data-row="text"]');
 
   await reply.getByRole("link", { name: "docs" }).click({ button: "right" });
@@ -165,9 +173,10 @@ test("a web link's menu copies it; a script link opens nothing (CHAT-49, CHAT-50
   await app.page.getByRole("menuitem", { name: "Copy Link" }).click();
   await expect.poll(() => app.page.evaluate(() => navigator.clipboard.readText())).toBe("https://example.com/docs");
 
-  const before = app.page.url();
-  await reply.getByText("this", { exact: true }).click();
-  expect(app.page.url()).toBe(before);
+  const words = reply.getByText("Read docs or this.");
+  const place = await wordIn(words, "this");
+  await app.page.mouse.click(place.x, place.y);
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "t");
   await expect(app.page.getByRole("menuitem")).toHaveCount(0);
   // The right click only opened the menu. The middle button opens the link, and the log would hold both.
   await reply.getByRole("link", { name: "docs" }).click({ button: "middle" });
@@ -284,15 +293,8 @@ test("the selection bar over a reply copies the selection (CHAT-65..67)", async 
     records([prompt("Explain"), ...turn({ type: "agent_text", text: "The cache misses twice." })]),
   );
   const app = await launch(home);
-  await app.browser.contexts()[0]!.grantPermissions(["clipboard-read", "clipboard-write"]);
   await expect(app.page.getByTestId("chat").getByText("The cache misses twice.")).toBeVisible();
-  await app.page.evaluate(() => {
-    const paragraph = document.querySelector('[data-row="text"] [data-cite-source] p')!;
-    const range = document.createRange();
-    range.selectNodeContents(paragraph);
-    getSelection()!.removeAllRanges();
-    getSelection()!.addRange(range);
-  });
+  await selectReply(app.page);
   const bar = app.page.getByRole("toolbar", { name: "Selection actions" });
   await expect(bar).toBeVisible();
   await bar.getByRole("button", { name: "Copy" }).click();
@@ -301,34 +303,16 @@ test("the selection bar over a reply copies the selection (CHAT-65..67)", async 
   await expect(bar).toHaveCount(0);
 
   // The reader starts with the selection, then continues to the end of the reply.
-  await app.page.evaluate(() => {
-    Object.defineProperty(window, "speechSynthesis", {
-      configurable: true,
-      value: {
-        speak(item: SpeechSynthesisUtterance) {
-          document.body.dataset.spoken = item.text;
-        },
-        cancel() {},
-      },
-    });
-    const text = document.querySelector('[data-row="text"] [data-cite-source] p')!.firstChild!;
-    const range = document.createRange();
-    range.setStart(text, 4);
-    range.setEnd(text, 9);
-    getSelection()!.removeAllRanges();
-    getSelection()!.addRange(range);
-  });
+  const words = app.page.getByTestId("chat").getByText("The cache misses twice.");
+  const place = await wordIn(words, "cache");
+  await app.page.mouse.dblclick(place.x, place.y);
   await bar.getByRole("button", { name: "Read from here" }).click();
-  await expect(app.page.locator("body")).toHaveAttribute("data-spoken", "cache misses twice.");
+  const reader = app.page.getByRole("toolbar", { name: "Read aloud" });
+  await expect(reader).toHaveAttribute("data-spoken", "cache misses twice.");
+  await reader.getByRole("button", { name: "Stop reading" }).click();
 
   // A prompt is the user's own words: no bar.
-  await app.page.evaluate(() => {
-    const ask = document.querySelector('[data-row="user"] p')!;
-    const range = document.createRange();
-    range.selectNodeContents(ask);
-    getSelection()!.removeAllRanges();
-    getSelection()!.addRange(range);
-  });
+  await dragOver(app.page, app.page.locator('[data-row="user"]').getByText("Explain"));
   await expect(bar).toHaveCount(0);
   await app.quit();
 });
@@ -639,13 +623,7 @@ const prompts = (home: string, id: string) =>
 
 /** Selects the text of the first paragraph of the reply, as a drag over it would. */
 const selectReply = (page: Page) =>
-  page.evaluate(() => {
-    const paragraph = document.querySelector('[data-row="text"] [data-cite-source] p')!;
-    const range = document.createRange();
-    range.selectNodeContents(paragraph);
-    getSelection()!.removeAllRanges();
-    getSelection()!.addRange(range);
-  });
+  dragOver(page, page.locator('[data-row="text"] [data-cite-source]').getByText("The cache misses twice."));
 
 test("Cite quotes the selection in the composer; its chip leads back, and the prompt carries it (CHAT-65)", async ({
   launch,
@@ -683,10 +661,7 @@ test("Cite quotes the selection in the composer; its chip leads back, and the pr
   await expect(chat.locator('[data-row="text"]').first()).toBeInViewport();
 
   // Typed under the quote, where Cite left the caret.
-  await composer.evaluate((field: HTMLTextAreaElement) => {
-    field.focus();
-    field.setSelectionRange(field.value.length, field.value.length);
-  });
+  await expect(composer).toBeFocused();
   await app.page.keyboard.type("Why twice?");
   await composer.press("Enter");
   await expect.poll(() => prompts(home, "t")).toEqual(["Explain", "> The cache misses twice.\n\nWhy twice?"]);
@@ -706,7 +681,6 @@ test("a quote and its comment come back as their chip from a cut and paste, and 
     records([prompt("Explain"), ...turn({ type: "agent_text", text: "The cache misses twice." })]),
   );
   const app = await launch(home);
-  await app.browser.contexts()[0]!.grantPermissions(["clipboard-read", "clipboard-write"]);
   const chat = app.page.getByTestId("chat");
   const composer = chat.getByRole("textbox", { name: "Message" });
   const commented = chat
@@ -716,10 +690,7 @@ test("a quote and its comment come back as their chip from a cut and paste, and 
   await expect(chat.getByText("The cache misses twice.")).toBeVisible();
   await selectReply(app.page);
   await app.page.getByRole("toolbar", { name: "Selection actions" }).getByRole("button", { name: "Cite" }).click();
-  await composer.evaluate((field: HTMLTextAreaElement) => {
-    field.focus();
-    field.setSelectionRange(field.value.length, field.value.length);
-  });
+  await expect(composer).toBeFocused();
   await app.page.keyboard.type("Why twice?");
   await expect(composer).toHaveValue(draft);
   await expect(commented).toBeVisible();
@@ -924,38 +895,10 @@ test("CHAT-48: math is opt-in, keeps currency literal and copies the original Te
   await expect(reply.locator(".katex-html")).toHaveCount(5);
   const area = reply.locator("[data-tex]").first();
   await expect(area.locator(".katex-html")).toBeVisible();
-  expect(await app.page.evaluate(async () => (await document.fonts.load("16px KaTeX_Main")).length)).toBeGreaterThan(0);
+  // Set in KaTeX's faces, not written out: a formula is higher than the line of its TeX. The piece `markdown` compares it.
   await expect(reply.locator("[data-tex]").last()).toHaveText("\\notARealCommand{x}");
-  const copied = await area.evaluate((node) => {
-    const range = document.createRange();
-    range.selectNode(node);
-    const selection = document.getSelection()!;
-    selection.removeAllRanges();
-    selection.addRange(range);
-    const clipboardData = new DataTransfer();
-    node.dispatchEvent(new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }));
-    selection.removeAllRanges();
-    return clipboardData.getData("text/plain");
-  });
-  expect(copied).toBe("$\\pi r^2$");
-  // CHAT-67: a mouse drag inside the rendered formula does not include the data-tex wrapper.
-  await app.browser.contexts()[0]!.grantPermissions(["clipboard-read", "clipboard-write"]);
-  const partial = await area
-    .locator(".katex-html .mathnormal")
-    .first()
-    .evaluate((node) => {
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      const selection = document.getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
-      const clipboardData = new DataTransfer();
-      node.dispatchEvent(
-        new ClipboardEvent("copy", { composed: true, bubbles: true, cancelable: true, clipboardData }),
-      );
-      return clipboardData.getData("text/plain");
-    });
-  expect(partial).toBe("$\\pi r^2$");
+  // CHAT-67: a drag inside the formula takes all of it, as TeX.
+  await dragOver(app.page, area);
   await app.page.getByRole("toolbar", { name: "Selection actions" }).getByRole("button", { name: "Copy" }).click();
   await expect.poll(() => app.page.evaluate(() => navigator.clipboard.readText())).toBe("$\\pi r^2$");
   expect(await app.quit()).toBe(0);
@@ -1048,7 +991,7 @@ test("CHAT-04: a citation and its comment count toward the limit and Enter keeps
   await field.fill(full);
   await expect(field).toHaveValue(full);
   await expect(warning).toHaveCount(0);
-  await field.evaluate((node: HTMLTextAreaElement) => node.setSelectionRange(node.value.length, node.value.length));
+  await field.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
   await field.press("x");
   await expect(warning).toContainText("1 character over the 120,000-character limit");
   await field.press("Enter");
@@ -1105,15 +1048,23 @@ test("UI-01 UI-02 UI-03 render assistant blocks, stack narrow rows and keep inva
   await expect(block.getByRole("progressbar")).toHaveJSProperty("value", 0.6);
   await expect(block).toContainText("▁█▅");
   await expect(block).toContainText("3 – 5");
+  // Two things side by side as wide as each other, and one under the other where the column gets too narrow for them.
   const row = block.locator('[data-ui-layout="row"]');
-  for (const width of [600, 240]) {
-    const [a, b] = await row.evaluate((el, w) => {
-      (el.parentElement as HTMLElement).style.width = w + "px";
-      return Array.from(el.children, (c) => c.getBoundingClientRect().toJSON());
-    }, width);
-    expect(Math.abs(a.width - b.width)).toBeLessThan(1);
-    expect(a.y === b.y).toBe(width === 600);
+  const parts = () =>
+    row.evaluate((el) =>
+      Array.from(el.children, (c) => {
+        const { y, width } = c.getBoundingClientRect();
+        return { y, width };
+      }),
+    );
+  const size = await sizeOf(page);
+  for (const width of [size.width, 330]) {
+    await page.setViewportSize({ ...size, width });
+    await expect.poll(async () => new Set((await parts()).map(({ y }) => y)).size).toBe(width === 330 ? 2 : 1);
+    const [a, b] = await parts();
+    expect(Math.abs(a!.width - b!.width)).toBeLessThan(1);
   }
+  await page.setViewportSize(size);
   for (const [form, shape] of [
     ["columns", "rect"],
     ["bars", "rect"],
@@ -1184,9 +1135,8 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
   await input.press("Enter");
   const group = chat.getByRole("button", { name: /2 tool calls.*Run checks/ });
   await expect(group).toBeVisible();
-  const icons = group.locator(':scope > [aria-hidden="true"]');
-  await expect(icons).toHaveCount(2);
-  await expect(icons.last()).toHaveCSS("mask-image", /url\(/);
+  // Its arrow and the glyph of its calls; the scene `thread_rows` compares them with the page's.
+  await expect(group.locator("svg")).toHaveCount(2);
   if ((await group.getAttribute("aria-expanded")) === "false") await group.click();
   const call = chat.getByRole("button", { name: "Run checks", exact: true });
   if ((await call.getAttribute("aria-expanded")) === "false") await call.click();
@@ -1264,16 +1214,20 @@ test("CHAT-73 CHAT-75: inline HTML follows visibility, expands and returns from 
   const scroll = page.locator("[data-thread-scroll]");
   const inline = page.locator('[data-visual-reply="chat"]');
   const mini = page.locator('[data-visual-reply="mini"]');
+  const shown = pageCalled(page, "Agent frame");
+  const heading = async () => (await shown.source("h1,h2"))[0]?.text;
   await expect(page.getByText("Answer 49", { exact: true })).toBeVisible();
   await expect(page.locator('iframe[title="Agent frame"]')).toHaveCount(0);
   await mini.getByRole("button", { name: "Scroll to preview" }).click();
   await expect(inline).toBeInViewport();
   await expect(mini).toHaveCount(0);
-  await expect(inline.locator("iframe")).toHaveAttribute("sandbox", "");
-  await expect(inline.frameLocator("iframe").getByRole("heading")).toHaveText("Quarterly revenue");
+  await expect(inline.locator("iframe")).toBeVisible();
+  expect(await shown.attribute("sandbox")).toBe("");
+  expect(await heading()).toBe("Quarterly revenue");
   await inline.getByRole("button", { name: "Expand preview" }).click();
   const dialog = page.getByRole("dialog", { name: "HTML preview" });
-  await expect(dialog.frameLocator("iframe").getByRole("heading")).toHaveText("Quarterly revenue");
+  await expect(dialog.locator("iframe")).toBeVisible();
+  expect(await heading()).toBe("Quarterly revenue");
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await scroll.focus();
@@ -1282,7 +1236,8 @@ test("CHAT-73 CHAT-75: inline HTML follows visibility, expands and returns from 
   await expect(mini).toHaveCount(0);
   await scroll.focus();
   await page.keyboard.press("Home");
-  await expect(inline.frameLocator("iframe").getByRole("heading")).toHaveText("Quarterly revenue");
+  await expect(inline.locator("iframe")).toBeVisible();
+  expect(await heading()).toBe("Quarterly revenue");
   await app.quit();
 });
 
@@ -1316,8 +1271,9 @@ test("CHAT-73: visual width and color scheme survive reopening, plain messages c
     app = await launch(home);
     const frame = app.page.locator(`[data-visual-reply="${htmlPreviewWidth}"] iframe`);
     await expect(frame).toBeVisible();
-    await expect(frame).toHaveAttribute("srcdoc", new RegExp("color-scheme:" + scheme));
-    await expect(frame.contentFrame().locator("strong")).toHaveText("Plot ready");
+    const shown = pageCalled(app.page, "Agent frame");
+    expect(await shown.attribute("srcdoc")).toMatch(new RegExp("color-scheme:" + scheme));
+    expect((await shown.source("strong")).map(({ text }) => text)).toEqual(["Plot ready"]);
   }
   await app.quit();
 });
@@ -1328,40 +1284,14 @@ test("CHAT-35: protect a paste, rename a key, confirm explicit plain text and by
   const home = newHome();
   seedIndex(home, [session(home, "t", 1)]);
   seedSession(home, "t", records([prompt("Hello"), ...turn({ type: "agent_text", text: "Ready." })]));
-  const app = await launch(home, { ADE_DESKTOP_FAKE_PASTE: "count" });
+  const app = await launch(home);
   const { page } = app;
   const field = page.getByTestId("chat").getByRole("textbox", { name: "Message" });
   const sample = "sk-" + "SyntheticTestOnly1".repeat(3);
   const paste = async (value: string, bypass = false) => {
     await field.click();
-    await field.evaluate(
-      (target, { value, bypass }) => {
-        const send = () => {
-          const data = new DataTransfer();
-          data.setData("text/plain", value);
-          target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
-        };
-        if (bypass)
-          window.addEventListener("agent:paste-as-text", () => setTimeout(send, 0), { once: true, capture: true });
-        else send();
-      },
-      { value, bypass },
-    );
-    if (bypass) {
-      // Dispatch the same raw command as the desktop menu test, without pasting the OS clipboard.
-      const cdp = await page.context().newCDPSession(page);
-      const modifiers = (process.platform === "darwin" ? 4 : 2) | 8;
-      for (const type of ["rawKeyDown", "keyUp"] as const) {
-        await cdp.send("Input.dispatchKeyEvent", {
-          type,
-          modifiers,
-          key: "V",
-          code: "KeyV",
-          windowsVirtualKeyCode: 86,
-        });
-      }
-      await cdp.detach();
-    }
+    await native(page).clipboard(value);
+    await page.keyboard.press(bypass ? "ControlOrMeta+Shift+V" : "ControlOrMeta+V");
   };
   await paste("Build this\nVITE_PUBLIC=" + sample + "\nAPP_KEY=" + sample + "\n" + sample);
   const dialog = page.getByRole("dialog", { name: "Secure pasted keys" });
@@ -1440,9 +1370,10 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
     await expect(app.page.getByText("Drawing ready.", { exact: true })).toBeVisible();
     const frame = app.page.locator('iframe[title="Agent frame"]');
     await expect(frame).toHaveCount(1);
-    await expect(frame).toHaveAttribute("sandbox", "");
-    await expect(frame.contentFrame().getByRole("heading")).toHaveText("Rendered data");
-    await expect(frame.contentFrame().locator("script,img[src]")).toHaveCount(0);
+    const shown = pageCalled(app.page, "Agent frame");
+    expect(await shown.attribute("sandbox")).toBe("");
+    expect((await shown.source("h1,h2")).map(({ text }) => text)).toEqual(["Rendered data"]);
+    expect(await shown.source("script,img[src]")).toEqual([]);
     await app.quit();
   }
 });
@@ -1484,25 +1415,23 @@ test("CHAT-74 local images require full access and theme changes preserve the sa
     const { page, quit } = await launch(home);
     try {
       const frame = page.locator('iframe[title="Agent frame"]');
-      await expect(frame).toHaveAttribute("sandbox", "");
-      const local = frame.contentFrame().locator('img[alt="local"]');
-      await expect(local).toHaveCount(1);
+      await expect(frame).toBeVisible();
+      const shown = pageCalled(page, "Agent frame");
+      expect(await shown.attribute("sandbox")).toBe("");
+      const local = async () => (await shown.source('img[alt="local"]')).map(({ value }) => value);
       if (current === "full-access") {
-        await expect(local).toHaveAttribute("src", "data:image/png;base64," + png);
+        expect(await local()).toEqual(["data:image/png;base64," + png]);
         expect(await invoke(page, "visual_images", { id: "plot", paths: ["plot.png"] })).toEqual({
           "plot.png": "data:image/png;base64," + png,
         });
-        await expect.poll(() => local.evaluate((element) => (element as HTMLImageElement).naturalWidth)).toBe(1);
       } else {
         await expect(invoke(page, "visual_images", { id: "plot", paths: ["plot.png"] })).rejects.toBeTruthy();
-        await expect(local).not.toHaveAttribute("src", /.+/);
+        expect(await local()).toEqual([null]);
       }
-      for (const scheme of ["light", "dark"]) {
-        await page.evaluate((value) => {
-          document.documentElement.dataset.theme = value;
-        }, scheme);
-        await expect(frame).toHaveAttribute("srcdoc", new RegExp("color-scheme:" + scheme));
-        await expect(frame.contentFrame().locator("img[src]")).toHaveCount(current === "full-access" ? 1 : 0);
+      for (const scheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await expect.poll(() => shown.attribute("srcdoc")).toMatch(new RegExp("color-scheme:" + scheme));
+        expect(await shown.source("img[src]")).toHaveLength(current === "full-access" ? 1 : 0);
       }
     } finally {
       await quit();

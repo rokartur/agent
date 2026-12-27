@@ -32,12 +32,35 @@ libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 # preserve_order: keybindings.json keeps its entries in the order the user has them.
 serde_json = { version = "1", features = ["preserve_order"] }
-# The settings' search finds "Créer" by "creer".
+# A search finds "Créer" by "creer", the speech dictionary compares its words in one spelling, and Finder stores the names
+# of files decomposed.
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 base64 = "0.23"
 async-channel = "2"
 async-lock = "3"
-syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }
+# Code's colors: Shiki's TextMate grammars, whose expressions are written for Oniguruma (src/textmate.rs).
+onig = { version = "6.5.3", default-features = false }
+flate2 = "1"
+# Previews of files: protected documents, the parts of Office files, databases, checksums of ZIP entries, pictures and
+# drawings. Each is already in the tree of the host, gpui or a plist.
+aes = "0.9"
+crc32fast = "1"
+html5ever = "0.27"
+# The CSS of a theme, of which the variables on the root apply.
+cssparser = "0.38"
+markdown = "1"
+markup5ever_rcdom = "0.3"
+quick-xml = "0.41"
+ring = "0.17"
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "hooks", "serialize"] }
+url = "2"
+# Mermaid diagrams, parsed and laid out here as Mermaid itself does; Zed draws its own with it. ELK stays out (EPL).
+merman = { version = "0.14", features = ["layout-cytoscape", "layout-dagre", "parity-svg"] }
+# Formulas set by KaTeX's rules, with its fonts (MIT, the fonts OFL).
+katex-native = "0.1.1"
+# Where a line of text may end, as the engine reads it.
+icu_segmenter = "2.4"
+unicode-segmentation = "1"
 notify = "9"
 # The kit's own strings use it, so one set_locale switches both.
 rust-i18n = "4.2.4"
@@ -45,6 +68,10 @@ rust-i18n = "4.2.4"
 gpui-webview = { version = "=1.1.0", default-features = false, features = ["gpui-fast"] }
 wry = "0.58"
 percent-encoding = "2"
+# Makes an attached picture small enough for the agents, cuts the part of a page's screenshot a comment is on, draws the
+# backdrop of an empty chat, and reads the window's icon on X11.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico"] }
+regex = "1"
 # The kit derives an action with data through its schema.
 schemars = "1"
 jiff = "0.2"
@@ -60,20 +87,52 @@ libghostty-vt.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSApplication", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSWindow", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSApplication", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSWindow", "NSWorkspace", "block2", "objc2-core-foundation", "objc2-core-graphics", "NSAlert", "NSButton", "NSColor", "NSColorSampler", "NSColorSpace", "NSControl", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSSavePanel", "NSTextField", "NSView"] }
+# An attachment's sound and a reply read aloud.
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "bitflags", "AVAudioBuffer", "AVAudioFile", "AVAudioFormat", "AVAudioPlayer", "AVAudioTypes", "AVSpeechSynthesis"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSString", "NSURL", "NSUserDefaults", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSRange", "NSString", "NSURL", "NSUserDefaults", "NSValue", "NSDate", "NSDateFormatter", "NSFormatter", "NSLocale", "NSTimeZone", "bitflags", "NSArray", "NSEnumerator", "NSHTTPCookie", "NSJSONSerialization", "NSKeyValueObserving", "NSObjCRuntime", "NSProcessInfo", "NSSet", "NSURLRequest", "NSURLResponse", "NSUUID"] }
 # Design mode's screenshot of the picked element, from the page itself.
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKSnapshotConfiguration"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKSnapshotConfiguration", "WKBackForwardList", "WKBackForwardListItem", "WKContentWorld", "WKFrameInfo", "WKHTTPCookieStore", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKOpenPanelParameters", "WKPreferences", "WKScriptMessage", "WKScriptMessageHandler", "WKSecurityOrigin", "WKUIDelegate", "WKUserContentController", "WKUserScript", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKWindowFeatures"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter"] }
 
+# The web pages (src/pages/mac.rs).
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEvent", "CGEventTypes", "CGImage"] }
+# What macOS reads and plays by itself: PDF and the fonts it does not bring, photos, WOFF2 and sound.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+hayro = "0.10"
+fontdb = "0.24"
+heifer = { version = "1", default-features = false, features = ["heic", "avif"] }
+wuff = "0.2"
+cpal = "0.18"
+claxon = "0.4"
+lewton = "0.10"
+nanomp3 = "0.2"
+ogg = "0.8"
+opus-decoder = "0.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The versions wry has.
+gtk = "0.19"
+# The color picker and the accessibility settings of the desktop, through the version gpui has.
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "screenshot", "settings"] }
+async-io = "2"
+futures-lite = "2"
+# Pictures and files on the clipboard, which gpui does not pass on X11.
+arboard = "3.7"
+javascriptcore-rs = "2.1"
+soup = { package = "soup3", version = "0.9" }
+webkit2gtk = { version = "3.1", features = ["v2_40"] }
 [target.'cfg(target_os = "windows")'.dependencies]
+# The versions wry has.
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Media_Speech", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The update's signature check (update.rs); one crate, without its key generation.
 ed25519-compact = { version = "2.6", default-features = false, features = ["std"] }
 
 [build-dependencies]
-syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }
-two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
+# The Windows program's icon; gpui embeds its manifest with the same crate.
+embed-resource = "3"
 
 [dev-dependencies]
 ade-core = { path = "core", features = ["test-support"] }

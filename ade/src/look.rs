@@ -118,6 +118,10 @@ pub struct Choice {
     /// Variables a theme or the contrast setting writes over the sheet's, per mode: `--name` and a CSS color.
     pub light: BTreeMap<String, String>,
     pub darks: BTreeMap<String, String>,
+    /// The colors a theme gives code in the editor, by class: `keyword`, `string`, `comment`, `number`, `function`,
+    /// `type`, `variable`, `constant` and `operator`.
+    pub code_light: BTreeMap<String, String>,
+    pub code_dark: BTreeMap<String, String>,
     pub sans: Vec<String>,
     pub mono: Vec<String>,
     pub composer: Vec<String>,
@@ -133,6 +137,12 @@ pub struct Choice {
     pub reduced_motion: bool,
     pub high_contrast: bool,
     pub chat_width: ChatWidth,
+    /// How wide an agent's HTML answer is.
+    pub html_preview_width: ChatWidth,
+    /// Every conversation has one width of the right panel.
+    pub shared_panel_width: bool,
+    /// The corners, in the order of `radius::VARIABLES`.
+    pub radii: [f32; 8],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -149,6 +159,8 @@ impl Default for Choice {
             dark: None,
             light: BTreeMap::new(),
             darks: BTreeMap::new(),
+            code_light: BTreeMap::new(),
+            code_dark: BTreeMap::new(),
             sans: Vec::new(),
             mono: Vec::new(),
             composer: Vec::new(),
@@ -162,10 +174,14 @@ impl Default for Choice {
             reduced_motion: false,
             high_contrast: false,
             chat_width: ChatWidth::Comfortable,
+            html_preview_width: ChatWidth::Comfortable,
+            shared_panel_width: false,
+            radii: radius::DEFAULT,
         }
     }
 }
 
+#[derive(Clone)]
 pub struct Look {
     pub tokens: Tokens,
     pub dark: bool,
@@ -182,7 +198,7 @@ pub struct Look {
     pub terminal: Font,
     accent_text: String,
     /// The View menu's size of the whole interface, 1 is the actual one.
-    zoom: f32,
+    pub zoom: f32,
 }
 
 impl Global for Look {}
@@ -247,8 +263,47 @@ fn read_accent(cx: &mut App) {
     .detach();
 }
 
-fn system_dark(cx: &App) -> bool {
+pub fn system_dark(cx: &App) -> bool {
+    #[cfg(feature = "driver")]
+    if let Some(dark) = cx.try_global::<Emulated>().and_then(|system| system.dark) {
+        return dark;
+    }
     is_dark(cx.window_appearance())
+}
+
+/// What an end to end test says the system asks for, in place of what it does.
+#[cfg(feature = "driver")]
+#[derive(Clone, Copy, Default)]
+pub struct Emulated {
+    pub dark: Option<bool>,
+    pub more_contrast: Option<bool>,
+}
+
+#[cfg(feature = "driver")]
+impl Global for Emulated {}
+
+/// Every variable of the sheet as the windows are painted with it.
+#[cfg(feature = "driver")]
+pub fn painted(cx: &App) -> BTreeMap<String, String> {
+    let look = look(cx);
+    let (sheet, over) = if look.dark { (DARK, &look.choice.darks) } else { (LIGHT, &look.choice.light) };
+    let names = sheet.lines().filter_map(|line| Some(line.split_once(": ")?.0)).chain(over.keys().map(String::as_str));
+    names.filter_map(|name| Some((name.to_string(), variable(look.dark, over, &look.accent_text, name)?))).collect()
+}
+
+/// Whether a window has been painted: the settings are read before the first.
+pub fn is_installed(cx: &App) -> bool {
+    cx.has_global::<Look>()
+}
+
+/// The system's accent as CSS says it.
+pub fn accent_text(cx: &App) -> String {
+    cx.try_global::<Look>().map_or_else(|| FALLBACK_ACCENT.into(), |look| look.accent_text.clone())
+}
+
+/// The text of a variable as the sheet of a mode has it, with `over` in place of its own.
+pub fn variable(dark: bool, over: &BTreeMap<String, String>, accent: &str, name: &str) -> Option<String> {
+    variables(if dark { DARK } else { LIGHT }, over, accent)(name)
 }
 
 /// Paints every window with `choice`.
@@ -290,6 +345,7 @@ fn variables<'a>(sheet: &'a str, over: &'a BTreeMap<String, String>, accent: &'a
 
 fn paint(choice: Choice, system_dark: bool, accent: String, cx: &mut App) {
     let dark = choice.dark.unwrap_or(system_dark);
+    radius::set(choice.radii);
     let (sheet, over) = if dark { (DARK, &choice.darks) } else { (LIGHT, &choice.light) };
     let mut tokens = Tokens::read(&variables(sheet, over, &accent));
     if choice.high_contrast {
@@ -323,6 +379,58 @@ fn font(chosen: &[String], fallback: &[&str]) -> Font {
     let mut families: Vec<String> = chosen.iter().cloned().chain(fallback.iter().map(|family| family.to_string())).collect();
     let family = families.remove(0);
     Font { family: family.into(), features: FontFeatures::default(), fallbacks: Some(FontFallbacks::from_fonts(families)), weight: FontWeight::NORMAL, style: Default::default() }
+}
+
+/// The colors of code in the editor, as the kit's theme says them: those of the theme in use, else the app's own
+/// (`editor-appearance.ts`).
+fn code_colors(look: &Look) -> serde_json::Value {
+    let own = if look.dark { &look.choice.code_dark } else { &look.choice.code_light };
+    let of = |class: &str, light: &str, dark: &str| -> String {
+        let text = own.get(class).map(|text| text.replace("ACCENT", &look.accent_text));
+        let color = text.and_then(|text| color::parse(&text, &|_| None)).or_else(|| color::parse(if look.dark { dark } else { light }, &|_| None));
+        color::hex(color.unwrap_or_default())
+    };
+    let (plain, quiet) = (color::hex(color::of(look.tokens.foreground)), color::hex(color::of(look.tokens.text_secondary)));
+    let (keyword, string) = (of("keyword", "#cf1740", "#ff6d8b"), of("string", "#0a3069", "#a5d6ff"));
+    let (constant, kind) = (of("constant", "#0550ae", "#79c0ff"), of("type", "#953800", "#ffa657"));
+    let variable = of("variable", &plain, &plain);
+    let syntax = [
+        ("keyword", &keyword),
+        ("preproc", &keyword),
+        ("variable.special", &keyword),
+        ("string", &string),
+        // The web's editor leaves both in the text's own color.
+        ("string.escape", &plain),
+        ("string.regex", &plain),
+        ("number", &of("number", "#0550ae", "#79c0ff")),
+        ("function", &of("function", "#6639ba", "#d2a8ff")),
+        ("type", &kind),
+        ("tag", &kind),
+        ("variable", &variable),
+        // Where a variable or a function is made (`crate::highlight`).
+        ("variant", &of("variable", "#a94406", "#ffa657")),
+        ("property", &variable),
+        ("attribute", &variable),
+        ("label", &variable),
+        ("constant", &constant),
+        ("boolean", &constant),
+        ("operator", &of("operator", "#006e8c", "#56d4fc")),
+        ("punctuation", &plain),
+    ];
+    let mut syntax: serde_json::Map<String, serde_json::Value> = syntax.into_iter().map(|(name, color)| (name.into(), serde_json::json!({ "color": color }))).collect();
+    syntax.insert("comment".into(), serde_json::json!({ "color": of("comment", &quiet, &quiet), "font_style": "italic" }));
+    let hex = |color: Hsla| color::hex(color::of(color));
+    serde_json::json!({
+        "editor.background": hex(look.tokens.background),
+        "editor.foreground": plain,
+        "editor.active_line.background": hex(look.tokens.surface_muted),
+        "editor.line_number": quiet,
+        "editor.active_line_number": quiet,
+        "error": hex(look.tokens.danger),
+        "warning": hex(look.tokens.warning),
+        "info": hex(look.tokens.info),
+        "syntax": syntax,
+    })
 }
 
 /// The kit's own controls in the same colors: a theme of its own form for each mode, made from the tokens.
@@ -364,6 +472,7 @@ fn dress_kit(look: &Look, cx: &mut App) {
     for theme in set["themes"].as_array_mut().into_iter().flatten() {
         theme["font.family"] = look.sans.family.to_string().into();
         theme["mono_font.family"] = look.mono.family.to_string().into();
+        theme["highlight"] = code_colors(look);
         for (name, value) in theme["colors"].as_object_mut().into_iter().flatten() {
             *value = color::hex(color::of(variables(name))).into();
         }
@@ -398,18 +507,67 @@ pub fn floating() -> Vec<BoxShadow> {
     vec![shadow(0.1, 20., 25., -5.), shadow(0.1, 8., 10., -6.)]
 }
 
-/// The radii of @rokartur/ui 6.2.0 and Tailwind, at a rem of 16 px.
+/// The radii of @rokartur/ui 6.2.0 and Tailwind, at a rem of 16 px. A theme's CSS can set them, so each is asked for
+/// as it is drawn.
 pub mod radius {
-    use gpui_kit::{Pixels, px};
+    use std::cell::Cell;
+    use std::ops::Mul;
 
-    pub const SM: Pixels = px(4.);
-    pub const MD: Pixels = px(6.);
-    pub const LG: Pixels = px(8.);
-    pub const XL: Pixels = px(12.);
-    pub const XL2: Pixels = px(16.);
-    pub const CONTROL: Pixels = px(12.96);
-    pub const PANEL: Pixels = px(15.84);
-    pub const SURFACE: Pixels = px(18.72);
+    use gpui_kit::{AbsoluteLength, Pixels, px};
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Radius(usize);
+
+    pub const SM: Radius = Radius(0);
+    pub const MD: Radius = Radius(1);
+    pub const LG: Radius = Radius(2);
+    pub const XL: Radius = Radius(3);
+    pub const XL2: Radius = Radius(4);
+    pub const CONTROL: Radius = Radius(5);
+    pub const PANEL: Radius = Radius(6);
+    pub const SURFACE: Radius = Radius(7);
+
+    /// The variable of each, and how many times `--radius` it is where it follows that one.
+    pub const VARIABLES: [(&str, Option<f32>); 8] = [
+        ("--radius-sm", None),
+        ("--radius-md", None),
+        ("--radius-lg", None),
+        ("--radius-xl", None),
+        ("--radius-2xl", None),
+        ("--radius-control", Some(1.8)),
+        ("--radius-panel", Some(2.2)),
+        ("--radius-surface", Some(2.6)),
+    ];
+    pub const DEFAULT: [f32; 8] = [4., 6., 8., 12., 16., 12.96, 15.84, 18.72];
+
+    thread_local! {
+        /// Those of the look in use. Views are drawn on one thread.
+        static NOW: Cell<[f32; 8]> = const { Cell::new(DEFAULT) };
+    }
+
+    pub(super) fn set(radii: [f32; 8]) {
+        NOW.set(radii);
+    }
+
+    impl From<Radius> for Pixels {
+        fn from(radius: Radius) -> Pixels {
+            px(NOW.get()[radius.0])
+        }
+    }
+
+    impl From<Radius> for AbsoluteLength {
+        fn from(radius: Radius) -> AbsoluteLength {
+            Pixels::from(radius).into()
+        }
+    }
+
+    impl Mul<f32> for Radius {
+        type Output = Pixels;
+
+        fn mul(self, times: f32) -> Pixels {
+            Pixels::from(self) * times
+        }
+    }
 }
 
 /// The durations of @rokartur/ui.
@@ -466,6 +624,11 @@ mod tests {
             assert_eq!(color::hex(color::of(look(cx).tokens.accent)), "#0a84ffff");
             assert_eq!(cx.theme().background, look(cx).background);
             assert!(cx.theme().is_dark());
+            let code = |name: &str, cx: &App| color::hex(color::of(cx.theme().highlight_theme.style(name).unwrap().color.unwrap()));
+            assert_eq!([code("keyword", cx), code("variable", cx), code("comment.doc", cx)], ["#ff6d8bff".to_string(), color::hex(color::of(look(cx).foreground)), color::hex(color::of(look(cx).text_secondary))]);
+            let code_dark = BTreeMap::from([("keyword".to_string(), "ACCENT".to_string()), ("string".into(), "no color".into())]);
+            paint(Choice { dark: Some(true), code_dark, ..Choice::default() }, false, "#0a84ff".into(), cx);
+            assert_eq!([code("keyword", cx), code("string", cx)], ["#0a84ffff", "#a5d6ffff"]);
             paint(Choice::default(), false, "#0a84ff".into(), cx);
             assert_eq!(color::hex(color::of(look(cx).background)), "#fcfcfcff");
         });

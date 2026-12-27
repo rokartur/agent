@@ -8,13 +8,16 @@ pub mod alert;
 pub mod badge;
 pub mod button;
 pub mod checkbox;
+mod code_lines;
 pub mod code_viewer;
 pub mod combobox;
 pub mod command_palette;
 pub mod context_menu;
 pub mod dialog;
+pub mod diff_review;
 pub mod dropdown_menu;
 pub mod empty_state;
+pub mod file_glyph;
 pub mod hover_card;
 pub mod input;
 pub mod kbd;
@@ -25,11 +28,13 @@ pub mod menu;
 pub mod motion;
 pub mod overlay;
 pub mod popover;
+pub mod press;
 pub mod radio_cards;
 pub mod scroll_area;
 pub mod search_field;
 pub mod segmented_control;
 pub mod select;
+pub mod selectable;
 pub mod skeleton;
 #[cfg(test)]
 mod small_controls_tests;
@@ -43,6 +48,7 @@ pub mod textarea;
 pub mod toast_stack;
 pub mod tooltip;
 pub mod tree_view;
+pub mod typeset;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, ElementId, FocusHandle, FontFeatureTag, FontFeatures, Hsla, Pixels, Window, div, px};
@@ -59,11 +65,11 @@ pub fn install(cx: &mut App) {
 
 /// The ring of the control with the keyboard's focus, a CSS `outline` of 2 px `offset` px off its edge: a child of the
 /// control, which has corners of `radius` and a border of `border`. The control must be `relative` and not clip.
-pub fn focus_ring(radius: Pixels, border: f32, offset: f32, cx: &App) -> Div {
+pub fn focus_ring(radius: impl Into<Pixels>, border: f32, offset: f32, cx: &App) -> Div {
     let look = look(cx);
     let width = if look.choice.high_contrast { 3. } else { 2. };
     let out = offset + width;
-    div().absolute().inset(px(-out - border)).rounded(radius + px(out)).border(px(width)).border_color(look.focus_outline)
+    div().absolute().inset(px(-out - border)).rounded(radius.into() + px(out)).border(px(width)).border_color(look.focus_outline)
 }
 
 /// `:focus-visible`: it has the focus, and the keyboard was used last.

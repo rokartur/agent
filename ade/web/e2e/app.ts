@@ -13,8 +13,22 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { chromium, expect, test as base, type Page } from "@playwright/test";
-import { connectApp, endpointFrom, reservePort, ownedBrowser, pageTargets, PortCollision } from "./app-cdp";
+import { chromium, expect as playwrightExpect, test as base, type Page } from "@playwright/test";
+import {
+  connectApp,
+  endpointFrom,
+  reservePort,
+  ownedBrowser,
+  pageTargets as cdpTargets,
+  PortCollision,
+} from "./app-cdp";
+import { App as NativeApp } from "./gpui/app";
+import { expect as nativeExpect } from "./gpui/expect";
+import { Page as NativePage } from "./gpui/page";
+
+/** The native app, a build with the `driver` feature: `gpui/` finds its elements as Playwright finds a page's. */
+export const NATIVE = process.env.ADE_CDP ? undefined : process.env.ADE_APP;
+export const expect: typeof playwrightExpect = NATIVE ? nativeExpect : playwrightExpect;
 
 // ADE_E2E_PORT moves every port, so two worktrees' suites can run side by side on one machine.
 const PORT = Number(process.env.ADE_E2E_PORT ?? 9333);
@@ -32,6 +46,7 @@ export type Launch = (home: string, env?: Record<string, string>, options?: Laun
 
 /** Drive the compact and desktop layouts in the same packaged window. */
 export async function workspaceViewport(page: Page, width: 720 | 1100) {
+  if (page instanceof NativePage) return page.setViewportSize({ width, height: width === 720 ? 620 : 780 });
   const cdp = await page.context().newCDPSession(page);
   const height = width === 720 ? 620 : 780;
   await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
@@ -107,8 +122,12 @@ export const test = base.extend<{ launch: Launch }, { app: Page; home: string }>
 /** What each window showed as its app quit. A test quits its app on the way out, before Playwright counts it as failed. */
 const lastLooks = new WeakMap<Page, string>();
 
+/** The running native apps by the port each answers on. */
+const natives = new Map<number, NativePage>();
+
 async function look(page: Page, patience = 5_000) {
   if (page.isClosed()) return "The window had closed.";
+  if (page instanceof NativePage) return page.outline();
   const seen = page.evaluate(() => {
     const { tagName, ariaLabel } = document.activeElement ?? document.body;
     return `${innerWidth}×${innerHeight}, ${document.visibilityState}, focus on ${tagName} ${ariaLabel ?? ""}`;
@@ -265,7 +284,59 @@ async function launch(home: string, preferred?: number, env: Record<string, stri
   throw new Error(`No available DevTools port for the ADE worker starting at ${firstPort}`);
 }
 
+async function launchNative(
+  exe: string,
+  home: string,
+  port: number,
+  env: Record<string, string>,
+  options?: LaunchOptions,
+) {
+  // macOS drops DYLD_ variables on the way through its own programs, such as the caffeinate around the tests.
+  const libraries = [env.DYLD_INSERT_LIBRARIES, process.env.ADE_TEST_BEHIND].filter(Boolean).join(":");
+  const child = spawn(exe, ["--harness", ...(options?.args ?? [])], {
+    stdio: ["ignore", "inherit", "inherit"],
+    env: {
+      ...sandboxEnv(home, env, options),
+      ADE_E2E_LISTEN: String(port),
+      ADE_REDUCED_MOTION: "1",
+      DYLD_INSERT_LIBRARIES: libraries || undefined,
+    },
+  });
+  const exited = new Promise<number | null>((resolve) => {
+    child.once("exit", resolve);
+    child.once("error", () => resolve(null));
+  });
+  const app = await NativeApp.connect(port, () => child.exitCode === null && child.signalCode === null).catch(
+    (error: unknown) => {
+      child.kill("SIGKILL");
+      throw error;
+    },
+  );
+  const page = new NativePage(app) as unknown as Page;
+  natives.set(port, page as unknown as NativePage);
+  child.once("exit", () => natives.delete(port));
+  return {
+    page,
+    browser: { close: async () => app.close(), native: app } as unknown as Awaited<ReturnType<typeof connectApp>>["browser"],
+    port,
+    process: child,
+    async quit() {
+      lastLooks.set(page, await look(page).catch(String));
+      const stuck = setTimeout(() => {
+        console.error(`ADE ${child.pid} did not exit within 30 seconds of its quit`);
+        child.kill("SIGKILL");
+      }, 30_000);
+      await invoke(page, "quit").catch(() => {});
+      const code = await exited;
+      clearTimeout(stuck);
+      if (code !== 0) throw new Error(`ADE ${child.pid} shutdown failed (${child.signalCode ?? code})`);
+      return code;
+    },
+  };
+}
+
 async function launchOnPort(home: string, port: number, env: Record<string, string>, options?: LaunchOptions) {
+  if (NATIVE) return launchNative(NATIVE, home, port, env, options);
   const exe = process.env.ADE_APP;
   if (!exe) throw new Error("ADE_APP names the built app's executable");
   const isolated = sandboxEnv(home, env, options);
@@ -347,7 +418,7 @@ export function launchAgain(home: string, args: string[]) {
   if (!exe) throw new Error("ADE_APP names the built app's executable");
   const port = live.get(home);
   if (port === undefined) throw new Error("Cannot hand a link to a test home without a running ADE instance");
-  const launch = spawn(exe, [`--remote-debugging-port=${port}`, ...args], {
+  const launch = spawn(exe, [NATIVE ? "--harness" : `--remote-debugging-port=${port}`, ...args], {
     stdio: "inherit",
     env: sandboxEnv(home, {}),
   });
@@ -382,8 +453,18 @@ export async function closeWindow(page: Page, pid: number) {
   else await invoke(page, "desktop_menu_action", { action: "close-window" });
 }
 
+/** What an input method does in the focused place: shows `text` while it is composed, or with `commit` writes it. */
+export async function compose(page: Page, text: string, commit = false) {
+  if (page instanceof NativePage) return page.keyboard.compose(text, commit);
+  const input = await page.context().newCDPSession(page);
+  if (commit) await input.send("Input.insertText", { text });
+  else await input.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+  await input.detach();
+}
+
 /** Calls an app command from the page, as `ade/web/src/ipc.ts` does. */
 export function invoke(app: Page, command: string, args: Record<string, unknown> = {}) {
+  if (app instanceof NativePage) return app.invoke(command, args);
   type Tauri = { __TAURI_INTERNALS__: { invoke: (command: string, args: unknown) => Promise<unknown> } };
   return app.evaluate(([command, args]) => (window as unknown as Tauri).__TAURI_INTERNALS__.invoke(command, args), [
     command,
@@ -393,6 +474,7 @@ export function invoke(app: Page, command: string, args: Record<string, unknown>
 
 /** Opens `route` the way the app does, by its hash: the window runs on and keeps its state. */
 export async function show(app: Page, route: string) {
+  if (app instanceof NativePage) return app.show(route);
   await app.evaluate((hash) => {
     location.hash = hash;
   }, `#${route}`);
@@ -473,7 +555,17 @@ function crc32(bytes: Buffer) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-export { pageTargets };
+export async function pageTargets(port: number): Promise<{ id: string; type: string; url: string }[]> {
+  const app = natives.get(port);
+  if (!app) return cdpTargets(port);
+  const windows = await app.windows();
+  return Promise.all(
+    windows.map(async (page) => {
+      const tab = [...(await page.tree()).within()].find((node) => node.raw.data?.["pop-out"])?.raw.data?.["pop-out"];
+      return { id: page.label, type: "page", url: tab ? `#/pop-out?${new URLSearchParams({ tab }).toString()}` : "#/" };
+    }),
+  );
+}
 
 /** CEF lists a new target before it navigates from about:blank. Wait for the requested tab and window count together. */
 export async function poppedTab(
@@ -482,6 +574,17 @@ export async function poppedTab(
   count: number,
 ) {
   let id = "";
+  const native = natives.get(port);
+  if (native) {
+    await expect
+      .poll(async () => {
+        const windows = await native.windows();
+        id = windows.find(({ label }) => label !== "main")?.label ?? "";
+        return { count: windows.length, ready: !!id };
+      })
+      .toEqual({ count, ready: true });
+    return id;
+  }
   await expect
     .poll(async () => {
       const pages = await pageTargets(port);
@@ -499,6 +602,12 @@ export async function poppedTab(
 
 /** Playwright sees only the CEF windows that existed at connection time. Attach a second observer to the popup. */
 export async function withPopup(port: number, id: string, run: (page: Page) => Promise<void>, close = true) {
+  const app = natives.get(port);
+  if (app) {
+    await run(app.window(id) as unknown as Page);
+    if (close) await closeTarget(port, id);
+    return;
+  }
   const second = await chromium.connectOverCDP(ownedBrowser(port).endpoint);
   try {
     // The observer hears of a window's address after the browser does.
@@ -520,20 +629,32 @@ export async function withPopup(port: number, id: string, run: (page: Page) => P
 
 /** Closes a window the way its close button does. */
 export async function closeTarget(port: number, id: string) {
+  const app = natives.get(port);
+  if (app) return app.window(id).press();
   await ownedBrowser(port).session.send("Target.closeTarget", { targetId: id });
 }
 
 /** The pieces of text Broadcast mode paints over in a window. */
-export const maskedText = (page: Page) =>
-  page.evaluate(() => {
-    const ranges = (CSS as unknown as { highlights: Map<string, Iterable<AbstractRange>> }).highlights.get("broadcast");
-    return [...(ranges ?? [])].map((range) =>
-      (range.startContainer.nodeValue ?? "").slice(range.startOffset, range.endOffset),
-    );
-  });
+export const maskedText = (page: Page): Promise<string[]> =>
+  page instanceof NativePage
+    ? page.request<string[]>("covered")
+    : page.evaluate(() => {
+        const ranges = (CSS as unknown as { highlights: Map<string, Iterable<AbstractRange>> }).highlights.get(
+          "broadcast",
+        );
+        return [...(ranges ?? [])].map((range) =>
+          (range.startContainer.nodeValue ?? "").slice(range.startOffset, range.endOffset),
+        );
+      });
 
 /** Simulate a change from the Labs panel in another window of this disposable profile. */
 export async function enableThreadWindows(page: Page, enabled = true) {
+  if (page instanceof NativePage) {
+    const key = "agent.settings.device.v1";
+    const current = JSON.parse((await page.storage(key)) ?? "{}");
+    await page.storage(key, JSON.stringify({ ...current, version: 1, threadPopoutWindowsEnabled: enabled }));
+    return;
+  }
   await page.evaluate((enabled) => {
     const key = "agent.settings.device.v1";
     const current = JSON.parse(localStorage.getItem(key) ?? "{}");
@@ -542,5 +663,3 @@ export async function enableThreadWindows(page: Page, enabled = true) {
     window.dispatchEvent(new StorageEvent("storage", { key, newValue }));
   }, enabled);
 }
-
-export { expect };

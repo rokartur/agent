@@ -1,6 +1,7 @@
 //! What several areas ask the host for, each under one key, so that one answer serves them all and `query::invalidate`
 //! with the same key asks again. The keys start with the web interface's names.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use ade_core::sidebar::View;
@@ -31,6 +32,10 @@ pub fn sessions(cx: &mut App) -> Held<Vec<SessionInfo>> {
 /// The session `id` as the list has it now.
 pub fn session(id: &str, cx: &mut App) -> Option<SessionInfo> {
     sessions(cx).data(cx)?.iter().find(|session| session.id == id).cloned()
+}
+
+pub fn sessions_hold(list: &Held<Vec<SessionInfo>>, id: &str, cx: &App) -> bool {
+    list.data(cx).is_some_and(|list| list.iter().any(|session| session.id == id))
 }
 
 pub fn projects(cx: &mut App) -> Held<Vec<ade_host::projects::ProjectEntry>> {
@@ -78,6 +83,58 @@ fn filtered_host(hidden: &[String], sessions: &[SessionInfo], project: &str) -> 
     shown.dedup();
     let [only] = shown[..] else { return None };
     sessions.iter().any(|session| session.project == project && environment_of(&session.command) == Some(only)).then(|| only.to_string())
+}
+
+/// Titles being written now, by session: true while the agent writes one.
+#[derive(Default)]
+struct Titles(HashMap<String, bool>);
+
+impl Global for Titles {}
+
+/// Whether the agent writes a title for the session now.
+pub fn regenerating_title(id: &str, cx: &App) -> bool {
+    cx.try_global::<Titles>().is_some_and(|titles| titles.0.get(id) == Some(&true))
+}
+
+/// Gives the session a title; None has the agent write one, on this computer with `local`. The window and the sidebar
+/// share it, so that one conversation has one title change at a time.
+pub fn title_session(session: &SessionInfo, title: Option<String>, local: bool, cx: &mut App) -> Task<Result<(), String>> {
+    let id = session.id.clone();
+    if cx.default_global::<Titles>().0.contains_key(&id) {
+        return Task::ready(Err("A title change is already in progress. Try again when it finishes.".into()));
+    }
+    cx.default_global::<Titles>().0.insert(id.clone(), title.is_none());
+    // The other computer keeps the journal; a name given here would be gone after attaching again.
+    let remote = session.remote_host.is_some() && session.command.get(1).is_some_and(|arg| arg == "serve");
+    let of = id.clone();
+    let writing = host::call(move |app| write_title(app, of, title, remote, local), cx);
+    cx.spawn(async move |cx| {
+        let written = writing.await;
+        cx.update(|cx| {
+            cx.default_global::<Titles>().0.remove(&id);
+            query::invalidate(SESSIONS, cx);
+            query::invalidate(SIDEBAR, cx);
+        });
+        written
+    })
+}
+
+async fn write_title(app: AppHandle, id: String, title: Option<String>, remote: bool, local: bool) -> Result<(), String> {
+    let command = match title {
+        // The agent stores the name and says so with an event.
+        None if !local => "/rename-title-ai".to_string(),
+        None => {
+            let request = serde_json::json!({ "action": "title", "id": id });
+            return ade_host::forge::text::text_generation(app, request).await.map(drop);
+        }
+        Some(title) if !remote => {
+            let written = ade_host::shell::task::spawn_blocking(move || ade_host::thread::rename_session(app.state(), id, title));
+            return written.await.unwrap_or_else(|error| Err(error.to_string()));
+        }
+        Some(title) if title.trim().is_empty() || title.contains(['\r', '\n']) => return Err("Enter a title on one line.".into()),
+        Some(title) => format!("/rename-title {}", title.trim()),
+    };
+    ade_host::ipc::session_action(app, id, ade_host::ipc::SessionAction::Command, command).await.map(drop)
 }
 
 /// One session starts at a time: a second click waits for the first.
