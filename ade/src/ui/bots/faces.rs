@@ -411,7 +411,7 @@ pub fn with_card(id: impl Into<ElementId>, bot: &str, view: &Rc<View>, focused: 
         )
         .with_priority(TOP_PRIORITY)
     });
-    let (over, measured) = (state.clone(), state);
+    let (over, clicked, measured) = (state.clone(), state.clone(), state);
     div()
         .id(id)
         .on_hover(move |is, _, cx| {
@@ -419,6 +419,13 @@ pub fn with_card(id: impl Into<ElementId>, bot: &str, view: &Rc<View>, focused: 
                 resting.over = *is;
                 resting.dismissed &= *is;
                 resting.moved(cx);
+            })
+        })
+        // A click ends the wait, so no card comes over what the click or a key opened meanwhile.
+        .on_click(move |_, _, cx| {
+            clicked.update(cx, |resting, cx| {
+                resting.dismissed = false;
+                resting.show(cx);
             })
         })
         .on_prepaint(move |bounds, _, cx| measured.update(cx, |resting, _| resting.bounds = bounds))
