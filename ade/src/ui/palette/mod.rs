@@ -7,6 +7,8 @@ mod ports;
 mod quick_open;
 mod restart;
 mod search;
+#[cfg(test)]
+mod tests;
 mod triage;
 
 use std::collections::{BTreeMap, HashMap};

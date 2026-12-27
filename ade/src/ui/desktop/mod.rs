@@ -12,7 +12,11 @@ mod links;
 pub mod notifications;
 pub mod prompt_link;
 pub mod snapshots;
+#[cfg(test)]
+pub mod stage;
 pub mod star;
+#[cfg(test)]
+mod tests;
 pub mod updates;
 
 use std::collections::{HashSet, VecDeque};
