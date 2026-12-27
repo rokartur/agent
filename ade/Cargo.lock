@@ -5366,6 +5366,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
+name = "manatee"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9ae783e85a99dd060f25a86f9d86ad2939b5909edae2a1deeebf40ef6a79ae9"
+dependencies = [
+ "indexmap",
+ "libm",
+ "rustc-hash 2.1.5",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "markdown"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5706,8 +5718,10 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dcb01676f98b0118bf4d42f2aec55b7c128952f6a78308d6c34c562906e93abe"
 dependencies = [
+ "dugong",
  "indexmap",
  "kurbo",
+ "manatee",
  "merman-layout-shoal",
  "merman-model",
  "merman-render-charts",
@@ -5753,10 +5767,12 @@ checksum = "816352f026f3650a34e446ed18d5074f1c125b479b591eec76c95d8a3619dbc4"
 dependencies = [
  "cssparser",
  "data-url",
+ "dugong",
  "euclid",
  "imagesize",
  "indexmap",
  "kurbo",
+ "manatee",
  "memchr",
  "merman-layout-shoal",
  "merman-markup",
@@ -5783,6 +5799,7 @@ checksum = "9a9cb3af693f368d5ac4b11f54aa16e704830a2757cb068213edaa7671ad4bc9"
 dependencies = [
  "base64 0.23.1",
  "cssparser",
+ "dugong",
  "indexmap",
  "kurbo",
  "memchr",
@@ -5808,9 +5825,11 @@ checksum = "5fa455e2f34899679ffdfb8744bc387338df7986174eefe4f1c4abd7f5074a2a"
 dependencies = [
  "base64 0.23.1",
  "cssparser",
+ "dugong",
  "euclid",
  "indexmap",
  "kurbo",
+ "manatee",
  "merman-markup",
  "merman-model",
  "merman-render-core",
