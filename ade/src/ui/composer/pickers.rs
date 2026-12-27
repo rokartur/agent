@@ -14,8 +14,8 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::{self, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, MouseMoveEvent, Pixels, Role, ScrollHandle, SharedString, Subscription, Task, Window, canvas,
-    div, point, px, relative,
+    AnyElement, App, Bounds, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, MouseMoveEvent, Pixels, Role, ScrollHandle, SharedString, Subscription, Task, Window,
+    canvas, div, point, px, relative,
 };
 use serde_json::Value;
 
@@ -380,7 +380,21 @@ impl Pickers {
         let provider = self.first_provider(&rows);
         self.error = SharedString::default();
         let rail = (0..=names(&rows).len()).map(|_| cx.focus_handle()).collect();
-        self.panel = Some(Panel { search, provider, list: cx.focus_handle(), at: None, focus: Vec::new(), rail, over: None, managing: None, managed: Rc::default(), rests: None, scroll: ScrollHandle::new(), follows: false, _heard: vec![written, pressed] });
+        self.panel = Some(Panel {
+            search,
+            provider,
+            list: cx.focus_handle(),
+            at: None,
+            focus: Vec::new(),
+            rail,
+            over: None,
+            managing: None,
+            managed: Rc::default(),
+            rests: None,
+            scroll: ScrollHandle::new(),
+            follows: false,
+            _heard: vec![written, pressed],
+        });
         cx.notify();
     }
 
@@ -1024,7 +1038,19 @@ impl Pickers {
                 next += 1;
             }
         }
-        text(div(), 400, 14., 20.).id("panel").role(Role::Menu).track_focus(&list).flex().flex_col().max_h_full().min_w_0().overflow_y_scroll().track_scroll(&scroll).children(drawn).children(leaves).into_any_element()
+        text(div(), 400, 14., 20.)
+            .id("panel")
+            .role(Role::Menu)
+            .track_focus(&list)
+            .flex()
+            .flex_col()
+            .max_h_full()
+            .min_w_0()
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .children(drawn)
+            .children(leaves)
+            .into_any_element()
     }
 
     /// The providers beside the search and its models.
@@ -1229,7 +1255,14 @@ impl Pickers {
 }
 
 /// A menu to the right of a row, as a submenu opens.
-fn side_menu(id: impl Into<ElementId>, at: usize, row: impl IntoElement + 'static, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static, pickers: Entity<Pickers>, cx: &App) -> AnyElement {
+fn side_menu(
+    id: impl Into<ElementId>,
+    at: usize,
+    row: impl IntoElement + 'static,
+    content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static,
+    pickers: Entity<Pickers>,
+    cx: &App,
+) -> AnyElement {
     let focus = pickers.read(cx).panel.as_ref().and_then(|panel| panel.focus.get(at).cloned());
     let menu = Menu::new(id);
     focus

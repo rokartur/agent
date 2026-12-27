@@ -7,7 +7,9 @@ use std::time::Duration;
 use ade_host::ipc::{SessionAction, session_action};
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, Context, Entity, FocusHandle, Keystroke, MouseButton, Pixels, Role, ScrollStrategy, SharedString, Task, UniformListScrollHandle, WeakEntity, Window, div, px, uniform_list};
+use gpui_kit::{
+    App, Bounds, Context, Entity, FocusHandle, Keystroke, MouseButton, Pixels, Role, ScrollStrategy, SharedString, Task, UniformListScrollHandle, WeakEntity, Window, div, px, uniform_list,
+};
 
 use super::actions::share_of_window;
 use super::field::Field;

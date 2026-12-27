@@ -182,7 +182,8 @@ fn an_at_sign_offers_the_files_of_the_folder(cx: &mut TestAppContext) {
     let (form, cx) = open("", cx);
     std::fs::write(form.home.path().join("orchard.txt"), "pears").unwrap();
     cx.simulate_input("Read @orch");
-    form.until(cx, "the menu", |form, cx| form.composer.read_with(cx, |composer, cx| composer.menu.read(cx).is_open()));
+    // The menu opens at once and says that it reads the folder until it has the files.
+    form.until(cx, "the file", |form, cx| form.composer.read_with(cx, |composer, cx| composer.menu.read(cx).active().is_some()));
     cx.simulate_keystrokes("tab");
     form.until(cx, "the mention", |form, cx| form.value(cx).starts_with("Read @orchard.txt"));
 }

@@ -16,8 +16,8 @@ use ade_host::window::SessionInfo;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, KeyUpEvent, Keystroke, ModifiersChangedEvent, Pixels, Role, SharedString, Stateful, Subscription, Task, WeakEntity,
-    Window, WindowId, div, px,
+    AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, KeyUpEvent, Keystroke, ModifiersChangedEvent, Pixels, Role, SharedString, Stateful, Subscription, Task,
+    WeakEntity, Window, WindowId, div, px,
 };
 use serde_json::Value;
 
