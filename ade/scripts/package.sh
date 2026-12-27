@@ -3,6 +3,7 @@
 # signed by sign.sh and zipped; Windows and Linux an ADE folder with the binary, zipped or tarred. Beside the binary goes
 # web, the page phones and browsers get, which `bun run build` makes in ade/web.
 # Prints the download and installed size. Usage: package.sh [--target x86_64-pc-windows-msvc]
+# ADE_PROFILE=debug packages a debug build, for the end to end tests.
 #
 # An installed Agent takes a package as its update only with the names it already has: Agent.app with the identifier
 # com.rokartur.agent, the folder ADE, and in both the executable ade-tauri, the name from the versions built on Tauri.
@@ -21,7 +22,7 @@ unset ADE_UPDATE_SIGNING_KEY
 cd "$(dirname "$0")/.."
 
 platform=$(uname -s)
-release=target/release
+release=target/${ADE_PROFILE:-release}
 if [ "$#" -gt 0 ]; then
     if [ "$#" -ne 2 ] || [ "$1" != --target ] || [ "$2" != x86_64-pc-windows-msvc ]; then
         echo "usage: scripts/package.sh [--target x86_64-pc-windows-msvc]" >&2
