@@ -46,7 +46,7 @@ fn access_picker(id: &'static str, legend: impl Into<SharedString>, value: Acces
             .checked(chosen)
             .disabled(busy)
             .set_position(index + 1, count)
-            .accessibility_label(access.title())
+            .accessibility_label(format!("{} {}", access.title(), access.description()))
             .track_focus(&focus)
             .on_change(move |_, _, _, cx| change(access, cx))
             .flex()
@@ -315,9 +315,7 @@ impl Render for Link {
                     cx.notify();
                 });
             });
-        let back_access = self
-            .back
-            .then(|| access_picker("back-access", format!("What agents on {target} may do here"), self.back_access, self.busy, set_back, window, cx).into_any_element());
+        let back_access = self.back.then(|| access_picker("back-access", format!("What agents on {target} may do here"), self.back_access, self.busy, set_back, window, cx).into_any_element());
         form.child(
             Input::new(&self.address, "Address")
                 .labelled()
@@ -393,7 +391,20 @@ impl Invite {
                 }
             }),
         ];
-        Invite { dialog: None, hosts, label, access: Access::default(), pr: Pr::Off, settings: false, ticket: None, listed: false, copied: String::new(), busy: false, error: SharedString::default(), _hears: hears }
+        Invite {
+            dialog: None,
+            hosts,
+            label,
+            access: Access::default(),
+            pr: Pr::Off,
+            settings: false,
+            ticket: None,
+            listed: false,
+            copied: String::new(),
+            busy: false,
+            error: SharedString::default(),
+            _hears: hears,
+        }
     }
 
     fn title(&self) -> SharedString {
@@ -463,13 +474,13 @@ impl Invite {
         );
         // `text-lg tracking-widest`: letters set apart cannot be selected here, so the button is what copies them.
         let code_line = text(div(), 400, 18., 28.).data("class", "pairing-code").font_family(mono_family(cx)).child(Label::new(ticket.code.clone()).tracking(0.1));
-        let pairing = div()
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(heading("Pairing code"))
-            .child(code_line)
-            .child(div().flex().child(self.copies("copy-code", Variant::Secondary, "Copy code".into(), ticket.code.clone(), cx)));
+        let pairing = div().flex().flex_col().gap(px(4.)).child(heading("Pairing code")).child(code_line).child(div().flex().child(self.copies(
+            "copy-code",
+            Variant::Secondary,
+            "Copy code".into(),
+            ticket.code.clone(),
+            cx,
+        )));
         let tip = tr("Open it on the other computer: its Agent links to this one.", cx);
         let addresses: Vec<_> = ticket
             .addresses
@@ -548,10 +559,7 @@ impl Render for Invite {
             });
         let hint = "The code links one computer, once, within five minutes. The link appears under Authorized clients in Client access, where you can revoke it too.";
         let cancel = Button::new("cancel").variant(Variant::Ghost).label("Cancel").disabled(self.busy).on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
-        let create = Button::new("create")
-            .label(if self.busy { "Creating…" } else { "Create code" })
-            .disabled(self.busy)
-            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)));
+        let create = Button::new("create").label(if self.busy { "Creating…" } else { "Create code" }).disabled(self.busy).on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)));
         form()
             .child(Input::new(&self.label, "Computer (optional)").labelled().disabled(self.busy))
             .child(access_picker("invite-access", "What agents there may do here, at most", self.access, self.busy, pick, window, cx))

@@ -12,10 +12,12 @@ import {
   readIndex,
   seedIndex,
   test,
+  withPopup,
   type Launch,
 } from "./app";
-import { ownedBrowser } from "./app-cdp";
-import { idle, running, subscriptions, tree } from "./stability-metrics";
+import type { Page } from "@playwright/test";
+import type { App as NativeApp } from "./gpui/app";
+import { entities, idle, running, tree } from "./stability-metrics";
 
 type App = Awaited<ReturnType<Launch>>;
 
@@ -60,41 +62,13 @@ async function stalePty(app: App, id: number) {
   await expect(invoke(app.page, "term_resize", { id, cols: 81, rows: 25 })).rejects.toThrow("No terminal " + id + ".");
 }
 
-type Probe = (expression: string) => Promise<boolean>;
-
-/** A full Playwright reconnect also injects code in the main window on every cycle. Inspect only this new target. */
-async function observePopup<T>(app: App, id: string, run: (probe: Probe) => Promise<T>) {
-  const socket = new WebSocket(new URL("/devtools/page/" + id, ownedBrowser(app.port).endpoint));
-  try {
-    await once(socket, "open", { signal: AbortSignal.timeout(5_000) });
-    let sequence = 0;
-    const command = async (method: string, params = {}) => {
-      const expected = ++sequence;
-      const signal = AbortSignal.timeout(5_000);
-      const message = once(socket, "message", { signal });
-      socket.send(JSON.stringify({ id: expected, method, params }));
-      const [event] = await message;
-      const response = JSON.parse((event as MessageEvent<string>).data);
-      if (response.id !== expected || response.error || response.result.exceptionDetails) {
-        throw new Error("Cannot inspect the detached test window.");
-      }
-      return response.result.result?.value === true;
-    };
-    const evaluate = (expression: string) => command("Runtime.evaluate", { expression, returnByValue: true });
-    return await run(async (expression) => {
-      // Another app can cover the popup between two samples. CEF suspends painting hidden windows.
-      if (await evaluate("document.hidden")) await command("Page.bringToFront");
-      return evaluate(expression);
-    });
-  } finally {
-    socket.close();
-  }
-}
+const native = (app: App) => (app.browser as unknown as { native: NativeApp }).native;
 
 async function filePopup(app: App, cwd: string, target: string) {
-  const timing = await observePopup(app, target, async (probe) => {
-    const list = 'document.querySelector("[data-testid=files]")?.innerText';
-    await expect.poll(() => probe(list + '?.includes("notes.txt")')).toBe(true);
+  let timing = { addedMs: 0, removedMs: 0 };
+  const look = async (popup: Page) => {
+    const listed = (name: string) => popup.getByTestId("files").getByRole("treeitem", { name }).count();
+    await expect.poll(() => listed("notes.txt")).toBe(1);
     const file = join(cwd, "added.txt");
     const change = async (present: boolean) => {
       const start = performance.now();
@@ -104,7 +78,7 @@ async function filePopup(app: App, cwd: string, target: string) {
       try {
         await expect
           .poll(async () => {
-            const matches = await probe(list + '?.includes("added.txt") === ' + String(present));
+            const matches = (await listed("added.txt")) === Number(present);
             attempts.push(Math.round(performance.now() - start));
             return matches;
           })
@@ -117,8 +91,9 @@ async function filePopup(app: App, cwd: string, target: string) {
       }
       return attempts.at(-1)!;
     };
-    return { addedMs: await change(true), removedMs: await change(false) };
-  });
+    timing = { addedMs: await change(true), removedMs: await change(false) };
+  };
+  await withPopup(app.port, target, look, false);
   // Close while there are still watch notifications in flight. A late
   // notification must neither retain this target nor suppress the next refresh.
   const final = join(cwd, "closing.txt");
@@ -132,11 +107,7 @@ async function filePopup(app: App, cwd: string, target: string) {
 }
 
 async function terminalPopup(app: App, target: string) {
-  await observePopup(app, target, async (probe) => {
-    await expect
-      .poll(() => probe('Boolean(document.querySelector("[data-terminal]:not([hidden]) .xterm"))'))
-      .toBe(true);
-  });
+  await withPopup(app.port, target, (popup) => expect(popup.locator("[data-terminal]")).toBeVisible(), false);
 }
 
 async function filesAndPreview(app: App, cwd: string) {
@@ -196,8 +167,6 @@ if (process.env.ADE_TEST_CYCLES !== undefined) {
     test.skip(process.platform !== "darwin", "This sampler uses macOS ps, pgrep and lsof.");
     test.setTimeout(60_000 + 30_000 * count);
     const { app, cwd, home } = await start(launch);
-    const { page } = app;
-    const cdp = await page.context().newCDPSession(page);
     const samples: Awaited<ReturnType<typeof idle>>[] = [];
     const notifications: Awaited<ReturnType<typeof filesAndPreview>>[] = [];
     const warmup = 2;
@@ -209,21 +178,18 @@ if (process.env.ADE_TEST_CYCLES !== undefined) {
         await expect.poll(() => pageTargets(app.port)).toHaveLength(1);
         const cycles = id - warmup;
         if (cycles < 0 || (cycles % interval !== 0 && cycles !== count)) continue;
-        const sample = await idle(page, cdp, app.process.pid!, cycles);
+        const sample = await idle(native(app), app.process.pid!, cycles);
         samples.push(sample);
         console.log("App stability", JSON.stringify(sample));
-        await expect.poll(() => subscriptions(page)).toBeLessThanOrEqual(samples[0]!.callbacks);
-        expect(sample.persistentCallbacks).toBeLessThanOrEqual(samples[0]!.persistentCallbacks);
-        expect(sample.documents).toBeLessThanOrEqual(samples[0]!.documents);
-        expect(sample.resizeListeners).toBe(samples[0]!.resizeListeners);
-        expect(sample.jsEventListeners).toBeLessThanOrEqual(samples[0]!.jsEventListeners);
+        await expect.poll(() => entities(native(app))).toBeLessThanOrEqual(samples[0]!.entities);
+        expect(sample.children).toBeLessThanOrEqual(samples[0]!.children);
+        expect(sample.mainFds).toBeLessThanOrEqual(samples[0]!.mainFds + 4);
       }
     } finally {
       await info.attach("stability", {
         body: JSON.stringify({ warmup, samples, notifications }),
         contentType: "application/json",
       });
-      await cdp.detach();
     }
     expect(await app.quit()).toBe(0);
   });
@@ -250,8 +216,7 @@ if (process.env.ADE_TEST_CYCLES !== undefined) {
     app.process.kill("SIGKILL");
     expect(await killed).toEqual([null, "SIGKILL"]);
     await expect.poll(() => children.filter(running), { timeout: 10_000 }).toEqual([]);
-    await expect.poll(() => app.browser.isConnected()).toBe(false);
-    expect(page.isClosed()).toBe(true);
+    await expect.poll(() => native(app).ended).toBe(true);
     const reopened = await open();
     await expect(reopened.page.locator('[data-tab^="terminal:"]')).toHaveCount(0);
     await stalePty(reopened, 1);

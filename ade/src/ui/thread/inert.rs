@@ -37,11 +37,12 @@ pub fn document(html: &str, dark: Option<bool>, images: &HashMap<String, String>
     format!("<!doctype html><html><head><meta http-equiv=\"Content-Security-Policy\" content=\"{POLICY}\">{theme}</head><body>{clean}</body></html>")
 }
 
-/// The page around the document: a frame whose sandbox allows nothing.
+/// The page around the document: a frame whose sandbox allows nothing. Its own policy keeps scripts out of the page and,
+/// inherited, out of the frame. The web view may not switch them off: WebKit then takes `srcdoc` away as it reads it.
 pub fn framed(document: &str) -> String {
     let source = document.replace('&', "&amp;").replace('"', "&quot;");
     format!(
-        "<!doctype html><meta name=\"color-scheme\" content=\"light dark\"><style>html,body{{margin:0;height:100%;overflow:hidden}}iframe{{display:block;width:100%;height:100%;border:0}}</style><iframe sandbox=\"\" referrerpolicy=\"no-referrer\" srcdoc=\"{source}\"></iframe>"
+        "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'\"><meta name=\"color-scheme\" content=\"light dark\"><style>html,body{{margin:0;height:100%;overflow:hidden}}iframe{{display:block;width:100%;height:100%;border:0}}</style><iframe sandbox=\"\" referrerpolicy=\"no-referrer\" srcdoc=\"{source}\"></iframe>"
     )
 }
 
@@ -206,6 +207,7 @@ mod tests {
         assert!(page.starts_with("<!doctype html><html><head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'"));
         assert!(page.contains("color-scheme:dark"));
         let framed = framed(&page);
+        assert!(framed.starts_with("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'; object-src 'none'"));
         assert!(framed.contains("<iframe sandbox=\"\""));
         assert!(!framed.contains("srcdoc=\"<!doctype html><html><head><meta http-equiv=\"Content"));
     }

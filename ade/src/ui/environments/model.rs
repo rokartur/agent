@@ -142,9 +142,7 @@ pub fn fold_job(events: &[JobEvent]) -> JobState {
     for event in events {
         match &event.update {
             JobUpdate::Line { text, error } => state.lines.push(Line { seq: event.seq, text: text.clone(), error: *error }),
-            JobUpdate::Prompt { prompt, text, secret, confirm } => {
-                state.prompts.push(OpenPrompt { prompt: prompt.clone(), text: text.clone(), secret: *secret, confirm: *confirm })
-            }
+            JobUpdate::Prompt { prompt, text, secret, confirm } => state.prompts.push(OpenPrompt { prompt: prompt.clone(), text: text.clone(), secret: *secret, confirm: *confirm }),
             JobUpdate::PromptClosed { prompt } => state.prompts.retain(|open| open.prompt != *prompt),
             JobUpdate::End { ok, message } => {
                 state.prompts.clear();

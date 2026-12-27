@@ -69,6 +69,8 @@ fn an_entry_with_a_list_of_its_own_opens_it_and_backspace_goes_back(cx: &mut Tes
     cx.simulate_input("widgets");
     cx.simulate_keystrokes("enter");
     assert_eq!(rows(cx).first().map(String::as_str), Some("Open project"));
+    // Nothing is highlighted in a list nobody typed into yet.
+    cx.simulate_keystrokes("down");
     cx.simulate_keystrokes("enter");
     assert_eq!(stage.went(), [Go::Project("/work/widgets".into())]);
 }

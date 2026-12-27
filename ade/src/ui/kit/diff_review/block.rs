@@ -227,7 +227,9 @@ impl Rows for Block {
         let marks = tint.map(|tint| strong(self.words(index), tint, 0.25).collect()).unwrap_or_default();
         let mut finds = Vec::new();
         if shown.whitespace {
-            finds.extend(strong(blanks(&row.text).collect(), look.danger, 0.25));
+            // Chromium paints no mark over a tab, so the web shows those of the other blanks alone.
+            let spaces = |range: Range<usize>| row.text[range.clone()].char_indices().filter(|(_, char)| *char == ' ').map(move |(at, _)| range.start + at..range.start + at + 1).collect::<Ranges>();
+            finds.extend(strong(blanks(&row.text).flat_map(spaces).collect(), look.danger, 0.25));
         }
         // An unchanged line is found on the new side.
         let own = usize::from(self.split() && row.new.is_some()) == side;

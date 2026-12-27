@@ -61,7 +61,9 @@ impl RenderOnce for Prose {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = ElementId::Name(self.text.clone());
         let content = window.use_keyed_state(id.clone(), cx, |_, _| Content::plain(&self.text)).read(cx).clone();
-        let look = Type { size: px(self.size), line: px(self.line), color: self.color, even: self.even, ..Type::plain(cx) };
+        // The family of what it stands in: a dialog's is not the window's.
+        let font = Font { weight: FontWeight::NORMAL, ..window.text_style().font() };
+        let look = Type { font, size: px(self.size), line: px(self.line), color: self.color, even: self.even, ..Type::plain(cx) };
         div().id(id).min_w_0().child(flow("lines", content, look, ""))
     }
 }
@@ -1081,14 +1083,15 @@ impl Element for Lazy {
             }
         }
         window.with_element_state(id.expect("it has an id"), |_: Option<Seen>, _| ((), Seen { width: bounds.size.width, height, out }));
+        if let Some(node) = self.node.as_ref().filter(|_| block.is_none() && window.is_inspected()) {
+            window.inspects_part(InspectedPart { text: Some(node.said()), bounds, ..Default::default() }, |_| {});
+        }
         block
     }
 
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut Option<AnyElement>, block: &mut Option<AnyElement>, window: &mut Window, cx: &mut App) {
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut Option<AnyElement>, block: &mut Option<AnyElement>, window: &mut Window, cx: &mut App) {
         if let Some(block) = block {
             block.paint(window, cx);
-        } else if let Some(node) = self.node.as_ref().filter(|_| window.is_inspected()) {
-            window.inspects_part(InspectedPart { text: Some(node.said()), bounds, ..Default::default() }, |_| {});
         }
     }
 }

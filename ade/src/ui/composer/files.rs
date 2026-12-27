@@ -371,6 +371,19 @@ fn in_pieces(path: &Path, session: &str, sized: &Sized, stopped: &AtomicBool, pe
     Ok(token)
 }
 
+/// Stores files for the draft of a session that is not open, by the rules of its composer.
+pub fn store(app: &AppHandle, session: &str, files: Vec<(Sized, Source)>, resize: bool) -> Result<Vec<String>, String> {
+    let (mut before, mut paths) = (Vec::new(), Vec::new());
+    for (sized, source) in files {
+        if let Some(refused) = check(&sized, &before, true) {
+            return Err(refused);
+        }
+        paths.push(send(app, session, &sized, &source, &before, resize, &AtomicBool::new(false), &AtomicU8::new(0))?);
+        before.push(sized);
+    }
+    Ok(paths)
+}
+
 /// What goes to the agent in place of the picture: a JPEG for an iPhone's photo, and a smaller one for a picture larger
 /// than a model reads. None sends the file as it is. An animated GIF is never flattened.
 fn prepare(sized: &Sized, bytes: &[u8], resize: bool) -> Result<Option<(Sized, Vec<u8>)>, String> {

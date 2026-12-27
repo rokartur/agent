@@ -87,7 +87,7 @@ export class Element {
     return this.node.text;
   }
   get innerText() {
-    return this.node.spaced;
+    return this.node.inner;
   }
   get value() {
     return this.node.raw.value ?? "";

@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectedPart, InspectorElementId, LayoutId, LineLayout, Pixels, ShapedLine, SharedString, Style, TextStyle, WhiteSpace, Window, point,
+    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectedPart, InspectorElementId, LayoutId, LineLayout, Pixels, ShapedLine, SharedString, Style, TextAlign, TextStyle, WhiteSpace, Window, point,
     px, size,
 };
 
@@ -17,12 +17,14 @@ pub struct Label {
     tracking: f32,
     balance: bool,
     anywhere: bool,
+    /// The color from this byte on, of a `<span>` that ends the text.
+    rest: Option<(usize, Hsla)>,
     lines: Rc<RefCell<Vec<Range<usize>>>>,
 }
 
 impl Label {
     pub fn new(text: impl Into<SharedString>) -> Label {
-        Label { text: text.into(), tracking: 0., balance: false, anywhere: false, lines: Rc::default() }
+        Label { text: text.into(), tracking: 0., balance: false, anywhere: false, rest: None, lines: Rc::default() }
     }
 
     pub fn tracking(mut self, em: f32) -> Label {
@@ -33,6 +35,13 @@ impl Label {
     /// A line may end between any two characters, `break-all`.
     pub fn anywhere(mut self, anywhere: bool) -> Label {
         self.anywhere = anywhere;
+        self
+    }
+
+    /// Adds `text` in a color of its own, on the same lines.
+    pub fn then(mut self, text: &str, color: Hsla) -> Label {
+        self.rest = Some((self.text.len(), color));
+        self.text = format!("{}{text}", self.text).into();
         self
     }
 
@@ -174,9 +183,17 @@ impl Element for Label {
         style.color = window.text_style().color;
         let height = line_height(style, window);
         for (index, range) in self.lines.borrow().iter().enumerate() {
-            let line = shape(SharedString::from(self.text[range.clone()].to_owned()), self.tracking, style, window);
-            let origin = bounds.origin + point(px(0.), height * index as f32);
-            let _ = line.paint(origin, height, style.text_align, Some(bounds.size.width), window, cx);
+            let mut origin = bounds.origin + point(px(0.), height * index as f32);
+            let shape = |range: Range<usize>, style: &TextStyle, window: &Window| shape(SharedString::from(self.text[range].to_owned()), self.tracking, style, window);
+            let Some((from, color)) = self.rest.filter(|(from, _)| *from < range.end) else {
+                let _ = shape(range.clone(), style, window).paint(origin, height, style.text_align, Some(bounds.size.width), window, cx);
+                continue;
+            };
+            let from = from.max(range.start);
+            let head = shape(range.start..from, style, window);
+            let _ = head.paint(origin, height, TextAlign::Left, None, window, cx);
+            origin.x += head.width;
+            let _ = shape(from..range.end, &TextStyle { color, ..style.clone() }, window).paint(origin, height, TextAlign::Left, None, window, cx);
         }
     }
 }

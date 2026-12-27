@@ -86,8 +86,9 @@ function keystroke(key: string) {
     if (!known) throw new Error(`no modifier ${part}`);
     return known;
   });
-  // A capital letter is the letter with Shift, as the page's keyboard has it.
-  if (/^[A-Z]$/.test(last) && !modifiers.includes("shift")) modifiers.push("shift");
+  // A capital letter is the letter with Shift, as the page's keyboard has it. In a shortcut it is only the key's name:
+  // `Control+A` of a browser's test held no Shift.
+  if (/^[A-Z]$/.test(last) && modifiers.length === 0) modifiers.push("shift");
   const code = /^(?:Key([A-Z])|Digit(\d))$/.exec(last);
   const name = (code?.[1] ?? code?.[2] ?? PLACES[last] ?? last).toLowerCase();
   return [...modifiers, KEYS[name] ?? name].join("-");
@@ -137,7 +138,14 @@ export class Keyboard {
     }
     const stroke = keystroke(key);
     const held = [...this.held].filter((modifier) => !stroke.split("-").slice(0, -1).includes(modifier));
-    await this.page.input(`key ${[...held, stroke].join("-")}`);
+    const whole = [...held, stroke].join("-");
+    // The kit's driver sends Enter without its character, which a view takes for a key of an input method.
+    if (/(^|-)enter$/.test(whole)) {
+      await this.page.request("key", { key: whole });
+      if (options.delay) await pause(options.delay);
+      return this.page.request("key", { key: whole, up: true });
+    }
+    await this.page.input(`key ${whole}`);
     if (options.delay) await pause(options.delay);
   }
 
@@ -188,9 +196,12 @@ export class Keyboard {
   }
 }
 
+/** What the driver says of a pointer past the window's edge. */
+const PAST = /is outside the window/;
+
 export class Mouse {
   private at = { x: 0, y: 0 };
-  private drags = false;
+  private held = false;
   private fingers: { lifted: boolean; rest: NodeJS.Timeout } | undefined;
 
   constructor(private readonly page: Page) {}
@@ -204,32 +215,36 @@ export class Mouse {
     const steps = options.steps ?? 1;
     const from = this.at;
     for (let step = 1; step <= steps; step++)
-      await this.to(from.x + ((x - from.x) * step) / steps, from.y + ((y - from.y) * step) / steps);
-  }
-
-  /** The kit's driver knows only points of the window; a drag goes on past its edge. */
-  private async to(x: number, y: number) {
+      await this.go(from.x + ((x - from.x) * step) / steps, from.y + ((y - from.y) * step) / steps);
     this.at = { x, y };
-    if (this.drags && (await this.leaves())) await this.page.request("beyond", { x, y });
-    else await this.page.input(`move ${x} ${y}`);
   }
 
-  private async leaves() {
-    const { x, y } = this.at;
-    const [width, height] = (await this.page.tree()).shown.size;
-    return x < 0 || y < 0 || x >= width || y >= height;
+  private async go(x: number, y: number) {
+    try {
+      await this.page.input(`move ${x} ${y}`);
+    } catch (error) {
+      if (!PAST.test(String(error))) throw error;
+      // The system tells a window of the pointer past its edge only while a button is held.
+      if (this.held) await this.page.request("outside", { at: [x, y], held: true });
+    }
   }
 
   async down(options: { button?: string } = {}) {
-    this.drags = (options.button ?? "left") === "left";
+    this.held = true;
     await this.page.input(`down ${this.at.x} ${this.at.y} ${options.button ?? "left"}${this.mods()}`);
   }
 
   async up(options: { button?: string } = {}) {
-    const beyond = this.drags && (await this.leaves());
-    this.drags = false;
-    if (beyond) return void (await this.page.request("beyond", { ...this.at, up: true }));
-    await this.page.input(`up ${this.at.x} ${this.at.y} ${options.button ?? "left"}${this.mods()}`);
+    this.held = false;
+    const lift = (x: number, y: number) => this.page.input(`up ${x} ${y} ${options.button ?? "left"}${this.mods()}`);
+    try {
+      await lift(this.at.x, this.at.y);
+    } catch (error) {
+      if (!PAST.test(String(error))) throw error;
+      await this.page.request("outside", { at: [this.at.x, this.at.y] });
+      // The driver of the kit forgets the button where it can be.
+      await lift(1, 1);
+    }
   }
 
   async click(x: number, y: number, options: Click = {}, on?: { id?: unknown; box: unknown }) {
@@ -326,7 +341,7 @@ abstract class Queries {
     return this.from(
       (scope) =>
         [...scope.within()].filter(({ raw }) =>
-          [raw.label, raw.description].some((said) => said !== undefined && matches(said, text, options.exact)),
+          [raw.label, raw.description, raw.data?.title].some((said) => said !== undefined && matches(said, text, options.exact)),
         ),
       `getByTitle(${String(text)})`,
     );
@@ -463,7 +478,7 @@ export class Locator extends Queries {
   private async point(options: Click): Promise<{ x: number; y: number; on: Node["raw"] }> {
     const until = Date.now() + (options.timeout ?? this.owner.patience);
     let before = "";
-    for (let turn = 0; ; turn++) {
+    for (;;) {
       const node = await this.ready({ timeout: Math.max(0, until - Date.now()) }, (node) =>
         // A closed select's choice is not drawn, so there is nothing to press until the list is open. A plain text is
         // not disabled with what it stands in, only an element with a role is, as Playwright has it.
@@ -491,7 +506,8 @@ export class Locator extends Queries {
         return { x: shows[0] + shows[2] / 2, y: shows[1] + shows[3] / 2, on: node.raw };
       }
       before = box;
-      if (turn) await pause(30);
+      // At rest over two frames, as Playwright asks: two looks right after one another see the same frame.
+      await pause(40);
     }
   }
 
@@ -662,7 +678,7 @@ export class Locator extends Queries {
   }
 
   async innerText(options: Timeout = {}) {
-    return (await this.ready(options, () => null)).spaced;
+    return (await this.ready(options, () => null)).inner;
   }
 
   async allTextContents() {
@@ -670,7 +686,7 @@ export class Locator extends Queries {
   }
 
   async allInnerTexts() {
-    return (await this.nodes()).map((node) => node.spaced);
+    return (await this.nodes()).map((node) => node.inner);
   }
 
   async inputValue(options: Timeout = {}) {
@@ -684,6 +700,11 @@ export class Locator extends Queries {
   async boundingBox(options: Timeout = {}) {
     const [x, y, width, height] = (await this.ready(options, () => null)).raw.box;
     return { x, y, width, height };
+  }
+
+  /** Everything it is made of, for a test that looks for what must not be there. */
+  innerHTML() {
+    return this.ariaSnapshot();
   }
 
   async ariaSnapshot() {

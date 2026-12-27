@@ -4,8 +4,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    App, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, PlatformInput, ScrollDelta, ScrollEvent, TouchPhase, Window,
-    point, px,
+    App, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, NavigationDirection, PlatformInput, ScrollDelta, ScrollEvent, TouchPhase, Window, point, px,
 };
 use serde_json::Value;
 
@@ -46,18 +45,6 @@ pub fn wheel(request: &Value, window: &mut Window, cx: &mut App) -> Result<(), S
         ..ScrollEvent::default()
     };
     window.dispatch_event(PlatformInput::Scroll(event), cx);
-    window.render_frame(cx);
-    Ok(())
-}
-
-/// The pointer outside the window while it holds the left button, or lets go of it there.
-pub fn beyond(request: &Value, window: &mut Window, cx: &mut App) -> Result<(), String> {
-    let number = |name: &str| request[name].as_f64().unwrap_or_default() as f32 / super::grown(cx);
-    let position = point(px(number("x")), px(number("y")));
-    window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: Some(MouseButton::Left), modifiers: Modifiers::default() }), cx);
-    if request["up"] == true {
-        window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, click_count: 1, ..MouseUpEvent::default() }), cx);
-    }
     window.render_frame(cx);
     Ok(())
 }

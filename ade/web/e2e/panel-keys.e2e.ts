@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Page as NativePage } from "./gpui/page";
 import { chat, dialog, input, openSource, replies, submit } from "./serve-command-fixture";
 import { expect, test } from "./serve-fixture";
 
@@ -34,24 +35,13 @@ test("PKEY-02: no early approval, immediate refusal, keyboard permits once and f
     await expect(input(page)).toBeFocused();
     expect(server.observer.lines.filter((row) => row.resolved)).toHaveLength(count);
   };
-  // Capture the first layout synchronously. Waiting for the test driver to see
-  // the button can consume the whole guard on a busy machine.
-  await page.evaluate(() => {
-    const observer = new MutationObserver(() => {
-      const allow = Array.from(document.querySelectorAll("button")).find((el) => el.textContent === "Allow once");
-      const group = allow?.closest('[role="group"]');
-      if (!group) return;
-      observer.disconnect();
-      const keys = ["1", "2", "Enter"];
-      const blocked = keys.every(
-        (key) => !group.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })),
-      );
-      group.setAttribute("data-guard", String(blocked));
-    });
-    observer.observe(document.body, { subtree: true, childList: true });
-  });
+  // The keys come with the first frame that shows the answers: waiting for the test to see them can take the whole
+  // guard on a busy machine.
+  const early = (page as unknown as NativePage).request("once", { name: "Allow once", keys: ["1", "2", "enter"] });
   await request("decline");
-  await expect(chat(page).locator('[data-guard="true"]')).toHaveCount(1);
+  await early;
+  await expect(once).toBeVisible();
+  expect(server.observer.lines.filter((row) => row.resolved)).toHaveLength(0);
   await page.keyboard.press("3");
   await expect(page.getByText(/^Denied /).first()).toBeVisible();
   await settled(1);

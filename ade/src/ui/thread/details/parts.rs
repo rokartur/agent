@@ -91,7 +91,7 @@ pub fn stop_action(label: impl Into<SharedString>, disabled: bool, cx: &App, cli
 pub fn section(name: impl Into<SharedString>, title: Option<SharedString>, actions: Vec<AnyElement>, cx: &App) -> Stateful<Div> {
     let name = name.into();
     let heading = title.map(|title| {
-        let words = small(div(), cx).id("heading").role(Role::Heading).aria_label(title.clone()).min_w_0().truncate().child(title);
+        let words = small(div(), cx).id("heading").role(Role::Heading).aria_level(3).aria_label(title.clone()).min_w_0().truncate().child(title);
         let actions = (!actions.is_empty()).then(|| div().flex().flex_none().items_center().gap(px(2.)).children(actions));
         div().mb(px(4.)).flex().min_h(px(32.)).min_w_0().items_center().justify_between().gap(px(8.)).px(px(10.)).child(words).children(actions)
     });

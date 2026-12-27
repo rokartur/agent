@@ -15,6 +15,7 @@ use super::nature::Row;
 use super::parts::{Desk, GROUPS, NextGroup, PreviousGroup, Rows, bind_groups, copy, inner, mono, pane, scroll, status};
 use super::{Page, nature};
 use crate::look::{look, radius, text};
+use crate::ui::keys::composing;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::focus_ring;
 use crate::ui::kit::input::Input;
@@ -590,7 +591,7 @@ impl Settings {
             }
             _ => None,
         };
-        let words = pane("summary", true, &self.summary.0, &self.summary.1, window, cx, mono(cx).data("tag", "pre").whitespace_nowrap().child(selectable("summary-text", plain(self.page.text.clone())))).max_h(window.viewport_size().height * 0.48);
+        let words = pane("summary", true, &self.summary.0, &self.summary.1, window, cx, mono(cx).whitespace_nowrap().child(selectable("summary-text", plain(self.page.text.clone())))).max_h(window.viewport_size().height * 0.48);
         div().flex().flex_col().min_h_0().gap(px(8.)).children(choices).child(words).child(button("copy", "Copy · Ctrl+S", cx, |this, _, cx| this.copy(cx)))
     }
 }
@@ -624,7 +625,7 @@ impl Page for Settings {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Settings>) -> bool {
         let (stroke, held) = (&event.keystroke, event.is_held);
-        if stroke.modifiers.platform || stroke.modifiers.alt || stroke.is_ime_in_progress() || stroke.key == "escape" {
+        if stroke.modifiers.platform || stroke.modifiers.alt || composing(stroke) || stroke.key == "escape" {
             return false;
         }
         if stroke.modifiers.control {
@@ -654,6 +655,7 @@ impl Render for Settings {
         let (busy, high) = (self.busy(cx), window.viewport_size().height);
         let column = div()
             .id("settings")
+            .data("aria-busy", busy)
             .track_focus(&self.body)
             .key_context(GROUPS)
             .flex()
