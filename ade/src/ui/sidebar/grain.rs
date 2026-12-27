@@ -96,9 +96,11 @@ fn tile(density: usize) -> RenderImage {
     let side = TILE * density;
     // The nearest frequency at which the tile's edges meet.
     let cells = ((FREQUENCY * TILE as f32).round()) as usize;
-    let step = cells as f32 / side as f32;
+    // Chromium's noise is a trace denser than that; measured in its picture, where it adds up to a third of a pixel.
+    let step = cells as f32 * 1.000_65 / side as f32;
     let picture = ImageBuffer::from_fn(side as u32, side as u32, |x, y| {
-        let (x, y) = ((x as f32 + 1.) * step, (y as f32 + 1.) * step);
+        // The browser takes the middle of a pixel, and counts them from one.
+        let (x, y) = ((x as f32 + 1.5) * step, (y as f32 + 1.5) * step);
         let value = |channel: usize| noise.sum(channel, x, y, cells).clamp(0., 1.);
         let [red, green, blue] = [0, 1, 2].map(|channel| (encoded(value(channel)) * 255.).round() as u8);
         Rgba([blue, green, red, (value(3) * 255.).round() as u8])
