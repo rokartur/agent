@@ -274,7 +274,13 @@ async function launch(home: string, preferred?: number, env: Record<string, stri
   throw new Error(`No available DevTools port for the ADE worker starting at ${firstPort}`);
 }
 
-async function launchNative(exe: string, home: string, port: number, env: Record<string, string>, options?: LaunchOptions) {
+async function launchNative(
+  exe: string,
+  home: string,
+  port: number,
+  env: Record<string, string>,
+  options?: LaunchOptions,
+) {
   // macOS drops DYLD_ variables on the way through its own programs, such as the caffeinate around the tests.
   const libraries = [env.DYLD_INSERT_LIBRARIES, process.env.ADE_TEST_BEHIND].filter(Boolean).join(":");
   const child = spawn(exe, ["--harness", ...(options?.args ?? [])], {
@@ -290,10 +296,12 @@ async function launchNative(exe: string, home: string, port: number, env: Record
     child.once("exit", resolve);
     child.once("error", () => resolve(null));
   });
-  const app = await NativeApp.connect(port, () => child.exitCode === null && child.signalCode === null).catch((error: unknown) => {
-    child.kill("SIGKILL");
-    throw error;
-  });
+  const app = await NativeApp.connect(port, () => child.exitCode === null && child.signalCode === null).catch(
+    (error: unknown) => {
+      child.kill("SIGKILL");
+      throw error;
+    },
+  );
   const page = new NativePage(app) as unknown as Page;
   return {
     page,
@@ -601,4 +609,3 @@ export async function enableThreadWindows(page: Page, enabled = true) {
     window.dispatchEvent(new StorageEvent("storage", { key, newValue }));
   }, enabled);
 }
-
