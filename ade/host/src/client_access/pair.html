@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex" />
+    <title>Pair with Agent</title>
+    <link rel="stylesheet" href="/client-access/pair.css" />
+  </head>
+  <body>
+    <main>
+      <h1 id="title">Pair with Agent</h1>
+
+      <section id="checking" aria-live="polite">
+        <p>Checking this device…</p>
+      </section>
+
+      <form id="pairing" hidden novalidate>
+        <p id="intro">Enter the code Agent shows on your computer. A code pairs one device, once, within five minutes.</p>
+        <label for="code">Pairing code</label>
+        <input id="code" name="code" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="24" placeholder="XXXX-XXXX-XXXX" aria-describedby="problem" required />
+        <label for="name">Name of this device</label>
+        <input id="name" name="name" type="text" autocomplete="off" maxlength="80" />
+        <p id="problem" role="alert" hidden></p>
+        <button id="pair" type="submit">Pair this device</button>
+      </form>
+
+      <section id="paired" hidden>
+        <p id="summary" aria-live="polite"></p>
+        <dl>
+          <dt>Computer</dt>
+          <dd id="computer"></dd>
+          <dt>This device</dt>
+          <dd id="device"></dd>
+          <dt>Permissions</dt>
+          <dd id="permissions"></dd>
+          <dt>Stays paired</dt>
+          <dd id="expiry"></dd>
+        </dl>
+        <p id="note">This version of Agent has no session list for phones and tablets yet. The pairing stays valid for the one that brings it.</p>
+        <button id="sign-out" type="button">Unpair this device</button>
+        <p id="sign-out-problem" role="alert" hidden></p>
+      </section>
+
+      <noscript><p>This page needs JavaScript to pair a device.</p></noscript>
+    </main>
+    <script src="/client-access/pair.js"></script>
+  </body>
+</html>

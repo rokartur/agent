@@ -1,0 +1,236 @@
+//! The sidebar's commands: the list as `ade_core::sidebar` builds it, and the changes its rows make to the index.
+
+pub mod layout;
+/// T3 Code's sidebar views: device preferences and each session's sidebar state (`sidebar_views_*`).
+pub mod views;
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use ade_core::activity::{Entry, Feed};
+use ade_core::sidebar::{self, Card, Filed, Group, Landing, View};
+use ade_core::store::{Section, Store};
+use serde::Serialize;
+use crate::shell::{AppHandle, State};
+
+/// The sessions whose folder was gone at start: the callout names them until they are opened.
+pub struct Missing(pub HashSet<String>);
+
+#[derive(Debug, Serialize, specta::Type)]
+pub struct Listing {
+    pub groups: Vec<Group>,
+    /// Callout lines: a session and why it needs a look.
+    pub notices: Vec<Notice>,
+}
+
+#[derive(Debug, Serialize, specta::Type)]
+pub struct Notice {
+    pub id: String,
+    pub text: String,
+}
+
+pub fn sidebar(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, missing: State<Missing>, view: View) -> Listing {
+    let store = store.lock().unwrap();
+    let live = sessions.statuses(store.running());
+    let steps = sessions.setup_steps.lock().unwrap().clone();
+    let notices = sidebar::notices(&store, &steps, &missing.0, &HashSet::new());
+    let mut groups = sidebar::groups(&store, &live, &view);
+    for row in groups.iter_mut().flat_map(|group| &mut group.rows) {
+        if let Some(step) = steps.get(&row.id) {
+            row.state.clone_from(step);
+        }
+    }
+    Listing { groups, notices: notices.into_iter().map(|(id, text)| Notice { id, text }).collect() }
+}
+
+/// The activity feed, and through its unread entries the bell.
+pub async fn activity(store: State<'_, Mutex<Store>>, sessions: State<'_, crate::ipc::Sessions>) -> Result<Vec<Entry>, String> {
+    let feed = {
+        let store = store.lock().unwrap();
+        let statuses = sessions.statuses(store.running());
+        Feed::capture(&store, &statuses, |id| sessions.activity_summary(id))
+    };
+    crate::shell::task::spawn_blocking(move || feed.read()).await.map_err(|error| error.to_string())
+}
+
+/// Tells the app's windows and the paired devices to read the list again.
+fn listed(app: &AppHandle) {
+    let _ = app.emit("session-progress", "");
+}
+
+/// Each session's `version` now, which a paired device keeps for the change it makes next, maybe offline.
+fn versions<'a>(store: &Store, sessions: &crate::ipc::Sessions, ids: impl IntoIterator<Item = &'a String>) -> HashMap<String, String> {
+    sidebar::versions(store, &sessions.statuses(store.running()), ids)
+}
+
+/// Files sessions into `section`, or each keeps its own on none, and in or out of the archive; returns how they were.
+/// `seen` holds each row's `version` as an offline device last read it: a session that changed since is left alone,
+/// and missing from the answer.
+pub fn file_sessions(
+    app: AppHandle,
+    store: State<Mutex<Store>>,
+    sessions: State<crate::ipc::Sessions>,
+    ids: Vec<String>,
+    section: Option<Section>,
+    archived: bool,
+    seen: Option<HashMap<String, String>>,
+) -> Result<Vec<Filed>, String> {
+    let (root, before) = {
+        let mut store = store.lock().unwrap();
+        let ids = match seen {
+            Some(seen) => sidebar::unchanged(&store, &sessions.statuses(store.running()), ids, &seen),
+            None => ids,
+        };
+        let mut before = sidebar::file(&mut store, &ids, section, archived)?;
+        let mut now = versions(&store, &sessions, before.iter().map(|filed| &filed.id));
+        for filed in &mut before {
+            filed.version = now.remove(&filed.id).unwrap_or_default();
+        }
+        (store.root.clone(), before)
+    };
+    if archived || section == Some(Section::Settled) {
+        for filed in &before {
+            crate::forge::stop_watches(&root, &filed.id);
+        }
+    }
+    listed(&app);
+    Ok(before)
+}
+
+/// Undoes `file_sessions`; returns each session's `version` after it.
+pub fn restore_sessions(app: AppHandle, store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, filed: Vec<Filed>) -> Result<HashMap<String, String>, String> {
+    let now = {
+        let mut store = store.lock().unwrap();
+        sidebar::restore(&mut store, &filed)?;
+        versions(&store, &sessions, filed.iter().map(|filed| &filed.id))
+    };
+    listed(&app);
+    Ok(now)
+}
+
+pub fn can_mark_unread(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, id: String) -> bool {
+    let store = store.lock().unwrap();
+    store.session(&id).is_some_and(|meta| sessions.can_mark_unread(&store, &meta))
+}
+
+/// A second shortcut can arrive before the first change reaches the webview.
+/// Read and invert the current value under the same lock as the write.
+pub fn toggle_thread_read(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, id: String) -> Result<(), String> {
+    let mut store = store.lock().unwrap();
+    let Some(mut meta) = store.session(&id) else { return Ok(()) };
+    if !sessions.can_mark_unread(&store, &meta) {
+        return Ok(());
+    }
+    meta.unread = !meta.unread;
+    store.save_session(meta)
+}
+
+pub fn set_unread(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, ids: Vec<String>, unread: bool) -> Result<(), String> {
+    let mut store = store.lock().unwrap();
+    for id in ids {
+        let Some(mut meta) = store.session(&id) else { continue };
+        // A turn may have started since the menu opened. Apply bulk actions only to eligible threads.
+        if meta.unread == unread || (unread && !sessions.can_mark_unread(&store, &meta)) {
+            continue;
+        }
+        meta.unread = unread;
+        store.save_session(meta)?;
+    }
+    Ok(())
+}
+
+/// Puts `dragged` just above `target`, or with `after` just below it. `from` is the section the row was shown in.
+/// Returns its `version` after that.
+#[allow(clippy::too_many_arguments, reason = "each is one argument of the page's call")]
+pub fn drop_session(
+    app: AppHandle,
+    store: State<Mutex<Store>>,
+    sessions: State<crate::ipc::Sessions>,
+    dragged: String,
+    target: String,
+    section: Option<Section>,
+    by_project: bool,
+    after: Option<bool>,
+    from: Option<Section>,
+) -> Result<HashMap<String, String>, String> {
+    let (stopped, now) = {
+        let mut store = store.lock().unwrap();
+        sidebar::drop_on(&mut store, &dragged, &target, Landing { section, by_project, after: after == Some(true), from })?;
+        let settled = store.session(&dragged).is_some_and(|session| session.section == Section::Settled);
+        (settled.then(|| store.root.clone()), versions(&store, &sessions, [&dragged]))
+    };
+    if let Some(root) = stopped {
+        crate::forge::stop_watches(&root, &dragged);
+    }
+    listed(&app);
+    Ok(now)
+}
+
+/// Hides or shows a project under "Hidden projects", or pins it above the others.
+pub async fn set_project(store: State<'_, Mutex<Store>>, path: String, hidden: Option<bool>, pinned: Option<bool>) -> Result<(), String> {
+    // Look at every session, including those filtered out of the window. Local projects never need host discovery.
+    let machines = |store: &Store| {
+        store
+            .sessions()
+            .into_iter()
+            .filter(|meta| meta.project() == path)
+            .map(|meta| if ade_core::agents::attaches(&meta.command) { ade_core::agents::attach::host(&meta.command).map(str::to_owned) } else { None })
+            .collect::<HashSet<_>>()
+    };
+    let hosts = pinned.map(|_| machines(&store.lock().unwrap())).filter(|hosts| hosts.len() > 1);
+    if let Some(hosts) = &hosts {
+        let available = crate::cli_sessions::cli_hosts().await?;
+        if hosts.iter().flatten().any(|name| !available.iter().any(|(host, online)| host == name && *online)) {
+            return Err("Connect every machine for this project before changing its pin.".into());
+        }
+    }
+    let mut store = store.lock().unwrap();
+    if hosts.is_some_and(|checked| machines(&store) != checked) {
+        return Err("The project's machines changed. Try again.".into());
+    }
+    store.change_settings(None, |settings| {
+        for (wanted, list) in [(hidden, &mut settings.hidden_projects), (pinned, &mut settings.pinned_projects)] {
+            match wanted {
+                Some(true) if !list.contains(&path) => list.push(path.clone()),
+                Some(false) => list.retain(|listed| *listed != path),
+                _ => {}
+            }
+        }
+    })
+}
+
+/// Check the branch independently so a slow gh never hides the local preview.
+pub async fn session_card(cwd: String, branch_only: Option<bool>) -> Result<Card, String> {
+    crate::shell::task::spawn_blocking(move || {
+        let cwd = PathBuf::from(cwd);
+        if branch_only == Some(true) { Card { branch: ade_core::workspace::branch(&cwd), ..Card::default() } } else { sidebar::card(&cwd, "gh") }
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// Keep the full transcript and draft out of the webview's hover cache.
+pub async fn session_reply(app: crate::shell::AppHandle, id: String) -> Result<String, String> {
+    use ade_core::event::Event;
+    crate::shell::task::spawn_blocking(move || {
+        let records = {
+            let store = app.state::<Mutex<Store>>().inner().lock().unwrap();
+            let meta = store.session(&id).ok_or("Session no longer available.")?;
+            app.state::<crate::ipc::Sessions>().records(&store, &meta)?
+        };
+        let latest = records.rsplit(|r| matches!(r.event, Event::User { .. } | Event::Replay | Event::TurnStart)).next().unwrap_or_default();
+        let reply: String = latest
+            .iter()
+            .filter_map(|r| match &r.event {
+                Event::AgentText { text } => Some(text.chars()),
+                _ => None,
+            })
+            .flatten()
+            .take(600)
+            .collect();
+        Ok(reply.trim().to_owned())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}

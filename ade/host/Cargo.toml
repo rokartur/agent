@@ -1,0 +1,75 @@
+[package]
+name = "ade-host"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+# The engine of the local voices, a program of its own on macOS (src/speech/engine.rs), beside the app in its bundle.
+[[bin]]
+name = "ade-voice"
+path = "src/bin/ade-voice.rs"
+# The library's own tests hold the same modules.
+test = false
+
+[dependencies]
+ade-core = { path = "../core", features = ["specta"] }
+async-channel = "2"
+async-lock = "3"
+smol = "2"
+url = "2"
+dirs = "7"
+sysinfo = { version = "0.31.4", default-features = false, features = ["system", "disk"] }
+tempfile = "3"
+aes = "0.9"
+base64 = "0.23"
+cbc = { version = "0.2", features = ["alloc"] }
+open = "5"
+portable-pty = "0.9"
+ring = "0.17"
+# Reads the cookie databases of other browsers; the bundled SQLite is the same on every system.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+rustls = "0.23"
+rustls-native-certs = "0.8"
+webpki-roots = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+jiff = "0.2"
+specta = { version = "=2.0.0-rc.29", features = ["derive"] }
+# The Parakeet, Canary and Moonshine speech models, from source with CMake; ../.cargo/config.toml says for which
+# processors.
+transcribe-cpp = "=0.6.0"
+# Opens audio.cpp, the library of the local voices, which the user downloads (speech/engine.rs).
+libloading = "0.9"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+cpal = "0.18"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSApplication", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "AVCaptureDevice", "AVMediaFormat"] }
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioBuffer", "AVAudioFormat", "AVAudioTypes"] }
+security-framework = "3"
+# Which router a local network has, for client access on it; already in the tree through hyper-util.
+system-configuration = "0.8"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSString", "NSURL", "NSUserDefaults"] }
+objc2-speech = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-avf-audio", "SFSpeechRecognitionMetadata", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognizer", "SFTranscription"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+oo7 = { version = "0.7", default-features = false, features = ["async-std", "native_crypto"] }
+
+[target.'cfg(windows)'.dependencies]
+# Toasts, whether one is on screen, the name Windows shows on them, which window is in front, and the folder chooser; already in the tree through ade-core.
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows-registry = "0.101"
+# The network ones read this computer's addresses, for client access on a local network.
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security_Cryptography"] }
+
+# The bindings tests write the TypeScript side of what the phone's page asks for.
+[dev-dependencies]
+ade-core = { path = "../core", features = ["test-support"] }
+specta-serde = "=0.0.16"
+specta-typescript = "=0.0.16"
+specta-util = "=0.0.16"

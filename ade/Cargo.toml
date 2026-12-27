@@ -1,10 +1,9 @@
 [workspace]
-members = [".", "core", "tauri"]
-# Plain cargo commands in ade/ (the gate, CI) cover the core's tests too. The Tauri app (ADR 0008) builds with
-# `-p ade-tauri`: it downloads CEF, so the gpui jobs stay without it.
-default-members = [".", "core"]
+members = [".", "core", "host"]
+# Plain cargo commands in ade/ (the gate, CI) cover every crate's tests.
+default-members = [".", "core", "host"]
 
-# One version for both: the update check and the ACP client info read CARGO_PKG_VERSION in either crate.
+# One version for all: the update check and the ACP client info read CARGO_PKG_VERSION in each crate.
 [workspace.package]
 version = "0.1.138"
 edition = "2024"

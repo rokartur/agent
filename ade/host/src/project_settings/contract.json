@@ -1,0 +1,68 @@
+{
+  "target": {
+    "session": { "session": "s1" },
+    "project": { "project": "/p" }
+  },
+  "change": {
+    "update": {
+      "kind": "update",
+      "id": "test",
+      "script": {
+        "name": "Test",
+        "command": "bun test",
+        "icon": "play",
+        "run_on_worktree_create": false,
+        "wait_for_setup": false,
+        "run_on_settle": false,
+        "stop_on_settle": false,
+        "preview_url": null,
+        "auto_open_preview": false
+      }
+    }
+  },
+  "snapshot": {
+    "kind": "repository",
+    "folder": "/p",
+    "project": "/p",
+    "revision": "f:00",
+    "sources": [
+      { "file": "t3.json", "path": "/p/t3.json", "state": "ok", "detail": null, "scripts": 1, "reformats": false },
+      { "file": "agent.json", "path": "/p/agent.json", "state": "ok", "detail": null, "scripts": 1, "reformats": true }
+    ],
+    "scripts": [
+      {
+        "id": "clean",
+        "name": "Clean",
+        "command": "rm -rf dist",
+        "icon": "play",
+        "run_on_worktree_create": false,
+        "wait_for_setup": false,
+        "run_on_settle": true,
+        "stop_on_settle": false,
+        "preview_url": null,
+        "auto_open_preview": false,
+        "source": "t3.json",
+        "fields": "full",
+        "approval": { "approved": false, "of": "command" }
+      }
+    ],
+    "warnings": [],
+    "max_scripts": 50,
+    "write_blocked": null,
+    "setup": { "script": "make", "file": "agent.json", "approved": false },
+    "cleanup": null,
+    "worktree": { "shared": [], "branch_prefix": "ade/", "start_from": null, "sparse": [], "submodules": "none" },
+    "layout_error": null
+  },
+  "preview": {
+    "token": "00000000000000000000000000000000",
+    "file": "t3.json",
+    "path": "/p/t3.json",
+    "creates_file": false,
+    "unchanged": false,
+    "diff": [{ "kind": "remove", "text": "{\"scripts\": []}" }],
+    "effects": [{ "level": "danger", "text": "Removes Clean from t3.json." }],
+    "needs_acknowledgement": true,
+    "expires_in_ms": 600000
+  }
+}
