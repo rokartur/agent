@@ -184,8 +184,6 @@ pub struct Type {
     pub fixed: bool,
     /// A word may break anywhere, and a table's column then needs no more than a letter.
     pub anywhere: bool,
-    /// Its exact distance from an edge that stands on a whole pixel, for the part of one the engine takes off.
-    pub left: Pixels,
     pub chip: Chip,
 }
 
@@ -274,7 +272,6 @@ impl Type {
             even: Even::Auto,
             fixed: false,
             anywhere: false,
-            left: px(0.),
             chip,
         }
     }
@@ -570,12 +567,11 @@ impl Element for Flow {
     }
 
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, kept: &mut Self::RequestLayoutState, window: &mut Window, cx: &mut App) -> Prepaint {
+        let bounds = window.exact_bounds(bounds);
         let laid = kept.borrow_mut().lay(&self.content, &self.look, AvailableSpace::Definite(bounds.size.width), window);
         let hovered = window.use_keyed_state("hovered", cx, |_, _| None);
         let muted = look(cx).text_muted;
-        // The engine gives an element a whole device pixel; on the web its text starts where the layout says.
         let scale = window.scale_factor();
-        let start = bounds.left() + self.look.left - snapped(self.look.left, window);
         selectable::separate(self.before);
         let mut shown = Vec::new();
         let mut links = Vec::new();
@@ -588,7 +584,7 @@ impl Element for Flow {
             };
             let top = bounds.top() + line.top;
             for piece in &line.pieces {
-                let left = start + shift + piece.x;
+                let left = bounds.left() + shift + piece.x;
                 let baseline = top + line.baseline;
                 let area = Bounds::new(point(left, top), size(piece.width, line.height));
                 let (face, font_size, _) = self.look.face(piece.kind);

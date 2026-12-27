@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Window, div, px};
 
-use crate::ui::kit::diff_review::{Author, DiffComment, DiffFile, DiffReview, Lines, Options, Side, Target, View, parse_patch};
+use crate::ui::kit::diff_review::{self, Author, DiffComment, DiffFile, DiffReview, Lines, Marks, Options, Side, Target, View, parse_patch};
 
 const BEFORE: &str = include_str!("../../../web/look/pieces/diff_review.before.txt");
 const AFTER: &str = include_str!("../../../web/look/pieces/diff_review.after.txt");
@@ -31,4 +31,19 @@ pub fn page(window: &mut Window, cx: &mut App) -> AnyElement {
 
 pub fn split(window: &mut Window, cx: &mut App) -> AnyElement {
     review(1200., View::Split, false, window, cx)
+}
+
+/// The long list without the caller's strips, with "Find in diff" at a line beside the end of the first 80.
+pub fn find(window: &mut Window, cx: &mut App) -> AnyElement {
+    let review = window.use_keyed_state("review", cx, |_, cx| {
+        let line = |at: usize| format!("+{}line {at} of the cache{}\n", if at % 7 == 0 { "\t" } else { "" }, if at % 5 == 0 { "  " } else { "" });
+        let patch = format!("--- /dev/null\n+++ b/long.txt\n@@ -0,0 +1,200 @@\n{}", (1..=200).map(line).collect::<String>());
+        let mut review = DiffReview::new(Options { read_only: true, bare: true, large: usize::MAX, ..Options::default() }, cx);
+        review.set_view(Some(View::Unified), cx);
+        review.set_files(parse_patch(&patch), cx);
+        let current = diff_review::find(review.files(), "cache").into_iter().nth(78);
+        review.set_marks(Marks { needle: "cache".into(), current, whitespace: true, ..Marks::default() }, cx);
+        review
+    });
+    div().w(px(700.)).h(px(600.)).child(review).into_any_element()
 }

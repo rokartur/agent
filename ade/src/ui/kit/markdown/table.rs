@@ -227,6 +227,7 @@ impl Element for Grid {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        let bounds = window.exact_bounds(bounds);
         let widths = share(columns, bounds.size.width);
         let mut rows = self.cells.borrow_mut();
         let heights = heights(&rows, &widths, window);

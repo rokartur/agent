@@ -89,6 +89,8 @@ impl Element for ContainerQuery {
         cx: &mut App,
     ) -> Option<AnyElement> {
         let render = self.render.take()?;
+        // Agent's change: the exact bounds, see `Window::exact_bounds`.
+        let bounds = window.exact_bounds(bounds);
         let mut child = render(bounds.size, window, cx);
         child.layout_as_root(bounds.size.map(AvailableSpace::Definite), window, cx);
         child.prepaint_at(bounds.origin, window, cx);
