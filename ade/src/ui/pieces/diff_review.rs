@@ -36,7 +36,7 @@ pub fn split(window: &mut Window, cx: &mut App) -> AnyElement {
 /// The long list without the caller's strips, with "Find in diff" at a line beside the end of the first 80.
 pub fn find(window: &mut Window, cx: &mut App) -> AnyElement {
     let review = window.use_keyed_state("review", cx, |_, cx| {
-        let line = |at: usize| format!("+{}line {at} of the cache{}\n", if at % 7 == 0 { "\t" } else { "" }, if at % 5 == 0 { "  " } else { "" });
+        let line = |at: usize| format!("+{}line {at} of the cache{}\n", if at.is_multiple_of(7) { "\t" } else { "" }, if at.is_multiple_of(5) { "  " } else { "" });
         let patch = format!("--- /dev/null\n+++ b/long.txt\n@@ -0,0 +1,200 @@\n{}", (1..=200).map(line).collect::<String>());
         let mut review = DiffReview::new(Options { read_only: true, bare: true, large: usize::MAX, ..Options::default() }, cx);
         review.set_view(Some(View::Unified), cx);

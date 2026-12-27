@@ -270,19 +270,7 @@ impl Type {
     pub fn plain(cx: &App) -> Type {
         let look = look(cx);
         let chip = Chip { scale: 0.86, pad: 0.38, pad_y: 0.1, border: 0., radius: px(6.), font: look.mono.clone(), back: fade(look.foreground, 0.065), color: None, whole: false };
-        Type {
-            font: look.sans.clone(),
-            size: px(14.),
-            line: px(22.4),
-            weight: 400.,
-            strong: 500.,
-            tracking: 0.,
-            color: look.foreground,
-            even: Even::Auto,
-            fixed: false,
-            anywhere: false,
-            chip,
-        }
+        Type { font: look.sans.clone(), size: px(14.), line: px(22.4), weight: 400., strong: 500., tracking: 0., color: look.foreground, even: Even::Auto, fixed: false, anywhere: false, chip }
     }
 
     /// The face, the size and the empty room at both ends of a piece.

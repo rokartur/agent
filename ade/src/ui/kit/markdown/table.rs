@@ -55,12 +55,15 @@ pub fn table(draw: &mut Draw, table: &Rc<Table>, face: &Type, window: &mut Windo
         .min_w_0()
         .child(
             // Only what hides its overflow clips it to round corners.
-            div()
-                .overflow_hidden()
-                .rounded(radius::PANEL)
-                .border_1()
-                .border_color(border)
-                .child(Sideways(div().id("scroll").overflow_x_scroll().role(gpui_kit::Role::Region).aria_label("Table").flex().child(div().id("table").role(gpui_kit::Role::Table).flex_grow(1.).flex_shrink(0.).child(Grid { cells: Rc::new(RefCell::new(rows)) })))),
+            div().overflow_hidden().rounded(radius::PANEL).border_1().border_color(border).child(Sideways(
+                div()
+                    .id("scroll")
+                    .overflow_x_scroll()
+                    .role(gpui_kit::Role::Region)
+                    .aria_label("Table")
+                    .flex()
+                    .child(div().id("table").role(gpui_kit::Role::Table).flex_grow(1.).flex_shrink(0.).child(Grid { cells: Rc::new(RefCell::new(rows)) })),
+            )),
         )
         .child(copy(table.clone(), group, window, cx))
         .into_any_element()
