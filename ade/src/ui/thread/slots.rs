@@ -8,6 +8,9 @@ use ade_host::window::SessionInfo;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, App, Pixels, SharedString, Window};
 
+use crate::ui::environments::linked::{self, LinkRequests, LinkedCall};
+use crate::ui::environments::{Handoff, MoveProposal};
+
 /// A clone of the project that has not finished: what it says, and what can be done about it (`cloneBannerFor`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clone {
@@ -34,18 +37,22 @@ pub fn worktree_progress(_session: &str, _: &mut Window, _: &mut App) -> Option<
 }
 
 /// Computers: the offer to go on with the session on another computer (`MoveProposal`).
-pub fn move_proposal(_session: &SessionInfo, _: &mut Window, _: &mut App) -> Option<AnyElement> {
-    None
+pub fn move_proposal(session: &SessionInfo, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let id = session.id.clone();
+    let key = SharedString::from(format!("move-proposal/{id}"));
+    Some(window.use_keyed_state(key, cx, |window, cx| MoveProposal::new(id, window, cx)).into_any_element())
 }
 
 /// Computers: a session that moves or has moved (`HandoffWindow`).
-pub fn handoff(_session: &SessionInfo, _detached: bool, _: &mut Window, _: &mut App) -> Option<AnyElement> {
-    None
+pub fn handoff(session: &SessionInfo, detached: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let key = SharedString::from(format!("handoff/{}/{detached}", session.id));
+    Some(window.use_keyed_state(key, cx, |window, cx| Handoff::banner(session.clone(), detached, window, cx)).into_any_element())
 }
 
 /// Computers: a linked computer asks to be let in (`LinkRequestsGate`).
-pub fn link_requests(_session: &str, _: &mut Window, _: &mut App) -> Option<AnyElement> {
-    None
+pub fn link_requests(session: &str, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let key = SharedString::from(format!("link-requests/{session}"));
+    Some(window.use_keyed_state(key, cx, |_, cx| LinkRequests::new(session.into(), cx)).into_any_element())
 }
 
 /// Files: a loopback address of a remote session, to forward its port (`ForwardedPorts`).
@@ -83,7 +90,9 @@ pub fn triage(_draft: &str, _: &mut Window, _: &mut App) -> Option<AnyElement> {
 }
 
 /// Computers: watches a session on a linked computer (`linked::session::watch`).
-pub fn watch_linked(_call: super::calls::LinkedSession, _: &mut Window, _: &mut App) {}
+pub fn watch_linked(call: super::calls::LinkedSession, window: &mut Window, cx: &mut App) {
+    linked::watch(LinkedCall { environment: call.environment, session: call.session }, window, cx);
+}
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
