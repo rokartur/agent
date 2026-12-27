@@ -98,7 +98,7 @@ fn numbered(attachments: &[String]) -> Vec<(usize, bool)> {
 }
 
 /// What a turn's head says once it is over.
-fn ended_label(footer: &Footer) -> Option<String> {
+pub(super) fn ended_label(footer: &Footer) -> Option<String> {
     let ended = footer.ended.as_ref()?;
     let took = times::duration(footer.timing.as_ref().map_or(ended.at as f64 - footer.started as f64, |timing| timing.elapsed as f64));
     Some(match ended.reason.as_str() {

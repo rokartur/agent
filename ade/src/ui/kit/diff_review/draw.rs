@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui_kit::base::{self, ScrollbarAxis, Transition, spring, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Div, ElementId, Hsla, ImageSource, ImgResourceLoader, ObjectFit, KeyDownEvent, MouseButton, MouseUpEvent, Pixels, Role, SharedString, Stateful,
+    Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Div, ElementId, Hsla, ImageSource, ImgResourceLoader, InspectedPart, ObjectFit, KeyDownEvent, MouseButton, MouseUpEvent, Pixels, Role, SharedString, Stateful,
     Toggled, Window, canvas, div, img, list, percentage, point, px, size,
 };
 
@@ -35,6 +35,8 @@ pub const LINE: Pixels = px(24.);
 /// Of a file's header and of a change's.
 pub const HEADER: Pixels = px(40.);
 pub const HUNK: Pixels = px(36.);
+/// How far beyond the view the list draws its entries.
+pub const OVERDRAW: Pixels = px(400.);
 /// What is left of `radius::PANEL` inside of a 6 px padding.
 const ROW: Pixels = px(9.84);
 
@@ -733,6 +735,20 @@ impl DiffReview {
         stuck
     }
 
+    /// Tells the end to end tests the next files below the view, whose headers a page keeps in its document.
+    fn tell_below(&self, view: Bounds<Pixels>, window: &mut Window) {
+        const NEXT: usize = 6;
+        let drawn = |at: usize| self.list.bounds_for_item(at).is_some_and(|bounds| bounds.top() < view.bottom() + OVERDRAW);
+        let top = self.list.logical_scroll_top().item_ix;
+        let headers = self.items.iter().enumerate().skip(top).filter_map(|(at, item)| if let Item::Header(file) = item { Some((at, *file)) } else { None });
+        for (below, (_, file)) in headers.filter(|(at, _)| !drawn(*at)).take(NEXT).enumerate() {
+            let bounds = Bounds::new(point(view.left(), view.bottom() + OVERDRAW + HEADER * below as f32), size(view.size.width, HEADER));
+            let words = InspectedPart { text: Some(self.files[file].path.to_string()), bounds, ..Default::default() };
+            let header = InspectedPart { data: vec![("slot", "diff-review-file-header".into())], bounds, ..Default::default() };
+            window.inspects_part(header, |window| window.inspects_part(words, |_| {}));
+        }
+    }
+
     // Around the list.
 
     fn tree(&self, window: &mut Window, cx: &mut Context<DiffReview>) -> impl IntoElement + use<> {
@@ -1033,6 +1049,7 @@ impl Render for DiffReview {
                 move |bounds, window, cx| {
                     if window.is_inspected() {
                         window.inspects_scroll(scrolled.scroll_px_offset_for_scrollbar(), scrolled.max_offset_for_scrollbar());
+                        after.read(cx).tell_below(bounds, window);
                     }
                     let heads = after.update(cx, |this, cx| {
                         let now = this.spot.get();

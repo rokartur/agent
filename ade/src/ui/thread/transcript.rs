@@ -872,7 +872,11 @@ impl Transcript {
             let row = &self.shown.rows[ix];
             let bounds = gpui_kit::Bounds::new(point(view.left(), y), gpui_kit::size(view.size.width, px(40.)));
             let data = vec![("row", super::row::kind_of(&row.body).into()), ("index", ix.to_string()), ("reading-id", format!("{}-{}", self.session, row.id)), ("beside", String::new())];
-            let words = InspectedPart { text: Some(super::rows::row_text(row)), bounds, ..Default::default() };
+            let said = match &row.body {
+                super::rows::Body::Footer(footer) => super::row::ended_label(footer).unwrap_or_default(),
+                _ => super::rows::row_text(row),
+            };
+            let words = InspectedPart { text: Some(said), bounds, ..Default::default() };
             window.inspects_part(InspectedPart { data, bounds, ..Default::default() }, |window| window.inspects_part(words, |_| {}));
         }
     }

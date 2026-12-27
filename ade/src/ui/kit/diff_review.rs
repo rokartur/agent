@@ -339,7 +339,7 @@ impl Focusable for DiffReview {
 
 impl DiffReview {
     pub fn new(options: Options, cx: &mut Context<DiffReview>) -> DiffReview {
-        let list = ListState::new(0, ListAlignment::Top, px(400.));
+        let list = ListState::new(0, ListAlignment::Top, draw::OVERDRAW);
         let this = cx.weak_entity();
         list.set_scroll_handler(move |_, _, cx| {
             let this = this.clone();
