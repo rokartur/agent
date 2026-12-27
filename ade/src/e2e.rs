@@ -199,6 +199,9 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         Some("modifiers") => {
             let held = |name: &str| request["held"].as_array().is_some_and(|held| held.iter().any(|one| one == name));
             let modifiers = Modifiers { control: held("ctrl"), alt: held("alt"), shift: held("shift"), platform: held("cmd") || held("win"), function: false };
+            // The places of those a test named by one, such as `ShiftLeft`.
+            let places: Vec<&str> = request["places"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            crate::ui::settings::snapshots::held(&places);
             reply(in_window(&label, cx, |window, cx| {
                 let capslock = window.capslock();
                 window.dispatch_event(PlatformInput::ModifiersChanged(ModifiersChangedEvent { modifiers, capslock }), cx);
