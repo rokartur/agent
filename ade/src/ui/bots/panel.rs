@@ -660,7 +660,7 @@ pub fn panel(listed: &Listed, seen: Option<AnyElement>, window: &mut Window, cx:
 fn rooms(panel: &Entity<Panel>, view: &View, listed: &Listed, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let (all, rooms) = (panel.read(cx).all_rooms, rooms_of(view, &listed.query));
     let here = place(window, cx);
-    let (tones, secondary) = (tones(cx), look(cx).text_secondary);
+    let tones = tones(cx);
     let mut drawn: Vec<AnyElement> = Vec::new();
     for room in rooms.iter().take(if all { usize::MAX } else { ROOMS }) {
         let id = SharedString::from(format!("bots-room-{}", room.id));
@@ -689,7 +689,7 @@ fn rooms(panel: &Entity<Panel>, view: &View, listed: &Listed, window: &mut Windo
         }
         drawn.push(
             row.on_click(move |_, window, cx| go(BotPlace::Room(to.clone()), window, cx))
-                .child(div().flex().flex_none().w(px(22.)).justify_center().text_color(secondary).child(icon("users", 16.)))
+                .child(icon("users", 16.))
                 .child(div().min_w_0().flex_1().truncate().child(SharedString::from(room.name.clone())))
                 .child(time(age(room_at(room), now()), cx).ml_auto())
                 .into_any_element(),

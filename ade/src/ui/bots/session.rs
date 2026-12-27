@@ -285,7 +285,7 @@ fn answer(view: &View, job: &Job, on_use: &Option<Use>, acts: &Entity<super::sta
     };
     let high = (f32::from(window.viewport_size().height) * 0.4).min(320.);
     let report = (over && !job.report.trim().is_empty())
-        .then(|| ScrollArea::plain(id("report"), ScrollbarAxis::Vertical).focusable().name("Its answer").max_h(px(high)).child(markdown(id("answer"), &job.report)));
+        .then(|| ScrollArea::plain(id("report"), ScrollbarAxis::Vertical).focusable().role(Role::Group).name("Its answer").max_h(px(high)).child(markdown(id("answer"), &job.report)));
     card(id("card"), format!("{name}: {}", job.title), cx)
         .child(
             line()
