@@ -6,10 +6,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Div, ElementId, Hsla, SharedString, Stateful, Window, div, px, relative};
+use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Div, ElementId, Hsla, SharedString, Stateful, Window, div, relative};
 
-use crate::look::{fade, look, mix_srgb, radius, shadow, text};
+use crate::look::page::{px, text};
 use crate::ui::icons::icon;
+use crate::look::{fade, look, mix_srgb, radius, shadow};
 use crate::ui::kit::{focus_ring, focus_visible, tabular};
 
 type Toggle = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -23,7 +24,7 @@ pub fn ground(cx: &App) -> Hsla {
 fn surface(id: ElementId, corners: gpui_kit::Pixels, cx: &App) -> Stateful<Div> {
     let mut outline = shadow(0.1, 0., 0., 1.);
     (outline.color, outline.inset) = (fade(look(cx).foreground, 0.1), true);
-    text(div(), 400, 12., 18.).id(id).min_w_0().max_w(px(576.)).self_center().rounded(corners).bg(ground(cx)).text_color(look(cx).foreground).shadow(vec![outline, shadow(0.07, 2., 8., 0.)])
+    text(div(), 400, 12., 18.).id(id).min_w_0().max_w(gpui_kit::px(576.)).self_center().rounded(corners).bg(ground(cx)).text_color(look(cx).foreground).shadow(vec![outline, shadow(0.07, 2., 8., 0.)])
 }
 
 /// Comes in from 3 px under its place.

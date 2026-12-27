@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Role, SharedString, Subscription, WeakEntity, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Role, SharedString, Subscription, WeakEntity, Window, div};
 
 use super::controls::{Lines, aside, card, chip, chip_color, choice, columns, plain_row, toggle, words};
 use super::css::{self, Cleaned};
@@ -14,8 +14,9 @@ use super::model::Settings;
 use super::page::AppearancePage;
 use super::themes::{Mode, Palette, TOKENS, Theme, is_color};
 use super::{Appearance, appearance, change, dressed, page_of, written_over};
+use crate::look::page::{px, text};
 use crate::i18n::tr;
-use crate::look::{color, elements, look, radius, text};
+use crate::look::{color, elements, look, radius};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::textarea::{Textarea, TextareaState};
