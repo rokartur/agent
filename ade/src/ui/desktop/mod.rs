@@ -284,4 +284,6 @@ impl Render for Desktop {
 }
 
 /// Updates the app, the agents' programs and the other computers in one go (`UpdateEverything`).
-pub fn update_everything(_: &mut Window, _: &mut App) {}
+pub fn update_everything(_: &mut Window, cx: &mut App) {
+    everything_dialog::open_update_everything(cx);
+}

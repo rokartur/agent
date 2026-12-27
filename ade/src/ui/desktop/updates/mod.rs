@@ -1,12 +1,10 @@
-//! Agent's own updates and the CLI's: their state, live, and what the sidebar's pill and Settings → About show for each
-//! (`update-ipc.ts`, `update-model.ts`). The words follow T3 Code's update pill and track switch; the channel names are
-//! the Agent CLI's.
+//! Agent's own updates and the CLI's: their state, live, and what Settings → About shows for each (`update-ipc.ts`,
+//! `update-model.ts`). The words follow T3 Code's track switch; the channel names are the Agent CLI's. The pill is the
+//! sidebar's.
 
 pub mod about;
 pub mod everything;
 pub mod everything_dialog;
-
-use std::rc::Rc;
 
 use ade_host::shell::AppHandle;
 use ade_host::updates::cli::CliStatus;
@@ -23,8 +21,6 @@ use crate::host;
 pub struct Updates {
     pub app: Option<UpdateState>,
     pub cli: Option<CliUpdate>,
-    /// The provider CLIs as the last check left them.
-    pub releases: Option<Rc<Vec<everything::ProviderRelease>>>,
     _events: Vec<Subscription>,
 }
 
@@ -118,48 +114,6 @@ pub fn run_cli(start: bool, cx: &mut App) -> Task<CliUpdate> {
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PillAction {
-    Download,
-    Cancel,
-    Restart,
-    Retry,
-    Dismiss,
-}
-
-impl PillAction {
-    pub fn label(self) -> &'static str {
-        match self {
-            PillAction::Download => "Download",
-            PillAction::Cancel => "Cancel",
-            PillAction::Restart => "Restart",
-            PillAction::Retry => "Try again",
-            PillAction::Dismiss => "Dismiss",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PillTone {
-    Progress,
-    Ready,
-    Warning,
-    Error,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PillView {
-    pub tone: PillTone,
-    /// The pill's own words.
-    pub label: SharedString,
-    /// The popover's first line.
-    pub title: SharedString,
-    pub detail: Option<SharedString>,
-    pub primary: Option<PillAction>,
-    /// Shows a progress bar at this percent.
-    pub percent: Option<u32>,
-}
-
 /// The channels with the name and the line the settings show.
 pub const CHANNELS: [(Channel, &str, &str); 3] = [
     (Channel::Latest, "Stable", "Releases only. The Agent CLI follows the same channel."),
@@ -177,46 +131,6 @@ fn offered(state: &UpdateState) -> &str {
 
 fn percent(state: &UpdateState) -> u32 {
     state.download_percent.unwrap_or(0.) as u32
-}
-
-/// The pill in the sidebar's footer, or None when there is nothing to act on. `dismissed` hides one message.
-pub fn pill_view(state: &UpdateState, dismissed: Option<&str>) -> Option<PillView> {
-    let version = offered(state);
-    let message = || state.message.clone().map(SharedString::from);
-    let view = |tone, label: &str, title: String, detail: Option<SharedString>, primary| PillView { tone, label: label.to_string().into(), title: title.into(), detail, primary, percent: None };
-    Some(match state.status {
-        Status::Available => {
-            let detail = if state.error_step == Some(Step::Download) { message() } else { Some(format!("You have {}.", state.current_version).into()) };
-            view(PillTone::Ready, "Update", format!("Agent {version} is available"), detail, Some(PillAction::Download))
-        }
-        Status::Downloading => {
-            let percent = percent(state);
-            let detail = Some("Agent keeps running while it downloads.".into());
-            PillView { percent: Some(percent), ..view(PillTone::Progress, &format!("{percent}%"), format!("Downloading Agent {version}"), detail, Some(PillAction::Cancel)) }
-        }
-        Status::Verifying => PillView { percent: Some(100), ..view(PillTone::Progress, "Checking", format!("Checking the signature of Agent {version}"), None, None) },
-        Status::Downloaded => {
-            let keeps = "Running agent serve sessions keep going while Agent restarts, and the window reopens where you were.";
-            let detail = if state.error_step == Some(Step::Install) { message() } else { Some(keeps.into()) };
-            view(PillTone::Ready, "Restart", format!("Restart to update to Agent {version}"), detail, Some(PillAction::Restart))
-        }
-        Status::Installing => view(PillTone::Progress, "Restarting", format!("Installing Agent {version}"), None, None),
-        Status::Error if state.error_step != Some(Step::Check) => {
-            let primary = Some(if state.can_retry { PillAction::Retry } else { PillAction::Dismiss });
-            if state.refused {
-                view(PillTone::Error, "Refused", "Agent refused the update".into(), message(), primary)
-            } else {
-                view(PillTone::Warning, "Update failed", "The update did not finish".into(), message(), primary)
-            }
-        }
-        _ => {
-            // Once after a start: an install that did not take, or a version put back.
-            let version = state.rolled_back_from.as_ref().or(state.not_applied_version.as_ref())?;
-            let message = message().filter(|message| dismissed != Some(message.as_ref()))?;
-            let (label, title) = if state.rolled_back_from.is_some() { ("Restored", format!("Agent {version} did not start")) } else { ("Not updated", format!("The update to {version} did not take")) };
-            view(PillTone::Warning, label, title, Some(message), Some(PillAction::Dismiss))
-        }
-    })
 }
 
 /// The line under "Check for updates" in Settings → About.
@@ -271,10 +185,6 @@ pub fn switch_notice(state: &UpdateState, to: Channel) -> String {
 /// The seconds a restart waits, so Later can stop it.
 pub const RESTART_DELAY: u32 = 5;
 
-pub fn countdown_label(seconds_left: u32) -> String {
-    if seconds_left == 0 { "Restarting…".into() } else { format!("Restarting in {seconds_left}s") }
-}
-
 /// Settings → About's CLI row: its line, and whether its button stops instead of starts.
 pub fn cli_line(state: Option<&CliUpdate>) -> (String, bool) {
     match state {
@@ -303,53 +213,6 @@ pub mod tests {
 
     fn cli(status: CliStatus) -> CliUpdate {
         CliUpdate { status, program: None, version_before: None, version_after: None, output: Vec::new(), exit_code: None, message: None, revision: 0 }
-    }
-
-    fn pill(state: &UpdateState) -> PillView {
-        pill_view(state, None).unwrap()
-    }
-
-    #[test]
-    fn the_pill_stays_away_while_nothing_needs_the_user() {
-        for status in [Status::Idle, Status::Checking, Status::UpToDate, Status::Disabled] {
-            assert_eq!(pill_view(&at(status), None), None);
-        }
-        let failed = UpdateState { error_step: Some(Step::Check), message: Some("Cannot reach GitHub".into()), can_retry: true, ..at(Status::Error) };
-        assert_eq!(pill_view(&failed, None), None);
-    }
-
-    #[test]
-    fn the_pill_offers_the_download_then_shows_its_progress() {
-        let first = pill(&offer(Status::Available));
-        assert_eq!((first.label.as_ref(), first.title.as_ref(), first.primary), ("Update", "Agent 0.1.150 is available", Some(PillAction::Download)));
-        let running = pill(&UpdateState { download_percent: Some(41.7), ..offer(Status::Downloading) });
-        assert_eq!((running.label.as_ref(), running.percent, running.primary), ("41%", Some(41), Some(PillAction::Cancel)));
-        assert_eq!(pill(&offer(Status::Verifying)).primary, None);
-        // A cancelled download keeps the offer and says what happened.
-        let message = Some("The download was cancelled. Nothing was installed.".to_string());
-        let cancelled = pill(&UpdateState { error_step: Some(Step::Download), message: message.clone(), can_retry: true, ..offer(Status::Available) });
-        assert_eq!((cancelled.detail, cancelled.primary), (message.map(Into::into), Some(PillAction::Download)));
-    }
-
-    #[test]
-    fn a_ready_update_asks_for_the_restart_and_a_refused_one_is_never_installed() {
-        let ready = UpdateState { downloaded_version: Some("0.1.150".into()), ..at(Status::Downloaded) };
-        assert_eq!((pill(&ready).label.as_ref(), pill(&ready).primary), ("Restart", Some(PillAction::Restart)));
-        let failed = pill(&UpdateState { error_step: Some(Step::Install), message: Some("Cannot move Agent.app aside".into()), ..ready });
-        assert_eq!((failed.detail.as_deref(), failed.primary), (Some("Cannot move Agent.app aside"), Some(PillAction::Restart)));
-        let refused = pill(&UpdateState { error_step: Some(Step::Verify), refused: true, can_retry: true, message: Some("Refused.".into()), ..offer(Status::Error) });
-        assert_eq!((refused.tone, refused.label.as_ref(), refused.primary), (PillTone::Error, "Refused", Some(PillAction::Retry)));
-    }
-
-    #[test]
-    fn an_update_that_was_put_back_shows_until_dismissed() {
-        let message = "Agent 0.1.150 did not start after the update, so Agent put 0.1.149 back.";
-        let state = UpdateState { rolled_back_from: Some("0.1.150".into()), message: Some(message.into()), ..at(Status::Idle) };
-        assert_eq!(pill(&state).title.as_ref(), "Agent 0.1.150 did not start");
-        assert_eq!(pill_view(&state, Some(message)), None);
-        let not_applied = UpdateState { not_applied_version: Some("0.1.150".into()), message: Some("did not take".into()), ..at(Status::Idle) };
-        assert_eq!(pill(&not_applied).label.as_ref(), "Not updated");
-        assert_eq!([countdown_label(5), countdown_label(0)], ["Restarting in 5s", "Restarting…"]);
     }
 
     #[test]
