@@ -20,8 +20,6 @@ export type Scene = {
   env?: Record<string, string> | ((home: string) => Record<string, string>);
   /** What `localStorage` holds before the interface reads it. */
   storage?: Record<string, string>;
-  /** What the app finds in its environment. */
-  env?: (home: string) => Record<string, string>;
 };
 
 export const environment = ({ env = {} }: Scene, home: string) => (typeof env === "function" ? env(home) : env);
@@ -171,6 +169,41 @@ const CLAUDE = {
 *) exit 2 ;;
 esac`,
   "claude-agent-acp": `echo "claude-agent-acp 0.5.0"`,
+};
+/** A command on a tailnet of the scene: `tailscale` is a script of its home, so no real computer is asked or shown. */
+const tailnet = (id: string): Scene => {
+  const scene = command(id);
+  return {
+    ...scene,
+    seed: (home) => {
+      void scene.seed(home);
+      const node = (name: string, Online: boolean, at: number) => ({
+        ID: `n${at}`,
+        HostName: name,
+        DNSName: `${name}.example.ts.net.`,
+        OS: "macOS",
+        UserID: 7,
+        TailscaleIPs: ["127.0.0.1"],
+        Online,
+      });
+      const status = {
+        Version: "1.80.0",
+        BackendState: "Running",
+        Self: node("laptop", true, 0),
+        MagicDNSSuffix: "example.ts.net",
+        User: { 7: { ID: 7, LoginName: "me@example.com" } },
+        Peer: { "nodekey:1": node("mini", false, 1), "nodekey:2": node("orchard", true, 2) },
+      };
+      const bin = join(home, "fake-bin");
+      mkdirSync(bin);
+      writeFileSync(join(home, "status.json"), JSON.stringify(status));
+      writeFileSync(join(bin, "tailscale"), `#!/bin/sh\nexec cat '${join(home, "status.json")}'\n`);
+      chmodSync(join(bin, "tailscale"), 0o755);
+      // No computer listens on this port.
+      writeFileSync(join(home, ".agents", "settings.json"), JSON.stringify({ environments: ["mini"], tailnet_port: 9 }));
+    },
+    env: (home) => ({ PATH: [join(home, "fake-bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter) }),
+  };
 };
 /** The sidebar over `seed` after these buttons are clicked by name, and `after` them the same pointer steps in both. */
 const clicked = (seed: Scene["seed"], names: string[], ...after: string[]): Scene => ({
@@ -365,6 +398,9 @@ export const SCENES: Record<string, Scene> = {
   welcome: firstRun({}),
   welcome_narrow: { ...firstRun({}), size: [560, 700] },
   welcome_ready: firstRun(CLAUDE),
+  welcome_review: firstRun(CLAUDE, "wait 1500", "click 843 542", "wait 1500"),
+  environment_picker: tailnet("ade::EnvironmentPicker"),
+  handoff: tailnet("ade::Handoff"),
   bar: { ...at(), seed: bar() },
   bar_attention: clicked(bar(), ["Sort by attention"]),
   bar_scope: clicked(bar(), ["Project scope"]),
