@@ -55,10 +55,6 @@ gpui-webview = { version = "=1.1.0", default-features = false, features = ["gpui
 wry = "0.58"
 percent-encoding = "2"
 url = "2"
-# Folder names: Finder stores them decomposed, and Tab must not cut one inside a character (ui/projects/sources.rs).
-icu_normalizer = "2"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico"] }
-unicode-segmentation = "1"
 regex = "1"
 # The kit derives an action with data through its schema.
 schemars = "1"
@@ -68,7 +64,7 @@ html5ever = "0.40"
 dirs = "7"
 tempfile = "3"
 # Makes an attached picture small enough for the agents; on Linux also the window's icon on X11.
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+image = { version = "0.25", default-features = false, features = ["gif", "ico", "jpeg", "png", "webp"] }
 # The sidebar's grain, and the window's icon on X11.
 # Reads the page's localStorage of the versions on Chromium, once.
 rusty-leveldb = "4"
