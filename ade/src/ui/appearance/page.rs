@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gpui_kit::component::scroll::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Role, ScrollHandle, SharedString, Subscription, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Role, ScrollHandle, SharedString, Subscription, Window, div};
 
 use super::cards::Cards;
 use super::controls::{FontField, Lines, Range, Sample, aside, choice, fold, milliseconds, panel_demo, percent, pixels, plain_row, row, sample, section, toggle, words};
@@ -16,7 +16,8 @@ use super::editor::Editor;
 use super::model::{self, ChatWidth, Fold, Forced, Identification, Limits, PreviewWidth, Scheme, Settings, Status, reveal_of, rows};
 use super::themes::Mode;
 use super::{Appearance, appearance, change, dialogs, set};
-use crate::look::{look, text};
+use crate::look::page::{px, text};
+use crate::look::look;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::{Choice, Select};
