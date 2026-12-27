@@ -9,6 +9,7 @@ use std::rc::Rc;
 use ade_core::event::ConfigOption;
 use ade_host::shell::AppHandle;
 use gpui_kit::component::input::{self, InputEvent, InputState};
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, Role, ScrollHandle, SharedString, Subscription, Window, div, point, px, relative};
 use serde_json::Value;

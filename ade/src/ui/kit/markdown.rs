@@ -103,7 +103,7 @@ pub struct Markdown {
 
 impl Markdown {
     pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Markdown {
-        Markdown { id: id.into(), text: text.into(), dress: Dress::Small, math: false, wrap: false, anchors: false, streaming: false, on_link: None, on_aux: None, fences: None, images: None }
+        Markdown { id: id.into(), text: text.into(), dress: Dress::Small, math: false, wrap: false, anchors: false, streaming: false, on_link: None, on_aux: None, fences: None, images: None, pictures: None, places: None }
     }
 
     /// `size="base"`.
@@ -845,7 +845,7 @@ impl RenderOnce for Markdown {
                 ..plain
             },
         };
-        let draw = Rc::new((self.anchors, self.wrap, self.on_link, self.on_aux, self.fences, self.images));
+        let draw = Rc::new((self.anchors, self.wrap, self.on_link, self.on_aux, self.fences, self.images, self.pictures));
         let gap = if answer { px(10.4) } else { px(12.) };
         let (dress, last) = (self.dress, blocks.len().checked_sub(1).filter(|_| self.streaming));
         let places = self.places;
@@ -855,8 +855,8 @@ impl RenderOnce for Markdown {
                 id: ("block", index).into(),
                 place: places.clone().map(|places| (places, index)),
                 build: Some(Box::new(move |window, cx| {
-                    let (anchors, wrap, on_link, on_aux, fences, images) = (*draw).clone();
-                    let mut draw = Draw { dress, body: body.clone(), anchors, wrap, on_link, on_aux, fences, images, grows: last == Some(index), next: 0 };
+                    let (anchors, wrap, on_link, on_aux, fences, images, pictures) = (*draw).clone();
+                    let mut draw = Draw { dress, body: body.clone(), anchors, wrap, on_link, on_aux, fences, images, pictures, grows: last == Some(index), next: 0 };
                     let at = At { first: index == 0, ..At::default() };
                     let above = draw.above(&node, at);
                     div().min_w_0().w_full().when(above > 0., |block| block.pt(px(above))).child(draw.block(&node, at, &body, "\n\n", window, cx)).into_any_element()

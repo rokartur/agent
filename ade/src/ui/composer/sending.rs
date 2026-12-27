@@ -726,7 +726,7 @@ impl Composer {
     /// here the message waits, so that it never goes out as a bare number.
     pub(super) fn attach_pull_request(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
         let name = pull_request::file_name(number);
-        let has = |this: &Composer, cx: &App| this.files.read(cx).list.iter().any(|file| file.sized.name == pull_request::file_name(number));
+        let has = move |this: &Composer, cx: &App| this.files.read(cx).list.iter().any(|file| file.sized.name == pull_request::file_name(number));
         if has(self, cx) || !self.pulls.insert(number) {
             return;
         }

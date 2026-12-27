@@ -131,6 +131,12 @@ impl Button {
         self
     }
 
+    /// The last word on the drawn button: its state for a screen reader, or names the tests know it by.
+    pub fn finish(mut self, build: impl FnOnce(base::Button) -> base::Button + 'static) -> Button {
+        self.finish = Some(Box::new(build));
+        self
+    }
+
     /// Whether it is on, for one that turns something on and off, `aria-pressed`.
     pub fn pressed(mut self, pressed: bool) -> Button {
         self.pressed = Some(pressed);

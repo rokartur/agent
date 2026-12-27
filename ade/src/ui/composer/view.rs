@@ -13,6 +13,7 @@ use ade_host::ipc::AgentChoice;
 use ade_host::providers::{ProvidersView, SessionLimits};
 use ade_host::thread::DraftFresh;
 use ade_host::window::SessionInfo;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, Keystroke, KeyUpEvent, ModifiersChangedEvent, Pixels, Role, SharedString, Subscription, Task, WeakEntity, Window, WindowId, div, px};
 use serde_json::Value;
@@ -380,7 +381,8 @@ impl Composer {
         let inbox = inbox(cx);
         let stash = super::stash::stash(cx);
         let (focus, card) = (cx.focus_handle(), cx.focus_handle());
-        ground.update(cx, |ground, _| ground.field = Some(field.focus_handle(cx)));
+        let typed = field.focus_handle(cx);
+        ground.update(cx, |ground, _| ground.field = Some(typed));
 
         let mut heard = vec![
             cx.observe_in(&conversation, window, |this, _, window, cx| this.changed(window, cx)),

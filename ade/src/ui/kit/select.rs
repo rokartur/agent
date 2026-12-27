@@ -31,11 +31,12 @@ pub struct Choice {
     pub(super) disabled: bool,
     pub(super) keywords: Vec<SharedString>,
     pub(super) row: Option<AnyElement>,
+    pub(super) group: Option<SharedString>,
 }
 
 impl Choice {
     pub fn new(value: impl Into<SharedString>, label: impl Into<SharedString>) -> Choice {
-        Choice { value: value.into(), label: label.into(), disabled: false, keywords: Vec::new(), row: None }
+        Choice { value: value.into(), label: label.into(), disabled: false, keywords: Vec::new(), row: None, group: None }
     }
 
     pub fn disabled(mut self, disabled: bool) -> Choice {
