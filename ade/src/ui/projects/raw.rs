@@ -75,8 +75,7 @@ fn tick(color: Hsla) -> impl IntoElement {
         path.line_to(at(4.6, 8.2));
         path.line_to(at(8.8, 2.8));
         if let Ok(path) = path.build() {
-            let color = window.text_style().color;
-                window.paint_path(path, color);
+            window.paint_path(path, color);
         }
     };
     canvas(|_, _, _| (), draw).absolute().inset_0()

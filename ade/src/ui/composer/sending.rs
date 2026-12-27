@@ -533,7 +533,7 @@ impl Composer {
         .detach();
     }
 
-    pub(super) fn steer_queued(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn steer_queued(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(first) = self.queue.read(cx).entries.first().map(|entry| entry.id) {
             self.send_entry_now(first, cx);
         }

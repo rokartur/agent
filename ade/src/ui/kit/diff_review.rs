@@ -739,11 +739,11 @@ impl DiffReview {
 
     /// The place `room` above a place in an entry. The list itself takes entries that were not drawn yet for as high as
     /// the average one, which the lines of a long file make far higher than a header.
-    fn above(&self, mut item_ix: usize, into: Pixels, room: Pixels) -> ListOffset {
+    fn above(&self, mut item_ix: usize, into: Pixels, room: Pixels, cx: &App) -> ListOffset {
         let mut offset_in_item = into - room;
         while offset_in_item < px(0.) && item_ix > 0 {
             item_ix -= 1;
-            offset_in_item += self.list.bounds_for_item(item_ix).map_or_else(|| self.items[item_ix].about(), |bounds| bounds.size.height);
+            offset_in_item += self.list.bounds_for_item(item_ix).map_or_else(|| self.about(&self.items[item_ix], cx), |bounds| bounds.size.height);
         }
         ListOffset { item_ix, offset_in_item: offset_in_item.max(px(0.)) }
     }
@@ -774,7 +774,7 @@ impl DiffReview {
             }
             Goal::Keep(id, under) => {
                 if let Some(item_ix) = hunk(&id) {
-                    self.list.scroll_to(self.above(item_ix, px(0.), under));
+                    self.list.scroll_to(self.above(item_ix, px(0.), under, cx));
                 }
             }
             Goal::Line { block, row, center } => {
@@ -794,7 +794,7 @@ impl DiffReview {
                     } else {
                         px(80.)
                     };
-                    self.list.scroll_to(self.above(item_ix, into, room));
+                    self.list.scroll_to(self.above(item_ix, into, room, cx));
                 }
             }
         }
@@ -1241,8 +1241,9 @@ impl DiffReview {
     }
 
     /// A handler of a click that changes the review.
-    fn click(cx: &Context<DiffReview>, act: impl Fn(&mut DiffReview, &mut Window, &mut Context<DiffReview>) + 'static) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-        cx.listener(move |this, _: &ClickEvent, window, cx| act(this, window, cx))
+    fn click<F: Fn(&mut DiffReview, &mut Window, &mut Context<DiffReview>) + 'static>(cx: &Context<DiffReview>, act: F) -> impl Fn(&ClickEvent, &mut Window, &mut App) + use<F> {
+        let this = cx.weak_entity();
+        move |_, window, cx| drop(this.update(cx, |this, cx| act(this, window, cx)))
     }
 }
 
