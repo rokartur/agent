@@ -281,13 +281,18 @@ impl Store {
     }
 
     pub fn add(&mut self, theme: Theme) -> Outcome {
-        if self.committed.themes.len() >= LIMIT_THEMES {
+        self.add_all(vec![theme])
+    }
+
+    /// Brings in the themes of one file, as one step back.
+    pub fn add_all(&mut self, themes: Vec<Theme>) -> Outcome {
+        if self.committed.themes.len() + themes.len() > LIMIT_THEMES {
             return Err(full());
         }
-        if self.find(&theme.id).is_some() {
+        if themes.iter().any(|theme| self.find(&theme.id).is_some()) {
             return Err("A theme with that id already exists.".into());
         }
-        let themes = self.committed.themes.iter().cloned().chain([theme]).collect();
+        let themes = self.committed.themes.iter().cloned().chain(themes).collect();
         self.commit_themes(themes)
     }
 

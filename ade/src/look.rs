@@ -250,8 +250,23 @@ fn read_accent(cx: &mut App) {
     .detach();
 }
 
-fn system_dark(cx: &App) -> bool {
+pub fn system_dark(cx: &App) -> bool {
     is_dark(cx.window_appearance())
+}
+
+/// Whether a window has been painted: the settings are read before the first.
+pub fn is_installed(cx: &App) -> bool {
+    cx.has_global::<Look>()
+}
+
+/// The system's accent as CSS says it.
+pub fn accent_text(cx: &App) -> String {
+    cx.try_global::<Look>().map_or_else(|| FALLBACK_ACCENT.into(), |look| look.accent_text.clone())
+}
+
+/// The text of a variable as the sheet of a mode has it, with `over` in place of its own.
+pub fn variable(dark: bool, over: &BTreeMap<String, String>, accent: &str, name: &str) -> Option<String> {
+    variables(if dark { DARK } else { LIGHT }, over, accent)(name)
 }
 
 /// Paints every window with `choice`.

@@ -28,6 +28,7 @@ pub mod layout;
 pub mod limits;
 mod nav;
 pub mod nav_model;
+mod messages;
 mod others;
 pub mod policy;
 pub mod routes;
