@@ -286,7 +286,7 @@ fn a_switch_of_the_layout_keeps_the_line_in_the_middle(cx: &mut TestAppContext) 
             let at = review.items.iter().position(|item| matches!(item, Item::Lines(..))).unwrap();
             let Item::Lines(block, range) = &review.items[at] else { unreachable!() };
             let row = block.find(Side::New, 123).unwrap().1;
-            review.list.bounds_for_item(at).unwrap().top() + review.into_lines(block, range, row) - review.list.viewport_bounds().center().y
+            review.list.bounds_for_item(at).unwrap().top() + review.down_lines(block, range, row) - review.list.viewport_bounds().center().y
         });
         assert!(away.abs() <= draw::LINE * 2., "{away:?} from the middle in {view:?}");
     }

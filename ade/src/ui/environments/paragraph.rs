@@ -6,7 +6,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectedPart, InspectorElementId, LayoutId, Pixels, SharedString, Style, TextStyle, WhiteSpace, Window, line_breaks, point, px, size,
+    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectedPart, InspectorElementId, LayoutId, Pixels, SharedString, Style, TextStyle, WhiteSpace, Window, line_breaks, point, px,
+    size,
 };
 
 use crate::ui::kit::label::shape;

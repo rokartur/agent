@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectedPart, InspectorElementId, LayoutId, LineLayout, Pixels, ShapedLine, SharedString, Style, TextAlign, TextStyle, WhiteSpace, Window, line_breaks,
-    point, px, size,
+    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectedPart, InspectorElementId, LayoutId, LineLayout, Pixels, ShapedLine, SharedString, Style, TextAlign, TextStyle,
+    WhiteSpace, Window, line_breaks, point, px, size,
 };
 
 pub struct Label {
@@ -92,11 +92,7 @@ pub fn width(text: impl Into<SharedString>, tracking: f32, style: &TextStyle, wi
 
 /// Where a line may end, and where the next then begins: after the spaces between them.
 fn breaks(text: &str, anywhere: bool) -> Vec<(usize, usize)> {
-    let mut places = if anywhere {
-        text.char_indices().map(|(at, _)| at).skip(1).filter(|at| !text[*at..].starts_with(' ')).chain([text.len()]).collect()
-    } else {
-        line_breaks(text)
-    };
+    let mut places = if anywhere { text.char_indices().map(|(at, _)| at).skip(1).filter(|at| !text[*at..].starts_with(' ')).chain([text.len()]).collect() } else { line_breaks(text) };
     places.pop();
     places.into_iter().map(|at| (text[..at].trim_end_matches(' ').len(), at)).chain([(text.len(), text.len())]).collect()
 }
