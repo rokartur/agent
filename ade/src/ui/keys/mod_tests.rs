@@ -40,6 +40,8 @@ impl Fixture {
 }
 
 fn window<'a>(cx: &'a mut TestAppContext, inside: &'static [&'static str]) -> (Fixture, &'a mut VisualTestContext) {
+    // The host reads keybindings.json on a thread of its own, and its answer may come at any time of the test.
+    cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let app = crate::host::tests::host(cx, |app| {
         app.manage(Mutex::new(Store::open(root.path()).unwrap()));
@@ -107,7 +109,6 @@ fn a_held_key_runs_a_toggle_once(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 async fn a_change_of_the_file_works_on_the_next_press(cx: &mut TestAppContext) {
-    cx.executor().allow_parking();
     let (keys, cx) = window(cx, &["Workspace"]);
     cx.update(|_, cx| assert_eq!(hint("ade::ToggleSidebar", cx).as_deref(), Some(if MAC { "⌘B" } else { "Ctrl+B" })));
     std::fs::write(keys.root.path().join("keybindings.json"), r#"{"ade::ToggleSidebar": "ctrl-shift-u", "ade::CommandPalette": null}"#).unwrap();
