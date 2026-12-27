@@ -1,7 +1,7 @@
 //! Settings → SnapShots: the shortcut that takes a window's picture into a draft, what goes with it, and the permissions
 //! macOS asks for (`settings-snapshots.tsx`); the preferences are the ones of `snapshot-feedback.ts`, in the same place.
 
-use ade_host::media::{MediaPermissions, Permission, PrivacyPane, media_open_privacy, media_permissions, snapshot_watch};
+use ade_host::media::{MediaPermissions, Permission, PrivacyPane, media_open_privacy, media_permissions};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, FocusHandle, SharedString, Task, Window, div, px};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -10,6 +10,7 @@ use super::Place;
 use super::device::select;
 use super::layout::{Group, Row, Section, Work, block, problem};
 use crate::i18n::tr;
+use crate::ui::desktop::hotkey::watch;
 use crate::ui::keys::{self, Recorded, Recording};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::switch::Switch;
@@ -92,20 +93,14 @@ pub fn change(cx: &mut App, change: impl FnOnce(&mut Snapshots)) -> Snapshots {
     kept
 }
 
-/// Listens for `shortcut` in every app from now on, for nothing when it is empty.
-fn watch(shortcut: Vec<String>, window: &Window, cx: &App) -> Task<Result<(), String>> {
-    let caller = host::caller(window, cx);
-    host::call(move |_| snapshot_watch(caller, shortcut), cx)
-}
-
 /// Listens for the kept shortcut, if snapshots are on; a shortcut the system refuses turns them off. The main window
 /// calls it once it is open.
-pub fn start(window: &mut Window, cx: &mut App) -> Task<Result<(), String>> {
+pub fn start(cx: &mut App) -> Task<Result<(), String>> {
     let kept = preferences(cx);
     if !kept.snap_shot_enabled {
         return Task::ready(Ok(()));
     }
-    let watched = watch(kept.snap_shot_shortcut, window, cx);
+    let watched = watch(kept.snap_shot_shortcut, cx);
     cx.spawn(async move |cx| {
         let watched = watched.await;
         if watched.is_err() {
@@ -156,7 +151,7 @@ fn stop(recorder: &Entity<Recorder>, window: &mut Window, cx: &mut App) {
         (recorder.keys, recorder.armed, recorder.first) = (None, false, None);
         cx.notify();
     });
-    let (started, recorder) = (start(window, cx), recorder.downgrade());
+    let (started, recorder) = (start(cx), recorder.downgrade());
     cx.spawn(async move |cx| {
         if let Err(error) = started.await {
             let _ = recorder.update(cx, |recorder, cx| {
@@ -183,7 +178,7 @@ fn record(recorder: &Entity<Recorder>, focus: &FocusHandle, window: &mut Window,
         *recorder = Recorder { keys: Some(keys), ..Recorder::default() };
         cx.notify();
     });
-    let (paused, recorder) = (watch(Vec::new(), window, cx), recorder.clone());
+    let (paused, recorder) = (watch(Vec::new(), cx), recorder.clone());
     cx.spawn(async move |cx| {
         let paused = paused.await;
         recorder.update(cx, |recorder, cx| {
@@ -217,11 +212,11 @@ fn pressed(recorder: &Entity<Recorder>, window: &mut Window, cx: &mut App) {
 
 pub(super) fn rows(_: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let kept = preferences(cx);
-    let recorder = window.use_keyed_state("recorder", cx, |window, cx| {
+    let recorder = window.use_keyed_state("recorder", cx, |_, cx| {
         // Leaving the page while it records puts the saved shortcut back.
-        cx.on_release_in(window, |recorder: &mut Recorder, window, cx| {
+        cx.on_release(|recorder: &mut Recorder, cx| {
             if recorder.keys.take().is_some() {
-                start(window, cx).detach();
+                start(cx).detach();
             }
         })
         .detach();
@@ -243,7 +238,7 @@ pub(super) fn rows(_: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyEleme
         move |edit: Box<dyn FnOnce(&mut Snapshots)>, window: &mut Window, cx: &mut App| {
             recorder.update(cx, |recorder, _| recorder.failure = SharedString::default());
             let next = change(cx, edit);
-            let watched = watch(if next.snap_shot_enabled { next.snap_shot_shortcut } else { Vec::new() }, window, cx);
+            let watched = watch(if next.snap_shot_enabled { next.snap_shot_shortcut } else { Vec::new() }, cx);
             let watched = cx.spawn(async move |cx| {
                 let watched = watched.await;
                 if watched.is_err() {
