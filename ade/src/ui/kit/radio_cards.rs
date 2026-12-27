@@ -132,7 +132,13 @@ impl RenderOnce for RadioCards {
                     look.surface
                 };
                 let (choose, placed) = (choose.clone().filter(|_| !off && !checked), state.clone());
-                let edge = if checked { look.control_on } else if off { look.border } else { look.border_strong };
+                let edge = if checked {
+                    look.control_on
+                } else if off {
+                    look.border
+                } else {
+                    look.border_strong
+                };
                 text(base::Button::new(id.clone()), 400, 14., 20.)
                     .role(Role::RadioButton)
                     .track_focus(&handle)
@@ -178,13 +184,7 @@ impl RenderOnce for RadioCards {
                             .flex_1()
                             .min_w_0()
                             .gap(px(2.))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                    .text_color(if off { look.text_muted } else { look.foreground })
-                                    .child(card.label),
-                            )
+                            .child(div().truncate().font_weight(gpui_kit::FontWeight::MEDIUM).text_color(if off { look.text_muted } else { look.foreground }).child(card.label))
                             .children(card.description.map(|description| text(div(), 400, 12., 16.).text_color(look.text_secondary).child(description))),
                     )
                     // The bounds are the padding box's, a border inside of the card's.
@@ -199,13 +199,7 @@ impl RenderOnce for RadioCards {
                     .children(outline)
             })
             .collect();
-        let shown = transition(
-            part(&self.id, "ring"),
-            if ring.is_some() { 1. } else { 0. },
-            Transition::new(duration::FAST).easing(motion::easing(motion::STANDARD)),
-            window,
-            cx,
-        );
+        let shown = transition(part(&self.id, "ring"), if ring.is_some() { 1. } else { 0. }, Transition::new(duration::FAST).easing(motion::easing(motion::STANDARD)), window, cx);
         let mut root = div().id(self.id).role(Role::RadioGroup).aria_label(self.name).relative().flex().flex_col().gap(px(8.)).on_key_down(on_key);
         root.style().refine(&self.style);
         root.on_prepaint(move |bounds, _, cx| state.update(cx, |state, _| state.list = bounds)).children(cards).children(ring.map(|ring| ring.opacity(shown)))

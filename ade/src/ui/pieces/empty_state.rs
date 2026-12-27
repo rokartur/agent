@@ -11,9 +11,7 @@ pub fn page(_: &mut Window, _: &mut App) -> AnyElement {
         .child(
             EmptyState::new("activity", "No activity yet")
                 .icon(icon("inbox", 16.))
-                .description(
-                    "Codex and Claude Code report their limits while a session runs here, and Codex also writes them to its own files.",
-                )
+                .description("Codex and Claude Code report their limits while a session runs here, and Codex also writes them to its own files.")
                 .action(Button::new("open").variant(Variant::Secondary).size_of(Size::Sm).label("Open a session"))
                 .action(Button::new("again").size_of(Size::Sm).label("Try again")),
         )
