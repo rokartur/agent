@@ -521,10 +521,14 @@ fn window(label: &str, cx: &App) -> Result<AnyWindowHandle, String> {
 /// One line of the kit's driver, for the window of `label`.
 fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
     let handle = window(label, cx)?;
-    let mut driver = cx.global_mut::<Drivers>().0.remove(label).unwrap_or_default();
+    // As in Playwright, two clicks are never a double click: a driver counts those that come soon after one another.
+    let alone = line.starts_with("click ");
+    let mut driver = if alone { Session::new() } else { cx.global_mut::<Drivers>().0.remove(label).unwrap_or_default() };
     driver.add_window(handle);
     let answer = driver.execute(&placed(line, grown(cx)), cx);
-    cx.global_mut::<Drivers>().0.insert(label.into(), driver);
+    if !alone {
+        cx.global_mut::<Drivers>().0.insert(label.into(), driver);
+    }
     let answer: Value = answer.and_then(|answer| serde_json::from_str(&answer).ok()).unwrap_or(Value::Null);
     match answer["error"].as_str() {
         Some(error) => Err(error.into()),
