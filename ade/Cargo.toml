@@ -39,7 +39,7 @@ async-lock = "3"
 onig = { version = "6.5.3", default-features = false }
 flate2 = "1"
 notify = "9"
-# Cuts the part of a page's screenshot a comment is on, and reads the window's icon on X11.
+# Cuts the part of a page's screenshot a comment is on, draws the backdrop of an empty chat, reads the window's icon on X11.
 image = { version = "0.25", default-features = false, features = ["png"] }
 # The kit's own strings use it, so one set_locale switches both.
 rust-i18n = "4.2.4"
@@ -58,8 +58,6 @@ tempfile = "3"
 # Reads the page's localStorage of the versions on Chromium, once.
 rusty-leveldb = "4"
 libghostty-vt.workspace = true
-# The backdrop of an empty chat, and the window's icon on X11.
-image = { version = "0.25", default-features = false, features = ["png"] }
 
 # Reduced motion, the echo bench's native key events, the bare
 # binary's Dock icon, the Dock badge, its notification permission and notification sounds, design mode's screenshot;
