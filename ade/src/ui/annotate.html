@@ -1,0 +1,106 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+:root { color-scheme: light dark; font: 13px -apple-system, system-ui, sans-serif; }
+body { margin: 0; display: flex; flex-direction: column; height: 100vh; }
+.bar { display: flex; gap: 6px; padding: 8px; align-items: center; }
+button { font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid #8884; background: transparent; color: inherit; }
+button[aria-pressed="true"] { background: #8883; }
+#done { margin-left: auto; background: #2563eb; color: #fff; border-color: transparent; }
+.stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 8px 8px; }
+canvas { max-width: 100%; max-height: 100%; cursor: crosshair; touch-action: none; }
+</style>
+</head>
+<body>
+<div class="bar" role="toolbar" aria-label="Annotation tools">
+  <button data-tool="rect" aria-pressed="true">Rectangle</button>
+  <button data-tool="arrow" aria-pressed="false">Arrow</button>
+  <button id="undo">Undo</button>
+  <button id="done">Done</button>
+</div>
+<div class="stage"><canvas id="canvas" role="img" aria-label="The image to draw on"></canvas></div>
+<script>
+const image = new Image();
+const canvas = document.getElementById("canvas");
+const context = canvas.getContext("2d");
+const marks = [];
+let tool = "rect";
+let start = null;
+let preview = null;
+
+// Pointer position in the image's own pixels, whatever size the canvas is shown at.
+function point(event) {
+  const box = canvas.getBoundingClientRect();
+  return { x: (event.clientX - box.left) * canvas.width / box.width, y: (event.clientY - box.top) * canvas.height / box.height };
+}
+
+function draw(mark) {
+  const width = Math.max(3, canvas.width / 300);
+  context.strokeStyle = context.fillStyle = "#ef4444";
+  context.lineWidth = width;
+  context.lineJoin = context.lineCap = "round";
+  const { a, b } = mark;
+  if (mark.tool === "rect") {
+    context.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+    return;
+  }
+  const angle = Math.atan2(b.y - a.y, b.x - a.x);
+  const head = width * 5;
+  context.beginPath();
+  context.moveTo(a.x, a.y);
+  context.lineTo(b.x, b.y);
+  context.stroke();
+  context.beginPath();
+  context.moveTo(b.x, b.y);
+  context.lineTo(b.x - head * Math.cos(angle - 0.5), b.y - head * Math.sin(angle - 0.5));
+  context.lineTo(b.x - head * Math.cos(angle + 0.5), b.y - head * Math.sin(angle + 0.5));
+  context.closePath();
+  context.fill();
+}
+
+function render() {
+  context.drawImage(image, 0, 0);
+  for (const mark of marks) draw(mark);
+  if (preview) draw(preview);
+}
+
+image.onload = () => {
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  render();
+};
+image.src = "__IMAGE__";
+
+canvas.addEventListener("pointerdown", (event) => {
+  canvas.setPointerCapture(event.pointerId);
+  start = point(event);
+});
+canvas.addEventListener("pointermove", (event) => {
+  if (!start) return;
+  preview = { tool, a: start, b: point(event) };
+  render();
+});
+canvas.addEventListener("pointerup", (event) => {
+  if (!start) return;
+  const mark = { tool, a: start, b: point(event) };
+  start = preview = null;
+  if (Math.hypot(mark.b.x - mark.a.x, mark.b.y - mark.a.y) > 4) marks.push(mark);
+  render();
+});
+
+for (const button of document.querySelectorAll("[data-tool]")) {
+  button.onclick = () => {
+    tool = button.dataset.tool;
+    for (const other of document.querySelectorAll("[data-tool]")) other.setAttribute("aria-pressed", String(other === button));
+  };
+}
+document.getElementById("undo").onclick = () => {
+  marks.pop();
+  render();
+};
+document.getElementById("done").onclick = () => window.ipc.postMessage(JSON.stringify({ annotated: canvas.toDataURL("image/png") }));
+</script>
+</body>
+</html>
