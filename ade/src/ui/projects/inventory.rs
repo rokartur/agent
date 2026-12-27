@@ -331,14 +331,15 @@ fn review(project: String, window: &mut Window, cx: &mut App, swept: impl Fn(&mu
     });
     let (view, asked) = (review.clone(), review.clone());
     let handle = Dialog::new(move |handle, _, cx| {
-        let (title, about) = match view.read(cx).stage {
-            Stage::Done => ("Cleanup report", REVIEW),
-            Stage::Review => ("Review worktrees", REVIEW),
-            Stage::Confirm => ("Delete selected worktrees?", "The selected checkouts and branches will be deleted after a final check. Approved cleanup scripts may run."),
+        let stage = view.read(cx).stage;
+        let title = stage.title();
+        let about = match stage {
+            Stage::Done | Stage::Review => REVIEW,
+            Stage::Confirm => "The selected checkouts and branches will be deleted after a final check. Approved cleanup scripts may run.",
         };
         div().child(Header::new(handle).title(title).description(about)).child(body().child(view.clone()))
     })
-    .name("Review worktrees")
+    .name(Stage::Review.title())
     .on_ask(move |_, _, cx| !asked.read(cx).pending)
     .open(window, cx);
     review.update(cx, |review, _| review.handle = Some(handle));
@@ -346,7 +347,25 @@ fn review(project: String, window: &mut Window, cx: &mut App, swept: impl Fn(&mu
 
 const REVIEW: &str = "Only clean, settled or merged checkouts with one inactive session can be deleted. Orphans are listed for separate review.";
 
+impl Stage {
+    fn title(self) -> &'static str {
+        match self {
+            Stage::Review => "Review worktrees",
+            Stage::Confirm => "Delete selected worktrees?",
+            Stage::Done => "Cleanup report",
+        }
+    }
+}
+
 impl Review {
+    fn enter(&mut self, stage: Stage, cx: &mut Context<Review>) {
+        self.stage = stage;
+        if let Some(handle) = &self.handle {
+            handle.rename(stage.title(), cx);
+        }
+        cx.notify();
+    }
+
     fn sweep(&mut self, tokens: Vec<String>, cx: &mut Context<Review>) {
         (self.pending, self.error) = (true, None);
         cx.notify();
@@ -361,7 +380,7 @@ impl Review {
                     Ok(rows) => {
                         review.rows = rows;
                         if apply {
-                            review.stage = Stage::Done;
+                            review.enter(Stage::Done, cx);
                             (review.swept)(cx);
                         }
                     }
@@ -410,8 +429,7 @@ impl Render for Review {
         }));
         let next = match self.stage {
             Stage::Review => Some(small_button("next", format!("Review selected ({})", self.selected.len()), Variant::Primary).disabled(self.selected.is_empty() || self.pending).on_click(cx.listener(|review, _, _, cx| {
-                review.stage = Stage::Confirm;
-                cx.notify();
+                review.enter(Stage::Confirm, cx);
             }))),
             Stage::Confirm if self.error.is_none() => {
                 Some(small_button("delete", "Delete selected", Variant::Primary).disabled(self.pending).on_click(cx.listener(|review, _, _, cx| review.sweep(review.selected.clone(), cx))))
