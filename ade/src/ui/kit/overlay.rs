@@ -634,9 +634,17 @@ impl Element for Deferred {
         if let Some(panel) = panel {
             panel.paint(window, cx);
         }
-        let (initial, handle) = popup.update(cx, |popup, _| (popup.initial.take(), popup.panel.clone()));
+        let (initial, session) = popup.update(cx, |popup, _| (popup.initial.take(), popup.session));
         if let Some(initial) = initial {
-            window.defer(cx, move |window, cx| initial.take(&handle, window, cx));
+            let popup = popup.clone();
+            window.defer(cx, move |window, cx| {
+                // Closed in the meantime, it would take the focus from what closed it.
+                let shown = popup.read(cx);
+                if shown.open && shown.session == session {
+                    let panel = shown.panel.clone();
+                    initial.take(&panel, window, cx);
+                }
+            });
         }
     }
 }
