@@ -29,7 +29,7 @@ use crate::ui::icons::icon;
 use crate::ui::kit::context_menu::asked_by;
 use crate::ui::kit::input::InputState;
 use crate::ui::kit::menu::{Item, Items, Menu};
-use crate::ui::kit::tooltip::tip;
+use crate::ui::kit::tooltip::title;
 use crate::ui::kit::tree_view::{self, Node, TreeView};
 use crate::ui::kit::{focus_ring, focus_visible, press};
 use crate::ui::nav::{Go, Insert, OpenFile, go};
@@ -406,7 +406,7 @@ impl Explorer {
             .px(px(8.))
             // The narrow window of the web has none.
             .when(window.viewport_size().width > px(800.), |header| header.pb(px(4.)))
-            .child(tip(button("refresh", refresh.clone()).on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Refresh))).child(arrows), refresh))
+            .child(title(button("refresh", refresh.clone()).on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Refresh))).child(arrows), refresh))
             .child(
                 div()
                     .id("search")
@@ -429,7 +429,7 @@ impl Explorer {
                     }))
                     .child(field),
             )
-            .child(tip(
+            .child(title(
                 button("toggle", toggle.clone())
                     .disabled(none)
                     .when(none, |button| button.opacity(0.5))
@@ -573,7 +573,7 @@ fn dressed(
     let letter = status.map(|status| {
         let color = status_color(&status, colors);
         let label = tr(status_label(&status), cx);
-        tip(div().id("status").role(Role::Label).aria_label(label.clone()).flex_none().ml_auto().pl(px(8.)).font_family(mono_family(cx)).text_size(px(10.)).text_color(color).child(status), label)
+        title(div().id("status").role(Role::Label).aria_label(label.clone()).flex_none().ml_auto().pl(px(8.)).font_family(mono_family(cx)).text_size(px(10.)).text_color(color).child(status), label)
     });
     let folder: SharedString = folder_of(&node.id).to_string().into();
     let (id, places, pointed) = (node.id.clone(), dressing.clone(), over.clone());
@@ -654,7 +654,7 @@ impl Render for Explorer {
                 .px(px(12.))
                 .py(px(4.))
                 .text_color(look.danger)
-                .child(tip(div().id("issue-text").flex_1().min_w_0().truncate().child(issue.clone()), issue))
+                .child(title(div().id("issue-text").flex_1().min_w_0().truncate().child(issue.clone()), issue))
                 .child(Tool::new("dismiss", "close", "Dismiss", cx).on_click(cx.listener(|this, _, _, cx| this.inspect(None, cx))))
         });
         let (over, settled) = (self.over.clone(), cx.weak_entity());
