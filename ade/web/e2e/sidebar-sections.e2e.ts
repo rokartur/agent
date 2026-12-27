@@ -46,7 +46,8 @@ test("BAR-02 drag to collapse, restore by click or drag and end the gesture outs
   const { page } = app;
   const rail = page.getByRole("button", { name: "Resize Sidebar" });
   const restore = page.getByRole("button", { name: "Restore sidebar" });
-  const width = () => sidebar(page).evaluate((node) => node.clientWidth);
+  // Without the line at its right edge.
+  const width = async () => (await sidebar(page).boundingBox())!.width - 1;
   await rail.hover();
   await page.mouse.down();
   await page.mouse.move(20, 320, { steps: 6 });

@@ -24,6 +24,11 @@ use crate::ui::icons::icon;
 use crate::ui::kit::{context_menu, focus_ring, focus_visible, tabular, tooltip};
 use crate::ui::{bots, nav};
 
+/// The key under which the card of the line `key` keeps where it stands: the line has room around it.
+fn card_place(key: &str) -> String {
+    format!("card:{key}")
+}
+
 /// The title being written in a row.
 pub struct Renaming {
     pub id: String,
@@ -172,7 +177,7 @@ impl Sidebar {
             "enter" if modifiers.secondary(cx) && !modifiers.shift => nav::go(nav::Go::Lane { session: id.into(), replace: None }, window, cx),
             "enter" | "space" if modifiers.secondary(cx) || modifiers.shift => self.chose(id, modifiers.secondary(cx), modifiers.shift, window, cx),
             "f2" if renames && !modifiers.modified() => self.start_rename(id, window, cx),
-            _ if context_menu::asked_by(event) => self.open_row_menu(id, Place::Under(self.list.bounds(key)), window, cx),
+            _ if context_menu::asked_by(event) => self.open_row_menu(id, Place::Under(self.list.bounds(&card_place(key))), window, cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -313,7 +318,7 @@ impl Sidebar {
         let ring = focused.then(|| focus_ring(radius::SM, 0., 1., cx));
         let inside =
             kit::Input::new(&renaming.field).appearance(false).bordered(false).focus_bordered(false).aria_label(tr("Thread title", cx)).p_0().h(px(20.)).text_size(px(14.)).line_height(px(20.));
-        let field = text(div().id("title"), 500, 14., 20.).flex_1().min_w_0().h(px(20.)).px(px(4.)).rounded(radius::SM).bg(look.surface).text_color(look.foreground).shadow(edge(line)).relative();
+        let field = text(div().id("title").data("class", "sb-rename"), 500, 14., 20.).flex_1().min_w_0().h(px(20.)).px(px(4.)).rounded(radius::SM).bg(look.surface).text_color(look.foreground).shadow(edge(line)).relative();
         let escape = cx.listener(|sidebar, event: &KeyDownEvent, window, cx| {
             if event.keystroke.key == "escape" {
                 cx.stop_propagation();
@@ -402,6 +407,10 @@ impl Sidebar {
             )
             .on_key_down(cx.listener(move |sidebar, event: &KeyDownEvent, window, cx| sidebar.pressed_key(&pressed.0, &pressed.1, !still, event, window, cx)))
             .children(ring);
+        let (this, place) = (cx.weak_entity(), card_place(key));
+        let row = base::ElementExt::on_prepaint(row, move |bounds, _, cx| {
+            let _ = this.update(cx, |sidebar, _| sidebar.list.place(&place, bounds));
+        });
         let renames = self.renaming.as_ref().is_some_and(|renaming| renaming.id == id);
         if still || renames { row } else { drags(row, Dragged::Thread(id), thread.row.title.clone(), cx) }
     }
