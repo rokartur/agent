@@ -62,8 +62,8 @@ impl Workspace {
     /// The window: everything in the order it lies over the other.
     pub fn window(&mut self, root: Stateful<Div>, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let (compact, shown, sheet, maximized) = (Self::compact(window), self.sidebar_shown(window), self.sheet(window), self.maximized());
-        let (back, surface, border) = (look(cx).background, look(cx).surface, look(cx).border);
-        let sidebar = |view: Div| view.flex_none().h_full().bg(surface).border_r_1().border_color(border).child(self.sidebar.clone());
+        let (back, surface) = (look(cx).background, look(cx).surface);
+        let sidebar = |view: Div| view.flex_none().h_full().bg(surface).child(self.sidebar.clone());
         let dock = self.panes.as_ref().and_then(|panes| panes.right.clone()).filter(|dock| dock.open);
         let mut dock = dock.map(|dock| self.right_view(&dock, window, cx));
         let column = (!maximized).then(|| {
@@ -302,7 +302,7 @@ impl Workspace {
             )
             .children(ring)
             .on_prepaint(move |now, _, cx| bounds.update(cx, |bounds, _| *bounds = now));
-        named(div()).flex().min_w_0().items_center().child(button).into_any_element()
+        named(div()).data("class", "thread-title-button").flex().min_w_0().items_center().child(button).into_any_element()
     }
 
     fn title_tools(&self, chat: &SessionInfo, scratch: bool, small: bool, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {

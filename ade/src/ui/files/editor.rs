@@ -828,20 +828,22 @@ impl Render for FileEditor {
                 .role(Role::MultilineTextInput)
                 .aria_label(self.file.path.clone());
             // Its ground ends with its text: under it is the panel's.
-            let (state, ground) = (open.editor.clone(), look.surface);
+            let (state, ground, line) = (open.editor.clone(), look.surface, size + 7.);
             let rest = canvas(
                 |_, _, _| (),
                 move |bounds, (), window, cx| {
-                    // The kit counts an empty rest of the view as content, so the last line itself tells where the text ends.
                     let state = state.read(cx);
+                    let high = state.display_map().display_row_count() as f32 * line + 2. * TOP;
+                    window.inspects_scroll(state.scroll_offset(), point(px(0.), (px(high) - bounds.size.height).max(px(0.))));
+                    // The kit counts an empty rest of the view as content, so the last line itself tells where the text ends.
                     let last = state.row_bounds(state.text().lines_len().saturating_sub(1));
                     if let Some(end) = last.map(|last| last.bottom() + px(TOP)).filter(|end| *end < bounds.bottom()) {
                         window.paint_quad(fill(Bounds::from_corners(point(bounds.left(), end), bounds.bottom_right()), ground));
                     }
                 },
             );
-            let editor = div().h_full().ml(px(-left)).mr(px(-RIGHT)).child(editor);
-            let text = div().relative().size_full().overflow_hidden().child(editor).child(rest.absolute().inset_0());
+            let editor = div().data("class", "cm-editor cm-content").h_full().ml(px(-left)).mr(px(-RIGHT)).child(editor);
+            let text = div().data("class", "overflow-auto").relative().size_full().overflow_hidden().child(editor).child(rest.absolute().inset_0());
             if !open.finder.read(cx).is_open() {
                 return text;
             }

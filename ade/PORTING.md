@@ -103,8 +103,13 @@ Port the web module's unit tests with the code they cover. Behavior that needs a
 The 237 files of `ade/web/e2e` (about 1,570 tests) drive the native app now: `web/e2e/gpui` answers Playwright's `page`,
 `locator` and `expect` from what a frame drew. They are the proof that every function stayed. From the worktree's root:
 
-    ade/web/look/e2e.sh "e2e/sidebar.e2e.ts -g 'renames a thread'"   # builds on the Studio, runs there, prints the end
-    ADE_KEEP=1 ade/web/look/e2e.sh "…"                                # the same without a build
+    ade/web/look/bench.sh check                        # cargo check of the app and its tests
+    ade/web/look/bench.sh test "sidebar::"             # its unit tests: a cargo-nextest filter or names
+    ade/web/look/e2e.sh "/sidebar.e2e -g 'renames'"    # builds the app, runs the scenarios, prints the end
+    ADE_KEEP=1 ade/web/look/e2e.sh "…"                 # the same with the app of the last build and the tests of now
+
+All of them build in one warm tree on the Studio that every branch shares, one job after another; what runs after a build
+runs beside the next one. Nobody calls `offload` or `cargo` himself.
 
 - A failure prints the window as roles, names, ids and texts. `getByRole`, `getByText` and `getByLabel` work through the
   accessible roles and names you give; so does everything a screen reader needs.
