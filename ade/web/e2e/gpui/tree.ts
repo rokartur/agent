@@ -61,7 +61,14 @@ export class Node {
     readonly shown: Shown,
   ) {}
 
+  /** A choice of a closed select, which is not drawn: the select tells its name, as a page's has its options. */
+  private get choice(): string | undefined {
+    const { data, role } = this.raw;
+    return role === undefined && data?.tag === "option" ? (data.label ?? "") : undefined;
+  }
+
   get role() {
+    if (this.choice !== undefined) return "option";
     const role = this.raw.role;
     return role === undefined ? "" : (ARIA[role] ?? role.toLowerCase());
   }
@@ -75,7 +82,7 @@ export class Node {
   }
 
   get text() {
-    return this.texts.join("");
+    return this.choice ?? this.texts.join("");
   }
 
   /** The text with a space where two texts do not touch, as `innerText` and an accessible name have it. */
@@ -98,6 +105,7 @@ export class Node {
   }
 
   get name(): string {
+    if (this.choice !== undefined) return plain(this.choice);
     if (this.raw.label) return plain(this.raw.label);
     return NAMED_BY_CONTENT.has(this.role) ? this.contentName() : "";
   }
@@ -125,6 +133,7 @@ export class Node {
 
   /** As the page's: an element is visible with a size, also where it is scrolled away. */
   get visible(): boolean {
+    if (this.choice !== undefined) return !!this.parent?.visible;
     return !upward(this, (node) => !!node.raw.hidden) && this.raw.box[2] > 0 && this.raw.box[3] > 0;
   }
 
@@ -248,8 +257,19 @@ export function read(shown: Shown): Node {
     shown,
   );
   const nodes = shown.nodes.map((raw, index) => new Node(raw, index, shown));
+  // A popup is drawn over the window. Where the page had it inside of what opened it, `.data("owner", id)` in the popup
+  // names the element with `.data("owns", id)`.
+  const owned = new Map<Node, Node>();
   for (const node of nodes) {
-    node.parent = node.raw.parent === null ? root : nodes[node.raw.parent];
+    const owner = node.raw.data?.owner;
+    const stands = owner && nodes.find((other) => other.raw.data?.owns === owner);
+    if (!stands) continue;
+    let popup = node;
+    while (popup.raw.role !== "Dialog" && popup.raw.parent !== null) popup = nodes[popup.raw.parent];
+    owned.set(popup.raw.role === "Dialog" ? popup : node, stands);
+  }
+  for (const node of nodes) {
+    node.parent = owned.get(node) ?? (node.raw.parent === null ? root : nodes[node.raw.parent]);
     node.parent.children.push(node);
   }
   return root;
@@ -459,7 +479,7 @@ function ownText(node: Node, wanted: Match, exact: boolean): boolean {
 }
 
 export const byText = (scope: Node, wanted: Match, exact = false) =>
-  [...scope.within()].filter((node) => ownText(node, wanted, exact));
+  [...scope.within()].filter((node) => node.raw.data?.tag !== "option" && ownText(node, wanted, exact));
 
 export type RoleOptions = {
   name?: Match;

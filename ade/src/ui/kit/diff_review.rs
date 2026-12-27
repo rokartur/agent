@@ -737,6 +737,17 @@ impl DiffReview {
         }
     }
 
+    /// The place `room` above a place in an entry. The list itself takes entries that were not drawn yet for as high as
+    /// the average one, which the lines of a long file make far higher than a header.
+    fn above(&self, mut item_ix: usize, into: Pixels, room: Pixels) -> ListOffset {
+        let mut offset_in_item = into - room;
+        while offset_in_item < px(0.) && item_ix > 0 {
+            item_ix -= 1;
+            offset_in_item += self.list.bounds_for_item(item_ix).map_or_else(|| self.items[item_ix].about(), |bounds| bounds.size.height);
+        }
+        ListOffset { item_ix, offset_in_item: offset_in_item.max(px(0.)) }
+    }
+
     fn reach(&mut self, goal: Goal, cx: &App) {
         self.glide = None;
         let find = |of: &dyn Fn(&Item) -> bool| self.items.iter().position(of);
@@ -763,8 +774,7 @@ impl DiffReview {
             }
             Goal::Keep(id, under) => {
                 if let Some(item_ix) = hunk(&id) {
-                    self.list.scroll_to(ListOffset { item_ix, offset_in_item: px(0.) });
-                    self.list.scroll_by(-under);
+                    self.list.scroll_to(self.above(item_ix, px(0.), under));
                 }
             }
             Goal::Line { block, row, center } => {
@@ -776,7 +786,6 @@ impl DiffReview {
                 let place = self.list.bounds_for_item(item_ix).map(|bounds| bounds.top() + into);
                 let seen = place.is_some_and(|place| place >= view.top() + px(80.) && place + draw::LINE <= view.bottom());
                 if !seen {
-                    self.list.scroll_to(ListOffset { item_ix, offset_in_item: into });
                     let below = place.is_some_and(|place| place > view.top());
                     let room = if center {
                         (view.size.height - draw::LINE) / 2.
@@ -785,7 +794,7 @@ impl DiffReview {
                     } else {
                         px(80.)
                     };
-                    self.list.scroll_by(-room);
+                    self.list.scroll_to(self.above(item_ix, into, room));
                 }
             }
         }

@@ -560,7 +560,7 @@ export class Locator extends Queries {
     const choices = new Locator(
       this.owner,
       (root) => {
-        const all = [...root.within()].filter((node) => CHOICES.includes(node.role) && node.visible);
+        const all = [...root.within()].filter((node) => node.raw.role && CHOICES.includes(node.role) && node.visible);
         if (index !== undefined) return all.slice(index, index + 1);
         const same = all.filter((node) => value !== undefined && node.raw.data?.value === value);
         return same.length ? same : all.filter((node) => label !== undefined && node.name === label);
