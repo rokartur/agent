@@ -28,6 +28,7 @@ pub(super) fn page(place: &Place, window: &mut Window, cx: &mut App) -> AnyEleme
     match place.section.as_ref() {
         "browser" => crate::ui::browser::settings_page(place.project.is_some(), window, cx),
         "devices" => crate::ui::device::settings_page(window, cx),
+        "voice" => crate::ui::voice::settings_page(place.chat_project.as_deref(), window, cx),
         "connections" => {
             // A session starts on another computer in the chat's project.
             let project = place.chat_project.clone();
@@ -40,7 +41,6 @@ pub(super) fn page(place: &Place, window: &mut Window, cx: &mut App) -> AnyEleme
             let manage = move |window: &mut Window, cx: &mut App| scroll_to_top(list.bounds(), window, cx);
             both(clients, window.use_keyed_state("external mcp", cx, |window, cx| ExternalMcpSettings::new(manage, window, cx)))
         }
-        "voice" => crate::ui::voice::settings_page(place.chat_project.as_deref(), window, cx),
         section => wait(section, cx),
     }
 }

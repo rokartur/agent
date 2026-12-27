@@ -16,6 +16,7 @@ use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::tabular;
+use crate::ui::settings::snapshots::preferences;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -176,11 +177,11 @@ impl Capture {
     }
 
     fn take(&mut self, source: CaptureSource, window: &mut Window, cx: &mut Context<Capture>) {
-        let choices = matches!(source, CaptureSource::Window { .. }).then(|| snapshots::preferences(cx));
+        let choices = matches!(source, CaptureSource::Window { .. }).then(|| preferences(cx));
         if let Some(choices) = &choices {
             snapshots::play(choices);
         }
-        let (flash, text) = (choices.as_ref().map(|choices| choices.flash), choices.as_ref().map(|choices| choices.include_accessibility));
+        let (flash, text) = (choices.as_ref().map(|choices| choices.snap_shot_flash), choices.as_ref().map(|choices| choices.snap_shot_include_accessibility));
         let taken = host::call(move |app| media::media_capture(app, source, flash, text), cx);
         cx.spawn_in(window, async move |this, cx| {
             let taken = taken.await.and_then(Captured::read);
