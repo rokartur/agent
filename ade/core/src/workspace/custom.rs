@@ -49,30 +49,6 @@ pub fn checked(root: &Path, repo: &Path, layers: &Layers, kind: &str) -> Result<
     Ok(Some(text))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::super::test_support::*;
-    use super::*;
-    #[test]
-    fn layout_approval_checks_exact_text_operation_and_managed_policy() {
-        let repo = repo("wt-custom-approval");
-        let root = app_root(&repo);
-        let set = |text: &str| std::fs::write(repo.join("t3.json"), serde_json::json!({"worktreeLayout":{"create":text,"remove":text}}).to_string()).unwrap();
-        let layers = Layers::default();
-        set("echo ok");
-        approve(&root, &repo, "echo ok").unwrap();
-        assert!(checked(&root, &repo, &layers, CREATE).is_err());
-        allow(&root, &repo, CREATE, "echo ok").unwrap();
-        assert_eq!(checked(&root, &repo, &layers, CREATE).unwrap().as_deref(), Some("echo ok"));
-        assert!(checked(&root, &repo, &layers, REMOVE).is_err());
-        let blocked = Layers { policy: serde_json::json!({"worktreeLayoutCommands":false}), ..Layers::default() };
-        assert!(checked(&root, &repo, &blocked, CREATE).unwrap_err().ends_with("turned worktreeLayout.create off."));
-        set("echo ok ");
-        assert!(allow(&root, &repo, CREATE, "echo ok").is_err());
-        assert!(checked(&root, &repo, &layers, CREATE).is_err());
-    }
-}
-
 /// Only the exact command accepted for this operation. Do not inherit a calling Git hook's repository.
 pub(super) fn execute(text: &str, project: &Path, folder: &Path, branch: &str, base: &str, repositories: &str, cancelled: Option<&std::sync::atomic::AtomicBool>) -> Result<(), String> {
     #[cfg(windows)]
@@ -175,5 +151,29 @@ mod run_tests {
         allow(&root, &repo, REMOVE, remove).unwrap();
         assert!(matches!(discard(&tree, &[], None, &root, &layers).unwrap(), Discard::Removed(_)));
         assert!(!path.exists() && repo.join("removed.txt").is_file());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_support::*;
+    use super::*;
+    #[test]
+    fn layout_approval_checks_exact_text_operation_and_managed_policy() {
+        let repo = repo("wt-custom-approval");
+        let root = app_root(&repo);
+        let set = |text: &str| std::fs::write(repo.join("t3.json"), serde_json::json!({"worktreeLayout":{"create":text,"remove":text}}).to_string()).unwrap();
+        let layers = Layers::default();
+        set("echo ok");
+        approve(&root, &repo, "echo ok").unwrap();
+        assert!(checked(&root, &repo, &layers, CREATE).is_err());
+        allow(&root, &repo, CREATE, "echo ok").unwrap();
+        assert_eq!(checked(&root, &repo, &layers, CREATE).unwrap().as_deref(), Some("echo ok"));
+        assert!(checked(&root, &repo, &layers, REMOVE).is_err());
+        let blocked = Layers { policy: serde_json::json!({"worktreeLayoutCommands":false}), ..Layers::default() };
+        assert!(checked(&root, &repo, &blocked, CREATE).unwrap_err().ends_with("turned worktreeLayout.create off."));
+        set("echo ok ");
+        assert!(allow(&root, &repo, CREATE, "echo ok").is_err());
+        assert!(checked(&root, &repo, &layers, CREATE).is_err());
     }
 }

@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// How long a stopped process may take to exit before it is killed.
+#[cfg(unix)]
 const STOP_GRACE: Duration = Duration::from_secs(3);
 
 /// The groups running now. Their own process group keeps them from the signals a quit sends Agent's, so the quit

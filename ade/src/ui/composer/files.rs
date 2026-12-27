@@ -22,6 +22,7 @@ const MIB: usize = 1 << 20;
 const WHOLE: u64 = 50 << 20;
 /// The longest side of a picture a model reads anyway.
 const MAX_EDGE: u32 = 2_000;
+#[cfg(target_os = "macos")]
 const CONVERTING: Duration = Duration::from_secs(60);
 
 pub enum FilesEvent {
