@@ -40,6 +40,8 @@ const LINKS_EVENT: &str = "desktop-links";
 const CONTROL_EVENT: &str = "desktop-control";
 /// The custom frontend's state changed.
 const FRONTEND_EVENT: &str = "desktop-frontend";
+/// gpui's inspector is in debug builds only.
+const DEVTOOLS: bool = cfg!(debug_assertions);
 /// Something a menu item did failed; the window shows it.
 const NOTICE_EVENT: &str = "desktop-notice";
 
@@ -333,6 +335,8 @@ fn focused_window(app: &AppHandle) -> Option<Window> {
 
 fn frontend_changed(app: &AppHandle, state: &FrontendState) {
     let _ = app.emit_to("main", FRONTEND_EVENT, state.clone());
+    // The View menu names the saved one.
+    let _ = app.request(Request::Menu);
 }
 
 /// `text` in the window's language, for what the system shows on the app's behalf.
@@ -344,7 +348,8 @@ pub fn translated(app: &AppHandle, text: &str) -> String {
 /// The application menu as it is now, in the window's language: the menu bar on macOS, the Alt-tap popup elsewhere.
 pub fn application_menu(app: &AppHandle) -> Vec<menu::Top> {
     let desktop = app.state::<Desktop>();
-    let shown = menu::Shown { app: crate::shell::PRODUCT };
+    let frontend = desktop.frontend.state();
+    let shown = menu::Shown { app: crate::shell::PRODUCT, frontend: frontend.saved.as_ref().map(|saved| (saved.label(), frontend.url.is_some())), devtools: DEVTOOLS };
     let locale = desktop.menu_locale.lock().unwrap().clone();
     menu::labelled(menu::template(Platform::current(), &shown), &locale, shown.app)
 }
@@ -448,7 +453,7 @@ fn perform(app: &AppHandle, action: Action, invoking: Option<&Window>) -> Result
         move |error| format!("The window did not {what}: {error}. It is as it was.")
     }
     match action {
-        Action::Settings | Action::CheckForUpdates | Action::CustomFrontend => ask(app, "main", action),
+        Action::Settings | Action::CheckForUpdates | Action::ToggleDevTools | Action::CustomFrontend => ask(app, "main", action),
         Action::PasteAsText => {
             let Some(page) = focused() else { return Ok(()) };
             // The window arms itself and asks for the paste; a window that does not answer still gets one, unarmed.
@@ -510,6 +515,8 @@ pub struct DesktopState {
     zoom: f64,
     /// The interface comes from a development server. It never does: it is part of the app.
     development: bool,
+    /// Whether this build can open developer tools.
+    devtools: bool,
     /// Whether a middle click may paste the selection; false only where the desktop turns that off.
     pub primary_paste: bool,
     /// The rows of the application menu as built, for the tests and for a bug report.
@@ -536,6 +543,7 @@ pub async fn desktop_state(app: AppHandle, webview: Window) -> Result<DesktopSta
             platform: desktop.platform(),
             zoom,
             development: false,
+            devtools: DEVTOOLS,
             primary_paste: desktop.primary_paste.enabled(),
             menu: menu::texts(&application_menu(webview.app_handle())),
             menu_popups: desktop.menu_popups.load(Ordering::Relaxed),

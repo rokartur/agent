@@ -85,6 +85,7 @@ pub struct Input {
     state: Entity<InputState>,
     content: Option<InputContentType>,
     numbers: Option<(RangeInclusive<f64>, f64)>,
+    search: bool,
     field: Field,
 }
 
@@ -92,12 +93,18 @@ field_methods!(Input);
 
 impl Input {
     pub fn new(state: &Entity<InputState>, label: impl Into<SharedString>) -> Input {
-        Input { state: state.clone(), content: None, numbers: None, field: Field { label: label.into(), ..Field::default() } }
+        Input { state: state.clone(), content: None, numbers: None, search: false, field: Field { label: label.into(), ..Field::default() } }
     }
 
     /// What is written in it: an address, a password.
     pub fn content(mut self, content: InputContentType) -> Input {
         self.content = Some(content);
+        self
+    }
+
+    /// What is typed looks for something: the browser's `type="search"`, without the looks of `SearchField`.
+    pub fn search(mut self) -> Input {
+        self.search = true;
         self
     }
 
@@ -127,6 +134,7 @@ impl RenderOnce for Input {
             .readonly(self.field.read_only)
             .aria_label(self.field.label.clone())
             .when_some(self.content, |inside, content| inside.content_type(content))
+            .when(self.search, |inside| inside.role(gpui_kit::Role::SearchInput))
             .when(self.numbers.is_some(), |inside| inside.role(gpui_kit::Role::NumberInput));
         let edges = Edges { left: px(12.), right: px(12.), ..Edges::default() };
         let style = inner_style(&self.field, edges, cx);

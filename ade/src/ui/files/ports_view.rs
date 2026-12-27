@@ -148,7 +148,7 @@ impl Render for Forwarded {
             .flex()
             .items_end()
             .gap(px(8.))
-            .child(text(div(), 400, 14., 20.).flex_1().child(Input::new(&self.field, tr("Remote port", cx)).labelled().disabled(self.busy)))
+            .child(text(div(), 400, 14., 20.).flex_1().child(Input::new(&self.field, tr("Remote port", cx)).number(1. ..=65535., 1.).labelled().disabled(self.busy)))
             .child(forward);
         let rows: Vec<_> = ports.iter().flat_map(|ports| ports.items.clone()).map(|item| self.row(item, cx)).collect();
         body().child(form).children(rows).children(self.problem.clone().map(|problem| line("problem", Role::Alert, problem)))

@@ -81,7 +81,8 @@ export default class AxeBuilder {
     const violations = Object.entries(RULES).flatMap(([id, passes]) => {
       const failing = nodes.filter((node) => !passes(node));
       return failing.length
-        ? [{ id, nodes: failing.map((node) => `${node.role} ${node.raw.id ?? ""} "${node.name}" ${node.text.slice(0, 60)}`) }]
+        ? // Each of the rules is one axe called serious or critical, which some tests ask for alone.
+          [{ id, impact: "serious", nodes: failing.map((node) => `${node.role} ${node.raw.id ?? ""} "${node.name}" ${node.text.slice(0, 60)}`) }]
         : [];
     });
     return { violations };

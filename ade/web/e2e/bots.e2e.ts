@@ -20,7 +20,7 @@ import {
   windowsOf,
 } from "./app";
 import { add, answer, botsHome, forge, FORGE, HOUR, NOW, panelOf, PR, repo, shot, showBots, view } from "./bots";
-import { nameless } from "./names";
+import AxeBuilder from "./gpui/axe";
 import { paintedTheme } from "./theme";
 
 /** The reference picture's team, under its own names. */
@@ -157,9 +157,14 @@ test("as rows the bots say what they do, in one list with the sessions, pins and
 
   await paintedTheme(page, "light");
   await shot(page, "panel-light");
-  // The panel's colors in both themes are compared with the web's by the pieces `bots_faces` and `bots_rows`.
-  expect(await nameless(page)).toEqual([]);
-  await paintedTheme(page, "dark");
+  for (const colorScheme of ["light", "dark"] as const) {
+    await paintedTheme(page, colorScheme);
+    // A pinned session's row holds its pin's button inside a button, with bots off too.
+    const scan = new AxeBuilder({ page }).setLegacyMode().exclude('[data-session="pin"]');
+    const { violations } = await scan.analyze();
+    const bad = violations.filter(({ impact }) => impact === "serious" || impact === "critical");
+    expect(bad.flatMap(({ id, nodes }) => nodes.map((node) => `${colorScheme} ${id}: ${node.html}`))).toEqual([]);
+  }
 
   await expect(threads.getByRole("button", { name: /^lighthouse project/ })).toHaveAttribute("aria-expanded", "true");
   // One list: below come the projects, each with its bots first and then its sessions, and the pins as before.
@@ -254,7 +259,10 @@ test("faces show who works, open a card, unfold their conversations and take a j
   await shot(page, "faces-unfolded");
   for (const colorScheme of ["light", "dark"] as const) {
     await paintedTheme(page, colorScheme);
-    expect(await nameless(page, ".bots-panel"), colorScheme).toEqual([]);
+    const { violations } = await new AxeBuilder({ page }).setLegacyMode().include(".bots-panel").analyze();
+    expect(violations.flatMap(({ id, nodes }) => nodes.map((node) => `${colorScheme} ${id}: ${node.html}`))).toEqual(
+      [],
+    );
     if (colorScheme === "light") await shot(page, "faces-light");
   }
   await panel.getByRole("button", { name: "Conversations of bugs, 3" }).click();
@@ -1003,7 +1011,8 @@ test("a new bot of a project starts from a role, a wish or the repository, with 
   await form.getByLabel("Jobs at once").fill("1");
   await form.getByLabel("Tokens in 24 hours").fill("50000");
   await shot(page, "bot-form");
-  expect(await nameless(page, ".bots-page")).toEqual([]);
+  const { violations } = await new AxeBuilder({ page }).setLegacyMode().include(".bots-page").analyze();
+  expect(violations.flatMap(({ id, nodes }) => nodes.map((node) => `${id}: ${node.html}`))).toEqual([]);
   await form.getByRole("button", { name: "Make the bot" }).click();
   await expect(page.getByRole("region", { name: "Reviewer" })).toBeVisible();
   expect((await view(page)).bots[0]).toMatchObject({

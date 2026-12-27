@@ -418,7 +418,7 @@ impl TextView {
                             .font_features(tabular())
                             .when_some(lit, |cell, color| cell.bg(color).data("match", if color == current { "active" } else { "match" }))
                             .child(words(value.replace('\n', " "), if column == first { "" } else { "\t" }));
-                        if tip.is_empty() { cell.into_any_element() } else { crate::ui::kit::tooltip::tip(cell, tip).into_any_element() }
+                        if tip.is_empty() { cell.into_any_element() } else { crate::ui::kit::tooltip::title(cell, tip).into_any_element() }
                     })
                     .collect()
             })
