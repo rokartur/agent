@@ -32,7 +32,7 @@ pub fn tip<E: StatefulInteractiveElement + ParentElement + Styled>(element: E, t
 /// The `title` of an element on the web: the pointer goes through its text to what is under it, and only the pointer brings
 /// it, never the focus.
 pub fn title<E: StatefulInteractiveElement + ParentElement + Styled>(element: E, text: SharedString) -> E {
-    Tooltip::text(text).through().on(element)
+    Tooltip::text(text.clone()).through().on(element.data("title", text))
 }
 
 type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;

@@ -444,7 +444,7 @@ impl RenderOnce for Dismiss {
         // The margin stands it in the middle of the title's first line.
         base::Button::new("dismiss")
             .track_focus(&focus)
-            .accessibility_label(crate::i18n::tr("Close", cx))
+            .accessibility_label("Close dialog")
             .relative()
             .flex()
             .flex_none()

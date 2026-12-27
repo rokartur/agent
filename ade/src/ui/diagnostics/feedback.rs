@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use ade_host::diagnostics::feedback::{FeedbackAnswer, FeedbackPreview, FeedbackRequest};
+use ade_host::diagnostics::feedback::{FeedbackAnswer, FeedbackPreview, FeedbackRequest, FeedbackStatus};
 use ade_host::diagnostics::{FEEDBACK_EVENT, feedback_answer, feedback_requests};
 use ade_host::shell::AppHandle;
 use gpui_kit::component::scroll::ScrollbarAxis;
@@ -120,7 +120,7 @@ fn fold(id: ElementId, words: Div, name: SharedString, weight: u16, before: Opti
     let arrow = icon("chevron-down", 14.).transform(Transformation::rotate(percentage(if shown { 0. } else { 0.75 })));
     let (muted, strong) = (look(cx).text_muted, look(cx).foreground);
     let open = open.clone();
-    let line = press(id, name, radius::MD, 1., window, cx).flex().justify_start().max_w_full().min_w_0().text_color(muted).hover(move |style| style.text_color(strong)).aria_expanded(shown).on_click(move |_, _, cx| {
+    let line = press(id, name, radius::MD, 1., window, cx).data("tag", "summary").flex().justify_start().max_w_full().min_w_0().text_color(muted).hover(move |style| style.text_color(strong)).aria_expanded(shown).on_click(move |_, _, cx| {
         open.update(cx, |open, cx| {
             *open = !*open;
             cx.notify();
@@ -244,6 +244,7 @@ impl RenderOnce for RequestCard {
             .role(Role::Group)
             .aria_label(title)
             .data("feedback-request", &request.id)
+            .data("status", status(&request))
             .flex()
             .min_w_0()
             .flex_col()
@@ -255,6 +256,16 @@ impl RenderOnce for RequestCard {
             .child(head)
             .child(inside)
             .into_any_element()
+    }
+}
+
+/// How the tests know where a card stands.
+fn status(request: &FeedbackRequest) -> &'static str {
+    match request.status {
+        FeedbackStatus::Pending => "pending",
+        FeedbackStatus::Saved => "saved",
+        FeedbackStatus::Declined => "declined",
+        FeedbackStatus::Cancelled => "cancelled",
     }
 }
 
@@ -272,7 +283,7 @@ fn settled(id: ElementId, title: SharedString, request: &FeedbackRequest, displa
         let actions = (display == FeedbackDisplay::Saved).then(|| saved_actions(&id, &request.preview, window, cx));
         div().flex().min_w_0().flex_col().gap(px(8.)).pt(px(8.)).pb(px(4.)).pl(px(20.)).child(preview(&id, &request.preview, window, cx)).children(actions)
     });
-    div().id(id).data("feedback-request", &request.id).min_w_0().child(line).children(report)
+    div().id(id).data("tag", "details").data("feedback-request", &request.id).data("status", status(request)).min_w_0().child(line).children(report)
 }
 
 fn saved_actions(id: &ElementId, preview: &FeedbackPreview, window: &mut Window, cx: &mut App) -> AnyElement {

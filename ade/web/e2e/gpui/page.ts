@@ -138,7 +138,14 @@ export class Keyboard {
     }
     const stroke = keystroke(key);
     const held = [...this.held].filter((modifier) => !stroke.split("-").slice(0, -1).includes(modifier));
-    await this.page.input(`key ${[...held, stroke].join("-")}`);
+    const whole = [...held, stroke].join("-");
+    // The kit's driver sends Enter without its character, which a view takes for a key of an input method.
+    if (/(^|-)enter$/.test(whole)) {
+      await this.page.request("key", { key: whole });
+      if (options.delay) await pause(options.delay);
+      return this.page.request("key", { key: whole, up: true });
+    }
+    await this.page.input(`key ${whole}`);
     if (options.delay) await pause(options.delay);
   }
 
@@ -442,7 +449,7 @@ export class Locator extends Queries {
   private async point(options: Click): Promise<{ x: number; y: number }> {
     const until = Date.now() + (options.timeout ?? this.owner.patience);
     let before = "";
-    for (let turn = 0; ; turn++) {
+    for (;;) {
       const node = await this.ready({ timeout: Math.max(0, until - Date.now()) }, (node) =>
         // A closed select's choice is not drawn, so there is nothing to press until the list is open. A plain text is
         // not disabled with what it stands in, only an element with a role is, as Playwright has it.
@@ -470,7 +477,8 @@ export class Locator extends Queries {
         return { x: shows[0] + shows[2] / 2, y: shows[1] + shows[3] / 2 };
       }
       before = box;
-      if (turn) await pause(30);
+      // At rest over two frames, as Playwright asks: two looks right after one another see the same frame.
+      await pause(40);
     }
   }
 

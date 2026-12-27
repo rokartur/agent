@@ -46,7 +46,7 @@ fn access_picker(id: &'static str, legend: impl Into<SharedString>, value: Acces
             .checked(chosen)
             .disabled(busy)
             .set_position(index + 1, count)
-            .accessibility_label(access.title())
+            .accessibility_label(format!("{} {}", access.title(), access.description()))
             .track_focus(&focus)
             .on_change(move |_, _, _, cx| change(access, cx))
             .flex()
