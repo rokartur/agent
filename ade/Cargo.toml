@@ -68,8 +68,10 @@ libghostty-vt.workspace = true
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSApplication", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSWindow", "NSWorkspace"] }
+# An attachment's sound and a reply read aloud.
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "bitflags", "AVAudioBuffer", "AVAudioFile", "AVAudioFormat", "AVAudioPlayer", "AVAudioTypes", "AVSpeechSynthesis"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSString", "NSURL", "NSUserDefaults", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSRange", "NSString", "NSURL", "NSUserDefaults", "NSValue"] }
 # Design mode's screenshot of the picked element, from the page itself.
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKSnapshotConfiguration"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter"] }

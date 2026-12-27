@@ -6,6 +6,11 @@ use jiff::tz::TimeZone;
 
 use crate::i18n;
 
+/// Milliseconds since the epoch.
+pub fn now() -> u64 {
+    ade_core::store::now_ms()
+}
+
 /// How long a turn took, as T3 Code's `formatDuration` (packages/shared/src/orchestrationTiming.ts): "63ms", "9.2s",
 /// "12s", "1m 5s", "1h 2m 3s".
 pub fn duration(ms: f64) -> String {

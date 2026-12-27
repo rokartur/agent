@@ -67,7 +67,7 @@ pub struct Timing {
     pub session: u64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Footer {
     pub started: u64,
     pub timing: Option<Timing>,

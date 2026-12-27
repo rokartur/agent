@@ -28,6 +28,7 @@ mod cloud;
 mod inputs;
 mod keys;
 mod models;
+pub use models::{ModelState, VoiceModel};
 mod native;
 pub mod pcm;
 // On macOS `ade-voice` runs it, and the app only talks to it.
@@ -39,6 +40,7 @@ pub mod speaker;
 pub mod transcriber;
 pub mod voices;
 mod whisper;
+pub use keys::KeySource;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};

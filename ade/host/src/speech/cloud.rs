@@ -47,7 +47,7 @@ impl Provider {
     pub(super) const ALL: [Provider; 4] = [Provider::Openai, Provider::Xai, Provider::Openrouter, Provider::Elevenlabs];
 
     /// Its engine id and its key in the settings.
-    pub(super) fn id(self) -> &'static str {
+    pub fn id(self) -> &'static str {
         match self {
             Provider::Openai => "openai",
             Provider::Xai => "xai",
