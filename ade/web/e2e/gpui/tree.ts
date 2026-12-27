@@ -153,6 +153,8 @@ export class Node {
         return this.role || null;
       case "aria-multiline":
         return raw.role === "MultilineTextInput" ? "true" : null;
+      case "type":
+        return raw.role === "PasswordInput" ? "password" : null;
       case "contenteditable":
         return this.role === "textbox" && !raw.readonly ? "true" : null;
       case "aria-label":

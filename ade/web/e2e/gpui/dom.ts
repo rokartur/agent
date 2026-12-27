@@ -234,14 +234,17 @@ export async function run(
   const look = new Look(page, await page.tree());
   const stored = await page.request<Record<string, string>>("stored");
   const { size, active, title } = look.root.shown;
-  const localStorage = {
+  // As the page's: what is stored are its own properties, so a script can list them and write them out.
+  const localStorage = Object.assign(Object.create(null) as Record<string, unknown>, stored);
+  const methods = {
     getItem: (key: string) => stored[key] ?? null,
     setItem(key: string, value: string) {
-      stored[key] = String(value);
+      localStorage[key] = stored[key] = String(value);
       look.do(() => page.storage(key, String(value)));
     },
     removeItem(key: string) {
       delete stored[key];
+      delete localStorage[key];
       look.do(() => page.storage(key, false));
     },
     clear() {
@@ -252,6 +255,7 @@ export async function run(
       return Object.keys(stored).length;
     },
   };
+  Object.setPrototypeOf(localStorage, methods);
   const focused = () => [...look.root.within()].findLast((node) => node.raw.focused) ?? look.root;
   const document = strict("document", {
     body: look.element(look.root),
@@ -277,6 +281,8 @@ export async function run(
   const internals = { invoke: (command: string, args?: Record<string, unknown>) => page.invoke(command, args) };
   const globals: Record<string, unknown> = {
     localStorage,
+    // The app keeps nothing for one session of a page.
+    sessionStorage: {},
     document,
     innerWidth: size[0],
     innerHeight: size[1],

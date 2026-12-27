@@ -510,6 +510,7 @@ impl Workspace {
         let (pressed, closed, doubled, keyed) = (key.clone(), tab.clone(), tab.clone(), key.clone());
         let chip = div()
             .id(SharedString::from(format!("tab-{key}")))
+            .data("tab", &key)
             .track_focus(&focus)
             .role(Role::Tab)
             .aria_label(label.clone())

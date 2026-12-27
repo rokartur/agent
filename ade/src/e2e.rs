@@ -12,12 +12,13 @@ use ade_host::shell::task;
 use gpui_kit::driver::Session;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, App, ClipboardItem, Global, Keystroke, Modifiers, Window};
+use gpui_kit::{AnyWindowHandle, App, ClipboardItem, Global, Keystroke, Modifiers, PinchEvent, PlatformInput, TouchPhase, Window, point, px};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::host;
+use crate::ui::files::Pages;
 
 /// The port to listen on.
 const PORT: &str = "ADE_E2E_LISTEN";
@@ -107,6 +108,22 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
                 let focus = window.inspected().get(node).and_then(|node| node.focus.as_ref()).and_then(|focus| focus.upgrade());
                 focus.ok_or_else(|| String::from("it does not take the focus")).map(|focus| focus.focus(window, cx))
             }).and_then(|focused| focused).map(|()| Value::Null));
+        }
+        Some("previews") => reply(Ok(json!(Pages::names(cx).iter().map(|name| name.as_ref()).collect::<Vec<&str>>()))),
+        Some("preview") => match Pages::run(request["name"].as_str().unwrap_or_default(), request["script"].as_str().unwrap_or_default(), cx) {
+            Some(result) => cx.background_spawn(async move { reply(result.recv().await.map(Value::from).map_err(|_| "the preview is gone".into())) }).detach(),
+            None => reply(Err("no such preview".into())),
+        },
+        Some("pinch") => {
+            let (x, y, by) = arg(&request, "at").unwrap_or_default();
+            reply(in_window(&label, cx, |window, cx| {
+                let position = point(px(x), px(y));
+                for (delta, phase) in [(0., TouchPhase::Started), (by, TouchPhase::Moved), (0., TouchPhase::Ended)] {
+                    window.dispatch_event(PlatformInput::Pinch(PinchEvent { position, delta, phase, modifiers: Modifiers::default() }), cx);
+                    window.render_frame(cx);
+                }
+                Value::Null
+            }));
         }
         Some("clipboard") => {
             if let Some(text) = request["text"].as_str() {
