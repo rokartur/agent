@@ -114,6 +114,9 @@ pub fn open(kind: Kind, window: &mut Window, cx: &mut App) {
     let dialog = Dialog::new(move |_, _, _| shown.clone()).name(kind.title()).initial_focus(Initial::This(field)).w(px(576.)).max_w(relative(0.9));
     let handle = dialog.on_ask(move |reason, window, cx| left(kind, reason, window, cx)).open(window, cx);
     palette.update(cx, |palette, _| palette.handle = Some(handle.clone()));
+    if !cx.has_global::<Open>() {
+        cx.on_window_closed(|cx, closed| drop(cx.global_mut::<Open>().0.remove(&closed))).detach();
+    }
     cx.default_global::<Open>().0.insert(window.window_handle().window_id(), (palette, handle));
 }
 
