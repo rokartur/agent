@@ -8,7 +8,9 @@
 
 use gpui_kit::base::motion::{Transition, transition};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, SharedString, StyleRefinement, Transformation, Window, div, percentage, px, transparent_black};
+use gpui_kit::{
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, SharedString, StyleRefinement, Transformation, Window, div, percentage, px, transparent_black,
+};
 
 use super::menu::{Align, Dress, Menu, Trigger};
 use super::overlay::ease_spring;

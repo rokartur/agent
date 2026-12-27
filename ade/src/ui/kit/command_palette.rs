@@ -17,7 +17,10 @@ use gpui_kit::base::motion::{Spring, Transition, spring};
 use gpui_kit::base::{self};
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable, HighlightStyle, Role, ScrollHandle, SharedString, StyleRefinement, StyledText, Subscription, Window, div, point, px, rgb, transparent_black};
+use gpui_kit::{
+    AnyElement, App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable, HighlightStyle, Role, ScrollHandle, SharedString, StyleRefinement, StyledText, Subscription, Window, div, point,
+    px, rgb, transparent_black,
+};
 
 use super::input::InputState;
 use super::overlay::{arrive, ease_enter, ease_spring, ease_standard};
@@ -114,6 +117,8 @@ pub enum Event {
     Close,
 }
 
+type Under = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
 pub struct CommandPalette {
     rows: Rows,
     input: Entity<InputState>,
@@ -124,7 +129,7 @@ pub struct CommandPalette {
     nested: bool,
     ringed: bool,
     warning: Option<SharedString>,
-    under: Option<Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>>,
+    under: Option<Under>,
     scroll: ScrollHandle,
     /// Changes when the rows are to stand in their new places at once.
     jump: usize,
@@ -569,9 +574,7 @@ fn marked(line: &str, query: &str) -> Option<Range<usize>> {
         let mut wanted = query.chars().peekable();
         for (at, letter) in line[from..].char_indices() {
             for lower in letter.to_lowercase() {
-                if wanted.next_if_eq(&lower).is_none() {
-                    return None;
-                }
+                wanted.next_if_eq(&lower)?;
             }
             if wanted.peek().is_none() {
                 return Some(from..from + at + letter.len_utf8());

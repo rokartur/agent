@@ -324,9 +324,7 @@ impl RenderOnce for Select {
             .flex_col()
             .min_w_0()
             .gap(px(6.))
-            .when(self.label_shown, |select| {
-                select.child(text(div(), 500, 14., 20.).id(part("label")).on_click(move |_, window, cx| focus.focus(window, cx)).child(self.label))
-            })
+            .when(self.label_shown, |select| select.child(text(div(), 500, 14., 20.).id(part("label")).on_click(move |_, window, cx| focus.focus(window, cx)).child(self.label)))
             .child(Anchored { child: control, popup, opens, at, floating, over: None })
             .children(self.description.map(|line| text(div(), 400, 12., 16.).text_color(muted).child(line)))
     }
@@ -537,16 +535,14 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
     let measured = (state.downgrade(), scroll.clone());
     panel
         .when(offset < px(0.), |panel| panel.child(arrow(true)))
-        .child(
-            div().id("rows").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().track_scroll(&scroll).children(rows).on_prepaint(move |_, _, cx| {
-                if measured.1.max_offset().y != most {
-                    let state = measured.0.clone();
-                    cx.defer(move |cx| {
-                        let _ = state.update(cx, |_, cx| cx.notify());
-                    });
-                }
-            }),
-        )
+        .child(div().id("rows").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().track_scroll(&scroll).children(rows).on_prepaint(move |_, _, cx| {
+            if measured.1.max_offset().y != most {
+                let state = measured.0.clone();
+                cx.defer(move |cx| {
+                    let _ = state.update(cx, |_, cx| cx.notify());
+                });
+            }
+        }))
         .when(offset > -most, |panel| panel.child(arrow(false)))
         .into_any_element()
 }

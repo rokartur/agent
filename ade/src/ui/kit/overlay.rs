@@ -10,9 +10,9 @@ use gpui_kit::base::motion::{Easing, LinearStop, Presence, Transition, transitio
 use gpui_kit::base::{POPUP_PRIORITY, TOP_PRIORITY, layer_priority};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Context, DispatchPhase, Element, ElementId, Entity, FocusHandle, Global, GlobalElementId, Hitbox, HitboxBehavior,
-    InspectorElementId, KeyBinding, KeyDownEvent, Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Size, Style, Subscription, Task, WeakEntity,
-    Window, WindowId, actions, canvas, div, point, px, size,
+    AnyElement, App, AvailableSpace, Bounds, Context, DispatchPhase, Element, ElementId, Entity, FocusHandle, Global, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, KeyBinding,
+    KeyDownEvent, Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Size, Style, Subscription, Task, WeakEntity, Window,
+    WindowId, actions, canvas, div, point, px, size,
 };
 
 use crate::look::duration;
@@ -90,16 +90,7 @@ impl Layer {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn add(
-        kind: Kind,
-        trigger: Rc<Cell<Bounds<Pixels>>>,
-        focus: &FocusHandle,
-        returns: Option<FocusHandle>,
-        close: CloseLayer,
-        key: LayerKey,
-        window: &Window,
-        cx: &mut App,
-    ) -> Rc<Layer> {
+    fn add(kind: Kind, trigger: Rc<Cell<Bounds<Pixels>>>, focus: &FocusHandle, returns: Option<FocusHandle>, close: CloseLayer, key: LayerKey, window: &Window, cx: &mut App) -> Rc<Layer> {
         let layer = Rc::new(Layer { kind, window: window.window_handle().window_id(), bounds: RefCell::default(), trigger, focus: focus.clone(), returns, close, key });
         let layers = &mut cx.default_global::<Layers>().open;
         layers.retain(|layer| layer.strong_count() > 0);
@@ -511,6 +502,8 @@ thread_local! {
     static PRIORITY: Cell<usize> = const { Cell::new(0) };
 }
 
+type Panel = Box<dyn FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> AnyElement>;
+
 /// The panel of a popup, over the window and beside its anchor. It is laid out once the anchor's place is known, so it
 /// follows a trigger that moves within the same frame.
 pub(super) struct Floating {
@@ -522,7 +515,7 @@ pub(super) struct Floating {
     /// How far it still is from its place, towards the trigger.
     pub shift: f32,
     /// Builds the panel for an anchor of these bounds.
-    pub build: Option<Box<dyn FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> AnyElement>>,
+    pub build: Option<Panel>,
 }
 
 impl Floating {
@@ -785,8 +778,8 @@ fn opener(popup: WeakEntity<Popup>, opens: Opens, hitbox: Hitbox, window: &mut W
 
 /// `--ease-spring`: a spring that only settles, as the web's stylesheet wrote it down.
 const SPRING: [f32; 37] = [
-    0., 0.0213, 0.0739, 0.1443, 0.2235, 0.305, 0.3849, 0.4606, 0.5305, 0.594, 0.6508, 0.7011, 0.7452, 0.7836, 0.8168, 0.8454, 0.8699, 0.8907, 0.9084, 0.9234, 0.9361, 0.9467, 0.9557, 0.9632,
-    0.9694, 0.9747, 0.979, 0.9826, 0.9857, 0.9882, 0.9902, 0.992, 0.9934, 0.9946, 0.9955, 0.9963, 1.,
+    0., 0.0213, 0.0739, 0.1443, 0.2235, 0.305, 0.3849, 0.4606, 0.5305, 0.594, 0.6508, 0.7011, 0.7452, 0.7836, 0.8168, 0.8454, 0.8699, 0.8907, 0.9084, 0.9234, 0.9361, 0.9467, 0.9557, 0.9632, 0.9694,
+    0.9747, 0.979, 0.9826, 0.9857, 0.9882, 0.9902, 0.992, 0.9934, 0.9946, 0.9955, 0.9963, 1.,
 ];
 
 pub(super) fn ease_spring() -> Easing {
