@@ -60,9 +60,7 @@ pub fn section(tools: &Tools, names: &[String], window: &mut Window, cx: &mut Ap
             let done = move |next: Rules, cx: &mut App| {
                 query::set(&key, next, cx);
                 query::invalidate(KEY, cx);
-                if typed(&of, cx) == name {
-                    cx.defer(move |cx| drop(window.update(cx, |_, window, cx| Draft::clear(&of, window, cx))));
-                }
+                cx.defer(move |cx| drop(window.update(cx, |_, window, cx| Draft::sent(&of, &name, window, cx))));
             };
             Work::run(&work, move |cx| host::blocking(move |app| rules(app, path, Some(change)), cx), done, cx);
         }

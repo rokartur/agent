@@ -159,6 +159,10 @@ pub trait Native {
     /// The page as a PNG.
     fn picture(&self, clip: Option<Clip>, answer: Answer<Vec<u8>>);
     fn pointer(&self, pointer: Pointer);
+    /// Whether the page hears a pointer that only moves: macOS keeps it from a window that is not in front.
+    fn hovers(&self) -> bool {
+        true
+    }
     fn key(&self, key: &KeyPress);
     /// Writes into the focused field, as an input method does.
     fn insert(&self, text: &str);
@@ -575,6 +579,10 @@ impl Webkit {
         };
         let place = |side: &str| params[side].as_f64().unwrap_or_default() * self.zoom.get();
         let pointer = Pointer { kind, x: place("x"), y: place("y"), button: button(params["button"].as_str().unwrap_or_default()), held, clicks: params["clickCount"].as_i64().unwrap_or_default() };
+        if kind == Press::Move && held == Button::None && !self.native.hovers() {
+            let body = format!("{DRAG_SCRIPT}\nglobalThis.__adeHover({}, {}); return \"\";", params["x"], params["y"]);
+            return self.native.run(OWN, &body, Box::new(|_| {}));
+        }
         if pointer.button != Button::Middle {
             return self.native.pointer(pointer);
         }

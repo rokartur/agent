@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { seedIndex, seedSession } from "../e2e/app";
 import { png } from "../e2e/media-fixtures";
+import { questionAgent } from "../e2e/question-agent";
 import { prompt, records, session, turn, type Scene } from "./scenes";
 
 const choice = (value: string, name: string, description = "") => ({ value, name, description });
@@ -56,8 +57,6 @@ Read @src/main.ts and \`answer\`, then **fix** the _count_:
 const answer = 42;
 \`\`\``;
 const QUESTION = {
-  type: "question",
-  request: 1,
   message: "Which store should the service use?\nWhich parts change?",
   schema: {
     type: "object",
@@ -83,11 +82,11 @@ const QUESTION = {
   },
 };
 
-type Seeds = { draft?: string; files?: Record<string, Buffer | string>; events?: unknown[] };
+type Seeds = { draft?: string; files?: Record<string, Buffer | string>; asks?: boolean };
 type Act = (page: Page) => Promise<unknown>;
 
-/** One thread with a reply and the agent's pickers, its field holding `draft` and `files`. */
-const field = ({ draft = "", files = {}, events = [] }: Seeds, size: [number, number] = [1100, 780], ...acts: Act[]): Scene => ({
+/** One thread with a reply and the agent's pickers, its field holding `draft` and `files`. Its agent runs only if it `asks`. */
+const field = ({ draft = "", files = {}, asks = false }: Seeds, size: [number, number] = [1100, 780], ...acts: Act[]): Scene => ({
   seed: (home) => {
     mkdirSync(join(home, "src"), { recursive: true });
     writeFileSync(join(home, "src", "main.ts"), "export const answer = 41;\n");
@@ -98,8 +97,8 @@ const field = ({ draft = "", files = {}, events = [] }: Seeds, size: [number, nu
       writeFileSync(path, bytes);
       return path;
     });
-    seedIndex(home, [session(home, "t", "Pears", 1, { draft, draft_attachments: paths })]);
-    seedSession(home, "t", records([CONFIG, COMMANDS, prompt("Sort"), ...turn({ type: "agent_text", text: "Sorted." }), ...events]));
+    seedIndex(home, [session(home, "t", "Pears", 1, { draft, draft_attachments: paths, command: asks ? questionAgent(home, { ask: QUESTION }) : [] })]);
+    seedSession(home, "t", records([CONFIG, COMMANDS, prompt("Sort"), ...turn({ type: "agent_text", text: "Sorted." })]));
   },
   size,
   web: async (page) => {
@@ -123,13 +122,17 @@ const opens =
 
 export const composerScenes = (): Record<string, Scene> => ({
   composer_idle: field({}),
-  composer_narrow: field({ draft: "Sort the pears by weight, then by color, and say how many there are." }, [480, 780]),
+  composer_narrow: field({ draft: "Sort the pears by weight, then by color, and say how many there are." }, [480, 780], opens("Right panel")),
   composer_draft: field({ draft: DRAFT }),
   composer_files: field({ draft: "Look at these", files: { "orchard.png": png(320, 200, [40, 120, 60]), "notes.md": "# Notes\n\nPears.\n", "data.csv": "a,b\n1,2\n" } }),
   composer_commands: field({}, [1100, 780], types("/")),
   composer_mentions: field({}, [1100, 780], types("@main.t")),
   composer_add: field({}, [1100, 780], opens("Add files and more")),
-  composer_question: field({ events: [prompt("Ask me"), { type: "turn_start" }, QUESTION] }, [1100, 900]),
+  composer_question: field({ asks: true }, [1100, 900], async (page) => {
+    await types("ask")(page);
+    await page.keyboard.press("Enter");
+    await page.locator("[data-question-form]").waitFor();
+  }),
   settings_voice: {
     ...field({}, [1100, 1650]),
     web: async (page) => {

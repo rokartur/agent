@@ -1,9 +1,9 @@
 // The bots' pages and their panel without a host: its answers are the bots of `kept.ts`.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useRef, type ReactNode } from "react";
+import { useRef, type CSSProperties, type ReactNode } from "react";
 import type { BotPlace } from "../../../src/bots-model";
 import { BotsPages } from "../../../src/bots-page";
-import { BotsPanel, useBotsInList } from "../../../src/bots-panel";
+import { BotRooms, BotsPanel, useBotsInList } from "../../../src/bots-panel";
 import { kept } from "./kept";
 
 const { log: _, ...file } = kept(Date.now());
@@ -48,8 +48,14 @@ function List() {
   const scroll = useRef<HTMLDivElement>(null);
   const bots = useBotsInList({ enabled: true, place: null, go: nowhere, openSession: nowhere, unread: false, query: "", hidden: new Set(), titleOf: () => undefined, onGiven: nowhere });
   return (
-    <div ref={scroll} className="sidebar" style={{ width: 256, height: "100vh", overflow: "auto", position: "relative" }}>
+    <div
+      ref={scroll}
+      className="session-list"
+      style={{ "--window-font": "system-ui", width: 256, height: "100vh", overflow: "auto", display: "block", background: "none", border: 0 } as CSSProperties}
+    >
       <BotsPanel bots={bots} width={256} scroll={scroll} projects={false} query="" open={undefined} seen={null} />
+      <BotRooms bots={bots} query="" now={Date.now()} />
+      <hr className="bots-rule" />
     </div>
   );
 }

@@ -46,7 +46,10 @@ const value = (got: string | null | undefined, wanted: unknown): Check => ({
 type Matcher = (nodes: Node[], ...args: never[]) => Check;
 
 const ELEMENT: Record<string, Matcher> = {
-  toBeVisible: single((node) => ({ pass: node.visible, got: node.visible ? "visible" : "hidden" })),
+  toBeVisible: (nodes, options?: { visible?: boolean }) => {
+    const wanted = options?.visible ?? true;
+    return single((node) => ({ pass: node.visible === wanted, got: node.visible ? "visible" : "hidden" }), !wanted)(nodes);
+  },
   toBeHidden: single((node) => ({ pass: !node.visible, got: node.visible ? "visible" : "hidden" }), true),
   toBeAttached: (nodes, options?: { attached?: boolean }) => ({
     pass: nodes.length > 0 === (options?.attached ?? true),
@@ -64,7 +67,7 @@ const ELEMENT: Record<string, Matcher> = {
     ),
   toContainText: (nodes, wanted: Match | Match[]) => texts(nodes, wanted, containsText, false),
   toHaveValue: single((node) => ({ pass: false, got: node })),
-  toBeFocused: single((node) => ({ pass: !!node.raw.focused, got: node.raw.focused ? "focused" : "not focused" })),
+  toBeFocused: single((node) => ({ pass: node.focused, got: node.focused ? "focused" : "not focused" })),
   toBeDisabled: single((node) => ({ pass: node.disabled, got: node.disabled ? "disabled" : "enabled" })),
   toBeEnabled: single((node) => ({ pass: !node.disabled, got: node.disabled ? "disabled" : "enabled" })),
   toBeEditable: single((node) => ({
@@ -119,7 +122,7 @@ function matcher(name: string, args: unknown[]): ((nodes: Node[]) => Check) | nu
         const part = shows ? (shows[2] * shows[3]) / (node.raw.box[2] * node.raw.box[3]) : 0;
         return {
           pass: ratio === undefined ? part > 0 : part >= ratio - 0.001,
-          got: `${Math.round(part * 100)} % in the window`,
+          got: `${Math.round(part * 100)} % in the window: ${node.raw.box} clipped to ${node.raw.clip}`,
         };
       });
     }
@@ -172,8 +175,10 @@ function element(locator: Locator, settings: Settings, negated: boolean): unknow
 }
 
 function window(page: Page, settings: Settings): unknown {
+  const title = () => playwright.poll(() => page.title(), settings);
   return {
-    toHaveTitle: (title: Match) => playwright.poll(() => page.title(), settings).toMatch(title),
+    toHaveTitle: (wanted: Match) => title().toMatch(wanted),
+    not: { toHaveTitle: (wanted: Match) => title().not.toMatch(wanted) },
   };
 }
 

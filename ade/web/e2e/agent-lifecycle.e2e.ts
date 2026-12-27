@@ -582,7 +582,7 @@ test("AGT-40: start in the configured mode before prompting and edit defaults wi
       .getByRole("navigation", { name: "Settings pages" })
       .getByRole("button", { name: "Providers", exact: true })
       .click();
-    await page.locator('[data-provider="opencode"]').click();
+    await page.locator('button[data-provider="opencode"]').click();
     await page.getByText("Agent defaults", { exact: true }).click();
     const accent = page.getByLabel("Agent accent", { exact: true });
     await expect(accent).toHaveValue("#123abc");

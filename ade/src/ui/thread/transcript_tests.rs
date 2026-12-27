@@ -167,9 +167,9 @@ fn a_wheel_takes_the_view_from_a_held_prompt(cx: &mut TestAppContext) {
 fn one_long_turn_of_the_wheel_reaches_the_first_row_and_the_last(cx: &mut TestAppContext) {
     let (thread, cx) = open(&turns(80), cx);
     let middle = thread.transcript.read_with(cx, |this, _| this.list.viewport_bounds().center());
-    let mut turn = |by: f32, cx: &mut VisualTestContext| {
+    let turn = |by: f32, cx: &mut VisualTestContext| {
         cx.simulate_event(ScrollEvent { position: middle, delta: ScrollDelta::Pixels(point(px(0.), px(by))), ..ScrollEvent::default() });
-        for _ in 0..12 {
+        for _ in 0..60 {
             settled(cx);
         }
     };

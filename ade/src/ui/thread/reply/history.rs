@@ -13,6 +13,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable as _, Re
 use super::parts::{Desk, GROUPS, NextGroup, PreviousGroup, Rows, alert, bind_groups, copy, inner, small};
 use super::{Page, WIDTH};
 use crate::look::{look, radius, text};
+use crate::ui::keys;
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::search_field::SearchField;
 use crate::ui::kit::tooltip::tip;
@@ -289,7 +290,7 @@ impl Render for History {
                     }))
                     .capture_action(cx.listener(|this, _: &field::Enter, window, cx| {
                         cx.stop_propagation();
-                        if let Some(choice) = this.shown.get(this.active).filter(|_| !this.desk.pending(cx)) {
+                        if let Some(choice) = this.shown.get(this.active).filter(|_| !keys::held(cx) && !this.desk.pending(cx)) {
                             this.desk.run(choice.command.clone(), window, cx);
                         }
                     }))

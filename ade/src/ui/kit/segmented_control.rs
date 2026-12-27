@@ -23,13 +23,13 @@ pub struct SegmentedControl {
     options: Vec<SharedString>,
     chosen: usize,
     idle: Option<Hsla>,
-    ground: Option<Hsla>,
+    tint: Option<Hsla>,
     choose: Option<Choose>,
 }
 
 impl SegmentedControl {
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, options: impl IntoIterator<Item = impl Into<SharedString>>, chosen: usize) -> SegmentedControl {
-        SegmentedControl { id: id.into(), name: name.into(), options: options.into_iter().map(Into::into).collect(), chosen, idle: None, ground: None, choose: None }
+        SegmentedControl { id: id.into(), name: name.into(), options: options.into_iter().map(Into::into).collect(), chosen, idle: None, tint: None, choose: None }
     }
 
     /// The color of the options that are not chosen, the muted one without it.
@@ -38,9 +38,9 @@ impl SegmentedControl {
         self
     }
 
-    /// What lies under the pill of the chosen option, which lets it through in the dark.
-    pub fn ground(mut self, color: Hsla) -> SegmentedControl {
-        self.ground = Some(color);
+    /// What lies over the pill of the chosen option, under its text: the header of a page tints its pressed buttons.
+    pub fn tint(mut self, color: Hsla) -> SegmentedControl {
+        self.tint = Some(color);
         self
     }
 
@@ -106,7 +106,7 @@ impl RenderOnce for SegmentedControl {
                 .child(label)
                 .children(ring)
         });
-        let list = div().relative().flex().flex_none().p(px(PADDING)).children(self.ground.map(|color| pill(px(x), px(width), cx).border_0().shadow_none().bg(color))).child(pill(px(x), px(width), cx)).children(options);
+        let list = div().relative().flex().flex_none().p(px(PADDING)).child(pill(px(x), px(width), cx)).children(self.tint.map(|color| pill(px(x), px(width), cx).border_0().shadow_none().bg(color))).children(options);
         div()
             .id(self.id.clone())
             .role(Role::Group)

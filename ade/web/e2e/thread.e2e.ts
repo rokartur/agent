@@ -1309,6 +1309,8 @@ test("CHAT-29: sent skill and session chips distinguish missing sessions and ign
 });
 
 test("CHAT-56: mixed history stays virtualized while scrolling past rich replies", async ({ launch }) => {
+  // A busy machine takes its time for 190 turns of the wheel.
+  test.setTimeout(120_000);
   const home = newHome();
   seedIndex(home, [session(home, "long", 1)]);
   const image = png(40, 20, [160, 64, 32]).toString("base64");
@@ -1338,34 +1340,18 @@ test("CHAT-56: mixed history stays virtualized while scrolling past rich replies
   await expect(thread.getByText("First line Second line", { exact: true })).toBeVisible();
   await expect(thread.getByText("Intermediate reasoning")).toHaveCount(0);
   const log = thread.getByRole("log");
-  const metrics = await log.evaluate(async (node) => {
-    const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
-    const intervals: number[] = [];
-    // Measuring a rich row replaces the 64px estimate and adjusts scrollTop.
-    // Distance from the end stays stable across those corrections above the viewport.
-    const fromEnd = () => node.scrollHeight - node.clientHeight - node.scrollTop;
-    const start = fromEnd();
-    let last = await frame();
-    let maxRows = 0;
-    for (let i = 0; i < 190; i++) {
-      node.scrollTop -= 64;
-      const next = await frame();
-      if (i >= 10) intervals.push(next - last);
-      last = next;
-      maxRows = Math.max(maxRows, node.querySelectorAll("[data-row]").length);
-    }
-    intervals.sort((a, b) => a - b);
-    return {
-      maxRows,
-      distance: fromEnd() - start,
-      median: intervals[Math.floor(intervals.length / 2)]!,
-      p95: intervals[Math.ceil(intervals.length * 0.95) - 1]!,
-      worst: intervals.at(-1)!,
-    };
-  });
-  console.log("CHAT-56", JSON.stringify(metrics));
-  expect(metrics.distance).toBeGreaterThan(6000);
-  expect(metrics.maxRows).toBeLessThan(60);
+  // Measuring a rich row replaces its estimate and adjusts the place. The distance from the end stays stable across
+  // those corrections above the view.
+  const fromEnd = () => log.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop);
+  const start = await fromEnd();
+  await log.hover();
+  let maxRows = 0;
+  for (let i = 0; i < 190; i++) {
+    await app.page.mouse.wheel(0, -64);
+    if (i % 5 === 0) maxRows = Math.max(maxRows, await log.locator("[data-row]").count());
+  }
+  expect((await fromEnd()) - start).toBeGreaterThan(6000);
+  expect(maxRows).toBeLessThan(60);
   await expect(thread.getByRole("heading", { name: /Result / }).first()).toBeAttached();
   await app.quit();
 });

@@ -815,7 +815,7 @@ impl Render for AppLogin {
                 .child(div().id("told").role(Role::Status).child(tr("Enter this code on GitHub", cx)))
                 .child(
                     // A press takes the whole code, as selecting it did.
-                    div().id("code").aria_label(code.clone()).font_family(mono_family(cx)).font_weight(FontWeight::SEMIBOLD).cursor_text().on_click(move |_, _, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copied.to_string()))).child(code),
+                    div().id("code").aria_label(code.clone()).font_family(mono_family(cx)).cursor_text().on_click(move |_, _, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copied.to_string()))).child(code),
                 )
                 .child(Button::new("open").size_of(Size::Sm).label(tr("Open GitHub device sign-in", cx)).on_click(|_, window, cx| data::open_link("", "https://github.com/login/device", window, cx)));
         }

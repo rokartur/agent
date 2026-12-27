@@ -20,6 +20,8 @@ use crate::look::{fade, look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::badge::{Badge, Tone as BadgeTone};
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::label::Label;
+use crate::ui::kit::markdown::prose;
 use crate::ui::kit::segmented_control::SegmentedControl;
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::settings::layout::{Group, Section, glyph_button};
@@ -82,7 +84,7 @@ fn icon_stat(stat: IconStat, room: Room, cx: &App) -> Div {
         .px(px(room.inset))
         .py(px(16.))
         .child(tiny(400).flex().items_center().gap(px(8.)).text_color(fade(muted, 0.7)).child(mark).child(caps(label)))
-        .child(number.child(crate::ui::kit::label::Label::new(value).tracking(-0.05)))
+        .child(number.child(Label::new(value).tracking(-0.05)))
         .children(detail.map(|detail| tiny(400).mt(px(6.)).truncate().text_color(fade(muted, 0.6)).child(detail)))
 }
 
@@ -94,7 +96,7 @@ fn metric(label: &str, value: String, cx: &App) -> Div {
 
 fn aggregate_card(label: &str, accent: Hsla, of: &ResourceAggregate, format: &Format, room: Room, cx: &App) -> Div {
     let look = look(cx);
-    let pill = mono(tiny(400), cx).min_w_0().rounded(radius::MD).bg(fade(look.surface_muted, 0.55)).px(px(6.)).py(px(2.)).text_color(fade(look.text_muted, 0.7)).child(model::processes(of.process_count, cx));
+    let pill = mono(tiny(400), cx).rounded(radius::MD).bg(fade(look.surface_muted, 0.55)).px(px(6.)).py(px(2.)).text_color(fade(look.text_muted, 0.7)).child(Label::new(model::processes(of.process_count, cx)));
     let metrics = [("CPU", format.cpu(of.cpu_percent)), ("Memory", format.bytes(of.resident_bytes as f64)), ("Read", format.rate(of.io_read_per_second)), ("Write", format.rate(of.io_write_per_second))];
     div()
         .relative()
@@ -102,7 +104,7 @@ fn aggregate_card(label: &str, accent: Hsla, of: &ResourceAggregate, format: &Fo
         .px(px(room.inset))
         .py(px(16.))
         .child(div().absolute().left(px(20.)).right(px(20.)).top_0().h(px(2.)).rounded_full().opacity(0.75).bg(accent))
-        .child(div().flex().items_center().justify_between().gap(px(12.)).child(tiny(400).min_w_0().text_color(fade(look.text_muted, 0.75)).child(caps(tr(label, cx)))).child(pill))
+        .child(div().flex().items_center().justify_between().gap(px(12.)).child(tiny(400).text_color(fade(look.text_muted, 0.75)).child(caps(tr(label, cx)))).child(pill))
         .child(div().mt(px(14.)).grid().grid_cols(2).gap_x(px(16.)).gap_y(px(10.)).children(metrics.map(|(label, value)| metric(label, value, cx))))
 }
 
@@ -181,7 +183,7 @@ pub fn monitor(snapshot: &Read<ResourceSnapshot>, refresh: Act, window: &mut Win
             div()
                 .min_w_0()
                 .child(tiny(400).text_color(fade(look.text_muted, 0.7)).child(caps(tr("Agent system footprint", cx))))
-                .child(text(div(), 400, 12., 19.5).mt(px(4.)).max_w(px(576.)).text_color(look.text_muted).child(tr("Live counters for the app, its agents, its terminals and its window processes.", cx))),
+                .child(div().mt(px(4.)).max_w(px(576.)).child(prose(tr("Live counters for the app, its agents, its terminals and its window processes.", cx), 12., 19.5, look.text_muted).pretty())),
         )
         .child(tiny(400).flex().min_w_0().items_center().gap(px(8.)).text_color(fade(look.text_muted, 0.65)).child(div().size(px(6.)).rounded_full().bg(if live { look.success } else { fade(look.text_muted, 0.55) })).child(div().min_w_0().child(pace)));
     let columns = if room.lg {

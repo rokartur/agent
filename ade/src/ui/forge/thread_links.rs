@@ -276,7 +276,7 @@ impl ThreadLinks {
                 .flex_col()
                 .gap(px(8.))
                 .child(text(div(), 500, 14., 20.).px(px(4.)).child(line))
-                .child(ScrollArea::plain("checks", ScrollbarAxis::Vertical).name("Checks").max_h(px(256.)).child(xs(div()).flex().flex_col().children(rows)))
+                .child(ScrollArea::plain("checks", ScrollbarAxis::Vertical).max_h(px(256.)).child(xs(div()).id("rows").role(Role::List).aria_label("Checks").flex().flex_col().children(rows)))
         };
         Popover::new(("checks", number)).trigger(trigger).content(move |_, window, cx| content(window, cx)).w(px(288.)).p(px(8.)).into_any_element()
     }

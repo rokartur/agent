@@ -14,6 +14,7 @@ use crate::host;
 use crate::look::{look, radius, text};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
+use crate::ui::kit::overlay::Initial;
 use crate::ui::kit::textarea::{Textarea, TextareaState};
 
 actions!(memory, [Save]);
@@ -107,9 +108,9 @@ pub fn open(session: String, file: MemoryDocument, window: &mut Window, cx: &mut
         .on_close(move |_, cx| {
             cx.global_mut::<Open>().0.remove(&id);
         })
+        .initial_focus(Initial::This(first))
         .w(width)
         .open(window, cx);
-    window.defer(cx, move |window, cx| first.focus(window, cx));
     editor.update(cx, |editor, _| editor.dialog = Some(dialog));
     // A window that is closed with it open keeps no document.
     cx.on_window_closed(move |cx, closed| {

@@ -16,7 +16,11 @@ pub fn key(request: &Value, window: &mut Window, cx: &mut App) -> Result<(), Str
     let keystroke = Keystroke::parse_with_os(name, cx.platform_info().os).map_err(|error| error.to_string())?;
     // A key that writes nothing is the input method's: every other one says what it would write.
     let keystroke = if request["composing"] == true { keystroke } else { keystroke.with_simulated_ime() };
-    let press = keys::Press { held: request["held"] == true, composing: request["composing"] == true, ..keys::Press::of(&keystroke) };
+    let mut press = keys::Press { held: request["held"] == true, composing: request["composing"] == true, ..keys::Press::of(&keystroke) };
+    // Another layout types another character at the same place.
+    if let Some(typed) = request["typed"].as_str() {
+        press.typed = typed.to_lowercase();
+    }
     let event = if request["up"] == true {
         PlatformInput::KeyUp(KeyUpEvent { keystroke })
     } else {

@@ -128,8 +128,9 @@ impl Render for Words {
             .flex_wrap()
             .items_end()
             .gap(px(8.))
-            .child(Input::new(&self.term, tr("Preferred spelling", cx)).labelled())
-            .child(Input::new(&self.aliases, tr("Aliases, separated by commas", cx)).labelled())
+            // A browser's field is twenty letters wide, or as wide as its label.
+            .child(div().min_w(px(182.)).child(Input::new(&self.term, tr("Preferred spelling", cx)).labelled()))
+            .child(div().min_w(px(182.)).child(Input::new(&self.aliases, tr("Aliases, separated by commas", cx)).labelled()))
             .child(Button::new("save").label(tr(if editing { "Save" } else { "Add" }, cx)).disabled(empty).on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))))
             .children(editing.then(|| Button::new("cancel").variant(Variant::Ghost).label(tr("Cancel", cx)).on_click(cx.listener(|this, _, window, cx| this.fill(None, window, cx)))));
         let entries: Vec<_> = self.words.clone().iter().map(|word| self.entry(word, cx).into_any_element()).collect();

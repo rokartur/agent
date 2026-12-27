@@ -170,6 +170,12 @@ impl Select {
         self
     }
 
+    /// As [`Select::bare`], with this much room beside its words and its arrow.
+    pub fn padded(mut self, padding: f32) -> Select {
+        self.native = Some(Native { padding, border: 0. });
+        self
+    }
+
     pub fn list_style(mut self, style: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Select {
         self.list = style(self.list);
         self
@@ -333,7 +339,7 @@ fn arrow(cx: &App) -> impl IntoElement + use<> {
             window.paint_path(path, color);
         }
     };
-    canvas(|_, _, _| (), draw).absolute().right(px(1.5)).top_0().bottom_0().w(px(7.))
+    canvas(|_, _, _| (), draw).absolute().right(px(1.5)).top_0().bottom_0().w(px(8.))
 }
 
 impl RenderOnce for Select {

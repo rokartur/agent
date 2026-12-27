@@ -128,7 +128,7 @@ impl Diff {
             .items_center()
             .gap(px(6.))
             .child(select)
-            .child(tiny(div()).w(px(12.)).flex_none().flex().justify_center().font_family(mono_family(cx)).when(file.conflicted, |mark| mark.font_weight(FontWeight::SEMIBOLD)).text_color(color).child(mark))
+            .child(tiny(div()).w(px(12.)).flex_none().flex().justify_center().font_family(mono_family(cx)).text_color(color).child(mark))
             .child(open)
             .when(!sums.is_empty(), |line| line.child(text(div(), 400, 10., 15.).flex_none().font_family(mono_family(cx)).text_color(look.text_secondary).child(sums)))
             .children(discard);
@@ -197,7 +197,8 @@ impl Diff {
         let look = look(cx).tokens.clone();
         let path = file.path.to_string();
         let status = snapshot.files.iter().find(|entry| entry.path == path);
-        let mono = |words: String| tiny(div()).min_w_0().truncate().font_family(mono_family(cx)).font_weight(FontWeight::MEDIUM).text_color(look.foreground).child(words);
+        // Half a pixel up, where the page's line stands.
+        let mono = |words: String| tiny(div()).relative().top(px(-0.5)).min_w_0().truncate().font_family(mono_family(cx)).font_weight(FontWeight::MEDIUM).text_color(look.foreground).child(words);
         let mut shown = Vec::new();
         if long {
             let name = mono(file.old_path.as_ref().map(|old| format!("{old} → {path}")).unwrap_or_else(|| path.clone()));
@@ -242,7 +243,7 @@ impl Diff {
         let (button, _) = pressable("copy", format!("Copy path {path}"), (px(0.), 0.), false, copy, window, cx);
         let (over, strong) = (look.surface_muted, look.foreground);
         let button = tiny(button).flex().flex_none().items_center().gap(px(4.)).px(px(6.)).py(px(2.)).text_color(look.text_secondary).hover(move |button| button.bg(over).text_color(strong));
-        shown.push(button.child(icon("copy", 12.)).child(if copied { "Copied" } else { "Copy" }).into_any_element());
+        shown.push(button.child(icon("copy", 12.)).child(div().relative().top(px(-0.5)).child(if copied { "Copied" } else { "Copy" })).into_any_element());
         let badge = |ground: Hsla, color: Hsla| tiny(div()).flex_none().px(px(6.)).py(px(2.)).bg(ground).text_color(color);
         if status.is_some_and(|file| file.conflicted) {
             shown.push(badge(fade(look.danger, 0.15), look.danger).font_weight(FontWeight::MEDIUM).child("Conflicted").into_any_element());
