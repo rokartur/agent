@@ -42,6 +42,7 @@ impl PairedTerminals {
         (self.asked, self.error) = (Some(target), None);
         let (this, asked) = (cx.weak_entity(), cx.weak_entity());
         let dialog = Dialog::new(move |handle, window, cx| {
+            let _ = this.read_with(cx, |_, _| ());
             let content = this.update(cx, |this, cx| this.question(handle, window, cx).into_any_element());
             div().children(content.ok())
         })

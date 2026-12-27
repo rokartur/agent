@@ -18,12 +18,12 @@ use super::keys::Key;
 use super::prefs;
 use super::views::row;
 use crate::i18n::tr;
-use crate::look::{look, radius};
+use crate::look::look;
 use crate::ui::kit::button::{Button, Size, Variant};
-use crate::ui::kit::checkbox::Checkbox;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::tabular;
 use crate::ui::kit::tooltip::tip;
+use crate::ui::projects::raw::close_check;
 
 const PAGE: &str = include_str!("recorder.html");
 /// A recording ends when its video has this many bytes; the host takes 64 MiB.
@@ -447,17 +447,19 @@ pub fn controls(cx: &mut App) -> AnyElement {
             let rate = if value == "60" { 60 } else { 30 };
             prefs::change(cx, |preferences| preferences.recording_frame_rate = rate);
         })
-        .w(px(84.))
-        .min_h(px(24.))
-        .rounded(radius::SM)
+        .native()
+        .w(px(67.))
+        .h(px(26.))
+        .min_h(px(26.))
+        .rounded_none()
         .border_color(border)
         .bg(surface)
-        .px(px(6.))
-        .py_0()
+        .pl(px(8.))
+        .pr(px(16.))
         .text_size(px(12.))
         .line_height(px(16.));
     let choice = |id: &'static str, label: &'static str, on: bool, set: fn(&mut prefs::Preferences, bool), cx: &App| {
-        Checkbox::new(id, on).label(tr(label, cx)).on_change(move |on, _, cx| prefs::change(cx, |preferences| set(preferences, on)))
+        close_check(id, tr(label, cx), on, move |on, _, cx| prefs::change(cx, |preferences| set(preferences, on)))
     };
     crate::look::text(div(), 400, 12., 16.)
         .flex()

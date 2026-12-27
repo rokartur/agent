@@ -19,8 +19,7 @@ use crate::i18n::tr;
 use crate::look::{look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::spinner;
-use crate::ui::kit::menu::{Item, Menu};
-use crate::ui::kit::overlay::{Align, Side};
+use crate::ui::kit::select::{self, Select};
 use crate::ui::kit::tooltip::tip;
 use crate::ui::nav::{self, Go, Page};
 
@@ -972,30 +971,26 @@ pub fn bar(window: &Window, cx: &mut App) -> Option<gpui_kit::AnyElement> {
         });
         let speeds = {
             let reader = reader.clone();
-            Menu::new("speed")
-                .align(Align::End)
-                .side(Side::Top)
-                .trigger(move |trigger| {
-                    let button = gpui_kit::base::Button::new("speed-shown").accessibility_label(format!("Read-aloud speed: {rate}×")).track_focus(&trigger.focus);
-                    button
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(2.))
-                        .rounded(radius::MD)
-                        .bg(surface)
-                        .px(px(4.))
-                        .py(px(2.))
-                        .text_color(foreground)
-                        .child(format!("{rate}×"))
-                        .child(icon("chevron-down", 12.))
+            Select::new("speed", "Read-aloud speed", rate.to_string())
+                .options(SPEEDS.map(|speed| select::Choice::new(speed.to_string(), format!("{speed}×"))))
+                .on_change(move |speed, _, cx| {
+                    if let Ok(speed) = speed.parse() {
+                        reader.update(cx, |reader, cx| reader.set_rate(speed, cx));
+                    }
                 })
-                .content(move |items, _, _| {
-                    items.items(SPEEDS.map(|speed| {
-                        let reader = reader.clone();
-                        Item::new(format!("{speed}×")).checked(speed == rate).on_select(move |_, cx| reader.update(cx, |reader, cx| reader.set_rate(speed, cx)))
-                    }))
-                })
+                .native()
+                .flex_none()
+                .h(px(20.))
+                .min_h(px(20.))
+                .rounded(radius::MD)
+                .border_0()
+                .bg(surface)
+                .w(px(56.))
+                .pl(px(4.))
+                .pr(px(20.))
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .text_color(foreground)
         };
         let skip = Checkbox::new("skip-code", skips).label("Skip code").on_change(|skip, _, cx| prefs::change(|prefs| prefs.skip_code_blocks = skip, cx));
         div().flex().flex_none().items_center().gap(px(8.)).children(back).child(skip).child(speeds)

@@ -299,7 +299,7 @@ test("the command palette runs a command, and the jump palette opens a session",
   await app.page.keyboard.press("Enter");
   await expect(bottom).toHaveAttribute("aria-pressed", was === "true" ? "false" : "true");
   // The opened shell takes the focus, and off macOS Ctrl+K belongs to a focused shell, so go back to the conversation.
-  await expect(app.page.getByRole("textbox", { name: "Terminal input" })).toBeFocused();
+  await expect(app.page.locator("[data-terminal] .xterm-helper-textarea")).toBeFocused();
   await chat.getByRole("textbox", { name: "Message" }).focus();
   // T3 Code gives mod-j to the terminal, so the jumper has no key of its own; the command palette opens it.
   const jump = async () => {
@@ -357,7 +357,7 @@ test("T3 Code's keys run the same actions: mod-j and ctrl-` the terminal, mod-d 
   await app.page.keyboard.up("ControlOrMeta");
   await expect(bottom).toHaveAttribute("aria-pressed", flipped);
   // Inside the terminal, which takes the focus once its shell runs, the same key splits it.
-  await expect(app.page.getByRole("textbox", { name: "Terminal input" })).toBeFocused();
+  await expect(app.page.locator("[data-terminal] .xterm-helper-textarea")).toBeFocused();
   await app.page.getByTestId("chat").getByRole("textbox", { name: "Message" }).focus();
   // A session opens with its changes beside it, so the key first puts them away.
   const diff = app.page.locator('[data-tab="diff"]');
@@ -392,15 +392,17 @@ test("a key an input method composes runs no command, and the same key after it 
   const composer = app.page.getByTestId("chat").locator("textarea");
   await expect(composer).toBeEnabled();
   await composer.focus();
-  // CDP cannot press a key mid-composition, so the page sends the keydown a Japanese or Chinese IME sends.
+  // CDP cannot press a key mid-composition, so the page gets the keydown a Japanese or Chinese IME sends.
+  const mac = process.platform === "darwin";
   const send = (composing: boolean) =>
-    composer.evaluate((field, composing) => {
-      const mac = navigator.userAgent.includes("Mac");
-      const init = { key: "k", code: "KeyK", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true };
-      field.dispatchEvent(
-        new KeyboardEvent("keydown", { ...init, isComposing: composing, keyCode: composing ? 229 : 75 }),
-      );
-    }, composing);
+    composer.dispatchEvent("keydown", {
+      key: "k",
+      code: "KeyK",
+      metaKey: mac,
+      ctrlKey: !mac,
+      isComposing: composing,
+      keyCode: composing ? 229 : 75,
+    });
   await send(true);
   await expect(app.page.getByPlaceholder("Run a command...")).toHaveCount(0);
   await send(false);
@@ -537,6 +539,8 @@ test("NAV-10: recent session bindings wait for Ctrl release and Escape cancels",
   for (const id of ["a", "c", "b"]) {
     await page.locator(`.session-list [data-session="${id}"]`).click();
     await expect(chat).toHaveAttribute("data-thread", id);
+    // Its agent starts and brings its row to the top, so the others move.
+    await expect(page.locator(".session-list [data-session]").first()).toHaveAttribute("data-session", id);
   }
   const recent = page.getByRole("listbox", { name: "Recent sessions" });
   await page.keyboard.down("Control");

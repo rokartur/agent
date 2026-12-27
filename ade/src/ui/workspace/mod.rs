@@ -645,10 +645,10 @@ impl Workspace {
             file: self.file.clone(),
         };
         if *self.shown.read(cx) != next {
-            self.shown.update(cx, |shown, cx| {
-                *shown = next;
-                cx.notify();
-            });
+            // A window that draws keeps what is notified from those who observe it: they hear it after the frame.
+            self.shown.update(cx, |shown, _| *shown = next);
+            let shown = self.shown.clone();
+            cx.defer(move |cx| shown.update(cx, |_, cx| cx.notify()));
         }
         self.tell_keys(window, cx);
         let reader = self.tabs.get("chat").and_then(|open| open.status.as_ref()).and_then(|status| status.read(cx).reader.clone()).filter(|_| prefs::get(cx).screen_reader_window_title);
@@ -1047,7 +1047,8 @@ impl Workspace {
                 {
                     forge::starts_anew(session, cx);
                 }
-                if panes::tab_session(&tab).is_some() {
+                // The palette goes back to the composer so, and a link to what it opened.
+                if tab == Tab::Chat || panes::tab_session(&tab).is_some() {
                     self.keyboard = Some(tab_key(&tab));
                 }
                 self.edit(|panes| panes.show(tab), cx);
@@ -1272,7 +1273,7 @@ impl Render for Workspace {
         self.offer_scripts(window, cx);
         self.give_keyboard(window, cx);
         let (compact, shown) = (Self::compact(window), self.sidebar_shown(window));
-        let root = super::root(cx).id("workspace").role(gpui_kit::Role::Main).data("class", "workspace").data("compact", compact).data("sidebar", shown).relative().flex().overflow_hidden().on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
+        let root = super::root(cx).id("workspace").role(gpui_kit::Role::Main).data("class", "workspace").data("compact", compact).data("sidebar", shown).data("session-in-front", self.chat_id().unwrap_or_default()).relative().flex().overflow_hidden().on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
         let root = root.capture_any_mouse_down(cx.listener(|workspace, _, window, cx| workspace.remember_focus(window, cx))).capture_key_down(cx.listener(
             |workspace, event: &gpui_kit::KeyDownEvent, window, cx| {
                 workspace.remember_focus(window, cx);

@@ -491,20 +491,11 @@ fn changes(pull: &ForgeLinkPull, quiet: Hsla, look: &Look) -> Div {
 
 fn breakdown(pull: &ForgeLinkPull, quiet: Hsla, look: &Look) -> Option<Div> {
     let parts: Vec<_> = pull.breakdown.iter().filter(|part| part.files > 0).collect();
-    let column = |cells: Vec<String>, color: Hsla, end: bool| {
-        let cell = |cell: String| div().when(end, |cell| cell.flex().justify_end()).child(cell);
-        div().flex().flex_col().gap(px(4.)).text_color(color).children(cells.into_iter().map(cell))
-    };
-    (!parts.is_empty()).then(|| {
-        div()
-            .flex()
-            .gap(px(12.))
-            .pl(px(20.))
-            .font_features(tabular())
-            .child(column(parts.iter().map(|part| part.kind.clone()).collect(), quiet, false))
-            .child(column(parts.iter().map(|part| format!("+{}", part.added)).collect(), look.success, true))
-            .child(column(parts.iter().map(|part| format!("-{}", part.removed)).collect(), look.danger, true))
-    })
+    let cells = parts.iter().flat_map(|part| {
+        let count = |sign: char, count: u64, color: Hsla| div().flex().justify_end().text_color(color).child(format!("{sign}{count}"));
+        [div().text_color(quiet).child(part.kind.clone()), count('+', part.added, look.success), count('-', part.removed, look.danger)]
+    });
+    (!parts.is_empty()).then(|| div().grid().grid_cols_max_content(3).gap_x(px(12.)).gap_y(px(4.)).pl(px(20.)).font_features(tabular()).children(cells))
 }
 
 impl Render for ThreadLinks {

@@ -64,6 +64,13 @@ impl Choice {
     }
 }
 
+/// What the page's style gives a `<select>` beside its words.
+#[derive(Clone, Copy)]
+struct Native {
+    padding: f32,
+    border: f32,
+}
+
 type Change = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 
 /// The style methods write over the control; [`Select::list_style`] over the list.
@@ -78,7 +85,7 @@ pub struct Select {
     options: Vec<Choice>,
     shown: Option<AnyElement>,
     disabled: bool,
-    native: bool,
+    native: Option<Native>,
     change: Option<Change>,
     style: StyleRefinement,
     list: StyleRefinement,
@@ -96,7 +103,7 @@ impl Select {
             options: Vec::new(),
             shown: None,
             disabled: false,
-            native: false,
+            native: None,
             change: None,
             style: StyleRefinement::default(),
             list: StyleRefinement::default(),
@@ -145,7 +152,13 @@ impl Select {
     /// Looks as a page's own `<select>` with a border does: on the ground, as wide as its widest option, and with the
     /// small arrow of the system at its edge.
     pub fn native(mut self) -> Select {
-        self.native = true;
+        self.native = Some(Native { padding: 8., border: 1. });
+        self
+    }
+
+    /// Looks as a page's `<select>` without a style: its words and the arrow, in the font its caller gives it.
+    pub fn bare(mut self) -> Select {
+        self.native = Some(Native { padding: 0., border: 0. });
         self
     }
 
@@ -281,18 +294,19 @@ fn letter(stroke: &Keystroke) -> Option<String> {
 
 const MOTION: Motion = Motion { enter: duration::STANDARD, exit: duration::INSTANT, slide: duration::STANDARD, from: 6., to: 3. };
 
-/// What a `<select>` has beside its words, its border counted: 13 px before them, 21 px with the arrow after them.
-const NATIVE: f32 = 34.;
+/// What Blink itself keeps before and after the words of a `<select>`, the arrow's room among it.
+const NATIVE: (f32, f32) = (4., 12.);
 
 /// The style of a page's own `<select>`, under what its caller writes over it.
-fn native(options: &[Choice], placeholder: Option<&SharedString>, own: &StyleRefinement, window: &mut Window, cx: &mut App) -> StyleRefinement {
+fn native(of: Native, options: &[Choice], placeholder: Option<&SharedString>, own: &StyleRefinement, window: &mut Window, cx: &mut App) -> StyleRefinement {
     let font = gpui_kit::Font { weight: Default::default(), ..window.text_style().font() };
     let run = TextRun { len: 0, font, color: Default::default(), background_color: None, underline: None, strikethrough: None };
     let labels = options.iter().map(|choice| &choice.label).chain(placeholder);
-    let widest = labels.map(|label| f32::from(window.text_system().shape_line(label.clone(), px(14.), &[TextRun { len: label.len(), ..run.clone() }], None).width)).fold(0., f32::max);
+    let size = own.text.font_size.map_or(px(14.), |size| size.to_pixels(window.rem_size()));
+    let widest = labels.map(|label| f32::from(window.text_system().shape_line(label.clone(), size, &[TextRun { len: label.len(), ..run.clone() }], None).width)).fold(0., f32::max);
     // Blink gives it whole device pixels.
-    let width = (widest * 2.).ceil() / 2. + NATIVE;
-    let style = StyleRefinement::default().w(px(width)).flex_none().h(px(32.)).min_h(px(32.)).pl(px(12.)).pr(px(20.)).border_color(look(cx).border).rounded(radius::LG).bg(transparent_black());
+    let width = (widest * 2.).ceil() / 2. + NATIVE.0 + NATIVE.1 + 2. * (of.padding + of.border);
+    let style = StyleRefinement::default().w(px(width)).flex_none().h(px(32.)).min_h(px(32.)).pl(px(of.padding + NATIVE.0)).pr(px(of.padding + NATIVE.1)).border(px(of.border)).border_color(look(cx).border).rounded(radius::LG).bg(transparent_black());
     let mut style = style;
     style.refine(own);
     style
@@ -316,7 +330,7 @@ fn arrow(cx: &App) -> impl IntoElement + use<> {
 
 impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let own = if self.native { native(&self.options, self.placeholder.as_ref(), &self.style, window, cx) } else { self.style };
+        let own = if let Some(of) = self.native { native(of, &self.options, self.placeholder.as_ref(), &self.style, window, cx) } else { self.style };
         let part = |name: &str| ElementId::NamedChild(Arc::new(self.id.clone()), name.to_string().into());
         let popup = Popup::of(self.id.clone(), Kind::Menu, window, cx);
         let state = window.use_keyed_state(part("select"), cx, |_, _| State {
@@ -356,7 +370,7 @@ impl RenderOnce for Select {
         });
         let this = popup.read(cx);
         let (open, focus, at) = (this.is_open(), this.trigger.clone(), this.at.clone());
-        let control = control(&self.id, self.label.clone(), &self.value, chosen, self.placeholder, self.shown, self.disabled, self.native, open, &focus, &own, &state, window, cx);
+        let control = control(&self.id, self.label.clone(), &self.value, chosen, self.placeholder, self.shown, self.disabled, self.native.is_some(), open, &focus, &own, &state, window, cx);
         let floating = MOTION.sample(&self.id, open, window, cx).map(|(opacity, shift)| {
             let (state, popup, options, style) = (state.clone(), popup.clone(), self.options, self.list);
             Floating {
@@ -413,7 +427,8 @@ fn control(
         (true, _) => look.ring,
         _ => transparent_black(),
     };
-    let empty = value.is_empty();
+    // A page's own `select` shows the choice that has no value.
+    let empty = value.is_empty() && !(native && chosen.is_some());
     let line = if empty { placeholder } else { chosen.unwrap_or_default() };
     let keys = state.clone();
     let mut control = text(div().id(id.clone()), 400, 14., 20.)
@@ -438,7 +453,7 @@ fn control(
         .whitespace_nowrap()
         .text_color(look.foreground)
         .transition_colors(duration::FAST)
-        .when(disabled, |control| control.opacity(0.45));
+        .when(disabled, |control| control.aria_disabled(true).opacity(0.45));
     control.style().refine(style);
     control
         .when(!disabled, |control| {

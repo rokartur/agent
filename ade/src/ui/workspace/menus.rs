@@ -92,10 +92,10 @@ impl Workspace {
         }
         if matches!(tab, Tab::Browser { .. }) {
             row("Duplicate", false, |workspace, tab, _, cx| workspace.duplicate(tab, cx));
-            let muted = selection::browser_view(&self.browsers, &key).muted;
+            let muted = self.browser_view(&key, cx).muted;
             row(if muted { "Unmute tab" } else { "Mute tab" }, false, |workspace, tab, window, cx| {
                 let key = tab_key(tab);
-                let muted = selection::browser_view(&workspace.browsers, &key).muted;
+                let muted = workspace.browser_view(&key, cx).muted;
                 workspace.mute(&key, !muted, window, cx);
             });
         }
@@ -146,9 +146,21 @@ impl Workspace {
         context_menu(tab, menu).into_any_element()
     }
 
+    /// Where a browser tab is and whether it is muted: as it says itself while it is open.
+    fn browser_view(&self, key: &str, cx: &App) -> selection::BrowserView {
+        let view = selection::browser_view(&self.browsers, key);
+        match self.tabs.get(key).and_then(|open| open.status.as_ref()) {
+            Some(status) => {
+                let status = status.read(cx);
+                selection::BrowserView { location: status.location.clone(), muted: status.muted, ..view }
+            }
+            None => view,
+        }
+    }
+
     /// The same page once more beside it, in the same profile.
     fn duplicate(&mut self, tab: &Tab, cx: &mut Context<Self>) {
-        let source = selection::browser_view(&self.browsers, &tab_key(tab));
+        let source = self.browser_view(&tab_key(tab), cx);
         let Tab::Browser { profile, .. } = tab else { return };
         let fresh = browser_tab(profile.clone());
         let key = tab_key(&fresh);
@@ -264,13 +276,12 @@ impl Workspace {
         })
         .w(px(384.))
         .initial_focus(Initial::This(keep))
-        .on_close(move |_, cx| {
+        .on_close(move |window, cx| {
             // Closed with its tab, the next one in front has asked for the keyboard already.
-            let _ = back.update(cx, |workspace, cx| {
-                if workspace.keyboard.is_none() {
-                    workspace.focus_tab(&tab_key(&first), cx);
-                }
-            });
+            let kept = back.read_with(cx, |workspace, cx| workspace.keyboard.is_none().then(|| workspace.chip(&tab_key(&first), cx)));
+            if let Ok(Some(chip)) = kept {
+                window.defer(cx, move |window, cx| chip.focus(window, cx));
+            }
         })
         .open(window, cx);
     }

@@ -3,7 +3,7 @@
 use gpui_kit::base::Root;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, TestAppContext, size};
+use gpui_kit::{AnyWindowHandle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, TestAppContext, point, size};
 
 use super::*;
 use crate::look::{self, Choice};
@@ -302,4 +302,28 @@ fn the_long_list_is_cut_into_parts_of_eighty_lines(cx: &mut TestAppContext) {
     // The bar knows the whole height before the end was drawn.
     let end = open.update(cx, |review, _, _| review.list.max_offset_for_scrollbar().y + review.list.viewport_bounds().size.height);
     assert_eq!(end, px(36. + 200. * 24. + 3. * 8. + 64.));
+}
+
+#[gpui_kit::test]
+fn a_line_taken_by_three_presses_is_copied_with_its_blanks(cx: &mut TestAppContext) {
+    let line = "\tselect  é,\t2; \t ";
+    let file = DiffFile { path: "query.sql".into(), patch: Some(format!("@@ -0,0 +1,2 @@\n+{line}\n+next\n")), ..DiffFile::default() };
+    let open = open(read_only(), vec![file], 700., cx);
+    let at = open.update(cx, |review, _, _| {
+        let lines = review.items.iter().position(|item| matches!(item, Item::Lines(..) | Item::Hunk(..))).unwrap();
+        let bounds = review.list.bounds_for_item(lines).unwrap();
+        point(bounds.left() + px(200.), bounds.top() + px(4.) + draw::LINE / 2.)
+    });
+    let (button, modifiers) = (MouseButton::Left, Default::default());
+    for input in [
+        PlatformInput::MouseMove(MouseMoveEvent { position: at, pressed_button: None, modifiers }),
+        PlatformInput::MouseDown(MouseDownEvent { button, position: at, modifiers, click_count: 3, first_mouse: false }),
+        PlatformInput::MouseUp(MouseUpEvent { button, position: at, modifiers, click_count: 3 }),
+    ] {
+        cx.update_window(open.window, |_, window, cx| window.dispatch_event(input, cx)).unwrap();
+        open.settle(cx);
+    }
+    open.press("secondary-c", cx);
+    let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some(line));
 }

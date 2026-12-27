@@ -304,7 +304,7 @@ abstract class Queries {
     return this.from(
       (scope) =>
         [...scope.within()].filter(({ raw }) =>
-          [raw.label, raw.description].some((said) => said !== undefined && matches(said, text, options.exact)),
+          [raw.label, raw.description, raw.data?.title].some((said) => said !== undefined && matches(said, text, options.exact)),
         ),
       `getByTitle(${String(text)})`,
     );
@@ -443,7 +443,13 @@ export class Locator extends Queries {
     let before = "";
     for (let turn = 0; ; turn++) {
       const node = await this.ready({ timeout: Math.max(0, until - Date.now()) }, (node) =>
-        !node.visible ? "it is not visible" : options.force || !node.disabled ? null : "it is disabled",
+        // A closed select's choice is not drawn, so there is nothing to press until the list is open. A plain text is
+        // not disabled with what it stands in, only an element with a role is, as Playwright has it.
+        !node.visible || node.choice !== undefined
+          ? "it is not visible"
+          : options.force || !node.disabled || !node.role
+            ? null
+            : "it is disabled",
       );
       const shows = node.visibleBox;
       const box = String(node.raw.box);
@@ -500,8 +506,10 @@ export class Locator extends Queries {
     }
   }
 
-  async blur() {
-    await this.owner.keyboard.press("Escape");
+  /** Escape would do more than that: it closes the page or the dialog the field is in. */
+  async blur(options: Timeout = {}) {
+    const node = await this.ready(options, () => null);
+    if (node.raw.focused || [...node.within()].some((inner) => inner.raw.focused)) await this.owner.request("blur");
   }
 
   async press(key: string, options: Timeout & { delay?: number } = {}) {
@@ -646,6 +654,11 @@ export class Locator extends Queries {
   async boundingBox(options: Timeout = {}) {
     const [x, y, width, height] = (await this.ready(options, () => null)).raw.box;
     return { x, y, width, height };
+  }
+
+  /** Everything it is made of, for a test that looks for what must not be there. */
+  innerHTML() {
+    return this.ariaSnapshot();
   }
 
   async ariaSnapshot() {

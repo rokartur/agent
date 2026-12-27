@@ -218,7 +218,8 @@ impl TriggerMenu {
     }
 
     fn arguments(&self, value: &str) -> Vec<Item> {
-        let efforts = self.offer.config.iter().find(|option| option.id == "effort");
+        // Only a session server's commands take them.
+        let efforts = self.offer.config.iter().find(|option| self.offer.served && option.id == "effort");
         let efforts: Vec<String> = efforts.into_iter().flat_map(|option| option.choices.iter().map(|choice| choice.value.clone())).collect();
         argument_menu(value, &self.offer.commands, &efforts)
     }

@@ -18,10 +18,10 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::component::input::{InputEvent, TextareaState};
+use gpui_kit::component::input::{self, InputEvent, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, ListAlignment, ListOffset, ListState, Pixels, ScrollHandle, SharedString, Subscription, Task,
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, KeyDownEvent, ListAlignment, ListOffset, ListState, Pixels, ScrollHandle, SharedString, Subscription, Task,
     WeakEntity, Window, px,
 };
 
@@ -46,6 +46,13 @@ const CHUNK: usize = 80;
 const UNDO: Duration = Duration::from_secs(6);
 
 pub type Picks = fn(&File) -> bool;
+
+const CONTEXT: &str = "DiffReview";
+
+/// The window's own copy cuts the blanks at the ends, which are part of a line of source: here the key is the review's.
+pub fn install(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new(if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" }, input::Copy, Some(CONTEXT))]);
+}
 
 pub struct Options {
     /// Comments only: nothing is accepted or rejected.

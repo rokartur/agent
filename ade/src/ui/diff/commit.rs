@@ -9,13 +9,13 @@ use ade_host::review::commands::{ReviewCommitResponse, review_commit};
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FontWeight, Role, SharedString, Subscription, Task, WeakEntity, Window, div, px};
+use gpui_kit::{AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Entity, EventEmitter, Focusable as _, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Role, SharedString, Subscription, Task, WeakEntity, Window, black, canvas, div, point, px, white};
 
 use super::model::{Counts, Question, Reason, commit_question, counts};
-use super::parts::{small_pick, tiny};
+use super::parts::{hint as ghost, small_pick, tiny};
 use crate::host;
 use crate::i18n::tr;
-use crate::look::{fade, look, mono_family, radius};
+use crate::look::{fade, look, mono_family};
 use crate::ui::forge::parts::{labelled_check, plain, xs};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
@@ -52,8 +52,9 @@ pub struct CommitBar {
     error: Option<CommitError>,
     detail: bool,
     outcome: Option<CommitOutcome>,
-    /// The placeholder the field has.
-    hint: &'static str,
+    /// How high the message's field was dragged, and how far under its top and the pointer its end is while it is.
+    tall: f32,
+    held: Option<f32>,
     _typed: Subscription,
 }
 
@@ -105,7 +106,7 @@ impl CommitBar {
             InputEvent::PressEnter { secondary: true, .. } => bar.press(window, cx),
             _ => {}
         });
-        CommitBar { session, checkout: None, snapshot: None, busy: false, message, chosen: Chosen::Auto, picked: BTreeSet::new(), submitting: None, error: None, detail: false, outcome: None, hint: "", _typed: typed }
+        CommitBar { session, checkout: None, snapshot: None, busy: false, message, chosen: Chosen::Auto, picked: BTreeSet::new(), submitting: None, error: None, detail: false, outcome: None, tall: 0., held: None, _typed: typed }
     }
 
     /// What the review shows now.
@@ -218,7 +219,7 @@ impl CommitBar {
             }), window, cx);
             let output = self.detail.then(|| {
                 let text = tiny(div()).p(px(8.)).font_family(mono_family(cx)).child(error.detail.clone());
-                ScrollArea::plain("output", ScrollbarAxis::Vertical).name("Git output").focusable().mt(px(4.)).max_h(px(128.)).rounded(radius::SM).bg(look.background).child(text)
+                ScrollArea::plain("output", ScrollbarAxis::Vertical).name("Git output").focusable().mt(px(4.)).max_h(px(128.)).bg(look.background).child(text)
             });
             div().child(div().flex().child(tiny(toggle).font_weight(FontWeight::MEDIUM).text_color(look.text_secondary).underline().child(word))).children(output)
         });
@@ -253,7 +254,7 @@ impl CommitBar {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .rounded(radius::SM)
+            
             .border_1()
             .border_color(fade(look.danger, 0.4))
             .bg(fade(look.danger, 0.1))
@@ -285,7 +286,7 @@ impl CommitBar {
             .flex()
             .items_center()
             .gap(px(8.))
-            .rounded(radius::SM)
+            
             .border_1()
             .border_color(look.border)
             .bg(look.background)
@@ -295,6 +296,46 @@ impl CommitBar {
             .child(words)
             .child(dismiss.ml_auto().text_color(look.text_secondary).hover(move |button| button.text_color(look.foreground)).child(icon("close", 12.)))
             .into_any_element()
+    }
+
+    /// The corner that drags the message's field higher, as a page's `resize-y` gives it.
+    fn grip(&self, cx: &mut Context<CommitBar>) -> impl IntoElement + use<> {
+        let bar = cx.weak_entity();
+        let color = fade(if look(cx).dark { white() } else { black() }, 0.6);
+        let follow = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+            let (held, moved, let_go) = (bar.clone(), bar.clone(), bar);
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                let from = bounds.bottom_right() - event.position;
+                if phase.capture() && event.button == MouseButton::Left && [from.x, from.y].iter().all(|off| (px(0.)..px(16.)).contains(off)) {
+                    let _ = held.update(cx, |bar, _| bar.held = Some(from.y.into()));
+                    cx.stop_propagation();
+                }
+            });
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase.bubble() {
+                    let _ = moved.update(cx, |bar, cx| {
+                        let Some(under) = bar.held else { return };
+                        bar.tall = (f32::from(event.position.y - bounds.top()) + under).max(48.);
+                        cx.notify();
+                    });
+                }
+            });
+            window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
+                let _ = let_go.update(cx, |bar, _| bar.held = None);
+            });
+            // Two strokes across the corner, inside the border.
+            let at = |x: f32, y: f32| bounds.bottom_right() - point(px(1. + x), px(1. + y));
+            for (from, to) in [((8.8, 2.), (1.8, 9.)), ((5.3, 2.), (1.8, 5.5))] {
+                let mut path = PathBuilder::stroke(px(0.7));
+                path.move_to(at(from.0, from.1));
+                path.line_to(at(to.0, to.1));
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, color);
+                }
+            }
+        };
+        let corner = div().absolute().right(px(1.)).bottom(px(1.)).size(px(15.)).occlude().cursor(CursorStyle::ResizeUpDown);
+        div().absolute().inset_0().child(canvas(|_, _, _| (), follow).size_full()).child(corner)
     }
 
     fn files(&self, snapshot: &ReviewSnapshot, window: &mut Window, cx: &mut Context<CommitBar>) -> AnyElement {
@@ -339,7 +380,7 @@ fn confirm(bar: WeakEntity<CommitBar>, question: Question, message: SharedString
             .gap(px(8.))
             .child(Button::new("cancel").variant(Variant::Ghost).size_of(Size::Sm).label(tr("Cancel", cx)).on_click(move |_, window, cx| no.close(window, cx)))
             .child(Button::new("confirm").size_of(Size::Sm).label(question.confirm.clone()).on_click(commit));
-        let text = xs(div()).rounded(radius::SM).border_1().border_color(look.border).bg(look.surface).p(px(8.)).font_family(mono_family(cx)).child(message.clone());
+        let text = xs(div()).border_1().border_color(look.border).bg(look.surface).p(px(8.)).font_family(mono_family(cx)).child(message.clone());
         div()
             .child(Header::new(dialog).title(question.title.clone()).description(question.description.clone()))
             .child(body().child(div().flex().flex_col().gap(px(12.)).child(text).child(buttons)))
@@ -364,10 +405,6 @@ impl Render for CommitBar {
             CommitMode::All => ("all", format!("Commit all ({})", counts.total)),
         };
         let hint = if counts.conflicted > 0 { "Resolve merge conflicts before committing…" } else { "Commit message (subject, blank line, optional body)…" };
-        if self.hint != hint {
-            self.hint = hint;
-            self.message.update(cx, |message, cx| message.set_placeholder(hint, window, cx));
-        }
         let error = self.error.clone().map(|error| self.refused(error, window, cx));
         let outcome = self.outcome.clone().map(|outcome| self.made(&outcome, window, cx));
         let files = matches!(mode, CommitMode::Paths { .. }).then(|| self.files(&snapshot, window, cx));
@@ -393,7 +430,10 @@ impl Render for CommitBar {
             .label(if submitting { "Committing…".into() } else { label })
             .disabled(self.busy || submitting || !can_commit(&mode, counts))
             .on_click(cx.listener(|bar, _, window, cx| bar.press(window, cx)));
-        let message = xs(Textarea::new(&self.message, "Commit message")).w_full().min_h(px(48.)).rounded(radius::SM).border_color(look.border).bg(look.background).px(px(4.)).py(px(0.));
+        let edge = if self.message.focus_handle(cx).is_focused(window) { fade(look.foreground, 0.4) } else { look.border };
+        let field = xs(Textarea::new(&self.message, "Commit message")).w_full().h(px(self.tall.max(48.))).min_h(px(48.)).rounded(px(0.)).border_color(edge).bg(look.background).px(px(0.)).py(px(0.));
+        let empty = self.message.read(cx).value().is_empty();
+        let message = div().relative().child(field).when(empty, |field| field.child(ghost(hint, cx).left(px(11.)).right(px(11.)).top(px(7.)))).child(self.grip(cx));
         let wide = window.viewport_size().width >= px(640.);
         let row = div()
             .flex()

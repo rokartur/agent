@@ -137,7 +137,7 @@ impl Providers {
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(titled(text(div(), 600, 16., 24.).min_w_0().truncate(), entry.name.clone(), 3))
+            .child(titled(text(div(), 400, 16., 24.).min_w_0().truncate(), entry.name.clone(), 3))
             .child(Badge::new("health", label).tone(tone).small())
             .children(version);
         let (id, account) = (entry.id.clone(), account.clone());
@@ -339,7 +339,7 @@ impl Providers {
         if models.len() >= VIRTUAL_FROM {
             let (border, line, ground) = (fade(look(cx).border, 0.6), fade(look(cx).border, 0.5), look(cx).surface);
             let row = |at: usize, _: &mut Window, cx: &mut App| div().h_full().border_b_1().border_color(line).child(model_row(at, &models[at], cx)).into_any_element();
-            let list = long_list("models", models.len(), 56., 382., row, window, cx).name("Models");
+            let list = long_list("models", Role::List, models.len(), 56., 382., row, window, cx).name("Models");
             part = part.child(div().overflow_hidden().rounded(radius::XL).border_1().border_color(border).bg(ground).child(list));
         } else if !models.is_empty() {
             let rows = models.iter().enumerate().map(|(at, model)| model_row(at, model, cx)).collect();

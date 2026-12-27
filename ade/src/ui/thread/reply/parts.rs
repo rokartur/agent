@@ -14,6 +14,7 @@ use gpui_kit::{
 
 use crate::host;
 use crate::look::{look, mono_family, radius, text};
+use crate::ui::keys::composing;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::scroll_area::{Kind, Scrollbars};
 use crate::ui::kit::toast_stack::{self, Toast};
@@ -257,5 +258,5 @@ pub fn copy(words: impl Into<String>, cx: &App) {
 
 /// Whether a key is one the panel may take: none is held with it, and it does not write a letter of another script.
 pub fn plain_key(event: &KeyDownEvent) -> bool {
-    !event.keystroke.modifiers.modified() && !event.keystroke.is_ime_in_progress()
+    !event.keystroke.modifiers.modified() && !composing(&event.keystroke)
 }

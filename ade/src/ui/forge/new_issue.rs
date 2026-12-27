@@ -113,10 +113,10 @@ impl Render for NewIssue {
                     move |name, window, cx| {
                         let _ = form.update(cx, |form, cx| form.take_template(name, window, cx));
                     }
-                }))
+                }).w_full())
             })
-            .child(Input::new(&self.title, tr("Issue title", cx)))
-            .child(Textarea::new(&self.body, tr("Issue description", cx)))
+            .child(Input::new(&self.title, tr("Issue title", cx)).labelled())
+            .child(Textarea::new(&self.body, tr("Issue description", cx)).labelled())
             .when(!self.labels.is_empty(), |form| form.child(xs(div()).text_color(secondary).child(format!("Labels: {}", self.labels.join(", ")))))
             .when(!self.error.is_empty(), |form| form.child(alert("error", self.error.clone(), cx)))
             .children(made)

@@ -208,7 +208,7 @@ function systemPath(path: string) {
     .join(delimiter);
 }
 
-export type LaunchOptions = { inheritEnv?: boolean; preferredPort?: number; args?: string[] };
+export type LaunchOptions = { inheritEnv?: boolean; preferredPort?: number; args?: string[]; bundled?: boolean };
 
 export function sandboxEnv(home: string, env: Record<string, string>, options?: LaunchOptions) {
   // A test that wants the CLI supplies a PATH with its own executable and provider configuration.
@@ -293,6 +293,13 @@ async function launchNative(
 ) {
   // macOS drops DYLD_ variables on the way through its own programs, such as the caffeinate around the tests.
   const libraries = [env.DYLD_INSERT_LIBRARIES, process.env.ADE_TEST_BEHIND].filter(Boolean).join(":");
+  // The build under test is a bare executable; what it does only inside an app needs one around it.
+  if (options?.bundled && process.platform === "darwin") {
+    const inside = join(home, "Agent.app", "Contents", "MacOS");
+    mkdirSync(inside, { recursive: true });
+    if (!existsSync(join(inside, "ade"))) symlinkSync(exe, join(inside, "ade"));
+    exe = join(inside, "ade");
+  }
   const child = spawn(exe, ["--harness", ...(options?.args ?? [])], {
     stdio: ["ignore", "inherit", "inherit"],
     env: {
@@ -336,7 +343,8 @@ async function launchNative(
 }
 
 async function launchOnPort(home: string, port: number, env: Record<string, string>, options?: LaunchOptions) {
-  if (NATIVE) return launchNative(NATIVE, home, port, env, options);
+  // Read here, not once: a test may start a copy of the app, or a script that starts it.
+  if (NATIVE) return launchNative(process.env.ADE_APP!, home, port, env, options);
   const exe = process.env.ADE_APP;
   if (!exe) throw new Error("ADE_APP names the built app's executable");
   const isolated = sandboxEnv(home, env, options);

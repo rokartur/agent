@@ -128,6 +128,10 @@ impl Desktop {
     }
 
     fn if_ready(&mut self, take: fn(&mut Self, &mut Window, &mut Context<Self>), window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(feature = "driver")]
+        if crate::e2e::LOADING.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
         if self.ready {
             take(self, window, cx);
         }

@@ -19,8 +19,12 @@ struct Change {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
-    MoveLine { down: bool },
-    CopyLine { down: bool },
+    MoveLine {
+        down: bool,
+    },
+    CopyLine {
+        down: bool,
+    },
     BlankLine,
     DeleteLine,
     SelectLine,
@@ -28,6 +32,11 @@ pub enum Key {
     NextSame,
     AllSame,
     Bracket,
+    /// The start or the end of the text.
+    Edge {
+        end: bool,
+        extend: bool,
+    },
 }
 
 /// `mac` is a Mac's keyboard; there Ctrl+L selects the line, elsewhere Alt+L.
@@ -44,6 +53,7 @@ pub fn key(keystroke: &Keystroke, mac: bool, cx: &App) -> Option<Key> {
         ("/", true, _, false) => Key::Comment,
         ("d", true, false, false) => Key::NextSame,
         ("\\" | "|", true, true, false) => Key::Bracket,
+        (key @ ("home" | "end"), true, extend, false) => Key::Edge { end: key == "end", extend },
         _ => return None,
     })
 }
@@ -62,6 +72,7 @@ pub fn press(key: Key, language: &str, editor: &mut EditorState, window: &mut Wi
         Key::NextSame => next_same(&text, &selections),
         Key::AllSame => all_same(&text, &selections),
         Key::Bracket => bracket(&text, &selections),
+        Key::Edge { end, extend } => Some(edge(&text, &selections, end, extend)),
     };
     let Some(change) = change else { return };
     if change.edits.is_empty() {
@@ -187,6 +198,13 @@ fn blank_line(text: &str, selections: &[Selection]) -> Option<Change> {
 
 fn select_line(text: &str, selections: &[Selection]) -> Change {
     Change { edits: Vec::new(), selections: blocks(text, selections).into_iter().map(|block| (block.start..(block.end + 1).min(text.len()), false)).collect() }
+}
+
+fn edge(text: &str, selections: &[Selection], end: bool, extend: bool) -> Change {
+    let to = if end { text.len() } else { 0 };
+    let kept = selections.first().filter(|_| extend).map(|(range, reversed)| if *reversed { range.end } else { range.start });
+    let from = kept.unwrap_or(to);
+    Change { edits: Vec::new(), selections: vec![(from.min(to)..from.max(to), to < from)] }
 }
 
 fn indent(line: &str) -> usize {
@@ -447,6 +465,14 @@ mod tests {
         assert_eq!(after("  a|b\nc", blank_line).unwrap(), "  ab\n  |\nc");
         assert_eq!(after("|a\nb|", blank_line).unwrap(), "a\n|\nb\n|");
         assert_eq!(after("a|b\nc", |text, selections| Some(select_line(text, selections))).unwrap(), "<ab\n>c");
+    }
+
+    #[test]
+    fn the_caret_goes_to_an_edge_of_the_text_and_can_select_the_way() {
+        let edge = |marked, end, extend| after(marked, |text, selections| Some(edge(text, selections, end, extend))).unwrap();
+        assert_eq!((edge("a\nb|\nc", false, false), edge("a\n<b>\nc", true, false)), ("|a\nb\nc".into(), "a\nb\nc|".into()));
+        assert_eq!((edge("a\nb|\nc", false, true), edge("a\n<b>\nc", true, true)), ("<a\nb>\nc".into(), "a\n<b\nc>".into()));
+        assert_eq!(super::edge("ab", &[(1..1, false)], false, true).selections, [(0..1, true)]);
     }
 
     #[test]
