@@ -18,7 +18,7 @@ use base64::Engine as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, Font, FontWeight, GlobalElementId, Hsla, Image, ImageFormat, ImageSource, InspectedPart, InspectorElementId, LayoutId, Pixels, SharedString, Style,
-    Window, canvas, div, img, px, relative, size,
+    Window, canvas, div, img, px, relative, size, transparent_black,
 };
 
 use flow::{Chip, Content, Part, Side, Type, flow};
@@ -43,10 +43,11 @@ pub struct Prose {
     line: f32,
     color: Hsla,
     even: Even,
+    ticked: bool,
 }
 
 pub fn prose(text: impl Into<SharedString>, size: f32, line: f32, color: Hsla) -> Prose {
-    Prose { text: text.into(), size, line, color, even: Even::Auto }
+    Prose { text: text.into(), size, line, color, even: Even::Auto, ticked: false }
 }
 
 impl Prose {
@@ -55,15 +56,25 @@ impl Prose {
         self.even = Even::Pretty;
         self
     }
+
+    /// The words between backticks are code, only in another face: a `<code>` without a look of its own.
+    pub fn ticked(mut self) -> Prose {
+        self.ticked = true;
+        self
+    }
 }
 
 impl RenderOnce for Prose {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = ElementId::Name(self.text.clone());
-        let content = window.use_keyed_state(id.clone(), cx, |_, _| Content::plain(&self.text)).read(cx).clone();
+        let content = window.use_keyed_state(id.clone(), cx, |_, _| if self.ticked { Content::ticked(&self.text) } else { Content::plain(&self.text) }).read(cx).clone();
         // The family of what it stands in: a dialog's is not the window's.
         let font = Font { weight: FontWeight::NORMAL, ..window.text_style().font() };
-        let look = Type { font, size: px(self.size), line: px(self.line), color: self.color, even: self.even, ..Type::plain(cx) };
+        let mut look = Type { font, size: px(self.size), line: px(self.line), color: self.color, even: self.even, ..Type::plain(cx) };
+        if self.ticked {
+            look.fixed = true;
+            look.chip = Chip { scale: 1., pad: 0., pad_y: 0., back: transparent_black(), ..look.chip };
+        }
         div().id(id).min_w_0().child(flow("lines", content, look, ""))
     }
 }
@@ -129,6 +140,7 @@ pub struct Markdown {
     wrap: bool,
     anchors: bool,
     streaming: bool,
+    in_item: bool,
     on_link: Option<OnLink>,
     on_aux: Option<OnLink>,
     fences: Option<DrawFence>,
@@ -147,6 +159,7 @@ impl Markdown {
             wrap: false,
             anchors: false,
             streaming: false,
+            in_item: false,
             on_link: None,
             on_aux: None,
             fences: None,
@@ -178,6 +191,12 @@ impl Markdown {
     /// transcript, where they cost the frame budget with several answers coming at once.
     pub fn streaming(mut self, streaming: bool) -> Markdown {
         self.streaming = streaming;
+        self
+    }
+
+    /// It stands in an item of a list, where the kit keeps its own lists a little lower.
+    pub fn in_item(mut self) -> Markdown {
+        self.in_item = true;
         self
     }
 
@@ -976,7 +995,7 @@ impl RenderOnce for Markdown {
         };
         let draw = Rc::new((self.anchors, self.wrap, self.on_link, self.on_aux, self.fences, self.images, self.pictures));
         let gap = if answer { px(10.4) } else { px(12.) };
-        let (dress, last) = (self.dress, blocks.len().checked_sub(1).filter(|_| self.streaming));
+        let (dress, in_item, last) = (self.dress, self.in_item, blocks.len().checked_sub(1).filter(|_| self.streaming));
         let places = self.places;
         let blocks = blocks.into_iter().enumerate().map(|(index, node)| {
             let (draw, body) = (draw.clone(), body.clone());
@@ -987,7 +1006,7 @@ impl RenderOnce for Markdown {
                 build: Some(Box::new(move |window, cx| {
                     let (anchors, wrap, on_link, on_aux, fences, images, pictures) = (*draw).clone();
                     let mut draw = Draw { dress, body: body.clone(), anchors, wrap, on_link, on_aux, fences, images, pictures, grows: last == Some(index), next: 0 };
-                    let at = At { first: index == 0, ..At::default() };
+                    let at = At { first: index == 0, item: in_item, ..At::default() };
                     let above = draw.above(&node, at);
                     div().min_w_0().w_full().when(above > 0., |block| block.pt(px(above))).child(draw.block(&node, at, &body, "\n\n", window, cx)).into_any_element()
                 })),

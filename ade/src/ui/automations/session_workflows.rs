@@ -379,7 +379,7 @@ impl SessionWorkflows {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<SessionWorkflows>) {
         let keys = &event.keystroke;
-        if keys.modifiers.control || keys.modifiers.alt || keys.modifiers.platform || keys.modifiers.shift || self.working {
+        if keys.modifiers.control || keys.modifiers.alt || keys.modifiers.platform || keys.modifiers.shift || self.working || crate::ui::keys::composing(keys) {
             return;
         }
         if let ("p" | "s" | "x", false) = (keys.key.as_str(), event.is_held) {

@@ -42,8 +42,8 @@ behind=\$PWD/../target/.e2e-behind.dylib
 export ADE_AGENT_CLI=\$PWD/../../cli/target/debug/agent ADE_APP=\$PWD/../target/debug/ade ADE_E2E_PORT=$port ADE_TEST_BEHIND=\$behind
 if [[ -n "${ADE_PACKAGE:-}" ]]; then
   [[ -f dist/mobile.html ]] || bun run build > /dev/null || exit 1
-  export ADE_APP=\$(cd .. && pwd)/dist/Agent.app/Contents/MacOS/ade-tauri ADE_TEST_NATIVE_MENU=\$PWD/../target/.desktop-native
-  [[ \$ADE_APP -nt ../target/debug/ade ]] || (cd .. && ADE_PROFILE=debug scripts/package.sh) || exit 1
+  export ADE_APP=\$(cd .. && pwd)/dist/Agent.app/Contents/MacOS/ade-tauri ADE_TEST_NATIVE_MENU=\$PWD/../target/.desktop-native ADE_PROFILE=debug
+  [[ \$ADE_APP -nt ../target/debug/ade ]] || (cd .. && scripts/package.sh) || exit 1
   [[ \$ADE_TEST_NATIVE_MENU -nt e2e/desktop-native.swift ]] || swiftc e2e/desktop-native.swift -o "\$ADE_TEST_NATIVE_MENU" || exit 1
 fi
 bunx playwright test --reporter=list --output=../target/e2e-results $1

@@ -688,7 +688,7 @@ impl Palette {
         let folder = new_project_folder(&name);
         let creating = host::call({
             let folder = folder.clone();
-            move |app| host_sources::project_create_new(app, name, folder, None)
+            move |app| host_sources::project_create_new(app, name, folder, Some(true))
         }, cx);
         cx.spawn_in(window, async move |this, cx| {
             let created = creating.await;

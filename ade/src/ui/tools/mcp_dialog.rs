@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use ade_host::tool_settings::{McpScope, tool_settings_mcp_save};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Focusable as _, Role, SharedString, Window, div, px};
 
 use super::layout::{cross, iconed};
 use super::mcp::path_of;
@@ -21,7 +21,7 @@ use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::textarea::Textarea;
 use crate::ui::providers::parts::{Lines, Told, lines, mask, text_of};
-use crate::ui::settings::forms::Draft;
+use crate::ui::settings::forms::{Draft, starts_at};
 
 pub enum Mode {
     /// `source` names the agents a found server comes from.
@@ -208,6 +208,9 @@ fn content(server: &Rc<Server>, form: &Entity<Form>, dialog: &Handle, window: &m
     let (scope, http, enabled, saving, problem) = (*scope, *http, *enabled, *saving, problem.clone());
     let wrong = |field| problem.as_ref().filter(|problem| problem.field == field).map(|problem| problem.message);
     let editing = server.original.is_some();
+    if !editing {
+        starts_at(&texts.name.read(cx).input.focus_handle(cx), window, cx);
+    }
     let secondary = look(cx).text_secondary;
 
     let send: Rc<dyn Fn(&mut Window, &mut App)> = {
@@ -235,7 +238,7 @@ fn content(server: &Rc<Server>, form: &Entity<Form>, dialog: &Handle, window: &m
     }
     let of = form.clone();
     let reach = SegmentedControl::new("transport", "How the Agent CLI reaches it", ["Command", "URL"], usize::from(http)).idle(secondary).on_choose(move |at, _, cx| edit(&of, cx, |form| form.http = at == 1));
-    parts.push(div().flex().child(reach).into_any_element());
+    parts.push(reach.into_any_element());
     if http {
         let words = if server.first.url_hidden && editing {
             "A key in the query is hidden as ••••. Leave the URL as it is to keep it, or type the whole URL again."

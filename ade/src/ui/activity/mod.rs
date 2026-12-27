@@ -330,13 +330,13 @@ impl ActivityPage {
         let words = [entry.title.as_str(), &entry.ago, entry.kind.label(), "in", &entry.project, &first, if entry.unread { "Unread" } else { "" }];
         let name = words.into_iter().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
         let small = || text(div(), 400, 12., 16.);
-        let title = text(div(), if entry.unread { 600 } else { 400 }, 14., 20.).min_w_0().flex_1().truncate().child(entry.title.clone());
+        let title = text(div(), 400, 14., 20.).min_w_0().flex_1().truncate().child(entry.title.clone());
         let body = div()
             .flex()
             .flex_1()
             .min_w_0()
             .flex_col()
-            .child(div().flex().items_baseline().gap(px(8.)).child(title).child(small().flex_none().text_color(secondary).child(entry.ago.clone())))
+            .child(div().flex().items_start().gap(px(8.)).child(title).child(small().mt(px(2.5)).flex_none().text_color(secondary).child(entry.ago.clone())))
             .child(small().flex().gap(px(4.)).child(div().flex_none().text_color(kind).child(entry.kind.label())).child(div().min_w_0().truncate().text_color(secondary).child(format!("in {}", entry.project))))
             .children((!entry.reply.is_empty()).then(|| small().truncate().text_color(secondary).child(first)));
         let back = if checked { fade(accent, 0.1) } else if current { muted } else { transparent_black() };

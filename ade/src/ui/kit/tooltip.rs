@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::base::{ElementExt as _, Placement, Positioner, TOP_PRIORITY, TestSupportExt as _, spring};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, DefiniteLength, FocusHandle, Global, Length, MouseButton, Pixels, Point, Role, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window, deferred, div,
-    point, px,
+    AnyElement, App, Bounds, DefiniteLength, FocusHandle, Global, HoverListenerMode, Length, MouseButton, Pixels, Point, Role, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window,
+    deferred, div, point, px,
 };
 
 use super::label::{self, Label};
@@ -246,9 +246,6 @@ impl RenderOnce for Tooltip {
                     state.show(true, cx);
                 } else if !focused && state.by_focus {
                     state.hide(cx);
-                } else if focused && given_back && state.over {
-                    // On the web an open menu has the pointer too, which comes back to the control as if it had just come.
-                    state.moved(cx);
                 }
             });
         }
@@ -337,6 +334,8 @@ impl RenderOnce for Tooltip {
             .when_some(title, |tooltip, title| tooltip.data("title", title))
             .absolute()
             .inset(-border)
+            // A key leaves the pointer where it is: one that closes a menu brings it back to the control under it.
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .on_hover(move |is, _, cx| {
                 over.update(cx, |state, cx| {
                     state.over = *is;

@@ -617,7 +617,11 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
         Dress::Dropdown => (px(192.), 4., raised()),
         Dress::Context => (px(208.), 5., floating()),
     };
-    let name = tree.read(cx).name.clone().filter(|_| depth == 0);
+    let name = match depth.checked_sub(1).and_then(|over| tree.read(cx).levels.get(over)) {
+        // A submenu is called by the row it opened from.
+        Some(over) => over.open.and_then(|open| over.rows.get(open)).map(|row| row.name.clone()),
+        None => tree.read(cx).name.clone(),
+    };
     let mut surface = text(popup(cx), 400, 14., 20.)
         .id(("menu", depth))
         .role(Role::Menu)

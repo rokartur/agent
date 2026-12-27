@@ -32,6 +32,7 @@ use super::mentions::{Known, chip_of};
 use super::pastes::{self, Pastes};
 use super::send::{self, Enter, EnterState};
 use super::vim::{self, Vim};
+use super::workspace_paths::{FOLDER, FOLDERS};
 use crate::i18n::{tr, tr_with};
 use crate::look::elements::{self, Hook};
 use crate::look::{fade, look, mix_srgb, radius, text};
@@ -92,6 +93,9 @@ pub struct Around {
     pub scroll_lines: Option<f32>,
     /// Its message is on its way to a new session: nothing is typed until it is there.
     pub disabled: bool,
+    /// The key contexts of a served session's field, whose own keys come before the commands that have the same
+    /// (`keys/dispatch.rs`).
+    pub contexts: Vec<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,6 +135,8 @@ pub struct Field {
     prompts: Option<Rc<dyn Fn(&App) -> Vec<history::Entry>>>,
     paste: Option<PasteText>,
     language: Entity<LanguagePicker>,
+    /// The field has had the focus: a draft that was only loaded has no caret to name a code block's language by.
+    visited: bool,
     /// The text the decorations were made for, and whether they were.
     drawn: Option<(SharedString, Around)>,
     /// What is painted under and over the text.
@@ -143,6 +149,8 @@ pub struct Field {
     hint_lines: usize,
     /// How wide the field is.
     width: Pixels,
+    /// The row chosen in the list of folders over the field, while it shows.
+    listed: Option<usize>,
     _heard: [Subscription; 2],
 }
 
@@ -205,6 +213,7 @@ impl Field {
             around: Around::default(),
             kills: KillRing::default(),
             vim: Vim::default(),
+            visited: false,
             dragged: false,
             chord: None,
             recalled: None,
@@ -217,6 +226,7 @@ impl Field {
             broken: None,
             hint_lines: 1,
             width: px(0.),
+            listed: None,
             _heard: [heard, moved],
         }
     }
@@ -228,6 +238,14 @@ impl Field {
         self.around = around;
         self.draw(cx);
         cx.notify();
+    }
+
+    /// Says which row of the list of folders the arrows are on, None without the list.
+    pub fn lists(&mut self, row: Option<usize>, cx: &mut Context<Field>) {
+        if self.listed != row {
+            self.listed = row;
+            cx.notify();
+        }
     }
 
     pub fn history(&mut self, prompts: impl Fn(&App) -> Vec<history::Entry> + 'static) {
@@ -772,7 +790,8 @@ impl Render for Field {
         }
         let caret = selection.end;
         let paste = pastes::paste_at(&value, &(caret..caret), &self.pastes.borrow()).map(|(_, paste)| paste.to_string());
-        let fence = if self.around.rich { fence_at(&value, caret) } else { None };
+        self.visited |= self.state.focus_handle(cx).is_focused(window);
+        let fence = if self.around.rich && self.visited { fence_at(&value, caret) } else { None };
         if let Some(fence) = &fence {
             let language = language_of_info(&fence.info).to_string();
             self.language.update(cx, |picker, _| picker.language = language);
@@ -822,8 +841,14 @@ impl Render for Field {
             )
         };
         let this = cx.entity().downgrade();
+        let scrolled = self.state.clone();
         let wheel = canvas(
-            |bounds, window, _| window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal),
+            move |bounds, window, cx| {
+                let state = scrolled.read(cx);
+                let room = px(state.content_height_f64() as f32) - state.input_bounds().size.height;
+                window.inspects_scroll(state.scroll_offset(), point(px(0.), room.max(px(0.))));
+                window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal)
+            },
             move |_, hitbox, window, _| {
                 window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture && hitbox.is_hovered(window) && this.update(cx, |field, cx| field.wheel(event, cx)).unwrap_or(false) {
@@ -888,6 +913,7 @@ impl Render for Field {
             if empty {
                 context.add("ComposerEmpty");
             }
+            self.around.contexts.iter().for_each(|own| context.add(*own));
             context
         };
         let measured = cx.entity().downgrade();
@@ -899,6 +925,7 @@ impl Render for Field {
             .data("slot", "prompt-input-textarea")
             .data("selection", format_args!("{} {}", units(selection.start), units(selection.end)))
             .when(rich, |editor| editor.data("rich", ""))
+            .when_some(self.listed, |editor, row| editor.data("aria-controls", FOLDERS).data("aria-activedescendant", format_args!("{FOLDER}-{row}")))
             .relative()
             .w_full()
             .min_w_0()
@@ -952,8 +979,9 @@ impl Render for Field {
                     }
                 });
             }))
-            .child(div().absolute().size_full().when(rich, |strokes| strokes.data("class", "composer-highlight")).child(strokes.size_full()))
-            .child(wheel.absolute().size_full())
+            // Without a place of their own they would stand below the text, where it ends.
+            .child(div().absolute().inset_0().when(rich, |strokes| strokes.data("class", "composer-highlight")).child(strokes.size_full()))
+            .child(wheel.absolute().inset_0())
             .children(fence.map(|_| div().absolute().top_0().right_0().rounded(radius::MD).bg(look.surface_raised).shadow(vec![super::outline(look.composer_outline)]).child(self.language.clone())))
             .children(suggestion);
         let preview = paste.filter(|_| window.viewport_size().height > px(480.)).map(|paste| paste_preview(&paste, cx));
@@ -980,7 +1008,11 @@ fn paste_preview(paste: &str, cx: &App) -> AnyElement {
         .rounded(radius::MD)
         .shadow(vec![super::outline(look.composer_outline)])
         .text_color(look.text_muted)
-        .child(div().data("tag", "pre").children(lines.into_iter().map(|line| div().h(px(18.)).font(look.mono.clone()).text_color(look.foreground).truncate().child(SharedString::from(line.to_string())))))
+        .child(
+            div()
+                .data("tag", "pre")
+                .children(lines.into_iter().map(|line| div().h(px(18.)).font(look.mono.clone()).text_color(look.foreground).truncate().child(SharedString::from(line.to_string())))),
+        )
         .when(more > 0, |preview| preview.child(tr_with("… {count} more lines", &[("count", &more)], cx)))
         .child(tr("Paste again or double-click the tag to expand", cx))
         .into_any_element()

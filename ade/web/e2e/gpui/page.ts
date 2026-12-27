@@ -121,14 +121,22 @@ function top(node: Node) {
 
 export class Keyboard {
   private readonly held = new Set<string>();
+  private readonly places = new Set<string>();
   /** The other keys that are down: one pressed again repeats. */
   private readonly pressed = new Set<string>();
 
   constructor(private readonly page: Page) {}
 
-  /** The modifiers that are down now, as the app hears of each change. */
+  /** The modifiers that are down now, as the app hears of each change, with the places of those named by one. */
   private modifiers() {
-    return this.page.request("modifiers", { held: this.mods });
+    return this.page.request("modifiers", { held: this.mods, places: [...this.places] });
+  }
+
+  /** `ShiftLeft` is a modifier with a place. */
+  private modifier(key: string, down: boolean) {
+    const place = /^(Control|Shift|Alt|Meta)(?:Left|Right)$/.exec(key);
+    if (place) this.places[down ? "add" : "delete"](key);
+    return MODIFIERS[(place?.[1] ?? key).toLowerCase()];
   }
 
   async press(key: string, options: { delay?: number } = {}) {
@@ -161,7 +169,7 @@ export class Keyboard {
   }
 
   async down(key: string) {
-    const modifier = MODIFIERS[key.toLowerCase()];
+    const modifier = this.modifier(key, true);
     if (modifier) {
       this.held.add(modifier);
       return this.modifiers();
@@ -172,7 +180,7 @@ export class Keyboard {
   }
 
   async up(key: string) {
-    const modifier = MODIFIERS[key.toLowerCase()];
+    const modifier = this.modifier(key, false);
     if (modifier) {
       this.held.delete(modifier);
       return this.modifiers();
@@ -318,10 +326,14 @@ abstract class Queries {
 
   getByLabel(text: Match, options: { exact?: boolean } = {}) {
     return this.from(
-      (scope) =>
-        [...scope.within()].filter(
+      (scope) => {
+        const named = [...scope.within()].filter(
           (node) => node.raw.label !== undefined && matches(node.raw.label, text, options.exact),
-        ),
+        );
+        // The app names a button by the words on it, which are no label to a page.
+        const labelled = named.filter((node) => node.text.trim() !== node.raw.label!.trim());
+        return labelled.length ? labelled : named;
+      },
       `getByLabel(${String(text)})`,
     );
   }
@@ -330,7 +342,7 @@ abstract class Queries {
     return this.from(
       (scope) =>
         [...scope.within()].filter(
-          (node) => node.raw.placeholder !== undefined && matches(node.raw.placeholder, text, options.exact),
+          (node) => node.placeholder !== undefined && matches(node.placeholder, text, options.exact),
         ),
       `getByPlaceholder(${String(text)})`,
     );
@@ -775,7 +787,9 @@ export class Locator extends Queries {
       if (init.isComposing && (init.key ?? "").length > 1) return;
       const held = [init.ctrlKey && "ctrl", init.altKey && "alt", init.shiftKey && "shift", init.metaKey && "cmd"];
       const key = [...held.filter(Boolean), keystroke(init.code ?? init.key ?? "")].join("-");
-      return this.owner.request("key", { key, up: type === "keyup", held: !!init.repeat, composing: !!init.isComposing });
+      const typed = init.code && init.key?.length === 1 ? { typed: init.key } : {};
+      const how = { up: type === "keyup", held: !!init.repeat, composing: !!init.isComposing };
+      return this.owner.request("key", { key, ...how, ...typed });
     }
     throw new Unsupported(`${this.what}.dispatchEvent(${type}): the app has no DOM events`);
   }
@@ -961,7 +975,9 @@ export class Page extends Queries {
     await this.locator(selector).waitFor(options);
   }
 
-  async bringToFront() {}
+  async bringToFront() {
+    await this.request("raise");
+  }
 
   /** The main window's view starts anew, from what the app stored. */
   async reload() {

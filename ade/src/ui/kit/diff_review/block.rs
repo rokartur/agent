@@ -14,7 +14,7 @@ use super::{Decision, DiffReview};
 use crate::highlight;
 use crate::look::{duration, fade, look, text};
 use crate::ui::icons::icon;
-use crate::ui::kit::code_lines::{Bar, Named, RowLook, Rows, Sign, SignAt};
+use crate::ui::kit::code_lines::{Bar, Named, Ring, RowLook, Rows, Sign, SignAt};
 use crate::ui::kit::{focus_visible, tabular};
 
 pub struct Block {
@@ -236,9 +236,10 @@ impl Rows for Block {
         let current = self.current(at, own, review);
         finds.extend(occurrences(&row.text, &shown.needle).into_iter().map(|range| {
             let here = current.is_some_and(|found| found.range == range);
-            (range, fade(look.warning, if here { 0.6 } else { 0.25 }))
+            // The web marks the current one twice, 60 % over the 25 % of every other.
+            (range, fade(look.warning, if here { 0.7 } else { 0.25 }))
         }));
-        let ring = if focused { Some((None, look.focus_outline)) } else { current.map(|_| (None, look.foreground)) };
+        let ring = if focused { Some(Ring::Whole(look.focus_outline)) } else { current.map(|_| Ring::UnderGutter(look.foreground)) };
         let line = self.colored(index, review, cx);
         RowLook {
             back: tint.map(|tint| fade(tint, 0.1)),

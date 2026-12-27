@@ -90,17 +90,18 @@ impl Workspace {
         let drawer = (compact && shown).then(|| {
             div()
                 .id("drawer")
+                .track_focus(&self.drawer_focus)
                 .role(gpui_kit::Role::Dialog)
                 .aria_label(tr("Threads", cx))
                 .absolute()
                 .inset_0()
                 .occlude()
                 .bg(gpui_kit::black().opacity(0.32))
-                .on_mouse_down(MouseButton::Left, cx.listener(|workspace, _, _, cx| workspace.close_drawer(cx)))
-                .on_key_down(cx.listener(|workspace, event: &gpui_kit::KeyDownEvent, _, cx| {
+                .on_mouse_down(MouseButton::Left, cx.listener(|workspace, _, window, cx| workspace.close_drawer(window, cx)))
+                .on_key_down(cx.listener(|workspace, event: &gpui_kit::KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
                         cx.stop_propagation();
-                        workspace.close_drawer(cx);
+                        workspace.close_drawer(window, cx);
                     }
                 }))
                 .child(sidebar(div().w(window.viewport_size().width - px(12.))).id("drawer-panel").occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
@@ -122,8 +123,11 @@ impl Workspace {
             .children(self.drag_view(cx))
     }
 
-    fn close_drawer(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.drawer = false;
+        if let Some(before) = self.before_drawer.take() {
+            before.focus(window, cx);
+        }
         cx.notify();
     }
 
@@ -294,9 +298,13 @@ impl Workspace {
             .on_click(cx.listener(move |workspace, event: &ClickEvent, window, cx| {
                 if event.click_count() >= 2 {
                     if !window.modifiers().modified() {
-                        // The first click opened the thread's menu, which would take the keyboard from the field.
-                        context_menu::close(window, cx);
-                        workspace.rename(&id, window, cx);
+                        // The first click opened the thread's menu, or is about to: it opens once the view is free. As
+                        // it closes it gives the keyboard back, unless the field has it by then.
+                        let (this, id) = (cx.weak_entity(), id.clone());
+                        window.defer(cx, move |window, cx| {
+                            let _ = this.update(cx, |workspace, cx| workspace.rename(&id, window, cx));
+                            context_menu::close(window, cx);
+                        });
                     }
                     return;
                 }

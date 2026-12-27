@@ -101,6 +101,12 @@ export class Node {
     );
   }
 
+  /** It has the keyboard, or is the row a focused list says it is at. */
+  get focused(): boolean {
+    if (this.raw.focused) return true;
+    return this.raw.data?.["active-descendant"] !== undefined && upward(this.parent, (node) => !!node.raw.focused);
+  }
+
   /** What `innerText` was: a `pre` keeps its lines and tabs. */
   get inner(): string {
     return this.raw.data?.tag === "pre" ? this.texts.join("") : this.spaced;
@@ -147,7 +153,7 @@ export class Node {
   }
 
   get disabled(): boolean {
-    return this.fieldBox?.data?.["aria-disabled"] === "true" || upward(this, (node) => !!node.raw.disabled);
+    return (this.fieldBox ?? this.raw).data?.["aria-disabled"] === "true" || upward(this, (node) => !!node.raw.disabled);
   }
 
   /** Whether its text can only be read. */
@@ -166,9 +172,20 @@ export class Node {
     return undefined;
   }
 
+  /** How far it is scrolled and can be, `[left, top, most left, most top]`; a field's box tells it for the field. */
+  get scroll() {
+    return this.raw.scroll ?? this.fieldBox?.scroll;
+  }
+
   get description() {
     const box = this.fieldBox;
     return this.raw.description ?? (box?.description || box?.data?.description);
+  }
+
+  /** The words of an empty field, which the page's field kept while it had a text. */
+  get placeholder(): string | undefined {
+    // One that wraps is told with the ends of its lines.
+    return (this.raw.placeholder ?? (this.fieldBox?.data?.placeholder || undefined))?.replaceAll("\n", " ");
   }
 
   /** What a field holds: the value of a choice, which is not what it shows, or its text. */
@@ -253,8 +270,7 @@ export class Node {
       case "aria-keyshortcuts":
         return text(raw.shortcut);
       case "placeholder":
-        // One that wraps is told with the ends of its lines.
-        return raw.placeholder?.replaceAll("\n", " ") ?? null;
+        return this.placeholder ?? null;
       case "type":
         return raw.role === "PasswordInput" ? "password" : this.role === "textbox" ? "text" : null;
       case "readonly":
@@ -294,6 +310,9 @@ export function read(shown: Shown): Node {
     owned.set(popup.raw.role === "Dialog" ? popup : node, stands);
   }
   for (const node of nodes) {
+    // The kit's dialog is the layer over the whole window; to a page it is the panel in it.
+    const layer = node.raw.id === "dialog" && node.raw.parent !== null ? nodes[node.raw.parent] : undefined;
+    if (layer?.raw.role === "Dialog") [layer.raw.box, layer.raw.clip] = [node.raw.box, node.raw.clip];
     node.parent = owned.get(node) ?? (node.raw.parent === null ? root : nodes[node.raw.parent]);
     // What the kit's button cannot say of itself, a child says for it.
     if (node.raw.data?.["of-parent"] !== undefined) {
@@ -330,7 +349,7 @@ type Simple = (node: Node) => boolean;
 type Step = { combinator: " " | ">" | "+" | "~"; test: Simple };
 
 // No role is only theirs: the app names them, `.data("tag", "summary")`, as it can any other element.
-const NAMED = ["mark", "summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe"];
+const NAMED = ["canvas", "mark", "summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe", "rect", "polyline"];
 
 const TAGS: Record<string, string[]> = {
   a: ["link"],
@@ -338,6 +357,7 @@ const TAGS: Record<string, string[]> = {
   aside: ["complementary"],
   button: ["button", "switch", "checkbox", "radio", "tab", "menuitem", "combobox", "option"],
   dialog: ["dialog", "alertdialog"],
+  fieldset: ["group"],
   figure: ["figure"],
   footer: ["contentinfo"],
   form: ["form"],
@@ -524,7 +544,11 @@ export function select(scope: Node, selector: string): Node[] {
   return all.filter((node) => found.has(node));
 }
 
-export const containsText = (node: Node, wanted: Match) => matches(node.text, wanted) || matches(node.spaced, wanted);
+/** A terminal breaks a long line where its last column is, so its text is also looked at without the breaks. */
+export const containsText = (node: Node, wanted: Match) =>
+  matches(node.text, wanted) ||
+  matches(node.spaced, wanted) ||
+  ([...node.within()].some((inner) => inner.raw.role === "Terminal") && matches(node.text.replaceAll("\n", ""), wanted));
 
 /** The innermost element with that text, as `getByText` finds it. */
 function ownText(node: Node, wanted: Match, exact: boolean, elements = false): boolean {
@@ -555,7 +579,7 @@ export function byRole(scope: Node, role: string, options: RoleOptions = {}) {
       node.role === role &&
       // The page's own selects had no options in it until they opened, so only a question to the select finds these.
       (node.choice === undefined || node.parent === scope || node.parent?.parent === scope) &&
-      (options.includeHidden || node.visible) &&
+      (options.includeHidden || node.visible || [...node.within()].some((inside) => inside.visible)) &&
       (options.name === undefined || matches(node.name, options.name, options.exact)) &&
       state(options.checked, node.checked) &&
       state(options.pressed, node.raw.toggled) &&

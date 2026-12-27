@@ -232,7 +232,7 @@ impl Providers {
         let held = draft.clone();
         let add: Rc<dyn Fn(String, &mut Window, &mut App)> = Rc::new(move |name, window, cx| {
             let (made, held) = (ProviderChange::AddAccount { id: id.clone(), name: name.trim().into() }, held.clone());
-            page.update(cx, |page, cx| page.change_then(made, window, cx, move |window, cx| Draft::clear(&held, window, cx)));
+            page.update(cx, |page, cx| page.change_then(made, window, cx, move |window, cx| Draft::sent(&held, &name, window, cx)));
         });
         let ready = !locked && !name.is_empty();
         Draft::on_submit(&draft, ready.then(|| add.clone()), cx);

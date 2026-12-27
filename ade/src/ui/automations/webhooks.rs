@@ -161,6 +161,7 @@ impl Deliveries {
         let is_open = self.open.contains(&delivery.id);
         let id = delivery.id.clone();
         let summary = text(base::Button::new(("delivery", at)), 400, 13., 20.)
+            .data("tag", "summary")
             .track_focus(&focus)
             .accessibility_label(format!("{label}, {detail}"))
             .relative()

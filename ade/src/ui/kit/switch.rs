@@ -26,13 +26,14 @@ pub struct Switch {
     disabled: bool,
     label: Option<SharedString>,
     name: Option<SharedString>,
+    described_by: Option<SharedString>,
     change: Option<Change>,
     style: StyleRefinement,
 }
 
 impl Switch {
     pub fn new(id: impl Into<ElementId>, on: bool) -> Switch {
-        Switch { id: id.into(), on, disabled: false, label: None, name: None, change: None, style: StyleRefinement::default() }
+        Switch { id: id.into(), on, disabled: false, label: None, name: None, described_by: None, change: None, style: StyleRefinement::default() }
     }
 
     /// The text beside it, which is also its name.
@@ -44,6 +45,12 @@ impl Switch {
     /// Its name for a screen reader and the driver, `aria-label`.
     pub fn name(mut self, name: impl Into<SharedString>) -> Switch {
         self.name = Some(name.into());
+        self
+    }
+
+    /// What a line elsewhere says of it, for a screen reader: `aria-describedby`.
+    pub fn described_by(mut self, text: impl Into<SharedString>) -> Switch {
+        self.described_by = Some(text.into());
         self
     }
 
@@ -115,6 +122,7 @@ impl RenderOnce for Switch {
             .disabled(self.disabled)
             .track_focus(&focus)
             .when_some(self.name.or(self.label.clone()), |switch, name| switch.accessibility_label(name))
+            .when_some(self.described_by, |switch, says| switch.aria_description(says))
             .flex()
             .flex_none()
             .items_center()
