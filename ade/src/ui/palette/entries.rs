@@ -8,13 +8,12 @@ use ade_host::window::SessionInfo;
 use gpui_kit::{App, SharedString};
 
 use super::model::{Act, Entry, GLOBAL, PROJECT, SESSION, action_group};
-use super::ports::{self, Ports};
-use super::{restart, triage};
+use super::triage;
 use crate::i18n::tr;
 use crate::ui::nav::{self, Go, Page, go};
 use crate::ui::navigation::is_scratch;
 use crate::ui::settings::sections;
-use crate::ui::{appearance, environments, keys, projects};
+use crate::ui::{appearance, composer, environments, files, keys, projects};
 
 const FIRST_PROJECT: &str = "Open a project first.";
 
@@ -34,6 +33,8 @@ pub struct Here<'a> {
     pub boring: Option<bool>,
     pub unread: bool,
     pub can_mark: bool,
+    /// The chat's composer can start its agent again.
+    pub restarts: bool,
     /// The title of the command for a window of the thread's own; None while it is off.
     pub pop_out: Option<&'static str>,
 }
@@ -104,11 +105,11 @@ pub fn entries(here: &Here, cx: &App) -> Vec<Entry> {
     });
     all.push(coordinator.keywords(&["crew", "tasks", "agents"]).reason(reason));
 
-    let review = restart::restart_for(chat.map(|chat| chat.id.as_str()), cx);
-    let reason = review.is_none().then_some("Connect an Agent CLI session first.");
+    let mine = chat.filter(|_| here.restarts).map(|chat| chat.id.clone());
+    let reason = mine.is_none().then_some("Connect an Agent CLI session first.");
     let again = Entry::does("action:restart-agent-session", SESSION, tr("Restart agent session", cx), move |window, cx| {
-        if let Some(review) = &review {
-            review(window, cx);
+        if let Some(id) = &mine {
+            composer::restart(id, window, cx);
         }
     });
     all.push(again.keywords(&["reload", "restart", "skills", "MCP", "plugins"]).reason(reason));
@@ -158,12 +159,12 @@ pub fn entries(here: &Here, cx: &App) -> Vec<Entry> {
     let forward = Entry::does("ports", ports, ports, move |window, cx| {
         // Another session came to the front meanwhile: the ports of this one are not what it says.
         if let Some((session, host)) = there.clone().filter(|(session, _)| nav::shown(window, cx).read(cx).session.as_ref() == Some(session)) {
-            ports::forwarded_ports(session, &host, None, window, cx);
+            files::forward_ports(session, &host, None, |url, window, cx| page(url)(window, cx), window, cx);
         }
     });
     all.push(forward.keywords(&["preview tunnel", "remote localhost"]).reason(reason));
     for port in here.ports.iter().flat_map(|ports| &ports.items) {
-        all.push(Entry::does(format!("forward:{}", port.port), ports, format!("Open localhost:{}", port.port), page(ports::address(*port))).description(remote.unwrap_or_default()));
+        all.push(Entry::does(format!("forward:{}", port.port), ports, format!("Open localhost:{}", port.port), page(files::ports::local(None, port.port, port.local))).description(remote.unwrap_or_default()));
     }
     for server in here.servers {
         let name = format!("localhost:{}", server.port);
@@ -211,7 +212,7 @@ mod tests {
         crate::host::tests::host(cx, |_| {});
         cx.update(|cx| {
             let chat = SessionInfo { remote_host: Some("box".into()), project: "/work/agent".into(), ..session("one") };
-            let ports = Ports { reason: None, items: vec![ports::Port { port: 3000, local: 5123 }] };
+            let ports = Ports { reason: None, items: vec![files::Port { port: 3000, local: 5123 }] };
             let all = entries(&Here { chat: Some(&chat), ports: Some(&ports), ..Here::default() }, cx);
             assert_eq!(["ade::QuickOpen", "ports", "ade::PopOutTab", "ade::ToggleThreadRead"].map(|id| reason(&all, id)), ["Choose a local project first.", "", "Enable separate thread windows in Settings.", "This session has no messages to mark unread."]);
             let forward = all.iter().find(|entry| entry.id == "forward:3000").unwrap();

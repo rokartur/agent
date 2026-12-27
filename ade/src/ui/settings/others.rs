@@ -6,7 +6,7 @@ use std::rc::Rc;
 use ade_host::thread::Transcript;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Empty, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, SharedString, Window, div, px};
 
 use super::Place;
 use super::layout::scroll_to_top;
@@ -14,6 +14,7 @@ use crate::ui::environments::client_access::ClientAccessSettings;
 use crate::ui::environments::external_mcp::ExternalMcpSettings;
 use crate::ui::environments::linked::LinkedHostsSettings;
 use crate::ui::environments::EnvironmentsSettings;
+use crate::ui::thread::details::items::{Items, customize};
 use crate::ui::unbuilt::note;
 use crate::ui::{diagnostics, providers, tools};
 
@@ -27,6 +28,7 @@ pub(super) fn page(place: &Place, window: &mut Window, cx: &mut App) -> AnyEleme
     match place.section.as_ref() {
         "browser" => crate::ui::browser::settings_page(place.project.is_some(), window, cx),
         "devices" => crate::ui::device::settings_page(window, cx),
+        "voice" => crate::ui::voice::settings_page(place.chat_project.as_deref(), window, cx),
         "connections" => {
             // A session starts on another computer in the chat's project.
             let project = place.chat_project.clone();
@@ -70,8 +72,9 @@ pub(super) fn project_scripts(_project: &str, _: &mut Window, cx: &mut App) -> A
 }
 
 /// The popover that picks and orders the items of the thread details (`thread-details-items.tsx`).
-pub(super) fn details_items(_: &mut Window, _: &mut App) -> AnyElement {
-    Empty.into_any_element()
+pub(super) fn details_items(window: &mut Window, cx: &mut App) -> AnyElement {
+    let items = window.use_keyed_state("details items", cx, |_, cx| Items::new(cx));
+    customize(&items, true, cx).into_any_element()
 }
 
 /// What a turn does at a provider's limit (`limit-recovery.tsx`).
@@ -101,6 +104,6 @@ pub(super) fn secret_source(input: &Entity<InputState>, window: &mut Window, cx:
 
 /// The stored rows of an archived session, read-only: `ThreadView` of `LiveThread::stored`, without rows that are pages,
 /// links that open nothing. None for a session without rows.
-pub(super) fn archived_conversation(_id: &str, _records: Rc<Transcript>, _: &mut Window, _: &mut App) -> Option<AnyElement> {
-    None
+pub(super) fn archived_conversation(id: &str, records: Rc<Transcript>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    crate::ui::thread::archived(id, records, window, cx)
 }

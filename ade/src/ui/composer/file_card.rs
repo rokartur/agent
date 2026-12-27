@@ -160,8 +160,15 @@ impl RenderOnce for FileCard {
         let content = text(div(), 400, 12., 15.).flex_1().min_w_0().child(title).children(self.description.map(|line| text(div(), 400, 12., 16.).mt(px(2.)).min_w_0().text_color(color).font_features(tabular()).truncate().child(line)));
         let ring = (self.open.is_some() && focus_visible(&focus, window)).then(|| focus_ring(corners, 1., 1., cx));
         let id = self.id.clone();
+        let state = match self.state {
+            State::Failed => "error",
+            State::Done => "done",
+            _ => "uploading",
+        };
         let card = div()
             .id(self.id)
+            .data("slot", "attachment")
+            .data("state", state)
             .relative()
             .flex()
             .flex_none()

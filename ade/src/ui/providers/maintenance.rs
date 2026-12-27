@@ -32,15 +32,16 @@ struct Options {
     locked: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-struct Release {
-    id: String,
-    package: String,
-    current: String,
-    latest: Option<String>,
+/// The CLI of an agent as the last check or update left it.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Release {
+    pub id: String,
+    pub package: String,
+    pub current: String,
+    pub latest: Option<String>,
     #[serde(default)]
-    updated: bool,
-    error: Option<String>,
+    pub updated: bool,
+    pub error: Option<String>,
 }
 
 impl Release {
@@ -104,6 +105,12 @@ impl Maintenance {
         cx.notify();
     }
 
+    /// What a check found, or with `updated` what an update of some of them left.
+    fn heard(&mut self, rows: Vec<Release>, updated: bool, cx: &mut Context<Maintenance>) {
+        let rows = if updated { merged(self.rows.as_deref().unwrap_or_default(), rows) } else { rows };
+        self.take(rows, cx);
+    }
+
     fn save(&mut self, change: impl FnOnce(&mut Value), cx: &mut Context<Maintenance>) {
         let Some(options) = self.options(cx) else { return };
         let mut request = json!({ "action": "save", "checks": options.checks, "automatic": options.automatic, "seconds": options.seconds });
@@ -150,11 +157,7 @@ impl Maintenance {
             let _ = this.update(cx, |this, cx| {
                 (this.running, this.asked) = (false, None);
                 match answer {
-                    Ok(rows) if updates => {
-                        let rows = merged(this.rows.as_deref().unwrap_or_default(), rows);
-                        this.take(rows, cx);
-                    }
-                    Ok(rows) => this.take(rows, cx),
+                    Ok(rows) => this.heard(rows, updates, cx),
                     Err(error) => this.problem = error.into(),
                 }
                 cx.notify();
@@ -243,6 +246,11 @@ fn read(kept: &Entity<Maintenance>, cx: &App) -> Result<Option<Options>, AnyElem
         (None, Some(error)) => Err(text(div(), 400, 14., 20.).id("maintenance-unread").role(Role::Alert).aria_label(error.clone()).child(error).into_any_element()),
         (options, _) => Ok(options),
     }
+}
+
+/// Keeps what "Update everything" found, or with `updated` what it installed.
+pub fn heard(rows: Vec<Release>, updated: bool, cx: &mut App) {
+    maintenance(cx).update(cx, |kept, cx| kept.heard(rows, updated, cx));
 }
 
 /// Whether the last check of the agents' own programs found a newer release that is not installed. Asks nothing.

@@ -135,6 +135,9 @@ pub trait Native {
     /// Ends the page's process, for the end to end tests.
     #[cfg(all(feature = "driver", target_os = "macos"))]
     fn crash(&self);
+    /// Its process, whether the inspector shows and the zoom the view gives it, for the end to end tests.
+    #[cfg(all(feature = "driver", target_os = "macos"))]
+    fn facts(&self) -> (i32, bool, f64);
     /// Turns the page's sound off or on, and says what it then is.
     fn mute(&self, muted: bool) -> Result<bool, String>;
     /// Shows the inspector.

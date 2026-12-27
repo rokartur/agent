@@ -517,6 +517,8 @@ impl Settings {
         let (lit, muted, chosen) = (look.accent, look.text_muted, at == self.index);
         let repo = profile(row).and_then(|[.., skill]| self.repos.get(&skill).cloned());
         text(plain_button(("setting", at), row.label.clone()), if chosen { 600 } else { 400 }, 14., 20.)
+            .data("row-index", at.to_string())
+            .data("aria-current", chosen)
             .track_focus(&focus)
             .disabled(busy)
             .flex()

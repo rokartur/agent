@@ -23,6 +23,7 @@ pub mod language_picker;
 pub mod layout;
 pub mod limits;
 pub mod line_keys;
+mod linked;
 pub mod markdown;
 pub mod mentions;
 pub mod menu_items;
@@ -44,7 +45,7 @@ pub mod secret_card;
 pub mod send;
 mod sending;
 mod shell_review;
-pub mod slots;
+mod side_question;
 pub mod stash;
 pub mod stash_drawer;
 pub mod tokens;
@@ -104,6 +105,14 @@ pub fn discard_draft(id: &str, window: &mut Window, cx: &mut App) {
             composer.field.update(cx, |field, cx| field.set("", window, cx));
         });
     }
+}
+
+/// Whether the composer of session `id` shows and can start its agent again: a server names the command for it, and any
+/// other agent but the terminal can.
+pub fn restarts(id: &str, window: &Window, cx: &mut App) -> bool {
+    let Some(composer) = view::shown(id, Some(window.window_handle().window_id()), cx) else { return false };
+    let facts = &composer.read(cx).facts;
+    if facts.state.served { facts.has("reload") } else { !facts.private() && facts.agent.first().is_none_or(|program| program != "terminal") }
 }
 
 /// Starts the agent of session `id` again. False when its composer does not show.

@@ -12,13 +12,13 @@ use gpui_kit::{AnyElement, App, Entity, FocusHandle, Focusable as _, Role, Share
 use super::Account as Mode;
 use super::accounts::{Account, Accounts, Login, change};
 use super::parts::{keys, mask, status, typed};
-use super::terminal;
 use crate::host;
 use crate::look::{look, text};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Header, body};
 use crate::ui::kit::input::Input;
 use crate::ui::settings::forms::Draft;
+use crate::ui::terminal::sign_in;
 
 #[derive(Clone, Default)]
 enum Step {
@@ -153,7 +153,7 @@ fn other(device: &Entity<Device>, close: Closed, closed: Closed, window: &mut Wi
                         })
                         .detach();
                     };
-                    terminal::open(command, ended, window, cx);
+                    sign_in(command, ended, window, cx);
                 }
                 Err(error) => device.update(cx, |device, cx| {
                     device.error = error.into();

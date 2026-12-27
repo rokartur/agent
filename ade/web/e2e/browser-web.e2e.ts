@@ -18,6 +18,7 @@ import {
   openBrowser,
   removeHome,
   serve,
+  UNDER_POPUP,
 } from "./browser-helpers";
 
 const page = (title: string, body = "") => `<!doctype html><title>${title}</title><h1>${title}</h1>${body}`;
@@ -250,7 +251,7 @@ test("under the device toolbar the page lays out at the size asked, whatever roo
       await preset.click();
       const phone = app.page.getByRole("option", { name: /^iPhone SE/ });
       await expect(phone).toContainText("375 × 667");
-      await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe("hidden");
+      await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe(UNDER_POPUP);
       await phone.click();
       await expect(tab).toHaveAttribute("data-browser-device", "375x667");
       await expect.poll(inner).toEqual([375, 667]);
@@ -296,7 +297,7 @@ test("under the device toolbar the page lays out at the size asked, whatever roo
       await preset.click();
       // CEF paints the native guest above the DOM. An option can be in the accessibility tree
       // before the guest has yielded the area below the toolbar to the popup.
-      await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe("hidden");
+      await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe(UNDER_POPUP);
       await app.page.getByRole("option", { name: /^iPad Pro/ }).click();
       await expect(tab).toHaveAttribute("data-browser-device", "1024x1366");
       await expect.poll(inner).toEqual([1024, 1366]);
@@ -353,7 +354,7 @@ test("a page whose process ends starts again by itself, and after the third time
       await toolbar.getByRole("combobox", { name: "Browser device preset" }).click();
       const phone = app.page.getByRole("option", { name: /^iPhone SE/ });
       await expect(phone).toContainText("375 × 667");
-      await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe("hidden");
+      await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe(UNDER_POPUP);
       await phone.click();
       await expect(phone).toHaveCount(0);
       const inner = () => (pages.evaluate(url, "[innerWidth, innerHeight]") as Promise<number[]>).catch(() => []);

@@ -4,7 +4,7 @@
 
 use ade_host::client_access::{self, QueuedMessage};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Render, Role, SharedString, Subscription, Window, div, px};
+use gpui_kit::{App, Context, Render, Role, SharedString, Subscription, Window, div, px};
 
 use crate::host;
 use crate::i18n::{tr, tr_with};
@@ -35,6 +35,11 @@ impl HostQueue {
             }
         });
         HostQueue { session, messages, error: SharedString::default(), _heard: [watch, changed] }
+    }
+
+    /// Whether a message waits, for the place it stands in.
+    pub fn waits(&self, cx: &App) -> bool {
+        self.messages.data(cx).is_some_and(|messages| !messages.is_empty())
     }
 
     fn act(&mut self, id: String, sends: bool, cx: &mut Context<Self>) {

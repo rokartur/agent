@@ -15,7 +15,7 @@ mod identity;
 mod layout;
 mod layout_editor;
 mod list;
-mod marks;
+pub mod marks;
 mod menu;
 mod menus;
 mod model;
@@ -47,6 +47,7 @@ use serde_json::Value;
 
 use self::facts::{Facts, Keep, core_view, has_filter};
 pub use self::layout_editor::LayoutEditor;
+pub use self::marks::status_glyph;
 use self::model::{Asked, Checkout, Dragged, Item, partition, threads};
 use self::prefs::Prefs;
 pub use self::settings::{Navigation, Part, Rows};
@@ -183,6 +184,12 @@ struct Timers {
 struct Sidebars(HashMap<WindowId, WeakEntity<Sidebar>>);
 
 impl Global for Sidebars {}
+
+/// The thread below `id` in the list of the window, for a message sent with "and go to the next".
+pub fn next_after(id: &str, window: &Window, cx: &App) -> Option<String> {
+    let sidebar = cx.try_global::<Sidebars>()?.0.get(&window.window_handle().window_id())?.upgrade()?;
+    sidebar.read(cx).after(id, cx)
+}
 
 const REPOSITORIES: &str = "sidebar-repositories";
 const GENERATORS: &str = "text-generators";

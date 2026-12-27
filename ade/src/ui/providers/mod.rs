@@ -13,7 +13,6 @@ mod detail;
 mod device;
 mod failover;
 mod forms;
-pub mod goals;
 mod grok;
 mod history;
 pub mod maintenance;
@@ -27,7 +26,6 @@ mod recovery;
 mod registry;
 pub mod secrets;
 pub mod session_accounts;
-mod terminal;
 
 use std::rc::Rc;
 
@@ -42,7 +40,6 @@ pub use detail::mark;
 pub use maintenance::update_known;
 pub use mcp::{card as mcp_sign_in_card, sign_in as mcp_sign_in};
 pub use recovery::settings as limit_recovery;
-pub use terminal::open as auth_terminal;
 
 use crate::host;
 use crate::query;

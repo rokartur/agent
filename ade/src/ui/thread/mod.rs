@@ -14,6 +14,7 @@ pub mod calls;
 pub mod card;
 mod cards;
 pub mod children;
+mod clone;
 mod controls;
 pub mod conversation;
 pub mod details;
@@ -32,7 +33,7 @@ mod now;
 pub mod permission;
 pub mod plugins;
 mod prompt_link;
-mod prose;
+pub mod prose;
 mod rail;
 pub mod reply;
 mod rewind;
@@ -42,7 +43,6 @@ pub mod shown;
 pub mod session;
 pub mod side;
 mod side_head;
-mod slots;
 pub mod speech;
 mod subagents;
 pub mod times;
@@ -63,6 +63,20 @@ pub fn close_side(session: String, _: &mut Window, cx: &mut App) {
 /// `element` with the card of a session that opens over it after a rest of the pointer (`SessionHover`).
 pub fn hover_card(element: impl IntoElement, session: &ade_host::window::SessionInfo, _: &mut Window, _: &mut App) -> AnyElement {
     card::hovered("session-hover", element, card::of(session))
+}
+
+/// The conversation of an archived session, read-only: its links open nothing. None for a session without rows.
+pub fn archived(id: &str, records: std::rc::Rc<ade_host::thread::Transcript>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let key = gpui_kit::SharedString::from(format!("archived {id}"));
+    let shown = window.use_keyed_state(key, cx, |window, cx| {
+        let conversation = conversation::stored(id, &records, cx);
+        let mut transcript = transcript::Transcript::new(conversation, window, cx);
+        (transcript.tool_calls, transcript.on_link) = (records.tool_calls, std::rc::Rc::new(|_, _, _, _| {}));
+        transcript.sync(cx);
+        transcript
+    });
+    let any = !shown.read(cx).conversation.read(cx).rows().is_empty();
+    any.then(|| shown.into_any_element())
 }
 
 #[cfg(test)]

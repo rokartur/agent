@@ -8,7 +8,6 @@ use ade_host::window::SessionInfo;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, ElementId, Render, Subscription, Task, Window, div, px};
 
-use super::slots;
 use crate::look::{look, text};
 use crate::query::{self, Held};
 use crate::ui::kit::hover_card::HoverCard;
@@ -94,7 +93,7 @@ impl Render for SessionCard {
         // Never the checks of another branch.
         let request = self.request.as_ref().and_then(|(_, held, _)| held.data(cx)).filter(|card| card.branch == branch).and_then(|card| Some((card.pr?, card.checks.clone().unwrap_or_default())));
         let reply = self.reply.data(cx).map(|reply| reply.replace('`', "")).filter(|reply| !reply.is_empty());
-        let glyph = self.of.status.and_then(|status| slots::status_glyph(status, cx));
+        let glyph = self.of.status.map(|status| crate::ui::sidebar::status_glyph(status, cx));
         div()
             .flex()
             .data("card", &self.of.id)
