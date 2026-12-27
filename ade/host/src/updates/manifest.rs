@@ -16,7 +16,7 @@
 //! The header line separates it from the `ade.sig` message of 0.1.138 and older (`version`, NUL, exe), so one signature
 //! cannot be replayed as the other.
 //!
-//! The release job writes both files with `scripts/sign-tauri-update.py`, which package-tauri.sh runs, and checks the
+//! The release job writes both files with `scripts/sign-update.py`, which package.sh runs, and checks the
 //! archive with it as this module checks the folder before the package is uploaded.
 
 use std::collections::BTreeMap;
@@ -35,7 +35,7 @@ const HEADER: &str = "agent-update-manifest 1";
 const MAX_FILES: usize = 10_000;
 
 /// The public half, base64, of the Ed25519 key in the release job's `ADE_WINDOWS_SIGNING_KEY` secret (ADR 0007).
-/// `scripts/sign-tauri-update.py` reads it from this line and signs with no other key, so the line keeps this form.
+/// `scripts/sign-update.py` reads it from this line and signs with no other key, so the line keeps this form.
 pub const RELEASE_KEY: &str = "n2zNuSqEOQd5Gu/VoIfTiwj7MUd36P7nW1sUSpPBNEI=";
 
 /// An Ed25519 public key, 32 bytes.
@@ -302,10 +302,10 @@ pub mod tests {
         assert_eq!(render(&parsed), format!("{head}file {digest} 12 locales/name with space.pak\n"));
     }
 
-    /// The release job's own signer, `scripts/sign-tauri-update.py`, run as package-tauri.sh runs it, against Agent's check:
+    /// The release job's own signer, `scripts/sign-update.py`, run as package.sh runs it, against Agent's check:
     /// one format, one key. The script in the repository signs with RELEASE_KEY alone, so it refuses a test key; a copy in a
     /// tree whose manifest.rs trusts the test key signs with it. Its byte-for-byte match with OpenSSL is
-    /// sign-tauri-update_test.py's. `ADE_UPDATES_PYTHON` names a Python 3.9 or later, `python3` by default.
+    /// sign-update_test.py's. `ADE_UPDATES_PYTHON` names a Python 3.9 or later, `python3` by default.
     #[cfg(unix)]
     #[test]
     fn a_folder_signed_by_the_release_script_passes() {
@@ -332,7 +332,7 @@ pub mod tests {
         let engine = base64::engine::general_purpose::STANDARD;
 
         // The script reads the key Agent trusts from this file.
-        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/sign-tauri-update.py");
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/sign-update.py");
         let printed = run(&repository, &["release-key"], b"");
         assert!(printed.status.success(), "{}", text(&printed.stderr));
         assert_eq!(text(&printed.stdout).trim(), RELEASE_KEY);
@@ -346,10 +346,10 @@ pub mod tests {
         let tree = std::env::temp_dir().join(format!("ade-updates-script-tree-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tree);
         std::fs::create_dir_all(tree.join("scripts")).unwrap();
-        std::fs::create_dir_all(tree.join("tauri/src/updates")).unwrap();
-        let script = tree.join("scripts/sign-tauri-update.py");
+        std::fs::create_dir_all(tree.join("host/src/updates")).unwrap();
+        let script = tree.join("scripts/sign-update.py");
         std::fs::copy(&repository, &script).unwrap();
-        std::fs::write(tree.join("tauri/src/updates/manifest.rs"), format!("pub const RELEASE_KEY: &str = \"{}\";\n", engine.encode(&key.0))).unwrap();
+        std::fs::write(tree.join("host/src/updates/manifest.rs"), format!("pub const RELEASE_KEY: &str = \"{}\";\n", engine.encode(&key.0))).unwrap();
 
         let dir = folder("script");
         std::fs::write(dir.join("locales/name with space.pak"), b"spaced").unwrap();

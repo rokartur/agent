@@ -3,8 +3,8 @@
 <plist version="1.0">
 <dict>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>ADE records your voice while you dictate a prompt.</string>
+	<string>Agent records your voice only while you dictate or record audio.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>ADE turns your dictation into prompt text.</string>
+	<string>Agent turns your dictation into text on this Mac.</string>
 </dict>
 </plist>
