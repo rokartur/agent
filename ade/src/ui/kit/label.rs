@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, LineLayout, Pixels, ShapedLine, SharedString,
-    Style, TextStyle, WhiteSpace, Window, point, px, size,
+    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, LineLayout, Pixels, ShapedLine, SharedString, Style, TextStyle, WhiteSpace, Window, point,
+    px, size,
 };
 
 pub struct Label {
@@ -16,16 +16,23 @@ pub struct Label {
     /// In em.
     tracking: f32,
     balance: bool,
+    anywhere: bool,
     lines: Rc<RefCell<Vec<Range<usize>>>>,
 }
 
 impl Label {
     pub fn new(text: impl Into<SharedString>) -> Label {
-        Label { text: text.into(), tracking: 0., balance: false, lines: Rc::default() }
+        Label { text: text.into(), tracking: 0., balance: false, anywhere: false, lines: Rc::default() }
     }
 
     pub fn tracking(mut self, em: f32) -> Label {
         self.tracking = em;
+        self
+    }
+
+    /// A line may end between any two characters, `break-all`.
+    pub fn anywhere(mut self, anywhere: bool) -> Label {
+        self.anywhere = anywhere;
         self
     }
 
@@ -52,10 +59,14 @@ pub fn shape(text: SharedString, tracking: f32, style: &TextStyle, window: &Wind
             }
             run.glyphs = glyphs.into_iter().collect();
         }
-        *line =
-            Arc::new(LineLayout { font_size: line.font_size, width: line.width + step * count, ascent: line.ascent, descent: line.descent, runs, len: line.len });
+        *line = Arc::new(LineLayout { font_size: line.font_size, width: line.width + step * count, ascent: line.ascent, descent: line.descent, runs, len: line.len });
     }
     line
+}
+
+/// The height of a line, in Blink's 1/64 px: the engine's own is in whole px.
+fn line_height(style: &TextStyle, window: &Window) -> Pixels {
+    px((f32::from(style.line_height.to_pixels(style.font_size, window.rem_size())) * 64.).floor() / 64.)
 }
 
 /// How wide `text` is in one line.
@@ -64,7 +75,7 @@ pub fn width(text: impl Into<SharedString>, tracking: f32, style: &TextStyle, wi
 }
 
 /// Where a line may end, and where the next then begins: around the spaces, and at either side of a CJK character.
-fn breaks(text: &str) -> Vec<(usize, usize)> {
+fn breaks(text: &str, anywhere: bool) -> Vec<(usize, usize)> {
     let wide = |char: char| matches!(char, '\u{2e80}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ff60}');
     let closing = |char: char| "、。，．！？：；）」』】〉》".contains(char);
     let mut breaks = Vec::new();
@@ -74,7 +85,7 @@ fn breaks(text: &str) -> Vec<(usize, usize)> {
         let Some(&(_, after)) = chars.peek() else { break };
         if char == ' ' && after != ' ' {
             breaks.push((text[..next].trim_end_matches(' ').len(), next));
-        } else if after != ' ' && !closing(after) && (wide(char) || wide(after) || char == '-' && after.is_alphabetic()) {
+        } else if after != ' ' && !closing(after) && (anywhere || wide(char) || wide(after) || char == '-' && after.is_alphabetic()) {
             breaks.push((next, next));
         }
     }
@@ -100,8 +111,8 @@ fn wrap(breaks: &[(usize, usize)], line: &LineLayout, room: Pixels) -> Vec<Range
 }
 
 /// The lines in `room`; with `balance` in the narrowest room that takes no more of them, for up to six, as in Chromium.
-fn lines(text: &str, line: &LineLayout, room: Pixels, balance: bool) -> Vec<Range<usize>> {
-    let breaks = breaks(text);
+fn lines(text: &str, line: &LineLayout, room: Pixels, balance: bool, anywhere: bool) -> Vec<Range<usize>> {
+    let breaks = breaks(text, anywhere);
     // Widths add up in floats: the text's own width must fit it.
     let slack = px(0.02);
     let lines = wrap(&breaks, line, room + slack);
@@ -133,6 +144,7 @@ impl Element for Label {
     fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, _: &mut App) -> (LayoutId, TextStyle) {
         let style = window.text_style();
         let (text, tracking, balance, state, of) = (self.text.clone(), self.tracking, self.balance, self.lines.clone(), style.clone());
+        let anywhere = self.anywhere;
         let layout = window.request_measured_layout(Style::default(), move |known, available, window, _| {
             let whole = shape(text.clone(), tracking, &of, window);
             let room = match (of.white_space, known.width, available.width) {
@@ -140,9 +152,9 @@ impl Element for Label {
                 (_, Some(width), _) | (_, None, AvailableSpace::Definite(width)) => width,
                 (_, None, AvailableSpace::MinContent) => px(0.),
             };
-            let lines = lines(&text, &whole, room, balance);
+            let lines = lines(&text, &whole, room, balance, anywhere);
             let width = lines.iter().map(|range| whole.x_for_index(range.end) - whole.x_for_index(range.start)).max().unwrap_or_default();
-            let height = of.line_height_in_pixels(window.rem_size()) * lines.len() as f32;
+            let height = line_height(&of, window) * lines.len() as f32;
             *state.borrow_mut() = lines;
             // Blink lays out in 1/64 px.
             size(known.width.unwrap_or(px((f32::from(width) * 64.).ceil() / 64.)), known.height.unwrap_or(height))
@@ -152,19 +164,10 @@ impl Element for Label {
 
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut TextStyle, _: &mut Window, _: &mut App) {}
 
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        style: &mut TextStyle,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, style: &mut TextStyle, _: &mut (), window: &mut Window, cx: &mut App) {
         // The color may have moved since the layout, with a hover or on its way to a new one.
         style.color = window.text_style().color;
-        let height = style.line_height_in_pixels(window.rem_size());
+        let height = line_height(style, window);
         for (index, range) in self.lines.borrow().iter().enumerate() {
             let line = shape(SharedString::from(self.text[range.clone()].to_owned()), self.tracking, style, window);
             let origin = bounds.origin + point(px(0.), height * index as f32);
@@ -200,7 +203,7 @@ mod tests {
 
     fn words(text: &str) -> Vec<&str> {
         let mut start = 0;
-        breaks(text)
+        breaks(text, false)
             .into_iter()
             .map(|(end, next)| {
                 let word = &text[start..end];
@@ -213,6 +216,7 @@ mod tests {
     #[test]
     fn breaks_between_words() {
         assert_eq!(words("No activity  yet"), ["No", "activity", "yet"]);
+        assert_eq!(breaks("a/b", true), [(1, 1), (2, 2), (3, 3)]);
         assert_eq!(words("a well-known 1-2"), ["a", "well-", "known", "1-2"]);
         assert_eq!(words("没有活动。好"), ["没", "有", "活", "动。", "好"]);
     }

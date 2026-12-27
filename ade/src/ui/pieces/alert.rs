@@ -5,11 +5,7 @@ use crate::ui::kit::alert::{Alert, Tone};
 use crate::ui::kit::button::{Button, Size, Variant};
 
 pub fn page(_: &mut Window, _: &mut App) -> AnyElement {
-    let alert = |id: &'static str, tone| {
-        Alert::new(id, tone)
-            .title("Nothing was changed")
-            .description("Changes that write it are refused until it is fixed, so nothing in it is lost.")
-    };
+    let alert = |id: &'static str, tone| Alert::new(id, tone).title("Nothing was changed").description("Changes that write it are refused until it is fixed, so nothing in it is lost.");
     div()
         .flex()
         .flex_col()
@@ -23,9 +19,7 @@ pub fn page(_: &mut Window, _: &mut App) -> AnyElement {
         .child(
             Alert::new("device", Tone::Danger)
                 .title("The device did not answer")
-                .description(
-                    "It was asked to start and has not said that it did for more than two minutes, so this window stopped waiting. Try to start it again.",
-                )
+                .description("It was asked to start and has not said that it did for more than two minutes, so this window stopped waiting. Try to start it again.")
                 .on_dismiss("Dismiss device error", |_, _| {}),
         )
         .into_any_element()
