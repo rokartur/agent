@@ -49,6 +49,8 @@ pub struct Item {
     danger: bool,
     disabled: bool,
     checked: Option<bool>,
+    /// It is one of a group of which one is on.
+    one_of: bool,
     value: Option<SharedString>,
     stays: bool,
     select: Option<Select>,
@@ -66,6 +68,7 @@ impl Item {
             danger: false,
             disabled: false,
             checked: None,
+            one_of: false,
             value: None,
             stays: false,
             select: None,
@@ -106,6 +109,12 @@ impl Item {
         self
     }
 
+    /// One of a group of which only one is on (`DropdownMenuRadioItem`).
+    pub fn chosen(mut self, chosen: bool) -> Item {
+        self.one_of = true;
+        self.checked(chosen)
+    }
+
     /// What it stands for where a menu chooses a value: the end to end tests find it by that.
     pub fn value(mut self, value: impl Into<SharedString>) -> Item {
         self.value = Some(value.into());
@@ -140,6 +149,7 @@ impl Styled for Item {
 enum Row {
     Item(Item),
     Submenu(Item, Build),
+    Beside(Item, Item, Build),
     Label(SharedString),
     Separator,
     Other(AnyElement),
@@ -170,6 +180,13 @@ impl Items {
     /// it or the right arrow opens the other menu.
     pub fn submenu(mut self, item: Item, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static) -> Items {
         self.rows.push(Row::Submenu(item, Rc::new(content)));
+        self
+    }
+
+    /// A row and beside it on its line another, only a chevron, that opens a menu of its own. The name of the second is
+    /// what a screen reader says.
+    pub fn beside(mut self, item: Item, opener: Item, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static) -> Items {
+        self.rows.push(Row::Beside(item, opener.gap(px(0.)).pr(px(12.)).child(div()), Rc::new(content)));
         self
     }
 
@@ -312,6 +329,8 @@ impl Level {
 pub(super) struct Tree {
     popup: WeakEntity<Popup>,
     dress: Dress,
+    /// What a screen reader calls the menu, where it is not named by what opens it.
+    pub name: Option<SharedString>,
     session: usize,
     levels: Vec<Level>,
     /// The depth that has the keyboard.
@@ -328,14 +347,14 @@ const REST: Duration = Duration::from_millis(100);
 
 impl Tree {
     pub fn new(popup: &Entity<Popup>, dress: Dress) -> Tree {
-        Tree { popup: popup.downgrade(), dress, session: 0, levels: Vec::new(), active: 0, typing: Typing::default(), waits: None, safe: None, pointer: Point::default() }
+        Tree { popup: popup.downgrade(), dress, name: None, session: 0, levels: Vec::new(), active: 0, typing: Typing::default(), waits: None, safe: None, pointer: Point::default() }
     }
 
     /// Starts over when the menu opened again since the last frame.
     pub fn follow(tree: &Entity<Tree>, popup: &Entity<Popup>, cx: &mut App) {
         let (session, start) = (popup.read(cx).session, popup.read(cx).start);
         if tree.read(cx).session != session {
-            tree.update(cx, |tree, _| *tree = Tree { session, levels: vec![Level::new(start)], ..Tree::new(popup, tree.dress) });
+            tree.update(cx, |tree, _| *tree = Tree { session, name: tree.name.take(), levels: vec![Level::new(start)], ..Tree::new(popup, tree.dress) });
         }
         let weak = tree.downgrade();
         let key = move |stroke: &Keystroke, window: &mut Window, cx: &mut App| weak.upgrade().is_some_and(|tree| Tree::key(&tree, stroke, window, cx));
@@ -576,11 +595,12 @@ impl Tree {
 pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: Bounds<Pixels>, opacity: f32, window: &mut Window, cx: &mut App) -> AnyElement {
     let Items { rows, style } = content(Items::new(), window, cx);
     let dress = tree.read(cx).dress;
-    let learned = rows.iter().enumerate().filter_map(|(child, row)| match row {
-        Row::Item(item) | Row::Submenu(item, _) => {
-            Some(Does { name: item.name.clone(), disabled: item.disabled, submenu: matches!(row, Row::Submenu(..)), stays: item.stays, select: item.select.clone(), child })
-        }
-        _ => None,
+    let does = |item: &Item, submenu: bool, child: usize| Does { name: item.name.clone(), disabled: item.disabled, submenu, stays: item.stays, select: item.select.clone(), child };
+    let learned = rows.iter().enumerate().flat_map(|(child, row)| match row {
+        Row::Item(item) => vec![does(item, false, child)],
+        Row::Submenu(item, _) => vec![does(item, true, child)],
+        Row::Beside(item, opener, _) => vec![does(item, false, child), does(opener, true, child)],
+        _ => Vec::new(),
     });
     let learned = learned.collect();
     tree.update(cx, |tree, cx| tree.learn(depth, learned, window, cx));
@@ -593,9 +613,11 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
         Dress::Dropdown => (px(192.), 4., raised()),
         Dress::Context => (px(208.), 5., floating()),
     };
+    let name = tree.read(cx).name.clone().filter(|_| depth == 0);
     let mut surface = text(popup(cx), 400, 14., 20.)
         .id(("menu", depth))
         .role(Role::Menu)
+        .when_some(name, |surface, name| surface.aria_label(name))
         .key_context("Menu")
         .flex()
         .flex_col()
@@ -625,6 +647,11 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
             Row::Submenu(item, content) => {
                 index += 1;
                 draw(tree, depth, index - 1, item, Some(content), cx)
+            }
+            Row::Beside(item, opener, content) => {
+                index += 2;
+                let item = div().flex_1().min_w_0().child(draw(tree, depth, index - 2, item, None, cx));
+                div().relative().flex().flex_none().items_center().child(item).child(draw(tree, depth, index - 1, opener, Some(content), cx)).into_any_element()
             }
             Row::Label(label) => text(div(), 400, 12., 16.).flex_none().px(px(8.)).pt(px(6.)).pb(px(4.)).text_color(muted).child(label).into_any_element(),
             Row::Separator => div().flex_none().mx(px(-4.)).my(px(4.)).h(px(1.)).bg(line).into_any_element(),
@@ -673,6 +700,7 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
     let mut row = div()
         .id(("row", index))
         .role(match item.checked {
+            Some(_) if menu && item.one_of => Role::MenuItemRadio,
             Some(_) if menu => Role::MenuItemCheckBox,
             _ => Role::MenuItem,
         })

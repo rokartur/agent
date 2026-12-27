@@ -251,7 +251,7 @@ fn width_of(words: &SharedString, size: f32, weight: f32, window: &Window) -> Pi
 }
 
 fn strong(words: SharedString) -> Div {
-    div().font_weight(FontWeight::BOLD).child(plain(words))
+    div().data("tag", "strong").font_weight(FontWeight::BOLD).child(plain(words))
 }
 
 pub fn draw(node: &Node, window: &mut Window, cx: &mut App) -> AnyElement {

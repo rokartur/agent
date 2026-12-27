@@ -105,6 +105,13 @@ async fn a_task_is_written_in_its_form_and_paused_in_its_row(cx: &mut TestAppCon
     // A change made elsewhere shows by itself.
     ade_host::shell::task::block_on(automation_task_enable(app.clone(), tasks[0].task.id.clone(), true)).unwrap();
     until(window, cx, |window, _| window.find(("enabled", 0_usize)).checked() == Some(true));
+    // The list of what starts a task opens over the form with a prompt being written.
+    act(window, cx, |window, cx| window.click("new-task", cx));
+    act(window, cx, |window, cx| fill("Prompt", "Look at {{body.ref}}", window, cx));
+    act(window, cx, |window, cx| window.click("kind", cx));
+    until(window, cx, |window, _| window.try_find(("option", 4_usize)).is_some());
+    act(window, cx, |window, cx| window.click(("option", 4_usize), cx));
+    until(window, cx, |window, _| window.find("kind").value() == Some("Webhook"));
 }
 
 /// Answers for the Workflows page, which it then finds under their keys.

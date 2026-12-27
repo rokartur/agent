@@ -441,9 +441,9 @@ impl SettingsPage {
         let back = parent.map(|parent| {
             let label = tr_with("Back to {section}", &[("section", &tr(&parent.title, cx))], cx);
             let (parent, row) = (parent.id.clone(), self.openers.get(&section.id).cloned().unwrap_or_else(|| section.id.clone()));
-            header_button("back", "arrow-left", label, window, cx).on_click(cx.listener(move |page, _, window, cx| page.open(parent.clone(), row.clone(), window, cx)))
+            header_button("back", "arrow-left", label, window, cx).data("class", "settings-close").on_click(cx.listener(move |page, _, window, cx| page.open(parent.clone(), row.clone(), window, cx)))
         });
-        let done = header_button("done", "x", tr("Done (Esc)", cx), window, cx).accessibility_label(tr("Done", cx)).on_click(|_, window, cx| go(Go::Panes, window, cx));
+        let done = header_button("done", "x", tr("Done (Esc)", cx), window, cx).accessibility_label(tr("Done", cx)).data("class", "settings-close").on_click(|_, window, cx| go(Go::Panes, window, cx));
         let restore = (section.id == GENERAL).then(|| body::restore_defaults(window, cx));
         let (border, muted, strong) = (look(cx).border, look(cx).text_muted, look(cx).foreground);
         let gap = if frame.inset == 16. { 12. } else { 8. };

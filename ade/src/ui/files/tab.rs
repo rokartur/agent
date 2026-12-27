@@ -727,7 +727,8 @@ impl Files {
             let browse = Tool::new("browse", "globe", "Open file in preview browser", cx).small();
             tools.push(browse.on_click(move |_, window, cx| go(Go::FileTab { owner: owner.clone(), file: file.clone(), document: true }, window, cx)).into_any_element());
         }
-        if ok && own != Kind::Pdf
+        if ok
+            && own != Kind::Pdf
             && let Some(stat) = stat
         {
             tools.push(Download::button(&self.download, stat.path.clone(), cx));
@@ -762,9 +763,7 @@ impl Files {
             Content::Preview(view) => view.view().into_any_element(),
             Content::None => {
                 let note = match opened.route {
-                    Some(Route::TooLarge) => {
-                        failure(tr_with("{path} is over 256 MiB, too large to preview here. Open it in an editor or reveal it.", &[("path", &opened.file.path)], cx), cx)
-                    }
+                    Some(Route::TooLarge) => failure(tr_with("{path} is over 256 MiB, too large to preview here. Open it in an editor or reveal it.", &[("path", &opened.file.path)], cx), cx),
                     _ => waiting(tr("Loading…", cx), cx),
                 };
                 div().size_full().track_focus(&opened.focus).child(note).into_any_element()
@@ -961,12 +960,21 @@ mod tests {
     #[test]
     fn a_file_gets_the_view_of_its_kind() {
         let route = |path, size, binary, rendered| Route::of(path, size, binary, rendered);
-        assert_eq!([route("a.png", 1, true, false), route("a.mp4", 1, true, false), route("a.pdf", 1, true, false), route("a.woff2", 1, true, false)], [Route::Image, Route::Media, Route::Pdf, Route::Font]);
+        assert_eq!(
+            [route("a.png", 1, true, false), route("a.mp4", 1, true, false), route("a.pdf", 1, true, false), route("a.woff2", 1, true, false)],
+            [Route::Image, Route::Media, Route::Pdf, Route::Font]
+        );
         assert_eq!([route("a.zip", 1, true, false), route("a.docx", 1, true, false), route("a.db", 1, true, false)], [Route::Archive, Route::Document, Route::Database]);
         assert_eq!([route("a.ipynb", 1, false, false), route("a.ipynb", 1, true, false)], [Route::Notebook, Route::Hex]);
         assert_eq!([route("a.md", 1, false, true), route("a.md", 1, false, false), route("a.md", 1, true, false)], [Route::Markdown, Route::Editor, Route::Hex]);
-        assert_eq!([route("a.html", 1, false, true), route("a.mmd", 1, false, true), route("a.csv", 1, false, true), route("a.csv", 1, false, false)], [Route::Html, Route::Mermaid, Route::Table, Route::Editor]);
-        assert_eq!([route("a.rs", EDITOR_LIMIT, false, false), route("a.rs", EDITOR_LIMIT + 1, false, false), route("a.rs", LARGE_TEXT_MAX + 1, false, false)], [Route::Editor, Route::Text, Route::TooLarge]);
+        assert_eq!(
+            [route("a.html", 1, false, true), route("a.mmd", 1, false, true), route("a.csv", 1, false, true), route("a.csv", 1, false, false)],
+            [Route::Html, Route::Mermaid, Route::Table, Route::Editor]
+        );
+        assert_eq!(
+            [route("a.rs", EDITOR_LIMIT, false, false), route("a.rs", EDITOR_LIMIT + 1, false, false), route("a.rs", LARGE_TEXT_MAX + 1, false, false)],
+            [Route::Editor, Route::Text, Route::TooLarge]
+        );
         assert!(Route::Media.keeps() && !Route::Image.keeps());
     }
 }

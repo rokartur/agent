@@ -568,7 +568,7 @@ impl Workspace {
             }))
             .child(icon(tab_icon(tab), 14.).flex_none())
             .when(status.working, |chip| chip.child(div().id("working").role(Role::Image).aria_label(tr("Agent working", cx)).flex_none().size(px(8.)).rounded_full().bg(accent)))
-            .child(div().min_w_0().truncate().child(label.clone()))
+            .child(div().data("tag", "span").data("class", "truncate").min_w_0().truncate().child(label.clone()))
             .when(status.audible, |chip| chip.child(self.mute_button(keyed, label, status.muted, cx)))
             .children(ring);
         let chip = match tip {

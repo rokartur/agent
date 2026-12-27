@@ -151,10 +151,12 @@ test("any attachment is opened or saved from its menu, and a file that could run
     await menu(name).getByRole("menuitem", { name: item, exact: true }).click();
     await expect(menu(name)).toHaveCount(0);
   };
-  const items = (name: string) =>
-    menu(name)
+  const items = async (name: string) => {
+    await expect(menu(name)).toBeVisible();
+    return menu(name)
       .getByRole("menuitem")
       .evaluateAll((rows) => rows.map((row) => row.textContent?.trim()));
+  };
 
   // A file with no preview is its name; its menu has no picture to copy. A picture's menu has.
   await attachment("notes.txt").click({ button: "right" });
@@ -238,7 +240,8 @@ test("the attachment commands serve the store's own files and nothing else", asy
   const text = await page.evaluate(async (path) => {
     type Tauri = { __TAURI_INTERNALS__: { invoke: (command: string, args: unknown) => Promise<ArrayBuffer> } };
     const bytes = await (window as unknown as Tauri).__TAURI_INTERNALS__.invoke("media_attachment", { path });
-    return new TextDecoder().decode(bytes);
+    // The driver's answers are JSON, where bytes are numbers.
+    return new TextDecoder().decode(new Uint8Array(bytes));
   }, notes);
   expect(text).toBe("made-up notes\n");
   await invoke(page, "media_open", { path: notes });

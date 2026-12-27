@@ -96,7 +96,11 @@ const files = (...presses: string[]): Scene => ({
       else if (role === "word") await page.mouse.dblclick(...(name.split(",").map(Number) as [number, number]));
       else if (role === "keys") await page.keyboard.press(name);
       else if (role === "type") await page.keyboard.type(name);
-      else await page.getByRole(role as "button", { name }).first().click();
+      else
+        await page
+          .getByRole(role as "button", { name })
+          .first()
+          .click();
       await page.waitForTimeout(900);
     }
   },

@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, freeCliKeys, invoke, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
 import { png, pngSize } from "./media-fixtures";
-import { caretTo, heard, paste as pasteInto, selected, sizeOf } from "./reading";
+import { caretTo, heard, paste as pasteInto, selected, sizeOf, toTop } from "./reading";
 import { systemDrop } from "./system-drop";
 import type { Page as Native } from "./gpui/page";
 import type { Page } from "@playwright/test";
@@ -434,9 +434,10 @@ test("CHAT-19: Stop during cold launch holds the next prompt until Resume", asyn
   await expect(thread.getByRole("list", { name: "Queued messages" })).toHaveText(/next/);
   await expect(thread.locator('[data-row="user"]')).toHaveText([/hold/]);
   await resume.click();
-  await expect(thread.locator('[data-row="user"]')).toHaveText([/hold/, /next/]);
   await expect(thread.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
   await expect(thread.getByRole("button", { name: "Send message" })).toBeVisible();
+  await toTop(thread);
+  await expect(thread.locator('[data-row="user"]')).toHaveText([/hold/, /next/]);
   await app.quit();
 });
 
@@ -547,7 +548,7 @@ test("a file added to the composer goes with the prompt, kept in the store", asy
   await expect(thread.locator('[data-slot="attachment"][data-state="done"]')).toHaveCount(1);
   await composer.fill("and this");
   await composer.press("Enter");
-  await expect(thread.getByRole("img", { name: "dot.png" })).toHaveAttribute("src", /^data:image\/png;base64,/);
+  await expect(thread.getByRole("img", { name: "dot.png" })).toHaveJSProperty("naturalWidth", 1);
   await app.quit();
 });
 
@@ -760,11 +761,15 @@ test("CHAT-03: Enter, Shift+Enter and the two modifier modes survive a restart a
   await chatChoice(app.page, "Send shortcut", /Enter for multiline prompts/);
   await field().fill("single");
   await field().press("Enter");
+  await expect(sent().last()).toHaveText(/single/);
+  await toTop(app.page.getByTestId("chat"));
   await expect(sent()).toHaveText([/first/, /single/]);
   await field().fill("two\nlines");
   await field().press("Enter");
   await expect(field()).toHaveValue("two\nlines\n");
   await field().press("ControlOrMeta+Enter");
+  await expect(sent().last()).toHaveText(/two\s*lines/);
+  await toTop(app.page.getByTestId("chat"));
   await expect(sent()).toHaveCount(3);
   await chatChoice(app.page, "Send shortcut", /Enter always/);
   await app.quit();
@@ -773,6 +778,8 @@ test("CHAT-03: Enter, Shift+Enter and the two modifier modes survive a restart a
   await field().press("Enter");
   await expect(field()).toHaveValue("after restart\n");
   await field().press("ControlOrMeta+Enter");
+  await expect(sent().last()).toHaveText(/after restart/);
+  await toTop(app.page.getByTestId("chat"));
   await expect(sent()).toHaveCount(4);
   await chatChoice(app.page, "Send shortcut", /^Enter$/);
   await field().fill("compose");
@@ -821,6 +828,8 @@ test("CHAT-17 and CHAT-18: ACP queues, reorders, edits without losing the draft,
   await expect(field).toHaveValue("unsent");
   await expect(items.first().getByRole("button", { name: "Send now" })).toBeEnabled();
   await field.press("ControlOrMeta+Shift+Enter");
+  await expect(thread.locator('[data-row="user"]').last()).toHaveText(/edited/);
+  await toTop(thread);
   await expect(thread.locator('[data-row="user"]')).toHaveText([/hold/, /beta/, /edited/]);
   await expect(queue).toHaveCount(0);
   await expect(field).toHaveValue("unsent");
