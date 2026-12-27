@@ -19,8 +19,12 @@ struct Change {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
-    MoveLine { down: bool },
-    CopyLine { down: bool },
+    MoveLine {
+        down: bool,
+    },
+    CopyLine {
+        down: bool,
+    },
     BlankLine,
     DeleteLine,
     SelectLine,
@@ -29,7 +33,10 @@ pub enum Key {
     AllSame,
     Bracket,
     /// The start or the end of the text.
-    Edge { end: bool, extend: bool },
+    Edge {
+        end: bool,
+        extend: bool,
+    },
 }
 
 /// `mac` is a Mac's keyboard; there Ctrl+L selects the line, elsewhere Alt+L.

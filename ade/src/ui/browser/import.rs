@@ -169,7 +169,6 @@ struct Wizard {
 /// Imports cookies from the browser `source`, as the menu found it.
 pub fn open(source: Source, window: &mut Window, cx: &mut App) -> Handle {
     let held: Rc<Cell<bool>> = Rc::default();
-    let name = tr_with("Import from {browser}", &[("browser", &source.name)], cx);
     let wizard = {
         let held = held.clone();
         cx.new(|cx| {
@@ -183,7 +182,7 @@ pub fn open(source: Source, window: &mut Window, cx: &mut App) -> Handle {
         })
     };
     let width = (f32::from(window.viewport_size().width) * 0.96).min(576.);
-    Dialog::new(move |handle, window, cx| wizard.update(cx, |wizard, cx| wizard.content(handle, window, cx))).name(name).on_ask(move |_, _, _| !held.get()).w(px(width)).open(window, cx)
+    Dialog::of(&wizard, |wizard, handle, window, cx| wizard.content(handle, window, cx)).on_ask(move |_, _, _| !held.get()).w(px(width)).open(window, cx)
 }
 
 impl Wizard {

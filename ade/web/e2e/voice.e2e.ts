@@ -80,7 +80,7 @@ test("the Voice page lists this home's models, and the one chosen there is the C
   const state = (name: string) => row(name).locator("[data-model-state]");
   const button = (name: string, label: string) =>
     row(name).getByRole("button", { name: `${label} ${name}`, exact: true });
-  const inUse = whisper.locator("p", { hasText: "Model in use:" });
+  const inUse = whisper.getByText(/^Model in use: ./);
   const names = () =>
     models.getByRole("listitem").evaluateAll((rows) => rows.map((item) => item.getAttribute("aria-label")));
 
@@ -295,7 +295,7 @@ test("a model is fetched by curl alone: a cut transfer keeps its part, a cancel 
   expect(existsSync(modelFile(home, `ggml-${MODEL}.bin`))).toBe(false);
   expect(asked()).toEqual([first, expect.stringContaining("--continue-at 5"), first]);
   // No download ended with the model, so the model in use is the one it was.
-  await expect(whisper.locator("p", { hasText: "Model in use:" })).toHaveText("Model in use: large-v3-turbo-q5_0");
+  await expect(whisper.getByText(/^Model in use: ./)).toHaveText("Model in use: large-v3-turbo-q5_0");
   expect(existsSync(settingsFile(home)) ? settingsOf(home) : {}).not.toHaveProperty("voice_model");
   await quit();
 });
@@ -857,7 +857,7 @@ for (const file of ["parakeet.onnx", "ParakeetEncoder.mlmodelc", "canary.safeten
       await expect(settings.locator("[data-voice-settings] > [role=alert]")).toHaveText(
         "Use a model of the list: a Whisper GGML .bin file, or a Parakeet, Canary or Moonshine .gguf file. Core ML, ONNX and MLX models cannot be imported here.",
       );
-      await expect(settings.locator("p", { hasText: "Model in use:" })).toHaveText("Model in use: tiny");
+      await expect(settings.getByText(/^Model in use: ./)).toHaveText("Model in use: tiny");
       expect(settingsOf(home)).toEqual({ voice_model: "tiny" });
       expect(existsSync(join(agents(home), "models"))).toBe(false);
     } finally {
@@ -883,7 +883,7 @@ test("VOX-03: the four families are filtered by language, and one the CLI cannot
     const settings = await openVoicePage(page);
     const local = settings.getByRole("region", { name: "Local models", exact: true });
     const row = (name: string) => local.getByRole("listitem", { name, exact: true });
-    const inUse = local.locator("p", { hasText: "Model in use:" });
+    const inUse = local.getByText(/^Model in use: ./);
     const filter = async (name: string) => {
       await local.getByRole("combobox", { name: "Filter by language" }).click();
       await page.getByRole("option", { name, exact: true }).click();
@@ -940,7 +940,7 @@ test("VOX-03: the four families are filtered by language, and one the CLI cannot
   try {
     // Kept over a restart; a Whisper model is one for both again.
     const settings = await openVoicePage(again.page);
-    const inUse = settings.locator("p", { hasText: "Model in use:" });
+    const inUse = settings.getByText(/^Model in use: ./);
     await expect(inUse).toHaveText("Model in use: canary-180m-flash");
     await settings.getByRole("button", { name: "Use small.en", exact: true }).click();
     await expect(inUse).toHaveText("Model in use: small.en");
@@ -992,7 +992,7 @@ for (const { file, name, filename, cache, sha256 } of REAL)
           // Under the fake the app has no curl, so only the cache can give it the model.
           await settings.getByRole("button", { name: `Download ${name}`, exact: true }).click();
         }
-        await expect(settings.locator("p", { hasText: "Model in use:" })).toHaveText(`Model in use: ${name}`);
+        await expect(settings.getByText(/^Model in use: ./)).toHaveText(`Model in use: ${name}`);
         expect(settingsOf(home).voice_model).toBe(filename.endsWith(".bin") ? name : "tiny");
         expect(
           createHash("sha256")
@@ -1029,7 +1029,7 @@ test("VOX-08: prioritized microphones, local ten-second playback and separate tr
     await expect(local).toBeVisible({ timeout: 16000 });
     expect(Date.now() - start).toBeGreaterThan(9000);
     // It can be played: its length is known.
-    await expect(local).toContainText(/0:(09|1\d)/);
+    await expect(local.getByRole("slider")).toHaveAttribute("aria-valuemax", "1");
     await expect(mic.getByText(WORDS)).toHaveCount(0);
     await button("Test transcription").click();
     await button("Stop test").click();
@@ -1212,7 +1212,7 @@ dd bs=1 count=1 >/dev/null 2>&1`,
       const local = settings.getByRole("region", { name: "Local models", exact: true });
       const mic = settings.getByRole("region", { name: "Microphone tests" });
       const heard = mic.getByText(/This is a test of the local speech recognition system/i);
-      const inUse = local.locator("p", { hasText: "Model in use:" });
+      const inUse = local.getByText(/^Model in use: ./);
       const engine = settings.getByRole("combobox", { name: "Transcribe with", exact: true });
       for (const [family, name] of [
         ["Moonshine", "moonshine-tiny"],

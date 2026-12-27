@@ -305,7 +305,7 @@ abstract class Queries {
     return this.from(
       (scope) =>
         [...scope.within()].filter(({ raw }) =>
-          [raw.label, raw.description].some((said) => said !== undefined && matches(said, text, options.exact)),
+          [raw.label, raw.description, raw.data?.title].some((said) => said !== undefined && matches(said, text, options.exact)),
         ),
       `getByTitle(${String(text)})`,
     );

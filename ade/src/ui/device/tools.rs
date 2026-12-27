@@ -284,7 +284,7 @@ impl Render for Tools {
             sections.push(("Push notification", parts));
         }
         let close = self.close.clone();
-        let close = tool("close tools", "Close tools", "close", None, false, window, cx).p(px(4.)).on_click(move |_, _, cx| close(cx));
+        let close = tool("close tools", "Close tools", "close", None, false, window, cx).px(px(4.)).pt(px(6.)).pb(px(10.)).on_click(move |_, _, cx| close(cx));
         let last = sections.len().saturating_sub(1);
         let sections: Vec<_> = sections.into_iter().enumerate().map(|(at, (title, parts))| section(title, at == last, parts, cx)).collect();
         let error = (!self.error.is_empty()).then(|| text(div(), 400, 12., 16.).id("problem").role(Role::Alert).aria_label(self.error.clone()).text_color(danger).child(self.error.clone()));

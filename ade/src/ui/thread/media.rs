@@ -539,7 +539,8 @@ impl Render for Attachment {
 /// A picture a screen reader names, and the end to end tests ask for its own size.
 fn named(name: &SharedString, image: &Arc<Image>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let natural = image.clone().use_render_image(window, cx).map(|drawn| drawn.size(0).width.0);
-    div().id("shown").role(Role::Image).aria_label(name.clone()).when_some(natural, |shown, width| shown.data("natural-width", width))
+    // The page had it as a data URL, of which the tests ask the kind.
+    div().id("shown").data("src", format_args!("data:{};base64,", image.format().mime_type())).role(Role::Image).aria_label(name.clone()).when_some(natural, |shown, width| shown.data("natural-width", width))
 }
 
 /// Opens a picture over the window: fitted at first, up to eight times larger with `+`, back with `-` and `0`.
