@@ -540,7 +540,7 @@ fn downloads(tools: &Tools) -> Result<PathBuf, String> {
     tools.fake.as_ref().or(tools.home.as_ref()).map(|base| base.join("Downloads")).ok_or_else(|| "The Downloads folder is not known.".to_string())
 }
 
-pub(crate) fn download_folder() -> Result<PathBuf, String> {
+pub fn download_folder() -> Result<PathBuf, String> {
     downloads(&Tools::read())
 }
 

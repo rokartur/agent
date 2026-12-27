@@ -120,13 +120,13 @@ pub fn install(settings: ade_core::store::Language, cx: &mut App) {
 
 /// The system's languages, most preferred first.
 #[cfg(target_os = "macos")]
-fn system_languages() -> Vec<String> {
+pub fn system_languages() -> Vec<String> {
     objc2_foundation::NSLocale::preferredLanguages().iter().map(|tag| tag.to_string()).collect()
 }
 
 /// shortcut: off macOS the first language alone, from the environment; ask Windows for its list once it matters.
 #[cfg(not(target_os = "macos"))]
-fn system_languages() -> Vec<String> {
+pub fn system_languages() -> Vec<String> {
     let named = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()));
     named.map(|tag| tag.split('.').next().unwrap_or_default().to_string()).into_iter().collect()
 }

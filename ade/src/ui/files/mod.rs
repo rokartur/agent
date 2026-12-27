@@ -6,6 +6,8 @@ use gpui_kit::{App, Task, Window};
 
 use super::unbuilt::unbuilt;
 
+pub mod link;
+
 unbuilt!(
     /// The files of a session's folder, or one of them in a tab of its own (`pinned`).
     Files(session: String, pinned: Option<Tab>)

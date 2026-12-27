@@ -10,6 +10,7 @@ mod combobox;
 mod command_palette;
 mod context_menu;
 mod dialog;
+mod diff_review;
 mod dropdown_menu;
 mod empty_state;
 mod hover_card;
@@ -50,12 +51,16 @@ const PAGES: &[(&str, Page)] = &[
     ("command_palette", command_palette::page),
     ("context_menu", context_menu::page),
     ("dialog", dialog::page),
+    ("diff_review", diff_review::page),
+    ("diff_review_split", diff_review::split),
     ("dropdown_menu", dropdown_menu::page),
     ("empty_state", empty_state::page),
     ("hover_card", hover_card::page),
     ("input", input::page),
     ("kbd", kbd::page),
     ("markdown", markdown::page),
+    ("markdown_blocks", markdown::blocks),
+    ("markdown_kit", markdown::kit),
     ("menu", menu::page),
     ("popover", popover::page),
     ("radio_cards", radio_cards::page),
