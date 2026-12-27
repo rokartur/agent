@@ -110,7 +110,7 @@ pub fn start_page(recent: &[RecentPage], servers: Option<&[Server]>, asked: &Ask
         .gap(px(24.))
         .overflow_y_scroll()
         .p(px(16.))
-        .child(empty)
+        .child(div().id("empty").role(Role::Group).aria_label(tr("Browser start page", cx)).child(empty))
         .child(section().child(heading("Local servers", cx)).child(listed))
         .when(!shown.is_empty(), |page| {
             let asked = asked.clone();
@@ -160,12 +160,12 @@ fn recent_page(index: usize, page: &RecentPage, asked: &Asked, window: &mut Wind
 pub fn problem_view(problem: &Problem, retry: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
     let (title, description) = words(problem, cx);
     let crashed = matches!(problem, Problem::Crashed { .. });
-    EmptyState::new("problem", title)
+    let shown = EmptyState::new("reason", title)
         .icon(icon(if crashed { "circle-alert" } else { "triangle-alert" }, 24.))
         .description(description)
         .action(Button::new("retry").variant(Variant::Secondary).label(tr(if crashed { "Reload" } else { "Try again" }, cx)).on_click(move |_, window, cx| retry(window, cx)))
-        .h_full()
-        .into_any_element()
+        .h_full();
+    div().id("problem").role(Role::Group).aria_label(tr("Page problem", cx)).size_full().child(shown).into_any_element()
 }
 
 /// A row under the address bar, as each of them stands.
