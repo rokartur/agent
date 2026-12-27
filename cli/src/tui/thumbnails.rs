@@ -75,7 +75,7 @@ pub fn supports_kitty_graphics(env: impl Fn(&str) -> Option<String>, is_windows:
     }
     if let Some(tp) = env("TERM_PROGRAM") {
         let lower = tp.to_ascii_lowercase();
-        if matches!(lower.as_str(), "ghostty" | "wezterm") {
+        if matches!(lower.as_str(), "ghostty" | "wezterm" | "rex") {
             return true;
         }
     }
@@ -250,6 +250,7 @@ mod tests {
     #[test]
     fn kitty_graphics_gating_respects_terminals_opt_out_and_multiplexers() {
         assert!(supports_kitty_graphics(env_from(&[("TERM_PROGRAM", "ghostty")]), false));
+        assert!(supports_kitty_graphics(env_from(&[("TERM_PROGRAM", "rex"), ("TERM", "xterm-256color")]), false));
         assert!(supports_kitty_graphics(env_from(&[("KITTY_WINDOW_ID", "42")]), false));
         assert!(supports_kitty_graphics(env_from(&[("WEZTERM_EXECUTABLE", "C:\\wezterm.exe")]), true));
         assert!(!supports_kitty_graphics(env_from(&[("TERM_PROGRAM", "ghostty"), ("AGENT_IMAGE_THUMBNAILS", "0")]), false));
