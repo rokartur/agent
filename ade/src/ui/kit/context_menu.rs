@@ -1,1 +1,108 @@
-//! Not ported yet.
+//! `@rokartur/ui/context-menu`: what a right click, Shift+F10 or the menu key opens over a thing, at the pointer or
+//! under the thing.
+//!
+//! `context_menu(row, |items, _, _| items.item(Item::new("Rename").icon("pencil")))` gives an element its menu; `open`
+//! opens one from anywhere.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui_kit::base::{ElementExt as _, Root, RootPlugin};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Bounds, Context, ElementId, Entity, KeyDownEvent, MouseButton, Pixels, Point, Window, div, point, px, size};
+
+use super::menu::{Build, Dress, Items, Tree, panel};
+use super::overlay::{Align, Floating, Initial, Kind, Motion, Place, Popup, Side};
+use crate::look::duration;
+
+/// The context menu of a window; one is open at a time.
+pub struct ContextMenus {
+    popup: Entity<Popup>,
+    tree: Entity<Tree>,
+    at: Rc<Cell<Bounds<Pixels>>>,
+    content: Option<Build>,
+}
+
+pub fn install(cx: &mut App) {
+    Root::register_plugin(cx, |_, cx: &mut Context<ContextMenus>| {
+        let popup = cx.new(|cx| Popup::new(Kind::Context, cx));
+        popup.update(cx, |popup, _| popup.loose = true);
+        cx.observe(&popup, |_, _, cx| cx.notify()).detach();
+        let tree = cx.new(|_| Tree::new(&popup, Dress::Context));
+        cx.observe(&tree, |_, _, cx| cx.notify()).detach();
+        ContextMenus { popup, tree, at: Rc::default(), content: None }
+    });
+}
+
+/// Opens a menu with its corner at `at`, in place of one that is open.
+pub fn open(at: Point<Pixels>, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static, window: &mut Window, cx: &mut App) {
+    let Some(menus) = Root::read(window, cx).plugin::<ContextMenus>() else { return };
+    let popup = menus.read(cx).popup.clone();
+    Popup::close(&popup, window, cx);
+    menus.update(cx, |menus, cx| {
+        menus.at.set(Bounds::new(at, size(px(0.), px(0.))));
+        menus.content = Some(Rc::new(content));
+        cx.notify();
+    });
+    Popup::ask(&popup, true, window, cx);
+}
+
+/// Opens it under a thing, where the keyboard has it.
+pub fn open_under(thing: Bounds<Pixels>, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static, window: &mut Window, cx: &mut App) {
+    open(point(thing.left() + px(12.), thing.bottom() + px(8.)), content, window, cx);
+}
+
+/// Whether `event` asks for a context menu.
+pub fn asked_by(event: &KeyDownEvent) -> bool {
+    event.keystroke.key == "menu" || event.keystroke.key == "f10" && event.keystroke.modifiers.shift
+}
+
+/// Gives an element its context menu. The keys work while the focus is in it.
+pub fn context_menu<E: InteractiveElement + ParentElement>(element: E, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static) -> E {
+    let content: Build = Rc::new(content);
+    let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::default();
+    let (pointed, measured) = (content.clone(), bounds.clone());
+    element
+        .on_prepaint(move |bounds, _, _| measured.set(bounds))
+        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+            let content = pointed.clone();
+            open(event.position, move |items, window, cx| content(items, window, cx), window, cx);
+            cx.stop_propagation();
+        })
+        .on_key_down(move |event, window, cx| {
+            if asked_by(event) {
+                let content = content.clone();
+                open_under(bounds.get(), move |items, window, cx| content(items, window, cx), window, cx);
+                cx.stop_propagation();
+            }
+        })
+}
+
+const MOTION: Motion = Motion { enter: duration::FAST, exit: duration::INSTANT, slide: std::time::Duration::ZERO, from: 0., to: 0. };
+
+impl RootPlugin for ContextMenus {
+    fn has_open_layers(&self, cx: &App) -> bool {
+        self.popup.read(cx).is_open()
+    }
+}
+
+impl Render for ContextMenus {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<ContextMenus>) -> impl IntoElement {
+        Popup::sync(&self.popup, None, None, Initial::Panel, window, cx);
+        Tree::follow(&self.tree, &self.popup, cx);
+        let shown = MOTION.sample(&ElementId::from("context-menu"), self.popup.read(cx).is_open(), window, cx);
+        let floating = shown.zip(self.content.clone()).map(|((opacity, _), content)| {
+            let tree = self.tree.clone();
+            Floating {
+                at: self.at.clone(),
+                place: Place { side: Side::Bottom, align: Align::Start, offset: 0., align_offset: 0., padding: 8., corner: true },
+                popup: self.popup.clone(),
+                depth: 0,
+                shift: 0.,
+                build: Some(Box::new(move |anchor, window, cx| panel(&tree, 0, &content, anchor, opacity, window, cx))),
+            }
+        });
+        // Over the dialogs, one of which it may have been opened on.
+        div().children(floating.map(|floating| floating.over_dialogs()))
+    }
+}

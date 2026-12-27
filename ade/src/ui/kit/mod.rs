@@ -20,6 +20,7 @@ pub mod input;
 pub mod kbd;
 pub mod markdown;
 pub mod menu;
+pub mod overlay;
 pub mod popover;
 pub mod radio_cards;
 pub mod scroll_area;
@@ -41,6 +42,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, FocusHandle, Pixels, Window, div, px};
 
 use crate::look::look;
+
+/// What the controls that open over a window need before the first window opens.
+pub fn install(cx: &mut App) {
+    overlay::install(cx);
+    dialog::install(cx);
+    context_menu::install(cx);
+    toast_stack::install(cx);
+}
 
 /// The ring of the control with the keyboard's focus, a CSS `outline` of 2 px `offset` px off its edge: a child of the
 /// control, which has corners of `radius` and a border of `border`. The control must be `relative` and not clip.
