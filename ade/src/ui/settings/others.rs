@@ -7,7 +7,7 @@ use gpui_kit::{AnyElement, App, Empty, Entity, SharedString, Window, div, px};
 
 use super::Place;
 use super::layout::embedded;
-use crate::ui::diagnostics;
+use crate::ui::{diagnostics, providers};
 use crate::ui::unbuilt::note;
 
 fn wait(name: &str, cx: &App) -> AnyElement {
@@ -20,14 +20,16 @@ pub(super) fn page(place: &Place, window: &mut Window, cx: &mut App) -> AnyEleme
     match place.section.as_ref() {
         "diagnostics" => diagnostics::settings_page(place, window, cx),
         "diagnostics-details" => diagnostics::details_page(window, cx),
+        "providers" => providers::settings_page(place, window, cx),
+        "secrets" => providers::secrets::settings_page(window, cx),
         section => wait(section, cx),
     }
 }
 
 /// The agents' own settings of a page (`agent-defaults.tsx`): "general", "chat" or "labs". It calls `behavior::sections`
 /// and `limits::section` for theirs.
-pub(super) fn agent_defaults(area: &'static str, _locked: bool, _: &Place, _: &mut Window, cx: &mut App) -> AnyElement {
-    wait(&format!("agent defaults of {area}"), cx)
+pub(super) fn agent_defaults(area: &'static str, locked: bool, _: &Place, window: &mut Window, cx: &mut App) -> AnyElement {
+    div().flex().flex_col().gap(px(32.)).children(providers::agent_defaults(area, locked, window, cx)).into_any_element()
 }
 
 /// The editor of what a thread's row in the sidebar shows and where (`sidebar-layout-editor.tsx`), under the
@@ -46,8 +48,8 @@ pub(super) fn details_items(_: &mut Window, _: &mut App) -> AnyElement {
 }
 
 /// What a turn does at a provider's limit (`limit-recovery.tsx`).
-pub(super) fn limit_recovery(_: &Place, _: &mut Window, _: &mut App) -> Vec<AnyElement> {
-    Vec::new()
+pub(super) fn limit_recovery(_: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+    providers::limit_recovery(window, cx).into_iter().collect()
 }
 
 /// The version, the channel and the updates (`update-settings.tsx`).
@@ -66,8 +68,8 @@ pub(super) fn workflow_labs(_: &Place, _: &mut Window, cx: &mut App) -> AnyEleme
 }
 
 /// The picker of a secret of 1Password or the keychain beside a key's field (`secret-provider.tsx`).
-pub(super) fn secret_source(_: &Entity<InputState>, _: &mut Window, _: &mut App) -> Option<AnyElement> {
-    None
+pub(super) fn secret_source(input: &Entity<InputState>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    providers::secrets::source(input, false, false, window, cx)
 }
 
 /// The stored rows of an archived session, read-only (`archived-conversation.tsx`).

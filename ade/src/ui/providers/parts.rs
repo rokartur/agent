@@ -1,14 +1,17 @@
 //! What the parts of a provider's page are laid out with, and what its forms keep: a titled part, a card of rows, the
 //! quiet lines, and a form that says whether it was saved until it is touched again.
 
+use std::rc::Rc;
+
 use gpui_kit::base::ScrollbarAxis;
-use gpui_kit::component::input::InputEvent;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, ElementId, Entity, FocusHandle, Keystroke, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, px};
 use serde::de::DeserializeOwned;
 
 use crate::look::{fade, look, mono_family, radius, text};
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::input::Input;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::textarea::TextareaState;
 use crate::ui::settings::forms::Draft;
@@ -139,6 +142,19 @@ pub fn long_list(
         .map(|at| div().id(at).role(Role::ListItem).absolute().left_0().right_0().top(px(at as f32 * height)).h(px(height)).child(row(at, window, cx)))
         .collect();
     ScrollArea::plain(id, ScrollbarAxis::Vertical).track_scroll(&handle).h(px(view)).child(div().relative().flex_none().h(px(total)).children(rows))
+}
+
+/// Brings the row `at` of the [`long_list`] of these sizes into view whenever it is another one than before.
+pub fn bring(id: &'static str, at: usize, height: f32, view: f32, window: &mut Window, cx: &mut App) {
+    let handle = window.use_keyed_state(ElementId::Name(format!("{id} place").into()), cx, |_, _| ScrollHandle::new()).read(cx).clone();
+    let last = window.use_keyed_state(ElementId::Name(format!("{id} chosen").into()), cx, |_, _| at);
+    if *last.read(cx) == at {
+        return;
+    }
+    last.update(cx, |last, _| *last = at);
+    let (top, offset) = (at as f32 * height, handle.offset());
+    let shown = -f32::from(offset.y);
+    handle.set_offset(gpui_kit::point(offset.x, -px(shown.clamp((top + height - view).max(0.), top))));
 }
 
 /// The words over a fold with its triangle, `<summary>`. Answers whether it is open.
@@ -305,4 +321,34 @@ mod tests {
         assert_eq!(arguments("--a\n two words \n\n"), ["--a", " two words "]);
         assert_eq!(names(" gpt \n\n  \nother"), ["gpt", "other"]);
     }
+}
+
+type Pressed = Rc<dyn Fn(&Keystroke, &mut Window, &mut App) -> bool>;
+
+struct Keys {
+    pressed: Pressed,
+    _heard: Subscription,
+}
+
+/// Hands the keys pressed inside `root` to `pressed` before a field there takes them; it answers whether the key was
+/// its own.
+pub fn keys(root: &FocusHandle, pressed: impl Fn(&Keystroke, &mut Window, &mut App) -> bool + 'static, window: &mut Window, cx: &mut App) {
+    let pressed: Pressed = Rc::new(pressed);
+    let (root, first) = (root.clone(), pressed.clone());
+    let keys = window.use_keyed_state("keys", cx, |_, cx| {
+        let this = cx.weak_entity();
+        let heard = cx.intercept_keystrokes(move |event, window, cx| {
+            let Some(pressed) = this.read_with(cx, |keys: &Keys, _| keys.pressed.clone()).ok() else { return };
+            if !event.keystroke.is_ime_in_progress() && root.contains_focused(window, cx) && pressed(&event.keystroke, window, cx) {
+                cx.stop_propagation();
+            }
+        });
+        Keys { pressed: first, _heard: heard }
+    });
+    keys.update(cx, |keys, _| keys.pressed = pressed);
+}
+
+/// A field without the look of a form's (`rounded-md border p-2`).
+pub fn plain(state: &Entity<InputState>, label: impl Into<SharedString>, cx: &App) -> Input {
+    Input::new(state, label).rounded(radius::MD).border_color(look(cx).border).bg(gpui_kit::transparent_black()).p(px(8.))
 }

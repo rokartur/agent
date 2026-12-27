@@ -498,7 +498,7 @@ impl Providers {
         .detach();
     }
 
-    fn add(&mut self, window: &mut Window, cx: &mut Context<Providers>) {
+    pub(super) fn add(&mut self, window: &mut Window, cx: &mut Context<Providers>) {
         let (page, registry) = (cx.weak_entity(), cx.weak_entity());
         let add = move |name: String, command: Vec<String>, cx: &mut App| {
             let id = format!("custom:{name}");

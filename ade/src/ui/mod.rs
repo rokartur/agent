@@ -48,6 +48,12 @@ use crate::look::look;
 
 actions!(ade, [OpenApplicationMenu]);
 
+/// 32 hex digits nobody has seen before, from the system's random keys of a hash map.
+pub fn random_hex() -> String {
+    use std::hash::{BuildHasher as _, RandomState};
+    format!("{:016x}{:016x}", RandomState::new().hash_one(0), RandomState::new().hash_one(1))
+}
+
 /// The ground of a window: the web's `body`, whose type every view inherits.
 pub fn root(cx: &App) -> Div {
     let look = look(cx);

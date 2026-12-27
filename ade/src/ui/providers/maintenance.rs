@@ -245,6 +245,11 @@ fn read(kept: &Entity<Maintenance>, cx: &App) -> Result<Option<Options>, AnyElem
     }
 }
 
+/// Whether the last check of the agents' own programs found a newer release that is not installed. Asks nothing.
+pub fn update_known(cx: &App) -> bool {
+    cx.try_global::<Kept>().is_some_and(|kept| kept.0.read(cx).rows.iter().flatten().any(Release::waits))
+}
+
 /// The switch alone, as the diagnostics have it.
 pub fn checks(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let kept = follow(window, cx);
