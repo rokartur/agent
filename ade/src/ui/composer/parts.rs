@@ -305,9 +305,27 @@ pub fn drop_zone(session: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The surface of the tray under the field: it reaches under the field's rounded corners.
-pub fn tray(cx: &App) -> Div {
+/// The height of the tray: its padding, a row of 24 and the line under it.
+const TRAY: f32 = 23. + 24. + 5. + 1.;
+
+/// The surface of the tray, drawn before the form that covers its top. Over the form it would show through it.
+pub fn tray_ground(cx: &App) -> Div {
     let look = look(cx);
+    div()
+        .absolute()
+        .bottom_0()
+        .left_0()
+        .right_0()
+        .h(px(TRAY))
+        .border_1()
+        .border_t_0()
+        .border_color(look.composer_outline)
+        .rounded_b(px(16.))
+        .bg(crate::look::mix_srgb(look.background, 0.95, look.foreground))
+}
+
+/// The row under the field: it reaches under the field's rounded corners.
+pub fn tray() -> Div {
     div()
         .flex()
         .flex_none()
@@ -315,15 +333,11 @@ pub fn tray(cx: &App) -> Div {
         .gap(px(8.))
         .min_w_0()
         .mt(px(-26.))
+        .h(px(TRAY))
         .pt(px(23.))
-        .pr(px(8.))
-        .pb(px(5.))
-        .pl(px(7.))
-        .border_1()
-        .border_t_0()
-        .border_color(look.composer_outline)
-        .rounded_b(px(16.))
-        .bg(crate::look::mix_srgb(look.background, 0.95, look.foreground))
+        .pr(px(9.))
+        .pb(px(6.))
+        .pl(px(8.))
 }
 
 /// Draws `element` over everything of the window.

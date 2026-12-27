@@ -254,6 +254,11 @@ pub fn is_command(text: &str) -> bool {
     COMMAND.find(text).is_some()
 }
 
+/// Whether the draft can go into a running turn: words, with no file and no command among them.
+pub fn is_text(text: &str, files: usize) -> bool {
+    files == 0 && !text.trim().is_empty() && !is_command(text) && !text.trim_start().starts_with('!')
+}
+
 /// The command with its own name in the place of an alias. The composer decides by a command's name: a fresh start waits
 /// for /clear, /git has a panel of its own. Keep in sync with the "Alias of" rows of BUILTIN_COMMANDS in
 /// cli/src/tui/commands.rs.

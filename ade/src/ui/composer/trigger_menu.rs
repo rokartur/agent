@@ -185,6 +185,10 @@ impl TriggerMenu {
         }
     }
 
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
     pub fn offer(&mut self, offer: Offer, cx: &mut Context<Self>) {
         if self.offer != offer {
             self.offer = offer;

@@ -23,7 +23,7 @@ mod inert;
 pub mod links;
 pub mod mcp_app;
 pub mod mcp_app_host;
-mod media;
+pub mod media;
 pub mod mentions;
 mod now;
 mod prompt_link;

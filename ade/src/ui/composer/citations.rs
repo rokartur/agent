@@ -45,6 +45,8 @@ pub struct Quote {
 const LABEL_CHARS: usize = 64;
 /// T3 Code's `RESPONSE_OPENING_LENGTH`: how much of a response a reply carries, enough to recognise it.
 const REPLY_OPENING_CHARS: usize = 300;
+/// A quote longer than this is not one a selection may hold (`CITATION_MAX_CHARS`).
+pub const MAX_CHARS: usize = 8_000;
 /// A draft longer than this shows no chips, as it shows no styles.
 const QUOTES_LIMIT: usize = 20_000;
 

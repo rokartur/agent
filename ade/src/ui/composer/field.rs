@@ -49,7 +49,7 @@ const MOST: Pixels = px(208.);
 const PLACEHOLDER: &str = "Ask Agent…  @ files, / commands, $ skills";
 
 /// What the composer knows and the field's keys depend on.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Around {
     /// Whether Markdown is styled and edited as it is typed.
     pub rich: bool,
@@ -80,6 +80,8 @@ pub struct Around {
     pub copies: bool,
     /// How many lines a notch of the wheel scrolls, as the CLI has it.
     pub scroll_lines: Option<f32>,
+    /// Its message is on its way to a new session: nothing is typed until it is there.
+    pub disabled: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -290,7 +292,7 @@ impl Field {
     /// What a key does in the field while it has the focus; false leaves it to the engine's own.
     pub fn key(&mut self, stroke: &Keystroke, window: &mut Window, cx: &mut Context<Field>) -> bool {
         // While an input method composes, every key is its own.
-        if self.state.read(cx).is_composing() {
+        if self.around.disabled || self.state.read(cx).is_composing() {
             return false;
         }
         let (value, selection) = self.text(cx);
@@ -761,6 +763,7 @@ impl Render for Field {
         let area = text(input::Textarea::new(&self.state), 400, 14., f32::from(LINE))
             .appearance(false)
             .bordered(false)
+            .disabled(self.around.disabled)
             .aria_label(tr("Message", cx))
             .h_auto()
             .p(PAD)

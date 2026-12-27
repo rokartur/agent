@@ -4,9 +4,8 @@
 use std::rc::Rc;
 
 use ade_host::ipc::SessionReply;
-use gpui_kit::component::input::TextareaState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Role, SharedString, Task, Window, div, px};
 use serde_json::json;
 
 use super::attachments::{Attachment, Sized, Source};
@@ -26,6 +25,8 @@ pub struct Panel {
     pub session: String,
     pub command: String,
     pub reply: Rc<SessionReply>,
+    /// What it copies is on the clipboard already: the command was typed here.
+    pub copied: bool,
     /// Which kind of the tasks to show, and which workflow comes first.
     pub scope: Option<&'static str>,
     pub first: Option<String>,
@@ -152,17 +153,6 @@ pub fn annotates() -> bool {
 
 pub fn annotate(_file: &Attachment, _done: impl Fn((Sized, Source), &mut Window, &mut App) + 'static, _: &mut Window, _: &mut App) {}
 
-/// Desktop: what a link of another app wrote for this session (`LinkedPromptInbox`).
-pub struct Linked {
-    pub prompt: String,
-    pub model: Option<String>,
-    pub notes: Vec<SharedString>,
-}
-
-pub fn linked_prompt(_session: &str, _: &mut App) -> Option<Linked> {
-    None
-}
-
 /// Bots: the bots a message of this session can be for (`useBotsToAsk`).
 pub fn bots(_session: &str, _: &mut App) -> Vec<Named> {
     Vec::new()
@@ -178,6 +168,3 @@ pub fn ask_bot(_session: &str, _message: &str, _attachments: Vec<String>, _: &mu
 pub fn side_question(_session: &str, _command: &str, _insert: impl Fn(String, &mut Window, &mut App) + 'static, _: &mut Window, _: &mut App) -> bool {
     false
 }
-
-/// The field dictated words go to while a question is answered in writing.
-pub type AnswerField = Entity<TextareaState>;

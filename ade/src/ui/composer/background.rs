@@ -41,7 +41,7 @@ fn rows_of(session: &str, mut tasks: SessionReply, flows: Option<SessionReply>, 
     };
     tasks.tasks = Some(entries);
     let tasks = Rc::new(tasks);
-    let panel = |command: &str, reply: &Rc<SessionReply>| Panel { session: session.into(), command: command.into(), reply: reply.clone(), scope: None, first: None };
+    let panel = |command: &str, reply: &Rc<SessionReply>| Panel { session: session.into(), command: command.into(), reply: reply.clone(), copied: false, scope: None, first: None };
     let mut rows: Vec<Row> = GROUPS
         .iter()
         .zip(counts)
