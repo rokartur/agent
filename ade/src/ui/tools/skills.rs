@@ -11,7 +11,7 @@ use ade_host::tool_settings::{ProfileRow, SkillChange, SkillRow, SkillsView, Too
 use ade_host::window::SessionInfo;
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Focusable as _, Role, SharedString, Task, Window, div, px};
 
 use super::layout::{Confirm, Row, about, code, controls, facts, group, iconed, note, section, small, state_badge, target};
 use super::model::{counted, matches_skill, plain_name, skill_state};
@@ -28,7 +28,7 @@ use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::segmented_control::SegmentedControl;
 use crate::ui::kit::switch::Switch;
 use crate::ui::providers::parts::{alert, put, typed};
-use crate::ui::settings::forms::Draft;
+use crate::ui::settings::forms::{Draft, starts_at};
 use crate::ui::settings::layout::follow;
 
 const NAME: &str = "Use up to 40 letters, digits, - and _.";
@@ -297,6 +297,7 @@ fn rename(tools: &Tools, from: &str, window: &mut Window, cx: &mut App) {
         let (problem, working) = (*problem, *working);
         Draft::on_submit(&draft, (!working).then(|| submit.clone()), cx);
         let (input, close) = (draft.read(cx).input.clone(), dialog.clone());
+        starts_at(&input.focus_handle(cx), window, cx);
         let cancel = Button::new("cancel").variant(Variant::Ghost).label("Cancel").disabled(working).on_click(move |_, window, cx| close.close(window, cx));
         let send = Button::new("rename").label("Rename").loading(working).on_click(move |_, window, cx| submit(Draft::text(&draft, cx), window, cx));
         let form = body().flex().flex_col().gap(px(12.)).child(Input::new(&input, "Name").labelled().error(Some(problem))).child(div().flex().justify_end().gap(px(8.)).child(cancel).child(send));

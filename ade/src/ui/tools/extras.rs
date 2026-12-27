@@ -8,7 +8,7 @@ use ade_host::tool_settings::{
     tool_settings_plugin_set_enabled, tool_settings_plugin_setting, tool_settings_set_code_mode, tool_settings_set_native_web_search,
 };
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Focusable as _, SharedString, Task, Window, div, px};
 
 use super::hooks;
 use super::layout::{Confirm, Row, about, code, controls, cross, facts, group, iconed, note, section, small, state_badge, target};
@@ -22,7 +22,7 @@ use crate::ui::kit::input::Input;
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::providers::parts::{mask, put, typed};
-use crate::ui::settings::forms::Draft;
+use crate::ui::settings::forms::{Draft, starts_at};
 
 pub fn sections(tools: &Tools, view: &Rc<ToolSettingsView>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let of = tools.clone();
@@ -359,6 +359,9 @@ fn language(tools: &Tools, row: Option<&LspRow>, taken: Rc<Vec<String>>, window:
                     .detach();
             })
         };
+        if adding {
+            starts_at(&name.read(cx).input.focus_handle(cx), window, cx);
+        }
         let State { problem, saving } = state.read(cx);
         let (problem, saving) = (*problem, *saving);
         for draft in [&name, &command, &extensions, &roots] {

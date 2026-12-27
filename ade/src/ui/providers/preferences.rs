@@ -17,7 +17,7 @@ use crate::ui::kit::dialog::{Dialog, Header, body};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::segmented_control::SegmentedControl;
 use crate::ui::kit::switch::Switch;
-use crate::ui::settings::forms::Draft;
+use crate::ui::settings::forms::{Draft, starts_at};
 use crate::ui::settings::layout::{Frame, follow, narrower};
 use crate::ui::settings::limits::{self, Group, routing, saving};
 
@@ -150,7 +150,9 @@ fn value_form(panel: Panel, data: &Value, off: bool, close: Rc<dyn Fn(&mut Windo
     });
     Draft::on_submit(&draft, (!off).then(|| submit.clone()), cx);
     let words = if secret { "Enter a replacement or save an empty field to remove the token." } else { "Leave empty to use the local proxy." };
-    let input = Input::new(&draft.read(cx).input.clone(), panel.title()).labelled().description(words);
+    let field = draft.read(cx).input.clone();
+    starts_at(&field.focus_handle(cx), window, cx);
+    let input = Input::new(&field, panel.title()).labelled().description(words);
     let button = Button::new("save").label("Save").disabled(off).on_click(move |_, window, cx| submit(Draft::text(&draft, cx), window, cx));
     div().flex().flex_col().gap(px(12.)).child(div().id("preference").data("agent-preference", "").child(input)).child(div().flex().child(button)).into_any_element()
 }
@@ -252,13 +254,7 @@ fn routing_list(order: bool, data: &Value, off: bool, window: &mut Window, cx: &
         }
     };
     keys(&root, pressed, window, cx);
-    // The first control of a dialog has the focus; this one's is the field the keys mean.
-    let entered = window.use_keyed_state("entered", cx, |_, _| false);
-    if !*entered.read(cx) {
-        entered.update(cx, |entered, _| *entered = true);
-        let combo = combo.clone();
-        window.defer(cx, move |window, cx| window.defer(cx, move |window, cx| combo.focus(window, cx)));
-    }
+    starts_at(&combo, window, cx);
     let sort = order.then(|| {
         let at = SORTS.iter().position(|(value, _)| data["sort"] == *value).unwrap_or(0);
         let control = SegmentedControl::new("sort", "Provider sort", SORTS.map(|(_, label)| SharedString::from(label)), at);

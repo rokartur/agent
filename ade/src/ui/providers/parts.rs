@@ -175,13 +175,13 @@ pub fn summary(id: &'static str, words: impl Into<SharedString>, window: &mut Wi
     let open = window.use_keyed_state(id, cx, |_, _| false);
     let shown = *open.read(cx);
     let button = press(ElementId::Name(format!("{id} summary").into()), words.clone(), radius::SM, 1., window, cx);
-    let button = text(button, 500, 14., 20.).min_w_0().data("tag", "summary").pl(px(FOLD)).aria_expanded(shown).child(triangle(shown)).child(div().min_w_0().child(words)).on_click(move |_, _, cx| {
+    let button = button.min_w_0().data("tag", "summary").pl(px(FOLD)).aria_expanded(shown).child(triangle(shown)).child(div().min_w_0().child(words)).on_click(move |_, _, cx| {
         open.update(cx, |open, cx| {
             *open = !*open;
             cx.notify();
         })
     });
-    (div().flex().child(button), shown)
+    (text(div(), 500, 14., 20.).flex().child(button), shown)
 }
 
 /// `value` as the view's own state, drawn again when it changes.

@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, FocusHandle, SharedString, Subscription, Task, Window, div, px};
 
 use super::layout::problem;
 use crate::i18n::tr;
@@ -14,6 +14,15 @@ use crate::ui::kit::dialog::{Dialog, Header, body};
 use crate::ui::kit::input::{Input, InputState};
 
 type Submit = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
+/// The focus starts at `focus`, once: a form that comes into a dialog takes it in its first frame.
+pub fn starts_at(focus: &FocusHandle, window: &mut Window, cx: &mut App) {
+    let started = window.use_keyed_state("started", cx, |_, _| false);
+    if !*started.read(cx) {
+        started.update(cx, |started, _| *started = true);
+        focus.focus(window, cx);
+    }
+}
 
 /// What is typed in a field that a button saves.
 pub struct Draft {
