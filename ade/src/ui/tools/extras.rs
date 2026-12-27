@@ -11,7 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, Task, Window, div, px};
 
 use super::hooks;
-use super::layout::{Confirm, Row, about, code, controls, cross, facts, group, iconed, note, prose, section, small, state_badge, target};
+use super::layout::{Confirm, Row, about, code, controls, cross, facts, group, iconed, note, section, small, state_badge, target};
 use super::model::{list_of, plain_name, plugin_text};
 use super::page::Tools;
 use crate::look::{look, mono_family, text};
@@ -91,7 +91,7 @@ fn plugins(tools: &Tools, view: &PluginsView, window: &mut Window, cx: &mut App)
     rows.extend(view.plugins.iter().map(|row| plugin(tools, &command, &running, view.cli, row, cx)));
     let words = format!("Installed in `{}`. Installing, updating and removing run the Agent CLI's own `agent plugin`; sessions load the change when they next start.", view.dir);
     let rows = group(rows, cx);
-    section("tools-plugins", "Plugins", cx).description(about(prose(words), cx)).child(rows).into_any_element()
+    section("tools-plugins", "Plugins", cx).description(about(words, cx)).child(rows).into_any_element()
 }
 
 type Running = Option<(&'static str, String)>;
@@ -298,7 +298,7 @@ fn languages(tools: &Tools, rows: &[LspRow], cx: &App) -> AnyElement {
             .badge(row.customized.then(|| state_badge("changed", if row.builtin { "Changed" } else { "Added" }, Tone::Info)))
             .status(status)
             .control(controls(buttons));
-        if row.off { line.description("Turned off.") } else { line.description(code(row.command.clone(), cx)) }.into_any_element()
+        if row.off { line.description("Turned off.") } else { line.described(code(row.command.clone(), cx)) }.into_any_element()
     });
     let words = "After each edit the Agent asks the language's server for errors in the file. An empty command turns a language off.";
     section("tools-lsp", "Language servers", cx).description(about(words, cx)).action(add).child(group(list.collect(), cx)).into_any_element()

@@ -5,6 +5,7 @@
 //! AdvancedSettings.tsx at 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
 //! Copyright (c) 2026 T3 Tools Inc. MIT license in ade/web/public/licenses/t3-code-MIT.txt.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -14,7 +15,8 @@ use gpui_kit::base::{self, ElementExt as _, Placement};
 use gpui_kit::component::input::{InputEvent, MoveDown, MoveUp};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Div, ElementId, Entity, FocusHandle, Global, Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Transformation, Window, WindowId, div, percentage, px,
+    AnyElement, App, Bounds, Div, Element, ElementId, Entity, FocusHandle, Global, GlobalElementId, InspectorElementId, LayoutId, Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Transformation,
+    Window, WindowId, div, percentage, px,
 };
 
 use super::policy;
@@ -56,15 +58,69 @@ impl Frame {
         let whole = f32::from(window.viewport_size().width);
         let shown = nav::shown(window, cx).read(cx);
         let sidebar = if shown.sidebar && !shown.compact { shown.sidebar_width + 1. } else { 0. };
-        Frame::new(whole, whole - sidebar)
+        let less = LESS.get();
+        Frame::new(whole, whole - sidebar, less)
     }
 
-    pub fn new(window: f32, page: f32) -> Frame {
+    /// `less` is how much narrower than the column the rows are.
+    pub fn new(window: f32, page: f32, less: f32) -> Frame {
         let narrow = page < NARROW;
         let (inset, gutter) = if window >= 640. { (16., 24.) } else { (12., 20.) };
         let main = page - if narrow { RAIL } else { NAVIGATION };
-        let row = main.min(COLUMN) - 2. * gutter - 2. - 2. * inset;
+        let row = main.min(COLUMN) - 2. * gutter - 2. - 2. * inset - less;
         Frame { page, narrow, inset, gutter, beside: row >= 512. }
+    }
+}
+
+thread_local! {
+    /// How much narrower than the column the rows laid out now are. No global of the app: a view would follow that.
+    static LESS: Cell<f32> = const { Cell::new(0.) };
+}
+
+/// What `child` holds measures itself for a place `less` px narrower than the column.
+pub fn narrower(less: f32, child: impl IntoElement) -> Narrower {
+    Narrower { less, child: child.into_any_element() }
+}
+
+pub struct Narrower {
+    less: f32,
+    child: AnyElement,
+}
+
+impl IntoElement for Narrower {
+    type Element = Narrower;
+
+    fn into_element(self) -> Narrower {
+        self
+    }
+}
+
+impl Element for Narrower {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+        // Components render as their layout is asked for.
+        let before = LESS.replace(self.less);
+        let layout = self.child.request_layout(window, cx);
+        LESS.set(before);
+        (layout, ())
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
+        self.child.paint(window, cx);
     }
 }
 

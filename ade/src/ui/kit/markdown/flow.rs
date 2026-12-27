@@ -144,6 +144,15 @@ impl Content {
         Rc::new(content)
     }
 
+    /// A sentence whose words between backticks are code.
+    pub fn ticked(text: &str) -> Rc<Content> {
+        let mut content = Content::default();
+        for (at, part) in text.split('`').enumerate() {
+            content.push(part, Mark { code: at % 2 == 1, ..Mark::default() });
+        }
+        Rc::new(content)
+    }
+
     /// The text as a person reads and copies it, formulas as TeX.
     pub fn read(&self) -> String {
         let mut text = self.text.clone();

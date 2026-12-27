@@ -444,7 +444,7 @@ export const SCENES: Record<string, Scene> = {
   settings_tools_more: { ...settingsPage("Tools", [1100, 1650], scrolls(1500)), seed: tools },
   settings_tools_end: { ...settingsPage("Tools", [1100, 1650], scrolls(9000)), seed: tools },
   settings_tools_narrow: { ...settingsPage("Tools", [640, 1650]), seed: tools },
-  settings_tools_server: { ...settingsPage("Tools", [1100, 900], scrolls(1900), presses("Add server")), seed: tools },
+  settings_tools_server: { ...settingsPage("Tools", [1100, 900], scrolls(1500), presses("Add server")), seed: tools },
   projects: command("ade::ShowProjects"),
   projects_worktrees: command("ade::ShowProjects", {
     web: async (page) => {

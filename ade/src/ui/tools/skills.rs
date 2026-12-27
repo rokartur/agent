@@ -13,7 +13,7 @@ use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Task, Window, div, px};
 
-use super::layout::{Confirm, Row, about, code, controls, facts, group, iconed, note, prose, section, small, state_badge, target};
+use super::layout::{Confirm, Row, about, code, controls, facts, group, iconed, note, section, small, state_badge, target};
 use super::model::{counted, matches_skill, plain_name, skill_state};
 use super::page::Tools;
 use super::{provider_skills, visibility};
@@ -87,7 +87,7 @@ fn installed(tools: &Tools, view: &SkillsView, shown: &[&SkillRow], search: &Ent
     }
     let field = div().w(px(224.)).child(Input::new(&search.read(cx).input.clone(), "Search skills").search());
     let rows = group(rows, cx);
-    section("tools-skills", "Skills", cx).description(about(prose(words), cx)).action(field).child(rows).into_any_element()
+    section("tools-skills", "Skills", cx).description(about(words, cx)).action(field).child(rows).into_any_element()
 }
 
 fn repo(tools: &Tools, view: &SkillsView, source: &str) -> AnyElement {
@@ -372,5 +372,5 @@ fn suggestions(scope: Option<&SessionInfo>, view: &SkillsView, query: &str, wind
         rows.push(Row::new(SharedString::from(format!("suggestion {name}")), name).description(words).control(controls(buttons)).into_any_element());
     }
     let rows = group(rows, cx);
-    section("tools-skill-suggestions", "Skill suggestions", cx).description(about(prose(words), cx)).child(rows).into_any_element()
+    section("tools-skill-suggestions", "Skill suggestions", cx).description(about(words, cx)).child(rows).into_any_element()
 }

@@ -136,7 +136,7 @@ impl DiagnosticsSettings {
         let off = settings.off_because.as_ref().filter(|_| settings.mode != FeedbackMode::Off);
         let off = off.map(|reason| div().text_color(warning).child(policy::linked("feedback-off", tr_with("Off on this machine: {reason}.", &[("reason", reason)], cx), cx)));
         let error = (!self.failure.is_empty()).then(|| failed(self.failure.clone()));
-        let path = div().child(tr_with("Saved reports: {path}", &[("path", &settings.reports_path)], cx));
+        let path = Label::new(tr_with("Saved reports: {path}", &[("path", &settings.reports_path)], cx)).anywhere(true);
         let row = row.description(tr(feedback_mode_description(settings.mode), cx)).managed(settings.locked).status(Some(div().children(error).children(off).child(path)));
         Some(row.control(control).into_any_element())
     }

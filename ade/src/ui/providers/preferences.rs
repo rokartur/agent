@@ -18,7 +18,7 @@ use crate::ui::kit::input::Input;
 use crate::ui::kit::segmented_control::SegmentedControl;
 use crate::ui::kit::switch::Switch;
 use crate::ui::settings::forms::Draft;
-use crate::ui::settings::layout::{Frame, follow};
+use crate::ui::settings::layout::{Frame, follow, narrower};
 use crate::ui::settings::limits::{self, Group, routing, saving};
 
 const PART: &str = "agent-preferences";
@@ -94,7 +94,8 @@ pub fn preferences(locked: bool, window: &mut Window, cx: &mut App) -> Option<An
         parts.push(failed(error, cx).into_any_element());
     }
     let inset = Frame::of(window, cx).inset;
-    Some(div().id("Agent CLI preferences").role(Role::Region).aria_label("Agent CLI preferences").flex().flex_col().gap(px(8.)).px(px(inset)).pb(px(12.)).children(parts).into_any_element())
+    let page = div().id("Agent CLI preferences").role(Role::Region).aria_label("Agent CLI preferences").flex().flex_col().gap(px(8.)).px(px(inset)).pb(px(12.)).children(parts);
+    Some(narrower(2. * inset, page).into_any_element())
 }
 
 fn show(panel: Panel, asking: &Entity<bool>, window: &mut Window, cx: &mut App) {
