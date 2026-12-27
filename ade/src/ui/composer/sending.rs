@@ -8,7 +8,7 @@ use std::time::Duration;
 use ade_host::forge::ForgeKind;
 use ade_host::ipc::{self, SessionAction};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, AsyncWindowContext, ClipboardEntry, Context, Entity, SharedString, Task, WeakEntity, Window};
+use gpui_kit::{App, AppContext, AsyncWindowContext, ClipboardEntry, Context, Entity, SharedString, Task, WeakEntity, Window};
 use onig::Regex;
 
 use super::attachments::{Attachment, Sized, Source, check};
@@ -23,11 +23,16 @@ use super::send::{self, Enter, Place, UNKNOWN_CONTROL, after_refusal, canonical_
 use super::stash::{self, KeyAction, restore_into, restore_problem, stash};
 use super::tokens::{MentionKind, mention_ranges, regex};
 use super::view::{Composer, Submitted};
-use super::{pastes, pull_request, shell_review, slots, stash_drawer};
+use super::{pastes, pull_request, shell_review, stash_drawer};
 use crate::i18n::tr_with;
 use crate::prefs::FollowUp;
+use crate::ui::bots::bots_to_ask;
+use crate::ui::desktop::capture::{self, Mode};
+use crate::ui::desktop::hotkey::fly;
+use crate::ui::desktop::snapshots::Captured;
 use crate::ui::nav::{self, After, Go};
 use crate::ui::onboarding::prompt_sent;
+use crate::ui::sidebar;
 use crate::ui::thread::conversation::Conversation;
 use crate::ui::thread::ground;
 use crate::ui::thread::rows::{Body, TurnEnd};
@@ -415,7 +420,7 @@ impl Composer {
         }
         let idle = !self.busy(cx);
         let Some(entry) = self.queue.read(cx).next(idle).cloned() else { return };
-        if entry.shell && (self.panel.is_some() || self.waiting || self.facts.asks) {
+        if entry.shell && (self.panel || self.waiting || self.facts.asks) {
             return;
         }
         self.in_flight = true;
@@ -470,7 +475,7 @@ impl Composer {
         }
         let Some(entry) = self.queue.read(cx).get(id).cloned() else { return };
         let queue = self.queue.clone();
-        if let Some(asked) = slots::ask_bot(&self.id, &entry.text, paths_of(&entry.files), window, cx) {
+        if let Some(asked) = self.ask_bot(&entry.text, &entry.files, cx) {
             queue.update(cx, |queue, cx| {
                 queue.take(id);
                 cx.notify();
@@ -773,6 +778,20 @@ impl Composer {
         self.field.update(cx, |field, cx| field.insert(&format!("[Image #{number}] "), selection, window, cx));
     }
 
+    fn captured(&mut self, files: Vec<Captured>, note: Option<&str>, flies: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let picture = files.iter().find(|file| flies && file.mime == "image/png").cloned();
+        let files = files.into_iter().map(|file| (Sized { name: file.name, size: file.bytes.len() as u64, kind: file.mime }, Source::Bytes(file.bytes.into()))).collect();
+        self.files.update(cx, |list, cx| list.add(files, cx));
+        if let Some(note) = note {
+            self.say_folder(note, cx);
+        }
+        // Only a picture that joined the message is shown on its way there.
+        let picture = picture.filter(|picture| self.files.read(cx).list.iter().any(|file| file.sized.name == picture.name));
+        if let Some((picture, place)) = picture.zip(self.place) {
+            fly(&picture, place, window, cx);
+        }
+    }
+
     /// An entry of the add menu.
     pub(super) fn add(&mut self, what: Add, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
@@ -785,17 +804,8 @@ impl Composer {
                 });
             }),
             Add::Folder => self.choose_folder(window, cx),
-            Add::Capture(what) => {
-                let take: slots::Take = std::rc::Rc::new(move |files, note, _, cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        this.files.update(cx, |list, cx| list.add(files, cx));
-                        if !note.is_empty() {
-                            this.say_folder(&note, cx);
-                        }
-                    });
-                });
-                slots::capture(what, take, window, cx);
-            }
+            Add::Capture(mode) => capture::capture(mode, move |files, note, window, cx| drop(this.update(cx, |this, cx| this.captured(files, note, mode == Mode::Window, window, cx))), window, cx),
+            Add::Record => capture::record(move |file, window, cx| drop(this.update(cx, |this, cx| this.captured(vec![file], None, false, window, cx))), window, cx),
             Add::Audio => crate::ui::voice::recorder::record_audio(
                 move |taken, _, cx| {
                     let _ = this.update(cx, |this, cx| this.files.update(cx, |list, cx| list.add(vec![sound(&taken)], cx)));
@@ -940,7 +950,7 @@ async fn route(this: &WeakEntity<Composer>, message: String, files: Vec<Attachme
             this.enqueue(message.clone(), files.clone(), false, cx);
             return Some(false);
         }
-        this.after_send = after.map(|after| (after, (after == After::Next).then(|| slots::next_after(&this.id, window, cx)).flatten()));
+        this.after_send = after.map(|after| (after, (after == After::Next).then(|| sidebar::next_after(&this.id, window, cx)).flatten()));
         Some(true)
     })?;
     if let Some(sends) = idle {
@@ -1195,10 +1205,16 @@ impl Composer {
         host::call(move |app| ipc::codex_goal(app, id, action, objective), cx)
     }
 
+    /// Gives the message to the bot it names. None when it names none.
+    fn ask_bot(&self, message: &str, files: &[Attachment], cx: &mut App) -> Option<Task<Result<(), String>>> {
+        let off = self.facts.agent.iter().any(|argument| argument == "--no-session");
+        bots_to_ask(&self.id, off, cx).ask(message, paths_of(files), cx)
+    }
+
     /// Work for a bot leaves this session alone, busy or not; a side question or `/fork` goes to a thread of its own.
     /// None for the rest. While the project is cloned nothing is sent: `start_sending` says why.
     fn leaves(&mut self, message: &str, files: &[Attachment], window: &mut Window, cx: &mut Context<Self>) -> Option<Task<Result<(), String>>> {
-        if let Some(asked) = slots::ask_bot(&self.id, message, paths_of(files), window, cx) {
+        if let Some(asked) = self.ask_bot(message, files, cx) {
             return Some(asked);
         }
         if self.facts.state.blocked.is_some() || is_own(message) {

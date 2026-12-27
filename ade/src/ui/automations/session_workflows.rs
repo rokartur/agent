@@ -2,6 +2,7 @@
 //! commands the session's own server offered for it in the answer on screen.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Duration;
 
 use ade_host::ipc::{SessionAction, SessionReply, SessionWorkflow, SessionWorkflowStep};
@@ -26,10 +27,11 @@ use crate::ui::projects::raw::{alert, heading, mono, note, small, small_button};
 const EVERY: Duration = Duration::from_millis(1_200);
 const SHOW: &str = "/tasks show agent ";
 
-/// Shows what the session answered to `/workflows`.
-pub fn open(session: String, initial: SessionReply, window: &mut Window, cx: &mut App) -> Handle {
+/// Shows what the session answered to `/workflows`, at the run `at` or the first; `closed` hears that it closed.
+pub fn open(session: String, initial: Rc<SessionReply>, at: Option<&str>, closed: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> Handle {
     let panel = cx.new(|cx| SessionWorkflows::new(session, initial, window, cx));
-    let first = match panel.read(cx).snapshot.workflows.as_ref().and_then(|runs| runs.first()) {
+    let runs = panel.read(cx).runs();
+    let first = match runs.iter().find(|run| at == Some(run.id.as_str())).or(runs.first()) {
         Some(run) => panel.read(cx).places[&Place::Run(run.id.clone())].clone(),
         None => panel.read(cx).list.clone(),
     };
@@ -40,6 +42,7 @@ pub fn open(session: String, initial: SessionReply, window: &mut Window, cx: &mu
         .max_w(relative(0.94))
         .initial_focus(Initial::This(first))
         .on_ask(move |reason, window, cx| !matches!(reason, Reason::Escape) || !asked.update(cx, |panel, cx| panel.step_out(window, cx)))
+        .on_close(closed)
         .open(window, cx);
     panel.update(cx, |panel, _| panel.handle = Some(handle.clone()));
     handle
@@ -128,7 +131,7 @@ fn stop_agent(reply: &SessionReply, run: &SessionWorkflow, agent: &str) -> Optio
 
 struct SessionWorkflows {
     session: String,
-    snapshot: SessionReply,
+    snapshot: Rc<SessionReply>,
     /// Where the focus is, or was last.
     selection: Option<Place>,
     places: HashMap<Place, FocusHandle>,
@@ -157,7 +160,7 @@ struct SessionWorkflows {
 }
 
 impl SessionWorkflows {
-    fn new(session: String, snapshot: SessionReply, window: &mut Window, cx: &mut Context<SessionWorkflows>) -> SessionWorkflows {
+    fn new(session: String, snapshot: Rc<SessionReply>, window: &mut Window, cx: &mut Context<SessionWorkflows>) -> SessionWorkflows {
         let (this, of) = (cx.weak_entity(), window.window_handle());
         // Tab goes to the next control before a view hears the key.
         let _tab = cx.intercept_keystrokes(move |event: &KeystrokeEvent, window, cx| {
@@ -217,7 +220,7 @@ impl SessionWorkflows {
             .collect();
     }
 
-    fn take(&mut self, snapshot: SessionReply, cx: &mut Context<SessionWorkflows>) {
+    fn take(&mut self, snapshot: Rc<SessionReply>, cx: &mut Context<SessionWorkflows>) {
         self.snapshot = snapshot;
         self.keep_places(cx);
     }
@@ -268,7 +271,7 @@ impl SessionWorkflows {
                 match reply {
                     Ok(reply) if reply.workflows.is_some() && reply.panel.is_none() => {
                         panel.unread = None;
-                        panel.take(reply, cx);
+                        panel.take(Rc::new(reply), cx);
                     }
                     Ok(_) => panel.unread = Some("Error: The workflow list changed. Reopen /workflows.".into()),
                     Err(error) => panel.unread = Some(error.into()),
@@ -299,7 +302,7 @@ impl SessionWorkflows {
                     }
                     Ok(reply) => {
                         if reply.workflows.is_some() && reply.panel.is_none() {
-                            panel.take(reply, cx);
+                            panel.take(Rc::new(reply), cx);
                         } else {
                             panel.notice = reply.text.into();
                         }

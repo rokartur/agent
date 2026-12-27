@@ -1,5 +1,5 @@
 //! What every window of the app does for the shell around it (`DesktopPopout` in `desktop-shell.tsx`, `desktop-paste.ts`):
-//! "Paste as Text", the application menu off macOS, and the wait for a quiet moment of the star prompt.
+//! "Paste as Text" and the application menu off macOS.
 
 use ade_host::desktop::menu::{Item, Platform};
 use ade_host::desktop::{Desktop, application_menu, desktop_menu_popup, desktop_paste_text, menu_event};
@@ -7,7 +7,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Keystroke, KeyDownEvent, Modifiers, MouseDownEvent, ScrollEvent, Stateful, Subscription, Window, canvas, point, px};
 
 use super::alt_tap::{AltTap, MENU_TOP};
-use super::star;
 use crate::host::{self, PasteAsText};
 use crate::ui::OpenApplicationMenu;
 use crate::ui::keys;
@@ -19,9 +18,7 @@ use crate::ui::kit::toast_stack::{Toast, show};
 pub fn listens(root: Stateful<Div>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let root = root
         .on_action(|_: &PasteAsText, window, cx| paste_as_text(window, cx))
-        .on_action(|_: &OpenApplicationMenu, window, cx| open(window, cx))
-        .capture_any_mouse_down(|_, _, cx| star::touched(cx))
-        .capture_key_down(|_, _, cx| star::touched(cx));
+        .on_action(|_: &OpenApplicationMenu, window, cx| open(window, cx));
     if host::app(cx).try_state::<Desktop>().is_none_or(|desktop| desktop.platform() == Platform::Macos) {
         return root;
     }

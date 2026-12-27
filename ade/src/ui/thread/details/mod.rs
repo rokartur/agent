@@ -17,14 +17,16 @@ use gpui_kit::{AnyElement, AnyView, App, Bounds, Context, Div, DragMoveEvent, En
 
 use super::conversation::{Conversation, conversation};
 use super::ground::{Wish, ground};
-use super::slots;
 use crate::look::{fade, look, radius, text};
 use crate::query::{self, Held};
+use crate::ui::diff::ThreadChanges;
+use crate::ui::files::editors::{Mode, OpenIn};
+use crate::ui::forge::{self, GitActions, ThreadLinks};
 use crate::ui::icons::icon;
 use crate::ui::kit::context_menu;
 use crate::ui::kit::menu::{self, Items as Menu};
 use crate::ui::kit::tooltip::tip;
-use crate::ui::nav::{self, Go, Shown};
+use crate::ui::nav::{self, Go, Insert, Shown};
 use crate::ui::{data, navigation, projects};
 use items::{Chosen, Dragged, Item, Items, move_item};
 use parts::{Lists, action, hover, row};
@@ -128,11 +130,19 @@ fn action_icon(name: &str) -> &'static str {
     }
 }
 
+/// The pull requests and issues of a session. What an item needs of the agent goes into the message field.
+fn links(session: String, cx: &mut Context<Details>) -> AnyView {
+    let (shows, takes) = (session.clone(), session.clone());
+    let open: forge::Open = Rc::new(move |kind, number, window, cx| nav::go(Go::Linked { session: shows.clone(), item: Some((kind, number)) }, window, cx));
+    let hand_off: forge::HandOff = Rc::new(move |markdown, window, cx| nav::go(Go::Insert { session: takes.clone(), insert: Insert::Text(markdown) }, window, cx));
+    cx.new(|cx| ThreadLinks::new(session, open, Some(hand_off), cx)).into()
+}
+
 /// A section that keeps something between two drawings: it lives while it shows.
 enum Part {
     View(Option<AnyView>),
     Tasks(Entity<info::Tasks>),
-    Git(Option<slots::GitActions>),
+    Git(Entity<GitActions>),
 }
 
 pub struct Details {
@@ -145,7 +155,7 @@ pub struct Details {
     actions: Option<(String, Held<ActionsView>, Subscription)>,
     parts: BTreeMap<Item, Part>,
     /// The button that opens the folder in an editor, in the machine's row or in a row of its own.
-    open_in: Option<(bool, Option<AnyView>)>,
+    open_in: Option<(bool, Entity<OpenIn>)>,
     lists: Lists,
     /// The items the heights were measured with.
     chosen: Vec<Item>,
@@ -265,15 +275,15 @@ impl Details {
     }
 
     /// The button that opens the folder in an editor. A session of another computer needs a folder there.
-    fn open_in(&mut self, info: &SessionInfo, remote: bool, toolbar: bool, window: &mut Window, cx: &mut Context<Details>) -> Option<AnyElement> {
+    fn open_in(&mut self, info: &SessionInfo, remote: bool, toolbar: bool, cx: &mut Context<Details>) -> Option<AnyElement> {
         if remote && info.remote_cwd.is_none() {
             return None;
         }
         if self.open_in.as_ref().is_none_or(|(as_, _)| *as_ != toolbar) {
-            let view = slots::open_in(&self.session, remote, toolbar, window, cx);
-            self.open_in = Some((toolbar, view));
+            let (session, mode) = (self.session.clone(), if toolbar { Mode::Toolbar } else { Mode::Panel });
+            self.open_in = Some((toolbar, cx.new(|cx| OpenIn::new(session, remote, mode, cx))));
         }
-        self.open_in.as_ref()?.1.clone().map(AnyView::into_any_element)
+        self.open_in.as_ref().map(|(_, view)| view.clone().into_any_element())
     }
 
     /// "Customize" and "Close": they come with the pointer or the focus, so that the card reads calmly at rest.
@@ -311,13 +321,13 @@ impl Details {
                     .child(div().min_w_0().truncate().child(name))
                     .on_click(overview);
                 let place = tip(div().id("folder").flex_1().min_w_0().child(place), info.cwd.clone().into());
-                let editor = visible.contains(&Item::OpenIn).then(|| self.open_in(info, remote, true, window, cx)).flatten();
+                let editor = visible.contains(&Item::OpenIn).then(|| self.open_in(info, remote, true, cx)).flatten();
                 Some(div().flex().items_center().h(px(32.)).child(place).child(self.tool_buttons(window, cx)).children(editor).into_any_element())
             }
             // The machine's row has the button while it shows.
             Item::OpenIn if visible.contains(&Item::Environment) => None,
-            Item::OpenIn => self.open_in(info, remote, false, window, cx),
-            Item::Workspace => (!remote && (!info.pristine || info.cwd != info.project && info.branch.is_none())).then(|| projects::workspace_controls(info, window, cx)),
+            Item::OpenIn => self.open_in(info, remote, false, cx),
+            Item::Workspace => (!remote && (!info.pristine || info.cwd != info.project && info.branch.is_none())).then(|| projects::actions::details_row(info, window, cx)).flatten(),
             Item::Scripts if remote => None,
             Item::Scripts => Some(self.scripts(info, cx)),
             Item::Branch => {
@@ -329,24 +339,21 @@ impl Details {
                     let words: SharedString = if remote && !requests.is_empty() { format!("{branch} · {requests}").into() } else { branch.into() };
                     row("branch", words.clone(), cx).child(icon("git-branch", 16.).text_color(muted)).child(div().min_w_0().truncate().child(words)).on_click(overview)
                 });
-                let links = (!remote).then(|| self.part(item, move |_, window, cx| slots::links(&id, window, cx), window, cx)).flatten();
+                let links = (!remote).then(|| self.part(item, move |_, _, cx| Some(links(id, cx)), window, cx)).flatten();
                 Some(div().flex().flex_col().children(branch).children(links).into_any_element())
             }
             Item::GitActions => {
                 if remote || navigation::is_scratch(&info.project) {
                     return None;
                 }
-                if !self.parts.contains_key(&item) {
-                    let made = slots::git_actions(&id, window, cx);
-                    self.parts.insert(item, Part::Git(made));
-                }
-                let Some(Part::Git(Some(made))) = self.parts.get(&item) else { return None };
-                (made.show)(chosen.visible(item), cx);
-                Some(made.view.clone().into_any_element())
+                // It stays alive hidden: it also opens the forms of a commit and a pull request that a command asks for.
+                let Part::Git(actions) = self.parts.entry(item).or_insert_with(|| Part::Git(cx.new(|cx| GitActions::new(id, window, cx)))) else { return None };
+                actions.update(cx, |actions, cx| actions.set_visible(chosen.visible(item), cx));
+                Some(actions.clone().into_any_element())
             }
-            Item::Repositories => (!remote).then(|| slots::repositories(info, window, cx)).flatten(),
+            Item::Repositories => (!remote).then(|| projects::actions::repositories_row(info, window, cx)).flatten(),
             Item::Changes if remote || navigation::is_scratch(&info.project) => None,
-            Item::Changes => self.part(item, move |_, window, cx| slots::changes(&id, window, cx), window, cx),
+            Item::Changes => self.part(item, move |_, _, cx| Some(cx.new(|cx| ThreadChanges::new(id, |window, cx| nav::go(Go::Tab(Tab::Diff), window, cx), cx)).into()), window, cx),
             Item::Servers if remote || navigation::is_scratch(&info.project) => None,
             Item::Servers => self.part(item, move |_, _, cx| Some(cx.new(|cx| info::Servers::new(&id, lists, cx)).into()), window, cx),
             Item::Automations if remote || info.private.is_some() => None,

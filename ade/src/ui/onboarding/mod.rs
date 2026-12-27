@@ -19,10 +19,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Entity, Global, Stateful, Subscription, WeakEntity, Window, div, px};
 
 use super::data;
+use super::environments::client_access::{self, PairReview};
 use super::kit::toast_stack::{self, Stays, Toast};
 use super::nav::{Go, Page, go};
 use super::workspace::Workspace;
 use super::workspace::controls::drags_window;
+use crate::host;
 use crate::query::{self, Held};
 
 pub use model::age_label;
@@ -68,7 +70,9 @@ pub struct FirstRun {
     /// The page was asked for: whether to review the found projects, and an agent to set up.
     asked: Option<(bool, Option<String>)>,
     star: Entity<star::Star>,
-    _hears: Subscription,
+    /// The owner reads a pairing a command asked for: a second command never replaces it.
+    reviews: bool,
+    _hears: [Subscription; 2],
 }
 
 struct Gate(WeakEntity<FirstRun>);
@@ -81,7 +85,15 @@ impl FirstRun {
         let state = state(cx);
         let hears = cx.observe_in(&*state, window, |gate: &mut FirstRun, _, window, cx| gate.decide(window, cx));
         let star = cx.new(|cx| star::Star::new(&state, window, cx));
-        let mut gate = FirstRun { state, shows: Shows::Waiting, workspace: None, asked: None, star, _hears: hears };
+        let pairs = host::on_in("review-client-pairing", window, cx, |gate: &mut FirstRun, asked: PairReview, window, cx| {
+            if gate.reviews || !matches!(gate.shows, Shows::Workspace) {
+                return;
+            }
+            gate.reviews = true;
+            let gate = cx.weak_entity();
+            client_access::review(asked, move |_, cx| drop(gate.update(cx, |gate, _| gate.reviews = false)), window, cx);
+        });
+        let mut gate = FirstRun { state, shows: Shows::Waiting, workspace: None, asked: None, star, reviews: false, _hears: [hears, pairs] };
         gate.decide(window, cx);
         gate
     }

@@ -8,9 +8,10 @@ mod input;
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpListener;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use ade_host::shell::task;
+use ade_host::shell::{Channel, task};
 use gpui_kit::driver::Session;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
@@ -24,6 +25,9 @@ use crate::{host, look};
 
 /// The port to listen on.
 const PORT: &str = "ADE_E2E_LISTEN";
+
+/// What came of the device stream a test started.
+static FRAMES: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
 type Answer = std::sync::mpsc::Sender<Value>;
 
@@ -259,7 +263,27 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             .detach();
         }
         // The web pages in the window, and one call of the DevTools protocol to one of them.
-        Some("pages") => reply(Ok(crate::pages::list(cx).into_iter().map(|(label, url, shown)| json!({ "label": label, "url": url, "shown": shown })).collect())),
+        Some("pages") => reply(Ok(json!(crate::pages::list(cx)))),
+        // A device's screen for `thread`, of whose frames the headers are kept, and those of the last one.
+        Some("device_stream") => {
+            let (app, given) = (host::app(cx), request.clone());
+            let window = app.caller(&label);
+            FRAMES.lock().unwrap().clear();
+            let frames = Channel::new(|frame: Vec<u8>| {
+                let number = |at: usize| frame.get(at..at + 4).map(|bytes| u32::from_le_bytes(bytes.try_into().unwrap_or_default()));
+                let magic = String::from_utf8_lossy(frame.get(..4).unwrap_or_default());
+                FRAMES.lock().unwrap().push(json!({ "magic": magic, "seq": number(4), "width": number(8), "height": number(12), "length": frame.len() }));
+                true
+            });
+            let running = task::spawn(async move {
+                let stream = ade_host::devices::device_stream_start(window, app, arg(&given, "thread")?, arg(&given, "host")?, arg(&given, "device")?, frames, Channel::new(|_| true));
+                stream.await.map(|stream| json!(stream))
+            });
+            cx.background_spawn(async move { reply(running.await.unwrap_or_else(|error| Err(format!("the stream ended early: {error}")))) }).detach();
+        }
+        Some("device_frames") => reply(Ok(json!(*FRAMES.lock().unwrap()))),
+        // The browser tabs there are, those behind another too, which the window does not draw.
+        Some("tabs") => reply(Ok(json!(crate::ui::browser::told(cx)))),
         Some("call") => {
             let (answer, answered) = async_channel::bounded(1);
             let method = request["method"].as_str().unwrap_or_default().to_string();

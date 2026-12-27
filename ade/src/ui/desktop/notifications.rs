@@ -4,11 +4,9 @@
 use std::collections::HashMap;
 
 use ade_core::activity::{Entry, Kind};
-use ade_core::event::{Event, Record};
 use gpui_kit::{App, Window};
 
 use crate::i18n::tr;
-use crate::prefs::Announcements;
 use crate::ui::data;
 use crate::ui::kit::toast_stack::{self, Toast, show};
 use crate::ui::nav::{self, Go};
@@ -52,32 +50,6 @@ pub fn background_line(fresh: &[Entry], active: Option<&str>) -> Option<String> 
 /// with a no-break space.
 pub fn said_again(last: &str, next: String) -> String {
     if last == next { next + "\u{a0}" } else { next }
-}
-
-/// What a turn of the session on screen adds to its state, for a screen reader. `pending` is the reply so far, kept
-/// between calls: it is read once it is whole. Thoughts, tool arguments and raw results are never read.
-pub fn detail_speech(records: &[Record], level: Announcements, pending: &mut String) -> String {
-    let mut spoken = Vec::new();
-    for Record { event, .. } in records {
-        if level == Announcements::Status || matches!(event, Event::TurnStart | Event::Replay) {
-            pending.clear();
-            continue;
-        }
-        match event {
-            Event::AgentText { text } => pending.push_str(text),
-            Event::TurnEnd { .. } | Event::Permission { .. } | Event::Question { .. } | Event::ToolCall { .. } => {
-                let whole = std::mem::take(pending);
-                if !whole.trim().is_empty() {
-                    spoken.push(whole.trim().to_string());
-                }
-            }
-            _ => {}
-        }
-        if let (Announcements::Everything, Event::ToolCall { title, .. }) = (level, event) {
-            spoken.push(title.clone());
-        }
-    }
-    spoken.join(". ")
 }
 
 /// Shows the session a notification names. The list is asked anew first: ids survive moves between projects and panes,
@@ -144,20 +116,5 @@ pub mod tests {
         assert_eq!(background_line(&fresh[..1], Some("a01ff")), None);
         assert_eq!(said_again("A", "A".into()), "A\u{a0}");
         assert_eq!(said_again("A\u{a0}", "A".into()), "A");
-    }
-
-    #[test]
-    fn reading_never_includes_hidden_reasoning_tool_input_or_replay_and_waits_for_chunks() {
-        let records = |events: Vec<Event>| events.into_iter().enumerate().map(|(seq, event)| Record { seq: seq as u64, at: 1, event }).collect::<Vec<_>>();
-        let text = |text: &str| Event::AgentText { text: text.into() };
-        let tool = || serde_json::from_value::<Event>(serde_json::json!({ "type": "tool_call", "title": "Read", "kind": "read", "id": "a", "input": "secret", "content": [], "locations": [], "status": "pending" })).unwrap();
-        let chunks = records(vec![text("Public "), Event::Thought { text: "Private".into() }, text("answer")]);
-        let mut pending = String::new();
-        for (level, said) in [(Announcements::Status, ""), (Announcements::Messages, "Public answer"), (Announcements::Everything, "Public answer. Read")] {
-            assert_eq!(detail_speech(&chunks, level, &mut pending), "");
-            assert_eq!(detail_speech(&records(vec![tool()]), level, &mut pending), said);
-        }
-        detail_speech(&chunks, Announcements::Messages, &mut pending);
-        assert_eq!(detail_speech(&records(vec![Event::Replay, tool()]), Announcements::Messages, &mut pending), "");
     }
 }

@@ -33,7 +33,7 @@ mod markdown;
 mod mermaid;
 mod notebook;
 mod office;
-mod outside;
+pub mod outside;
 mod package;
 mod page;
 mod password;
