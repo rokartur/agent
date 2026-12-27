@@ -11,14 +11,14 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::parts::summary;
 use crate::host;
 use crate::i18n::tr;
-use crate::look::{look, text};
+use crate::look::{look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::switch::Switch;
-use super::parts::summary;
 use crate::ui::settings::background::repeat_while_idle;
 use crate::ui::settings::layout::{Frame, anchor};
 use crate::ui::settings::policy;
