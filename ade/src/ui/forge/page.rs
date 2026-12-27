@@ -649,7 +649,6 @@ impl Items {
         let keys = &event.keystroke;
         if keys.key == "escape" {
             self.picked.clear();
-            self.bulk.update(cx, |bulk, cx| bulk.cancel(cx));
             cx.notify();
         } else if keys.key == "k" && keys.modifiers.secondary(cx) && keys.modifiers.shift && !keys.modifiers.alt {
             self.copy_number(cx);
