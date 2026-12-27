@@ -339,6 +339,7 @@ pub fn check(id: impl Into<ElementId>, name: impl Into<SharedString>, checked: b
         .role(Role::CheckBox)
         .aria_label(name)
         .aria_toggled(if checked { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False })
+        .aria_disabled(disabled)
         .track_focus(&focus.tab_stop(!disabled))
         .relative()
         .flex_none()

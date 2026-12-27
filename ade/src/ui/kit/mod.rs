@@ -60,6 +60,7 @@ pub fn install(cx: &mut App) {
     overlay::install(cx);
     dialog::install(cx);
     context_menu::install(cx);
+    diff_review::install(cx);
     toast_stack::install(cx);
 }
 

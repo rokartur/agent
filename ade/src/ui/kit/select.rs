@@ -412,7 +412,8 @@ fn control(
         (true, _) => look.ring,
         _ => transparent_black(),
     };
-    let empty = value.is_empty();
+    // A page's own `select` shows the choice that has no value.
+    let empty = value.is_empty() && !(native && chosen.is_some());
     let line = if empty { placeholder } else { chosen.unwrap_or_default() };
     let keys = state.clone();
     let mut control = text(div().id(id.clone()), 400, 14., 20.)

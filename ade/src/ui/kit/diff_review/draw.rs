@@ -24,6 +24,7 @@ use crate::ui::kit::input::{Field, inner_style};
 use crate::ui::kit::menu;
 use crate::ui::kit::popover::{Align, Initial, Popover};
 use crate::ui::kit::scroll_area::{Kind, ScrollArea, Scrollbars};
+use crate::ui::kit::selectable::selectable;
 use crate::ui::kit::text_shimmer::TextShimmer;
 use crate::ui::kit::tooltip::{Tooltip, tip};
 use crate::ui::kit::markdown::image_source;
@@ -1053,7 +1054,7 @@ impl Render for DiffReview {
                     });
                 },
             );
-            let inside = div().id("review-files").data("slot", "diff-review-files").relative().size_full().child(entries.size_full()).child(over.absolute().top_0().left_0().size_full()).child(Scrollbars::new("list-bars", &room, ScrollbarAxis::Vertical, Kind::System));
+            let inside = div().id("review-files").data("slot", "diff-review-files").relative().size_full().child(selectable("code", entries.size_full())).child(over.absolute().top_0().left_0().size_full()).child(Scrollbars::new("list-bars", &room, ScrollbarAxis::Vertical, Kind::System));
             // Another layout comes in from a third of its strength.
             if self.switched > 0 && !look(cx).reduced_motion {
                 let fade = Animation::new(Duration::from_millis(150)).with_easing(|at| motion::along(Duration::from_secs_f32(at), Duration::from_secs(1), motion::ENTER));
@@ -1081,6 +1082,7 @@ impl Render for DiffReview {
             .role(Role::Region)
             .aria_label("Review changes")
             .data("owns", cx.entity_id())
+            .key_context(CONTEXT)
             .track_focus(&self.focus)
             .relative()
             .flex()
@@ -1092,8 +1094,7 @@ impl Render for DiffReview {
             .bg(look.background)
             .text_color(look.foreground)
             .on_key_down(cx.listener(DiffReview::key))
-            .on_action(|_: &gpui_kit::component::input::Copy, window, cx| {
-                // The root of the window cuts the blanks at the ends, which are part of a line of source.
+            .on_action(|_: &input::Copy, window, cx| {
                 let text = base::TextSelection::selected_text(window, cx);
                 if text.is_empty() {
                     cx.propagate();
