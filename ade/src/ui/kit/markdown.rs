@@ -41,6 +41,9 @@ pub struct Fence {
     pub open: bool,
 }
 
+/// Where each block of a document stood in the last frame, in the window's coordinates.
+pub type Places = Rc<std::cell::RefCell<Vec<Bounds<Pixels>>>>;
+
 /// Where the picture of an image's address comes from; None for one that must not load.
 pub type FindImage = Rc<dyn Fn(&str) -> Option<ImageSource>>;
 
@@ -65,11 +68,12 @@ pub struct Markdown {
     on_link: Option<OnLink>,
     fences: Option<DrawFence>,
     images: Option<FindImage>,
+    places: Option<Places>,
 }
 
 impl Markdown {
     pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Markdown {
-        Markdown { id: id.into(), text: text.into(), dress: Dress::Small, math: false, wrap: false, anchors: false, caret: false, on_link: None, fences: None, images: None }
+        Markdown { id: id.into(), text: text.into(), dress: Dress::Small, math: false, wrap: false, anchors: false, caret: false, on_link: None, fences: None, images: None, places: None }
     }
 
     /// `size="base"`.
@@ -109,6 +113,11 @@ impl Markdown {
 
     pub fn images(mut self, find: FindImage) -> Markdown {
         self.images = Some(find);
+        self
+    }
+
+    pub fn places(mut self, places: &Places) -> Markdown {
+        self.places = Some(places.clone());
         self
     }
 }
@@ -633,7 +642,7 @@ impl Draw {
 }
 
 /// An image on the web, or one written into the text itself.
-fn image_source(src: &str) -> Option<ImageSource> {
+pub fn image_source(src: &str) -> Option<ImageSource> {
     if src.starts_with("http://") || src.starts_with("https://") {
         return Some(ImageSource::from(SharedString::from(src.to_owned())));
     }
@@ -769,10 +778,15 @@ impl RenderOnce for Markdown {
         let draw = Rc::new((self.anchors, self.wrap, self.on_link, self.fences, self.images));
         let gap = if answer { px(10.4) } else { px(12.) };
         let dress = self.dress;
+        let places = self.places;
+        if let Some(places) = &places {
+            places.borrow_mut().resize(blocks.len(), Bounds::default());
+        }
         let blocks = blocks.into_iter().enumerate().map(|(index, node)| {
             let (draw, body) = (draw.clone(), body.clone());
             Lazy {
                 id: ("block", index).into(),
+                place: places.clone().map(|places| (places, index)),
                 build: Some(Box::new(move |window, cx| {
                     let (anchors, wrap, on_link, fences, images) = (*draw).clone();
                     let mut draw = Draw { dress, body: body.clone(), anchors, wrap, on_link, fences, images, next: 0 };
@@ -791,6 +805,7 @@ type Build = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 /// A block that is built only in view; out of it, a box of the height it had.
 struct Lazy {
     id: ElementId,
+    place: Option<(Places, usize)>,
     build: Option<Build>,
 }
 
@@ -829,6 +844,9 @@ impl Element for Lazy {
     }
 
     fn prepaint(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, block: &mut Option<AnyElement>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        if let Some((places, index)) = &self.place {
+            places.borrow_mut()[*index] = bounds;
+        }
         let mut near = window.content_mask().bounds;
         near.origin.y -= NEAR;
         near.size.height += NEAR * 2.;
