@@ -808,7 +808,7 @@ impl DiffReview {
                             .border_1()
                             .border_color(if focused { look.foreground } else { look.border_strong })
                             .bg(look.surface_muted)
-                            .child(div().relative().flex_1().min_w_0().min_h(px(40.)).max_h(px(256.)).child(inside).children(focused.then(|| focus_ring(px(5.), 0., 2., cx))))
+                            .child(div().relative().flex_1().min_w_0().min_h(px(40.)).max_h(px(256.)).child(inside).children(focused.then(|| focus_ring(px(6.), 0., 1., cx))))
                             .child(div().flex().flex_none().items_center().pr(px(6.)).child(button)),
                     )
                     .child(small(cx).flex().items_center().gap(px(4.)).px(px(4.)).child(Caps("mod+enter")).child("to send ·").child(Caps("escape")).child("to close"))

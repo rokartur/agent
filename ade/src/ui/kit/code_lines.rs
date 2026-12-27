@@ -245,7 +245,7 @@ impl Kept {
 
     fn lay(&mut self, rows: &Rc<dyn Rows>, metrics: &Metrics, width: Pixels, window: &Window) -> Rc<Laid> {
         self.follow(rows, metrics, window);
-        if let Some(laid) = self.laid.as_ref().filter(|laid| laid.width == width || !metrics.wrap && laid.lines.is_none() && metrics.sides == 1) {
+        if let Some(laid) = self.laid.as_ref().filter(|laid| laid.width == width) {
             return laid.clone();
         }
         let mut laid = Laid { metrics: metrics.clone(), width, lines: None };
