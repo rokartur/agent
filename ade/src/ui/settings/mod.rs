@@ -404,7 +404,7 @@ impl SettingsPage {
     fn pressed(&mut self, event: &KeyDownEvent, owns_escape: bool, window: &mut Window, cx: &mut Context<Self>) {
         let keys = &event.keystroke;
         let typing = window.context_stack().iter().any(|context| context.contains("Input"));
-        let find = keys.key == "f" && keys.modifiers.secondary() && !keys.modifiers.shift && !keys.modifiers.alt;
+        let find = keys.key == "f" && keys.modifiers.secondary(cx) && !keys.modifiers.shift && !keys.modifiers.alt;
         if find || (keys.key == "/" && !keys.modifiers.modified() && !typing) {
             self.focus_search(window, cx);
             return cx.stop_propagation();
