@@ -491,6 +491,19 @@ impl<E: Element> Drawable<E> {
                     }
                 }
 
+                // Agent's change: for the end to end tests, see `window/inspected.rs`.
+                let role = window.inspection.on.then(|| self.element.a11y_role());
+                let inspected = role.flatten().is_some() || (role.is_some() && global_id.is_some());
+                if inspected {
+                    let node = role.flatten().map(|role| {
+                        let mut node = accesskit::Node::new(role);
+                        self.element.write_a11y_info(&mut node);
+                        node
+                    });
+                    let id = self.element.id().map(|id| id.to_string());
+                    window.inspection_opens(id, node, bounds);
+                }
+
                 let node_id = window.next_frame.dispatch_tree.push_node();
                 let scope = crate::fast::layout_key::enter_prepaint_scope(window, fast_layout_key);
                 let mut prepaint = self.element.prepaint(
@@ -503,6 +516,9 @@ impl<E: Element> Drawable<E> {
                 );
                 crate::fast::layout_key::exit_prepaint_scope(window, scope);
                 window.next_frame.dispatch_tree.pop_node();
+                if inspected {
+                    window.inspection_closes();
+                }
 
                 if pushed_a11y_node {
                     if let Some(global_id) = global_id.as_ref() {

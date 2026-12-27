@@ -257,6 +257,7 @@ pub(crate) fn prepaint_text(
     window: &mut Window,
     cx: &mut App,
 ) {
+    window.inspects_text(text, bounds);
     if layout.0.borrow().is_none() {
         report_unmeasured(
             "text reached prepaint unmeasured; measured there as plain text",
