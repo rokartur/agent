@@ -427,7 +427,7 @@ fn draw_plot(chart: &Chart, window: &mut Window, cx: &mut App) -> AnyElement {
                     }
                 },
             );
-            marks.push(div().data("class", "polyline").absolute().inset_0().child(line.size_full()).into_any_element());
+            marks.push(div().data("tag", "polyline").absolute().inset_0().child(line.size_full()).into_any_element());
         }
         for (row, (label, values)) in chart.rows.iter().enumerate() {
             let value = values[series];
@@ -436,7 +436,7 @@ fn draw_plot(chart: &Chart, window: &mut Window, cx: &mut App) -> AnyElement {
                 mark.left(px(center(row) + 77.)).top(px(across(value) + 11.)).size(px(6.)).rounded_full()
             } else {
                 let [left, top, width, height] = chart.bar(row, series, value);
-                mark.data("class", "rect").left(px(left + 80.)).top(px(top + 14.)).w(px(width)).h(px(height))
+                mark.data("tag", "rect").left(px(left + 80.)).top(px(top + 14.)).w(px(width)).h(px(height))
             };
             marks.push(tip(mark, format!("{label} · {name}: {}", digits(value)).into()).into_any_element());
         }

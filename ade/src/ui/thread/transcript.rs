@@ -349,6 +349,13 @@ impl Transcript {
         self.clock(cx);
     }
 
+    /// A page of the window lies over the thread, or no longer does: a web page would show through and take its clicks.
+    pub fn cover(&mut self, covered: bool, cx: &mut Context<Transcript>) {
+        if std::mem::replace(&mut self.frames.covered, covered) != covered {
+            cx.notify();
+        }
+    }
+
     /// Reads the conversation's rows again and tells the list what changed of them.
     pub fn sync(&mut self, cx: &mut Context<Transcript>) {
         let conversation = self.conversation.clone();
