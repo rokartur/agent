@@ -4372,7 +4372,9 @@ impl Window {
             }
         }
         self.dirty_views.clear();
-        self.next_frame.window_active = self.active.get();
+        // Agent's change: an inspected window is driven by a test while another one is in front, and its elements hear
+        // of the focus as they would in front.
+        self.next_frame.window_active = self.active.get() || self.inspection.on;
 
         // Register requested input handler with the platform window.
         // Use .take() instead of .pop() to preserve Vec length, so that cached

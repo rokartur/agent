@@ -585,12 +585,6 @@ impl Render for Detail {
             .id("detail")
             .role(Role::Article)
             .aria_label(format!("#{}", self.number))
-            .on_key_down(cx.listener(|detail, event: &gpui_kit::KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    detail.state.update(cx, |state, cx| state.cancel(cx));
-                    detail.stack.update(cx, |state, cx| state.cancel(cx));
-                }
-            }))
             .flex()
             .min_h_0()
             .min_w_0()

@@ -2,6 +2,8 @@
 //! `microphone-tests.tsx`, `audio*.ts*`).
 
 pub mod controller;
+#[cfg(not(target_os = "macos"))]
+mod decode;
 pub mod dictation;
 pub mod dictionary;
 pub mod filler;

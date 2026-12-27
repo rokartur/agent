@@ -7,7 +7,7 @@ use gpui_kit::{AnyElement, App, Entity, FocusHandle, SharedString, Task, Window,
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::Place;
-use super::device::select;
+use super::device::combo;
 use super::layout::{Group, Row, Section, Work, block, problem};
 use crate::i18n::tr;
 use crate::ui::desktop::hotkey::watch;
@@ -281,7 +281,7 @@ pub(super) fn rows(_: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyEleme
     let shortcut = Row::new(tr("Snapshot shortcut", cx)).id("snap-shot-shortcut").description(tr(words, cx)).control(div().flex().items_center().gap(px(8.)).child(button).child(reset));
 
     let failure = if failure.is_empty() { error } else { failure };
-    let failure = (!failure.is_empty()).then(|| block(window, cx).child(problem(failure, cx)));
+    let failure = (!failure.is_empty()).then(|| block().child(problem(failure, cx)));
     let toggle = |id: &'static str, title: &str, words: &str, on: bool, set: fn(&mut Snapshots) -> &mut bool, cx: &App| {
         let title = tr(title, cx);
         let switch = Switch::new("switch", on).name(title.clone()).on_change(move |on, _, cx| drop(change(cx, |kept| *set(kept) = on)));
@@ -297,7 +297,7 @@ pub(super) fn rows(_: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyEleme
     );
     let title = tr("Snapshot sound", cx);
     let sounds = vec![(None, tr("Off", cx)), (Some(Sound::SoftPop), tr("Pop", cx)), (Some(Sound::CameraShutter), tr("Click", cx))];
-    let sound = select(title.clone(), kept.snap_shot_play_sound.then_some(kept.snap_shot_sound), sounds, false, |sound, cx| {
+    let sound = combo(title.clone(), kept.snap_shot_play_sound.then_some(kept.snap_shot_sound), sounds, false, |sound, cx| {
         change(cx, |kept| {
             kept.snap_shot_play_sound = sound.is_some();
             kept.snap_shot_sound = sound.unwrap_or(kept.snap_shot_sound);
@@ -351,7 +351,7 @@ fn mac_access(window: &mut Window, cx: &mut App) -> AnyElement {
         group = group.child(Row::new(title).id(id).description(tr(words, cx)).control(button));
     }
     let failed = !check.read(cx).error.is_empty() || !open.read(cx).error.is_empty();
-    let failed = failed.then(|| block(window, cx).child(problem(tr("Open System Settings manually and select Privacy & Security.", cx), cx)));
+    let failed = failed.then(|| block().child(problem(tr("Open System Settings manually and select Privacy & Security.", cx), cx)));
     group.children(failed).into_any_element()
 }
 

@@ -157,7 +157,9 @@ pub fn turning(name: &str, size: f32) -> impl IntoElement {
 /// The web's own style of a native select, `rounded-md border border-border bg-background px-2 py-1 text-sm`.
 pub fn plain(select: Select, cx: &App) -> Select {
     let look = look(cx);
-    select.native().rounded(radius::MD).border_color(look.border).bg(look.background).px(px(12.))
+    // The browser sets its own height by the text.
+    let high = px(28.5);
+    select.native().h(high).min_h(high).rounded(radius::MD).border_color(look.border).bg(look.background)
 }
 
 /// The mark of a radio, `size-4 rounded-full border`, five pixels thick once it is chosen.

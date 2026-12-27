@@ -632,7 +632,10 @@ impl PdfView {
         let pages = format!("{} / {total} {}", current + 1, tr(if total == 1 { "page" } else { "pages" }, cx));
         let fit = if reader.zoom.is_none() { tr("Fit width", cx) } else { format!("{}%", (scale * 100.).round()).into() };
         let path = self.file.path().to_string();
-        let save = Download::button(&self.download, path, cx);
+        let (saving, download) = (self.download.read(cx).saving, self.download.clone());
+        let save = super::document_view::tool("save-file", "arrow-down", tr(if saving { "Preparing file…" } else { "Save file" }, cx), saving)
+            .rounded(radius::CONTROL)
+            .on_click(move |_, _, cx| download.update(cx, |download, cx| download.save(path.clone(), cx)));
         text(div(), 400, 12., 16.)
             .flex()
             .flex_none()
@@ -657,8 +660,9 @@ impl PdfView {
                     .rounded(radius::LG)
                     .px(px(7.))
                     .text_size(px(12.))
-                    .name(tr("Fit width", cx))
+                    // The name comes after the label, which would name the button too.
                     .label(fit)
+                    .name(tr("Fit width", cx))
                     .on_click(cx.listener(|this, _, _, cx| this.zoom(None, cx))),
             )
             .child(tool("in", "plus", "Zoom in", scale >= MAX_ZOOM, Box::new(move |this, cx| this.zoom(Some(change_zoom(scale, 1.)), cx)), cx))

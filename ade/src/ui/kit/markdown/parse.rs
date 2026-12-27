@@ -377,10 +377,18 @@ pub fn inline(text: &str, notes: &Notes) -> Vec<Inline> {
                 let padded = value.len() > 1 && value.starts_with(' ') && value.ends_with(' ') && !value.trim().is_empty();
                 (Inline::Code(if padded { value[1..value.len() - 1].into() } else { value }), close + run)
             }
-            '!' if rest[1..].starts_with('[') && let Some(link) = link(text, at + 1) => (Inline::Image { src: link.href, alt: link.label.into(), title: link.title }, link.end),
-            '[' if let Some(label) = rest.strip_prefix("[^").and_then(|rest| rest.split_once(']')).map(|(label, _)| label).filter(|label| notes.contains_key(*label)) => (Inline::Footnote(label.into()), at + label.len() + 3),
+            '!' if rest[1..].starts_with('[')
+                && let Some(link) = link(text, at + 1) =>
+            {
+                (Inline::Image { src: link.href, alt: link.label.into(), title: link.title }, link.end)
+            }
+            '[' if let Some(label) = rest.strip_prefix("[^").and_then(|rest| rest.split_once(']')).map(|(label, _)| label).filter(|label| notes.contains_key(*label)) => {
+                (Inline::Footnote(label.into()), at + label.len() + 3)
+            }
             '[' if let Some(link) = link(text, at) => (Inline::Link { href: link.href, title: link.title, children: inline(link.label, notes) }, link.end),
-            '~' if rest[1..].starts_with('~') && let Some(close) = text[at + 2..].find("~~").map(|close| close + at + 2).filter(|close| *close > at + 2 && solid(after(at + 2)) && solid(before(*close))) => {
+            '~' if rest[1..].starts_with('~')
+                && let Some(close) = text[at + 2..].find("~~").map(|close| close + at + 2).filter(|close| *close > at + 2 && solid(after(at + 2)) && solid(before(*close))) =>
+            {
                 (Inline::Del(inline(&text[at + 2..close], notes)), close + 2)
             }
             '*' | '_' => {
@@ -400,7 +408,10 @@ pub fn inline(text: &str, notes: &Notes) -> Vec<Inline> {
                 };
                 (node, close + run)
             }
-            'h' | 'H' if before(at).is_none_or(|char| char.is_whitespace() || char == '(') && let Some(length) = url(rest) => {
+            'h' | 'H'
+                if before(at).is_none_or(|char| char.is_whitespace() || char == '(')
+                    && let Some(length) = url(rest) =>
+            {
                 let href = &rest[..length];
                 (Inline::Link { href: href.into(), title: None, children: vec![Inline::Text(href.into())] }, at + length)
             }
@@ -654,7 +665,10 @@ mod tests {
     #[test]
     fn inline_marks() {
         let read = |text: &str| inline(text, &Notes::new());
-        assert_eq!(read("**b *i* c** `` a`b `` ~~x~~"), [Inline::Strong(vec![text("b "), Inline::Em(vec![text("i")]), text(" c")]), text(" "), Inline::Code("a`b".into()), text(" "), Inline::Del(vec![text("x")])]);
+        assert_eq!(
+            read("**b *i* c** `` a`b `` ~~x~~"),
+            [Inline::Strong(vec![text("b "), Inline::Em(vec![text("i")]), text(" c")]), text(" "), Inline::Code("a`b".into()), text(" "), Inline::Del(vec![text("x")])]
+        );
         assert_eq!(read("snake_case_name 2 * 3 * 4"), [text("snake_case_name 2 * 3 * 4")]);
         assert_eq!(read("a  \nb\\\nc\nd"), [text("a"), Inline::Break, text("b"), Inline::Break, text("c\nd")]);
         assert_eq!(read("\\*a\\*"), [text("*a*")]);

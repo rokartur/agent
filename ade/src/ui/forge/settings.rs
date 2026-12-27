@@ -567,7 +567,14 @@ impl SourceControl {
         shown.push(self.check("pull", "Pull automatically (fast-forward only, clean checkouts)", draft.auto_pull, flag(pull), window, cx));
         if !self.project.is_empty() {
             let (project, on) = (self.project.clone(), draft.auto_pull_projects.get(&self.project).copied().unwrap_or(draft.auto_pull));
-            let own = move |page: &mut SourceControl, on: bool, _: &mut Window, cx: &mut Context<SourceControl>| page.change(|draft| drop(draft.auto_pull_projects.insert(project.clone(), on)), cx);
+            let own = move |page: &mut SourceControl, on: bool, _: &mut Window, cx: &mut Context<SourceControl>| {
+                page.change(
+                    |draft| {
+                        draft.auto_pull_projects.insert(project.clone(), on);
+                    },
+                    cx,
+                )
+            };
             shown.push(self.check("pull-project", "Pull automatically in this project", on, own, window, cx));
         }
         let methods = [("", "The one last used in the repository"), ("squash", "Squash and merge"), ("merge", "Create a merge commit"), ("rebase", "Rebase and merge")];

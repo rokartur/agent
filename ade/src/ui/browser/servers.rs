@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use ade_host::browser::{LocalServer, browser_servers};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, Context, KeyDownEvent, Pixels, Role, SharedString, Subscription, Task, Window, div, px};
 
@@ -20,7 +21,7 @@ use crate::ui::nav::{Go, go};
 const AGAIN: Duration = Duration::from_secs(5);
 
 enum Source {
-    Local(Held<Vec<Server>>),
+    Local(Held<Vec<LocalServer>>),
     Remote(String, Held<Ports>),
 }
 
@@ -47,10 +48,8 @@ impl Servers {
             key.clone(),
             move |app| {
                 let id = id.clone();
-                async move {
-                    let found = ade_host::browser::browser_servers(app.state(), id).await?;
-                    Ok(found.into_iter().map(|server| Server { port: server.port, command: server.command }).collect())
-                }
+                // Under the same key as the thread's details ask for them, so of the same type.
+                async move { browser_servers(app.state(), id).await }
             },
             cx,
         );
@@ -67,7 +66,7 @@ impl Servers {
     /// None until the first look ends.
     pub fn list(&self, cx: &App) -> Option<Vec<Server>> {
         match &self.source {
-            Source::Local(held) => held.data(cx).map(|list| list.to_vec()).or_else(|| held.error(cx).map(|_| Vec::new())),
+            Source::Local(held) => held.data(cx).map(|list| list.iter().map(|server| Server { port: server.port, command: server.command.clone() }).collect()).or_else(|| held.error(cx).map(|_| Vec::new())),
             Source::Remote(host, held) => {
                 let ports = held.data(cx).map(|ports| ports.items.iter().map(|item| Server { port: item.local, command: format!("{host}:{}", item.port) }).collect());
                 ports.or_else(|| held.error(cx).map(|_| Vec::new()))

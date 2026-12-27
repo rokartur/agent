@@ -10,8 +10,8 @@ use gpui_kit::{AnyElement, App, Window, div};
 use jiff::civil::date;
 
 pub(super) use super::device::restore_defaults;
-use super::device::{Toggle, guard, reason, select, toggle};
-use super::layout::{Group, Row, Section, ruled};
+use super::device::{Toggle, combo, guard, reason, toggle};
+use super::layout::{Group, Row, Section};
 use super::{others, sidebar};
 use crate::i18n::{self, tr, tr_with};
 use crate::prefs::{self, Announcements, ConfirmQuit, DiffColors, DiffLayout, TimestampFormat};
@@ -43,11 +43,11 @@ fn diffs(read_only: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement> 
     let now = prefs::get(cx).clone();
     let title = tr("Diff layout", cx);
     let options = vec![(DiffLayout::Stacked, tr("Unified", cx)), (DiffLayout::Split, tr("Split", cx))];
-    let choice = select(title.clone(), now.diff_layout, options, read_only, |value, cx| prefs::change(cx, |prefs| prefs.diff_layout = value));
+    let choice = combo(title.clone(), now.diff_layout, options, read_only, |value, cx| prefs::change(cx, |prefs| prefs.diff_layout = value));
     let layout = Row::new(title.clone()).id("diff-layout").description(tr("Stacked or side-by-side lines", cx)).control(guard(read_only, title, choice, window, cx));
     let title = tr("Diff colors", cx);
     let options = vec![(DiffColors::RedGreen, tr("Red and green", cx)), (DiffColors::BlueOrange, tr("Blue and orange", cx))];
-    let choice = select(title.clone(), now.diff_color_scheme, options, read_only, |value, cx| prefs::change(cx, |prefs| prefs.diff_color_scheme = value));
+    let choice = combo(title.clone(), now.diff_color_scheme, options, read_only, |value, cx| prefs::change(cx, |prefs| prefs.diff_color_scheme = value));
     let colors = Row::new(title.clone()).id("diff-color-scheme").description(tr("Colors for added and removed lines", cx)).control(guard(read_only, title, choice, window, cx));
     let whitespace = Toggle {
         id: "hide-whitespace-changes",
@@ -97,11 +97,11 @@ fn sidebar_rows(read_only: bool, window: &mut Window, cx: &mut App) -> Vec<AnyEl
 fn confirmations(read_only: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let rows = sidebar::confirmations(cx);
     // The group says why above it; its rows only take no input.
-    let own = ruled(rows, cx).relative().when(read_only, |rows| rows.child(div().id("inert").absolute().inset_0().occlude().cursor_not_allowed()));
+    let own = sidebar::listed(rows, cx).relative().when(read_only, |rows| rows.child(div().id("inert").absolute().inset_0().occlude().cursor_not_allowed()));
     let now = prefs::get(cx).confirm_quit;
     let title = tr("Quit shortcut", cx);
     let options = vec![(ConfirmQuit::Direct, tr("Quit immediately", cx)), (ConfirmQuit::Hold, tr("Hold or press twice", cx)), (ConfirmQuit::DoubleClick, tr("Press twice", cx))];
-    let choice = select(title.clone(), now, options, read_only, |value, cx| prefs::change(cx, |prefs| prefs.confirm_quit = value));
+    let choice = combo(title.clone(), now, options, read_only, |value, cx| prefs::change(cx, |prefs| prefs.confirm_quit = value));
     let words = tr("Choose how to quit with the keyboard. The application menu always quits immediately.", cx);
     let quit = Row::new(title.clone()).id("quit-confirmation").description(words).control(guard(read_only, title, choice, window, cx));
     let quit = if now != ConfirmQuit::default() && !read_only {
@@ -124,7 +124,7 @@ fn confirmations(read_only: bool, window: &mut Window, cx: &mut App) -> Vec<AnyE
 fn accessibility(read_only: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let title = "Screen reader announcements";
     let options = vec![(Announcements::Status, "Status only".into()), (Announcements::Messages, "Status and messages".into()), (Announcements::Everything, "Status, messages and tools".into())];
-    let choice = select(title.into(), prefs::get(cx).screen_reader_announcements, options, read_only, |value, cx| prefs::change(cx, |prefs| prefs.screen_reader_announcements = value));
+    let choice = combo(title.into(), prefs::get(cx).screen_reader_announcements, options, read_only, |value, cx| prefs::change(cx, |prefs| prefs.screen_reader_announcements = value));
     let spoken = Row::new(title).id("screen-reader-announcements").description("Choose what to announce as a turn runs. Reasoning stays private.");
     let spoken = spoken.control(guard(read_only, title.into(), choice, window, cx));
     let titled = Toggle {
@@ -153,14 +153,14 @@ fn display(read_only: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement
     let chosen = i18n::chosen(cx);
     let options = std::iter::once((i18n::SYSTEM, tr("System default", cx))).chain(i18n::LANGUAGES.iter().map(|(code, name)| (*code, (*name).into())));
     let now = i18n::LANGUAGES.iter().map(|(code, _)| *code).find(|code| *code == chosen).unwrap_or(i18n::SYSTEM);
-    let choice = select(title.clone(), now, options.collect(), read_only, |code, cx| choose_language(Some(code.into()), cx));
+    let choice = combo(title.clone(), now, options.collect(), read_only, |code, cx| choose_language(Some(code.into()), cx));
     let language = Row::new(title.clone()).id("language").description(tr("System default follows your browser or OS language.", cx)).control(guard(read_only, title, choice, window, cx));
     let language = if prefs::get(cx).language.is_some() && !read_only { language.reset(tr("Reset language to default", cx), |_, cx| choose_language(None, cx)) } else { language };
 
     let title = tr("Time format", cx);
     let now = prefs::get(cx).timestamp_format;
     let options = vec![(TimestampFormat::Locale, tr("System default", cx)), (TimestampFormat::TwelveHour, tr("12-hour", cx)), (TimestampFormat::TwentyFourHour, tr("24-hour", cx))];
-    let choice = select(title.clone(), now, options, read_only, |value, cx| prefs::change(cx, |prefs| prefs.timestamp_format = value));
+    let choice = combo(title.clone(), now, options, read_only, |value, cx| prefs::change(cx, |prefs| prefs.timestamp_format = value));
     // A quarter past three in the afternoon, which reads differently in every clock.
     let sample = date(2026, 1, 1).at(15, 15, 0, 0).to_zoned(jiff::tz::TimeZone::system()).map_or(0, |at| at.timestamp().as_millisecond() as u64);
     let sample = i18n::time_of_day(sample, false, cx);

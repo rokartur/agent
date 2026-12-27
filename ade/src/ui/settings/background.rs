@@ -17,7 +17,7 @@ use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Subscription, Task, 
 use super::Place;
 pub use super::background_model::paused;
 use super::background_model::{INTERVALS, Interval, PAUSES, PROFILES, awake_line, awake_title, failure_delay, pause_line, report_line, skip_label, summary};
-use super::device::select;
+use super::device::combo;
 use super::layout::{Group, Row, Section, follow, inert, press, problem};
 use crate::host;
 use crate::i18n::{tr, tr_with};
@@ -174,7 +174,7 @@ pub(super) fn rows(_: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyEleme
     let options = PROFILES.map(|(profile, name)| (profile, tr(name, cx))).to_vec();
     let (now, turn) = (activity.profile, changes.clone());
     // No second choice while the first is being saved.
-    let choose = select(tr("Background activity profile", cx), now, options, saving, move |profile, cx| {
+    let choose = combo(tr("Background activity profile", cx), now, options, saving, move |profile, cx| {
         if profile != now {
             change(&turn, At::Activity, at_once(move |app| host_background::background_set_profile(app, profile)), cx);
         }

@@ -83,7 +83,7 @@ impl Render for HexView {
                 let row = (row as u64 * 16).checked_sub(base)? as usize / 16;
                 (row * 16 < bytes.len()).then(|| hex_row(bytes, row, base))
             };
-            view.rows.clone().map(|row| div().id(row).data("row", row).px(px(12.)).whitespace_nowrap().child(words(line(row).unwrap_or_default(), "")).into_any_element()).collect()
+            view.rows.clone().map(|row| div().id(row).data("row", row).px(px(12.)).whitespace_nowrap().child(words(line(row).unwrap_or_default(), "").said()).into_any_element()).collect()
         };
         let list = ScrollArea::plain("bytes", ScrollbarAxis::Both)
             .role(gpui_kit::Role::Document)

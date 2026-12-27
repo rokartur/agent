@@ -193,8 +193,8 @@ fn push_hooks_view(hooks: &PushHooks, cx: &App) -> AnyElement {
     rows.extend(hooks.commands.iter().map(|(name, command)| ("Configured hook", div().min_w_0().flex().flex_wrap().gap(px(8.)).child(plain(name.clone())).child(value(command).flex_1()))));
     // The names take the width of the widest, which is the same three words each time.
     let wide = if hooks.commands.is_empty() { if hooks.files.is_empty() { 40. } else { 51. } } else { 96. };
-    let rows = rows.into_iter().map(|(name, value)| div().flex().gap(px(12.)).child(div().flex_none().w(px(wide)).text_color(look.text_secondary).child(name)).child(value.flex_1()));
-    text(div(), 400, 12., 16.).flex().flex_col().min_w_0().gap(px(2.)).children(rows).into_any_element()
+    let rows = rows.into_iter().map(|(name, value)| div().flex().gap(px(12.)).child(div().flex_none().w(px(wide)).data("tag", "dt").text_color(look.text_secondary).child(name)).child(value.flex_1().data("tag", "dd")));
+    text(div(), 400, 12., 16.).data("approval-detail", "push-hooks").flex().flex_col().min_w_0().gap(px(2.)).children(rows).into_any_element()
 }
 
 /// What a permission request is about: the command it runs or the changes it makes (`ToolPreview`).

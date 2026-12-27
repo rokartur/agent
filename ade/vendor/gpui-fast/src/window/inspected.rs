@@ -137,6 +137,12 @@ impl Window {
         drawn
     }
 
+    pub(crate) fn inspects_data(&mut self, data: &[(&'static str, String)]) {
+        if let Some(node) = self.inspection.open.last().and_then(|index| self.inspection.nodes.get_mut(*index)) {
+            node.data = data.to_vec();
+        }
+    }
+
     pub(crate) fn inspects_focus(&mut self, focus: &FocusHandle, focused: bool) {
         if let Some(node) = self.inspection.open.last().and_then(|index| self.inspection.nodes.get_mut(*index)) {
             node.focus = Some(focus.downgrade());

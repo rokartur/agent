@@ -19,7 +19,13 @@ export const previews = (page: Page) => native(page).request<string[]>("previews
 export async function inPreview<T>(page: Page, name: string, script: string) {
   // The page writes its own answer: the system's writer ends the app at a NaN. A page not ready yet answers null.
   const asked = `(() => { try { return JSON.stringify(${script}) ?? "null" } catch { return "null" } })()`;
-  const value = await native(page).request<string>("preview", { name, script: asked });
+  const value = await native(page)
+    .request<string>("preview", { name, script: asked })
+    // A test waits for a web view that is still being made, or for the next one after a change of the file.
+    .catch((error: Error) => {
+      if (/no such preview|the preview is gone/.test(error.message)) return null;
+      throw error;
+    });
   return (value ? JSON.parse(JSON.parse(value) as string) : null) as T;
 }
 

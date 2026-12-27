@@ -1066,7 +1066,7 @@ impl Composer {
         } else if now && self.live(cx) {
             self.send(Enter::Now, window, cx);
         } else if (steer || now) && queued {
-            self.steer_queued(cx);
+            self.steer_queued(window, cx);
         } else {
             return false;
         }

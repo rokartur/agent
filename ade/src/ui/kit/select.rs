@@ -14,7 +14,7 @@ use std::time::Duration;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::motion::Transition;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ElementId, Entity, InspectedPart, Keystroke, MouseMoveEvent, PathBuilder, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Task, Window, canvas, div, point, px, transparent_black};
+use gpui_kit::{AnyElement, App, Bounds, ElementId, Entity, InspectedPart, Keystroke, MouseMoveEvent, PathBuilder, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Task, TextRun, Window, canvas, div, point, px, transparent_black};
 
 use super::dropdown_menu::chevron;
 use super::menu::Typing;
@@ -141,8 +141,8 @@ impl Select {
         self
     }
 
-    /// Looks as the browser draws a page's own `<select>`: as wide as its longest value, a small mark at its end, still
-    /// under the pointer.
+    /// Looks as a page's own `<select>` with a border does: on the ground, as wide as its widest option, and with the
+    /// small arrow of the system at its edge.
     pub fn native(mut self) -> Select {
         self.native = true;
         self
@@ -280,8 +280,42 @@ fn letter(stroke: &Keystroke) -> Option<String> {
 
 const MOTION: Motion = Motion { enter: duration::STANDARD, exit: duration::INSTANT, slide: duration::STANDARD, from: 6., to: 3. };
 
+/// What a `<select>` has beside its words, its border counted: 13 px before them, 21 px with the arrow after them.
+const NATIVE: f32 = 34.;
+
+/// The style of a page's own `<select>`, under what its caller writes over it.
+fn native(options: &[Choice], placeholder: Option<&SharedString>, own: &StyleRefinement, window: &mut Window, cx: &mut App) -> StyleRefinement {
+    let font = gpui_kit::Font { weight: Default::default(), ..window.text_style().font() };
+    let run = TextRun { len: 0, font, color: Default::default(), background_color: None, underline: None, strikethrough: None };
+    let labels = options.iter().map(|choice| &choice.label).chain(placeholder);
+    let widest = labels.map(|label| f32::from(window.text_system().shape_line(label.clone(), px(14.), &[TextRun { len: label.len(), ..run.clone() }], None).width)).fold(0., f32::max);
+    // Blink gives it whole device pixels.
+    let width = (widest * 2.).ceil() / 2. + NATIVE;
+    let style = StyleRefinement::default().w(px(width)).flex_none().h(px(32.)).min_h(px(32.)).pl(px(12.)).pr(px(20.)).border_color(look(cx).border).rounded(radius::LG).bg(transparent_black());
+    let mut style = style;
+    style.refine(own);
+    style
+}
+
+/// The arrow of a `<select>`, over the room `native` keeps for it.
+fn arrow(cx: &App) -> impl IntoElement + use<> {
+    let color = look(cx).foreground;
+    let draw = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        let mut path = PathBuilder::stroke(px(1.));
+        let middle = bounds.center();
+        path.move_to(point(bounds.left(), middle.y - px(2.)));
+        path.line_to(point(middle.x, middle.y + px(2.)));
+        path.line_to(point(bounds.right(), middle.y - px(2.)));
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    };
+    canvas(|_, _, _| (), draw).absolute().right(px(1.5)).top_0().bottom_0().w(px(7.))
+}
+
 impl RenderOnce for Select {
-    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let own = if self.native { native(&self.options, self.placeholder.as_ref(), &self.style, window, cx) } else { self.style };
         let part = |name: &str| ElementId::NamedChild(Arc::new(self.id.clone()), name.to_string().into());
         let popup = Popup::of(self.id.clone(), Kind::Menu, window, cx);
         let state = window.use_keyed_state(part("select"), cx, |_, _| State {
@@ -321,17 +355,7 @@ impl RenderOnce for Select {
         });
         let this = popup.read(cx);
         let (open, focus, at) = (this.is_open(), this.trigger.clone(), this.at.clone());
-        if self.native {
-            // The browser's measures, for 14 px text.
-            let mut style = window.text_style();
-            (style.font_size, style.font_weight) = (px(14.).into(), Default::default());
-            let widest = self.options.iter().map(|choice| f32::from(super::label::width(choice.label.clone(), 0., &style, window))).fold(0., f32::max);
-            let high = if style.font_family == look(cx).popup.family { 29. } else { 28.5 };
-            self.style.size.width = Some(px((widest * 2.).ceil() / 2. + 34.).into());
-            self.style.size.height = Some(px(high).into());
-            self.style.min_size.height = Some(px(high).into());
-        }
-        let control = control(&self.id, self.label.clone(), &self.value, chosen, self.placeholder, self.shown, self.disabled, self.native, open, &focus, &self.style, &state, window, cx);
+        let control = control(&self.id, self.label.clone(), &self.value, chosen, self.placeholder, self.shown, self.disabled, self.native, open, &focus, &own, &state, window, cx);
         let floating = MOTION.sample(&self.id, open, window, cx).map(|(opacity, shift)| {
             let (state, popup, options, style) = (state.clone(), popup.clone(), self.options, self.list);
             Floating {
@@ -375,7 +399,7 @@ fn control(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let turned = if native { native_mark().into_any_element() } else { chevron(id, 16., open, window, cx).into_any_element() };
+    let turned = chevron(id, 16., open, window, cx);
     let placeholder = placeholder.unwrap_or_else(|| crate::i18n::tr("Select an option", cx));
     let (from, direction) = state.read(cx).from.clone();
     // A new value rolls in from the side of the list it is on.
@@ -421,35 +445,19 @@ fn control(
         .when(!disabled, |control| {
             control
                 .cursor_pointer()
-                .when(!native && !open && !ring, |control| control.hover(move |style| style.border_color(strong).bg(back)))
-                .when(!native && !open && ring, |control| control.hover(move |style| style.bg(back)))
-                .when(!native, |control| control.active(move |style| style.border_color(strong).bg(pressed)))
+                .when(!open && !ring && !native, |control| control.hover(move |style| style.border_color(strong).bg(back)))
+                .when(!open && ring && !native, |control| control.hover(move |style| style.bg(back)))
+                .active(move |style| style.border_color(strong).bg(pressed))
                 .on_key_down(move |event, window, cx| closed_key(&keys, &event.keystroke, window, cx))
         })
         .child(match shown {
             Some(shown) => div().flex_1().min_w_0().child(shown),
             None => div().flex_1().min_w_0().truncate().relative().top(px((1. - roll) * direction * 0.35 * 14.)).opacity(roll).when(empty, |line| line.text_color(muted)).child(line),
         })
-        .child(div().flex_none().when(!native, |mark| mark.text_color(muted)).child(turned))
+        .map(|control| if native { control.child(arrow(cx)) } else { control.child(div().flex_none().text_color(muted).child(turned)) })
         .when(ring, |control| control.child(focus_ring(corners, 1., 1., cx)))
         .when(cfg!(debug_assertions) && !open, |control| control.child(told(state)))
         .into_any_element()
-}
-
-/// The browser's mark at the end of a `<select>`.
-fn native_mark() -> impl IntoElement {
-    let draw = |bounds: Bounds<Pixels>, (): (), window: &mut Window, _: &mut App| {
-        let at = |left: f32, down: f32| point(bounds.right() - px(left), bounds.center().y + px(down));
-        let mut path = PathBuilder::stroke(px(1.25));
-        path.move_to(at(10.4, -2.25));
-        path.line_to(at(6.65, 1.25));
-        path.line_to(at(2.9, -2.25));
-        if let Ok(path) = path.build() {
-            window.paint_path(path, window.text_style().color);
-        }
-    };
-    // From the control's own edge, over its border and its padding.
-    div().absolute().top(px(-1.)).bottom(px(-1.)).right(px(-1.)).w(px(20.)).child(canvas(|_, _, _| (), draw).size_full())
 }
 
 /// Tells the end to end tests what a closed control would offer, as a page's `select` has its options.

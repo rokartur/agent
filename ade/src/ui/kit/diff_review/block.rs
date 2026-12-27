@@ -195,7 +195,13 @@ impl Rows for Block {
         let commentable = review.commentable(self);
         let selected = review.draft.as_ref().is_some_and(|draft| draft.block == self.id && draft.column == column && draft.range().contains(&at));
         let focused = commentable && review.line_at(self) == (column, at) && review.line_focus.get(&self.id).is_some_and(|handle| focus_visible(handle, window));
-        let quiet = if focused { look.foreground } else if selected { fade(look.foreground, 0.7) } else { fade(look.text_muted, 0.6) };
+        let quiet = if focused {
+            look.foreground
+        } else if selected {
+            fade(look.foreground, 0.7)
+        } else {
+            fade(look.text_muted, 0.6)
+        };
         let digits = review.digits.get();
         let digits = digits * self.file.digits() as f32;
         let first = start(commentable) + number(digits);
@@ -249,9 +255,10 @@ impl Rows for Block {
         let look = look(cx);
         let written = row.new.filter(|_| column != Column::Of(Side::Old)).is_some_and(|line| review.marks.written.get(&self.file.path).is_some_and(|lines| lines.contains(&line)));
         let dot = |size: f32| div().size(px(size)).rounded_full();
-        let mut whole = div().relative().size_full().when(written, |whole| {
-            whole.child(dot(6.).id("written").role(gpui_kit::Role::Image).aria_label("Written by the agent").absolute().left(px(4.)).top(px(10.)).bg(look.accent))
-        });
+        let mut whole = div()
+            .relative()
+            .size_full()
+            .when(written, |whole| whole.child(dot(6.).id("written").role(gpui_kit::Role::Image).aria_label("Written by the agent").absolute().left(px(4.)).top(px(10.)).bg(look.accent)));
         if review.commentable(self) {
             let notes = review.comments.iter().filter(|comment| comment.target.path == *self.file.path && self.holds(at, comment.target.side, comment.target.lines.end) == Some(column)).count();
             let unsent = review.texts.iter().any(|((block, of, _, last), text)| *block == self.id && *of == column && *last == at && !text.trim().is_empty());

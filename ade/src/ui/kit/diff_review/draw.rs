@@ -6,7 +6,10 @@ use std::rc::Rc;
 
 use gpui_kit::base::{self, ScrollbarAxis, spring};
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Div, ElementId, Hsla, KeyDownEvent, MouseButton, MouseUpEvent, Pixels, Role, SharedString, Stateful, Toggled, Window, canvas, div, list, point, px, size};
+use gpui_kit::{
+    Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Div, ElementId, Hsla, KeyDownEvent, MouseButton, MouseUpEvent, Pixels, Role, SharedString, Stateful,
+    Toggled, Window, canvas, div, list, point, px, size,
+};
 
 use super::block::{Block, gutter};
 use super::model::{Node, tree};
@@ -15,8 +18,8 @@ use crate::look::{fade, floating, look, mix, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant, spinner};
 use crate::ui::kit::code_lines::{Metrics, code_lines};
-use crate::ui::kit::input::{Field, inner_style};
 use crate::ui::kit::dropdown_menu::dropdown_menu;
+use crate::ui::kit::input::{Field, inner_style};
 use crate::ui::kit::menu;
 use crate::ui::kit::popover::{Align, Initial, Popover};
 use crate::ui::kit::scroll_area::{Kind, ScrollArea, Scrollbars};
@@ -184,7 +187,9 @@ impl DiffReview {
         let status = if file.streaming {
             Some(text(div(), 400, 12., 16.).flex_none().child(TextShimmer::new("editing", "Editing")).into_any_element())
         } else {
-            self.progress_text(&file).filter(|_| width >= px(384.)).map(|label| small(cx).flex().flex_none().items_center().gap(px(4.)).children(self.progress_icon(progress, cx)).child(label).into_any_element())
+            self.progress_text(&file)
+                .filter(|_| width >= px(384.))
+                .map(|label| small(cx).flex().flex_none().items_center().gap(px(4.)).children(self.progress_icon(progress, cx)).child(label).into_any_element())
         };
         let toggle = {
             let file = file.clone();
@@ -366,7 +371,15 @@ impl DiffReview {
             let (id, word) = (hunk.id.clone(), if shown { "Hide" } else { "Show" });
             let show = Self::click(cx, move |this, _, cx| this.set_open(&id, !shown, cx));
             return actions
-                .child(Button::new("show").variant(Variant::Ghost).size_of(Size::Sm).label(word).name(format!("{word} {}", hunk.range().to_lowercase())).icon(if shown { "chevron-up" } else { "chevron-down" }, 16.).on_click(show))
+                .child(
+                    Button::new("show")
+                        .variant(Variant::Ghost)
+                        .size_of(Size::Sm)
+                        .label(word)
+                        .name(format!("{word} {}", hunk.range().to_lowercase()))
+                        .icon(if shown { "chevron-up" } else { "chevron-down" }, 16.)
+                        .on_click(show),
+                )
                 .child(Button::new("undo").variant(Variant::Ghost).size_of(Size::Sm).icon("undo-2", 16.).label("Undo").on_click(act(None)))
                 .into_any_element();
         }
@@ -375,7 +388,12 @@ impl DiffReview {
         let button = |id: &'static str, variant, glyph, label: &'static str| Button::new(id).variant(variant).size_of(Size::Sm).icon(glyph, 16.).label(label);
         actions
             .child(keyed("reject", labels.reject, Some("x"), button("reject-hunk", Variant::Ghost, "close", labels.reject).disabled(file.streaming).on_click(act(Some(Decision::Rejected)))))
-            .child(keyed("accept", accept, (!file.stale).then_some("y"), button("accept-hunk", Variant::Secondary, "check", labels.accept).disabled(file.streaming || file.stale).on_click(act(Some(Decision::Accepted)))))
+            .child(keyed(
+                "accept",
+                accept,
+                (!file.stale).then_some("y"),
+                button("accept-hunk", Variant::Secondary, "check", labels.accept).disabled(file.streaming || file.stale).on_click(act(Some(Decision::Accepted))),
+            ))
             .into_any_element()
     }
 
@@ -427,9 +445,23 @@ impl DiffReview {
                 area.into_any_element()
             }
         };
-        let mut whole = div().id(place).when(block.hunk.is_some(), |whole| whole.data("slot", "diff-review-hunk")).w_full().bg(ground).text_color(look.foreground).when(decided, |whole| whole.opacity(0.6)).child(inside);
+        let mut whole = div()
+            .id(place)
+            .when(block.hunk.is_some(), |whole| whole.data("slot", "diff-review-hunk"))
+            .w_full()
+            .bg(ground)
+            .text_color(look.foreground)
+            .when(decided, |whole| whole.opacity(0.6))
+            .child(inside);
         if let Some(hunk) = block.hunk.map(|hunk| block.file.hunks[hunk].id.clone()) {
             whole = whole.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.choose(&hunk, cx)));
+        }
+        if !commentable {
+            let review = self.focus.clone();
+            whole = whole.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                let review = review.clone();
+                window.defer(cx, move |window, cx| review.focus(window, cx));
+            });
         }
         if commentable && range.contains(&self.line_at(&block).1) {
             let handle = self.line_handle(&block.id, cx).tab_stop(true);
@@ -512,7 +544,13 @@ impl DiffReview {
         let said = div()
             .min_w_0()
             .flex_1()
-            .child(text(div(), 400, 12., 16.).flex().gap(px(6.)).child(div().font_weight(gpui_kit::FontWeight::MEDIUM).child(name)).children(when.map(|when| div().text_color(look.text_muted).child(when))))
+            .child(
+                text(div(), 400, 12., 16.)
+                    .flex()
+                    .gap(px(6.))
+                    .child(div().font_weight(gpui_kit::FontWeight::MEDIUM).child(name))
+                    .children(when.map(|when| div().text_color(look.text_muted).child(when))),
+            )
             .child(div().mt(px(2.)).child(comment.text.clone()));
         let actions = (!comment.read_only).then(|| {
             let start: String = comment.text.chars().take(40).collect();
@@ -647,7 +685,13 @@ impl DiffReview {
                     let id = file.id.clone();
                     let name = file.path.rsplit('/').next().unwrap_or(&file.path).to_owned();
                     let state = if file.streaming { Some(spinner(px(14.), look.foreground).into_any_element()) } else { self.progress_icon(progress, cx).map(IntoElement::into_any_element) };
-                    let title = mono(cx).min_w_0().flex_1().truncate().when(done, |title| title.text_color(look.text_muted)).when(progress == Progress::Done(Decision::Rejected), |title| title.line_through()).child(name);
+                    let title = mono(cx)
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .when(done, |title| title.text_color(look.text_muted))
+                        .when(progress == Progress::Done(Decision::Rejected), |title| title.line_through())
+                        .child(name);
                     let row = row(format!("file:{id}").into(), file.path.clone(), 26., (active == Some(&id)).then_some(hover))
                         .child(self.file_icon(file, cx))
                         .child(title)
@@ -662,7 +706,7 @@ impl DiffReview {
 
     fn files_button(&self, cx: &mut Context<DiffReview>) -> impl IntoElement + use<> {
         let (none, label, this) = (self.files.is_empty(), plural(self.files.len(), "file"), cx.weak_entity());
-        let button = move |trigger: crate::ui::kit::popover::Trigger| Button::new("files").variant(Variant::Ghost).size_of(Size::Sm).ml(px(-6.)).disabled(none).track_focus(&trigger.focus).icon("list-tree", 16.).label(label);
+        let button = move |trigger: crate::ui::kit::popover::Trigger| Button::new("file-list").variant(Variant::Ghost).size_of(Size::Sm).ml(px(-6.)).disabled(none).track_focus(&trigger.focus).icon("list-tree", 16.).label(label);
         Popover::new("files-popover").trigger(button).w(px(288.)).p(px(4.)).name("Changed files").content(move |_, _, cx| {
             let tree = this.update(cx, |this, cx| this.tree(cx)).ok();
             div().id("files-list").max_h(px(320.)).overflow_y_scroll().children(tree)
@@ -911,7 +955,7 @@ impl Render for DiffReview {
                     });
                 },
             );
-            let inside = div().id("files").data("slot", "diff-review-files").relative().size_full().child(entries.size_full()).child(over.absolute().top_0().left_0().size_full()).child(Scrollbars::new("list-bars", &room, ScrollbarAxis::Vertical, Kind::System));
+            let inside = div().id("review-files").data("slot", "diff-review-files").relative().size_full().child(entries.size_full()).child(over.absolute().top_0().left_0().size_full()).child(Scrollbars::new("list-bars", &room, ScrollbarAxis::Vertical, Kind::System));
             // Another layout comes in from a third of its strength.
             if self.switched > 0 && !look(cx).reduced_motion {
                 let fade = Animation::new(Duration::from_millis(150)).with_easing(|at| motion::along(Duration::from_secs_f32(at), Duration::from_secs(1), motion::ENTER));
@@ -949,6 +993,15 @@ impl Render for DiffReview {
             .bg(look.background)
             .text_color(look.foreground)
             .on_key_down(cx.listener(DiffReview::key))
+            .on_action(|_: &gpui_kit::component::input::Copy, window, cx| {
+                // The root of the window cuts the blanks at the ends, which are part of a line of source.
+                let text = base::TextSelection::selected_text(window, cx);
+                if text.is_empty() {
+                    cx.propagate();
+                } else {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+                }
+            })
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, window, cx| this.released(window, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, window, cx| this.released(window, cx)))
             .child(self.measure(cx))
