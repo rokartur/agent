@@ -26,8 +26,8 @@ use super::view::{Composer, Submitted};
 use super::{pastes, pull_request, shell_review, slots, stash_drawer};
 use crate::i18n::tr_with;
 use crate::prefs::FollowUp;
+use crate::ui::desktop::star::record_prompt_sent;
 use crate::ui::nav::{self, After, Go};
-use crate::ui::onboarding::prompt_sent;
 use crate::ui::thread::conversation::Conversation;
 use crate::ui::thread::ground;
 use crate::ui::thread::rows::{Body, TurnEnd};
@@ -922,7 +922,7 @@ async fn route(this: &WeakEntity<Composer>, message: String, files: Vec<Attachme
     })??;
     if let Some(started) = started {
         started.await?;
-        let _ = cx.update(|_, cx| prompt_sent(cx));
+        let _ = cx.update(|window, cx| record_prompt_sent(window, cx));
         return Ok(());
     }
 
@@ -1245,7 +1245,7 @@ impl Composer {
     fn sent(&mut self, reason: String, turn: u64, message: &str, window: &mut Window, cx: &mut Context<Self>) {
         // Only a prompt the user sent counts, and a session that leaves no trace leaves none of it.
         if !self.facts.untraced() {
-            prompt_sent(cx);
+            record_prompt_sent(window, cx);
         }
         if self.facts.private() || reason != "end_turn" || self.turn != turn {
             return;
