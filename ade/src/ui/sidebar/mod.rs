@@ -12,6 +12,7 @@ mod header;
 mod heads;
 mod identity;
 mod layout;
+mod layout_editor;
 mod list;
 mod marks;
 mod menu;
@@ -21,8 +22,11 @@ mod pill;
 mod prefs;
 mod row;
 mod scope;
+mod settings;
 mod snooze;
 mod undo;
+#[cfg(test)]
+mod window_tests;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -43,6 +47,8 @@ use serde_json::Value;
 use self::facts::{Facts, Keep, core_view, has_filter};
 use self::model::{Asked, Checkout, Dragged, Item, partition, threads};
 use self::prefs::Prefs;
+pub use self::layout_editor::LayoutEditor;
+pub use self::settings::{Navigation, Part, Rows};
 pub use self::undo::{Undo, offer};
 use super::keys::Command;
 use super::kit::segmented_control::SegmentedControl;

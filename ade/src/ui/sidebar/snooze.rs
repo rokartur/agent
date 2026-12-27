@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::i18n;
 
 pub const MAX_PRESETS: usize = 8;
-const MAX_MINUTES: i64 = 43_200;
+pub const MAX_MINUTES: i64 = 43_200;
 /// The wake of a thread that waits for a hand.
 pub const INDEFINITE: &str = "9999-12-31T23:59:59.000Z";
 
@@ -125,10 +125,16 @@ pub fn iso(at: Timestamp) -> String {
     format!("{at:.3}")
 }
 
-fn time(text: &str) -> Option<Time> {
+/// A time as Settings keeps it, `18:00`.
+pub fn time(text: &str) -> Option<Time> {
     let (hour, minute) = text.split_once(':')?;
     let part = |text: &str| (text.len() == 2 && text.bytes().all(|byte| byte.is_ascii_digit())).then(|| text.parse::<i8>().ok()).flatten();
     Time::new(part(hour)?, part(minute)?, 0, 0).ok()
+}
+
+/// A written time `minutes` later, around midnight.
+pub fn later(text: &str, minutes: i64) -> Option<String> {
+    Some(time(text)?.wrapping_add(minutes.minutes()).strftime("%H:%M").to_string())
 }
 
 fn on(date: Date, at: Time, now: &Zoned) -> Option<Zoned> {
@@ -210,6 +216,35 @@ pub enum Unit {
     Days,
 }
 
+impl Unit {
+    pub fn minutes(self) -> i64 {
+        match self {
+            Unit::Minutes => 1,
+            Unit::Hours => 60,
+            Unit::Days => 1440,
+        }
+    }
+
+    /// The largest one that says `minutes` in whole numbers.
+    pub fn of(minutes: i64) -> Unit {
+        [Unit::Days, Unit::Hours].into_iter().find(|unit| minutes % unit.minutes() == 0).unwrap_or(Unit::Minutes)
+    }
+
+    pub fn named(name: &str) -> Unit {
+        UNITS.iter().find(|(_, each)| *each == name).map_or_else(Unit::default, |(unit, _)| *unit)
+    }
+
+    pub fn name(self) -> &'static str {
+        UNITS.iter().find(|(unit, _)| *unit == self).map_or("hours", |(_, name)| *name)
+    }
+}
+
+/// The option that Settings adds next: the first of these waits that no option has.
+pub fn another(presets: &[Preset]) -> Preset {
+    let used = |minutes: &i64| presets.iter().any(|preset| matches!(preset, Preset::After { minutes: used } if used == minutes));
+    Preset::After { minutes: [30, 60, 120, 180, 240, 480, 1440, 2880].into_iter().find(|minutes| !used(minutes)).unwrap_or(60) }
+}
+
 pub const UNITS: [(Unit, &str); 3] = [(Unit::Minutes, "minutes"), (Unit::Hours, "hours"), (Unit::Days, "days")];
 
 /// The Custom snooze dialog's choice.
@@ -236,12 +271,7 @@ pub fn custom_until(choice: &Custom, now: &Zoned) -> Result<String, &'static str
             if !amount.is_finite() || *amount <= 0. {
                 return Err(WRONG);
             }
-            let minutes = match unit {
-                Unit::Minutes => 1.,
-                Unit::Hours => 60.,
-                Unit::Days => 1440.,
-            };
-            let wait = SignedDuration::try_from_secs_f64(amount * minutes * 60.).map_err(|_| WRONG)?;
+            let wait = SignedDuration::try_from_secs_f64(amount * unit.minutes() as f64 * 60.).map_err(|_| WRONG)?;
             now.timestamp().checked_add(wait).map(iso).map_err(|_| WRONG)
         }
         Custom::Date { date, time: text } => {
@@ -372,6 +402,13 @@ pub mod tests {
         assert_eq!(summary(&[], &now(), &english), "Menu now: Indefinitely");
         let evenings = [preset(Day::Today, "18:00"), preset(Day::Today, "20:00")];
         assert_eq!(summary(&evenings, &now(), &english), "Menu now: This evening 6:00 PM · This evening 8:00 PM · Indefinitely");
+    }
+
+    #[test]
+    fn an_option_is_edited_in_its_largest_whole_unit_and_a_new_one_repeats_none() {
+        assert_eq!([90, 60, 1440, 1500].map(Unit::of), [Unit::Minutes, Unit::Hours, Unit::Days, Unit::Hours]);
+        assert_eq!([another(&[]), another(&[Preset::After { minutes: 30 }, Preset::After { minutes: 60 }])], [30, 120].map(|minutes| Preset::After { minutes }));
+        assert_eq!([later("23:59", 1), later("00:00", -1), later("9", 1)], [Some("00:00".into()), Some("23:59".into()), None]);
     }
 
     #[test]

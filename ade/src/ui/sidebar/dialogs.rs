@@ -13,7 +13,7 @@ use serde_json::Map;
 
 use super::marks::{GROUP_COLORS, group_color};
 use super::prefs::ThreadGroup;
-use super::snooze::{self, Custom, UNITS, Unit};
+use super::snooze::{self, Custom, Unit};
 use crate::i18n::tr;
 use crate::look::{fade, look, mono_family, radius, text};
 use crate::ui::icons::icon;
@@ -179,9 +179,14 @@ pub fn ask_setup(file: String, script: String, on: impl Fn(bool, &mut Window, &m
 
 /// `.sb-input`: a field of 32 px in the sidebar's own dress.
 pub fn field(state: &Entity<InputState>, name: &'static str, window: &Window, cx: &App) -> Stateful<Div> {
+    sized_field(state, name, 13., window, cx)
+}
+
+/// The same with a text of `size` px: the settings write theirs in 14.
+pub fn sized_field(state: &Entity<InputState>, name: &'static str, size: f32, window: &Window, cx: &App) -> Stateful<Div> {
     let look = look(cx);
     let focused = state.focus_handle(cx).is_focused(window);
-    let inside = kit_input::Input::new(state).appearance(false).bordered(false).focus_bordered(false).aria_label(tr(name, cx)).p_0().h(px(20.)).text_size(px(13.)).line_height(px(20.));
+    let inside = kit_input::Input::new(state).appearance(false).bordered(false).focus_bordered(false).aria_label(tr(name, cx)).p_0().h(px(20.)).text_size(px(size)).line_height(px(20.));
     let line = BoxShadow { color: look.border_strong, offset: Default::default(), blur_radius: px(0.), spread_radius: px(1.), inset: false };
     div()
         .id(name)
@@ -208,7 +213,7 @@ fn body() -> Div {
 }
 
 /// Up and Down in a field, as a date or a number of the web steps with them.
-fn steps(event: &KeyDownEvent) -> Option<i64> {
+pub fn steps(event: &KeyDownEvent) -> Option<i64> {
     match event.keystroke.key.as_str() {
         _ if event.keystroke.modifiers.modified() => None,
         "up" => Some(1),
@@ -285,7 +290,7 @@ impl SnoozeForm {
         let next = if *field == self.date {
             value.parse::<civil::Date>().ok().and_then(|date| date.checked_add(Span::new().days(by)).ok()).map(|date| date.to_string())
         } else if *field == self.time {
-            value.parse::<civil::Time>().ok().map(|time| time.wrapping_add(Span::new().minutes(by)).strftime("%H:%M").to_string())
+            snooze::later(&value, by)
         } else {
             value.parse::<f64>().ok().map(|amount| (amount + by as f64).max(1.).to_string())
         };
@@ -350,12 +355,12 @@ impl Render for SnoozeForm {
         let row = div().flex().items_end().gap(px(8.));
         let row = if self.timed {
             let form = cx.weak_entity();
-            let unit = UNITS.iter().find(|(unit, _)| *unit == self.unit).map_or("hours", |(_, name)| *name);
+            let unit = self.unit.name();
             let units = Select::new("unit", tr("Unit", cx), unit)
                 .options([Choice::new("minutes", tr("Minutes", cx)), Choice::new("hours", tr("Hours", cx)), Choice::new("days", tr("Days", cx))])
                 .on_change(move |value, _, cx| {
                     let _ = form.update(cx, |form, cx| {
-                        form.unit = UNITS.iter().find(|(_, name)| *name == value.as_ref()).map_or_else(Unit::default, |(unit, _)| *unit);
+                        form.unit = Unit::named(value);
                         form.error = None;
                         cx.notify();
                     });

@@ -107,6 +107,16 @@ impl Layout {
         next
     }
 
+    /// With one more spacer at the end of the first line, while there may be another.
+    pub fn with_spacer(&self) -> Option<Layout> {
+        let spacers = self.lines.iter().flatten().filter(|token| item(token) == "spacer").count();
+        (spacers < SPACERS).then(|| {
+            let mut next = self.clone();
+            next.lines[0].push("spacer".into());
+            next
+        })
+    }
+
     pub fn stored(&self) -> Value {
         let mut stored = self.extra.clone();
         stored.extend(LINES.iter().zip(&self.lines).map(|(line, items)| (line.to_string(), items.clone().into())));
@@ -143,5 +153,7 @@ mod tests {
         let empty = read(json!({}));
         assert_eq!(empty.lines, DEFAULT.map(|line| line.iter().map(|token| token.to_string()).collect::<Vec<_>>()));
         assert!(read(json!({ "keep": ["bottom"] })).keeps(2) && !empty.keeps(2));
+        let six = std::iter::successors(Some(empty), Layout::with_spacer).last().unwrap();
+        assert_eq!((six.lines.iter().flatten().filter(|token| *token == "spacer").count(), read(six.stored())), (6, six.clone()));
     }
 }
