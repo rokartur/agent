@@ -1691,7 +1691,7 @@ impl Render for Thread {
             }
             under.extend(self.composer.iter().map(|composer| {
                 let most = if composer.read(cx).asks() { 0.85 } else { 0.65 };
-                let field = div().mx_auto().flex().flex_none().flex_col().w(column).max_h(relative(most)).when(!blank, |field| field.pt(px(8.)).pb(px(24.)));
+                let field = div().mx_auto().flex().flex_none().flex_col().w(column).max_h(relative(most)).when(!blank, |field| field.pt(page::px(8.)).pb(page::px(24.)));
                 field.child(composer.clone()).into_any_element()
             }));
         }
