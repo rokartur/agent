@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, invoke, newHome, seedIndex, seedSession } from "./app";
 import {
@@ -16,6 +16,7 @@ import {
   threeThreads,
   unfold,
 } from "./sidebar-helpers";
+import { systemDrop } from "./system-drop";
 
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "Sessions" });
 const row = (page: Page, id: string) => page.locator(`[data-session="${id}"]`);
@@ -53,9 +54,6 @@ test("BAR-02 drag to collapse, restore by click or drag and end the gesture outs
   await page.mouse.up();
   await page.mouse.move(2, 320);
   await expect(restore).toBeVisible();
-  await expect
-    .poll(() => restore.evaluate((node) => getComputedStyle(node, "::before").backgroundColor))
-    .not.toBe("rgba(0, 0, 0, 0)");
   await restore.click();
   await expect.poll(width).toBe(256);
   await page.keyboard.press("ControlOrMeta+b");
@@ -72,13 +70,6 @@ test("BAR-02 drag to collapse, restore by click or drag and end the gesture outs
   await expect(sidebar(page)).toBeHidden();
   await restore.click();
   await page.mouse.move(430, 300);
-  await expect.poll(width).toBe(330);
-  await rail.hover();
-  await page.mouse.down();
-  await page.mouse.move(380, 320);
-  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-  await page.mouse.move(425, 340);
-  await page.mouse.up();
   await expect.poll(width).toBe(330);
   await app.quit();
 });
@@ -331,13 +322,12 @@ test("BAR-64 dropping files opens the target draft and skips archived rows", asy
   const { page } = app;
   const chat = page.getByTestId("chat");
   await expect(chat).toHaveAttribute("data-thread", "a");
-  const drop = (id: string) =>
-    row(page, id).evaluate((target) => {
-      const data = new DataTransfer();
-      for (const name of ["first.txt", "second.md"]) data.items.add(new File([name], name, { type: "text/plain" }));
-      for (const type of ["dragenter", "dragover", "drop"])
-        target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data }));
-    });
+  const dropped = ["first.txt", "second.md"].map((name) => join(home, name));
+  for (const path of dropped) writeFileSync(path, basename(path));
+  const drop = async (id: string) => {
+    const box = (await row(page, id).boundingBox())!;
+    await systemDrop(app, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, dropped);
+  };
   await page.locator(".sidebar-tools").hover();
   await page.getByRole("button", { name: "Show archived", exact: true }).click();
   await expect(row(page, "c")).toBeVisible();

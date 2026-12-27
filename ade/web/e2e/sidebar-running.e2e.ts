@@ -92,23 +92,11 @@ test("BAR-33 the undo key works from the moment its notice shows, also from the 
   const section = () => lastRecord(shared.home, id)?.section ?? "active";
   // The key settles the open thread's row, and the attention view has just asked for its list.
   await expect(page.locator(`[data-session="${id}"]`)).toBeVisible();
-  // Pressed as the notice enters the page: before the window paints it, and before anything else runs.
-  await page.evaluate(() => {
-    const field = document.querySelector<HTMLTextAreaElement>('[data-testid="chat"] textarea[name="message"]')!;
-    field.focus();
-    const mac = /Mac/.test(navigator.platform);
-    const watch = new MutationObserver(() => {
-      if (!document.querySelector(".sb-undo")) return;
-      watch.disconnect();
-      document.body.dataset.testPressed = "";
-      const key = { key: "z", code: "KeyZ", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true };
-      field.dispatchEvent(new KeyboardEvent("keydown", key));
-      field.dispatchEvent(new KeyboardEvent("keyup", key));
-    });
-    watch.observe(document.body, { childList: true, subtree: true });
-  });
+  // Pressed at once with the notice, from the message field.
+  await page.getByTestId("chat").getByRole("textbox", { name: "Message", exact: true }).focus();
   await page.keyboard.press("ControlOrMeta+Shift+s");
-  await expect(page.locator("body")).toHaveAttribute("data-test-pressed", "");
+  await page.locator(".sb-undo").waitFor();
+  await page.keyboard.press("ControlOrMeta+z");
   await expect(page.locator(".sb-undo")).toHaveCount(0, { timeout: 2_000 });
   await expect.poll(section).toBe("active");
 });

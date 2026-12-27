@@ -415,6 +415,20 @@ fn a_custom_snooze_waits_until_tomorrow_unless_told_otherwise(cx: &mut TestAppCo
     assert!(!cx.update(|window, cx| kit::dialog::any_open(window, cx)));
 }
 
+#[gpui_kit::test]
+fn in_the_dark_the_rows_are_tints_of_the_text(cx: &mut TestAppContext) {
+    let (_bar, cx) = three(cx);
+    cx.update(|_, cx| {
+        look::choose(Choice { dark: Some(false), ..Choice::default() }, cx);
+        assert_eq!(marks::tones(cx).active, gpui_kit::white());
+        look::choose(Choice { dark: Some(true), ..Choice::default() }, cx);
+        let tones = marks::tones(cx);
+        for (tone, share) in [(tones.active, 0.11), (tones.hover, 0.08), (tones.picked, 0.07)] {
+            assert_eq!(tone, look::fade(look::look(cx).foreground, share));
+        }
+    });
+}
+
 /// The settings' rows in a window of their own, over the same store.
 fn rows(part: settings::Part, prefs: Value, cx: &mut TestAppContext) -> (Bar, &mut VisualTestContext) {
     let (bar, _) = open([meta("a", 1)], prefs, cx);

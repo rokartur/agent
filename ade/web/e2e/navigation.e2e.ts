@@ -508,26 +508,15 @@ test("a card waiting to open stays away from the menu of a right-click", async (
   const app = await launch(home);
   const { page } = app;
   const card = page.locator('[data-card="a"]');
-  const covered = () => page.evaluate(() => document.documentElement.dataset.covered);
-  await page.evaluate(() => {
-    // A slow computer draws the menu later than half a second after the pointer came, when the card is due.
-    addEventListener(
-      "contextmenu",
-      () => {
-        for (const start = Date.now(); Date.now() < start + 700;);
-      },
-      true,
-    );
-    new MutationObserver(() => {
-      if (document.querySelector('[role="menu"]') && document.querySelector("[data-card]"))
-        document.documentElement.dataset.covered = "true";
-    }).observe(document.body, { childList: true, subtree: true });
-  });
   for (const trigger of [page.locator('[data-session="a"] .sb-title'), page.locator(".thread-title-button h2")]) {
+    // The pointer comes to rest just before the click, so the card is due while the menu is open.
+    await trigger.hover();
+    await page.waitForTimeout(400);
     await trigger.click({ button: "right" });
     const item = page.getByRole("menuitem", { name: /^Rename/ });
+    await expect(item).toBeVisible();
+    for (const until = Date.now() + 700; Date.now() < until; ) await expect(card).toHaveCount(0);
     await item.hover();
-    expect(await covered()).toBeUndefined();
     await expect(card).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(item).toHaveCount(0);

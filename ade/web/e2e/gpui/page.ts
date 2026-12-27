@@ -599,6 +599,11 @@ export class Page extends Queries {
     return this.request<string | null>("storage", { key, value });
   }
 
+  /** Drops files of the system at a point of the window. */
+  async dropFiles(at: { x: number; y: number }, paths: string[]) {
+    await this.request("files", { at: [at.x, at.y], paths });
+  }
+
   clipboard(text?: string) {
     return this.request<string | null>("clipboard", { text });
   }
