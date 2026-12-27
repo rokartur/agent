@@ -534,7 +534,7 @@ impl Render for Attachment {
             }
         };
         let notice = self.notice.as_ref().map(|(words, _)| text(div(), 400, 12., 16.).id("notice").role(Role::Status).text_color(look(cx).text_secondary).child(words.clone()));
-        let body = div().id("attachment").data("slot", "attachment").data("state", "done").role(Role::Group).aria_label(format!("{} attachment", self.name)).flex().max_w_full().flex_col().items_end().gap(px(4.)).child(view).children(notice);
+        let body = div().id("attachment").role(Role::Group).aria_label(format!("{} attachment", self.name)).flex().max_w_full().flex_col().items_end().gap(px(4.)).child(view).children(notice);
         context_menu::named_context_menu(body, Some(format!("{} attachment", self.name).into()), move |items, _, cx| Attachment::menu(&me, items, cx))
     }
 }
