@@ -163,7 +163,7 @@ test("as rows the bots say what they do, in one list with the sessions, pins and
     const scan = new AxeBuilder({ page }).setLegacyMode().exclude('[data-session="pin"]');
     const { violations } = await scan.analyze();
     const bad = violations.filter(({ impact }) => impact === "serious" || impact === "critical");
-    expect(bad.flatMap(({ id, nodes }) => nodes.map((node) => `${colorScheme} ${id}: ${node.html}`))).toEqual([]);
+    expect(bad.flatMap(({ id, nodes }) => nodes.map((node) => `${colorScheme} ${id}: ${node}`))).toEqual([]);
   }
 
   await expect(threads.getByRole("button", { name: /^lighthouse project/ })).toHaveAttribute("aria-expanded", "true");
@@ -260,7 +260,7 @@ test("faces show who works, open a card, unfold their conversations and take a j
   for (const colorScheme of ["light", "dark"] as const) {
     await paintedTheme(page, colorScheme);
     const { violations } = await new AxeBuilder({ page }).setLegacyMode().include(".bots-panel").analyze();
-    expect(violations.flatMap(({ id, nodes }) => nodes.map((node) => `${colorScheme} ${id}: ${node.html}`))).toEqual(
+    expect(violations.flatMap(({ id, nodes }) => nodes.map((node) => `${colorScheme} ${id}: ${node}`))).toEqual(
       [],
     );
     if (colorScheme === "light") await shot(page, "faces-light");
@@ -1012,7 +1012,7 @@ test("a new bot of a project starts from a role, a wish or the repository, with 
   await form.getByLabel("Tokens in 24 hours").fill("50000");
   await shot(page, "bot-form");
   const { violations } = await new AxeBuilder({ page }).setLegacyMode().include(".bots-page").analyze();
-  expect(violations.flatMap(({ id, nodes }) => nodes.map((node) => `${id}: ${node.html}`))).toEqual([]);
+  expect(violations.flatMap(({ id, nodes }) => nodes.map((node) => `${id}: ${node}`))).toEqual([]);
   await form.getByRole("button", { name: "Make the bot" }).click();
   await expect(page.getByRole("region", { name: "Reviewer" })).toBeVisible();
   expect((await view(page)).bots[0]).toMatchObject({

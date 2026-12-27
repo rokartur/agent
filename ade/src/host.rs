@@ -549,7 +549,13 @@ pub mod tests {
 
     /// The app over a host with no state but what `ready` puts there, for a view's test.
     pub fn host(cx: &mut TestAppContext, ready: impl FnOnce(&AppHandle)) -> AppHandle {
+        // The host answers from threads of its own whenever it is ready, which gpui's test clock takes for a mistake
+        // unless the test may wait.
+        cx.executor().allow_parking();
         let (app, requests) = ade_host::shell::app();
+        // A call may outlive its test. The last handle would close the requests on that call's thread, and wake a task
+        // of the ended test there. States are kept to the end of the process in the same way.
+        std::mem::forget(app.clone());
         ready(&app);
         cx.update(|cx| {
             gpui_kit::init(cx);

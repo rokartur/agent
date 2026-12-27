@@ -51,7 +51,7 @@ export type SessionView_Deserialize = {
 	links: ([string, number])[],
 	/**  The machine an attached session runs on; None on this one. */
 	host?: string | null,
-	/**  Filled by the page from `sessions`, which reads the branch. */
+	/**  Filled by the window from `sessions`, which reads the branch. */
 	branch?: string | null,
 	preview: string,
 	/**  The whole unsent draft and its attachments, so a discarded draft can come back with Undo. */
@@ -77,7 +77,7 @@ export type SessionView_Serialize = {
 	links: ([string, number])[],
 	/**  The machine an attached session runs on; None on this one. */
 	host: string | null,
-	/**  Filled by the page from `sessions`, which reads the branch. */
+	/**  Filled by the window from `sessions`, which reads the branch. */
 	branch: string | null,
 	preview: string,
 	/**  The whole unsent draft and its attachments, so a discarded draft can come back with Undo. */

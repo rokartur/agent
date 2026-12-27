@@ -50,7 +50,8 @@ pub fn draw(source: &str, colors: &Colors, fonts: &Arc<TextSystem>) -> Result<St
     let mut request = merman::SvgRequest::default().with_prefer_shoal_layout(false).with_environment(merman::SvgEnvironment::default().with_line_width_measurer(width));
     request.pipeline = Some(merman::svg::SvgPipeline::resvg_safe());
     match merman::Renderer::new().with_presentation_engine(engine).render(merman::RenderRequest::svg(source, merman::OperationControl::new(), request)) {
-        Ok(merman::RenderOutput::Svg(Some(drawing))) => Ok(with_small_arrows(drawing.svg())),
+        Ok(merman::RenderOutput::Svg(Some(drawing))) if flowchart => Ok(with_lower_letters(&with_small_arrows(drawing.svg()))),
+        Ok(merman::RenderOutput::Svg(Some(drawing))) => Ok(drawing.svg().to_string()),
         Ok(_) | Err(merman::RenderError::NoDiagram) => Err(UNKNOWN.into()),
         Err(error) => Err(error.to_string()),
     }
@@ -79,6 +80,13 @@ fn with_small_arrows(svg: &str) -> String {
     drawn
 }
 
+/// `svg` with its letters as low as pele's, which stand 0.35 em under the middle of a line. A renderer that centers them
+/// by the font's height puts Helvetica's a pixel above that.
+fn with_lower_letters(svg: &str) -> String {
+    svg.replace(r#" dominant-baseline="central" alignment-baseline="central""#, r#" dy="0.35em""#)
+        .replace("dominant-baseline:central;alignment-baseline:central;", "")
+}
+
 /// Colors for a test.
 #[cfg(test)]
 pub fn greys() -> Colors {
@@ -101,6 +109,7 @@ mod tests {
             let id = drawing.split(end).next().unwrap().rsplit('"').next().unwrap();
             assert!(drawing.contains(&format!(r##"url(#{id}{end})"##)) && drawing.contains(path), "{drawing}");
         }
+        assert!(drawing.contains(r#"dy="0.35em""#) && !drawing.contains("alignment-baseline"), "{drawing}");
         assert_eq!(draw("not a diagram", &colors, &fonts).err().as_deref(), Some(UNKNOWN));
     }
 }

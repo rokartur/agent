@@ -3,13 +3,11 @@
 
 use std::sync::Arc;
 
-use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Hsla, Image, ImageFormat, ObjectFit, RenderImage, Rgba, Role, SMOOTH_SVG_SCALE_FACTOR, SharedString, Subscription, SvgRenderer, Task, TextSystem, Window, div, img, px, rgb};
 
 use super::prose::plain;
-use crate::look::{Look, look, mono_family, radius, text};
-use crate::ui::kit::scroll_area::ScrollArea;
+use crate::look::{Look, fade, look, mono_family, radius, text};
 use crate::ui::mermaid::{self, Colors};
 
 const UNKNOWN: &str = "This is not a diagram type the renderer knows.";
@@ -106,9 +104,15 @@ impl Render for Diagram {
             Some(Err(problem)) => (SharedString::from(format!("Unable to render diagram: {problem}")), look.danger),
             None => ("Drawing the diagram…".into(), look.text_secondary),
         };
-        let source = text(div(), 400, 12., 16.).p(px(8.)).rounded(radius::MD).bg(look.surface_muted).font_family(mono_family(cx)).child(plain(self.source.clone()));
+        let source = text(div(), 400, 12., 16.)
+            .p(px(8.))
+            .rounded(radius::MD)
+            .bg(look.surface_muted)
+            .text_color(fade(look.foreground, 0.9))
+            .font_family(mono_family(cx))
+            .child(plain(self.source.clone()));
         let says = text(div(), 400, 12., 16.).text_color(color).child(plain(says));
-        ground.child(div().flex().flex_col().gap(px(4.)).child(says).child(ScrollArea::plain("source", ScrollbarAxis::Horizontal).child(source)))
+        ground.child(div().flex().flex_col().gap(px(4.)).child(says).child(source))
     }
 }
 

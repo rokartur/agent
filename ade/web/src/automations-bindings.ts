@@ -368,10 +368,10 @@ export type Signature_Serialize = {
 /**  A scheduled task as `tasks.json` keeps it. */
 export type Task = Task_Serialize | Task_Deserialize;
 
-/**  What the page sends to make or change a task. */
+/**  What the window sends to make or change a task. */
 export type TaskDraft = TaskDraft_Serialize | TaskDraft_Deserialize;
 
-/**  What the page sends to make or change a task. */
+/**  What the window sends to make or change a task. */
 export type TaskDraft_Deserialize = {
 	/**  None makes a task. */
 	id?: string | null,
@@ -399,7 +399,7 @@ export type TaskDraft_Deserialize = {
 	secret?: string | null,
 };
 
-/**  What the page sends to make or change a task. */
+/**  What the window sends to make or change a task. */
 export type TaskDraft_Serialize = {
 	/**  None makes a task. */
 	id: string | null,

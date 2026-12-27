@@ -98,7 +98,7 @@ const process = (
 
 const PROCESSES: ProcessInfo[] = [
   process({ pid: 100, ppid: 1, depth: 0, name: "Agent", category: "app", signalable: false }),
-  process({ pid: 101, ppid: 100, depth: 1, name: "Agent Helper", category: "webview", signalable: false }),
+  process({ pid: 101, ppid: 100, depth: 1, name: "Agent Helper", category: "window", signalable: false }),
   process({ pid: 200, ppid: 100, depth: 1, name: "codex", category: "agent", command: "codex app-server" }),
   process({ pid: 201, ppid: 200, depth: 2, name: "node", category: "child", command: "node /fake/tool.js" }),
   process({ pid: 300, ppid: 100, depth: 1, name: "zsh", category: "terminal", command: "-zsh" }),

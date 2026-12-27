@@ -87,6 +87,9 @@ jobs:
         run: cargo fmt --check
       - if: matrix.task == 'lint'
         run: cargo clippy --all-targets --locked -- -D warnings
+      # ade_host::speech records from a PulseAudio of the test's own through ffmpeg.
+      - if: matrix.task == 'test' && runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends ffmpeg pulseaudio pulseaudio-utils
       - if: matrix.task == 'test'
         run: cargo test --locked
       # The release signer and package.sh, with OpenSSL's own signatures to compare.
