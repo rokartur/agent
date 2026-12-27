@@ -50,6 +50,7 @@ url = "2"
 icu_normalizer = "2"
 unicode-segmentation = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico"] }
+regex = "1"
 # The kit derives an action with data through its schema.
 schemars = "1"
 jiff = "0.2"

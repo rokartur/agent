@@ -368,6 +368,6 @@ impl Render for PopOut {
         let narrow = window.viewport_size().width < px(640.);
         let toasts = crate::ui::kit::toast_stack::stack(window, cx);
         let flight = desktop::hotkey::flight(window, cx);
-        desktop::listens(crate::ui::root(cx).id("pop-out"), window, cx).relative().flex().flex_col().child(self.header(name, session.is_some() && self.conversation(), cx)).children(problem).child(div().flex_1().min_h_0().bg(raised).child(self.body(narrow, cx))).child(toasts).children(flight)
+        desktop::listens(crate::ui::root(cx).id("pop-out").data("pop-out", serde_json::to_string(&self.tab).unwrap_or_default()), window, cx).relative().flex().flex_col().child(self.header(name, session.is_some() && self.conversation(), cx)).children(problem).child(div().flex_1().min_h_0().bg(raised).child(self.body(narrow, cx))).child(toasts).children(flight)
     }
 }
