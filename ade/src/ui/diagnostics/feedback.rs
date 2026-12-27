@@ -21,6 +21,7 @@ use crate::look::{fade, look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::label::Label;
 use crate::ui::kit::part;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::switch::Switch;
@@ -158,12 +159,12 @@ fn preview(id: &ElementId, preview: &FeedbackPreview, window: &mut Window, cx: &
     // Both columns share their rows, the first as wide as its longest label.
     let labels = fields.iter().map(|(label, _)| wide(label, window, cx)).fold(0., f32::max);
     let rows = fields.into_iter().map(|(label, value)| {
-        text(div(), 400, 14., 20.).flex().gap(px(12.)).child(div().flex_none().w(px(labels.ceil())).text_color(muted).child(label)).child(div().min_w_0().flex_1().text_color(strong).child(value))
+        text(div(), 400, 14., 20.).flex().gap(px(12.)).child(div().flex_none().w(px(labels)).whitespace_nowrap().text_color(muted).child(label)).child(div().min_w_0().flex_1().text_color(strong).child(value))
     });
     let outline = preview.trace.as_ref().map(|trace| {
         let open = window.use_keyed_state(part(id, "outline"), cx, |_, _| false);
         let summary: SharedString = feedback_trace_summary(trace, cx).into();
-        let line = fold(part(id, "outline-line"), div().min_w_0().child(summary.clone()), summary, 400, None, &open, window, cx);
+        let line = fold(part(id, "outline-line"), div().min_w_0().child(Label::new(summary.clone())), summary, 400, None, &open, window, cx);
         let entries = open.read(cx).then(|| {
             let lines = feedback_trace_lines(trace, cx)
                 .into_iter()
@@ -190,7 +191,7 @@ impl RenderOnce for RequestCard {
         let (muted, strong) = (look(cx).text_muted, look(cx).foreground);
         let switch = request.conversation_trace.as_ref().map(|trace| {
             let (label, hint) = (tr("Include the conversation", cx), feedback_conversation_hint(trace, cx));
-            let words = div().flex().min_w_0().flex_col().child(text(div(), 400, 14., 20.).text_color(strong).child(label.clone())).child(text(div(), 400, 12., 16.).text_color(muted).child(hint));
+            let words = div().flex().min_w_0().flex_col().child(text(div(), 400, 14., 20.).text_color(strong).child(label.clone())).child(text(div(), 400, 12., 16.).text_color(muted).child(Label::new(hint)));
             let flip = {
                 let state = state.clone();
                 move |on: bool, cx: &mut App| {
@@ -233,7 +234,7 @@ impl RenderOnce for RequestCard {
             .px(px(10.))
             .pt(px(8.))
             .pb(px(10.))
-            .child(text(div(), 400, 12., 16.).min_w_0().px(px(4.)).text_color(muted).child(notice))
+            .child(text(div(), 400, 12., 16.).min_w_0().px(px(4.)).text_color(muted).child(Label::new(notice)))
             .children(switch)
             .child(report)
             .children(failed)
@@ -247,7 +248,7 @@ impl RenderOnce for RequestCard {
             .px(px(10.))
             .pb(px(4.))
             .child(div().flex_none().text_color(muted).child(icon("message-square", 16.)))
-            .child(text(div(), 500, 14., 20.).min_w_0().flex_1().text_color(strong).child(tr("Save this report for the Agent team?", cx)));
+            .child(text(div(), 500, 14., 20.).min_w_0().flex_1().text_color(strong).child(Label::new(tr("Save this report for the Agent team?", cx)).balance()));
         div()
             .id(id)
             .role(Role::Group)
