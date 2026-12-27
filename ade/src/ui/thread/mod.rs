@@ -5,9 +5,11 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Window};
 
+pub use conversation::conversation;
 pub use details::Details;
 pub use session::{Overview, Thread, none_active};
 pub use subagents::Subagents;
+pub use transcript::Transcript;
 
 mod agents;
 pub mod calls;
