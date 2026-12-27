@@ -137,7 +137,7 @@ impl Providers {
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(titled(text(div(), 600, 16., 24.).min_w_0().truncate(), entry.name.clone(), 3))
+            .child(titled(text(div(), 400, 16., 24.).min_w_0().truncate(), entry.name.clone(), 3))
             .child(Badge::new("health", label).tone(tone).small())
             .children(version);
         let (id, account) = (entry.id.clone(), account.clone());

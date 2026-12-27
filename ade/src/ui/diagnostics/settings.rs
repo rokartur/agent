@@ -24,11 +24,12 @@ use crate::i18n::{tr, tr_with};
 use crate::look::{look, text};
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::label::Label;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::providers::maintenance;
 use crate::ui::settings::Place;
-use crate::ui::settings::layout::{Frame, Group, Row, Section, inert, ruled};
+use crate::ui::settings::layout::{Combo, Frame, Group, Row, Section, inert, ruled};
 use crate::ui::settings::policy;
 
 const FEEDBACK: &str = "diagnostics/feedback-settings";
@@ -126,7 +127,7 @@ impl DiagnosticsSettings {
         };
         let choices = FEEDBACK_MODES.map(|(_, name)| Choice::new(name, tr(name, cx)));
         let chosen = FEEDBACK_MODES.iter().find(|(mode, _)| *mode == settings.mode).map_or("", |(_, name)| *name);
-        let select = Select::new("feedback-mode", title.clone(), chosen).options(choices).on_change(choose);
+        let select = Combo(Select::new("feedback-mode", title.clone(), chosen).options(choices).on_change(choose));
         let control = if settings.locked {
             inert("feedback-locked", tr("The machine's policy sets this, so it cannot be changed here.", cx), title, select, window, cx).into_any_element()
         } else {
@@ -202,7 +203,8 @@ impl DiagnosticsSettings {
 /// `label` beside `value`, a line of a list of facts.
 fn fact(label: &str, value: String, command: bool, window: &Window, cx: &mut App) -> AnyElement {
     let frame = Frame::of(window, cx);
-    let value: Div = if command { mono(text(div(), 400, 12., 20.), cx).child(value) } else { div().child(value) };
+    // A path has no place to break a line at.
+    let value: Div = if command { mono(text(div(), 400, 12., 20.), cx).child(value) } else { div().child(Label::new(value).anywhere(true)) };
     let label = div().w(px(96.)).flex_none().text_color(look(cx).text_muted).child(tr(label, cx));
     text(div(), 400, 14., 20.).flex().gap(px(12.)).px(px(frame.inset)).py(px(10.)).child(label).child(value.min_w_0().flex_1()).into_any_element()
 }

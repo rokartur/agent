@@ -527,7 +527,7 @@ export type RoleOptions = {
 export function byRole(scope: Node, role: string, options: RoleOptions = {}) {
   const state = (wanted: boolean | undefined, value: unknown) =>
     wanted === undefined || String(value ?? false) === String(wanted);
-  return [...scope.within()].filter(
+  const found = [...scope.within()].filter(
     (node) =>
       node.role === role &&
       (options.includeHidden || node.visible) &&
@@ -539,6 +539,9 @@ export function byRole(scope: Node, role: string, options: RoleOptions = {}) {
       state(options.disabled, node.disabled) &&
       (options.level === undefined || node.raw.level === options.level),
   );
+  // A list that is open lies over the page: its choices are meant, not those of the closed selects.
+  const drawn = found.filter((node) => node.raw.role !== undefined);
+  return role === "option" && drawn.length ? drawn : found;
 }
 
 /** What the window shows, for a failure's report. */

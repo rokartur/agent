@@ -437,7 +437,7 @@ fn control(
         .whitespace_nowrap()
         .text_color(look.foreground)
         .transition_colors(duration::FAST)
-        .when(disabled, |control| control.opacity(0.45));
+        .when(disabled, |control| control.aria_disabled(true).opacity(0.45));
     control.style().refine(style);
     control
         .when(!disabled, |control| {

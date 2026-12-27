@@ -10,6 +10,7 @@ use gpui_kit::{AnyElement, App, Div, ElementId, Entity, FocusHandle, Keystroke, 
 use serde::de::DeserializeOwned;
 
 use crate::look::{fade, look, mono_family, radius, text};
+use crate::ui::environments::parts::{FOLD, triangle};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::scroll_area::ScrollArea;
@@ -169,7 +170,7 @@ pub fn summary(id: &'static str, words: impl Into<SharedString>, window: &mut Wi
     let open = window.use_keyed_state(id, cx, |_, _| false);
     let shown = *open.read(cx);
     let button = press(ElementId::Name(format!("{id} summary").into()), words.clone(), radius::SM, 1., window, cx);
-    let button = text(button, 500, 14., 20.).min_w_0().gap(px(4.)).aria_expanded(shown).child(if shown { "▾" } else { "▸" }).child(div().min_w_0().child(words)).on_click(move |_, _, cx| {
+    let button = text(button, 500, 14., 20.).min_w_0().data("tag", "summary").pl(px(FOLD)).aria_expanded(shown).child(triangle(shown)).child(div().min_w_0().child(words)).on_click(move |_, _, cx| {
         open.update(cx, |open, cx| {
             *open = !*open;
             cx.notify();

@@ -27,12 +27,21 @@ pub fn brand_of(provider: &str) -> Option<&str> {
 
 /// A provider's mark, else the first letter of its name: never another brand's logo.
 pub fn mark(provider: &str, size: f32, cx: &App) -> AnyElement {
+    mark_of(provider, size, |letter| letter.size(px(size)), cx)
+}
+
+/// The mark beside a text, where a letter takes only its own room.
+pub fn mark_beside(provider: &str, size: f32, cx: &App) -> AnyElement {
+    mark_of(provider, size, |letter| letter, cx)
+}
+
+fn mark_of(provider: &str, size: f32, sized: impl FnOnce(Div) -> Div, cx: &App) -> AnyElement {
     if let Some(name) = brand_of(provider) {
         return brand(name, size).into_any_element();
     }
     let look = look(cx);
     let letter: String = model::provider_label(provider).chars().take(1).flat_map(char::to_uppercase).collect();
-    text(div(), 500, 9., 13.5).flex().flex_none().items_center().justify_center().size(px(size)).rounded(radius::SM).bg(look.surface_muted).text_color(look.text_secondary).child(letter).into_any_element()
+    sized(text(div(), 500, 9., 12.857)).flex().flex_none().items_center().justify_center().rounded(radius::SM).bg(look.surface_muted).text_color(look.text_secondary).child(letter).into_any_element()
 }
 
 /// `--usage-c1` to `--usage-c8`: one color per provider, from the design's tones.
@@ -68,8 +77,10 @@ pub fn notes(name: &'static str, lines: &[String], cx: &App) -> Option<impl Into
     (!lines.is_empty()).then(|| list.children(lines.iter().enumerate().map(row)))
 }
 
+/// An empty line takes no room.
 pub fn small(line: impl Into<SharedString>, cx: &App) -> Div {
-    text(div(), 400, 12., 16.).text_color(look(cx).text_secondary).child(line.into())
+    let line = line.into();
+    text(div(), 400, 12., 16.).text_color(look(cx).text_secondary).children((!line.is_empty()).then_some(line))
 }
 
 pub fn quiet(line: impl Into<SharedString>, cx: &App) -> Div {

@@ -13,11 +13,12 @@ use serde_json::{Value, json};
 
 use crate::host;
 use crate::i18n::tr;
-use crate::look::{look, radius, text};
+use crate::look::{look, text};
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::switch::Switch;
+use super::parts::summary;
 use crate::ui::settings::background::repeat_while_idle;
 use crate::ui::settings::layout::{Frame, anchor};
 use crate::ui::settings::policy;
@@ -276,20 +277,11 @@ pub fn fold(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         Ok(options) => options?,
         Err(problem) => return Some(problem),
     };
-    let open = window.use_keyed_state("maintenance-open", cx, |_, _| false);
-    let shown = *open.read(cx);
-    let name = tr("Provider maintenance", cx);
-    let summary = crate::ui::settings::layout::press("maintenance", name.clone(), radius::SM, 1., window, cx);
-    // The marker of a list, as the web's fold has it.
-    let summary = text(summary, 500, 14., 20.).justify_start().gap(px(4.)).aria_expanded(shown).child(if shown { "▾" } else { "▸" }).child(name).on_click(move |_, _, cx| {
-        open.update(cx, |open, cx| {
-            *open = !*open;
-            cx.notify();
-        })
-    });
+    let (head, shown) = summary("maintenance", tr("Provider maintenance", cx), window, cx);
     let inset = Frame::of(window, cx).inset;
     let lines = if shown { opened(&kept, options, window, cx) } else { Vec::new() };
-    Some(text(div(), 400, 14., 20.).mx(px(inset)).flex().flex_col().gap(px(8.)).child(div().flex().child(summary)).children(lines).into_any_element())
+    // The web's list has its gap to the summary also when it is empty.
+    Some(text(div(), 400, 14., 20.).mx(px(inset)).flex().flex_col().gap(px(8.)).when(!shown, |fold| fold.pb(px(8.))).child(head).children(lines).into_any_element())
 }
 
 fn opened(kept: &Entity<Maintenance>, options: Options, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
