@@ -56,7 +56,9 @@ pub fn install(app: AppHandle, requests: async_channel::Receiver<Request>, cx: &
     .detach();
     cx.on_system_notification_response(|response, cx| notice::clicked(&crate::host::app(cx), &response.tag));
     cx.on_app_quit(|cx| {
-        ade_host::stop(&crate::host::app(cx));
+        if runs(cx) {
+            ade_host::stop(&crate::host::app(cx));
+        }
         async {}
     })
     .detach();
@@ -372,8 +374,16 @@ fn about() {
 #[cfg(not(target_os = "macos"))]
 fn about() {}
 
+/// Whether the host started: over a store it cannot read only the recovery window opens.
+fn runs(cx: &App) -> bool {
+    app(cx).try_state::<ade_host::Launch>().is_some()
+}
+
 /// Quits, unless a turn runs: then the main window asks first, with the overlay of `ui::quit`.
 pub fn quit(cx: &mut App) {
+    if !runs(cx) {
+        return cx.quit();
+    }
     match ade_host::quitting(&app(cx)) {
         ade_host::Leave::Now | ade_host::Leave::Hide => cx.quit(),
         ade_host::Leave::Ask => {
