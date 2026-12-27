@@ -100,6 +100,22 @@ const at = (...gpui: string[]): Scene => ({
   },
 });
 
+/** The command `id` on the same home, called with a key that keybindings.json gives it, then what `after` does. */
+const command = (id: string, after: Pick<Scene, "web" | "gpui" | "size"> = {}): Scene => ({
+  size: after.size,
+  seed: (home) => {
+    work(home);
+    mkdirSync(join(home, ".agents", "app"), { recursive: true });
+    writeFileSync(join(home, ".agents", "app", "keybindings.json"), JSON.stringify({ [id]: "ctrl-alt-p" }));
+  },
+  web: async (page) => {
+    await page.keyboard.press("Control+Alt+KeyP");
+    await page.waitForTimeout(1_000);
+    await after.web?.(page);
+  },
+  gpui: ["key ctrl-alt-p", "wait 1000", ...(after.gpui ?? [])],
+});
+
 export const SCENES: Record<string, Scene> = {
   empty: { seed: () => {} },
   thread: { seed: work },
@@ -110,4 +126,22 @@ export const SCENES: Record<string, Scene> = {
   title: at("click 440 26 count=2"),
   narrow: { ...at(), size: [640, 700] },
   sheet: { ...at(), size: [900, 700] },
+  projects: command("ade::ShowProjects"),
+  projects_worktrees: command("ade::ShowProjects", {
+    web: async (page) => {
+      await page.getByText("Worktrees and script approvals").click();
+      await page.waitForTimeout(1_000);
+    },
+    gpui: ['click "label:Worktrees and script approvals"', "wait 1000"],
+  }),
+  add_project: command("ade::AddProject"),
+  add_project_folder: command("ade::AddProject", {
+    web: async (page) => {
+      await page.keyboard.type("~/");
+      await page.waitForTimeout(1_000);
+    },
+    gpui: ["type ~/", "wait 1000"],
+  }),
+  workflows_page: command("ade::OpenWorkflows"),
+  workspace_picker: command("ade::PickWorkspace"),
 };
