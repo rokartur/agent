@@ -166,8 +166,12 @@ impl SecretCard {
         });
         let mut field = input::Input::new(&line.state).appearance(false).bordered(false).focus_bordered(false).disabled(self.busy).aria_label(name);
         field.style().refine(&text(gpui_kit::StyleRefinement::default(), 400, 14., 20.).h_auto().px(px(10.)).py(px(6.)).font(look.mono.clone()));
+        // The end to end tests read it here: a hidden field tells nobody what it holds.
+        let value = if window.is_inspected() { line.state.read(cx).value() } else { SharedString::default() };
         div().id(("field", at)).flex().flex_col().min_w_0().gap(px(4.)).children(label).child(
             div()
+                .data("field", "")
+                .data("value", value)
                 .relative()
                 .flex()
                 .items_center()
