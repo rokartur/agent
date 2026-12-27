@@ -82,14 +82,8 @@ async function folder(home: string) {
 const files = (...presses: string[]): Scene => ({
   seed: folder,
   size: [1400, 900],
-  gpui: [
-    "click label:Files",
-    "wait 800",
-    ...presses.flatMap((press) => {
-      const [role, name] = press.includes(":") ? press.split(":") : ["treeitem", press];
-      return [`click role:${role} label:"${name}"`, "wait 900"];
-    }),
-  ],
+  // The panel: the areas beside it are pictures of their own.
+  area: [861, 0, 539, 900],
   web: async (page) => {
     await page.locator('[data-tab="files"]').click();
     await page.waitForTimeout(800);

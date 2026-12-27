@@ -430,14 +430,14 @@ impl DocumentView {
                 div()
                     .id(("text", index))
                     .relative()
-                    .when(heading.is_some(), |line| line.role(Role::Heading).aria_label(whole.clone()).font_weight(FontWeight(650.)).text_size(px(own)).line_height(px(own * 1.28)))
+                    .when(heading.is_some(), |line| line.role(Role::Heading).aria_level(heading.unwrap_or(1) as usize).aria_label(whole.clone()).font_weight(FontWeight(650.)).text_size(px(own)).line_height(px(own * 1.28)))
                     .when(spoken, |line| line.bg(lit).data("narrating", true).child(in_view(&pages.scroll)))
                     .child(words(whole, "\n\n").styled(|text| text.with_highlights(marks)))
                     .into_any_element()
             }
             Block::Table(table) => {
                 let look = Cells { size: size * 0.9, line: size * 0.9 * 1.625, least: 17., most: f32::INFINITY, pad: (8., 4.), boxed: true, border: look(cx).border, head: None, stripe: None };
-                let table = columns::table(Rc::new(table.clone()), look, room, window);
+                let table = columns::table(Rc::new(table.clone()), None, look, room, window);
                 ScrollArea::plain(("table", index), ScrollbarAxis::Horizontal).child(table).into_any_element()
             }
             Block::Media { part, name, .. } => match pages.media.get(part) {
@@ -445,7 +445,7 @@ impl DocumentView {
                     let natural = image.size(0);
                     let (wide, tall) = (natural.width.0 as f32 / scale, natural.height.0 as f32 / scale);
                     let fit = (room / wide).min(high / tall).min(1.);
-                    img(image.clone()).id(("image", index)).role(Role::Image).aria_label(name.clone()).w(px(wide * fit)).h(px(tall * fit)).into_any_element()
+                    div().id(("image", index)).role(Role::Image).aria_label(name.clone()).w(px(wide * fit)).h(px(tall * fit)).child(img(image.clone()).size_full()).into_any_element()
                 }
                 Some(Some(Media::Player(player))) => {
                     let (wide, tall) = player.read(cx).room(room, high);
@@ -464,10 +464,10 @@ impl DocumentView {
         let columns = own.rows.iter().map(|row| row.len()).max().unwrap_or_default().max(1);
         let look = look(cx);
         let (raised, border, line, secondary, over) = (look.surface_raised, look.border, look.border_subtle, look.text_secondary, look.surface_muted);
-        // The columns in view, with a few beside them as the web keeps.
+        // The columns in view, with three beside them as the web keeps.
         let seen = move |view: &View| {
-            let first = ((view.left / COLUMN) as usize).min(columns - 1);
-            let last = (((view.left + view.width - GUTTER) / COLUMN).ceil().max(0.) as usize).min(columns);
+            let first = ((view.left / COLUMN) as usize).saturating_sub(3).min(columns - 1);
+            let last = (((view.left + view.width - GUTTER) / COLUMN).ceil().max(0.) as usize + 3).min(columns);
             first..last.max(first + 1)
         };
         let label = move |view: &View, words: Option<String>| {

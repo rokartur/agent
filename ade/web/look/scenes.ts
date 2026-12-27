@@ -19,6 +19,8 @@ export type Scene = {
   size?: [width: number, height: number];
   /** More of the launch's environment, for the home it was seeded in. */
   env?: Record<string, string> | ((home: string) => Record<string, string>);
+  /** The part of the window that is compared. */
+  area?: [x: number, y: number, width: number, height: number];
   /** What `localStorage` holds before the interface reads it. */
   storage?: Record<string, string>;
 };
