@@ -98,6 +98,27 @@ make good pieces too: feed both sides the same made-up data. A new piece needs o
 Port the web module's unit tests with the code they cover. Behavior that needs a window is tested with
 `#[gpui_kit::test]` and `TestAppContext` (see `src/ui/kit`, `gpui-kit/references/gpui/test.md`): keys, focus, clicks.
 
+## The end to end tests
+
+The 237 files of `ade/web/e2e` (about 1,570 tests) drive the native app now: `web/e2e/gpui` answers Playwright's `page`,
+`locator` and `expect` from what a frame drew. They are the proof that every function stayed. From the worktree's root:
+
+    ade/web/look/e2e.sh "e2e/sidebar.e2e.ts -g 'renames a thread'"   # builds on the Studio, runs there, prints the end
+    ADE_KEEP=1 ade/web/look/e2e.sh "…"                                # the same without a build
+
+- A failure prints the window as roles, names, ids and texts. `getByRole`, `getByText` and `getByLabel` work through the
+  accessible roles and names you give; so does everything a screen reader needs.
+- What a test finds by a class, a test id or a `data-` attribute, name in the app: `.data("testid", "chat")`,
+  `.data("thread", &id)`, `.data("class", "sb-title")` on the element. It costs nothing in a release. An element's id
+  counts as its class and test id too.
+- `page.evaluate` runs over stand-ins (`web/e2e/gpui/dom.ts`): texts, attributes, boxes, scroll, focus, `localStorage`,
+  `invoke`. What it cannot answer throws `Unsupported`.
+- Keep a test's assertions. Change a test only where it looks at the web's own machinery (computed styles, CSS, DOM
+  events, CEF): then ask the same of the native app (`boundingBox`, a role, `getAttribute`), or, for colors and fonts,
+  name the piece or scene that compares them and drop that line. Delete a test only when its whole subject is Chromium, and
+  list it in the report. Never weaken a test to pass.
+- A fix to `web/e2e/gpui` or `src/e2e.rs` that you need: make it, in a small commit of its own.
+
 ## Code
 
 - Small: no wrapper with one user, no option nobody sets, no file per function. A web workaround for the browser
