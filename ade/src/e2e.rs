@@ -17,8 +17,8 @@ use gpui_kit::driver::Session;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PinchEvent,
-    PlatformInput, TouchPhase, Window, point, px,
+    AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    PinchEvent, PlatformInput, TouchPhase, Window, point, px,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -200,8 +200,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             }));
         }
         Some("modifiers") => {
-            let held = |name: &str| request["held"].as_array().is_some_and(|held| held.iter().any(|one| one == name));
-            let modifiers = Modifiers { control: held("ctrl"), alt: held("alt"), shift: held("shift"), platform: held("cmd") || held("win"), function: false };
+            let modifiers = modifiers(&request["held"]);
             // The places of those a test named by one, such as `ShiftLeft`.
             let places: Vec<&str> = request["places"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
             crate::ui::settings::snapshots::held(&places);
@@ -280,6 +279,29 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             // The web view answers the button from its own process and may call the app back: not from inside this turn.
             let name = request["name"].as_str().unwrap_or_default().to_string();
             cx.defer(move |cx| reply(probe::click(&name, x, y, cx).map(|()| Value::Null).ok_or_else(|| "no such page".into())));
+        }
+        // A press or its release that says which click in a row it is: the driver tells it by the clock, which a busy
+        // computer runs past.
+        Some("press") => {
+            let (x, y): (f32, f32) = arg(&request, "at").unwrap_or_default();
+            let (down, click_count) = (request["down"] == true, request["count"].as_u64().unwrap_or(1) as usize);
+            let button = match request["button"].as_str() {
+                Some("right") => MouseButton::Right,
+                Some("middle") => MouseButton::Middle,
+                _ => MouseButton::Left,
+            };
+            let modifiers = modifiers(&request["held"]);
+            reply(in_window(&label, cx, |window, cx| {
+                let position = point(px(x / grown(cx)), px(y / grown(cx)));
+                let event = if down {
+                    PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count, first_mouse: false })
+                } else {
+                    PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count })
+                };
+                window.dispatch_event(event, cx);
+                window.render_frame(cx);
+                Value::Null
+            }));
         }
         Some("pinch") => {
             let (x, y, by): (f32, f32, f32) = arg(&request, "at").unwrap_or_default();
@@ -559,6 +581,12 @@ fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
         Some(error) => Err(error.into()),
         None => Ok(answer),
     }
+}
+
+/// The modifiers of these names.
+fn modifiers(held: &Value) -> Modifiers {
+    let held = |name: &str| held.as_array().is_some_and(|held| held.iter().any(|one| one == name));
+    Modifiers { control: held("ctrl"), alt: held("alt"), shift: held("shift"), platform: held("cmd") || held("win"), function: false }
 }
 
 /// How many of the pixels the tests count in one of the interface's is. A larger interface filled more of the page's

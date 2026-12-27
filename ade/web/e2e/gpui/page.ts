@@ -214,8 +214,12 @@ export class Mouse {
 
   constructor(private readonly page: Page) {}
 
+  private names(more: string[] = []) {
+    return [...new Set([...this.page.keyboard.mods, ...more.map((one) => MODIFIERS[one.toLowerCase()])])];
+  }
+
   private mods(more: string[] = []) {
-    const mods = [...new Set([...this.page.keyboard.mods, ...more.map((one) => MODIFIERS[one.toLowerCase()])])];
+    const mods = this.names(more);
     return mods.length ? ` mods=${mods.join(",")}` : "";
   }
 
@@ -260,10 +264,10 @@ export class Mouse {
     const rest = `${x} ${y} ${options.button ?? "left"}${this.mods(options.modifiers)}`;
     if ((options.clickCount ?? 1) < 2) return void (await this.page.input(`click ${rest}`, on));
     // Each press on its own, as Playwright sent them: the app draws what the first click opened before the second comes.
-    for (let click = 0; click < options.clickCount!; click++) {
-      await this.page.input(`down ${rest}`, click ? undefined : on);
-      await this.page.input(`up ${rest}`);
-    }
+    await this.page.input(`move ${x} ${y}`, on);
+    const held = this.names(options.modifiers);
+    for (let count = 1; count <= options.clickCount!; count++)
+      for (const down of [true, false]) await this.page.request("press", { at: [x, y], button: options.button, held, count, down });
   }
 
   async dblclick(x: number, y: number) {
