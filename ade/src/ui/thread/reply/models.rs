@@ -200,6 +200,7 @@ impl Models {
         let words = SharedString::from(format!("{star}{}{level}", row.label));
         div()
             .id(("model", at))
+            .data("index", at)
             .role(Role::ListBoxOption)
             .aria_label(words.clone())
             .aria_selected(chosen)

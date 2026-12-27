@@ -218,7 +218,12 @@ impl Render for Visual {
                 ChatWidth::Wide => Some(WIDE),
                 ChatWidth::Full => None,
             };
-            let face = face.w_full().h(px(360.)).when_some(width, |face, width| face.max_w(width));
+            let shown = match look.choice.html_preview_width {
+                ChatWidth::Comfortable => "chat",
+                ChatWidth::Wide => "wide",
+                ChatWidth::Full => "full",
+            };
+            let face = face.data("visual-reply", shown).w_full().h(px(360.)).when_some(width, |face, width| face.max_w(width));
             return div().w_full().flex().justify_center().child(face.child(bar.child(expand)).children(body)).into_any_element();
         };
         let (transcript, row) = (self.transcript.clone(), self.row);
@@ -232,7 +237,7 @@ impl Render for Visual {
                 cx.notify();
             });
         });
-        let face = face.absolute().right(px(16.)).bottom(px(16.)).h(px(192.)).w(px(320.)).max_w(gpui_kit::relative(0.9)).bg(look.background).shadow(vec![shadow(0.1, 10., 15., -3.), shadow(0.1, 4., 6., -4.)]);
+        let face = face.data("visual-reply", "mini").absolute().right(px(16.)).bottom(px(16.)).h(px(192.)).w(px(320.)).max_w(gpui_kit::relative(0.9)).bg(look.background).shadow(vec![shadow(0.1, 10., 15., -3.), shadow(0.1, 4., 6., -4.)]);
         face.occlude().child(bar.child(back).child(expand).child(close)).children(body).into_any_element()
     }
 }

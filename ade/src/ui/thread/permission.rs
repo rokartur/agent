@@ -229,6 +229,7 @@ impl PermissionCard {
             .map(|(at, option)| {
                 let label = if option.name.is_empty() { option.id.clone() } else { option.name.clone() };
                 Button::new(("answer", at))
+                    .data("permission-option", &option.id)
                     .size_of(Size::Sm)
                     .variant(Variant::Secondary)
                     .label(label)
@@ -292,6 +293,7 @@ impl Render for PermissionCard {
         let title = text(div(), 400, if command { 12. } else { 13. }, 20.).when(command, |title| title.font_family(mono)).child(gpui_kit::StyledText::new(named.clone()).with_highlights(bold));
         let words = text(div(), 400, 13., 20.)
             .id("permission-text")
+            .data("permission-text", "")
             .mb(px(8.))
             .flex()
             .flex_col()

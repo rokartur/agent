@@ -570,6 +570,7 @@ impl Render for Details {
         let menu = self.items.clone();
         let card = text(div(), 500, 13., 18.)
             .id("thread-details")
+            .data("inline", inline)
             .role(Role::Region)
             .aria_label("Thread details")
             .group("details")

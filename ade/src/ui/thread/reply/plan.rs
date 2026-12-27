@@ -166,7 +166,7 @@ impl Plan {
     }
 
     fn row(&self, at: usize, label: impl Into<SharedString>, variant: Variant, busy: bool) -> Button {
-        Button::new(("plan-row", at)).variant(variant).label(label).disabled(busy).when_some(self.rows.get(at).cloned(), |button, focus| button.track_focus(&focus))
+        Button::new(("plan-row", at)).data("plan-row", "").variant(variant).label(label).disabled(busy).when_some(self.rows.get(at).cloned(), |button, focus| button.track_focus(&focus))
     }
 }
 

@@ -97,6 +97,7 @@ impl Render for SessionCard {
         let glyph = self.of.status.and_then(|status| slots::status_glyph(status, cx));
         div()
             .flex()
+            .data("card", &self.of.id)
             .w_full()
             .flex_col()
             .gap(px(4.))

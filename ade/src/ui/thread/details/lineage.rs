@@ -58,6 +58,8 @@ struct Line {
     /// Whether it cannot be stopped now, and how it is.
     stop: Option<(bool, Act)>,
     open: Option<Open>,
+    /// The session it opens, for the end to end tests.
+    branch: Option<String>,
 }
 
 impl Line {
@@ -78,7 +80,7 @@ impl Line {
             let words = small(div(), cx).font_weight(gpui_kit::FontWeight::NORMAL).font_features(tabular()).flex_none().when(failed, |words| words.text_color(look.danger)).child(words);
             words.when(stops, |words| words.group_hover("row", |words| words.opacity(0.)))
         });
-        let button = row("open", self.name.unwrap_or_else(|| self.title.clone()), cx).disabled(self.open.is_none()).child(mark).child(title).children(trailing);
+        let button = row("open", self.name.unwrap_or_else(|| self.title.clone()), cx).disabled(self.open.is_none()).when_some(self.branch, |button, branch| button.data("branch", branch)).child(mark).child(title).children(trailing);
         let button = button.when_some(self.open.clone(), |button, open| button.on_click(move |event, window, cx| open(event, window, cx)));
         let line = div().id(self.id).group("row").relative().flex().items_center().h(px(32.)).rounded(radius::LG).role(Role::ListItem).aria_label(self.title.clone());
         // The middle button opens it in the other place, as Cmd or Ctrl with the click does.
@@ -119,6 +121,7 @@ fn context_line(context: &Related, panel: bool, cx: &App) -> AnyElement {
         name: Some(lead),
         stop: None,
         open: (!context.missing).then(|| opens(context.id.clone(), BranchKind::Fork, panel)),
+        branch: Some(context.id.clone()),
     };
     line.draw(cx)
 }
@@ -141,6 +144,7 @@ fn related_line(related: &Related, status: Option<Turn>, panel: bool, cx: &App) 
         name: None,
         stop: None,
         open: Some(opens(related.id.clone(), related.kind, panel)),
+        branch: Some(related.id.clone()),
     };
     line.draw(cx)
 }
@@ -297,6 +301,7 @@ impl Lineage {
             name: None,
             stop,
             open: Some(Rc::new(move |_, window, cx| nav::go(Go::Subagent { session: session.clone(), call: Some(call.clone()), automatic: false }, window, cx))),
+            branch: None,
         };
         line.draw(cx)
     }
@@ -367,6 +372,7 @@ impl Lineage {
             stop,
             // As the web did, by the choice made for side chats.
             open: Some(opens(id.clone(), BranchKind::Side, panel)),
+            branch: Some(id.clone()),
         };
         line.draw(cx)
     }

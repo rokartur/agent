@@ -535,6 +535,7 @@ impl ChildApprovals {
         let error = given.error().map(|error| div().text_color(look.danger).child(alert("error", error)));
         let aria: SharedString = format!("{name} · {title}").into();
         text(div(), 400, 14., 20.)
+            .data("consent", &key)
             .id(ElementId::Name(key.into()))
             .role(Role::Group)
             .aria_label(aria)

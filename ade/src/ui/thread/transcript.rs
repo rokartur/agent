@@ -1084,6 +1084,7 @@ impl Render for Transcript {
         let rail = rail::rail(self, window, cx);
         div()
             .id("thread")
+            .data("thread-scroll", "")
             .key_context("Thread")
             .role(Role::Log)
             .aria_label("Thread")

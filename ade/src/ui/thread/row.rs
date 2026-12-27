@@ -111,6 +111,36 @@ fn chip(glyph: &str, label: impl Into<SharedString>, cx: &App) -> Div {
     text(div(), 400, 12., 16.).flex().h(px(28.)).items_center().gap(px(4.)).rounded_full().border_1().border_color(look.border).px(px(8.)).text_color(look.text_secondary).child(icon(glyph, 16.)).child(label.into())
 }
 
+/// What a row is called to the end to end tests, by the names the web's rows have.
+fn kind_of(body: &Body) -> &'static str {
+    match body {
+        Body::User { .. } => "user",
+        Body::Text(_) => "text",
+        Body::Sent { .. } => "sent",
+        Body::Thought(_) => "thought",
+        Body::Image { .. } => "image",
+        Body::Tools { .. } => "tools",
+        Body::Subagent { .. } => "subagent",
+        Body::Report { .. } => "report",
+        Body::Trigger { .. } => "trigger",
+        Body::LinkRequest { .. } => "link_request",
+        Body::Gate { .. } => "gate",
+        Body::Plan(_) => "plan",
+        Body::Permission(_) => "permission",
+        Body::Question(_) => "question",
+        Body::Divider(_) => "divider",
+        Body::Note(_) => "note",
+        Body::Banner { .. } => "banner",
+        Body::Html { .. } => "html",
+        Body::Footer(_) => "footer",
+    }
+}
+
+/// The part of a row a selection can be quoted from.
+fn cited(child: impl IntoElement) -> AnyElement {
+    div().data("cite-source", "").child(child).into_any_element()
+}
+
 impl Transcript {
     pub(super) fn draw_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Transcript>) -> AnyElement {
         let row = self.shown.rows[ix].clone();
@@ -135,6 +165,9 @@ impl Transcript {
         let feedback = self.draw_feedback(ix, window, cx);
         div()
             .id(("row", row.id as u64))
+            .data("index", ix)
+            .data("row", kind_of(&row.body))
+            .data("reading-id", format!("{}-{}", self.session, row.id))
             .w_full()
             .px(px(side))
             .child(
@@ -295,7 +328,7 @@ impl Transcript {
             Body::Report { title, text, .. } => {
                 let words = self.words(row, text);
                 let body = document("text", prose::markdown("words", words, false, &on_link, cx), self.marks(ix), self.spoken(id, cx), cx);
-                card(cx).child(card_head("bot", secondary, format!("Report from {title}"))).child(body).into_any_element()
+                card(cx).child(card_head("bot", secondary, format!("Report from {title}"))).child(cited(body)).into_any_element()
             }
             Body::Trigger { trigger, text, context } => {
                 let (glyph, lead) = match trigger.as_str() {
@@ -373,7 +406,7 @@ impl Transcript {
     /// An answer's Markdown. While it comes, `live` shows a caret after it.
     fn draw_reply(&mut self, ix: usize, id: i64, words: SharedString, coming: bool, live: bool, cx: &mut Context<Transcript>) -> AnyElement {
         let body = prose::markdown("words", words, coming && live, &self.on_link, cx);
-        document("text", div().px(px(4.)).py(px(2.)).child(body), self.marks(ix), self.spoken(id, cx), cx).into_any_element()
+        cited(document("text", div().px(px(4.)).py(px(2.)).child(body), self.marks(ix), self.spoken(id, cx), cx))
     }
 
     fn draw_user(&mut self, ix: usize, row: &Rc<Row>, prompt: &str, attachments: &[String], window: &mut Window, cx: &mut Context<Transcript>) -> AnyElement {
@@ -415,7 +448,7 @@ impl Transcript {
             .enumerate()
             .map(|(nth, (path, (number, slot)))| {
                 let file = (!slot).then(|| media::attachment(("attachment", nth), path, self.folder.as_deref(), window, cx));
-                let number = (number > 0).then(|| small().text_color(secondary).child(format!("[Image #{number}]")));
+                let number = (number > 0).then(|| small().data("image-index", number).text_color(secondary).child(format!("[Image #{number}]")));
                 div().flex().flex_col().min_w_0().items_center().gap(px(4.)).children(file).children(number).into_any_element()
             })
             .collect();
@@ -431,7 +464,7 @@ impl Transcript {
         }
         let list = self.sessions.as_ref().and_then(|(held, _)| held.data(cx).cloned());
         let Some(list) = list else { return chip("inbox", "Session", cx).into_any_element() };
-        let Some(found) = list.iter().find(|item| item.id == session) else { return chip("inbox", "Session unavailable", cx).into_any_element() };
+        let Some(found) = list.iter().find(|item| item.id == session) else { return chip("inbox", "Session unavailable", cx).data("unavailable", "").into_any_element() };
         let title = if found.title.is_empty() { "Session".to_string() } else { found.title.clone() };
         let on_link = self.on_link.clone();
         let open = move |event: &ClickEvent, window: &mut Window, cx: &mut App| on_link(&format!("ade://session/{session}"), event.modifiers().secondary(cx), window, cx);

@@ -103,7 +103,7 @@ impl Notices {
 
 impl Render for Notices {
     fn render(&mut self, _: &mut Window, _: &mut Context<Notices>) -> impl IntoElement {
-        div().id("notices").role(Role::Status).aria_label(self.said.clone()).absolute().size_0()
+        div().id("notices").data("background-announcement", "").role(Role::Status).aria_label(self.said.clone()).absolute().size_0()
     }
 }
 

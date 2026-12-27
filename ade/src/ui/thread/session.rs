@@ -140,7 +140,7 @@ fn transferred(session: &SessionInfo) -> bool {
 
 /// An unseen live region: VoiceOver reads `words` when this node appears, without moving the focus.
 fn live_region(id: &'static str, count: usize, words: SharedString) -> impl IntoElement {
-    div().id((id, count)).role(Role::Label).absolute().size_0().a11y_synthetic_children(move |builder| {
+    div().id((id, count)).data(id, "").role(Role::Label).absolute().size_0().a11y_synthetic_children(move |builder| {
         let node = builder.parent_node();
         node.set_value(words.to_string());
         node.set_live(gpui_kit::accesskit::Live::Polite);
@@ -1475,7 +1475,8 @@ fn slot(part: AnyElement) -> Div {
 impl Render for Thread {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Thread>) -> impl IntoElement {
         let inset = if self.lane { px(0.) } else { px(self.window.read(cx).inset) };
-        let ground = div().id(if self.lane { "lane" } else { "chat" }).relative().size_full().track_focus(&self.focus).on_key_down(cx.listener(Self::key));
+        let name = if self.lane { format!("lane-{}", self.id) } else { "chat".into() };
+        let ground = div().id(if self.lane { "lane" } else { "chat" }).data("testid", name).data("thread", &self.id).relative().size_full().track_focus(&self.focus).on_key_down(cx.listener(Self::key));
         if let Some(interface) = self.interface(window, cx) {
             return ground.pr(inset).child(interface);
         }
@@ -1489,7 +1490,7 @@ impl Render for Thread {
 
         let mut top: Vec<AnyElement> = self.head.iter().map(|head| slot(head.clone().into_any_element()).into_any_element()).collect();
         top.push(live_region("said", self.said.ended * 8 + self.said.status as usize, self.said.text.into()).into_any_element());
-        top.push(live_region("spoken", self.spoken.0, self.spoken.1.clone()).into_any_element());
+        top.push(live_region("turn-detail", self.spoken.0, self.spoken.1.clone()).into_any_element());
         top.extend(self.setup(window, cx));
         top.extend(self.alerts(clone.is_some(), cx));
         if let Some(session) = &session {
@@ -1608,7 +1609,7 @@ impl Render for Overview {
 /// The chat while no thread is in front of it, though there are some (`NoActiveThreadState`).
 pub fn none_active(_: &mut App) -> AnyElement {
     let state = crate::ui::kit::empty_state::EmptyState::new("none-active", "Pick a thread to continue").description("Select an existing thread or create a new one to get started.");
-    div().size_full().flex().items_center().justify_center().child(div().id("no-thread").role(Role::Region).aria_label("No active thread").w_full().max_w(px(512.)).px(px(32.)).py(px(48.)).child(state)).into_any_element()
+    div().size_full().flex().items_center().justify_center().child(div().id("no-thread").data("testid", "chat").role(Role::Region).aria_label("No active thread").w_full().max_w(px(512.)).px(px(32.)).py(px(48.)).child(state)).into_any_element()
 }
 
 #[cfg(test)]

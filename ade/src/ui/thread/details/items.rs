@@ -316,6 +316,7 @@ fn list(items: &Entity<Items>, window: &mut Window, cx: &mut App) -> impl IntoEl
             let (dropped, order) = (items.clone(), order.clone());
             div()
                 .id(("item", index))
+                .data("details-option", item.key())
                 .role(Role::ListItem)
                 .aria_label(item.label())
                 .flex()

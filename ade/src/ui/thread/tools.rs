@@ -242,6 +242,9 @@ impl Transcript {
             };
             let line = disclosure("call", shown, Some(kind_icon(&call.kind)), call.title.clone(), call.is_running(), color, cx.listener(move |this, _, _, cx| this.toggle(id, Some(ix), cx))).pl(px(20.));
             let mut part = div().id(("call", ix)).flex().flex_col().min_w_0().gap(px(4.)).when(call.script.is_some(), |part| part.ml(px(32.)).border_l_1().border_color(self::look(cx).border).pl(px(4.))).child(line);
+            if let Some(script) = &call.script {
+                part = part.data("script", script);
+            }
             part = part.children(call.is_running().then(|| progress_line(call, now, cx)));
             part = if shown { part.child(self.draw_call(id, ix, call, window, cx)) } else { part.children(self.draw_inline(row, ix, call, inline, cx)) };
             column = column.child(part);
@@ -292,7 +295,7 @@ impl Transcript {
                 diff_preview(("inline", nth), change.path.as_deref(), lines, self.open_diff(change, cx), Some((INLINE_DIFF_LINES, more)), cx)
             })
             .collect();
-        Some(div().id(("inline-of", ix)).flex().flex_col().gap(px(4.)).pl(px(20.)).children(previews).into_any_element())
+        Some(div().id(("inline-of", ix)).data("inline-diff", &call.id).flex().flex_col().gap(px(4.)).pl(px(20.)).children(previews).into_any_element())
     }
 
     /// A call's command or input, its changes, the last lines of its output and its exit code. A record the host cut to
@@ -325,12 +328,12 @@ impl Transcript {
             "Command failed"
         };
         let state = text(div(), 400, 12., 16.).text_color(if call.failed() { look.danger } else { look.text_secondary }).child(plain(words));
-        div().id(("shell", ix)).child(state).child(self.draw_call(row, 1000 + ix, call, window, cx)).into_any_element()
+        div().id(("shell", ix)).data("shell-result", &call.status).child(state).child(self.draw_call(row, 1000 + ix, call, window, cx)).into_any_element()
     }
 }
 
 fn progress_line(call: &Call, now: u64, cx: &App) -> AnyElement {
-    text(div(), 400, 12., 16.).truncate().pl(px(20.)).text_color(look(cx).text_secondary).font_features(crate::ui::kit::tabular()).child(progress(call, now)).into_any_element()
+    text(div(), 400, 12., 16.).data("tool-progress", &call.id).truncate().pl(px(20.)).text_color(look(cx).text_secondary).font_features(crate::ui::kit::tabular()).child(progress(call, now)).into_any_element()
 }
 
 #[cfg(test)]

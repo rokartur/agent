@@ -458,7 +458,7 @@ impl Choices {
             let click = cx.listener(move |this: &mut Choices, _, window: &mut Window, cx: &mut Context<Choices>| this.desk.run(command.clone(), window, cx));
             small(("remove", at), Variant::Ghost, "Remove", pending, click).name(format!("Remove {}", row.label)).tooltip("Remove worktree (D)")
         });
-        div().id(("row", at)).role(Role::ListItem).flex().items_center().child(button).children(remove).into_any_element()
+        div().id(("row", at)).data("index", at).role(Role::ListItem).flex().items_center().child(button).children(remove).into_any_element()
     }
 
     fn list(&self, id: &'static str, name: &'static str, pending: bool, window: &Window, cx: &mut Context<Choices>) -> impl IntoElement + use<> {
