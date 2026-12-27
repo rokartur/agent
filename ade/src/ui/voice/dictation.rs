@@ -641,13 +641,13 @@ impl Dictation {
         let heard = if recording { voice.partial.clone() } else { String::new() };
         let meter = recording.then(|| level_meter(&voice.levels, cx));
         let look = look(cx);
+        let phase = (!heard.is_empty()).then(|| self.unseen_phase(cx));
         let words = if heard.is_empty() {
             div().id("phase").role(Role::Status).child(self.phase_words(cx))
         } else {
             // The end of what was heard shows, its beginning leaves on the left.
             div().id("heard").data("tag", "bdi").flex().justify_end().max_w(px(224.)).overflow_hidden().whitespace_nowrap().text_color(look.foreground).child(div().flex_none().child(heard))
         };
-        let phase = (!heard.is_empty()).then(|| self.unseen_phase(cx));
         let tail = self.tail(cx);
         let look = crate::look::look(cx);
         let pill = text(div(), 400, 12., 16.).id("voice-pill").role(Role::Group).aria_label(self.name(cx));
