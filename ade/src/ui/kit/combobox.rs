@@ -372,7 +372,7 @@ fn list(state: &Entity<State>, options: Vec<Choice>, value: SharedString, label:
         .rounded(radius::PANEL)
         .border_1()
         .border_color(look.border)
-        .bg(look.surface_raised)
+        .map(|popup| crate::look::glass(popup, cx))
         .p(px(4.))
         .text_color(look.foreground)
         .shadow(raised())

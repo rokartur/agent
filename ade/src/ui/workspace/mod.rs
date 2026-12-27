@@ -548,7 +548,6 @@ impl Workspace {
             crate::look::ChatWidth::Wide => Some(60.),
             crate::look::ChatWidth::Full => None,
         };
-        let rem = look.choice.interface_size;
         let chat = self.chat_id();
         let (setting, locked) = self.details_setting.data(cx).map_or((true, false), |setting| **setting);
         let wanted = if locked { setting } else { prefs::get(cx).thread_details.unwrap_or(setting) };
@@ -558,7 +557,7 @@ impl Workspace {
             _ => Details::Hidden,
         };
         let pane = self.chat_size.borrow().map(|size| (f32::from(size.width), f32::from(size.height)));
-        self.canvas = navigation::canvas(pane, lane, rem, details);
+        self.canvas = navigation::canvas(pane, lane, 16., details);
         self.canvas.open &= chat.is_some();
         let front = self.panes.as_ref().is_some_and(|panes| panes.in_front("chat"));
         match chat.filter(|_| self.canvas.open && front) {

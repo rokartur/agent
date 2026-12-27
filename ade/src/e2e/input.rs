@@ -26,7 +26,7 @@ pub fn key(request: &Value, window: &mut Window, cx: &mut App) -> Result<(), Str
 
 /// One event of a wheel or of two fingers, in the app's direction: down and right are negative.
 pub fn wheel(request: &Value, window: &mut Window, cx: &mut App) -> Result<(), String> {
-    let number = |name: &str| request[name].as_f64().unwrap_or_default() as f32;
+    let number = |name: &str| request[name].as_f64().unwrap_or_default() as f32 / super::grown(cx);
     let (dx, dy) = (number("dx"), number("dy"));
     let event = ScrollEvent {
         position: point(px(number("x")), px(number("y"))),
@@ -46,7 +46,7 @@ pub fn wheel(request: &Value, window: &mut Window, cx: &mut App) -> Result<(), S
 
 /// A press of a thumb button at a point of the window.
 pub fn thumb(request: &Value, window: &mut Window, cx: &mut App) -> Result<(), String> {
-    let number = |name: &str| request[name].as_f64().unwrap_or_default() as f32;
+    let number = |name: &str| request[name].as_f64().unwrap_or_default() as f32 / super::grown(cx);
     let position = point(px(number("x")), px(number("y")));
     let button = MouseButton::Navigate(if request["forward"] == true { NavigationDirection::Forward } else { NavigationDirection::Back });
     let modifiers = Modifiers::default();

@@ -71,7 +71,7 @@ fn drawer<E: Styled>(element: E, cx: &App) -> E {
     if !look.choice.high_contrast {
         lines.push(crate::look::shadow(0.05, 1., 2., 0.));
     }
-    element.min_w_0().overflow_hidden().border_0().rounded(px(0.)).rounded_t(radius::XL2).bg(fade(look.surface_raised, look.choice.glass)).shadow(lines)
+    crate::look::glass(element, cx).min_w_0().overflow_hidden().border_0().rounded(px(0.)).rounded_t(radius::XL2).shadow(lines)
 }
 
 /// `0 0 0 1px`: a line around a box that takes no room.

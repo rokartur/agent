@@ -793,7 +793,7 @@ impl Render for FileEditor {
                 .children((!ready).then(|| Button::new("retry").size_of(Size::Sm).variant(Variant::Secondary).label(tr("Retry", cx)).on_click(cx.listener(|this, _, _, cx| this.load(cx)))))
         });
         let look = look(cx);
-        let (size, mono) = (look.choice.code_size, mono_family(cx));
+        let (size, mono) = (look.choice.fixed(look.choice.code_size), mono_family(cx));
         // Where the web's editor has its numbers and its text: the kit keeps room for three digits, more on their left and
         // a wide margin on the right of the lines.
         let digits = self.open.as_ref().map_or(1, |open| open.editor.read(cx).text().lines_len().max(9).ilog10() + 1) as f32;

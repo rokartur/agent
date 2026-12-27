@@ -11,6 +11,7 @@ use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Pi
 use super::data;
 use super::model::is_web;
 use crate::i18n::tr;
+use crate::look::elements::Asks;
 use crate::look::{duration, fade, look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Variant};
@@ -158,6 +159,7 @@ pub fn confirm_bar(id: &'static str, state: &Entity<Confirmed>, cx: &mut App) ->
             .id(part(&id, "ask"))
             .role(Role::AlertDialog)
             .aria_label(ask.title)
+            .child(Asks)
             .flex()
             .flex_wrap()
             .items_center()

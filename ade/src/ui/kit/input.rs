@@ -16,6 +16,7 @@ use gpui_kit::{App, Div, Edges, Entity, EntityId, FocusHandle, Focusable as _, S
 pub use kit::{InputContentType, InputState};
 
 use super::focus_ring;
+use crate::look::elements::Asks;
 use crate::look::{duration, fade, look, radius, text};
 
 /// What a text field shows besides its text, the same for one line and for many.
@@ -144,8 +145,10 @@ impl RenderOnce for Input {
             }
         };
         let (up, down) = (keys(true), keys(false));
+        // While a secret is typed no theme's CSS applies.
+        let secret = matches!(self.content, Some(InputContentType::Password)).then_some(Asks);
         let inside =
-            div().flex().flex_1().min_w_0().capture_action(move |_: &kit::MoveUp, window, cx| up(window, cx)).capture_action(move |_: &kit::MoveDown, window, cx| down(window, cx)).child(inside);
+            div().children(secret).flex().flex_1().min_w_0().capture_action(move |_: &kit::MoveUp, window, cx| up(window, cx)).capture_action(move |_: &kit::MoveDown, window, cx| down(window, cx)).child(inside);
         frame(self.state.entity_id(), self.field, &focus, 32., inside, window, cx)
     }
 }

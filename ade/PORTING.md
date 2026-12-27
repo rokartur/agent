@@ -54,7 +54,12 @@ the app must do.
   translations with the web's English text as the key, `crate::live` the live events of sessions.
 - Clickable things have the pointer cursor, an accessible name and the keyboard's focus, as in the web.
 
-Limits of the engine: no blur behind an element, no scaling of an element (press shrink, zoom-in of a popup), no
+`look::glass(element, cx)` is the ground of what floats, blurred by the glass setting. `look::elements::hook` names an
+element for a theme's CSS (the names are `HOOKS` in `host/src/themes.rs`), and whatever asks the user something has
+`look::elements::Asks` in it, which holds that CSS back. The interface's size and the View menu's zoom scale the whole
+window, so a view counts in the pixels of a 16 px rem; `choice.fixed(size)` is for a size that must stay in real pixels.
+
+Limits of the engine: no scaling of a single element (press shrink, zoom-in of a popup), no
 filters, and `opacity` fades each shape alone instead of the group. Where the web fades a group with overlapping shapes,
 mix the color it ends up as (see the disabled primary button). For the scale use the fade alone. `ade/vendor` holds our
 copy of the engine: do not change it; say in your report what you needed from it.

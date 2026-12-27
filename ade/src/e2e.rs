@@ -156,7 +156,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             // paths the drag leaves the window again.
             let paths: Vec<std::path::PathBuf> = arg(&request, "paths").unwrap_or_default();
             let (x, y) = arg(&request, "at").unwrap_or_default();
-            let position = point(px(x), px(y));
+            let position = point(px(x / grown(cx)), px(y / grown(cx)));
             let mut steps = vec![FileDropEvent::Exited];
             if !paths.is_empty() {
                 steps = vec![FileDropEvent::Entered { position, paths: ExternalPaths(paths.into()) }, FileDropEvent::Pending { position }];
@@ -193,7 +193,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         Some("pinch") => {
             let (x, y, by) = arg(&request, "at").unwrap_or_default();
             reply(in_window(&label, cx, |window, cx| {
-                let position = point(px(x), px(y));
+                let position = point(px(x / grown(cx)), px(y / grown(cx)));
                 for (delta, phase) in [(0., TouchPhase::Started), (by, TouchPhase::Moved), (0., TouchPhase::Ended)] {
                     window.dispatch_event(PlatformInput::Pinch(PinchEvent { position, delta, phase, modifiers: Modifiers::default() }), cx);
                     window.render_frame(cx);
@@ -383,7 +383,7 @@ fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
     let handle = window(label, cx)?;
     let mut driver = cx.global_mut::<Drivers>().0.remove(label).unwrap_or_default();
     driver.add_window(handle);
-    let answer = driver.execute(line, cx);
+    let answer = driver.execute(&placed(line, grown(cx)), cx);
     cx.global_mut::<Drivers>().0.insert(label.into(), driver);
     let answer: Value = answer.and_then(|answer| serde_json::from_str(&answer).ok()).unwrap_or(Value::Null);
     match answer["error"].as_str() {
@@ -392,9 +392,28 @@ fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
     }
 }
 
+/// How many of the pixels the tests count in one of the interface's is. A larger interface filled more of the page's
+/// pixels; the View menu's zoom gave the page fewer, as it does here.
+fn grown(cx: &App) -> f32 {
+    look::look(cx).choice.interface_size / 16.
+}
+
+/// `line` with the numbers that stand in it as places, the two after its first word and after `to`, in the interface's
+/// pixels.
+fn placed(line: &str, grown: f32) -> String {
+    let takes = line.split(' ').next().is_some_and(|verb| ["click", "move", "down", "up", "drag", "scroll"].contains(&verb));
+    if grown == 1. || !takes {
+        return line.into();
+    }
+    let place = |word: &str| word.parse::<f32>().map_or_else(|_| word.into(), |number| (number / grown).to_string());
+    line.split(' ').map(place).collect::<Vec<_>>().join(" ")
+}
+
 /// What the window shows: each element after the one it stands in, `parent` by its place in the list.
 fn tree(window: &Window, cx: &App) -> Value {
-    let rect = |bounds: gpui_kit::Bounds<gpui_kit::Pixels>| json!([f32::from(bounds.origin.x), f32::from(bounds.origin.y), f32::from(bounds.size.width), f32::from(bounds.size.height)]);
+    let grown = grown(cx);
+    let side = |side: gpui_kit::Pixels| f32::from(side) * grown;
+    let rect = |bounds: gpui_kit::Bounds<gpui_kit::Pixels>| json!([side(bounds.origin.x), side(bounds.origin.y), side(bounds.size.width), side(bounds.size.height)]);
     let nodes: Vec<Value> = window
         .inspected()
         .iter()
@@ -411,7 +430,7 @@ fn tree(window: &Window, cx: &App) -> Value {
             }
             put("text", json!(inspected.text));
             if let Some((offset, most)) = inspected.scroll {
-                put("scroll", json!([-f32::from(offset.x), -f32::from(offset.y), f32::from(most.x), f32::from(most.y)]));
+                put("scroll", json!([-side(offset.x), -side(offset.y), side(most.x), side(most.y)]));
             }
             put("focusable", json!(inspected.focus.is_some()));
             put("focused", json!(inspected.focused));
@@ -467,7 +486,7 @@ fn tree(window: &Window, cx: &App) -> Value {
     let size = window.viewport_size();
     let theme = if crate::look::look(cx).dark { "dark" } else { "light" };
     let (marks, variables) = crate::ui::appearance::told(cx);
-    json!({ "size": [f32::from(size.width), f32::from(size.height)], "title": window.window_title(), "active": window.is_window_active(), "scale": window.scale_factor() * look::look(cx).zoom, "theme": theme, "look": { "attributes": marks, "variables": variables }, "nodes": nodes })
+    json!({ "size": [side(size.width), side(size.height)], "title": window.window_title(), "active": window.is_window_active(), "scale": window.scale_factor() / grown, "theme": theme, "look": { "attributes": marks, "variables": variables }, "nodes": nodes })
 }
 
 /// An argument of a command by the name the page gave it; one left out is `null`.

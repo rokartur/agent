@@ -594,10 +594,20 @@ fn room(window: &mut Window, at: Point<Pixels>) -> (Option<Bounds<Pixels>>, bool
             window
                 .platform_window
                 .popup_host()
-                .and_then(|host| host.popup_room(at)),
+                .and_then(|host| room_of(host, at, window.interface_scale)),
             false,
         ),
     }
+}
+
+/// Agent's addition: the room at `at`, both in the interface's pixels.
+pub(super) fn room_of(
+    host: &dyn PlatformPopupHost,
+    at: Point<Pixels>,
+    scale: f32,
+) -> Option<Bounds<Pixels>> {
+    let room = host.popup_room(at.map(|side| side * scale))?;
+    Some(room.map(|side| side / scale))
 }
 
 /// The deferred draw `deferred_draw_ix` starts prepainting, under its own

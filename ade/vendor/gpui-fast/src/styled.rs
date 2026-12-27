@@ -496,6 +496,19 @@ pub trait Styled: Sized {
         self
     }
 
+    /// Agent's addition: blurs what lies under the element, `backdrop-filter: blur() saturate()`. It shows through a
+    /// background with some alpha, where the renderer can do it: see [`crate::blurs_backdrops`].
+    fn backdrop_blur(mut self, blur: impl Into<Pixels>, saturate: f32) -> Self
+    where
+        Self: Sized,
+    {
+        self.style().backdrop = Some(crate::Backdrop {
+            blur: blur.into(),
+            saturate,
+        });
+        self
+    }
+
     /// Sets the border style of the element.
     fn border_dashed(mut self) -> Self {
         self.style().border_style = Some(BorderStyle::Dashed);
