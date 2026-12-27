@@ -218,17 +218,7 @@ fn startable(view: &providers::ProvidersView, project: &str, named: &str) -> Opt
 }
 
 async fn agent_for(named: String, project: String, cx: &mut AsyncWindowContext) -> Option<(String, Vec<String>)> {
-    let found = call(
-        move |app| async move {
-            if let Ok(view) = providers::providers_view(app.state()) {
-                return Ok(startable(&view, &project, &named));
-            }
-            // An installation that only finds agents on PATH.
-            let agents = ipc::agents_on_path(app.state()).await?;
-            Ok(agents.into_iter().find(|agent| agent.name.eq_ignore_ascii_case(&named)).map(|agent| (agent.name, agent.command)))
-        },
-        cx,
-    );
+    let found = call(move |app| async move { Ok(startable(&providers::providers_view(app.state()), &project, &named)) }, cx);
     found.await.ok().flatten()
 }
 

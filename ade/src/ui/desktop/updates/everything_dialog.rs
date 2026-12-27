@@ -374,7 +374,7 @@ impl UpdateEverything {
             });
             div().id("updates").role(Role::List).aria_label(tr("Updates", cx)).flex().flex_col().gap(px(8.)).children(rows)
         });
-        let skipped = (!self.plan.skipped.is_empty()).then(|| self.skipped_view(window, cx));
+        let skipped = (!self.plan.skipped.is_empty()).then(|| self.skipped_view(window, cx).into_any_element());
         let does = if ready { effects(&self.plan, &|source| tr(source, cx)) } else { Vec::new() };
         let does = (!does.is_empty()).then(|| {
             let (muted, rows) = (look(cx).text_secondary, does.into_iter());

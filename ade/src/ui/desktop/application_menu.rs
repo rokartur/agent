@@ -4,7 +4,7 @@
 use ade_host::desktop::menu::{Item, Platform};
 use ade_host::desktop::{Desktop, application_menu, desktop_menu_popup, desktop_paste_text, menu_event};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Keystroke, KeyDownEvent, Modifiers, MouseDownEvent, ScrollWheelEvent, Stateful, Subscription, Window, canvas, point, px};
+use gpui_kit::{App, Context, Div, Keystroke, KeyDownEvent, Modifiers, MouseDownEvent, ScrollEvent, Stateful, Subscription, Window, canvas, point, px};
 
 use super::alt_tap::{AltTap, MENU_TOP};
 use super::star;
@@ -37,7 +37,7 @@ pub fn listens(root: Stateful<Div>, window: &mut Window, cx: &mut App) -> Statef
                     clicked.update(cx, |tap, _| tap.disarm());
                 }
             });
-            window.on_mouse_event(move |_: &ScrollWheelEvent, phase, _, cx| {
+            window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
                 if phase.capture() {
                     turned.update(cx, |tap, _| tap.disarm());
                 }

@@ -104,7 +104,7 @@ fn row(id: &str, agent: &str) -> Row {
         status: ade_core::sidebar::Status::Idle,
         state: String::new(),
         agent: agent.into(),
-        section: ade_core::sidebar::Section::Active,
+        section: ade_core::store::Section::Active,
         archived: false,
         coordinator: false,
         nested: false,

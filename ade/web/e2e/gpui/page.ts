@@ -588,6 +588,7 @@ export class Page extends Queries {
             size: [0, 0],
             title: "",
             active: false,
+            scale: 1,
             nodes: [],
           }),
       ),
