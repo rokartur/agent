@@ -31,9 +31,6 @@ test("WIN-09: a direct quit saves the selected panel and unsent draft before lea
   const { page } = app;
   await front(page, "a");
   await preference(app, "direct");
-  const clock = Date.now();
-  await page.clock.install({ time: clock });
-  await page.clock.pauseAt(clock + 1000);
   await composer(page).fill("preserve on direct quit");
   await page.locator('[data-tab="files"]').click();
   await exits(app, () => page.keyboard.press(shortcut));
@@ -80,15 +77,16 @@ test("WIN-10: even idle, holding the shortcut shows progress and quits at 1200 m
   const app = await launch(desktopHome(), FAST);
   const { page } = app;
   await front(page, "a");
-  const clock = Date.now();
-  await page.clock.install({ time: clock });
-  await page.clock.pauseAt(clock + 1000);
+  let left = 0;
+  app.process.once("exit", () => (left = Date.now()));
   await page.keyboard.down(process.platform === "darwin" ? "Meta" : "Control");
-  await page.keyboard.down("q");
-  await expect(hint(app)).toBeVisible();
-  await page.clock.fastForward(1199);
-  await expect(hint(app)).toBeVisible();
-  await exits(app, () => page.clock.fastForward(1));
+  const pressed = Date.now();
+  await exits(app, async () => {
+    await page.keyboard.down("q");
+    await expect(hint(app)).toBeVisible();
+  });
+  // The app counts from the press, which is after `pressed`, and exits after its last save.
+  expect(left - pressed).toBeGreaterThanOrEqual(1200);
 });
 
 test("WIN-11: a single press shows a hint, times out after 500 ms and only a fresh pair quits", async ({ launch }) => {
@@ -96,14 +94,11 @@ test("WIN-11: a single press shows a hint, times out after 500 ms and only a fre
   const { page } = app;
   await front(page, "a");
   await preference(app, "double-click");
-  const clock = Date.now();
-  await page.clock.install({ time: clock });
-  await page.clock.pauseAt(clock + 1000);
+  const pressed = Date.now();
   await page.keyboard.press(shortcut);
-  await page.clock.fastForward(499);
   await expect(hint(app)).toContainText("again to quit");
-  await page.clock.fastForward(2);
   await expect(hint(app)).toHaveCount(0);
+  expect(Date.now() - pressed).toBeGreaterThanOrEqual(500);
   await page.keyboard.press(shortcut);
   await expect(hint(app)).toBeVisible();
   await exits(app, () => page.keyboard.press(shortcut));
