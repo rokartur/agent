@@ -8,12 +8,12 @@ use ade_host::browser::{LocalServer, browser_servers};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, Context, KeyDownEvent, Pixels, Role, SharedString, Subscription, Task, Window, div, px};
 
-use super::api::{self, Ports};
 use super::views::Server;
 use crate::i18n::tr;
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::data;
+use crate::ui::files::{Ports, forwarded};
 use crate::ui::kit::context_menu;
 use crate::ui::kit::menu::Item;
 use crate::ui::nav::{Go, go};
@@ -38,8 +38,7 @@ impl Servers {
         let remote = data::session(&session, cx).and_then(|session| session.remote_host);
         let id = session.clone();
         if let Some(remote) = remote {
-            let label = crate::host::label(window, cx);
-            let held = query::query(format!("preview-ports/{session}"), move |app| api::list_ports(app, label.clone(), id.clone()), cx);
+            let held = forwarded(&session, window, cx);
             let changes = query::watch(&held, cx);
             return Servers { session, source: Source::Remote(remote, held), _changes: changes, _again: None };
         }

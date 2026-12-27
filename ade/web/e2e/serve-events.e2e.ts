@@ -9,6 +9,7 @@ import { freeCliKeys } from "./app";
 import { browserSettings, nativePages } from "./browser-helpers";
 import { png } from "./media-fixtures";
 import { sample as samplePdf } from "./pdf-fixture";
+import { toTop } from "./reading";
 import { capture, chat, dialog, input, openSource, replies, submit } from "./serve-command-fixture";
 import { test, expect } from "./serve-fixture";
 
@@ -146,6 +147,8 @@ test("EVT-02 Code nests its tools and keeps success and failure details", async 
   shared.model.replies.push({ text: "Checked the transcript." });
   await submit(reopened.page, "Check the transcript.");
   await expect(replies(reopened.page).last()).toContainText("Checked the transcript.");
+  // Its row stands above the view, where nothing is drawn.
+  await toTop(chat(reopened.page));
   await expect(chat(reopened.page).getByRole("button", { name: /^Code / })).toHaveCount(1);
   await expect(chat(reopened.page).locator("[data-tool-progress], [data-script]")).toHaveCount(0);
 });
