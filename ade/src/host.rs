@@ -3,16 +3,19 @@
 
 use std::collections::BTreeMap;
 use std::future::Future;
+use std::rc::Rc;
 
 use ade_host::desktop::menu::{Action as MenuAction, Item, Native};
 use ade_host::shell::{AppHandle, Edit, Event, Request, State, WindowAct, WindowState, task};
 use ade_host::{desktop, notice};
 use gpui_kit::component::input;
 use gpui_kit::{
-    Action, AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, Global, KeyBinding, Menu, MenuItem, OsAction, PathPromptOptions, SharedString, Subscription, SystemMenuType, SystemNotification,
-    Task, Window, actions,
+    Action, AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, Global, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem, OsAction, PathPromptOptions, SharedString,
+    Subscription, SystemMenuType, SystemNotification, Task, Unbind, Window, actions,
 };
 use serde::de::DeserializeOwned;
+
+use crate::ui::keys;
 
 /// Emits every event of the host.
 pub struct Shell {
@@ -20,6 +23,8 @@ pub struct Shell {
     windows: BTreeMap<String, AnyWindowHandle>,
     /// `None` until the host's launch has an answer to quitting.
     leaving: bool,
+    /// The keys the menu shows now, by the name of their action.
+    menu_keys: Vec<(String, &'static str)>,
 }
 
 impl EventEmitter<Event> for Shell {}
@@ -46,7 +51,7 @@ pub fn state<T: Send + Sync + 'static>(cx: &App) -> State<'static, T> {
 
 /// Takes `requests` from now on, for as long as the app runs.
 pub fn install(app: AppHandle, requests: async_channel::Receiver<Request>, cx: &mut App) {
-    let shell = cx.new(|_| Shell { app, windows: BTreeMap::new(), leaving: false });
+    let shell = cx.new(|_| Shell { app, windows: BTreeMap::new(), leaving: false, menu_keys: Vec::new() });
     cx.set_global(Shared(shell));
     cx.spawn(async move |cx| {
         while let Ok(request) = requests.recv().await {
@@ -245,7 +250,10 @@ fn perform(act: WindowAct, window: &mut Window, cx: &mut App) {
             crate::query::invalidate("", cx);
             window.refresh();
         }
-        WindowAct::Edit(edit) => window.dispatch_action(edit_action(edit), cx),
+        WindowAct::Edit(edit) => {
+            keys::release_undo(window, cx);
+            window.dispatch_action(edit_action(edit), cx);
+        }
         WindowAct::Menu(..) => window.dispatch_action(Box::new(crate::ui::OpenApplicationMenu), cx),
     }
 }
@@ -286,21 +294,28 @@ fn keystroke(accelerator: &str) -> String {
     parts.join("-")
 }
 
-fn menu_items(items: Vec<Item>, keys: &mut Vec<(String, MenuItemChosen)>) -> Vec<MenuItem> {
+fn menu_items(items: Vec<Item>, shown: &mut Vec<(String, Box<dyn Action>)>, cx: &App) -> Vec<MenuItem> {
     items
         .into_iter()
         .map(|item| match item {
             Item::Separator => MenuItem::Separator,
-            Item::Submenu { text, items } => MenuItem::submenu(Menu::new(text).items(menu_items(items, keys))),
+            Item::Submenu { text, items } => MenuItem::submenu(Menu::new(text).items(menu_items(items, shown, cx))),
             Item::Label(text) => MenuItem::action(text, gpui_kit::NoAction).disabled(true),
             Item::Action { action, text, accelerator } => {
                 let chosen = MenuItemChosen(action.name().into());
-                if let Some(accelerator) = accelerator {
-                    keys.push((keystroke(accelerator), chosen.clone()));
-                }
+                let key = match keys::menu_command(action.name()) {
+                    Some(command) => keys::menu_key(command, cx),
+                    None => accelerator.map(keystroke),
+                };
+                shown.extend(key.map(|key| (key, chosen.boxed_clone())));
                 MenuItem::action(text, chosen)
             }
-            Item::Native { role, text } => native(role, text),
+            Item::Native { role, text } => {
+                if role == Native::Quit {
+                    shown.extend(keys::menu_key("ade::Quit", cx).map(|key| (key, Quit.boxed_clone())));
+                }
+                native(role, text)
+            }
         })
         .collect()
 }
@@ -328,17 +343,32 @@ fn native(role: Native, text: String) -> MenuItem {
     }
 }
 
-/// Builds the menu bar from the host's, in the window's language. Its keys are bound with it.
+/// Builds the menu bar from the host's, in the window's language and with the user's keys. It only shows the keys: a press
+/// is the keymap's (`ui::keys`), so they are bound where no view ever is.
 pub fn set_menu(cx: &mut App) {
-    let mut keys = Vec::new();
-    let menus: Vec<Menu> = desktop::application_menu(&app(cx)).into_iter().map(|top| Menu::new(SharedString::from(top.text)).items(menu_items(top.items, &mut keys))).collect();
-    let keys: Vec<KeyBinding> = keys.into_iter().filter_map(|(key, chosen)| KeyBinding::load(&key, Box::new(chosen), None, false, None, cx).ok()).collect();
-    cx.bind_keys(keys);
+    // A view's test runs over a host without a desktop.
+    if app(cx).try_state::<desktop::Desktop>().is_none() {
+        return;
+    }
+    let mut shown = Vec::new();
+    let menus: Vec<Menu> = desktop::application_menu(&app(cx)).into_iter().map(|top| Menu::new(SharedString::from(top.text)).items(menu_items(top.items, &mut shown, cx))).collect();
+    let nowhere: Rc<KeyBindingContextPredicate> = Rc::new(KeyBindingContextPredicate::Identifier("ApplicationMenu".into()));
+    let bind = |key: &str, action: Box<dyn Action>, cx: &App| KeyBinding::load(key, action, Some(nowhere.clone()), false, None, cx).ok();
+    let shell = cx.global::<Shared>().0.clone();
+    let now = shown.iter().map(|(key, action)| (key.clone(), action.name())).collect();
+    let before = shell.update(cx, |shell, _| std::mem::replace(&mut shell.menu_keys, now));
+    // The menu shows the first key of an action that is still bound.
+    let unbound = before.iter().filter_map(|(key, action)| bind(key, Box::new(Unbind((*action).into())), cx));
+    let bindings: Vec<KeyBinding> = unbound.chain(shown.into_iter().filter_map(|(key, action)| bind(&key, action, cx))).collect();
+    cx.bind_keys(bindings);
     cx.set_menus(menus);
 }
 
 fn bind_menu(cx: &mut App) {
     cx.on_action(|MenuItemChosen(name): &MenuItemChosen, cx| {
+        if keys::left_to_the_view() {
+            return;
+        }
         if let Some(action) = MenuAction::ALL.into_iter().find(|action| action.name() == name) {
             desktop::menu_event(&app(cx), action);
         }
@@ -346,13 +376,17 @@ fn bind_menu(cx: &mut App) {
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
-    cx.on_action(|_: &Quit, cx| quit(cx));
+    cx.on_action(|_: &Quit, cx| {
+        if !keys::left_to_the_view() {
+            quit(cx);
+        }
+    });
     cx.on_action(|_: &Minimize, cx| in_window(cx, |window, _| window.minimize_window()));
     cx.on_action(|_: &ZoomWindow, cx| in_window(cx, |window, _| window.zoom_window()));
     cx.on_action(|_: &BringAllToFront, cx| cx.activate(true));
     cx.on_action(|_: &About, _| about());
     #[cfg(target_os = "macos")]
-    cx.bind_keys([KeyBinding::new("cmd-h", Hide, None), KeyBinding::new("alt-cmd-h", HideOthers, None), KeyBinding::new("cmd-q", Quit, None), KeyBinding::new("cmd-m", Minimize, None)]);
+    cx.bind_keys([KeyBinding::new("cmd-h", Hide, None), KeyBinding::new("alt-cmd-h", HideOthers, None), KeyBinding::new("cmd-m", Minimize, None)]);
 }
 
 fn in_window(cx: &mut App, act: impl FnOnce(&mut Window, &mut App) + 'static) {
@@ -443,6 +477,9 @@ pub mod tests {
     #[test]
     fn an_accelerator_reads_as_a_keystroke() {
         let first = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
-        assert_eq!([keystroke("CmdOrCtrl+Shift+V"), keystroke("CmdOrCtrl+-"), keystroke("Ctrl+Command+F"), keystroke("F11")], [format!("{first}-shift-v"), format!("{first}--"), "ctrl-cmd-f".into(), "f11".into()]);
+        assert_eq!(
+            [keystroke("CmdOrCtrl+Shift+V"), keystroke("CmdOrCtrl+-"), keystroke("Ctrl+Command+F"), keystroke("F11")],
+            [format!("{first}-shift-v"), format!("{first}--"), "ctrl-cmd-f".into(), "f11".into()]
+        );
     }
 }
