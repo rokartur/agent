@@ -787,7 +787,9 @@ export class Locator extends Queries {
       if (init.isComposing && (init.key ?? "").length > 1) return;
       const held = [init.ctrlKey && "ctrl", init.altKey && "alt", init.shiftKey && "shift", init.metaKey && "cmd"];
       const key = [...held.filter(Boolean), keystroke(init.code ?? init.key ?? "")].join("-");
-      return this.owner.request("key", { key, up: type === "keyup", held: !!init.repeat, composing: !!init.isComposing });
+      const typed = init.code && init.key?.length === 1 ? { typed: init.key } : {};
+      const how = { up: type === "keyup", held: !!init.repeat, composing: !!init.isComposing };
+      return this.owner.request("key", { key, ...how, ...typed });
     }
     throw new Unsupported(`${this.what}.dispatchEvent(${type}): the app has no DOM events`);
   }
