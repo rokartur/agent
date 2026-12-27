@@ -8,7 +8,7 @@ use ade_host::shell::AppHandle;
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Subscription, Task, Window, div, px};
 use serde_json::Value;
 
 use super::data::{self, text};
@@ -329,7 +329,7 @@ impl Render for Issue {
 
 /// The title of an open item, cut where it does not fit.
 pub fn heading(title: &str) -> gpui_kit::Stateful<gpui_kit::Div> {
-    div().id("title").role(Role::Heading).aria_level(2).aria_label(title.to_string()).min_w_0().flex_1().truncate().text_size(px(18.)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD).child(title.to_string())
+    div().id("title").role(Role::Heading).aria_level(2).aria_label(title.to_string()).min_w_0().flex_1().truncate().text_size(px(18.)).line_height(px(28.)).child(title.to_string())
 }
 
 /// The trackers the settings name.

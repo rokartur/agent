@@ -249,6 +249,57 @@ fn a_found_line_is_brought_into_view(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_find_far_along_its_line_is_brought_into_view(cx: &mut TestAppContext) {
+    let patch = format!("@@ -0,0 +1,2 @@\n+select 3\n+{}Select 3\n", " ".repeat(250));
+    let file = DiffFile { path: "a.sql".into(), patch: Some(patch), ..DiffFile::default() };
+    let open = open(read_only(), vec![file], 700., cx);
+    let mut go = |to: usize| {
+        open.update(cx, |review, _, cx| {
+            let found = find(&review.files, "select 3");
+            review.set_marks(Marks { needle: "select 3".into(), current: found.get(to).cloned(), ..Marks::default() }, cx);
+        });
+        open.update(cx, |review, _, _| {
+            assert_eq!(review.sideways, None);
+            -review.scrolls[&("a.sql:h0".into(), 0)].offset().x / review.digits.get()
+        })
+    };
+    assert_eq!(go(0), 0.);
+    let far = go(1);
+    assert!((170.0..=250.1).contains(&far), "{far} letters along");
+    assert_eq!(go(0), 0.);
+}
+
+#[gpui_kit::test]
+fn a_switch_of_the_layout_keeps_the_line_in_the_middle(cx: &mut TestAppContext) {
+    let rows: String = (0..220).map(|line| if line % 20 < 7 { format!("-before {line}\n+after {line}\n") } else { format!(" before {line}\n") }).collect();
+    let file = DiffFile { path: "a.txt".into(), patch: Some(format!("@@ -1,220 +1,220 @@\n{rows}")), ..DiffFile::default() };
+    let open = open(read_only(), vec![file], 1000., cx);
+    open.update(cx, |review, _, cx| review.set_view(Some(View::Unified), cx));
+    open.update(cx, |review, _, cx| {
+        let found = find(&review.files, "after 122");
+        review.set_marks(Marks { needle: "after 122".into(), current: found.first().cloned(), ..Marks::default() }, cx);
+    });
+    for view in [View::Split, View::Unified] {
+        open.update(cx, |review, _, cx| review.set_view(Some(view), cx));
+        let away = open.update(cx, |review, _, _| {
+            assert_eq!(review.layout, view);
+            let at = review.items.iter().position(|item| matches!(item, Item::Lines(..))).unwrap();
+            let Item::Lines(block, range) = &review.items[at] else { unreachable!() };
+            let row = block.find(Side::New, 123).unwrap().1;
+            review.list.bounds_for_item(at).unwrap().top() + review.into_lines(block, range, row) - review.list.viewport_bounds().center().y
+        });
+        assert!(away.abs() <= draw::LINE * 2., "{away:?} from the middle in {view:?}");
+    }
+}
+
+#[test]
+fn a_find_passes_over_the_tabs_of_a_line() {
+    let line = "\tselect  é,\t2; ";
+    assert_eq!(occurrences(line, "é,2").iter().map(|range| &line[range.clone()]).collect::<Vec<_>>(), ["é,\t2"]);
+    assert_eq!(occurrences("Ab ab", "aB"), [0..2, 3..5]);
+}
+
+#[gpui_kit::test]
 fn what_folds_is_one_entry_until_it_is_folded(cx: &mut TestAppContext) {
     let open = open_with(false, Options::default(), parse_patch(PATCH), 700., cx);
     let second = Duration::from_secs(1);

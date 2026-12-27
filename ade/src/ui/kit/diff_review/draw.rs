@@ -18,7 +18,7 @@ use crate::look::{duration, fade, floating, look, mix, radius, text};
 use crate::ui::composer::limits::grouped;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant, spinner};
-use crate::ui::kit::code_lines::{Metrics, code_lines};
+use crate::ui::kit::code_lines::{Metrics, code_lines, width};
 use crate::ui::kit::dropdown_menu::dropdown_menu;
 use crate::ui::kit::input::{Field, inner_style};
 use crate::ui::kit::menu;
@@ -434,7 +434,7 @@ impl DiffReview {
             .gap(px(8.))
             .text_color(look.text_muted)
             .child(div().flex_none().child(hunk.range()))
-            .children(hunk.heading.clone().map(|heading| div().min_w_0().truncate().font(look.mono.clone()).child(heading)));
+            .children(hunk.heading.clone().map(|heading| div().relative().top(px(0.5)).min_w_0().truncate().font(look.mono.clone()).child(heading)));
         let current = self.current.as_ref() == Some(&hunk.id);
         let id = hunk.id.clone();
         text(div(), 400, 12., 16.)
@@ -517,7 +517,7 @@ impl DiffReview {
         }
     }
 
-    fn lines(&mut self, block: Rc<Block>, range: Range<usize>, cx: &mut Context<DiffReview>) -> AnyElement {
+    fn lines(&mut self, block: Rc<Block>, range: Range<usize>, window: &mut Window, cx: &mut Context<DiffReview>) -> AnyElement {
         let metrics = self.metrics(&block, &range, cx);
         let last = range.end == block.len();
         let caret = block.file.streaming && last && block.hunk == Some(block.file.hunks.len() - 1);
@@ -534,10 +534,26 @@ impl DiffReview {
         let (decided, ground) = (self.decided(&block).is_some(), ground(&block, cx));
         let place: SharedString = format!("{}:{}", block.id, range.start).into();
         let inside = if metrics.wrap {
+            self.sideways.take_if(|(id, ..)| *id == block.id);
             lines.into_any_element()
         } else {
             let edge = self.edge(&block, range.end);
             let scroll = self.scrolls.entry((block.id.clone(), if self.options.bare { range.start / CHUNK } else { 0 })).or_default();
+            if let Some((row, found)) = self.sideways.as_ref().filter(|(id, row, _)| *id == block.id && range.contains(row)).map(|(_, row, found)| (*row, found.clone())) {
+                let room = scroll.bounds().size.width;
+                if room > px(0.) {
+                    if let Some(text) = block.columns().find_map(|column| block.row(row, column)).map(|row| row.text.clone()) {
+                        let [from, to] = [found.start, found.end].map(|at| width(text.get(..at).unwrap_or(&text), &metrics, window));
+                        let gone = -scroll.offset().x;
+                        if from < gone || metrics.gutter + to - gone > room {
+                            scroll.set_offset(point(-from, scroll.offset().y));
+                        }
+                    }
+                    self.sideways = None;
+                } else {
+                    window.request_animation_frame();
+                }
+            }
             let row = div().flex().min_w_full().child(lines);
             // What stands between two edges scrolls as one; the last part of it has the bar.
             if edge {
@@ -692,7 +708,7 @@ impl DiffReview {
             }
             Item::Lines(block, range) => {
                 self.color(&block.file.clone(), true, cx);
-                self.lines(block, range, cx)
+                self.lines(block, range, window, cx)
             }
             Item::Thread(block, row) => self.thread_card(block, row, window, cx),
             Item::End => div().h(px(64.)).into_any_element(),
@@ -1013,10 +1029,12 @@ impl Render for DiffReview {
             let streaming = self.given.iter().any(|file| file.streaming);
             let look = look(cx);
             let (title, description) = self.options.empty.clone();
+            // Words of the caller's own stand without the picture.
+            let own = self.options.empty != Options::default().empty;
             let mark = div().flex().size(px(40.)).items_center().justify_center().rounded(radius::PANEL).bg(look.surface_muted).text_color(look.text_muted).child(icon("diff", 16.));
             let empty = div().flex().flex_col().size_full().items_center().justify_center().gap(px(8.)).p(px(24.)).text_center();
             empty
-                .child(mark)
+                .children((!own).then_some(mark))
                 .child(div().font_weight(gpui_kit::FontWeight::MEDIUM).child(if streaming { "Waiting for edits".into() } else { title }))
                 .child(div().text_color(look.text_muted).child(description))
                 .into_any_element()
