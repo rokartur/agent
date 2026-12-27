@@ -17,11 +17,7 @@ pub fn page(_: &mut Window, cx: &mut App) -> AnyElement {
         segment("cache-write", "Cache write", 412_000., ink(0.72)),
         segment("output", "Output", 96_000., ink(1.)),
     ];
-    let money = vec![
-        segment("claude", "Claude Code", 41.27, look.series_1),
-        segment("codex", "Codex", 12.5, look.series_2),
-        segment("gemini", "Gemini", 0.31, look.series_3),
-    ];
+    let money = vec![segment("claude", "Claude Code", 41.27, look.series_1), segment("codex", "Codex", 12.5, look.series_2), segment("gemini", "Gemini", 0.31, look.series_3)];
     let compact = |value: f64| {
         let (scaled, unit) = if value >= 1e6 { (value / 1e6, "M") } else { (value / 1e3, "K") };
         format!("{}{unit}", (scaled * 10.).round() / 10.)
