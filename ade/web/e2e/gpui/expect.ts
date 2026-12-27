@@ -172,8 +172,10 @@ function element(locator: Locator, settings: Settings, negated: boolean): unknow
 }
 
 function window(page: Page, settings: Settings): unknown {
+  const title = () => playwright.poll(() => page.title(), settings);
   return {
-    toHaveTitle: (title: Match) => playwright.poll(() => page.title(), settings).toMatch(title),
+    toHaveTitle: (wanted: Match) => title().toMatch(wanted),
+    not: { toHaveTitle: (wanted: Match) => title().not.toMatch(wanted) },
   };
 }
 
