@@ -518,6 +518,7 @@ impl Program {
             .vt
             .set_default_fg_color(Some(colors.foreground))
             .and_then(|vt| vt.set_default_bg_color(Some(colors.background)))
+            .and_then(|vt| vt.set_default_cursor_color(Some(colors.cursor)))
             .and_then(|vt| vt.set_default_color_palette(Some(colors.to_palette())));
     }
 

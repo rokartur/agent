@@ -444,8 +444,14 @@ impl Mac {
     }
 
     fn world(name: &str) -> Retained<WKContentWorld> {
+        // WebKit drops a named world, and all its scripts keep in the pages, with the last hold on it.
+        thread_local!(static WORLDS: RefCell<HashMap<String, Retained<WKContentWorld>>> = RefCell::default());
+        if name.is_empty() {
+            // SAFETY: on the main thread.
+            return unsafe { WKContentWorld::pageWorld(main_thread()) };
+        }
         // SAFETY: on the main thread.
-        unsafe { if name.is_empty() { WKContentWorld::pageWorld(main_thread()) } else { WKContentWorld::worldWithName(&NSString::from_str(name), main_thread()) } }
+        WORLDS.with_borrow_mut(|worlds| worlds.entry(name.into()).or_insert_with(|| unsafe { WKContentWorld::worldWithName(&NSString::from_str(name), main_thread()) }).clone())
     }
 
     fn controller(&self) -> Retained<WKUserContentController> {

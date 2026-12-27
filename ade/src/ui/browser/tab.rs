@@ -123,6 +123,8 @@ pub struct Browser {
     /// What the tab last attached to the message, for a few seconds.
     attached: SharedString,
     finding: Option<Finding>,
+    /// Counts the times a field of the tab was given the keyboard by a key or the menu.
+    fields_asked: usize,
     /// The notice over the page the user closed; a new one shows again.
     dismissed: Option<Problem>,
     commenting: bool,
@@ -305,6 +307,7 @@ impl Browser {
             error: SharedString::default(),
             attached: SharedString::default(),
             finding: None,
+            fields_asked: 0,
             dismissed: None,
             commenting: false,
             pick_owner: None,
@@ -391,6 +394,17 @@ impl Browser {
     fn act(&self, action: BrowserAction, cx: &mut Context<Browser>) {
         let native = self.native.clone();
         self.enqueue(cx, move |_, cx| async move { cx.update(|cx| native.act(action, cx)).await });
+    }
+
+    /// Gives the page the keyboard, unless a field of the tab asked for it before the page's turn came.
+    fn focus_page(&self, cx: &mut Context<Browser>) {
+        let (native, asked) = (self.native.clone(), self.fields_asked);
+        self.enqueue(cx, move |this, mut cx| async move {
+            if this.read_with(&cx, |this, _| this.fields_asked == asked) != Ok(true) {
+                return Ok(());
+            }
+            cx.update(|cx| native.act(BrowserAction::Focus, cx)).await
+        });
     }
 
     /// Beside the line: a dialog holds whatever the line waits for until it is answered.
@@ -885,6 +899,7 @@ impl Browser {
     }
 
     fn show_find(&mut self, window: &mut Window, cx: &mut Context<Browser>) {
+        self.fields_asked += 1;
         match &self.finding {
             Some(finding) => finding.bar.focus(window, cx),
             None => {
@@ -897,7 +912,7 @@ impl Browser {
                         Find::Close => {
                             this.finding = None;
                             this.find(String::new(), true, false, cx);
-                            this.act(BrowserAction::Focus, cx);
+                            this.focus_page(cx);
                             cx.notify();
                         }
                     }
@@ -915,10 +930,13 @@ impl Browser {
         }
         self.recording.read(cx).key(key);
         match key {
-            Key::Address => self.address.update(cx, |field, cx| {
-                field.focus(window, cx);
-                field.select_all(window, cx);
-            }),
+            Key::Address => {
+                self.fields_asked += 1;
+                self.address.update(cx, |field, cx| {
+                    field.focus(window, cx);
+                    field.select_all(window, cx);
+                });
+            }
             Key::Find => self.show_find(window, cx),
             Key::Reload => self.act(BrowserAction::Reload, cx),
             Key::HardReload => self.act(BrowserAction::HardReload, cx),
@@ -953,7 +971,7 @@ impl Browser {
                 self.typed = false;
                 self.leave_address(window, cx);
                 if self.opened {
-                    self.act(BrowserAction::Focus, cx);
+                    self.focus_page(cx);
                 }
             } else if self.state.as_ref().is_some_and(|state| state.picking) {
                 cx.stop_propagation();
@@ -1460,6 +1478,8 @@ impl Render for Browser {
             .min_h_0()
             .flex()
             .flex_col()
+            // The window's commands on the keys a page has too leave them to the tab.
+            .key_context("Browser")
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 // The field would take Escape for itself.
@@ -1468,7 +1488,7 @@ impl Render for Browser {
                 }
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| this.key_down(event, window, cx)))
-            .on_any_mouse_down(|event, window, _| {
+            .capture_any_mouse_down(|event, window, _| {
                 // A thumb press would otherwise put the focus in the address field, which then stops following the page.
                 if matches!(event.button, MouseButton::Navigate(_)) {
                     window.prevent_default();
