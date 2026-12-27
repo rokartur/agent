@@ -61,6 +61,9 @@ pub(crate) fn present_popups(window: &mut Window) -> Option<Vec<Range<usize>>> {
         return None;
     }
     let scale = window.scale_factor();
+    // Agent's change: how large the interface is drawn.
+    let own = window.interface_scale;
+    let platform = |bounds: Bounds<Pixels>| bounds.map(|side| side * own);
     let scene = &window.rendered_frame.scene;
     let host = window.platform_window.popup_host()?;
     let mut drawn = BTreeMap::<u32, Vec<Range<usize>>>::new();
@@ -100,7 +103,7 @@ pub(crate) fn present_popups(window: &mut Window) -> Option<Vec<Range<usize>>> {
         let room = if places {
             Some(super::UNCONSTRAINED)
         } else {
-            host.popup_room(at)
+            super::room_of(host, at, own)
         };
         stale_room |= room != Some(popup_room);
         let operations = ranges.iter().map(Range::len).sum();
@@ -166,9 +169,18 @@ pub(crate) fn present_popups(window: &mut Window) -> Option<Vec<Range<usize>>> {
             &PopupFrame {
                 id,
                 parent,
-                bounds,
-                input_regions: input_regions(&window.rendered_frame, band, bounds),
-                anchored: anchored.map(|anchored| super::AnchoredPlacement { shift, ..anchored }),
+                bounds: platform(bounds),
+                input_regions: input_regions(&window.rendered_frame, band, bounds)
+                    .into_iter()
+                    .map(platform)
+                    .collect(),
+                anchored: anchored.map(|anchored| super::AnchoredPlacement {
+                    target: platform(anchored.target),
+                    offset: anchored.offset.map(|side| side * own),
+                    shift: shift.map(|side| side * own),
+                    bounds: platform(anchored.bounds),
+                    ..anchored
+                }),
             },
             &moved,
         );
@@ -176,7 +188,7 @@ pub(crate) fn present_popups(window: &mut Window) -> Option<Vec<Range<usize>>> {
         // any more (X11 when the driver rejects a popup window's surface):
         // the frame is then drawn again with the popup in the window.
         if !places {
-            stale_room |= host.popup_room(at) != Some(popup_room);
+            stale_room |= super::room_of(host, at, own) != Some(popup_room);
         }
         popups.scene = moved;
         popups.shown.0.insert(

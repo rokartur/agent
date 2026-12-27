@@ -258,7 +258,7 @@ impl RenderOnce for Combobox {
         let inside = if self.disabled {
             text(div(), 400, 14., 20.).truncate().when(!filled, |line| line.text_color(muted)).child(if filled { chosen.unwrap_or_default() } else { hint }).into_any_element()
         } else {
-            let mut field = kit::Input::new(&input).appearance(false).bordered(false).focus_bordered(false).aria_label(self.label.clone());
+            let mut field = kit::Input::new(&input).appearance(false).bordered(false).focus_bordered(false).role(Role::EditableComboBox).aria_label(self.label.clone());
             field.style().refine(&text(StyleRefinement::default(), 400, 14., 20.).h_auto().p_0());
             field.into_any_element()
         };
@@ -372,7 +372,7 @@ fn list(state: &Entity<State>, options: Vec<Choice>, value: SharedString, label:
         .rounded(radius::PANEL)
         .border_1()
         .border_color(look.border)
-        .bg(look.surface_raised)
+        .map(|popup| crate::look::glass(popup, cx))
         .p(px(4.))
         .text_color(look.foreground)
         .shadow(raised())

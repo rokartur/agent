@@ -18,9 +18,13 @@
 pub(crate) mod a11y;
 pub(crate) mod animated_image;
 pub(crate) mod app_borrow;
+// Agent's addition.
+pub(crate) mod backdrop;
 pub(crate) mod beyond_window;
 pub(crate) mod bidi_wrap;
 pub(crate) mod composition;
+// Agent's addition.
+pub(crate) mod decoration;
 pub(crate) mod dependencies;
 pub(crate) mod dispatch;
 pub(crate) mod dynamic_textures;
@@ -49,6 +53,8 @@ pub(crate) mod press;
 pub(crate) mod retained;
 pub(crate) mod rounded_clip;
 pub(crate) mod rounded_clip_scene;
+// Agent's addition.
+pub(crate) mod scaled;
 pub(crate) mod scene;
 pub(crate) mod splice;
 pub(crate) mod stats;

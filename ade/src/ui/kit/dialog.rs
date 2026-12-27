@@ -22,6 +22,7 @@ pub use super::markdown::prose;
 pub use super::overlay::Initial;
 use super::overlay::{CONTEXT, Close, Kind, Layer, Motion, Reason, give_back, listen, returning};
 use super::{focus_ring, focus_visible};
+use crate::look::elements::Asks;
 use crate::look::{duration, fade, floating, look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::popup;
@@ -258,7 +259,7 @@ impl Render for Dialogs {
         if !gone.is_empty() {
             cx.defer(move |cx| host.update(cx, |host, _| host.stack.retain(|shown| !gone.contains(&shown.id))));
         }
-        div().children(drawn)
+        div().children(drawn).children(top.map(|_| Asks))
     }
 }
 
@@ -286,7 +287,7 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
         .rounded(radius::SURFACE)
         .border_1()
         .border_color(look.border)
-        .bg(look.surface_raised)
+        .map(|panel| crate::look::glass(panel, cx))
         .shadow(floating())
         .opacity(opacity);
     let ground = fade(look.background, 0.46);

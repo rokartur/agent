@@ -63,10 +63,6 @@ fn main() {
         unsafe { std::env::set_var("HOME", home.path()) };
     }
     let root = ade_host::root();
-    #[cfg(target_os = "macos")]
-    if ui::appearance::smooths(&root) {
-        antialias();
-    }
     let store = match ade_host::prepare(&root, &args, bench) {
         Ok(store) => Ok(store),
         Err(Refused::Elsewhere) => return,
@@ -90,6 +86,7 @@ fn main() {
         dock_icon();
         // Linux and Windows post notifications under this identity; macOS takes the bundle's.
         cx.set_app_identity(shell::IDENTIFIER, PRODUCT);
+        ui::failure::install(cx);
         a11y::follow_reduced_motion(cx);
         storage::install((!bench).then_some(root.as_path()), cx);
         prefs::install(cx);
@@ -114,20 +111,6 @@ fn main() {
         }
     });
     drop(bench_home);
-}
-
-/// `-webkit-font-smoothing: antialiased`: glyphs keep their weight instead of being thickened. For this run alone.
-#[cfg(target_os = "macos")]
-fn antialias() {
-    use objc2::runtime::AnyObject;
-    use objc2_foundation::{NSArgumentDomain, NSMutableDictionary, NSNumber, NSString, NSUserDefaults, ns_string};
-    let defaults = NSUserDefaults::standardUserDefaults();
-    // SAFETY: the domain's name is a constant of Foundation, and a number is a property list value.
-    unsafe {
-        let domain: objc2::rc::Retained<NSMutableDictionary<NSString, AnyObject>> = NSMutableDictionary::dictionaryWithDictionary(&defaults.volatileDomainForName(NSArgumentDomain));
-        domain.insert(ns_string!("AppleFontSmoothing"), &*NSNumber::new_i32(0));
-        defaults.setVolatileDomain_forName(&domain, NSArgumentDomain);
-    }
 }
 
 /// A bare `target/*/ade` has no bundle to take its Dock icon from; build.rs compiles Agent.app's when actool is installed.

@@ -21,6 +21,18 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
   (`gpui-fast/src/text_system/line_wrapper.rs`);
 - `App::cover_text` paints over parts of every line of text, for Broadcast mode
   (`gpui-fast/src/text_system/covered.rs`, `line.rs`);
+- `App::on_render_failure` draws something else for a view whose `render` panics (`gpui-fast/src/render_guard.rs`);
+- `.backdrop_blur(radius, saturation)` blurs what lies under an element, `backdrop-filter`, and its shadow is cut out
+  where the element stands (`gpui-fast/src/fast/backdrop.rs`, `src/style.rs`, `src/window.rs`,
+  `gpui-fast-apple/src/fast/backdrop.rs`, `fast/frame.rs`, `fast/rounded_clip.rs`, `src/metal_renderer.rs`,
+  `src/shaders.metal`). Only the Metal renderer does it: `blurs_backdrops()` says so;
+- an element can have an `outline`, a `picture` over its background color and, with `.style_last(…)`, a style over all
+  its others, as an `!important` rule is (`gpui-fast/src/fast/decoration.rs`, `src/style.rs`, `src/elements/div.rs`);
+- `TextSystem::set_thickens_glyphs` turns the smoothing that thickens glyphs on macOS on and off while the app runs
+  (`gpui-fast-apple/src/fast/text_system.rs`, `src/text_system.rs`);
+- `Window::set_interface_scale` draws a window's interface larger or smaller than the platform's pixels, as a browser
+  zooms a page; places and events are turned over where they pass between the two (`gpui-fast/src/fast/scaled.rs`,
+  `src/window.rs`, `src/platform.rs`, `src/fast/beyond_window`);
 - with nothing focused, keys and modifier changes go to the element with the key context `Body`, as a page's go to its
   body, not to the root of the tree above it (`gpui-fast/src/window.rs`, `src/key_dispatch.rs`);
 - `Window::inspect` records what a frame drew, and `.data(name, value)` names an element there, for the end to end tests (`gpui-fast/src/window/inspected.rs`,

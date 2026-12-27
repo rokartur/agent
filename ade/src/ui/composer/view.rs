@@ -26,7 +26,7 @@ use super::attachments::{Arrived, Attachment, inbox};
 use super::background::Background;
 use super::chips::{QuoteActs, citations_row, mentions_row, terminal_row};
 use super::citations::{self, known_quotes};
-use super::field::{Around, Field, FieldEvent, Suggested};
+use super::field::{Around, Field, FieldEvent, PAD, Suggested, letters};
 use super::files::{Files, FilesEvent};
 use super::goals::{self, Adapter};
 use super::layout::{COMPACT_WIDTH, NARROW_VIEW, Rest, collapses};
@@ -49,6 +49,7 @@ use super::stash_drawer::{StashDrawer, StashEvent};
 use super::trigger_menu::{MenuEvent, Offer, TriggerMenu};
 use super::workspace_paths::{WorkspacePaths, prefix};
 use crate::i18n::{tr, tr_with};
+use crate::look::elements::{self, Asks, Hook};
 use crate::look::{fade, look, text};
 use crate::prefs::{self, FollowUp, SendShortcut};
 use crate::query::{self, Held};
@@ -78,7 +79,7 @@ use crate::{host, storage};
 /// A composer of this width or less does without the words of "Open provider settings".
 const SMALL: f32 = 460.;
 /// A text over this many lines takes the field's whole row.
-const ONE_LINE: Pixels = px(1.5 * 22.75 + 8.);
+const ONE_LINE: f32 = 1.5;
 
 /// The draft as the host keeps it.
 #[derive(Clone, Default, PartialEq)]
@@ -1478,7 +1479,7 @@ impl Composer {
             let field = div().id("message").data("slot", "prompt-input-body").relative().w_full().min_w_0().child(self.field.clone()).on_prepaint(move |bounds, window, cx| {
                 let _ = measured.update(cx, |this, cx| {
                     // Other things stand in the field too, such as the mode of its vim keys, so its height alone does not tell.
-                    let tall = bounds.size.height > ONE_LINE && this.field.read(cx).wraps(cx).unwrap_or(true);
+                    let tall = bounds.size.height > letters(cx).1 * ONE_LINE + PAD * 2. && this.field.read(cx).wraps(cx).unwrap_or(true);
                     this.place = Some(bounds);
                     if this.tall != tall {
                         this.tall = tall;
@@ -1555,7 +1556,7 @@ impl Composer {
             shadows.push(ring);
         }
         let places = (self.menu.clone(), self.paths.clone(), self.drawer.clone());
-        div()
+        let form = div()
             .id("composer-form")
             .role(Role::Form)
             .aria_label(tr("Composer", cx))
@@ -1569,13 +1570,13 @@ impl Composer {
             .border_1()
             .border_color(line)
             .rounded(px(16.))
-            .bg(fade(look.surface_raised, look.choice.glass))
+            .map(|form| crate::look::glass(form, cx))
             .shadow(shadows)
             .max_h(px(480.).min(window.viewport_size().height * 0.56))
             .overflow_y_scroll()
             .on_prepaint(move |bounds, _, cx| anchor(&places, bounds, cx))
-            .children(inside)
-            .into_any_element()
+            .children(inside);
+        elements::hook(form, Hook::ComposerBox, cx).into_any_element()
     }
 
     /// The row under the field: where the thread runs on the left, its agent on the right.
@@ -1694,6 +1695,7 @@ impl Render for Composer {
             editing: self.queue.read(cx).editing.is_some(),
         });
         let above = self.above(window, cx);
+        let approvals = !self.facts.private() && !self.facts.state.offline && self.approvals.read(cx).shows(cx);
         let form = self.form_box(collapsed, &value, window, cx);
         let tray = self.tray(collapsed, window, cx);
         let exits = self.exit_until.is_some_and(|until| Instant::now() < until) && value.is_empty();
@@ -1701,7 +1703,7 @@ impl Render for Composer {
         let said = div().id("said").role(Role::Status).absolute().size(px(1.)).overflow_hidden().opacity(0.).child(self.said.clone());
         let asks = self.asked.is_some();
         let this = cx.weak_entity();
-        div()
+        let wrap = div()
             .id("composer")
             .relative()
             .track_focus(&self.focus)
@@ -1725,14 +1727,15 @@ impl Render for Composer {
                     }
                 });
             })
+            .children((asks || approvals).then_some(Asks))
             .children(above)
             .children(exits)
             .child(div().relative().flex().flex_none().flex_col().gap(px(8.)).children(tray.is_some().then(|| parts::tray_ground(cx))).child(form).children(tray))
             .children(self.background.as_ref().map(|(rows, _)| rows.clone()))
             .child(self.menu.clone())
             .child(self.paths.clone())
-            .child(said)
-            .into_any_element()
+            .child(said);
+        elements::hook(wrap, Hook::Composer, cx).into_any_element()
     }
 }
 

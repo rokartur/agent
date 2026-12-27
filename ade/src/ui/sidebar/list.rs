@@ -188,6 +188,16 @@ impl Sidebar {
         cx.notify();
     }
 
+    /// F6 brought the keyboard: to the thread in front, else to the first line.
+    pub fn take_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let facts = self.facts.clone();
+        let current = self.list.current.as_ref().and_then(|current| facts.items.iter().position(|item| matches!(item, Item::Row(row) if row.thread.id() == current)));
+        match current.or_else(|| facts.items.iter().position(Item::focusable)) {
+            Some(at) => self.focus_line(at, window, cx),
+            None => self.focus.focus(window, cx),
+        }
+    }
+
     /// The keyboard follows a line the change took out of the list: to the row it was nested under, or to what is in
     /// its place now.
     pub fn follow_focus(&mut self, before: &[Item], window: &mut Window, cx: &mut Context<Self>) {
@@ -492,6 +502,7 @@ impl Sidebar {
         let scroller = div()
             .id("threads")
             .data("class", "session-list sb-list")
+            .track_focus(&self.focus)
             .role(Role::Group)
             .aria_label(tr("Thread list", cx))
             .size_full()

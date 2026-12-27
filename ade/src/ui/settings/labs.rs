@@ -16,6 +16,7 @@ use super::device::{Toggle, toggle};
 use super::layout::{Group, Row, Section, anchor, block, note, problem};
 use super::{Place, others, sidebar};
 use crate::i18n::tr;
+use crate::look::elements::Asks;
 use crate::look::{fade, look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Variant};
@@ -90,6 +91,7 @@ fn warning(place: Place, window: &mut Window, cx: &mut App) -> AnyElement {
         .id("labs warning")
         .role(Role::Dialog)
         .aria_label(tr("Labs features are not stable", cx))
+        .child(Asks)
         .occlude()
         .flex()
         .w_full()
