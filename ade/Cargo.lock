@@ -187,6 +187,7 @@ dependencies = [
  "gpui-kit",
  "gpui-webview",
  "icu_normalizer",
+ "image",
  "jiff 0.2.46",
  "libc",
  "libghostty-vt",

@@ -1,33 +1,55 @@
 //! Projects: adding one, its settings and scripts, its worktrees and the Projects page (`add-project*.tsx`,
 //! `project-*.ts*`, `projects-page.tsx`, `worktrees*.ts*`, `workspace-picker.tsx`).
 
-mod raw;
+pub mod actions;
+mod cleanup;
+pub mod icon;
+pub mod inventory;
+pub mod job;
+mod page;
+mod picker;
+pub mod raw;
 pub mod script_form;
+pub mod settings;
 pub mod sources;
 pub mod worktrees;
 
+use std::collections::VecDeque;
+
+use ade_core::workspace::plan::Action;
 use ade_host::window::SessionInfo;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Empty, Window};
+use gpui_kit::{AnyElement, App, Window};
 
-use super::unbuilt::unbuilt;
-
-unbuilt!(
-    /// Page::Projects.
-    ProjectsPage()
-);
+use super::data;
+pub use page::ProjectsPage;
 
 /// Adds a project.
 pub fn add(_: &mut Window, _: &mut App) {}
 
-pub fn settings(_project: String, _session: Option<String>, _: &mut Window, _: &mut App) {}
+/// The settings of a project; those of the folder of `session` when that is not a project yet.
+pub fn settings(project: String, session: Option<String>, window: &mut Window, cx: &mut App) {
+    settings::open(project, session, window, cx);
+}
 
 /// Adds a script to the project of a session (`ProjectScriptDialog`).
-pub fn add_script(_session: String, _: &mut Window, _: &mut App) {}
+pub fn add_script(session: String, window: &mut Window, cx: &mut App) {
+    settings::add_script(session, window, cx);
+}
+
+/// Asks before the scripts `ids` of the session's project run, one after another.
+fn ask(session: &str, ids: &[String], window: &mut Window, cx: &mut App) {
+    let Some(session) = data::session(session, cx) else { return };
+    let known: Vec<Action> = data::actions(&session.project, cx).data(cx).map(|view| view.actions.clone()).unwrap_or_default();
+    let actions: VecDeque<Action> = ids.iter().filter_map(|id| known.iter().find(|action| action.id == *id)).cloned().collect();
+    actions::ask(session, actions, window, cx);
+}
 
 /// Runs the script `action` of a session's project, after asking when it must; it says `Go::AddTerminal` with the
 /// terminal it runs in (`ProjectActionDialog`).
-pub fn run(_session: String, _action: String, _: &mut Window, _: &mut App) {}
+pub fn run(session: String, action: String, window: &mut Window, cx: &mut App) {
+    ask(&session, &[action], window, cx);
+}
 
 /// What the picker of a worktree starts with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,13 +61,30 @@ pub enum Intent {
 }
 
 /// Chooses the worktree or branch of a session.
-pub fn pick_workspace(_session: String, _intent: Intent, _: &mut Window, _: &mut App) {}
+pub fn pick_workspace(session: String, intent: Intent, window: &mut Window, cx: &mut App) {
+    picker::open(session, intent, window, cx);
+}
 
 /// The branch, the computer, the servers and the scripts of a session, under its composer; empty for one without a local
 /// project (`workspaceControls` in workspace.tsx).
-pub fn workspace_controls(_session: &SessionInfo, _: &mut Window, _: &mut App) -> AnyElement {
-    Empty.into_any_element()
+pub fn workspace_controls(session: &SessionInfo, window: &mut Window, cx: &mut App) -> AnyElement {
+    actions::controls(session, window, cx)
 }
 
 /// The scripts a project starts its sessions with: each asks before it runs, one after another.
-pub fn run_defaults(_session: String, _actions: Vec<String>, _: &mut Window, _: &mut App) {}
+pub fn run_defaults(session: String, actions: Vec<String>, window: &mut Window, cx: &mut App) {
+    ask(&session, &actions, window, cx);
+}
+
+/// "Managed by <organization>." where the managed policy locks a setting.
+// shortcut: without its link to the support page; `settings::policy::managed_by` takes its place once that area is in.
+fn managed_by(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let policy = window.use_keyed_state("managed", cx, |_, cx| {
+        let held = crate::query::blocking("managed-policy", |app| Ok(ade_host::settings::managed_policy(app.state())), cx);
+        let watching = crate::query::watch(&held, cx);
+        (held, watching)
+    });
+    let owner = policy.read(cx).0.data(cx)?.as_ref().as_ref()?.owner.clone();
+    let words = crate::i18n::tr_with("Managed by {organization}.", &[("organization", &owner)], cx);
+    Some(gpui_kit::div().text_color(crate::look::look(cx).text_secondary).child(words).into_any_element())
+}

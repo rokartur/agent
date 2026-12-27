@@ -4,14 +4,18 @@
 use std::rc::Rc;
 
 use gpui_kit::base::{self, CheckboxState};
+use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::scroll::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, FocusHandle, Hsla, SharedString, Stateful, Window, canvas, div, point, px, rgb};
+use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Hsla, SharedString, Stateful, StyledText, Subscription, Window, canvas, div, point, px, rgb};
 
 use crate::look::{look, radius, text};
 use crate::ui::icons::icon;
+use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::input::InputState;
 use crate::ui::kit::menu::{Item, Menu};
 use crate::ui::kit::scroll_area::ScrollArea;
+use crate::ui::kit::textarea::TextareaState;
 use crate::ui::kit::{focus_ring, focus_visible, part};
 
 /// `<label><input type="checkbox"> …</label>`: a press on the label toggles it too.
@@ -121,12 +125,26 @@ pub fn select(
 pub struct Details {
     id: ElementId,
     summary: SharedString,
+    leading: Option<AnyElement>,
+    strong: bool,
     content: Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>,
 }
 
 impl Details {
+    /// A picture before the summary.
+    pub fn leading(mut self, leading: impl IntoElement) -> Details {
+        self.leading = Some(leading.into_any_element());
+        self
+    }
+
+    /// `font-medium` on the summary.
+    pub fn strong(mut self) -> Details {
+        self.strong = true;
+        self
+    }
+
     pub fn new<E: IntoElement>(id: impl Into<ElementId>, summary: impl Into<SharedString>, content: impl Fn(&mut Window, &mut App) -> E + 'static) -> Details {
-        Details { id: id.into(), summary: summary.into(), content: Rc::new(move |window, cx| content(window, cx).into_any_element()) }
+        Details { id: id.into(), summary: summary.into(), leading: None, strong: false, content: Rc::new(move |window, cx| content(window, cx).into_any_element()) }
     }
 }
 
@@ -151,9 +169,10 @@ impl RenderOnce for Details {
                 cx.notify();
             }))
             .child(marker(shown, look(cx).foreground))
-            .child(self.summary)
+            .child(div().flex().items_center().gap(px(8.)).children(self.leading).child(self.summary))
             .children(ring);
-        div().flex().flex_col().child(text(summary, 400, 14., 20.)).children(shown.then(|| (self.content)(window, cx)))
+        let weight = if self.strong { 500 } else { 400 };
+        div().flex().flex_col().child(text(summary, weight, 14., 20.)).children(shown.then(|| (self.content)(window, cx)))
     }
 }
 
@@ -209,3 +228,102 @@ pub fn status(id: impl Into<ElementId>, message: impl Into<SharedString>) -> Sta
     small(div()).id(id).role(gpui_kit::Role::Status).child(message.into())
 }
 
+
+/// A small button, `size="sm"`.
+pub fn small_button(id: impl Into<ElementId>, label: impl Into<SharedString>, variant: Variant) -> Button {
+    Button::new(id).size_of(Size::Sm).variant(variant).label(label)
+}
+
+/// The buttons at the end of a dialog.
+pub fn footer() -> Div {
+    div().flex().justify_end().gap(px(8.))
+}
+
+/// A line of a list one can choose, as the web's lists of refs, worktrees and actions draw it.
+pub fn row(id: impl Into<ElementId>, name: impl Into<SharedString>, chosen: bool, disabled: bool, window: &mut Window, cx: &mut App) -> base::Button {
+    let id = id.into();
+    let focus = focus_of(&id, window, cx);
+    let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 0., cx));
+    let muted = look(cx).surface_muted;
+    text(base::Button::new(id), 400, 14., 20.)
+        .track_focus(&focus)
+        .disabled(disabled)
+        .accessibility_label(name)
+        .relative()
+        .flex()
+        .w_full()
+        .rounded(radius::MD)
+        .px(px(8.))
+        .py(px(4.))
+        .when(chosen, |row| row.bg(muted))
+        .when(disabled, |row| row.opacity(0.5))
+        .when(!disabled, |row| row.cursor_pointer().hover(move |style| style.bg(muted)))
+        .children(ring)
+}
+
+/// One line of text being written, whose view hears of each edit.
+pub struct Text {
+    pub state: Entity<InputState>,
+    _events: Subscription,
+}
+
+impl Text {
+    pub fn new<V: 'static>(
+        value: impl Into<SharedString>,
+        placeholder: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<V>,
+        mut heard: impl FnMut(&mut V, &InputEvent, SharedString, &mut Window, &mut Context<V>) + 'static,
+    ) -> Text {
+        let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(value));
+        let events = cx.subscribe_in(&state, window, move |view, state, event: &InputEvent, window, cx| {
+            let value = state.read(cx).value();
+            heard(view, event, value, window, cx);
+        });
+        Text { state, _events: events }
+    }
+
+    pub fn value(&self, cx: &App) -> SharedString {
+        self.state.read(cx).value()
+    }
+
+    pub fn set(&self, value: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |state, cx| state.set_value(value, window, cx));
+    }
+}
+
+/// Many lines of text being written.
+pub struct Area {
+    pub state: Entity<TextareaState>,
+    _events: Subscription,
+}
+
+impl Area {
+    pub fn new<V: 'static>(
+        value: impl Into<SharedString>,
+        placeholder: impl Into<SharedString>,
+        rows: usize,
+        window: &mut Window,
+        cx: &mut Context<V>,
+        mut changed: impl FnMut(&mut V, SharedString, &mut Window, &mut Context<V>) + 'static,
+    ) -> Area {
+        let state = cx.new(|cx| TextareaState::new(window, cx).rows(rows).placeholder(placeholder).default_value(value));
+        let events = cx.subscribe_in(&state, window, move |view, state, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::Change) {
+                let value = state.read(cx).value();
+                changed(view, value, window, cx);
+            }
+        });
+        Area { state, _events: events }
+    }
+
+    pub fn value(&self, cx: &App) -> SharedString {
+        self.state.read(cx).value()
+    }
+}
+
+/// A sentence with a path in it, in the monospaced font, that wraps as one text.
+pub fn sentence(before: &str, path: &str, after: &str, cx: &App) -> StyledText {
+    let highlight = (before.len()..before.len() + path.len(), look(cx).mono.family.clone());
+    StyledText::new(format!("{before}{path}{after}")).with_font_family_overrides([highlight])
+}
