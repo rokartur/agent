@@ -1,5 +1,12 @@
 //! The list of threads with the bots, its search, menus and tools (`sidebar*.ts*`, `streams.tsx`, `update-pill.tsx`).
 
+mod identity;
+mod layout;
+mod menus;
+mod model;
+mod prefs;
+mod snooze;
+
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
