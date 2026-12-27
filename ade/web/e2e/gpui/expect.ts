@@ -46,7 +46,10 @@ const value = (got: string | null | undefined, wanted: unknown): Check => ({
 type Matcher = (nodes: Node[], ...args: never[]) => Check;
 
 const ELEMENT: Record<string, Matcher> = {
-  toBeVisible: single((node) => ({ pass: node.visible, got: node.visible ? "visible" : "hidden" })),
+  toBeVisible: (nodes, options?: { visible?: boolean }) => {
+    const wanted = options?.visible ?? true;
+    return single((node) => ({ pass: node.visible === wanted, got: node.visible ? "visible" : "hidden" }), !wanted)(nodes);
+  },
   toBeHidden: single((node) => ({ pass: !node.visible, got: node.visible ? "visible" : "hidden" }), true),
   toBeAttached: (nodes, options?: { attached?: boolean }) => ({
     pass: nodes.length > 0 === (options?.attached ?? true),

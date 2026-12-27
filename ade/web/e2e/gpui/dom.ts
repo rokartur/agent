@@ -202,10 +202,10 @@ export class Element {
     return Math.round(this.node.raw.box[3] + (this.node.raw.scroll?.[3] ?? 0));
   }
   get scrollLeft() {
-    return this.node.raw.scroll?.[0] ?? 0;
+    return (this.node.raw.scroll?.[0] ?? 0) + 0;
   }
   get scrollTop() {
-    return this.node.raw.scroll?.[1] ?? 0;
+    return (this.node.raw.scroll?.[1] ?? 0) + 0;
   }
   set scrollLeft(left: number) {
     this.scrollTo({ left });
