@@ -290,7 +290,10 @@ pub mod tests {
     fn the_pages_saved_on_this_device_alone_have_no_scope() {
         let sections = built_in(true);
         let device: Vec<&str> = sections.iter().filter(|section| section.device).map(|section| section.id.as_ref()).collect();
-        assert_eq!(device, ["appearance", "chat", "voice", "providers", "bots", "archive", "threads", "devices", "projects", "connections", "access", "diagnostics", "labs", "about", "open-source-licenses"]);
+        assert_eq!(
+            device,
+            ["appearance", "chat", "voice", "providers", "bots", "archive", "threads", "devices", "projects", "connections", "access", "diagnostics", "labs", "about", "open-source-licenses"]
+        );
     }
 
     #[test]
@@ -308,7 +311,10 @@ pub mod tests {
         assert!(REPLACED.iter().all(|key| is_replaced(&field(&[key], key, false.into()))));
         assert!(!is_replaced(&field(&["hibernate_minutes"], "", 120.into())) && !is_replaced(&field(&["wake", "keep_awake"], "", false.into())));
         let anchor = |path: &[&str]| field_anchor(&field(path, "", Value::Null).path);
-        assert_eq!([anchor(&["hibernate_minutes"]), anchor(&["worktree", "branchPrefix"]), anchor(&["agents", "Claude Code", "env"])], ["setting-hibernate_minutes", "setting-worktree-branchPrefix", "setting-agents-Claude_Code-env"]);
+        assert_eq!(
+            [anchor(&["hibernate_minutes"]), anchor(&["worktree", "branchPrefix"]), anchor(&["agents", "Claude Code", "env"])],
+            ["setting-hibernate_minutes", "setting-worktree-branchPrefix", "setting-agents-Claude_Code-env"]
+        );
         assert!(is_advanced(&field(&["hidden_projects"], "", json!([]))) && is_advanced(&field(&["views"], "", json!([{ "name": "Mine" }]))));
         assert!(!is_advanced(&field(&["hibernate_minutes"], "", 120.into())) && !is_advanced(&field(&["env"], "", json!({ "TOKEN": "[secret]" }))));
     }

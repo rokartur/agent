@@ -371,15 +371,8 @@ pub fn clean_stored_theme(value: &Value) -> Option<Theme> {
     let id = value.get("id")?.as_str().filter(|id| is_id(id, LIMIT_NAME) && !is_reserved(id))?;
     let name = value.get("name")?.as_str().filter(|name| is_name(name))?;
     let palette = |mode: Mode| value.get(mode.name()).map(|palette| clean_palette(palette, &mut Vec::new()));
-    let theme = Theme {
-        id: id.into(),
-        name: name.trim().into(),
-        light: palette(Mode::Light),
-        dark: palette(Mode::Dark),
-        css: css_of(value),
-        syntax: clean_sides(value.get("syntax")),
-        ..Theme::default()
-    };
+    let theme =
+        Theme { id: id.into(), name: name.trim().into(), light: palette(Mode::Light), dark: palette(Mode::Dark), css: css_of(value), syntax: clean_sides(value.get("syntax")), ..Theme::default() };
     (theme.light.is_some() || theme.dark.is_some()).then_some(theme)
 }
 
@@ -527,11 +520,7 @@ struct Draft {
 
 impl Draft {
     fn of(file: &Value) -> Draft {
-        Draft {
-            name: file.get("name").cloned(),
-            id: file.get("id").cloned(),
-            theme: Theme { css: css_of(file), syntax: clean_sides(file.get("syntax")), ..Theme::default() },
-        }
+        Draft { name: file.get("name").cloned(), id: file.get("id").cloned(), theme: Theme { css: css_of(file), syntax: clean_sides(file.get("syntax")), ..Theme::default() } }
     }
 }
 
@@ -748,9 +737,7 @@ fn from_ghostty(text: &str, notes: &mut Vec<String>, stem: Option<&str>) -> Opti
     }
     let contrast = super::legible::ratio(light_of(background), light_of(foreground));
     if contrast < super::legible::TEXT {
-        notes.push(format!(
-            "Its text has a contrast of {contrast:.1}:1 on its background, under the 4.5:1 of WCAG AA. Agent paints the text darker or lighter until it can be read."
-        ));
+        notes.push(format!("Its text has a contrast of {contrast:.1}:1 on its background, under the 4.5:1 of WCAG AA. Agent paints the text darker or lighter until it can be read."));
     }
     let mut draft = Draft { name: Some(stem.unwrap_or("Ghostty theme").into()), ..Draft::default() };
     draft.theme.set_palette(if dark { Mode::Dark } else { Mode::Light }, palette);
@@ -894,8 +881,23 @@ mod tests {
     #[test]
     fn literal_colors_and_the_accent_are_accepted() {
         for color in [
-            "#fff", "#ffff", "#112233", "#11223344", "rgb(1 2 3)", "rgba(1, 2, 3, 0.5)", "hsl(200 50% 40%)", "oklch(0.62 0.2 280)", "oklab(0.5 0.1 0.1 / 40%)", "lab(50% 20 30)",
-            "lch(50% 30 200)", "color-mix(in oklab, #112233 40%, white)", "color-mix(in oklab, ACCENT 40%, white)", "ACCENT", "ACCENT5c", "transparent", "white",
+            "#fff",
+            "#ffff",
+            "#112233",
+            "#11223344",
+            "rgb(1 2 3)",
+            "rgba(1, 2, 3, 0.5)",
+            "hsl(200 50% 40%)",
+            "oklch(0.62 0.2 280)",
+            "oklab(0.5 0.1 0.1 / 40%)",
+            "lab(50% 20 30)",
+            "lch(50% 30 200)",
+            "color-mix(in oklab, #112233 40%, white)",
+            "color-mix(in oklab, ACCENT 40%, white)",
+            "ACCENT",
+            "ACCENT5c",
+            "transparent",
+            "white",
         ] {
             assert!(is_color(color), "{color}");
         }
@@ -905,10 +907,32 @@ mod tests {
     fn what_can_fetch_or_refer_is_refused() {
         let long = "x".repeat(300);
         for color in [
-            "", "url(https://evil.test/x.png)", "var(--background)", "#12", "#gggggg", "red; background: blue", "rgb(1 2 3) !important", "calc(1px)", "color-mix(in oklab, url(x), white)",
-            "color-mix(in oklab, var(--x), white)", "expression(1)", "rgb(1 2 3)}", "\\75rl(x)", long.as_str(), "currentcolor", "currentColor", "color-mix(in oklab, currentcolor, white)",
-            "color-mix(in srgb, #000 0%, currentColor)", "rgb(from currentcolor r g b)", "oklch(from currentColor l c h / 50%)", "rgb(from canvastext r g b)", "hsl(from red h s l)",
-            "color-mix(in srgb, rgb(from canvas r g b), white)", "canvas", "canvastext", "AccentColor",
+            "",
+            "url(https://evil.test/x.png)",
+            "var(--background)",
+            "#12",
+            "#gggggg",
+            "red; background: blue",
+            "rgb(1 2 3) !important",
+            "calc(1px)",
+            "color-mix(in oklab, url(x), white)",
+            "color-mix(in oklab, var(--x), white)",
+            "expression(1)",
+            "rgb(1 2 3)}",
+            "\\75rl(x)",
+            long.as_str(),
+            "currentcolor",
+            "currentColor",
+            "color-mix(in oklab, currentcolor, white)",
+            "color-mix(in srgb, #000 0%, currentColor)",
+            "rgb(from currentcolor r g b)",
+            "oklch(from currentColor l c h / 50%)",
+            "rgb(from canvastext r g b)",
+            "hsl(from red h s l)",
+            "color-mix(in srgb, rgb(from canvas r g b), white)",
+            "canvas",
+            "canvastext",
+            "AccentColor",
         ] {
             assert!(!is_color(color), "{color}");
         }
@@ -985,10 +1009,7 @@ mod tests {
     fn a_vs_code_theme_becomes_tokens_and_syntax() {
         let theme = ok(VSCODE).theme;
         assert_eq!((theme.id.as_str(), theme.name.as_str()), ("solar-night", "Solar Night"));
-        has(
-            &theme.dark,
-            &[("background", "#002b36"), ("sidebar.background", "#00212b"), ("ring", "#268bd2"), ("danger.background", "#dc322f"), ("selection.background", "#268bd240")],
-        );
+        has(&theme.dark, &[("background", "#002b36"), ("sidebar.background", "#00212b"), ("ring", "#268bd2"), ("danger.background", "#dc322f"), ("selection.background", "#268bd240")]);
         let syntax = theme.syntax(Mode::Dark).unwrap();
         assert_eq!([&syntax["keyword"], &syntax["string"], &syntax["comment"]], ["#859900", "#2aa198", "#586e75"]);
         assert!(ok(r##"{"name":"Paper","type":"light","colors":{"editor.background":"#ffffff"}}"##).theme.light.is_some());
@@ -1029,7 +1050,9 @@ mod tests {
         let second = parse_import(night, &[first.theme], None).unwrap().theme;
         assert_eq!((second.id.as_str(), second.name.as_str()), ("ghostty-theme-2", "Ghostty theme 2"));
         // The last line for a key wins, and what is no pair is passed over.
-        let odd = ok("background = #000000\n# background = #ffffff\n  background   =   #101010  \nforeground=#eeeeee\npalette = 1=#aa0000\npalette = 1 = #bb0000\npalette = red\npalette = 300=#123456\njust words\n= #ffffff");
+        let odd = ok(
+            "background = #000000\n# background = #ffffff\n  background   =   #101010  \nforeground=#eeeeee\npalette = 1=#aa0000\npalette = 1 = #bb0000\npalette = red\npalette = 300=#123456\njust words\n= #ffffff",
+        );
         has(&odd.theme.dark, &[("background", "#101010"), ("danger.background", "#bb0000")]);
     }
 

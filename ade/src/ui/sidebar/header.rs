@@ -35,7 +35,19 @@ impl Sidebar {
         let (before, over) = if focused { (None, Some(field.absolute().inset_0().occlude())) } else { (Some(field), None) };
         let row = drags_window(div().id("search-row")).relative().flex().flex_1().min_w_0().items_center().justify_end().gap(px(4.)).text_color(look(cx).text_secondary);
         let row = row.children(before).children(scope).child(new).children(over);
-        drags_window(div().id("sidebar-header")).data("class", "sidebar-header").relative().flex().flex_none().items_center().h(TITLE_HEIGHT).min_w_0().pl(px(INSET)).pr(px(12.)).child(toggle).children(steps).child(row)
+        drags_window(div().id("sidebar-header"))
+            .data("class", "sidebar-header")
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(TITLE_HEIGHT)
+            .min_w_0()
+            .pl(px(INSET))
+            .pr(px(12.))
+            .child(toggle)
+            .children(steps)
+            .child(row)
     }
 
     /// An icon until it is used: then the field opens over the room the title bar leaves.
@@ -54,7 +66,7 @@ impl Sidebar {
             .h(px(28.))
             .min_w(px(28.))
             .flex_basis(px(28.))
-            .overflow_hidden()
+            .when(!focused, |label| label.overflow_hidden())
             .rounded(radius::LG)
             .cursor(CursorStyle::IBeam)
             .when(some && !focused, |label| label.flex_grow_1())
@@ -73,6 +85,7 @@ impl Sidebar {
             .child(div().absolute().left(px(6.)).top(px(6.)).child(icon("search", 16.)))
             .child(div().flex_1().min_w_0().pl(px(28.)).text_color(look.foreground).child(inside))
             .children(some.then(|| self.clear_button(window, cx)))
+            .children(focused.then(|| focus_ring(radius::LG, 0., 0., cx)))
     }
 
     fn clear_button(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -117,7 +130,7 @@ impl Sidebar {
     }
 }
 
-/// A button of the list's tools: a glyph of 16 px in a square of 28.
+/// A button of the list's tools: a glyph of 16 px in 28 by 36, a little over the middle as the web's line of text has it.
 pub fn icon_button(id: &'static str, label: &'static str, glyph: &str, pressed: bool, window: &mut Window, cx: &mut Context<Sidebar>) -> base::Button {
     let focus = window.use_keyed_state(id, cx, |_, cx| cx.focus_handle()).read(cx).clone();
     let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 1., cx));
@@ -130,7 +143,9 @@ pub fn icon_button(id: &'static str, label: &'static str, glyph: &str, pressed: 
         .relative()
         .flex()
         .flex_none()
-        .p(px(6.))
+        .h(px(36.))
+        .px(px(6.))
+        .pt(px(8.))
         .rounded(radius::MD)
         .text_color(if pressed { foreground } else { look.text_secondary })
         .hover(move |button| button.bg(over).text_color(foreground))

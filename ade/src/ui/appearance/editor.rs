@@ -77,7 +77,11 @@ impl Editor {
         if self.draft.get(token).map(String::as_str).unwrap_or_default() == value {
             return;
         }
-        if value.is_empty() { drop(self.draft.remove(token)) } else { drop(self.draft.insert(token.into(), value)) }
+        if value.is_empty() {
+            drop(self.draft.remove(token))
+        } else {
+            drop(self.draft.insert(token.into(), value))
+        }
         self.show(cx);
         cx.notify();
     }
@@ -174,7 +178,15 @@ impl Editor {
             });
         };
         let look = look(cx);
-        let field = Input::new(&input, label).invalid(invalid).h(px(28.)).min_h(px(28.)).px(px(8.)).rounded(radius::MD).border_color(if invalid { look.danger } else { look.border_strong }).bg(look.background).font(look.mono.clone());
+        let field = Input::new(&input, label)
+            .invalid(invalid)
+            .h(px(28.))
+            .min_h(px(28.))
+            .px(px(8.))
+            .rounded(radius::MD)
+            .border_color(if invalid { look.danger } else { look.border_strong })
+            .bg(look.background)
+            .font(look.mono.clone());
         let name = text(div(), 400, 12., 18.).text_color(look.text_secondary).child(label);
         let outline = picked.then(|| div().absolute().inset(px(-3.)).rounded(px(11.)).border_2().border_color(look.accent));
         div()
@@ -243,14 +255,29 @@ impl Render for Editor {
         let picked = self.picked.as_ref().map(|(color, tokens)| {
             let names: Vec<&str> = TOKENS.iter().filter(|(token, ..)| tokens.contains(token)).map(|(.., label)| *label).collect();
             let said = if names.is_empty() { "painted by no token of the theme.".to_string() } else { names.join(", ") };
-            text(div(), 400, 14., 20.).id("picked").role(Role::Status).aria_label(format!("{color}: {said}")).flex().child(text(div(), 700, 14., 20.).child(color.clone())).child(div().min_w_0().flex_1().child(format!(": {said}")))
+            text(div(), 400, 14., 20.)
+                .id("picked")
+                .role(Role::Status)
+                .aria_label(format!("{color}: {said}"))
+                .flex()
+                .child(text(div(), 700, 14., 20.).child(color.clone()))
+                .child(div().min_w_0().flex_1().child(format!(": {said}")))
         });
         let frame = Frame::of(window, cx);
         let room = (frame.page - if frame.narrow { RAIL } else { NAVIGATION } - 32.).min(760.) - 2. - 32.;
         // 280 px at least, and 16 px between two.
         let across = columns(room - 4., 276.);
         let fields: Vec<AnyElement> = (0..TOKENS.len()).map(|at| self.field(at, window, cx)).collect();
-        let palette = div().id("palette").role(Role::Group).aria_label(if self.mode == Mode::Dark { "Dark palette" } else { "Light palette" }).grid().grid_cols(across).gap_x(px(16.)).gap_y(px(10.)).p(px(16.)).children(fields);
+        let palette = div()
+            .id("palette")
+            .role(Role::Group)
+            .aria_label(if self.mode == Mode::Dark { "Dark palette" } else { "Light palette" })
+            .grid()
+            .grid_cols(across)
+            .gap_x(px(16.))
+            .gap_y(px(10.))
+            .p(px(16.))
+            .children(fields);
         let buttons = div()
             .flex()
             .flex_wrap()
@@ -259,7 +286,9 @@ impl Render for Editor {
             .pt(px(4.))
             .pb(px(14.))
             .child(Button::new("save").label("Save colors").disabled(invalid || (!changed && theme.own())).on_click(cx.listener(|editor, _, window, cx| editor.save(window, cx))))
-            .child(Button::new("reset").variant(Variant::Ghost).label("Reset to saved").disabled(!changed).on_click(cx.listener(|editor, _, window, cx| editor.write(editor.saved.clone(), window, cx))))
+            .child(
+                Button::new("reset").variant(Variant::Ghost).label("Reset to saved").disabled(!changed).on_click(cx.listener(|editor, _, window, cx| editor.write(editor.saved.clone(), window, cx))),
+            )
             .child(Button::new("cancel").variant(Variant::Ghost).label("Cancel").on_click(cx.listener(|editor, _, window, cx| editor.close(None, window, cx))));
         let css = words("Custom CSS", css_words(&theme), cx);
         let lines = Lines::default()

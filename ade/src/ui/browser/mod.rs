@@ -6,7 +6,6 @@ mod api;
 mod capture;
 mod comment;
 mod device_bar;
-mod draw;
 mod floating;
 mod import;
 mod keys;
@@ -28,13 +27,14 @@ pub use self::tab::Browser;
 #[cfg(feature = "driver")]
 pub use self::tab::told;
 
+use super::composer::attachments::{Sized, Source, attach_to_composer};
+
 /// The window agents' tabs show in.
 const MAIN: &str = ade_host::browser::automation::WINDOW;
 
 /// Hands files to the composer of `session`, for the message the user writes next.
 fn attach(session: &str, files: Vec<capture::Attachment>, cx: &mut gpui_kit::App) {
-    use super::composer::attachments::{Sized, Source, attach_to_composer};
-    let files = files.into_iter().map(|file| (Sized { name: file.name, size: file.data.len() as u64, kind: file.kind.into() }, Source::Bytes(file.data)));
+    let files = files.into_iter().map(|file| (Sized { size: file.data.len() as u64, name: file.name, kind: file.kind.into() }, Source::Bytes(file.data)));
     attach_to_composer(session, files.collect(), cx);
 }
 

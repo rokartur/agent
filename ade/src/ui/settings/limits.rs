@@ -158,7 +158,14 @@ pub fn field(limits: &Limits, field: &str, name: SharedString, description: Shar
         says: tr_with("Save {setting}", &[("setting", &name)], cx),
         disabled: limits.disabled,
     };
-    let form = line(form, move |typed| valid(kind, typed), move |typed| valid(kind, typed) && typed.trim() != now, move |typed, _, _, cx| save_limit(group, key.clone(), Some(typed.trim().into()), cx).detach(), window, cx);
+    let form = line(
+        form,
+        move |typed| valid(kind, typed),
+        move |typed| valid(kind, typed) && typed.trim() != now,
+        move |typed, _, _, cx| save_limit(group, key.clone(), Some(typed.trim().into()), cx).detach(),
+        window,
+        cx,
+    );
     Row::new(name).description(description).child(form).into_any_element()
 }
 

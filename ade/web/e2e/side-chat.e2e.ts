@@ -588,13 +588,11 @@ test("CHAT-26: selecting and dropping the same thread sends its context once", a
   await field.pressSequentially("@Help");
   await page.getByRole("option", { name: /Helper thread/ }).click();
   await expect(field).toHaveValue("@thread:helper ");
-  const dataTransfer = await page.evaluateHandle(() => {
-    const data = new DataTransfer();
-    data.setData("application/x-ade-session", "helper");
-    return data;
-  });
-  await field.dispatchEvent("drop", { dataTransfer });
-  await dataTransfer.dispose();
+  const [row, onto] = [(await page.locator('[data-session="helper"]').boundingBox())!, (await field.boundingBox())!];
+  await page.mouse.move(row.x + 40, row.y + row.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(onto.x + 20, onto.y + onto.height / 2, { steps: 8 });
+  await page.mouse.up();
   await expect(field).toHaveValue("@thread:helper @thread:helper ");
   await field.press("Enter");
   await expect.poll(() => prompts(home).at(-1)?.context).toContain("User: Original input");

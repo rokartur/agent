@@ -6,7 +6,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, ElementId, Global, Image, ImageFormat, ImageSource, ObjectFit, Role, SharedString, Window, div, img, px, relative};
+use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, ElementId, Global, Image, ImageFormat, ImageSource, ImgResourceLoader, ObjectFit, Role, SharedString, Window, div, img, px, relative};
 
 use super::attachments::{MediaKind, Sized, Source, media_kind, mime_for};
 use crate::look::{duration, fade, look, radius, text};
@@ -69,6 +69,16 @@ pub fn picture(sized: &Sized, source: &Source, cx: &mut App) -> Option<ImageSour
     pictures.retain(|_, (of, _)| of.strong_count() > 0);
     pictures.insert(at, (Arc::downgrade(bytes), picture.clone()));
     Some(picture.into())
+}
+
+/// How many pixels wide a picture is, once it is read.
+pub fn natural_width(picture: &ImageSource, window: &mut Window, cx: &mut App) -> Option<i32> {
+    let drawn = match picture {
+        ImageSource::Resource(resource) => window.use_asset::<ImgResourceLoader>(resource, cx)?.ok()?,
+        ImageSource::Image(image) => image.clone().use_render_image(window, cx)?,
+        _ => return None,
+    };
+    Some(drawn.size(0).width.0)
 }
 
 /// `name` before its extension, and the extension when it is a short one: a long name is cut before it.
@@ -147,7 +157,10 @@ impl RenderOnce for FileCard {
             .text_color(if failed { danger } else { look.foreground })
             .when(fading, |media| media.opacity(0.6))
             .map(|media| match self.picture {
-                Some(picture) => media.child(img(picture).size_full().object_fit(ObjectFit::Cover)),
+                Some(picture) => {
+                    let wide = natural_width(&picture, window, cx);
+                    media.child(div().id("picture").role(Role::Image).when_some(wide, |frame, wide| frame.data("natural-width", wide)).size_full().child(img(picture).size_full().object_fit(ObjectFit::Cover)))
+                }
                 None => media.child(icon(self.icon, if self.small { 14. } else { 16. })),
             });
         let title = div().flex().max_w_full().min_w_0().font_weight(gpui_kit::FontWeight::MEDIUM);

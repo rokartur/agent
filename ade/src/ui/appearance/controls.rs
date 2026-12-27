@@ -6,7 +6,10 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{Escape, InputEvent};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Role, SharedString, Subscription, Window, canvas, div, point, px, relative};
+use gpui_kit::{
+    AnyElement, App, Bounds, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Role, SharedString,
+    Subscription, Window, canvas, div, point, px, relative,
+};
 
 use super::model::{self, Limits, Settings};
 use super::{has_font, preview, set};
@@ -120,7 +123,13 @@ pub(super) fn fold(open: bool, toggle: impl Fn(&mut Window, &mut App) + 'static,
 }
 
 /// One of a few values, by their labels.
-pub(super) fn choice<T: Copy + PartialEq + 'static>(label: &'static str, options: &'static [(T, &'static str)], value: T, change: impl Fn(T, &mut Window, &mut App) + 'static, cx: &App) -> SegmentedControl {
+pub(super) fn choice<T: Copy + PartialEq + 'static>(
+    label: &'static str,
+    options: &'static [(T, &'static str)],
+    value: T,
+    change: impl Fn(T, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> SegmentedControl {
     let chosen = options.iter().position(|(option, _)| *option == value).unwrap_or_default();
     // The muted gray is a shade short of 4.5:1 on the track in the light theme.
     SegmentedControl::new(label, label, options.iter().map(|(_, label)| *label), chosen).idle(look(cx).text_secondary).on_choose(move |at, window, cx| change(options[at].0, window, cx))
@@ -166,13 +175,27 @@ struct Drag {
 }
 
 impl Range {
-    pub fn new(label: impl Into<SharedString>, value: u16, limits: Limits, format: fn(u16) -> String, preview: impl Fn(u16, &mut Window, &mut App) + 'static, commit: impl Fn(u16, &mut Window, &mut App) + 'static) -> Range {
+    pub fn new(
+        label: impl Into<SharedString>,
+        value: u16,
+        limits: Limits,
+        format: fn(u16) -> String,
+        preview: impl Fn(u16, &mut Window, &mut App) + 'static,
+        commit: impl Fn(u16, &mut Window, &mut App) + 'static,
+    ) -> Range {
         Range { label: label.into(), value, limits, step: 1, format, preview: Rc::new(preview), commit: Rc::new(commit) }
     }
 
     /// A range over a setting.
     pub fn of(label: impl Into<SharedString>, value: u16, limits: Limits, format: fn(u16) -> String, field: fn(&mut Settings) -> &mut u16) -> Range {
-        Range::new(label, value, limits, format, move |value, _, cx| preview(cx, Some(|settings: &mut Settings| *field(settings) = value)), move |value, _, cx| drop(set(cx, |settings| *field(settings) = value)))
+        Range::new(
+            label,
+            value,
+            limits,
+            format,
+            move |value, _, cx| preview(cx, Some(|settings: &mut Settings| *field(settings) = value)),
+            move |value, _, cx| drop(set(cx, |settings| *field(settings) = value)),
+        )
     }
 
     pub fn step(mut self, step: u16) -> Range {
@@ -393,14 +416,12 @@ impl Render for FontField {
         let installed: Vec<&'static str> = self.suggestions.iter().copied().filter(|name| has_font(name, cx)).collect();
         let field = self.field;
         let name: SharedString = format!("Fonts for {}", self.label).into();
-        let fonts = dropdown_menu("fonts")
-            .trigger(move |trigger| glyph_button_of("fonts", name, trigger))
-            .content(move |items, _, _| {
-                items.items(installed.iter().map(|font| {
-                    let font = *font;
-                    Item::new(font).on_select(move |_, cx| drop(set(cx, |settings| *field(settings) = font.into())))
-                }))
-            });
+        let fonts = dropdown_menu("fonts").trigger(move |trigger| glyph_button_of("fonts", name, trigger)).content(move |items, _, _| {
+            items.items(installed.iter().map(|font| {
+                let font = *font;
+                Item::new(font).on_select(move |_, cx| drop(set(cx, |settings| *field(settings) = font.into())))
+            }))
+        });
         div()
             .min_w_0()
             .flex_1()
@@ -446,7 +467,16 @@ pub(super) fn chip(token: &'static str, label: &'static str, shown: Option<Hsla>
         .name(name.clone())
         .w(px(300.))
         .trigger(move |trigger| {
-            gpui_kit::base::Button::new(id("chip")).track_focus(&trigger.focus).accessibility_label(name).size(px(28.)).flex_none().rounded(radius::MD).border_1().border_color(border).bg(shown.unwrap_or_else(gpui_kit::transparent_black)).cursor_pointer()
+            gpui_kit::base::Button::new(id("chip"))
+                .track_focus(&trigger.focus)
+                .accessibility_label(name)
+                .size(px(28.))
+                .flex_none()
+                .rounded(radius::MD)
+                .border_1()
+                .border_color(border)
+                .bg(shown.unwrap_or_else(gpui_kit::transparent_black))
+                .cursor_pointer()
         })
         .content(move |_, window, cx| {
             // Its own three numbers: a gray has no hue to read back from the color.
@@ -486,7 +516,21 @@ pub(super) fn panel_demo(open: bool, lasts: Duration, window: &mut Window, cx: &
     let away = if open { 0. } else { 1. };
     let away = if lasts.is_zero() { away } else { transition("panel demo", away, Transition::new(lasts).easing(crate::ui::kit::motion::easing([0., 0., 0.58, 1.])), window, cx) };
     let look = look(cx);
-    let panel = div().id("panel demo").data("testid", "panel-demo").data("class", "appearance-panel-demo").data("open", open).absolute().top(px(6.)).bottom(px(6.)).left(relative(-0.418 * away)).ml(px(6.)).w(relative(0.38)).rounded(radius::MD).bg(look.surface_muted).border_1().border_color(look.border_strong);
+    let panel = div()
+        .id("panel demo")
+        .data("testid", "panel-demo")
+        .data("class", "appearance-panel-demo")
+        .data("open", open)
+        .absolute()
+        .top(px(6.))
+        .bottom(px(6.))
+        .left(relative(-0.418 * away))
+        .ml(px(6.))
+        .w(relative(0.38))
+        .rounded(radius::MD)
+        .bg(look.surface_muted)
+        .border_1()
+        .border_color(look.border_strong);
     div().relative().h(px(56.)).rounded(radius::LG).border_1().border_color(look.border).bg(look.background).overflow_hidden().child(panel).into_any_element()
 }
 

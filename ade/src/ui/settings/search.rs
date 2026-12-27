@@ -91,8 +91,8 @@ pub fn search<'a>(query: &str, rows: &'a [Row], label: impl Fn(&str) -> SharedSt
 
 #[cfg(test)]
 mod tests {
-    use super::super::sections::{Section, built_in, field_anchor, generated_rows, label, merge, own, rows};
     use super::super::sections::tests::{field, view};
+    use super::super::sections::{Section, built_in, field_anchor, generated_rows, label, merge, own, rows};
     use super::*;
 
     fn sections() -> Vec<Section> {
@@ -123,10 +123,31 @@ mod tests {
     #[test]
     fn a_title_ranks_exact_then_prefix_then_inside_ahead_of_the_search_words() {
         assert!(english("").is_empty() && english("   ").is_empty());
-        for (query, first) in [("language", "language"), ("lang", "language"), ("format", "time-format"), ("time format", "time-format"), ("terminal close", "terminal-close-confirmation"), ("cli command", "cli-command"), ("agent cli", "agent-cli-update"), ("client access", "network-access"), ("linked environments", "linked-environments"), ("word wrap", "word-wrap"), ("last message", "open-threads-at-last-user-message"), ("response streaming", "response-streaming")] {
+        for (query, first) in [
+            ("language", "language"),
+            ("lang", "language"),
+            ("format", "time-format"),
+            ("time format", "time-format"),
+            ("terminal close", "terminal-close-confirmation"),
+            ("cli command", "cli-command"),
+            ("agent cli", "agent-cli-update"),
+            ("client access", "network-access"),
+            ("linked environments", "linked-environments"),
+            ("word wrap", "word-wrap"),
+            ("last message", "open-threads-at-last-user-message"),
+            ("response streaming", "response-streaming"),
+        ] {
             assert_eq!(english(query)[0], first, "{query}");
         }
-        for (query, among) in [("clock", "time-format"), ("format time", "time-format"), ("privacy", "broadcast-mode"), ("sidebar links", "navigation-entries"), ("licenses", "open-source-licenses"), ("pairing code", "linked-environments"), ("live", "response-streaming")] {
+        for (query, among) in [
+            ("clock", "time-format"),
+            ("format time", "time-format"),
+            ("privacy", "broadcast-mode"),
+            ("sidebar links", "navigation-entries"),
+            ("licenses", "open-source-licenses"),
+            ("pairing code", "linked-environments"),
+            ("live", "response-streaming"),
+        ] {
             assert!(english(query).iter().any(|id| id == among), "{query}");
         }
         assert!(english("time nonsense").is_empty() && english("t3 connect").is_empty());
@@ -135,10 +156,25 @@ mod tests {
     #[test]
     fn t3_codes_words_find_the_rows_here_too() {
         for (query, only) in [
-            ("tonight", "snooze-options"), ("deutsch", "language"), ("polski", "language"), ("squash", "pull-request-merge-method"), ("xcode", "device-platform-support"),
-            ("inbox shelf", "working-shelf"), ("shell console", "terminal-close-confirmation"), ("shell path", "cli-command"), ("qr code", "authorized-clients"),
-            ("codex html", "tool-permissions"), ("revoke", "authorized-clients"), ("interfaces", "network-access"), ("vps", "linked-environments"), ("peer handoff", "linked-environments"),
-            ("latex", "math-rendering"), ("equations", "math-rendering"), ("long lines", "word-wrap"), ("scroll position", "open-threads-at-last-user-message"), ("buffered", "response-streaming"),
+            ("tonight", "snooze-options"),
+            ("deutsch", "language"),
+            ("polski", "language"),
+            ("squash", "pull-request-merge-method"),
+            ("xcode", "device-platform-support"),
+            ("inbox shelf", "working-shelf"),
+            ("shell console", "terminal-close-confirmation"),
+            ("shell path", "cli-command"),
+            ("qr code", "authorized-clients"),
+            ("codex html", "tool-permissions"),
+            ("revoke", "authorized-clients"),
+            ("interfaces", "network-access"),
+            ("vps", "linked-environments"),
+            ("peer handoff", "linked-environments"),
+            ("latex", "math-rendering"),
+            ("equations", "math-rendering"),
+            ("long lines", "word-wrap"),
+            ("scroll position", "open-threads-at-last-user-message"),
+            ("buffered", "response-streaming"),
             ("open subagents and side chats in", "side-thread-open-target"),
         ] {
             assert_eq!(english(query), [only], "{query}");
@@ -192,7 +228,14 @@ mod tests {
     fn every_key_of_the_schema_is_found_and_lands_on_its_page() {
         let sections = sections();
         let view = view(&[
-            ("General", vec![field(&["hibernate_minutes"], "Hibernate minutes", 120.into()), field(&["hidden_projects"], "Hidden projects", serde_json::json!([])), field(&["keep_awake"], "Keep awake", false.into())]),
+            (
+                "General",
+                vec![
+                    field(&["hibernate_minutes"], "Hibernate minutes", 120.into()),
+                    field(&["hidden_projects"], "Hidden projects", serde_json::json!([])),
+                    field(&["keep_awake"], "Keep awake", false.into()),
+                ],
+            ),
             ("Worktree", vec![field(&["worktree", "branchPrefix"], "Branch prefix", "".into())]),
             ("Sidebar card", vec![field(&["sidebar_card", "style"], "Style", "".into())]),
         ]);

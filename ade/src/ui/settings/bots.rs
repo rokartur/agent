@@ -23,7 +23,8 @@ pub(super) fn rows(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let mut rows = vec![Row::new(title.clone()).id("bots").description(words).control(switch).into_any_element()];
     if on {
         rows.push(read_only(window, cx));
-        let import = Button::new("import").variant(Variant::Secondary).size_of(Size::Sm).label(tr("Import", cx)).on_click(|_, window, cx| go(Go::Page(Page::Bots(BotPlace::Import(String::new()))), window, cx));
+        let import =
+            Button::new("import").variant(Variant::Secondary).size_of(Size::Sm).label(tr("Import", cx)).on_click(|_, window, cx| go(Go::Page(Page::Bots(BotPlace::Import(String::new()))), window, cx));
         let words = tr("Bring a bot over with its conversations, memory and routines.", cx);
         rows.push(Row::new(tr("Import from Grok Bot", cx)).id("bots-import").description(words).control(import).into_any_element());
     }

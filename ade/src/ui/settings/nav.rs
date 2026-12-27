@@ -187,7 +187,9 @@ impl SettingsPage {
                     page.focus.focus(window, cx);
                 }))
             })
-            .child(ScrollArea::plain("settings pages", ScrollbarAxis::Vertical).track_scroll(&self.nav.scroll).flex_1().child(div().flex().flex_col().gap(px(8.)).p(px(8.)).children(search).child(body)))
+            .child(
+                ScrollArea::plain("settings pages", ScrollbarAxis::Vertical).track_scroll(&self.nav.scroll).flex_1().child(div().flex().flex_col().gap(px(8.)).p(px(8.)).children(search).child(body)),
+            )
     }
 
     fn search_field(&mut self, searching: bool, active: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -254,13 +256,8 @@ impl SettingsPage {
             let (title, place) = (tr(&row.title, cx), tr(section.map_or(&*row.section, |section| &section.title), cx));
             let marked = index == active;
             let glyph = section.map_or("settings-2", |section| section.icon);
-            let words = div()
-                .flex()
-                .min_w_0()
-                .flex_1()
-                .flex_col()
-                .child(div().truncate().child(title.clone()))
-                .child(text(div(), 400, 11., 16.).truncate().text_color(fade(muted, 0.75)).child(place.clone()));
+            let words =
+                div().flex().min_w_0().flex_1().flex_col().child(div().truncate().child(title.clone())).child(text(div(), 400, 11., 16.).truncate().text_color(fade(muted, 0.75)).child(place.clone()));
             let scroll = self.nav.scroll.clone();
             let item = entry(result_id(&row), format!("{title}, {place}").into(), marked, false, None, window, cx).h_auto().min_h(px(40.)).py(px(6.)).child(icon(glyph, 16.)).child(words);
             let item = item

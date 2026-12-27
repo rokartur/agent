@@ -779,6 +779,11 @@ export class Page extends Queries {
     return this.request<string | null>("clipboard", { text });
   }
 
+  /** Copies a file as the system's file manager does, or the picture in it. */
+  copyFile(path: string, as: "file" | "image" = "file") {
+    return this.request("clipboard", { [as]: path });
+  }
+
   async show(route: string) {
     await this.request("page", { page: route });
   }

@@ -10,7 +10,7 @@ import { memoryClipboard } from "./desktop-fixtures";
 import type { Page as NativePage } from "./gpui/page";
 import { fakeTools, removeFakeTools } from "./media-fixtures";
 import { expect, invoke, newHome, readSession, seedIndex, seedSession, test } from "./app";
-import { dragOver, hues, pageCalled, roundOf, wordIn } from "./reading";
+import { dragOver, hues, pageCalled, roundOf, sizeOf, wordIn } from "./reading";
 
 const session = (cwd: string, id: string, updated: number) => ({
   id,
@@ -94,7 +94,6 @@ test("a reply draws code, a table, details and diagrams; dollars stay text with 
   seedIndex(home, [session(home, "t", 1)]);
   seedSession(home, "t", records([prompt("Fix it"), ...turn({ type: "agent_text", text: rich })]));
   const app = await launch(home);
-  await app.browser.contexts()[0]!.grantPermissions(["clipboard-read", "clipboard-write"]);
   const reply = app.page.getByTestId("chat").locator('[data-row="text"]');
 
   await expect(reply.getByRole("button", { name: "Wrap lines" })).toHaveAttribute("aria-pressed", "true");
@@ -166,7 +165,6 @@ test("a web link's menu copies it; a script link opens nothing (CHAT-49, CHAT-50
   seedSession(home, "t", records([prompt("Links"), ...turn({ type: "agent_text", text })]));
   const tools = fakeTools();
   const app = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
-  await app.browser.contexts()[0]!.grantPermissions(["clipboard-read", "clipboard-write"]);
   const reply = app.page.getByTestId("chat").locator('[data-row="text"]');
 
   await reply.getByRole("link", { name: "docs" }).click({ button: "right" });
@@ -295,7 +293,6 @@ test("the selection bar over a reply copies the selection (CHAT-65..67)", async 
     records([prompt("Explain"), ...turn({ type: "agent_text", text: "The cache misses twice." })]),
   );
   const app = await launch(home);
-  await app.browser.contexts()[0]!.grantPermissions(["clipboard-read", "clipboard-write"]);
   await expect(app.page.getByTestId("chat").getByText("The cache misses twice.")).toBeVisible();
   await selectReply(app.page);
   const bar = app.page.getByRole("toolbar", { name: "Selection actions" });
@@ -684,7 +681,6 @@ test("a quote and its comment come back as their chip from a cut and paste, and 
     records([prompt("Explain"), ...turn({ type: "agent_text", text: "The cache misses twice." })]),
   );
   const app = await launch(home);
-  await app.browser.contexts()[0]!.grantPermissions(["clipboard-read", "clipboard-write"]);
   const chat = app.page.getByTestId("chat");
   const composer = chat.getByRole("textbox", { name: "Message" });
   const commented = chat
@@ -1061,7 +1057,7 @@ test("UI-01 UI-02 UI-03 render assistant blocks, stack narrow rows and keep inva
         return { y, width };
       }),
     );
-  const size = page.viewportSize()!;
+  const size = await sizeOf(page);
   for (const width of [size.width, 330]) {
     await page.setViewportSize({ ...size, width });
     await expect.poll(async () => new Set((await parts()).map(({ y }) => y)).size).toBe(width === 330 ? 2 : 1);

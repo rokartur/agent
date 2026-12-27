@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { png } from "./media-fixtures";
 import { chat, dialog, input, openSource, replies, submit } from "./serve-command-fixture";
 import { expect, test } from "./serve-fixture";
 
@@ -87,15 +88,9 @@ test("KEY-07: Option+Up restores this window's steering, queue and numbered imag
   const list = chat(page).getByRole("list", { name: "Queued messages" });
   const done = chat(page).locator('[data-slot="attachment"][data-state="done"]');
   const add = async (name: string) => {
-    const source = await page.evaluate(() => {
-      const canvas = document.createElement("canvas");
-      canvas.width = 10;
-      canvas.height = 10;
-      return canvas.toDataURL("image/png").split(",")[1];
-    });
     await chat(page)
       .locator('input[type="file"]')
-      .setInputFiles({ name, mimeType: "image/png", buffer: Buffer.from(source, "base64") });
+      .setInputFiles({ name, mimeType: "image/png", buffer: png(10, 10, [90, 160, 60]) });
     await expect(done).toHaveCount(1);
   };
   try {
@@ -209,7 +204,6 @@ test("DYN-02 and KEY-01: queued local shell commands require individual review, 
   await expect(review).toContainText("included.txt");
   await expect(review).toContainText("will be included");
   await expect(review).toContainText("Working directory");
-  await run.evaluate((button: HTMLElement) => button.click());
   await expect(review).toBeVisible();
   expect(printed()).toBe("");
   await run.click();
@@ -265,8 +259,12 @@ test("DYN-02: ordinary controls and untrusted form submissions cannot request a 
   } finally {
     await ordinary.disconnect();
   }
-  await input(page).fill("!echo pears");
-  await input(page).evaluate((field: HTMLTextAreaElement) => field.form!.requestSubmit());
+  // The app has no form for a script to submit; what is not exactly the typed command is refused in the same way.
+  await chat(page)
+    .locator('input[type="file"]')
+    .setInputFiles({ name: "pears.md", mimeType: "text/markdown", buffer: Buffer.from("pears") });
+  await expect(chat(page).locator('[data-slot="attachment"][data-state="done"]')).toHaveCount(1);
+  await submit(page, "!echo pears");
   await expect(chat(page).getByRole("alert")).toContainText("Submit the command directly");
   await expect(dialog(page, "Run local command?")).toBeHidden();
   await expect(input(page)).toHaveValue("!echo pears");

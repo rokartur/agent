@@ -51,6 +51,80 @@ export function heard(place: Locator) {
   };
 }
 
+const selection = (field: Locator) => field.page().locator("[data-selection]").filter({ has: field }).last();
+
+/** Where the selection in the message field starts and ends, counted as a page counts letters. */
+export async function selected(field: Locator) {
+  return ((await selection(field).getAttribute("data-selection")) ?? "").split(" ").map(Number);
+}
+
+/** Puts the caret of the message field after `at` letters, by its keys. */
+export async function caretTo(field: Locator, at: number) {
+  const before = [...(await field.inputValue()).slice(0, at)].length;
+  await field.press(process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home");
+  for (let i = 0; i < before; i++) await field.press("ArrowRight");
+  expect(await selected(field)).toEqual([at, at]);
+}
+
+/** Pastes `text` with the keys of a paste, as the system's clipboard has it. */
+export async function paste(field: Locator, text: string) {
+  const page = field.page();
+  await (page as unknown as Native).clipboard(text);
+  await page.keyboard.press("ControlOrMeta+V");
+}
+
+/** The color `place` is drawn in: of what it paints often, the one that differs most from the ground at its corner. */
+export async function inkOf(place: Locator) {
+  const drawn = await picture(place.page());
+  const { x, y, width, height } = (await place.boundingBox())!;
+  const ground = drawn.at(x + 0.25, y + 0.25);
+  const far = (color: readonly number[]) => color.reduce((sum, part, i) => sum + Math.abs(part - ground[i]!), 0);
+  const often = drawn.colors([x, y, width, height]).filter(([, count]) => count >= 4);
+  return often.reduce((most, [color]) => (far(color) > far(most) ? color : most), ground).join(", ");
+}
+
+/** Waits until `place` moves no more. */
+export async function still(place: Locator) {
+  let last = "";
+  await expect
+    .poll(
+      async () => {
+        const before = last;
+        last = JSON.stringify(await place.boundingBox());
+        return last === before;
+      },
+      { intervals: [60] },
+    )
+    .toBe(true);
+}
+
+/** The text that is selected in the thread or a panel. */
+export const chosen = async (page: Page) => (await (page as unknown as Native).request<string>("selected")).trim();
+
+/** What the app put on its clipboard since the last look at it, `""` when nothing. */
+export async function copies(page: Page) {
+  const native = page as unknown as Native;
+  await native.clipboard("");
+  return async () => ((await native.clipboard()) ?? "").trim();
+}
+
+/** The width and height of the picture on the app's clipboard. */
+export const copiedPicture = (page: Page) => (page as unknown as Native).request<[number, number] | null>("picture");
+
+/** Turns the wheel over `place` by whole lines. */
+export const wheelLines = (place: Locator, lines: number) => place.dispatchEvent("wheel", { deltaY: lines, deltaMode: 1 });
+
+/** A line of the thread, as its wheel counts them. */
+export const LINE = 24;
+/** A line of the message field. */
+export const FIELD_LINE = 22.75;
+
+/** How large the window's inside is. */
+export const sizeOf = (page: Page) => page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+
+/** The number on the app's icon in the Dock. */
+export const badge = (page: Page) => (page as unknown as Native).request<number>("badge");
+
 /** The hues, in twelfths of the circle, `place` is written in beside its greys. */
 export async function hues(place: Locator) {
   const drawn = await picture(place.page());

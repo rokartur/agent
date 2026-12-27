@@ -26,9 +26,9 @@ use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::popover::{Align, Popover, closes};
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::switch::Switch;
+use crate::ui::kit::tabular;
 use crate::ui::kit::textarea::Textarea;
 use crate::ui::kit::tooltip::Tooltip;
-use crate::ui::kit::tabular;
 
 /// What a row asks of the page.
 #[derive(Clone, Debug)]
@@ -275,14 +275,7 @@ fn overridden_by(entries: &[Override], field: &SettingField, act: Act, close: Cl
                 Some(path) => Tooltip::text(path.clone()).on(open),
                 None => open,
             };
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .px(px(8.))
-                .py(px(4.))
-                .child(div().flex().min_w_0().flex_1().child(open))
-                .child(div().max_w(px(128.)).truncate().child(entry.value.clone()))
+            div().flex().items_center().gap(px(12.)).px(px(8.)).py(px(4.)).child(div().flex().min_w_0().flex_1().child(open)).child(div().max_w(px(128.)).truncate().child(entry.value.clone()))
         })
         .collect();
     div().child(head).child(text(div(), 400, 14., 20.).mt(px(2.)).text_color(muted).children(rows))
@@ -308,7 +301,8 @@ fn host_status(host: &HostField, cx: &App) -> AnyElement {
 /// A switch or a choice the computers hold different values of: nothing is chosen until one is chosen for all.
 fn mixed_select(field: &SettingField, title: SharedString, set: Rc<dyn Fn(Option<Value>, &mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     let switch = field.kind == FieldKind::Switch;
-    let choices = if switch { vec![Choice::new("true", tr("On", cx)), Choice::new("false", tr("Off", cx))] } else { field.choices.iter().map(|choice| Choice::new(choice.clone(), choice.clone())).collect() };
+    let choices =
+        if switch { vec![Choice::new("true", tr("On", cx)), Choice::new("false", tr("Off", cx))] } else { field.choices.iter().map(|choice| Choice::new(choice.clone(), choice.clone())).collect() };
     let change = move |value: &SharedString, window: &mut Window, cx: &mut App| set(Some(if switch { (*value == "true").into() } else { value.to_string().into() }), window, cx);
     native_select("mixed", title, "", choices, change, window, cx).placeholder(tr("Mixed", cx)).disabled(field.locked)
 }
@@ -400,7 +394,13 @@ impl RenderOnce for TextRow {
         // A reset or a write elsewhere changes what is stored; the field shows it.
         let moved = draft.read(cx).stored != stored;
         draft.update(cx, |draft, _| (draft.stored, draft.row) = (stored.clone(), (field.clone(), act)));
-        let placeholder = if mixed { tr("Mixed", cx) } else if numeric { field.value.to_string().into() } else { SharedString::default() };
+        let placeholder = if mixed {
+            tr("Mixed", cx)
+        } else if numeric {
+            field.value.to_string().into()
+        } else {
+            SharedString::default()
+        };
         let hidden = environment && input.read(cx).value() != stored;
         input.update(cx, |input, cx| {
             if moved {

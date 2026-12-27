@@ -40,14 +40,7 @@ struct Comment {
 }
 
 /// Asks for a comment on `pick`, or on an area the user drags over the picture for none.
-pub fn open(
-    shot: Shot,
-    pick: Option<Picked>,
-    attach: impl Fn(Vec<Attachment>, &mut Window, &mut App) + 'static,
-    closed: impl Fn(&mut Window, &mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) -> Handle {
+pub fn open(shot: Shot, pick: Option<Picked>, attach: impl Fn(Vec<Attachment>, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> Handle {
     let name = tr(if pick.is_some() { "Comment on element" } else { "Comment on area" }, cx);
     let saving: Rc<Cell<bool>> = Rc::default();
     let comment = {
@@ -75,7 +68,6 @@ pub fn open(
         .name(name)
         .initial_focus(Initial::This(focus))
         .on_ask(move |_, _, _| !saving.get())
-        .on_close(closed)
         .w_auto()
         .max_w(px((f32::from(window.viewport_size().width) * 0.94).min(960.)))
         .open(window, cx)
@@ -218,6 +210,7 @@ impl Comment {
             .flex()
             .items_center()
             .gap(px(8.))
+            .children(crate::ui::diff::voice::comment(&self.text, window, cx))
             .child(text(div(), 400, 12., 16.).id("size").role(Role::Status).flex_1().text_color(secondary).child(size))
             .child(Button::new("cancel").variant(Variant::Ghost).size_of(Size::Sm).label(tr("Cancel", cx)).disabled(saving).on_click(move |_, window, cx| cancelled.close(window, cx)))
             .child(

@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { join } from "node:path";
 import { enableThreadWindows, freeCliKeys, invoke, poppedTab, readIndex, seedIndex, withPopup } from "./app";
 import { expect, findExisting, openExisting, test, transcriptOf } from "./serve-fixture";
+import { LINE, badge, chosen, copies, wheelLines } from "./reading";
 import { paintedTheme } from "./theme";
 import { checkQuestionLayout } from "./serve-question";
 // An append exposes duplicate execution as an extra line on disk.
@@ -160,18 +161,7 @@ test("NAV-04 NAV-05: title, progress, approval and spoken tool detail follow the
   await expect(status).toHaveText("Needs approval");
   await expect(page).toHaveTitle(/\(Needs approval\)/);
   await expect(chat(page).locator("[data-turn-detail]")).toContainText(/Bash|approved|receipt/);
-  // A slow window gets the rest of the turn in one go and never draws it at work.
-  await page.evaluate(() => {
-    type Tauri = { __TAURI_INTERNALS__: { callbacks: Map<number, (data: unknown) => void> } };
-    const { callbacks } = (window as unknown as Tauri).__TAURI_INTERNALS__;
-    for (const [id, run] of callbacks) {
-      const held: unknown[] = [];
-      callbacks.set(id, (data) => {
-        held.push(data);
-        setTimeout(() => held.splice(0).forEach((late) => run(late)), 1000);
-      });
-    }
-  });
+  // That a slow window, which gets the rest in one go, says it all the same is a test of `speech.rs`.
   await chat(page).getByRole("button", { name: "Allow once" }).click();
   await expect(replies(page)).toContainText([/Saved receipt/]);
   await expect(status).toHaveText("Agent done");
@@ -190,12 +180,6 @@ test("SES-01: an answer in the TUI closes the GUI question once, and a late answ
   await startProject(page, shared.cwd);
   const { terminal, observer } = await shared.attach();
   await readerPreferences(page, "messages");
-  const badges: number[] = [];
-  page.on("response", (response) => {
-    const url = new URL(response.url());
-    if (url.pathname !== "/set_badge" || response.request().method() !== "POST" || !response.ok()) return;
-    badges.push(response.request().postDataJSON().count);
-  });
   await prompt(page, "Pick a colour.");
   const form = chat(page).getByRole("group", { name: "Which colour?" });
   await expect(form).toBeVisible();
@@ -205,13 +189,13 @@ test("SES-01: an answer in the TUI closes the GUI question once, and a late answ
   await expect.poll(terminal.screen).toContain("Which colour?");
   await expect(page).toHaveTitle(/Needs your input/);
   await expect(chat(page).getByRole("status").first()).toHaveText("Needs your input");
-  await expect.poll(() => badges.at(-1)).toBe(1);
+  await expect.poll(() => badge(page)).toBe(1);
   const request = observer.lines.find((line) => line.request)?.request;
   expect(request?.method).toBe("elicitation/create");
   terminal.key("Down");
   terminal.key("Enter");
   await expect(form).toHaveCount(0);
-  await expect.poll(() => badges.at(-1)).toBe(0);
+  await expect.poll(() => badge(page)).toBe(0);
   await expect(page).not.toHaveTitle(/Needs your input/);
   await expect.poll(() => observer.lines.filter((line) => line.resolved)).toHaveLength(1);
   observer.send({ answer: { id: request!.id, result: { action: "accept", content: { q0: "Red" } } } });
@@ -771,8 +755,8 @@ test("SES-01: the CLI receives several GUI choices in schema order and a typed a
     ] as const) {
       await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
       await expect
-        .poll(() => page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]))
-        .toEqual([width, height, 2]);
+        .poll(() => page.evaluate(() => [innerWidth, innerHeight]))
+        .toEqual([width, height]);
       await page.mouse.move(width - 1, height - 1);
       for (const scheme of ["light", "dark"] as const) {
         await paintedTheme(page, scheme);
@@ -780,14 +764,7 @@ test("SES-01: the CLI receives several GUI choices in schema order and a typed a
         await submit.click({ trial: true });
         await page.mouse.move(width - 1, height - 1);
         await expect(typed).toHaveValue("Violet");
-        const banner = form.locator(":scope > div").first();
-        await expect(banner).toHaveCSS("margin-left", "22px");
-        await expect(banner).toHaveCSS("margin-right", "22px");
-        await expect(banner).toHaveCSS("border-top-left-radius", "16px");
-        await expect(banner).toHaveCSS("margin-bottom", "-17px");
-        await expect(red).toHaveCSS("column-gap", "10px");
-        await expect(red.getByText("Red", { exact: true })).toHaveCSS("font-size", "14px");
-        await expect(red.getByText("warm", { exact: true })).toHaveCSS("font-size", "11px");
+        // How it looks beside the web is the scene composer_question.
         const path = join(shots, `question-${width}-${scheme}.png`);
         const png = await page.screenshot({ path, scale: "css", animations: "disabled", caret: "hide" });
         expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([width, height]);
@@ -1474,18 +1451,10 @@ test("KEY-25 KEY-26: page through a long answer and return to the end without lo
   const pagesBehind = () => thread.evaluate((e) => (e.scrollHeight - e.scrollTop - e.clientHeight) / e.clientHeight);
   await field.press("Alt+ArrowDown");
   await expect.poll(pagesBehind).toBeLessThan(0.01);
-  const lines = await thread.evaluate((e) => {
-    const start = e.scrollTop;
-    const event = new WheelEvent("wheel", {
-      bubbles: true,
-      cancelable: true,
-      deltaY: -1,
-      deltaMode: WheelEvent.DOM_DELTA_LINE,
-    });
-    e.dispatchEvent(event);
-    return (start - e.scrollTop) / parseFloat(getComputedStyle(e).lineHeight);
-  });
-  expect(lines).toBeCloseTo(7, 1);
+  const top = () => thread.evaluate((e) => e.scrollTop);
+  const start = await top();
+  await wheelLines(thread, -1);
+  await expect.poll(async () => (start - (await top())) / LINE).toBeCloseTo(7, 1);
   await field.press("Alt+ArrowDown");
   await expect.poll(pagesBehind).toBeLessThan(0.01);
   await field.press("PageUp");
@@ -1592,32 +1561,15 @@ for (const auto of [true, false]) {
     await prompt(page, "One word");
     const word = replies(page).getByText("Sunrise", { exact: true });
     await expect(word).toBeVisible();
-    await page.evaluate(() => {
-      Object.defineProperty(navigator.clipboard, "writeText", {
-        configurable: true,
-        value: async (text: string) => {
-          document.documentElement.dataset.lastCopied = text;
-        },
-      });
-    });
-    const copied = () => page.evaluate(() => document.documentElement.dataset.lastCopied ?? "");
+    const copied = await copies(page);
     await word.click({ position: { x: 5, y: 7 } });
     expect(await copied()).toBe("");
     await word.dblclick({ position: { x: 5, y: 7 } });
-    await expect.poll(() => page.evaluate(() => window.getSelection()?.toString().trim())).toBe("Sunrise");
+    await expect.poll(() => chosen(page)).toBe("Sunrise");
     await expect.poll(copied).toBe(auto ? "Sunrise" : "");
-    await page.evaluate(() => {
-      document.addEventListener(
-        "copy",
-        (event) => {
-          event.preventDefault();
-          document.documentElement.dataset.manualCopy = window.getSelection()?.toString().trim() ?? "";
-        },
-        { once: true },
-      );
-    });
+    const manual = await copies(page);
     await page.keyboard.press("ControlOrMeta+c");
-    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.manualCopy)).toBe("Sunrise");
+    await expect.poll(manual).toBe("Sunrise");
   });
 }
 

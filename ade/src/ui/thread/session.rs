@@ -146,18 +146,21 @@ fn transferred(session: &SessionInfo) -> bool {
     move_block(session).is_some() || session.transfer.as_ref().and_then(|transfer| transfer.max_mode.as_deref()).is_some_and(|mode| !mode.is_empty())
 }
 
-/// An unseen live region: VoiceOver reads `words` when this node appears, without moving the focus.
-fn live_region(id: &'static str, count: usize, words: SharedString) -> impl IntoElement {
-    let said = words.to_string();
-    // The end to end tests read these words as a page's text, which nothing here draws.
-    let told = canvas(
+/// The end to end tests read words that are only said as a page's text, which nothing draws.
+pub fn undrawn(words: String) -> impl IntoElement {
+    canvas(
         move |bounds, window, _| {
             if window.is_inspected() {
-                window.inspects_part(InspectedPart { text: Some(said), bounds, ..Default::default() }, |_| {});
+                window.inspects_part(InspectedPart { text: Some(words), bounds, ..Default::default() }, |_| {});
             }
         },
         |_, _, _, _| {},
-    );
+    )
+}
+
+/// An unseen live region: VoiceOver reads `words` when this node appears, without moving the focus.
+fn live_region(id: &'static str, count: usize, words: SharedString) -> impl IntoElement {
+    let told = undrawn(words.to_string());
     // The turn's status is one for a page's reader too; what its details say is only said.
     let role = if id == "said" { Role::Status } else { Role::Label };
     let region = div().id((id, count)).data(id, "").role(role).absolute().size_0().a11y_synthetic_children(move |builder| {
@@ -1087,8 +1090,8 @@ impl Thread {
                     toast_stack::show(Toast::warning("Select text in a response to cite it."), window, cx);
                 }
             }
-            "thread::ScrollUp" => transcript.update(cx, |transcript, cx| transcript.scroll_lines(-1., window, cx)),
-            "thread::ScrollDown" => transcript.update(cx, |transcript, cx| transcript.scroll_lines(1., window, cx)),
+            "thread::ScrollUp" => transcript.update(cx, |transcript, cx| transcript.scroll_lines(-1., cx)),
+            "thread::ScrollDown" => transcript.update(cx, |transcript, cx| transcript.scroll_lines(1., cx)),
             "thread::ScrollToTop" => transcript.update(cx, |transcript, cx| transcript.to_start(cx)),
             "thread::ScrollToBottom" => transcript.update(cx, |transcript, cx| transcript.to_end(cx)),
             _ if self.composer.is_some() => self.wish(Wish::Command(command.clone()), cx),
@@ -1197,6 +1200,9 @@ impl TabContent for Thread {
     fn show(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.visible = shown;
         self.transcript.update(cx, |transcript, cx| transcript.show(shown, cx));
+        if let Some((_, terminal)) = &self.agent {
+            terminal.update(cx, |terminal, cx| terminal.show(shown, window, cx));
+        }
         if shown {
             self.follow(window, cx);
         }
@@ -1500,7 +1506,9 @@ impl Thread {
         let name = format!("agent-{}-{}", self.view, self.generation);
         if self.agent.as_ref().is_none_or(|(shown, _)| *shown != name) {
             let agent = AgentView { session: self.id.clone(), cwd: self.info.as_ref().map(|info| info.cwd.clone()), resume: claude.then(|| act(true)), restart: act(false) };
-            self.agent = Some((name.clone(), cx.new(|cx| Terminal::agent(name, agent, window, cx))));
+            let terminal = cx.new(|cx| Terminal::agent(name.clone(), agent, window, cx));
+            terminal.update(cx, |terminal, cx| terminal.show(self.visible, window, cx));
+            self.agent = Some((name, terminal));
         }
         let shown = self.agent.as_ref().map(|(_, terminal)| terminal.clone())?;
         let problem = (!self.problem.is_empty()).then(|| div().id("problem").role(Role::Alert).child(self.problem.clone()));

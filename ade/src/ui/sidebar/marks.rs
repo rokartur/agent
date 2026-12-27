@@ -95,7 +95,7 @@ pub fn status_glyph(status: Status, cx: &App) -> Stateful<Div> {
         Status::Idle => ring(look.text_muted),
         Status::Asleep => icon("moon", 14.).into_any_element(),
     };
-    sign(tr(status_label(status), cx)).data("status", status_name(status)).text_color(look.text_muted).child(glyph)
+    sign(tr(status_label(status), cx)).data("class", "sb-glyph").data("status", status_name(status)).text_color(look.text_muted).child(glyph)
 }
 
 /// `.sb-spinner`: a ring of 12 px whose top side is dark, 800 ms a turn.
@@ -203,8 +203,14 @@ pub fn project_mark(label: &str, own: Option<&str>, scratch: bool, cx: &App) -> 
     }
     let (light, dark) = PROJECT_COLORS[identity::color(label)];
     let color = css(if look.dark { dark } else { light });
-    // The web squeezes the letters to 6 px each; here each stands in the middle of its 6 px.
-    let letters = identity::monogram(label).chars().map(|letter| div().flex().flex_none().justify_center().w(px(6.)).child(letter.to_string())).collect::<Vec<_>>();
+    // The web squeezes the letters to 6 px each; here each stands in the middle of its 6 px. Our copy of the font has no
+    // bold, which the browser makes up for by drawing the letters a third of a pixel wider.
+    let letters = identity::monogram(label).chars().map(|letter| {
+        let letter = letter.to_string();
+        let again = div().absolute().top_0().left(px(0.34)).right(px(-0.34)).flex().justify_center().child(letter.clone());
+        div().relative().flex().flex_none().justify_center().w(px(6.)).child(letter).child(again)
+    });
+    let letters = letters.collect::<Vec<_>>();
     let letters = div().flex().items_center().font_family(mono_family(cx)).font_weight(FontWeight::BOLD).text_size(px(8.25)).line_height(px(11.)).children(letters);
     tile.bg(fade(color, 0.14)).text_color(color).child(letters)
 }

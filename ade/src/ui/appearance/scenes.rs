@@ -376,13 +376,8 @@ fn moon(half: f64) -> Light {
 fn dunes(half: f64) -> Light {
     // From the farthest to the nearest: where the top is, how wide and tall the dune, how far its crest swings, and how
     // light it is.
-    const DUNES: [[f64; 6]; 5] = [
-        [-0.35, 0.52, 0.9, 0.1, 0.5, 0.34],
-        [0.72, 0.47, 0.62, 0.18, -0.55, 0.5],
-        [-0.78, 0.56, 0.55, 0.22, 0.7, 0.72],
-        [0.5, 0.68, 0.8, 0.24, 0.62, 0.95],
-        [-0.4, 0.86, 0.75, 0.2, 0.8, 1.1],
-    ];
+    const DUNES: [[f64; 6]; 5] =
+        [[-0.35, 0.52, 0.9, 0.1, 0.5, 0.34], [0.72, 0.47, 0.62, 0.18, -0.55, 0.5], [-0.78, 0.56, 0.55, 0.22, 0.7, 0.72], [0.5, 0.68, 0.8, 0.24, 0.62, 0.95], [-0.4, 0.86, 0.75, 0.2, 0.8, 1.1]];
     let sun_x = -half * 0.62;
     Box::new(move |x, y| {
         let far = (x - sun_x).hypot(y - 0.22);
@@ -412,11 +407,8 @@ fn dunes(half: f64) -> Light {
 fn peaks(half: f64) -> Light {
     // Ranges one behind the other: each is dark at its ridge and sinks into the mist that lies before the next. Where
     // it stands, how tall and wide it is, the row of its noise, how light its rock and its mist are.
-    const RANGES: [[f64; 6]; 4] =
-        [[0.56, 0.24, 1.9, 3.4, 0.2, 0.46], [0.68, 0.3, 1.5, 12.9, 0.11, 0.36], [0.82, 0.36, 1.15, 7.1, 0.045, 0.24], [1., 0.4, 0.9, 21.7, 0., 0.09]];
-    let ridges = RANGES.map(|[base, tall, wide, row, ..]| {
-        once(move |x| base - tall * (crests(x * wide + row * 5.1, 6, row).powf(1.7) - 0.3) * (0.7 + 0.6 * step(0.1, 0.9, x.abs() / half)))
-    });
+    const RANGES: [[f64; 6]; 4] = [[0.56, 0.24, 1.9, 3.4, 0.2, 0.46], [0.68, 0.3, 1.5, 12.9, 0.11, 0.36], [0.82, 0.36, 1.15, 7.1, 0.045, 0.24], [1., 0.4, 0.9, 21.7, 0., 0.09]];
+    let ridges = RANGES.map(|[base, tall, wide, row, ..]| once(move |x| base - tall * (crests(x * wide + row * 5.1, 6, row).powf(1.7) - 0.3) * (0.7 + 0.6 * step(0.1, 0.9, x.abs() / half))));
     let (moon_x, moon_y) = (half * 0.66, 0.27);
     Box::new(move |x, y| {
         let far = (x - moon_x).hypot(y - moon_y);
@@ -448,10 +440,7 @@ fn sea(half: f64) -> Light {
                 return 1.25 - 0.55 * step(0.5, 0.7, cloud(x * 13., y * 13., 3));
             }
             let strata = step(0.5, 0.78, cloud(x * 1.5 + 6., y * 13., 4));
-            return 0.55 * (-(far - 0.115) / 0.06).exp()
-                + 0.16 * (-(far - 0.115) / 0.26).exp()
-                + strata * (0.1 + 0.5 * (-far / 0.34).exp()) * step(0.1, 0.5, y)
-                + 0.12 * ((y - line) / 0.05).exp()
+            return 0.55 * (-(far - 0.115) / 0.06).exp() + 0.16 * (-(far - 0.115) / 0.26).exp() + strata * (0.1 + 0.5 * (-far / 0.34).exp()) * step(0.1, 0.5, y) + 0.12 * ((y - line) / 0.05).exp()
                 - 0.03;
         }
         let deep = y - line;

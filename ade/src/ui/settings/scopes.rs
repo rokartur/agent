@@ -13,15 +13,16 @@ use gpui_kit::{AnyElement, App, Context, Div, FontWeight, Role, SharedString, Su
 use serde_json::Value;
 
 use super::hosts::{
-    ALL_HOSTS, Host, HostField, HostPage, ProjectGroup, Read, Step, THIS_DEVICE, Target, checkout_scope, field_of, host_projects, host_scope, merge_pages, plan, project_scope, scope_targets, target_name,
+    ALL_HOSTS, Host, HostField, HostPage, ProjectGroup, Read, Step, THIS_DEVICE, Target, checkout_scope, field_of, host_projects, host_scope, merge_pages, plan, project_scope, scope_targets,
+    target_name,
 };
 use super::layout::{Frame, link, native_select, waiting};
 use super::{SettingsPage, folder_name};
+use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::kit::select::Choice;
-use crate::host;
 
 /// What became of a change on one computer; an empty reason is that it was made.
 #[derive(Clone, Debug, PartialEq)]
@@ -74,7 +75,14 @@ impl SettingsPage {
         let at = (target.host.id.clone(), target.project.clone());
         let (held, _) = self.picked.asked.entry(at.clone()).or_insert_with(|| {
             let name = key(&at.0, &at.1);
-            let held = query::query(name, move |app| { let (id, project) = at.clone(); async move { linked_hosts_settings(app.state(), id, project).await } }, cx);
+            let held = query::query(
+                name,
+                move |app| {
+                    let (id, project) = at.clone();
+                    async move { linked_hosts_settings(app.state(), id, project).await }
+                },
+                cx,
+            );
             let watch = query::watch(&held, cx);
             (held, watch)
         });
@@ -99,7 +107,11 @@ impl SettingsPage {
             _ => THIS_DEVICE.into(),
         };
         let reads = (!targets.is_empty()).then(|| {
-            if of_projects { targets.iter().map(|target| self.host_read(target, cx)).collect() } else { devices.into_iter().filter(|read| targets.iter().any(|target| target.host.id == read.target.host.id)).collect::<Vec<_>>() }
+            if of_projects {
+                targets.iter().map(|target| self.host_read(target, cx)).collect()
+            } else {
+                devices.into_iter().filter(|read| targets.iter().any(|target| target.host.id == read.target.host.id)).collect::<Vec<_>>()
+            }
         });
         let outcomes = self.picked.report.as_ref().filter(|(scope, _)| *scope == value).map(|(_, outcomes)| outcomes.clone()).unwrap_or_default();
         Some(Scopes { value, hosts, projects, pages: reads.as_deref().map(merge_pages).unwrap_or_default(), reads, outcomes })

@@ -74,27 +74,51 @@ fn order(window: &mut Window, cx: &mut App) -> AnyElement {
     let keys = repositories(hints.data(cx).map(|hints| &**hints), &prefs.grouping_overrides);
 
     let title = tr("Project grouping", cx);
-    let select = native_select("grouping", title.clone(), value_of(&GROUPINGS, prefs.grouping), choices(&GROUPINGS, cx), |value, _, cx| {
-        if let Some(grouping) = named(&GROUPINGS, value) {
-            prefs::set(key::GROUPING, grouping, cx);
-        }
-    }, window, cx);
+    let select = native_select(
+        "grouping",
+        title.clone(),
+        value_of(&GROUPINGS, prefs.grouping),
+        choices(&GROUPINGS, cx),
+        |value, _, cx| {
+            if let Some(grouping) = named(&GROUPINGS, value) {
+                prefs::set(key::GROUPING, grouping, cx);
+            }
+        },
+        window,
+        cx,
+    );
     let grouping = Row::new(title).beside().description(tr("Combine matching repositories across environments.", cx)).control(select).into_any_element();
 
     let title = tr("Project order", cx);
-    let select = native_select("project order", title.clone(), value_of(&PROJECT_SORTS, prefs.project_sort), choices(&PROJECT_SORTS, cx), |value, _, cx| {
-        if let Some(sort) = named(&PROJECT_SORTS, value) {
-            prefs::set(key::PROJECT_SORT, sort, cx);
-        }
-    }, window, cx);
+    let select = native_select(
+        "project order",
+        title.clone(),
+        value_of(&PROJECT_SORTS, prefs.project_sort),
+        choices(&PROJECT_SORTS, cx),
+        |value, _, cx| {
+            if let Some(sort) = named(&PROJECT_SORTS, value) {
+                prefs::set(key::PROJECT_SORT, sort, cx);
+            }
+        },
+        window,
+        cx,
+    );
     let projects = Row::new(title).beside().description(tr("In Manual order, drag project folders in the sidebar.", cx)).control(select).into_any_element();
 
     let title = tr("Thread order", cx);
-    let select = native_select("thread order", title.clone(), value_of(&THREAD_SORTS, prefs.thread_sort), choices(&THREAD_SORTS, cx), |value, _, cx| {
-        if let Some(sort) = named(&THREAD_SORTS, value) {
-            prefs::set(key::THREAD_SORT, sort, cx);
-        }
-    }, window, cx);
+    let select = native_select(
+        "thread order",
+        title.clone(),
+        value_of(&THREAD_SORTS, prefs.thread_sort),
+        choices(&THREAD_SORTS, cx),
+        |value, _, cx| {
+            if let Some(sort) = named(&THREAD_SORTS, value) {
+                prefs::set(key::THREAD_SORT, sort, cx);
+            }
+        },
+        window,
+        cx,
+    );
     let threads = Row::new(title).beside().control(select).into_any_element();
 
     if keys.is_empty() {
@@ -129,11 +153,19 @@ fn own(keys: &[String], overrides: &BTreeMap<String, Grouping>, window: &mut Win
             let id: SharedString = format!("grouping {repository}").into();
             let mut choices = choices(&GROUPINGS, cx);
             choices.insert(0, Choice::new(INHERIT, tr("Use global grouping", cx)));
-            let select = native_select(id, repository.clone(), now, choices, move |value, _, cx| {
-                if let Some(next) = overriding(&prefs::prefs(cx).grouping_overrides, &of, value) {
-                    prefs::set(key::GROUPING_OVERRIDES, next, cx);
-                }
-            }, window, cx);
+            let select = native_select(
+                id,
+                repository.clone(),
+                now,
+                choices,
+                move |value, _, cx| {
+                    if let Some(next) = overriding(&prefs::prefs(cx).grouping_overrides, &of, value) {
+                        prefs::set(key::GROUPING_OVERRIDES, next, cx);
+                    }
+                },
+                window,
+                cx,
+            );
             Row::new(repository.clone()).beside().description(words.clone()).control(select).into_any_element()
         })
         .collect();
@@ -148,7 +180,8 @@ mod tests {
 
     #[test]
     fn repositories_are_those_of_projects_and_those_with_an_override() {
-        let hints = json!({ "a": { "key": "github.com/o/two", "relative": "" }, "b": { "key": "github.com/o/one", "relative": "x" }, "c": { "key": "two/parts" }, "d": null, "e": { "key": "a/b/c d" } });
+        let hints =
+            json!({ "a": { "key": "github.com/o/two", "relative": "" }, "b": { "key": "github.com/o/one", "relative": "x" }, "c": { "key": "two/parts" }, "d": null, "e": { "key": "a/b/c d" } });
         let overrides = BTreeMap::from([("gitlab.com/g/s/three".to_string(), Grouping::Separate), ("github.com/o/one".to_string(), Grouping::Separate)]);
         assert_eq!(repositories(Some(&hints), &overrides), ["github.com/o/one", "github.com/o/two", "gitlab.com/g/s/three"]);
         assert!(repositories(None, &BTreeMap::new()).is_empty());

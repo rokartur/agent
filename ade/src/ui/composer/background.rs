@@ -81,7 +81,9 @@ pub fn read(id: &str, cx: &App) -> Task<Result<Vec<Row>, String>> {
 
 pub enum BackgroundEvent {
     /// The field has the keyboard again when `restore`.
-    Closed { restore: bool },
+    Closed {
+        restore: bool,
+    },
     Open(Panel),
     Stop(String),
 }

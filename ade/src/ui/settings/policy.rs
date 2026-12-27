@@ -8,7 +8,8 @@ use std::ops::Range;
 use ade_host::settings::{ManagedPolicy, managed_policy};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, HighlightStyle, InspectorElementId, LayoutId, Pixels, Role, SharedString, StyledText, UnderlineStyle, Window, div, point, px,
+    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, HighlightStyle, InspectorElementId, LayoutId, Pixels, Role, SharedString, StyledText, UnderlineStyle, Window, div,
+    point, px,
 };
 
 use crate::i18n::{tr, tr_with};

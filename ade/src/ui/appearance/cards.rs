@@ -73,7 +73,16 @@ impl Cards {
     pub fn new(window: &mut Window, cx: &mut Context<AppearancePage>) -> Cards {
         let group = cx.focus_handle();
         let left = cx.on_focus_out(&group, window, |page, _, _, cx| page.try_on(None, cx));
-        Cards { group, themes: HashMap::new(), scenes: (0..=Scene::ALL.len()).map(|_| cx.focus_handle()).collect(), keep: cx.focus_handle(), delete: cx.focus_handle(), confirming: None, problem: SharedString::default(), _left: left }
+        Cards {
+            group,
+            themes: HashMap::new(),
+            scenes: (0..=Scene::ALL.len()).map(|_| cx.focus_handle()).collect(),
+            keep: cx.focus_handle(),
+            delete: cx.focus_handle(),
+            confirming: None,
+            problem: SharedString::default(),
+            _left: left,
+        }
     }
 }
 
@@ -116,11 +125,23 @@ impl AppearancePage {
             .enumerate()
             .map(|(at, theme)| {
                 let checked = theme.id == current;
-                let kind = if theme.builtin { "Built in".into() } else if theme.published { tr("Published", cx) } else { "Yours".into() };
+                let kind = if theme.builtin {
+                    "Built in".into()
+                } else if theme.published {
+                    tr("Published", cx)
+                } else {
+                    "Yours".into()
+                };
                 let (handle, all, step) = (handles[at].clone(), handles.clone(), at);
                 let (hovered, id, name) = (theme.id.clone(), theme.id.clone(), theme.name.clone());
                 let look = look(cx);
-                let words = div().flex().flex_col().gap(px(2.)).min_w_0().child(text(div(), 500, 14., 20.).child(theme.name.clone())).child(text(div(), 400, 12., 16.).text_color(look.text_secondary).child(kind.clone()));
+                let words = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .min_w_0()
+                    .child(text(div(), 500, 14., 20.).child(theme.name.clone()))
+                    .child(text(div(), 400, 12., 16.).text_color(look.text_secondary).child(kind.clone()));
                 card(("theme", at), &handle, checked, at == stop, format!("{} {kind}", theme.name).into(), 10., window, cx)
                     .data("class", "appearance-theme")
                     .data("theme-id", &theme.id)
@@ -181,7 +202,10 @@ impl AppearancePage {
         let (id, name) = (theme.id.clone(), theme.name.clone());
         let edited = id.clone();
         let mut row = row
-            .child(small("edit", Variant::Secondary, if theme.own() { "Edit…" } else { "Customize…" }.into()).on_click(cx.listener(move |page, _, window, cx| page.edit(Some(edited.clone()), window, cx))))
+            .child(
+                small("edit", Variant::Secondary, if theme.own() { "Edit…" } else { "Customize…" }.into())
+                    .on_click(cx.listener(move |page, _, window, cx| page.edit(Some(edited.clone()), window, cx))),
+            )
             .child(small("duplicate", Variant::Ghost, "Duplicate".into()).on_click(cx.listener({
                 let (id, name) = (id.clone(), name.clone());
                 move |page, _, _, cx| {

@@ -64,15 +64,17 @@ impl Sidebar {
         let key = self.undo.as_ref().map_or(0, |last| last.key + 1);
         let gone = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(LASTS).await;
-            let _ = this.update(cx, |sidebar, cx| sidebar.forget_undo(key, cx));
+            let _ = this.update_in(cx, |sidebar, window, cx| sidebar.forget_undo(key, window, cx));
         });
+        keys::offer_undo(window, undo.revert.is_some(), cx);
         self.undo = Some(Offered { undo, key, busy: false, error: None, _gone: gone });
         cx.notify();
     }
 
-    fn forget_undo(&mut self, key: usize, cx: &mut Context<Self>) {
+    fn forget_undo(&mut self, key: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.undo.as_ref().is_some_and(|undo| undo.key == key) {
             self.undo = None;
+            keys::offer_undo(window, false, cx);
             cx.notify();
         }
     }
@@ -81,6 +83,7 @@ impl Sidebar {
     pub fn undo_last(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(revert) = self.undo.as_ref().and_then(|offered| offered.undo.revert.clone()) else { return false };
         self.undo = None;
+        keys::offer_undo(window, false, cx);
         cx.notify();
         let reverted = revert(window, cx);
         cx.spawn_in(window, async move |this, cx| {
@@ -106,10 +109,10 @@ impl Sidebar {
         let reverted = revert(window, cx);
         cx.spawn_in(window, async move |this, cx| {
             let reverted = reverted.await;
-            let _ = this.update(cx, |sidebar, cx| {
+            let _ = this.update_in(cx, |sidebar, window, cx| {
                 match reverted {
                     Ok(()) => {
-                        sidebar.forget_undo(key, cx);
+                        sidebar.forget_undo(key, window, cx);
                         sidebar.reverted(cx);
                     }
                     Err(error) => {

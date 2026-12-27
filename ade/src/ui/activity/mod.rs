@@ -1,7 +1,7 @@
 //! The Activity page: what every session did lately, one entry each, with its last reply beside the list
 //! (`activity-page.tsx`), and the notices of sessions in the background (`session-notifications.ts`).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use ade_core::activity::{Entry, Kind};
@@ -27,10 +27,6 @@ use super::nav::{self, Go};
 use crate::host;
 use crate::look::{fade, look, text};
 use crate::query::{self, Held};
-
-mod notices;
-
-pub use notices::Notices;
 
 /// Below this width the list and the reply show one at a time, Tailwind's `md`.
 const SPLIT: f32 = 768.;
@@ -570,7 +566,6 @@ impl Render for ActivityPage {
 }
 
 /// How a session waits, by its id: what tells one alert from the next.
-type Waiting = BTreeMap<String, String>;
 
 #[cfg(test)]
 mod tests {

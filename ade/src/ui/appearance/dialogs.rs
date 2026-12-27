@@ -76,14 +76,26 @@ impl Importing {
                     cx.notify();
                 }
             }),
-            cx.subscribe(&query, |this, _, event: &InputEvent, cx| {
-                match event {
-                    InputEvent::PressEnter { .. } => this.search(cx),
-                    _ => cx.notify(),
-                }
+            cx.subscribe(&query, |this, _, event: &InputEvent, cx| match event {
+                InputEvent::PressEnter { .. } => this.search(cx),
+                _ => cx.notify(),
             }),
         ];
-        Importing { page, text, error: SharedString::default(), notes: Vec::new(), use_it: true, from: None, query, searching: None, found: None, busy: None, search_error: SharedString::default(), dialog: None, _typed: typed }
+        Importing {
+            page,
+            text,
+            error: SharedString::default(),
+            notes: Vec::new(),
+            use_it: true,
+            from: None,
+            query,
+            searching: None,
+            found: None,
+            busy: None,
+            search_error: SharedString::default(),
+            dialog: None,
+            _typed: typed,
+        }
     }
 
     fn existing(cx: &App) -> Vec<Theme> {
@@ -184,7 +196,13 @@ impl Importing {
             self.error = error.into();
             return;
         }
-        let target = if theme.supports(mode) { mode } else if theme.dark.is_some() { Mode::Dark } else { Mode::Light };
+        let target = if theme.supports(mode) {
+            mode
+        } else if theme.dark.is_some() {
+            Mode::Dark
+        } else {
+            Mode::Light
+        };
         if self.use_it {
             let _ = set(cx, |settings| settings.set_theme(target, &theme.id));
         }
@@ -236,7 +254,18 @@ impl Importing {
         let rows: Vec<Div> = rows.collect();
         let none = self.found.as_ref().is_some_and(Vec::is_empty).then(|| div().id("none").role(Role::Status).child("No themes with a supported license found."));
         let list = (!rows.is_empty()).then(|| ScrollArea::plain("found", ScrollbarAxis::Vertical).max_h(px(176.)).child(div().flex().flex_col().children(rows)));
-        div().id("open vsx").role(Role::Region).aria_label("Open VSX").flex().flex_col().gap(px(8.)).child(line).children(alert(&self.search_error, cx)).children(none).children(list).into_any_element()
+        div()
+            .id("open vsx")
+            .role(Role::Region)
+            .aria_label("Open VSX")
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(line)
+            .children(alert(&self.search_error, cx))
+            .children(none)
+            .children(list)
+            .into_any_element()
     }
 
     fn draw(&mut self, dialog: &Handle, cx: &mut Context<Self>) -> AnyElement {
@@ -260,9 +289,11 @@ impl Importing {
         let blank = self.text.read(cx).value().trim().is_empty();
         let import = self.notes.is_empty().then(|| Button::new("import").label("Import").disabled(blank).on_click(cx.listener(|this, _, window, cx| this.run(window, cx))));
         div()
-            .child(Header::new(dialog).title("Import a theme").description(
-                "Paste or choose a theme from Agent, T3 Code or VS Code (JSON, comments allowed), or a Ghostty theme. Colors must be literal; nothing in the file is run.",
-            ))
+            .child(
+                Header::new(dialog)
+                    .title("Import a theme")
+                    .description("Paste or choose a theme from Agent, T3 Code or VS Code (JSON, comments allowed), or a Ghostty theme. Colors must be literal; nothing in the file is run."),
+            )
             .child(
                 body()
                     .flex()

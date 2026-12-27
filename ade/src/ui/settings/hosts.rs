@@ -271,7 +271,9 @@ mod tests {
 
     #[test]
     fn a_choice_is_offered_only_when_every_computer_that_may_change_takes_it() {
-        let mode = |choices: &[&str], locked| field(|field| (field.kind, field.value, field.choices, field.locked) = (FieldKind::Choice, "ask".into(), choices.iter().map(|choice| choice.to_string()).collect(), locked));
+        let mode = |choices: &[&str], locked| {
+            field(|field| (field.kind, field.value, field.choices, field.locked) = (FieldKind::Choice, "ask".into(), choices.iter().map(|choice| choice.to_string()).collect(), locked))
+        };
         assert_eq!(only(&[read(here(), mode(&["ask", "auto"], false)), read(studio(), mode(&["ask"], false))]).field.choices, ["ask"]);
         let one_locked = only(&[read(here(), mode(&["ask", "auto"], false)), read(studio(), mode(&[], true))]);
         assert_eq!((one_locked.field.choices.len(), one_locked.field.locked), (2, false));

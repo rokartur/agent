@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { png } from "./media-fixtures";
-import { pasteFile } from "./paste";
+import { copy, pasteFile } from "./paste";
 import { capture, chat, input, openSource, prompts, replies, submit } from "./serve-command-fixture";
 import { expect, test, type Shared } from "./serve-fixture";
 import { systemDrop } from "./system-drop";
@@ -121,10 +121,7 @@ test("CHAT-37: uploads are private until submission and belong to the correct qu
   expect(shared.model.received(name)).toBe(false);
   expect(JSON.stringify(server.history()).includes(name)).toBe(false);
   await capture(page, "question-files");
-  await submitAnswer(form).evaluate((button) => {
-    (button as HTMLButtonElement).click();
-    (button as HTMLButtonElement).click();
-  });
+  await submitAnswer(form).dblclick();
   await expect(replies(page).last()).toContainText("Answer confirmed.");
   await expect(form).toHaveCount(0);
   expect(server.observer.lines.filter((line) => line.resolved)).toHaveLength(1);
@@ -388,19 +385,7 @@ test("PKEY-05: cursor keys edit the custom answer, multi-select and go back to a
   await page.keyboard.press("ArrowUp");
   await expect(pears).toBeFocused();
   if (process.platform === "darwin") {
-    await page.evaluate(() => {
-      const canvas = document.createElement("canvas");
-      canvas.width = canvas.height = 2;
-      Object.defineProperty(navigator.clipboard, "read", {
-        value: async () => [
-          new ClipboardItem({
-            "image/png": new Promise<Blob>((resolve, reject) =>
-              canvas.toBlob((image) => (image ? resolve(image) : reject())),
-            ),
-          }),
-        ],
-      });
-    });
+    await copy(page, "photo.png", png(2, 2, [255, 255, 255]), "image");
     await page.keyboard.press("Control+v");
     await expect(card(form, "clipboard.png")).toHaveAttribute("data-state", "done");
   }

@@ -6,6 +6,7 @@
 import { readFileSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, invoke, newHome, seedIndex, seedSession, test } from "./app";
+import { copiedPicture, copies } from "./reading";
 import { FAKE_VIDEO, blobsOf, fakeTools, png, removeFakeTools, silentWav, storeBlob } from "./media-fixtures";
 
 test.afterEach(removeFakeTools);
@@ -265,19 +266,8 @@ test("CHAT-34: zoom around the pointer, pan with a drag and reset by key", async
   await expect(zoom).toHaveText("100%");
   await viewport.press("Space");
   await expect(zoom).toHaveText("200%");
-  await viewport.evaluate((view) => {
-    const rect = view.getBoundingClientRect();
-    view.dispatchEvent(
-      new WheelEvent("wheel", {
-        ctrlKey: true,
-        deltaY: -300,
-        clientX: rect.left + 100,
-        clientY: rect.top + 100,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-  });
+  const at = (await viewport.boundingBox())!;
+  await viewport.dispatchEvent("wheel", { ctrlKey: true, deltaY: -300, clientX: at.x + 100, clientY: at.y + 100 });
   await expect(zoom).toHaveText("800%");
   const box = (await viewport.boundingBox())!;
   const left = () => viewport.evaluate((view) => view.scrollLeft);
@@ -312,22 +302,7 @@ test("CHAT-34: a stored picture copies pixels and both paths, while a web image 
     ]),
   );
   const { page, quit } = await launch(home);
-  // Keep the machine clipboard intact while checking what the browser would receive.
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: {
-        async writeText(text: string) {
-          document.body.dataset.textCopy = text;
-        },
-        async write(items: ClipboardItem[]) {
-          const bitmap = await createImageBitmap(await items[0]!.getType("image/png"));
-          document.body.dataset.pixelCopy = bitmap.width + "x" + bitmap.height;
-          bitmap.close();
-        },
-      },
-    });
-  });
+  const copied = await copies(page);
   const image = page.getByRole("button", { name: "Open pixel.png" });
   const choose = async (label: string) => {
     await image.click({ button: "right" });
@@ -335,14 +310,14 @@ test("CHAT-34: a stored picture copies pixels and both paths, while a web image 
     await expect(page.getByRole("menu", { name: "pixel.png attachment", exact: true })).toHaveCount(0);
   };
   await choose("Copy full path");
-  await expect(page.locator("body")).toHaveAttribute("data-text-copy", stored);
+  await expect.poll(copied).toBe(stored);
   await choose("Copy relative path");
-  await expect(page.locator("body")).toHaveAttribute("data-text-copy", ".agents/app/blobs/fixture/pixel.png");
+  await expect.poll(copied).toBe(".agents/app/blobs/fixture/pixel.png");
   await choose("Copy image");
-  await expect(page.locator("body")).toHaveAttribute("data-pixel-copy", "16x8");
+  await expect.poll(() => copiedPicture(page)).toEqual([16, 8]);
   await page.locator('[data-slot="markdown-image"] a').click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy URL", exact: true }).click();
-  await expect(page.locator("body")).toHaveAttribute("data-text-copy", url);
+  await expect.poll(copied).toBe(url);
   expect(await quit()).toBe(0);
 });
 

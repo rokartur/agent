@@ -19,6 +19,7 @@ pub use super::background_model::paused;
 use super::background_model::{INTERVALS, Interval, PAUSES, PROFILES, awake_line, awake_title, failure_delay, pause_line, report_line, skip_label, summary};
 use super::device::select;
 use super::layout::{Group, Row, Section, follow, inert, press, problem};
+use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
@@ -26,7 +27,6 @@ use crate::ui::icons::icon;
 use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::tooltip::Tooltip;
-use crate::host;
 
 const STATE: &str = "background/state";
 const SCHEDULE: &str = "background/schedule";
@@ -376,7 +376,13 @@ pub fn keep_awake_button(running: usize, window: &mut Window, cx: &mut App) -> O
             }
         })
         // Not disabled: the button keeps the focus and its tooltip, which says the policy sets it.
-        .map(|button| if awake.locked { button.cursor_not_allowed() } else { button.on_click(move |_, _, cx| change(&changes, At::Awake, at_once(move |app| host_background::background_set_keep_awake(app, !awake.enabled)), cx)) })
+        .map(|button| {
+            if awake.locked {
+                button.cursor_not_allowed()
+            } else {
+                button.on_click(move |_, _, cx| change(&changes, At::Awake, at_once(move |app| host_background::background_set_keep_awake(app, !awake.enabled)), cx))
+            }
+        })
         .child(icon("sun", 16.));
     Some(Tooltip::text(title).on(button).into_any_element())
 }

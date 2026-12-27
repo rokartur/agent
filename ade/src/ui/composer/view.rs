@@ -1340,7 +1340,7 @@ impl Composer {
             notes.push(parts::offer("stash-lost", words, false, vec![again, remove], cx));
         }
         if !self.notice.is_empty() {
-            notes.push(pill::note("notice", tr(&self.notice, cx), false, cx));
+            notes.push(div().data("composer-notice", "").child(pill::note("notice", tr(&self.notice, cx), false, cx)).into_any_element());
         }
         if !self.save_error.is_empty() {
             let retry = small("save-again", "Retry saving", Variant::Ghost, |this, _, cx| {
@@ -1478,7 +1478,7 @@ impl Composer {
             let group = div().id("send-group").data("voice", phase).flex().flex_none().items_center().rounded(px(12.)).bg(fade(look(cx).foreground, 0.07)).children(voice).children(primary);
             let actions = div().flex().flex_none().items_center().gap(px(8.)).children(actions).child(group);
             let add = self.add_menu(cx);
-            let over = over.map(|over| text(div(), 400, 12., 16.).id("too-long").role(Role::Alert).px(px(12.)).pt(px(4.)).text_color(look(cx).danger).child(SharedString::from(over)).into_any_element());
+            let over = over.map(|over| text(div(), 400, 12., 16.).id("too-long").data("chat-composer-validation", "prompt-length").role(Role::Alert).px(px(12.)).pt(px(4.)).text_color(look(cx).danger).child(SharedString::from(over)).into_any_element());
             if wide {
                 let row = div().flex().w_full().items_end().justify_between().child(add).child(actions);
                 strip.into_iter().chain([field.into_any_element()]).chain(over).chain([row.into_any_element()]).collect()
@@ -1550,7 +1550,7 @@ impl Composer {
         }
         let meta = row.then(|| div().flex().flex_1().min_w_0().items_center().children(workspace).children(permissions));
         let pickers = picks.then(|| div().flex().min_w_0().items_center().ml_auto().child(self.pickers.clone()).children(usage.map(|usage| parts::context_usage(usage, cost, cx))));
-        Some(parts::tray().children(meta).children(pickers).into_any_element())
+        Some(parts::tray().data("class", "composer-meta").children(meta).children(pickers).into_any_element())
     }
 
     fn open_file(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
