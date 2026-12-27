@@ -28,6 +28,7 @@ mod cloud;
 mod inputs;
 mod keys;
 mod models;
+pub use models::{ModelState, VoiceModel};
 mod native;
 pub mod pcm;
 // On macOS `ade-voice` runs it, and the app only talks to it.

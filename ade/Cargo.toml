@@ -55,6 +55,10 @@ schemars = "1"
 jiff = "0.2"
 dirs = "7"
 tempfile = "3"
+# The words of the speech dictionary are compared in one spelling of an accented letter; already in the tree.
+icu_normalizer = "2"
+# A stashed draft's row is cut between whole characters.
+unicode-segmentation = "1"
 # Reads the page's localStorage of the versions on Chromium, once.
 rusty-leveldb = "4"
 libghostty-vt.workspace = true
