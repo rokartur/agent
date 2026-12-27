@@ -794,6 +794,7 @@ impl Render for FileEditor {
                 .text_size(px(size))
                 .line_height(px(size + 7.))
                 .gutter_style(gutter)
+                .role(Role::MultilineTextInput)
                 .aria_label(self.file.path.clone())
         });
         let attribution = self.attribution.clone().map(|own| {
