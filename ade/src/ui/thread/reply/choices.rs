@@ -558,7 +558,7 @@ impl Render for Choices {
         let shows = !reply.text.is_empty() && !copied && !nature.tasks && !(nature.models && reply.choices.is_empty());
         let words = shows.then(|| {
             let words = if nature.diff || nature.shell { plain(reply.text.clone()) } else { linked("links", reply.text.clone(), &opens(&self.desk.session)) };
-            pane("reply", false, &self.words.0, &self.words.1, window, cx, mono(cx).child(selectable("reply-text", words))).min_h(px(32.))
+            pane("reply", false, &self.words.0, &self.words.1, window, cx, mono(cx).data("tag", "pre").child(selectable("reply-text", words))).min_h(px(32.))
         });
         let search = (!special && (nature.skills || self.all.len() > 8)).then(|| SearchField::new(&self.query, "Filter choices"));
         let import = nature.importing.then(|| {

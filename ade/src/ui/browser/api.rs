@@ -4,7 +4,7 @@
 use std::pin::Pin;
 
 use ade_host::browser::automation::{self, AgentBrowserAction, Defaults};
-use ade_host::browser::{self as host_browser, BrowserAction, BrowserAddress, BrowserBounds, BrowserOpening, PickedElement, RecentPage, preview};
+use ade_host::browser::{self as host_browser, BrowserAction, BrowserAddress, BrowserBounds, BrowserOpening, PickedElement, RecentPage};
 use gpui_kit::{App, AsyncApp, Task};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -307,24 +307,6 @@ fn agent_defaults(preferences: &Preferences) -> Value {
 /// Deletes the cookies and empties the cache of a profile; with `remove` it goes for good.
 pub fn clear_profile(window: String, profile: String, remove: bool, cx: &App) -> Reply<()> {
     host::call(move |app| async move { host_browser::browser_profile_clear(app.caller(&window), app.state(), profile, remove).await }, cx)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-pub struct Port {
-    pub port: u16,
-    pub local: u16,
-}
-
-/// The ports of another computer this one forwards for a session, or why it cannot.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-pub struct Ports {
-    pub reason: Option<String>,
-    pub items: Vec<Port>,
-}
-
-pub async fn list_ports(app: ade_host::shell::AppHandle, window: String, session: String) -> Result<Ports, String> {
-    let list = move || read(preview::browser_forward(app.caller(&window), app.state(), app.state(), app.state(), session, "list".into(), None)?);
-    ade_host::shell::task::spawn_blocking(list).await.map_err(|error| error.to_string())?
 }
 
 type Job = Box<dyn FnOnce(AsyncApp) -> Pin<Box<dyn Future<Output = ()>>>>;

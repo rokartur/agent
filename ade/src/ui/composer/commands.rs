@@ -171,8 +171,16 @@ impl Composer {
         self.tell(SessionAction::Command, command, cx);
     }
 
+    /// What the session answers stands over the field, a refusal too: it is news, not a problem.
     pub(super) fn to_background(&mut self, cx: &mut Context<Self>) {
-        self.tell(SessionAction::Background, String::new(), cx);
+        self.problem = SharedString::default();
+        let id = self.id.clone();
+        let told = host::call(move |app| ipc::session_action(app, id, SessionAction::Background, String::new()), cx);
+        cx.spawn(async move |this, cx| {
+            let words = told.await.map_or_else(|problem| problem.to_string(), |reply| reply.text);
+            let _ = this.update(cx, |this, cx| this.note(words, cx));
+        })
+        .detach();
     }
 
     fn tell(&mut self, action: SessionAction, text: String, cx: &mut Context<Self>) {

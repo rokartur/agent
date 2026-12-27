@@ -18,6 +18,7 @@ pub fn open(cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(560.), px(390.)), cx);
     let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..crate::window_options(cx) };
     gpui_kit::open_window(options, cx, |window, cx| {
+        crate::host::opened("main", window, cx);
         window.set_window_title("Agent recovery");
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.new(|cx| Recovery { focus: cx.focus_handle(), copied: false })
@@ -49,7 +50,7 @@ impl Render for Recovery {
                 .flex()
                 .flex_col()
                 .gap(px(14.))
-                .child(div().text_size(px(17.5)).line_height(px(22.75)).font_weight(FontWeight::BOLD).child(TITLE))
+                .child(div().id("title").role(Role::Heading).aria_level(1).text_size(px(17.5)).line_height(px(22.75)).font_weight(FontWeight::BOLD).child(TITLE))
                 .child(StyledText::new(found).with_runs(runs))
                 .child(ADVICE)
                 .child(

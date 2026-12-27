@@ -3,7 +3,6 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Mutex;
 
 use ade_core::store::Store;
 use gpui_kit::base::Root;
@@ -24,14 +23,12 @@ pub struct Home {
 
 /// A window of 1100 × 780 with `view` in it. The home lasts as long as what comes with it.
 pub fn open<V: Render>(cx: &mut TestAppContext, view: impl FnOnce(&mut Window, &mut App) -> Entity<V>) -> (Home, Entity<V>, &'static mut VisualTestContext) {
+    // The host's calls end on threads of their own.
+    cx.executor().allow_parking();
     let home = tempfile::tempdir().unwrap();
     host(cx, |app| {
-        let store = Store::open(home.path()).unwrap();
-        app.manage(ade_host::linked_hosts::LinkedHosts::open(home.path(), &store.policy));
-        app.manage(ade_host::bots::Bots::open(home.path()));
-        app.manage(ade_host::background::Background::default());
-        app.manage(ade_host::ipc::Sessions::default());
-        app.manage(Mutex::new(store));
+        // Everything the host keeps, and none of its services.
+        ade_host::start(app, home.path(), Store::open(home.path()).unwrap(), &[], true).unwrap();
     });
     cx.update(|cx| {
         ui::kit::install(cx);
@@ -57,7 +54,6 @@ pub fn open<V: Render>(cx: &mut TestAppContext, view: impl FnOnce(&mut Window, &
 
 /// Draws the window until `what` is so. The host's calls run on threads of their own, which the test's clock does not know.
 pub fn until(cx: &mut VisualTestContext, says: &str, what: impl Fn(&mut VisualTestContext) -> bool) {
-    cx.executor().allow_parking();
     for _ in 0..500 {
         cx.run_until_parked();
         cx.update(|window, cx| window.render_frame(cx));
