@@ -53,13 +53,14 @@ struct Bound;
 
 impl Global for Bound {}
 
-/// The keys the window would take before a terminal hears them: tab moves the focus, Ctrl+C copies elsewhere.
+/// The keys the window would take before a terminal hears them: tab moves the focus, Escape closes a dialog, Ctrl+C
+/// copies elsewhere.
 pub fn bind(cx: &mut App) {
     if cx.has_global::<Bound>() {
         return;
     }
     cx.set_global(Bound);
-    cx.bind_keys([KeyBinding::new("tab", NoAction {}, Some(CONTEXT)), KeyBinding::new("shift-tab", NoAction {}, Some(CONTEXT))]);
+    cx.bind_keys([KeyBinding::new("tab", NoAction {}, Some(CONTEXT)), KeyBinding::new("shift-tab", NoAction {}, Some(CONTEXT)), KeyBinding::new("escape", NoAction {}, Some(CONTEXT))]);
     #[cfg(target_os = "macos")]
     cx.bind_keys([KeyBinding::new("cmd-c", kit::Copy, Some(CONTEXT)), KeyBinding::new("cmd-v", kit::Paste, Some(CONTEXT)), KeyBinding::new("cmd-a", kit::SelectAll, Some(CONTEXT))]);
     #[cfg(not(target_os = "macos"))]

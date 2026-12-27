@@ -219,6 +219,13 @@ pub fn act(label: &str, act: Act, cx: &mut App) {
     }
 }
 
+/// The pages that are open, by label, each with its address and whether it shows: for the end to end tests.
+#[cfg(feature = "driver")]
+pub fn list(cx: &App) -> Vec<(String, String, bool)> {
+    let pages = cx.try_global::<Pages>().into_iter().flat_map(|pages| &pages.open);
+    pages.map(|(label, page)| (label.clone(), page.view.read(cx).raw().url().unwrap_or_default(), page.shown && page.view.read(cx).visible())).collect()
+}
+
 /// Deletes what a profile kept; no page is open in it any more.
 pub fn forget_profile(folder: &Path) {
     platform::forget(folder);

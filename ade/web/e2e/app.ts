@@ -297,7 +297,7 @@ async function launchNative(exe: string, home: string, port: number, env: Record
   const page = new NativePage(app) as unknown as Page;
   return {
     page,
-    browser: { close: async () => app.close() } as unknown as Awaited<ReturnType<typeof connectApp>>["browser"],
+    browser: { close: async () => app.close(), native: app } as unknown as Awaited<ReturnType<typeof connectApp>>["browser"],
     port,
     process: child,
     async quit() {

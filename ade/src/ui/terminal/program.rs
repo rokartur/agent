@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use ade_host::shell::Channel;
 use ade_host::term;
-use gpui_kit::{App, AppContext as _, ClipboardItem, Context, Entity, Global, SharedString, Task};
+use gpui_kit::{App, AppContext as _, ClipboardItem, Context, Entity, Global, SharedString, Task, Window};
 use libghostty_vt::Terminal as Vt;
 use libghostty_vt::effect::{self, ClipboardWrite, Replied};
 use libghostty_vt::terminal::{CompressionMode, CompressionResult};
@@ -27,11 +27,23 @@ const OWNER: &str = "main";
 /// Opens the address a program printed, in the window that shows it.
 type OpenWeb = Rc<dyn Fn(String, &mut App)>;
 
-/// A command a project's script runs in a new terminal instead of a shell.
-struct Prepared {
-    cwd: String,
+/// Runs in the window that shows the terminal once its program is there.
+pub type Started = Box<dyn FnOnce(&mut Window, &mut App)>;
+
+/// What a new terminal runs instead of a shell: a project's script.
+pub struct Prepared {
+    pub cwd: String,
+    pub command: Vec<String>,
+    /// The script, when it ends with a settle.
+    pub stop_on_settle: Option<String>,
+    pub started: Option<Started>,
+}
+
+struct Launch {
+    /// None is the home folder.
+    cwd: Option<String>,
     command: Vec<String>,
-    started: Option<Box<dyn FnOnce(&mut App)>>,
+    started: Option<Started>,
 }
 
 /// A settle script's terminal: the script runs in the host, and only what went wrong is shown.
@@ -45,8 +57,10 @@ struct Settling {
 struct Programs {
     open: BTreeMap<String, Entity<Program>>,
     /// Taken by the terminal's first start, so that moving a tab or a restart never runs a repository's command again.
-    prepared: HashMap<String, Prepared>,
+    prepared: HashMap<String, Launch>,
     settling: HashMap<String, Settling>,
+    /// The terminals that are no tabs.
+    own: HashSet<String>,
     /// The scripts that end with a settle, by the terminal they run in.
     stops: BTreeMap<String, String>,
     /// The open tabs the host was last told of.
@@ -204,14 +218,21 @@ fn is_settle(id: &str) -> bool {
     id.rsplit_once("-settle").is_some_and(|(_, own)| own.len() == 32 && own.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')))
 }
 
-/// `terminal` runs `command` in `cwd` when it first shows. `stop` is the script that ends with a settle; `started` runs
-/// once the program is there.
-pub fn prepare(terminal: &str, cwd: String, command: Vec<String>, stop: Option<String>, started: Option<Box<dyn FnOnce(&mut App)>>, cx: &mut App) {
+/// Terminal `id` runs a command when it first shows.
+pub fn prepare(id: String, prepared: Prepared, cx: &mut App) {
     let programs = cx.default_global::<Programs>();
-    if let Some(stop) = stop {
-        programs.stops.insert(terminal.into(), stop);
+    let Prepared { cwd, command, stop_on_settle, started } = prepared;
+    if let Some(script) = stop_on_settle {
+        programs.stops.insert(id.clone(), script);
     }
-    programs.prepared.insert(terminal.into(), Prepared { cwd, command, started });
+    programs.prepared.insert(id, Launch { cwd: Some(cwd), command, started });
+}
+
+/// Terminal `id` runs a command of the app itself. It is no tab, so `keep` leaves it alone and its view closes it.
+pub fn prepare_own(id: String, command: Vec<String>, cx: &mut App) {
+    let programs = cx.default_global::<Programs>();
+    programs.own.insert(id.clone());
+    programs.prepared.insert(id, Launch { cwd: None, command, started: None });
 }
 
 /// `terminal` is a settle script's in `cwd`.
@@ -275,8 +296,9 @@ pub fn keep(kept: &HashSet<String>, cx: &mut App) {
     // A tab can close before its terminal showed, and took its command.
     programs.stops.retain(|id, _| kept.contains(id));
     programs.settling.retain(|id, _| kept.contains(id));
-    programs.prepared.retain(|id, _| kept.contains(id));
-    let gone: Vec<String> = programs.open.keys().filter(|id| !kept.contains(*id)).cloned().collect();
+    let own = programs.own.clone();
+    programs.prepared.retain(|id, _| kept.contains(id) || own.contains(id));
+    let gone: Vec<String> = programs.open.keys().filter(|id| !kept.contains(*id) && !own.contains(*id)).cloned().collect();
     for id in gone {
         // An agent's view ends with the conversation that shows it.
         if find(&id, cx).is_some_and(|program| program.read(cx).agent.is_none()) {
@@ -284,7 +306,7 @@ pub fn keep(kept: &HashSet<String>, cx: &mut App) {
         }
     }
     let programs = cx.default_global::<Programs>();
-    let mut tabs: Vec<String> = kept.iter().chain(programs.open.keys()).cloned().collect();
+    let mut tabs: Vec<String> = kept.iter().chain(programs.open.keys().filter(|id| !own.contains(*id))).cloned().collect();
     tabs.sort();
     tabs.dedup();
     if programs.remembered.as_ref() == Some(&tabs) {
@@ -296,7 +318,10 @@ pub fn keep(kept: &HashSet<String>, cx: &mut App) {
 
 /// Ends the program of `id`, whose last view is gone.
 pub fn close(id: &str, cx: &mut App) {
-    let Some(program) = cx.default_global::<Programs>().open.remove(id) else { return };
+    let programs = cx.default_global::<Programs>();
+    programs.own.remove(id);
+    programs.prepared.remove(id);
+    let Some(program) = programs.open.remove(id) else { return };
     program.update(cx, |program, cx| program.hang_up(cx));
 }
 
@@ -312,8 +337,8 @@ impl Program {
         if first && !self.silent {
             let launch = cx.global_mut::<Programs>().prepared.remove(&self.id);
             let (command, started) = match launch {
-                Some(Prepared { cwd, command, started }) => {
-                    self.cwd = Some(cwd);
+                Some(Launch { cwd, command, started }) => {
+                    self.cwd = cwd;
                     (command, started)
                 }
                 None => (Vec::new(), None),
@@ -335,7 +360,7 @@ impl Program {
         self.spawn(Vec::new(), None, cx);
     }
 
-    fn spawn(&mut self, command: Vec<String>, started: Option<Box<dyn FnOnce(&mut App)>>, cx: &mut Context<Program>) {
+    fn spawn(&mut self, command: Vec<String>, started: Option<Started>, cx: &mut Context<Program>) {
         if command.is_empty() {
             cx.global_mut::<Programs>().stops.remove(&self.id);
         }
@@ -357,9 +382,12 @@ impl Program {
         self._output = vec![
             cx.spawn(async move |this, cx| match opening.await {
                 Ok(()) => {
-                    let _ = this.update(cx, |program, cx| program.opened(cx));
-                    if let Some(started) = started {
-                        cx.update(started);
+                    let window = this.update(cx, |program, cx| {
+                        program.opened(cx);
+                        program.window.clone()
+                    });
+                    if let (Some(started), Ok(window)) = (started, window) {
+                        cx.update(|cx| host::window(window.as_deref().unwrap_or(OWNER), cx).map(|handle| handle.update(cx, |_, window, cx| started(window, cx))));
                     }
                 }
                 Err(error) => {

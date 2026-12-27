@@ -14,6 +14,7 @@ pub mod paired;
 mod program;
 mod search;
 mod settle;
+mod sign_in;
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -33,8 +34,9 @@ use libghostty_vt::point::{Coordinate, Point as Cell};
 use libghostty_vt::screen::Screen;
 use libghostty_vt::terminal::ScrollViewport;
 
-pub use program::{Start, prepare};
+pub use program::{Prepared, Start, Started, prepare};
 pub use settle::settle;
+pub use sign_in::sign_in;
 
 use self::context::Selected;
 use self::find::{Find, FindBar};
@@ -98,6 +100,8 @@ pub struct Terminal {
     program: Entity<Program>,
     session: Option<String>,
     agent: Option<AgentView>,
+    /// No line above it says how its program ended.
+    bare: bool,
     /// The conversation is starting or ending its agent.
     busy: bool,
     focus: FocusHandle,
@@ -138,9 +142,11 @@ impl Terminal {
         Terminal::of(id, start, session, Some(agent), window, cx)
     }
 
-    /// A program of the app itself, such as an agent's sign-in, made ready with `prepare`.
-    pub fn command(id: String, window: &mut Window, cx: &mut Context<Terminal>) -> Terminal {
-        Terminal::of(id, Start::default(), None, None, window, cx)
+    /// A program of the app itself, made ready with `prepare_own`. What shows it says how it ended.
+    fn command(id: String, window: &mut Window, cx: &mut Context<Terminal>) -> Terminal {
+        let mut terminal = Terminal::of(id, Start::default(), None, None, window, cx);
+        terminal.bare = true;
+        terminal
     }
 
     fn of(id: String, start: Start, session: Option<String>, agent: Option<AgentView>, window: &mut Window, cx: &mut Context<Terminal>) -> Terminal {
@@ -168,6 +174,7 @@ impl Terminal {
             program,
             session,
             agent,
+            bare: false,
             busy: false,
             focus,
             status: cx.new(|_| Status::default()),
@@ -824,7 +831,7 @@ impl Render for Terminal {
             self.focus.focus(window, cx);
         }
         let screen = self.shown.then(|| self.screen(window, cx).into_any_element());
-        let how = self.program.read(cx).exited.clone();
+        let how = self.program.read(cx).exited.clone().filter(|_| !self.bare);
         let ended = how.map(|how| self.ended(how, cx).into_any_element());
         let find = self.find.as_ref().map(|finding| finding.bar.render(window, cx).into_any_element());
         div().relative().size_full().flex().flex_col().bg(look(cx).background).children(ended).children(screen).children(find)

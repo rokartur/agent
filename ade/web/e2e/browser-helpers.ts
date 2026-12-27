@@ -10,7 +10,8 @@ import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser, Locator, Page } from "@playwright/test";
-import { expect } from "./app";
+import { expect, NATIVE } from "./app";
+import type { App as NativeApp } from "./gpui/app";
 
 /** A home for one app under `/tmp/ade-t3-6517-browser2-*`, as the Studio's shared /tmp asks. */
 export function browserHome() {
@@ -68,13 +69,82 @@ export async function openBrowser(page: Page) {
   return tab;
 }
 
+type Pages = Awaited<ReturnType<typeof chromiumPages>>;
 type Target = { targetId: string; type: string; url: string; title: string };
 
 /** How long a page has to answer a DevTools call. */
 const ANSWER_MS = 5_000;
 
 /** The browser tab's native pages, seen over the app's DevTools port. */
-export async function nativePages(browser: Browser) {
+export async function nativePages(browser: Browser): Promise<Pages> {
+  return NATIVE ? systemPages((browser as unknown as { native: NativeApp }).native) : chromiumPages(browser);
+}
+
+type SystemPage = { label: string; url: string; shown: boolean };
+
+/** The same of the native app, whose pages are the system's: the app passes the calls on (`pages` of ade/src/e2e.rs). */
+function systemPages(app: NativeApp): Pages {
+  const unsupported = (what: string) => async (): Promise<never> => {
+    throw new Error(`The system's web view has no ${what}.`);
+  };
+  const targets = async () =>
+    (await app.request<SystemPage[]>("pages")).map(({ label, url }) => ({ targetId: label, type: "page", url, title: "" }));
+  const find = async (prefix: string) => (await targets()).find((target) => target.url.startsWith(prefix));
+  const send = async (prefix: string, method: string, params: Record<string, unknown>) => {
+    let target: Target | undefined;
+    await expect.poll(async () => (target = await find(prefix))?.targetId ?? "").not.toBe("");
+    const call = app.request<Record<string, unknown>>("call", { page: target!.targetId, method, params });
+    const silence = new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error(`The page did not answer ${method}.`)), ANSWER_MS).unref();
+    });
+    return Promise.race([call, silence]);
+  };
+  const evaluate = async (prefix: string, expression: string) => {
+    // One the page keeps out of sight still lays out, so only the app knows whether it shows.
+    if (expression === "document.visibilityState") {
+      const page = (await app.request<SystemPage[]>("pages")).find((each) => each.url.startsWith(prefix));
+      return page?.shown ? "visible" : "hidden";
+    }
+    const result = await send(prefix, "Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    return (result.result as { value?: unknown } | undefined)?.value;
+  };
+  return {
+    targets,
+    renderers: unsupported("list of processes"),
+    inspectors: unsupported("list of inspectors"),
+    find,
+    send,
+    title: async (prefix: string) => ((await find(prefix)) ? ((await evaluate(prefix, "document.title")) as string) : undefined),
+    evaluate,
+    ...pointer(send),
+    thumb: unsupported("thumb buttons of its own"),
+    crash: unsupported("crash on ask"),
+    close: async () => {},
+  };
+}
+
+type Send = (prefix: string, method: string, params: Record<string, unknown>) => Promise<unknown>;
+
+/** What a user does to a page, by the protocol both kinds of page answer. */
+const pointer = (send: Send) => ({
+  /** Presses `key` in the page with the platform's command key, as the user would with the page focused. */
+  press: async (prefix: string, key: string, code: string, shift = false) => {
+    const modifiers = (process.platform === "darwin" ? 4 : 2) | (shift ? 8 : 0);
+    const keyCode = key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0;
+    for (const type of ["rawKeyDown", "keyUp"]) {
+      await send(prefix, "Input.dispatchKeyEvent", { type, modifiers, key, code, windowsVirtualKeyCode: keyCode });
+    }
+  },
+  /** Clicks the page at a point of its own, as the user's pointer would: it gets there first, which inspecting needs. */
+  click: async (prefix: string, x: number, y: number) => {
+    await send(prefix, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await send(prefix, "Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+    }
+  },
+});
+
+async function chromiumPages(browser: Browser) {
   const devtools = await browser.newBrowserCDPSession();
   let nextMessage = 1;
   const all = async () => ((await devtools.send("Target.getTargets")) as { targetInfos: Target[] }).targetInfos;
@@ -139,21 +209,7 @@ export async function nativePages(browser: Browser) {
       });
       return (result.result as { value?: unknown } | undefined)?.value;
     },
-    /** Presses `key` in the page with the platform's command key, as the user would with the page focused. */
-    press: async (prefix: string, key: string, code: string, shift = false) => {
-      const modifiers = (process.platform === "darwin" ? 4 : 2) | (shift ? 8 : 0);
-      const keyCode = key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0;
-      for (const type of ["rawKeyDown", "keyUp"]) {
-        await send(prefix, "Input.dispatchKeyEvent", { type, modifiers, key, code, windowsVirtualKeyCode: keyCode });
-      }
-    },
-    /** Clicks the page at a point of its own, as the user's pointer would: it gets there first, which inspecting needs. */
-    click: async (prefix: string, x: number, y: number) => {
-      await send(prefix, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-      for (const type of ["mousePressed", "mouseReleased"]) {
-        await send(prefix, "Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
-      }
-    },
+    ...pointer(send),
     /** Presses one of a mouse's thumb buttons over the page, as a mouse with side buttons does. */
     thumb: async (prefix: string, button: "back" | "forward", x = 20, y = 20) => {
       const buttons = button === "back" ? 8 : 16;

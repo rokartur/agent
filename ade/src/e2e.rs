@@ -131,6 +131,14 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             };
             reply(in_window(&label, cx, |window, cx| crate::ui::nav::go(page, window, cx)).map(|()| Value::Null));
         }
+        // The web pages in the window, and one call of the DevTools protocol to one of them.
+        Some("pages") => reply(Ok(crate::pages::list(cx).into_iter().map(|(label, url, shown)| json!({ "label": label, "url": url, "shown": shown })).collect())),
+        Some("call") => {
+            let (answer, answered) = async_channel::bounded(1);
+            let method = request["method"].as_str().unwrap_or_default().to_string();
+            crate::pages::act(request["page"].as_str().unwrap_or_default(), ade_host::view::Act::Call { method, params: request["params"].clone(), answer }, cx);
+            cx.spawn(async move |_| reply(answered.recv().await.unwrap_or_else(|_| Err("the page is gone".into())))).detach();
+        }
         _ => reply(Err("no such request".into())),
     }
 }
