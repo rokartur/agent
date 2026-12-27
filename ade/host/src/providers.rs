@@ -39,10 +39,10 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use crate::shell::{AppHandle, State};
 use ade_core::event::Limits;
 use ade_core::store::{self, Store};
 use serde::{Deserialize, Serialize};
+use crate::shell::{AppHandle, State};
 
 /// How long a provider's status is shown before the page asks again; "Refresh provider status" asks at once.
 const FRESH_MS: u64 = 5 * 60 * 1000;

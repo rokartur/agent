@@ -1,10 +1,10 @@
 //! Sidebar pressure signals (BAR-68..70). Severe thresholds and hysteresis follow T3 Code
 //! resourceTelemetry/HostResources.ts, 3f4e5a218 (MIT, public/licenses/t3-code-MIT.txt).
 //! The sampler is shared by all windows. A linked computer can read notices, never process or session data.
-use crate::shell::AppHandle;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::{Duration, Instant};
+use crate::shell::AppHandle;
 
 use super::{Diagnostics, locked};
 

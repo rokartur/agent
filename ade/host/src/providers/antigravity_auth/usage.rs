@@ -2,12 +2,12 @@
 //! Point its isolated CLI home at the existing ACP directory without copying or reading credentials.
 use super::{ENTERPRISE, ID, PERSONAL, antigravity, config, directory, profile};
 use crate::providers::{catalog, probe};
-use crate::shell::State;
 use ade_core::store::Store;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
+use crate::shell::State;
 
 const FAILED: &str = "Unable to read Antigravity limits. Check this account’s sign-in and retry.";
 const SIGN_IN: &str = "Sign in with Google for this profile to check its limits.";

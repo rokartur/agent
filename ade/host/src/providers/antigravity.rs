@@ -1,7 +1,6 @@
 //! A device-owned Antigravity installation. The public provider command stays
 //! agy acp, so removing the runtime never changes history or provider identity.
 use super::{Probes, catalog, config};
-use crate::shell::AppHandle;
 use crate::updates::tools;
 use ade_core::store::Store;
 use ring::digest::{Context, SHA512};
@@ -13,6 +12,7 @@ use std::io::Read;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::Mutex;
+use crate::shell::AppHandle;
 
 const ID: &str = "antigravity";
 const DIR: &str = "antigravity-runtime";

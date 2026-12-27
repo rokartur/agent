@@ -5,7 +5,6 @@ use super::{
     config::{self, Custom},
     grok,
 };
-use crate::shell::AppHandle;
 use crate::updates::tools;
 use ade_core::store::Store;
 use ring::digest::{Context, SHA256};
@@ -18,6 +17,7 @@ use std::{
     process::Stdio,
     sync::Mutex,
 };
+use crate::shell::AppHandle;
 
 const INDEX: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 const MAX: u64 = 512 * 1024 * 1024;

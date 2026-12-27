@@ -1,6 +1,5 @@
 //! Device-only overrides shared by all accounts of a known agent.
 use super::{Probes, catalog, config};
-use crate::shell::State;
 use ade_core::{
     event,
     store::{AgentSettings, Store},
@@ -8,6 +7,7 @@ use ade_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Mutex;
+use crate::shell::State;
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]

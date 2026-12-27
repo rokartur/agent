@@ -1,6 +1,5 @@
 //! Explicit native ACP history import. The reader never runs during status probes.
 use super::{RunPath, catalog, probe};
-use crate::shell::State;
 use ade_core::agents::acp::history::{Listing, manage};
 use ade_core::event::{Event, Record};
 use ade_core::store::{self, SessionMeta, Store};
@@ -8,6 +7,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
+use crate::shell::State;
 
 #[derive(Serialize)]
 pub struct NativeSession {

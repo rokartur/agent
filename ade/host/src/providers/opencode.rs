@@ -1,11 +1,11 @@
 //! OpenCode's server transport is explicit and device scoped. No project settings
 //! choose an endpoint or a credential. Existing ACP sessions keep their CLI.
 use super::{Probes, TerminalCommand, accounts, catalog, config, grok};
-use crate::shell::State;
 use ade_core::{agents::Launch, store::Store};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Mutex;
+use crate::shell::State;
 
 #[derive(Default, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]

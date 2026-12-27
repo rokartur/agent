@@ -1,12 +1,12 @@
 //! Grok Build is the local Cursor SDK, not a cursor-agent subprocess. No SDK code
 //! is distributed with the app. A user-initiated npm ci verifies the pinned lock.
 use super::{AuthAction, Probes, TerminalCommand, accounts, catalog, config};
-use crate::shell::State;
 use ade_core::{agents::Launch, store::Store};
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
+use crate::shell::State;
 
 pub(crate) const COMMAND: [&str; 2] = ["ade-grok", "acp"];
 const NAME: &str = "Grok Build";
