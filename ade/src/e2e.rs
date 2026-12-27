@@ -383,14 +383,18 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
                 return reply(Err(error));
             }
             cx.defer(move |cx| {
-                reply(in_window(&label, cx, |window, cx| {
+                // The frames of the old view hold what it showed: the one on the screen, and the one before it.
+                for _ in 0..2 {
+                    let _ = in_window(&label, cx, |window, cx| window.render_frame(cx));
+                }
+                cx.defer(move |cx| reply(in_window(&label, cx, |window, cx| {
                     window.replace_root(cx, |window, cx| {
                         let workspace = cx.new(|cx| crate::ui::workspace::Workspace::new(window, cx));
                         gpui_kit::component::Root::new(workspace, window, cx)
                     });
                     cx.defer(|cx| crate::query::invalidate("", cx));
                     Value::Null
-                }));
+                })));
             });
         }
         // As the close button of its title bar.
