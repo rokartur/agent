@@ -117,6 +117,8 @@ struct Reader {
     anchor: Option<Anchor>,
     /// Where a selection began, a page and a place on it, while the button is down.
     from: Option<(usize, f32, f32)>,
+    /// Where the last press was, which shift selects from.
+    pressed: Option<(usize, f32, f32)>,
     selection: Selection,
     text: Option<Arc<Vec<String>>>,
     query: String,
@@ -247,6 +249,7 @@ impl PdfView {
             laid: (0., 0.),
             anchor: None,
             from: None,
+            pressed: None,
             selection: Selection::default(),
             text: None,
             query: String::new(),
@@ -444,7 +447,13 @@ impl PdfView {
         let Some(reader) = self.reader() else { return };
         let Some(from) = reader.from else { return };
         let pdf = reader.pdf.clone();
-        let selecting = cx.background_spawn(async move { pdf.select(from, to) });
+        self.select(move || pdf.select(from, to), cx);
+        cx.notify();
+    }
+
+    /// Selects what `work` finds, away from the main thread.
+    fn select(&mut self, work: impl FnOnce() -> Selection + Send + 'static, cx: &mut Context<PdfView>) {
+        let selecting = cx.background_spawn(async move { work() });
         self._selecting = cx.spawn(async move |this, cx| {
             let selection = selecting.await;
             let _ = this.update(cx, |view, cx| {
@@ -454,23 +463,13 @@ impl PdfView {
                 }
             });
         });
-        cx.notify();
     }
 
     fn select_all(&mut self, cx: &mut Context<PdfView>) {
         let Some(reader) = self.reader() else { return };
         let (pdf, last) = (reader.pdf.clone(), reader.ratios.len() - 1);
         let end = reader.ratios[last];
-        let selecting = cx.background_spawn(async move { pdf.select((0, 0., 0.), (last, 1., end)) });
-        self._selecting = cx.spawn(async move |this, cx| {
-            let selection = selecting.await;
-            let _ = this.update(cx, |view, cx| {
-                if let Some(reader) = view.reader() {
-                    reader.selection = selection;
-                    cx.notify();
-                }
-            });
-        });
+        self.select(move || pdf.select((0, 0., 0.), (last, 1., end)), cx);
     }
 
     fn pressed(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<PdfView>) {
@@ -772,12 +771,20 @@ impl PdfView {
         });
         let down = cx.listener(|this, event: &MouseDownEvent, window, cx| {
             this.file.focus.focus(window, cx);
-            let from = this.point(event.position);
-            if let Some(reader) = this.reader() {
-                if !event.modifiers.shift || reader.from.is_none() {
-                    reader.selection = Selection::default();
-                }
-                reader.from = from;
+            let Some(at) = this.point(event.position) else { return };
+            let Some(reader) = this.reader() else { return };
+            // The second click takes the word, the third its line, and shift the text from the last place to here.
+            if event.click_count > 1 {
+                let (pdf, line) = (reader.pdf.clone(), event.click_count > 2);
+                reader.from = None;
+                this.select(move || pdf.around(at, line), cx);
+            } else if let Some(from) = reader.pressed.filter(|_| event.modifiers.shift) {
+                reader.from = Some(from);
+                this.select_to(event.position, cx);
+            } else {
+                (reader.from, reader.pressed) = (Some(at), Some(at));
+                reader.selection = Selection::default();
+                this._selecting = Task::ready(());
                 cx.notify();
             }
         });
