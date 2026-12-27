@@ -352,6 +352,7 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
                 .inset_0()
                 .occlude()
                 .bg(ground)
+                .backdrop_blur(px(7.), 1.)
                 .opacity(dim)
                 .on_click(move |_, window, cx| beside.ask(Reason::Outside, window, cx)),
         )

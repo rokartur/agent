@@ -8,7 +8,7 @@ use ade_host::thread::session_records;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Window, div, px};
 
-use super::layout::{Work, follow, note, problem, waiting};
+use super::layout::{Work, follow, problem, waiting};
 use super::others;
 use crate::i18n::tr;
 use crate::look::{look, text};
@@ -43,7 +43,8 @@ pub(super) fn rows(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     };
     let rows: Vec<_> = listing.groups.iter().flat_map(|group| &group.rows).filter(|row| row.archived).cloned().collect();
     if rows.is_empty() {
-        return vec![note(tr("No archived sessions.", cx), window, cx).id("empty").role(Role::Status).into_any_element()];
+        let words = tr("No archived sessions.", cx);
+        return vec![text(div(), 400, 16., 24.).id("empty").role(Role::Status).aria_label(words.clone()).text_color(look(cx).foreground).child(words).into_any_element()];
     }
     let work = Work::of("restore", window, cx);
     let preview = window.use_keyed_state("preview", cx, |_, _| None::<String>);

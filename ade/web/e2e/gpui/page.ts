@@ -318,10 +318,14 @@ abstract class Queries {
 
   getByLabel(text: Match, options: { exact?: boolean } = {}) {
     return this.from(
-      (scope) =>
-        [...scope.within()].filter(
+      (scope) => {
+        const named = [...scope.within()].filter(
           (node) => node.raw.label !== undefined && matches(node.raw.label, text, options.exact),
-        ),
+        );
+        // The app names a button by the words on it, which are no label to a page.
+        const labelled = named.filter((node) => node.text.trim() !== node.raw.label!.trim());
+        return labelled.length ? labelled : named;
+      },
       `getByLabel(${String(text)})`,
     );
   }

@@ -123,7 +123,7 @@ fn turning(cx: &App) -> AnyElement {
         )
         .size_full()
     };
-    let spot = div().size(px(12.));
+    let spot = div().id("spinner").data("class", "sb-spinner").size(px(12.));
     if cx.reduce_motion() {
         return spot.child(ring(0.)).into_any_element();
     }

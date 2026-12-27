@@ -228,7 +228,7 @@ impl Importing {
         let empty = self.query.read(cx).value().trim().is_empty();
         let search = Button::new("search").variant(Variant::Secondary).size_of(Size::Sm).label(if searching { "Searching…" } else { "Search" }).disabled(empty || busy.is_some() || searching);
         let search = search.on_click(cx.listener(|this, _, _, cx| this.search(cx)));
-        let line = div().flex().items_end().gap(px(8.)).child(div().flex_1().min_w_0().child(Input::new(&self.query, "Search Open VSX").labelled())).child(search);
+        let line = div().flex().items_end().gap(px(8.)).child(div().w(px(185.)).min_w_0().child(Input::new(&self.query, "Search Open VSX").labelled())).child(search);
         let secondary = look(cx).text_secondary;
         let rows = self.found.iter().flatten().enumerate().map(|(at, row)| {
             let words = div()

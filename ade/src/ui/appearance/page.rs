@@ -482,7 +482,6 @@ impl Render for AppearancePage {
             .w_full()
             .max_w(px(BODY))
             .gap(px(28.))
-            .pb(px(48.))
             .child(self.color(window, cx))
             .child(self.theme_section(room, window, cx))
             .children(self.editor.clone())

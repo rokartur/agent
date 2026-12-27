@@ -163,7 +163,12 @@ fn picture(scene: Scene, cell: f32, corner: Pixels, dimmed: Option<Dimmed>, wind
     let ink = [r, g, b].map(|channel| (channel * 255.).round() as u8);
     // Dark dots on a light page weigh more than light ones on a dark page.
     let opacity = if look.dark { 1. } else { 0.5 };
-    canvas(
+    // How far the picture reaches, for the end to end tests: a little over the edge, by a part of a cell.
+    let reach = state.read(cx).shown.as_ref().map(|(key, _)| {
+        let side = key.side as f32 / window.scale_factor();
+        div().data("tag", "canvas").absolute().top_0().left_0().w(px(key.request.columns as f32 * side)).h(px(key.request.rows as f32 * side))
+    });
+    let drawn = canvas(
         move |bounds: Bounds<Pixels>, window, cx| {
             let scale = window.scale_factor();
             // Whole pixels of the display, so every cell is as large as the next.
@@ -188,8 +193,8 @@ fn picture(scene: Scene, cell: f32, corner: Pixels, dimmed: Option<Dimmed>, wind
             }
         },
     )
-    .size_full()
-    .into_any_element()
+    .size_full();
+    div().relative().size_full().child(drawn).children(reach).into_any_element()
 }
 
 /// The picture of a card of the settings, as large as the element it is put in.
