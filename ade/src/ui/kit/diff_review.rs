@@ -51,7 +51,7 @@ const CONTEXT: &str = "DiffReview";
 
 /// The window's own copy cuts the blanks at the ends, which are part of a line of source: here the key is the review's.
 pub fn install(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("secondary-c", input::Copy, Some(CONTEXT))]);
+    cx.bind_keys([KeyBinding::new(if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" }, input::Copy, Some(CONTEXT))]);
 }
 
 pub struct Options {
@@ -739,8 +739,13 @@ impl DiffReview {
             self.list.remeasure();
             self.list.set_item_heights(0, self.items.iter().map(|item| self.about(item, cx)).collect::<Vec<_>>());
         }
-        if let Some(goal) = self.goal.take() {
-            self.reach(goal, cx);
+        // The place depends on the room there is, which the first layout finds.
+        if self.list.viewport_bounds().size.height > px(0.) {
+            if let Some(goal) = self.goal.take() {
+                self.reach(goal, cx);
+            }
+        } else if self.goal.is_some() && !self.files.is_empty() {
+            window.request_animation_frame();
         }
     }
 

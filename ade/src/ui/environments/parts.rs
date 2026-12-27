@@ -7,7 +7,7 @@ use gpui_kit::base::SelectableText;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Div, ElementId, FocusHandle, HighlightStyle, Hsla, InteractiveText, PathBuilder, Role, SharedString, Stateful, StyledText, TextRun, Transformation,
+    Animation, AnimationExt as _, AnyElement, App, Bounds, Div, ElementId, FocusHandle, HighlightStyle, Hsla, InteractiveText, PathBuilder, Pixels, Role, SharedString, Stateful, StyledText, TextRun, Transformation,
     UnderlineStyle, Window, canvas, div, percentage, point, px,
 };
 
@@ -187,27 +187,31 @@ pub fn about(words: impl Into<SharedString>, cx: &App) -> Div {
     sm().text_color(look(cx).text_secondary).child(paragraph(words))
 }
 
+/// The room before the words of a summary, for its triangle.
+pub const FOLD: f32 = 12.24;
+
+/// The browser's own mark before a summary in 14 px: 0.66 em wide, and it stands on the baseline.
+pub fn triangle(open: bool) -> impl IntoElement {
+    let draw = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {
+        let at = |x: f32, y: f32| bounds.origin + point(bounds.size.width * x, bounds.size.height * y);
+        let corners = if open { [at(0., 0.07), at(1., 0.07), at(0.5, 0.93)] } else { [at(0., 0.), at(0.86, 0.5), at(0., 1.)] };
+        let mut path = PathBuilder::fill();
+        path.move_to(corners[0]);
+        path.line_to(corners[1]);
+        path.line_to(corners[2]);
+        path.close();
+        if let Ok(path) = path.build() {
+            window.paint_path(path, window.text_style().color);
+        }
+    };
+    canvas(|_, _, _| (), draw).absolute().left_0().top(px(5.5)).size(px(9.24))
+}
+
 /// `<details>` with the browser's own mark before its summary; `inside` is drawn while it is open.
 pub fn details<E: IntoElement>(id: &'static str, summary: Div, inside: impl FnOnce(&mut Window, &mut App) -> E, window: &mut Window, cx: &mut App) -> Div {
     let state = window.use_keyed_state(id, cx, |_, cx| (false, cx.focus_handle()));
     let (open, focus) = state.read(cx).clone();
     let ring = focus_visible(&focus, window).then(|| focus_ring(px(0.), 0., 0., cx));
-    // The mark is 0.66 em wide and stands on the baseline, as Chromium draws it.
-    let mark = canvas(
-        |_, _, _| (),
-        move |bounds, (), window, _| {
-            let at = |x: f32, y: f32| bounds.origin + point(bounds.size.width * x, bounds.size.height * y);
-            let corners = if open { [at(0., 0.07), at(1., 0.07), at(0.5, 0.93)] } else { [at(0., 0.), at(0.86, 0.5), at(0., 1.)] };
-            let mut path = PathBuilder::fill();
-            path.move_to(corners[0]);
-            path.line_to(corners[1]);
-            path.line_to(corners[2]);
-            path.close();
-            if let Ok(path) = path.build() {
-                window.paint_path(path, window.text_style().color);
-            }
-        },
-    );
     let summary = summary
         .id(id)
         .role(Role::Button)
@@ -215,9 +219,9 @@ pub fn details<E: IntoElement>(id: &'static str, summary: Div, inside: impl FnOn
         .track_focus(&focus)
         .tab_index(0)
         .relative()
-        .pl(px(12.24))
+        .pl(px(FOLD))
         .cursor_pointer()
-        .child(mark.absolute().left_0().top(px(5.5)).size(px(9.24)))
+        .child(triangle(open))
         .children(ring)
         .on_click(move |_, _, cx| {
             state.update(cx, |state, cx| {

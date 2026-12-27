@@ -42,6 +42,7 @@ impl PairedTerminals {
         (self.asked, self.error) = (Some(target), None);
         let (this, asked) = (cx.weak_entity(), cx.weak_entity());
         let dialog = Dialog::new(move |handle, window, cx| {
+            let _ = this.read_with(cx, |_, _| ());
             let content = this.update(cx, |this, cx| this.question(handle, window, cx).into_any_element());
             div().children(content.ok())
         })
@@ -119,7 +120,7 @@ impl Render for PairedTerminals {
         let all = (count > 1).then(|| {
             Button::new("end-all").size_of(Size::Sm).variant(Variant::Secondary).child(tr("End all terminals", cx)).on_click(cx.listener(|this, _, window, cx| this.ask(Target::All, window, cx)))
         });
-        let head = text(div(), 500, 14., 20.).id("title").role(Role::Heading).child(tr_with("Device terminals ({count})", &[("count", &count)], cx));
+        let head = text(div(), 500, 14., 20.).id("title").role(Role::Heading).aria_level(3).child(tr_with("Device terminals ({count})", &[("count", &count)], cx));
         let rows = view.terminals.iter().enumerate().map(|(at, row)| {
             let about = if row.title.is_empty() { &row.folder } else { &row.title };
             let how = if row.running { tr("Running", cx) } else { row.how.clone().into() };

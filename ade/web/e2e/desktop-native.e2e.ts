@@ -25,10 +25,13 @@ test("WIN-03 native macOS window actions target only the test app", async ({ lau
     expect(key("Force Reload")).toBe("shift+cmd+r");
     if ((await desktopState(app.page)).devtools) {
       expect(key("Toggle Developer Tools")).toBe("alt+cmd+i");
+      // The engine's inspector stands in the window itself, beside what it inspects.
+      const width = async () => (await app.page.locator("main#workspace").boundingBox())!.width;
+      const whole = await width();
       ax("key", "34", "cmd", "alt");
-      await expect.poll(windows).toHaveLength(2);
+      await expect.poll(width).toBeLessThan(whole - 100);
       ax("press", "View", "Toggle Developer Tools");
-      await expect.poll(windows).toHaveLength(1);
+      await expect.poll(width).toBe(whole);
     }
     const original = size();
     ax("press", "Window", "Zoom");

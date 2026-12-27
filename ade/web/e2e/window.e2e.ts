@@ -137,8 +137,8 @@ test("WIN-58/59: Labs gates the thread menu, and both windows can return the las
   // Its icon stands before the words.
   const [row, words] = [(await find.boundingBox())!, (await find.getByText("Find in thread").boundingBox())!];
   expect(words.x - row.x).toBeGreaterThan(24);
-  expect(await find.evaluate((item) => item instanceof HTMLElement && item.offsetHeight)).toBe(28);
-  expect(await find.evaluate((item) => item.closest<HTMLElement>('[role="menu"]')?.offsetWidth)).toBe(251);
+  expect(row.height).toBe(28);
+  expect((await page.getByRole("menu").filter({ has: find }).last().boundingBox())!.width).toBeCloseTo(251, 0);
   await expect(action).toHaveCount(0);
   // The menu ignores an Escape pressed while it opens, and takes a press outside it until its exit ends.
   await expect(async () => {
@@ -339,10 +339,9 @@ test("WIN-60: the native browser stays in the main window when its tab is popped
       const path = test.info().outputPath("browser-placeholder.png");
       await popup.screenshot({ path });
       await test.info().attach("browser-placeholder", { path, contentType: "image/png" });
-      await Promise.all([
-        popup.waitForEvent("close"),
-        popup.getByRole("button", { name: "Return to main window to view browser" }).click(),
-      ]);
+      await popup.getByRole("button", { name: "Return to main window to view browser" }).click();
+      const windows = async () => (await (page as unknown as { windows(): Promise<unknown[]> }).windows()).length;
+      await expect.poll(windows).toBe(1);
     },
     false,
   );

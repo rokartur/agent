@@ -5,10 +5,10 @@ use std::rc::Rc;
 
 use gpui_kit::component::input::{self as kit, Escape, InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, KeyDownEvent, Role, SharedString, Subscription, Window, div, px};
+use gpui_kit::{App, Context, Entity, Focusable as _, KeyDownEvent, Role, SharedString, Subscription, Window, div, px};
 
 use crate::i18n::tr;
-use crate::look::{look, radius, shadow, text};
+use crate::look::{fade, look, radius, shadow, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::{focus_ring, focus_visible, tooltip};
 
@@ -40,8 +40,7 @@ impl FindBar {
         let act: Act = Rc::new(move |find, window, cx| {
             let _ = view.update(cx, |view, cx| act(view, find, window, cx));
         });
-        let placeholder = tr(label, cx);
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let input = cx.new(|cx| InputState::new(window, cx));
         let heard = act.clone();
         let typed = window.subscribe(&input, cx, move |_, event: &InputEvent, window, cx| match event {
             InputEvent::Change => heard(Find::Query, window, cx),
@@ -71,8 +70,12 @@ impl FindBar {
         let label = tr(self.label, cx);
         let escape = self.act.clone();
         let pressed = self.act.clone();
-        let count = if self.input.read(cx).value().is_empty() { SharedString::default() } else { self.count.clone() };
-        let field = kit::Input::new(&self.input).appearance(false).bordered(false).focus_bordered(false).aria_label(label).p_0().px_2().h(px(20.)).text_size(px(13.)).line_height(px(19.5));
+        let empty = self.input.read(cx).value().is_empty();
+        let count = if empty { SharedString::default() } else { self.count.clone() };
+        // The browser's own color of a placeholder: half of the text's.
+        let hint = empty.then(|| text(div(), 400, 13., 19.5).absolute().left_2().top_0().text_color(fade(look.foreground, 0.5)).child(label.clone()));
+        let ring = self.input.focus_handle(cx).is_focused(window).then(|| focus_ring(radius::MD, 0., 1., cx));
+        let field = kit::Input::new(&self.input).appearance(false).bordered(false).focus_bordered(false).aria_label(label).p_0().px_2().h(px(19.5)).text_size(px(13.)).line_height(px(19.5));
         div()
             .id("find-bar")
             .role(Role::Search)
@@ -96,7 +99,7 @@ impl FindBar {
                     pressed(Find::Close, window, cx);
                 }
             })
-            .child(div().w(px(200.)).flex_none().child(field))
+            .child(div().relative().w(px(200.)).flex_none().children(hint).child(field).children(ring))
             .child(text(div(), 400, 12., 16.).id("count").role(Role::Status).flex_none().w(px(72.)).text_color(secondary).child(count))
             .child(self.step("Previous match", "chevron-up", Find::Previous, window, cx))
             .child(self.step("Next match", "chevron-down", Find::Next, window, cx))
@@ -109,7 +112,13 @@ impl FindBar {
     }
 }
 
-/// `IconButton` of `icon.tsx`: a glyph of 16 px that lights up under the pointer.
+/// [`tool`] in a line of small text, whose descent `under` the baseline makes the line higher than the glyph.
+pub fn in_small(button: gpui_kit::base::Button, under: f32) -> gpui_kit::base::Button {
+    button.pt(px(6.)).pb(px(6. + under))
+}
+
+/// `IconButton` of `icon.tsx`: a glyph of 16 px that lights up under the pointer. The glyph stands on the baseline of a
+/// line of 24 px; where the text around it is smaller, the button takes [`in_small`].
 pub fn tool(id: &'static str, label: SharedString, glyph: &str, window: &mut Window, cx: &mut App) -> gpui_kit::base::Button {
     let focus = window.use_keyed_state(id, cx, |_, cx| cx.focus_handle()).read(cx).clone();
     let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 0., cx));
@@ -121,7 +130,9 @@ pub fn tool(id: &'static str, label: SharedString, glyph: &str, window: &mut Win
         .relative()
         .flex_none()
         .rounded(radius::MD)
-        .p(px(6.))
+        .px(px(6.))
+        .pt(px(8.))
+        .pb(px(12.))
         .cursor_pointer()
         .text_color(look.text_secondary)
         .hover(move |style| style.bg(muted).text_color(foreground))

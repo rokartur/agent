@@ -11,7 +11,7 @@ use ade_host::shell::AppHandle;
 use ade_host::window::SessionInfo;
 use gpui_kit::base::Root;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, App, Context, Entity, TestAppContext, VisualTestContext, Window, div};
+use gpui_kit::{AnyView, App, Context, Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext, Window, div};
 use serde_json::Value;
 
 use crate::ui::nav::{self, Go, Shown};
@@ -121,7 +121,9 @@ pub fn press(name: &str, cx: &mut VisualTestContext) {
         let tree = tree(cx);
         let focused = tree["gpui_focus"].as_str().and_then(|key| tree["nodes"][key]["aria"]["label"].as_str());
         if focused == Some(name) {
-            return cx.simulate_keystrokes("enter");
+            cx.simulate_keystrokes("enter");
+            // A button is clicked as the key comes up.
+            return cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse("enter").unwrap() });
         }
         passed.push(format!("{focused:?}"));
         cx.simulate_keystrokes("tab");

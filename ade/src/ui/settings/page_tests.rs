@@ -63,6 +63,12 @@ fn a_row_that_is_asked_for_comes_into_view(cx: &mut TestAppContext) {
     page.update_in(cx, |page, window, cx| page.reveal("/settings/labs", window, cx));
     settle(cx);
     assert_eq!(section(&page, cx), "labs");
+    // The warning covers the rows of the app itself, not the agents' own above them.
+    page.update_in(cx, |page, window, cx| page.reveal("/settings/labs#thread-groups", window, cx));
+    settle(cx);
+    assert!(page.read_with(cx, |page, _| page.landing.is_some()));
+    page.update_in(cx, |page, window, cx| page.reveal("/settings/labs#agent-rtk", window, cx));
+    stage::until(cx, "the section above the warning", |cx| page.read_with(cx, |page, _| page.landing.is_none()));
 }
 
 #[gpui_kit::test]

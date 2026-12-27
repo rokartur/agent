@@ -8,7 +8,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext, div};
 use serde_json::json;
 
 use super::linked::ComposerDraft;
-use super::stage::{Stage, press, said, says, stage, until};
+use super::stage::{Stage, press, said, says, stage, until, wait};
 use super::*;
 use crate::host::PasteAsText;
 use crate::ui::kit::input::{Input, InputState};
@@ -51,6 +51,7 @@ fn a_link_that_asks_holds_the_one_behind_it(cx: &mut TestAppContext) {
     press("Cancel", cx);
     until(cx, |cx| cx.update(|_, cx| linked::take("two", cx)).is_some_and(|waits| waits.prompt.text == "look here"));
     assert_eq!(stage.went(), [Go::Session("two".into())]);
+    wait(cx, 500);
     assert!(!says("You don't have example/widgets", cx));
 }
 

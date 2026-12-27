@@ -17,6 +17,7 @@ use super::parts::{Desk, Rows, alert, choice, copy, inner, mono, opens, pane, pl
 use super::tasks::Tasks;
 use super::{Page, Panel, WIDTH};
 use crate::look::look;
+use crate::ui::keys::composing;
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::overlay::Reason;
 use crate::ui::kit::search_field::SearchField;
@@ -215,7 +216,7 @@ impl Choices {
     fn take_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Choices>) -> bool {
         let (stroke, held) = (&event.keystroke, event.is_held);
         let key = stroke.key.as_str();
-        if stroke.is_ime_in_progress() {
+        if composing(stroke) {
             return false;
         }
         let only_shift = !stroke.modifiers.control && !stroke.modifiers.alt && !stroke.modifiers.platform;
@@ -558,7 +559,7 @@ impl Render for Choices {
         let shows = !reply.text.is_empty() && !copied && !nature.tasks && !(nature.models && reply.choices.is_empty());
         let words = shows.then(|| {
             let words = if nature.diff || nature.shell { plain(reply.text.clone()) } else { linked("links", reply.text.clone(), &opens(&self.desk.session)) };
-            pane("reply", false, &self.words.0, &self.words.1, window, cx, mono(cx).data("tag", "pre").child(selectable("reply-text", words))).min_h(px(32.))
+            pane("reply", false, &self.words.0, &self.words.1, window, cx, mono(cx).child(selectable("reply-text", words))).min_h(px(32.))
         });
         let search = (!special && (nature.skills || self.all.len() > 8)).then(|| SearchField::new(&self.query, "Filter choices"));
         let import = nature.importing.then(|| {

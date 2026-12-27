@@ -182,7 +182,7 @@ impl Sidebar {
             .collect();
         let apart = self.undo_has_line();
         let notice = self.undo_notice(window, cx);
-        let (first, beside) = if apart { (notice, None) } else { (None, Some(notice.unwrap_or_else(|| div().flex_1()))) };
+        let (first, beside) = if apart { (notice, None) } else { (None, Some(notice.unwrap_or_else(|| div().id("no-undo").flex_1()))) };
         let actions = self.session_actions(window, cx);
         div()
             .id("sidebar-tools")

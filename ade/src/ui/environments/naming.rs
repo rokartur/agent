@@ -125,6 +125,8 @@ impl Render for Form {
                 .border_color(if chosen { look.accent } else { gpui_kit::transparent_black() })
                 .when(chosen, |icon| icon.bg(look.surface_muted))
                 .hover(move |style| style.bg(look.surface_muted))
+                // The glyph stands in a line of text there, with room under it.
+                .h(px(39.))
                 .p(px(8.))
                 .child(environment_icon(name, self.naming.fallback, 16.))
                 .children(ring)

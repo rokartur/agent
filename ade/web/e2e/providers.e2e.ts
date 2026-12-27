@@ -1,7 +1,7 @@
 // PRV-20: what the failover does with the prompt a usage limit stopped. Scripted ACP agents stand in for the real ones,
 // so nothing reaches a network, a login or a key. Their turn waits for the test, which types a new draft first.
 import { setTimeout as delay } from "node:timers/promises";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./gpui/axe";
 import type { Page } from "@playwright/test";
 import { expect, invoke, newHome, test } from "./app";
 import { SESSION, homeWithLimits, release, sentTo } from "./providers-agent";

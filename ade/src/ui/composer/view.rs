@@ -416,6 +416,7 @@ impl Composer {
             cx.observe(&approvals, |_, _, cx| cx.notify()),
             cx.observe(&outside, |_, _, cx| cx.notify()),
             cx.observe(&reviews, |_, _, cx| cx.notify()),
+            cx.observe_global::<crate::ui::appearance::Appearance>(|_, cx| cx.notify()),
             cx.observe_self(|this, cx| {
                 let problem = tr(&this.problem, cx);
                 this.replies.update(cx, |replies, cx| replies.wait(this.waiting, problem, cx));
@@ -1589,8 +1590,9 @@ impl Composer {
     fn tray(&mut self, collapsed: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<(f32, AnyElement)> {
         let facts = self.facts.clone();
         let branch = facts.info.as_ref().is_some_and(|info| info.branch.is_some());
-        let row = facts.state.blank || branch;
-        let workspace = facts.info.as_ref().filter(|_| row).map(|info| crate::ui::projects::workspace_controls(info, window, cx));
+        // Under a started thread the row stays only where the appearance keeps it.
+        let row = facts.state.blank || crate::ui::appearance::appearance(cx).shown.persist_composer_context_strip;
+        let workspace = facts.info.as_ref().filter(|_| row && (facts.state.blank || branch)).map(|info| crate::ui::projects::workspace_controls(info, window, cx));
         let permissions = (row && facts.state.missing_agent).then(|| {
             let foreground = fade(look(cx).foreground, 0.7);
             let over = look(cx).surface_muted;
@@ -1620,7 +1622,7 @@ impl Composer {
         let height = if collapsed && permissions.is_none() && workspace.is_none() { parts::TRAY - 24. } else { parts::TRAY };
         let meta = row.then(|| div().flex().flex_1().min_w_0().items_center().children(workspace).children(permissions));
         let pickers = (picks && !collapsed).then(|| div().flex().min_w_0().items_center().ml_auto().child(self.pickers.clone()).children(usage.map(|usage| parts::context_usage(usage, cost, cx))));
-        let tray = parts::tray(height).data("class", "composer-meta").children(meta).children(pickers);
+        let tray = parts::tray(height).data("class", "composer-meta composer-pickers").children(meta).children(pickers);
         Some((height, tray.into_any_element()))
     }
 

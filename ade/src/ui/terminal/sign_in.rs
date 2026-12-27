@@ -76,6 +76,7 @@ impl Render for SignIn {
             .child(
                 div()
                     .data("testid", "provider-auth-terminal")
+                    .data("owner", "providers")
                     .h(px(height))
                     .w_full()
                     .overflow_hidden()

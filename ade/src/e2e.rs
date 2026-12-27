@@ -16,7 +16,7 @@ use ade_host::shell::{Channel, task};
 use gpui_kit::driver::Session;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, PinchEvent, PlatformInput, TouchPhase, Window, point, px};
+use gpui_kit::{AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PinchEvent, PlatformInput, TouchPhase, Window, point, px};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -60,6 +60,9 @@ pub static FRONT: AtomicBool = AtomicBool::new(false);
 
 /// What a test does with the next of something: nothing (0), let it wait (1), or it waits already (2).
 pub struct Hold(AtomicU8);
+
+/// Whether the window stands for one that is still loading.
+pub static LOADING: AtomicBool = AtomicBool::new(false);
 
 /// The start of a session, and the removal of the copy of an edit.
 pub static START: Hold = Hold(AtomicU8::new(0));
@@ -132,11 +135,24 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             let (app, command, args) = (host::app(cx), request["command"].as_str().unwrap_or_default().to_string(), request["args"].clone());
             if command == "quit" {
                 reply(Ok(Value::Null));
-                return cx.defer(host::quit);
+                // As the page's own command did, it asks nothing, also while a turn runs.
+                if !ade_host::window::working(app.state()) {
+                    return cx.defer(host::quit);
+                }
+                let saved = crate::ui::drafts::flush(cx);
+                return cx
+                    .spawn(async move |_| {
+                        if let Err(error) = saved.await {
+                            eprintln!("ade: {error}");
+                        }
+                        ade_host::window::quit(&app);
+                    })
+                    .detach();
             }
             let running = task::spawn(async move { commands::invoke(app, &label, &command, args).await });
             cx.background_spawn(async move { reply(running.await.unwrap_or_else(|error| Err(format!("the command ended early: {error}")))) }).detach();
         }
+        Some("entities") => reply(Ok(json!(cx.entity_count()))),
         Some("windows") => reply(Ok(json!(host::labels(cx)))),
         Some("pid") => reply(Ok(json!(std::process::id()))),
         Some("close") => reply(in_window(&label.clone(), cx, |window, cx| host::press_close(&label, window, cx)).map(|()| Value::Null)),
@@ -338,7 +354,15 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         // As the close button of its title bar.
         Some("stored") => reply(Ok(json!(crate::storage::all(cx)))),
         Some("page") => {
-            let page = match request["page"].as_str().unwrap_or("/") {
+            // A window that is still loading takes nothing of what others hand the app: `/about` stands for one.
+            let route = request["page"].as_str().unwrap_or("/");
+            let loading = route == "/about";
+            if LOADING.swap(loading, Ordering::Relaxed) && !loading {
+                for event in ["desktop-links", "opened", "desktop-control"] {
+                    let _ = host::app(cx).emit_to("main", event, ());
+                }
+            }
+            let page = match route {
                 "/" | "/about" => crate::ui::nav::Go::Panes,
                 route if route.starts_with("/settings") => crate::ui::nav::Go::Page(crate::ui::nav::Page::Settings(Some(route.into()))),
                 route if route.starts_with("/welcome") => {
@@ -348,6 +372,48 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
                 route => return reply(Err(format!("no page {route}"))),
             };
             reply(in_window(&label, cx, |window, cx| crate::ui::nav::go(page, window, cx)).map(|()| Value::Null));
+        }
+        // The pointer past the window's edge, where the kit's driver does not go: a held button drags on, or is let go.
+        Some("outside") => {
+            let (x, y): (f32, f32) = arg(&request, "at").unwrap_or_default();
+            let position = point(px(x / grown(cx)), px(y / grown(cx)));
+            let held = request["held"] == true;
+            reply(in_window(&label, cx, |window, cx| {
+                let event = if held {
+                    PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: Some(MouseButton::Left), ..Default::default() })
+                } else {
+                    PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, click_count: 1, ..Default::default() })
+                };
+                window.dispatch_event(event, cx);
+                window.render_frame(cx);
+                Value::Null
+            }));
+        }
+        // Keys the moment something of this name shows, sooner than a test could look for it.
+        Some("once") => {
+            let (name, keys) = (request["name"].as_str().unwrap_or_default().to_string(), arg::<Vec<String>>(&request, "keys").unwrap_or_default());
+            cx.spawn(async move |cx| {
+                for _ in 0..15_000 {
+                    let done = cx.update(|cx| {
+                        in_window(&label, cx, |window, cx| {
+                            if !window.inspected().iter().any(|inspected| inspected.node.as_ref().and_then(|node| node.label()) == Some(name.as_str())) {
+                                return false;
+                            }
+                            for key in &keys {
+                                let _ = input::key(&json!({ "key": key }), window, cx);
+                            }
+                            true
+                        })
+                    });
+                    match done {
+                        Ok(false) => cx.background_executor().timer(std::time::Duration::from_millis(2)).await,
+                        Ok(true) => return reply(Ok(Value::Null)),
+                        Err(error) => return reply(Err(error)),
+                    }
+                }
+                reply(Err(format!("{name} did not show")));
+            })
+            .detach();
         }
         // Halves of key presses, gestures and thumb buttons.
         Some(op @ ("key" | "wheel" | "thumb")) => {
@@ -408,6 +474,8 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             cx.background_spawn(async move { reply(running.await.unwrap_or_else(|error| Err(format!("the stream ended early: {error}")))) }).detach();
         }
         Some("device_frames") => reply(Ok(json!(*FRAMES.lock().unwrap()))),
+        // The host's last events by name, each with the window it was for, for a test whose view shows nothing.
+        Some("events") => reply(Ok(json!(*EVENTS.lock().unwrap()))),
         // The browser tabs there are, those behind another too, which the window does not draw.
         Some("tabs") => reply(Ok(json!(crate::ui::browser::told(cx)))),
         Some("call") => {
@@ -446,7 +514,8 @@ fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
 /// How many of the pixels the tests count in one of the interface's is. A larger interface filled more of the page's
 /// pixels; the View menu's zoom gave the page fewer, as it does here.
 fn grown(cx: &App) -> f32 {
-    look::look(cx).choice.interface_size / 16.
+    // The window of a store that cannot be read has no look.
+    cx.try_global::<look::Look>().map_or(1., |look| look.choice.interface_size / 16.)
 }
 
 /// `line` with the numbers that stand in it as places, the two after its first word and after `to`, in the interface's
@@ -533,13 +602,17 @@ fn tree(window: &Window, cx: &App) -> Value {
                 if let Some(size) = node.size_of_set() {
                     value["of"] = size.into();
                 }
+                if let Some(rows) = node.row_count() {
+                    value["rows"] = rows.into();
+                }
             }
             value
         })
         .collect();
     let size = window.viewport_size();
-    let theme = if crate::look::look(cx).dark { "dark" } else { "light" };
-    let (marks, variables) = crate::ui::appearance::told(cx);
+    let look = cx.try_global::<look::Look>();
+    let theme = if look.is_some_and(|look| look.dark) { "dark" } else { "light" };
+    let (marks, variables) = look.map(|_| crate::ui::appearance::told(cx)).unwrap_or_default();
     json!({ "size": [side(size.width), side(size.height)], "title": window.window_title(), "active": window.is_window_active(), "scale": window.scale_factor() / grown, "theme": theme, "look": { "attributes": marks, "variables": variables }, "nodes": nodes })
 }
 
@@ -561,6 +634,17 @@ fn heard<T: Serialize + Send + 'static>(args: &Value) -> Channel<T> {
         HEARD.lock().unwrap().entry(name.clone()).or_default().extend(serde_json::to_value(event));
         true
     })
+}
+
+static EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Keeps the name of an event of the host, not what it carries.
+pub fn served(event: &ade_host::shell::Event) {
+    let mut events = EVENTS.lock().unwrap();
+    if events.len() == 400 {
+        events.remove(0);
+    }
+    events.push(format!("{} {}", event.name, event.window.as_deref().unwrap_or("*")));
 }
 
 /// Puts a file on the clipboard as Finder copies it: the engine only reads such an entry.

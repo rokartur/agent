@@ -64,7 +64,7 @@ pub fn open(shot: Shot, pick: Option<Picked>, attach: impl Fn(Vec<Attachment>, &
         })
     };
     let focus = comment.read(cx).text.focus_handle(cx);
-    Dialog::new(move |handle, window, cx| comment.update(cx, |comment, cx| comment.content(handle, window, cx)))
+    Dialog::of(&comment, |comment, handle, window, cx| comment.content(handle, window, cx))
         .name(name)
         .initial_focus(Initial::This(focus))
         .on_ask(move |_, _, _| !saving.get())

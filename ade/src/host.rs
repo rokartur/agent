@@ -188,6 +188,8 @@ fn serve(request: Request, cx: &mut App) {
     match request {
         Request::Run(run) => run(),
         Request::Event(event) => {
+            #[cfg(feature = "driver")]
+            crate::e2e::served(&event);
             crate::query::heard(&event, cx);
             let shell = cx.global::<Shared>().0.clone();
             shell.update(cx, |_, cx| cx.emit(event));

@@ -374,7 +374,7 @@ impl Detail {
             .gap(px(8.))
             .child(Button::new("save-description").variant(Variant::Secondary).label(tr("Save description", cx)).disabled(self.busy(cx)).on_click(save))
             .child(Button::new("cancel-description").variant(Variant::Ghost).label(tr("Cancel", cx)).on_click(cancel));
-        Some(div().flex().flex_col().gap(px(8.)).child(Textarea::new(editor, tr("Description", cx))).child(buttons).into_any_element())
+        Some(div().flex().flex_col().gap(px(8.)).child(Textarea::new(editor, tr("Description", cx)).labelled()).child(buttons).into_any_element())
     }
 
     pub fn edit(rows: usize, source: String, window: &mut Window, cx: &mut Context<Detail>) -> Edit {
