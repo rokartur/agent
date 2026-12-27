@@ -233,7 +233,7 @@ impl Detail {
         let draft = self.place(cx).draft(cx);
         let count = line_comments(&draft.comments).len();
         let busy = self.busy(cx);
-        let mut button = |id: &'static str, label: &'static str, verdict: Option<&'static str>, off: bool| {
+        let button = |id: &'static str, label: &'static str, verdict: Option<&'static str>, off: bool| {
             Button::new(id).variant(Variant::Secondary).label(tr(label, cx)).disabled(busy || off).on_click(cx.listener(move |detail, _, window, cx| detail.send_review(verdict, window, cx)))
         };
         let buttons = [

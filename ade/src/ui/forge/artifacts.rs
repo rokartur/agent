@@ -85,7 +85,8 @@ impl Render for Artifact {
         let path = SharedString::from(self.path.clone());
         let read = self.read.as_ref().filter(|_| self.open).map(|(read, _)| (read.data(cx).cloned(), read.error(cx).cloned()));
         let (text, error) = read.unwrap_or_default();
-        let source = |text: &str| xs(div()).font_family(mono_family(cx)).child(text.to_string());
+        let mono = mono_family(cx);
+        let source = |text: &str| xs(div()).font_family(mono.clone()).child(text.to_string());
         let shown = text.map(|text| match (html, self.preview) {
             (false, true) => Markdown::new("text", text.to_string()).into_any_element(),
             (false, false) => source(&text).into_any_element(),
