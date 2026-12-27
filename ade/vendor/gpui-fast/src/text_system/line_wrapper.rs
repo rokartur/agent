@@ -275,7 +275,9 @@ impl LineWrapper {
                     width += self.width_for_grapheme(grapheme);
 
                     if width.floor() > truncate_width {
-                        return Some(trim_truncation_end(&line[..truncate_ix]).len()..line.len());
+                        // ade: the first character stays beside the affix, as `text-overflow: ellipsis` has it.
+                        let first = line.graphemes(true).next().map_or(0, str::len);
+                        return Some(trim_truncation_end(&line[..truncate_ix]).len().max(first)..line.len());
                     }
                 }
             }

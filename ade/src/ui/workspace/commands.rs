@@ -22,7 +22,7 @@ const SIDEBAR: &[&str] = &["ade::NextThread", "ade::PreviousThread", "ade::PinTh
 const THREAD: &[&str] = &["ade::FindInThread", "ade::PreviousTurn", "ade::NextTurn", "ade::ForkThread", "ade::SideChat"];
 /// The same, but nothing is said when there is none.
 const QUIET: &[&str] =
-    &["thread::ScrollUp", "thread::ScrollDown", "thread::ScrollToTop", "thread::ScrollToBottom", "ade::PickEffort", "ade::IncreaseEffort", "ade::DecreaseEffort", "ade::PickModel", "ade::CycleModel", "ade::CycleModelBack", "ade::CiteSelection"];
+    &["thread::ScrollUp", "thread::ScrollDown", "thread::ScrollToTop", "thread::ScrollToBottom", "ade::PickEffort", "ade::IncreaseEffort", "ade::DecreaseEffort", "ade::CiteSelection"];
 
 impl Workspace {
     fn session_command(&mut self, command: &Command, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -60,7 +60,7 @@ impl Workspace {
             }
             return;
         }
-        if QUIET.contains(&id) {
+        if QUIET.contains(&id) || id == "ade::PickModel" || id.starts_with("modelPicker.") {
             self.session_command(command, window, cx);
             return;
         }
