@@ -101,13 +101,17 @@ pub fn builder<'a>(profile: Option<&std::path::Path>) -> WebViewBuilder<'a> {
 
 pub fn engine(view: &wry::WebView, allows: Allows, heard: Listener, cx: AsyncApp, outside: impl Fn(Outside) + 'static) -> Result<Rc<Webkit>, String> {
     if !SAVES.replace(true) {
-        cx.update(|cx| {
-            let save = |_: &mut gpui_kit::App| {
-                STORES.with_borrow(|stores| stores.values().for_each(|store| save_cookies(store)));
-                async {}
-            };
-            cx.on_app_quit(save).detach();
-        });
+        // The app is busy opening the page.
+        cx.spawn(async move |cx| {
+            cx.update(|cx| {
+                let save = |_: &mut gpui_kit::App| {
+                    STORES.with_borrow(|stores| stores.values().for_each(|store| save_cookies(store)));
+                    async {}
+                };
+                cx.on_app_quit(save).detach();
+            });
+        })
+        .detach();
     }
     Ok(Webkit::new(heard, cx, outside, |engine| Box::new(Mac::new(view, allows, engine))))
 }

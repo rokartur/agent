@@ -1145,7 +1145,7 @@ impl Transcript {
         Some(deferred(anchored().anchor(anchor).position(point(center, y)).child(bar)).with_priority(1).into_any_element())
     }
 
-    fn draw_find(&self, cx: &mut Context<Transcript>) -> Option<AnyElement> {
+    fn draw_find(&self, window: &Window, cx: &mut Context<Transcript>) -> Option<AnyElement> {
         let find = self.find.as_ref()?;
         let count = match (find.query.is_empty(), find.matches.len()) {
             (true, _) => String::new(),
@@ -1165,7 +1165,7 @@ impl Transcript {
             _ => {}
         });
         let close = cx.listener(|this: &mut Transcript, _: &gpui_kit::ClickEvent, window, cx| this.end_find(window, cx));
-        let bar = controls::find_bar("Find in thread", &find.field, count.into(), step(false), step(true), close, cx);
+        let bar = controls::find_bar(&find.field, count.into(), step(false), step(true), close, window, cx);
         Some(bar.capture_key_down(keys).into_any_element())
     }
 
@@ -1266,7 +1266,7 @@ impl Render for Transcript {
             .child(Scrollbars::new("thread-bars", &self.list, gpui_kit::base::ScrollbarAxis::Vertical, Kind::System))
             .children(mini)
             .children(rail)
-            .children(self.draw_find(cx))
+            .children(self.draw_find(window, cx))
             .children(pill)
             .children(bar)
     }
