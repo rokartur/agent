@@ -9,6 +9,12 @@ import { prompt, records, session, turn, type Scene } from "./scenes";
 const DATE = "2027-01-01T00:00:00Z";
 const lines = (count: number) => Array.from({ length: count }, (_, at) => `line ${at + 1} of the file`);
 
+/** `review` with a line far longer than the review is wide. */
+function long(home: string) {
+  review(home);
+  writeFileSync(join(home, "work", "app", "wide.sql"), `select 1;\n${" ".repeat(150)}select far from line;\n${"a, ".repeat(90)}\n`);
+}
+
 /** A branch with a staged file, one changed at two places, a renamed and a new one, and a test. */
 function review(home: string, files = 0) {
   const repo = join(home, "work", "app");
@@ -157,6 +163,7 @@ const item =
 export const REVIEW: Record<string, Scene> = {
   diff: scene(review),
   diff_find: scene(review, button("Find in diff"), typed("line 3")),
+  diff_sideways: scene(long, button("Find in diff"), typed("far from"), (page) => page.waitForTimeout(800)),
   diff_changes: scene(review, button("/changes", "tab")),
   diff_long: scene((home) => review(home, 20)),
   diff_narrow: { ...scene(review), size: [1100, 780] },
