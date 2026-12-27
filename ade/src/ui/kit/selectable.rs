@@ -1,0 +1,311 @@
+//! Text a person selects across paragraphs, table cells, code and formulas as one: what `selectable` wraps is one
+//! document, and each text drawn inside adds itself to it in reading order. It is copied as the web copied it: a block
+//! starts a line, a cell a tab, and a formula is its TeX.
+
+use std::cell::{Cell, RefCell};
+use std::ops::Range;
+use std::rc::Rc;
+
+use gpui_kit::base::{TextSelection, TextSelectionCoverage, TextSelectionHandle, TextSelectionRegistration, TextSelectionRun};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, Pixels, Point, SharedString, Size, StyledText, Subscription, TextLayout, Window, fill, point,
+};
+
+/// What a copy takes for the selected part of a text.
+#[derive(Clone, Default)]
+pub enum Instead {
+    /// The part as it is.
+    #[default]
+    Same,
+    /// This, whatever part is selected.
+    Whole(SharedString),
+    /// The part of this line, which was drawn with its tabs as blanks.
+    Tabs(SharedString),
+}
+
+/// The ends of a selection in the window's coordinates, None where it goes past the document.
+pub type Ends = (Option<Point<Pixels>>, Option<Point<Pixels>>);
+
+/// Gives the text between two ends of lines that are not drawn, as they are out of view.
+type Unseen = Rc<dyn Fn(Ends) -> String>;
+
+enum Entry {
+    Text { run: TextSelectionRun, instead: Instead, range: Option<Range<usize>> },
+    Unseen { text: Unseen, ends: Option<Ends> },
+}
+
+#[derive(Default)]
+struct Entries(RefCell<Vec<(&'static str, Entry)>>);
+
+pub struct Document {
+    handle: TextSelectionHandle,
+    entries: Rc<Entries>,
+    _refresh: Subscription,
+}
+
+thread_local! {
+    static OPEN: RefCell<Option<Rc<Entries>>> = const { RefCell::new(None) };
+    static BEFORE: Cell<&'static str> = const { Cell::new("") };
+}
+
+/// Whether anything in the window is selected: text out of view must then be laid out too, or it could not be copied.
+pub fn selecting(window: &mut Window, cx: &mut App) -> bool {
+    TextSelection::has_selection(window, cx)
+}
+
+/// A text's place in its document, kept from prepaint to paint.
+pub struct Place(Rc<Entries>, usize);
+
+impl Place {
+    pub fn selected(&self) -> Option<Range<usize>> {
+        match &self.0.0.borrow().get(self.1)?.1 {
+            Entry::Text { range, .. } => range.clone().filter(|range| !range.is_empty()),
+            Entry::Unseen { .. } => None,
+        }
+    }
+}
+
+/// The next text starts a block, a line or a cell: what stands before it in a copy. The widest of several counts.
+pub fn separate(with: &'static str) {
+    let rank = |text: &str| ["", "\t", "\n", "\n\n"].iter().position(|known| *known == text);
+    BEFORE.with(|before| before.set(if rank(with) > rank(before.get()) { with } else { before.get() }));
+}
+
+fn enter(entry: Entry) -> Option<Place> {
+    let entries = OPEN.with_borrow(Clone::clone)?;
+    entries.0.borrow_mut().push((BEFORE.replace(""), entry));
+    let index = entries.0.borrow().len() - 1;
+    Some(Place(entries, index))
+}
+
+/// Adds a text at its place, in prepaint. None when it stands in no document.
+pub fn add(text: SharedString, layout: TextLayout, bounds: Bounds<Pixels>, instead: Instead) -> Option<Place> {
+    enter(Entry::Text { run: TextSelectionRun::new(text, layout, bounds), instead, range: None })
+}
+
+/// Adds lines that are out of view, whose text is asked for when it is copied.
+pub fn add_unseen(text: impl Fn(Ends) -> String + 'static) {
+    enter(Entry::Unseen { text: Rc::new(text), ends: None });
+}
+
+/// Adds something drawn that is copied as `copied`, whole.
+pub fn object(bounds: Bounds<Pixels>, copied: SharedString, window: &mut Window, cx: &mut App) -> Option<Place> {
+    // The kit finds what is selected through laid out text, so one character stands in its middle.
+    let text = SharedString::new_static("\u{FFFC}");
+    let mut element = StyledText::new(text.clone());
+    let (id, ()) = element.request_layout(None, None, window, cx);
+    window.compute_layout(id, Size { width: AvailableSpace::MaxContent, height: AvailableSpace::MaxContent }, cx);
+    let size = window.layout_bounds(id).size;
+    let origin = point(bounds.center().x - size.width / 2., bounds.top());
+    element.prepaint(None, None, Bounds::new(origin, size), &mut (), window, cx);
+    add(text, element.layout().clone(), bounds, Instead::Whole(copied))
+}
+
+/// `child` selected and copied as one thing.
+pub fn whole(copied: SharedString, before: &'static str, color: Hsla, child: gpui_kit::Div) -> gpui_kit::Div {
+    child.relative().child(
+        gpui_kit::canvas(
+            move |bounds, window, cx| {
+                separate(before);
+                object(bounds, copied, window, cx)
+            },
+            move |bounds, place, window, _| {
+                if place.is_some_and(|place| place.selected().is_some()) {
+                    window.paint_quad(fill(bounds, color));
+                }
+            },
+        )
+        .absolute()
+        .inset_0(),
+    )
+}
+
+/// Makes the texts inside `child` one document; inside another one they join it.
+pub fn selectable(id: impl Into<ElementId>, child: impl IntoElement) -> Selectable {
+    Selectable { id: id.into(), child: child.into_any_element() }
+}
+
+pub struct Selectable {
+    id: ElementId,
+    child: AnyElement,
+}
+
+impl Element for Selectable {
+    type RequestLayoutState = ();
+    type PrepaintState = Option<(Rc<Document>, Hitbox)>;
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Self::PrepaintState {
+        if OPEN.with_borrow(Option::is_some) {
+            self.child.prepaint(window, cx);
+            return None;
+        }
+        let document = window.with_element_state(id.expect("it has an id"), |kept: Option<Rc<Document>>, window| {
+            let document = kept.unwrap_or_else(|| {
+                let handle = TextSelectionHandle::new("", cx);
+                let entries = Rc::<Entries>::default();
+                let copied = entries.clone();
+                handle.copy_with(move |_| copied.copy(), cx);
+                let refresh = handle.refresh_window_on_change(window, cx);
+                Rc::new(Document { handle, entries, _refresh: refresh })
+            });
+            (document.clone(), document)
+        });
+        document.entries.0.borrow_mut().clear();
+        // Under what stands in the text: a link or a button in it keeps its own cursor and clicks.
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        OPEN.set(Some(document.entries.clone()));
+        BEFORE.set("");
+        self.child.prepaint(window, cx);
+        OPEN.set(None);
+        Some((document, hitbox))
+    }
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), state: &mut Self::PrepaintState, window: &mut Window, cx: &mut App) {
+        if let Some((document, hitbox)) = state {
+            document.select(hitbox, bounds, window, cx);
+        }
+        self.child.paint(window, cx);
+    }
+}
+
+impl Document {
+    /// Reads what is selected before anything is drawn, as a text draws its selection under itself.
+    fn select(&self, hitbox: &Hitbox, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let mut entries = self.entries.0.borrow_mut();
+        let runs: Vec<_> = entries
+            .iter()
+            .filter_map(|(_, entry)| if let Entry::Text { run, .. } = entry { Some(run.clone()) } else { None })
+            .enumerate()
+            .map(|(order, run)| run.with_document_order(order as u64))
+            .collect();
+        let texts = runs.iter().map(TextSelectionRun::bounds).collect();
+        let registration = TextSelectionRegistration::new(hitbox.clone(), bounds).with_text_bounds(texts).with_rendered_element(&self.handle, window, cx).in_paint_order();
+        self.handle.register(registration, window, cx);
+        let projection = self.handle.update_runs(&runs, cx);
+        let ends = self.ends(cx);
+        let mut ranges = projection.ranges().iter();
+        for (_, entry) in entries.iter_mut() {
+            match entry {
+                Entry::Text { range, .. } => *range = ranges.next().cloned().flatten(),
+                Entry::Unseen { ends: own, .. } => *own = ends,
+            }
+        }
+    }
+
+    fn ends(&self, cx: &App) -> Option<Ends> {
+        let snapshot = self.handle.snapshot(cx)?;
+        if snapshot.coverage() == TextSelectionCoverage::Full {
+            return Some((None, None));
+        }
+        let points = snapshot.window_points()?;
+        let (first, last) = if points.anchor().y <= points.cursor().y { (points.anchor(), points.cursor()) } else { (points.cursor(), points.anchor()) };
+        Some(match snapshot.coverage() {
+            TextSelectionCoverage::FromStart => (None, Some(last)),
+            TextSelectionCoverage::ToEnd => (Some(first), None),
+            _ => (Some(first), Some(last)),
+        })
+    }
+}
+
+impl Entries {
+    fn copy(&self) -> String {
+        let entries = self.0.borrow();
+        let parts = entries.iter().filter_map(|(before, entry)| {
+            let text = match entry {
+                Entry::Text { instead: Instead::Whole(text), range: Some(_), .. } => text.to_string(),
+                Entry::Text { run, instead: Instead::Tabs(line), range: Some(range) } => {
+                    let at = |shown: usize| tab_index(line, run.text(), shown);
+                    line[at(range.start)..at(range.end)].to_owned()
+                }
+                Entry::Text { run, range: Some(range), .. } => run.text()[range.clone()].to_owned(),
+                Entry::Text { range: None, .. } => return None,
+                Entry::Unseen { text, ends } => text((*ends)?),
+            };
+            (!text.is_empty() || matches!(entry, Entry::Text { .. })).then_some((*before, text))
+        });
+        joined(parts)
+    }
+}
+
+fn joined(parts: impl Iterator<Item = (&'static str, String)>) -> String {
+    let mut whole = String::new();
+    for (before, text) in parts {
+        if !whole.is_empty() {
+            if before.contains('\n') {
+                whole.truncate(whole.trim_end_matches([' ', '\t']).len());
+            }
+            whole.push_str(before);
+        }
+        whole.push_str(&text);
+    }
+    whole.trim_matches('\n').into()
+}
+
+/// A tab goes to the next of these columns, as a `pre` has it.
+const TAB: usize = 4;
+
+/// `line` with its tabs as blanks, for a text layout that knows no tab stops.
+pub fn untabbed(line: &str) -> String {
+    let mut shown = String::with_capacity(line.len() + TAB);
+    let mut column = 0;
+    for char in line.chars() {
+        if char == '\t' {
+            let blanks = TAB - column % TAB;
+            shown.extend(std::iter::repeat_n(' ', blanks));
+            column += blanks;
+        } else {
+            shown.push(char);
+            column += 1;
+        }
+    }
+    shown
+}
+
+/// Where a byte of `untabbed(line)` stands in `line`. `shown` may be the start of it alone.
+fn tab_index(line: &str, shown: &str, index: usize) -> usize {
+    let before = &shown[..index.min(shown.len())];
+    let mut left = before.len();
+    let mut column = 0;
+    for (at, char) in line.char_indices() {
+        if left == 0 {
+            return at;
+        }
+        let taken = if char == '\t' { TAB - column % TAB } else { char.len_utf8() };
+        column += if char == '\t' { taken } else { 1 };
+        left = left.saturating_sub(taken);
+    }
+    line.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_keeps_lines_cells_and_formulas() {
+        let parts = [("\n\n", "e "), ("", "line"), ("\n\n", "a"), ("\t", "b"), ("\n", "$x^2$"), ("", " end ")];
+        assert_eq!(joined(parts.map(|(before, text)| (before, text.to_owned())).into_iter()), "e line\n\na\tb\n$x^2$ end ");
+    }
+
+    #[test]
+    fn a_place_among_blanks_is_a_place_in_the_line_with_tabs() {
+        let line = "\tif é\tx";
+        let shown = untabbed(line);
+        assert_eq!(shown, "    if é    x");
+        let at = |text: &str| tab_index(line, &shown, shown.find(text).unwrap());
+        assert_eq!((at("if"), at("x"), tab_index(line, &shown, 3), tab_index(line, &shown, shown.len())), (1, line.len() - 1, 1, line.len()));
+    }
+}
