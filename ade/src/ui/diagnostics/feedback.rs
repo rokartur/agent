@@ -159,7 +159,11 @@ fn preview(id: &ElementId, preview: &FeedbackPreview, window: &mut Window, cx: &
     // Both columns share their rows, the first as wide as its longest label.
     let labels = fields.iter().map(|(label, _)| wide(label, window, cx)).fold(0., f32::max);
     let rows = fields.into_iter().map(|(label, value)| {
-        text(div(), 400, 14., 20.).flex().gap(px(12.)).child(div().flex_none().w(px(labels)).whitespace_nowrap().text_color(muted).child(label)).child(div().min_w_0().flex_1().text_color(strong).child(value))
+        text(div(), 400, 14., 20.)
+            .flex()
+            .gap(px(12.))
+            .child(div().flex_none().w(px(labels)).whitespace_nowrap().text_color(muted).child(label))
+            .child(div().min_w_0().flex_1().text_color(strong).child(value))
     });
     let outline = preview.trace.as_ref().map(|trace| {
         let open = window.use_keyed_state(part(id, "outline"), cx, |_, _| false);
@@ -191,7 +195,8 @@ impl RenderOnce for RequestCard {
         let (muted, strong) = (look(cx).text_muted, look(cx).foreground);
         let switch = request.conversation_trace.as_ref().map(|trace| {
             let (label, hint) = (tr("Include the conversation", cx), feedback_conversation_hint(trace, cx));
-            let words = div().flex().min_w_0().flex_col().child(text(div(), 400, 14., 20.).text_color(strong).child(label.clone())).child(text(div(), 400, 12., 16.).text_color(muted).child(Label::new(hint)));
+            let words =
+                div().flex().min_w_0().flex_col().child(text(div(), 400, 14., 20.).text_color(strong).child(label.clone())).child(text(div(), 400, 12., 16.).text_color(muted).child(Label::new(hint)));
             let flip = {
                 let state = state.clone();
                 move |on: bool, cx: &mut App| {
