@@ -8,7 +8,9 @@ use std::time::Duration;
 use ade_host::shell::AppHandle;
 use ade_host::updates::{self, Status, Step, UpdateState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Context, Div, Entity, FontWeight, Render, Role, SharedString, Subscription, Task, Transformation, Window, base, div, percentage, px, relative};
+use gpui_kit::{
+    Animation, AnimationExt as _, AnyElement, App, Context, Div, Entity, FontWeight, Render, Role, SharedString, Subscription, Task, Transformation, Window, base, div, percentage, px, relative,
+};
 use serde_json::Value;
 
 use super::Sidebar;
@@ -366,20 +368,20 @@ impl Sidebar {
         let notes = pill.state.as_ref().filter(|state| !state.release_notes.is_empty()).map(|state| release_notes(state, window, cx));
         div().child(
             div()
-            .id("update-panel")
-            .role(Role::Region)
-            .aria_label(tr("Agent update", cx))
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .w(px(320.))
-            .p(px(4.))
-            .child(div().font_weight(FontWeight::MEDIUM).child(view.title.clone()))
-            .children(view.detail.clone().map(|detail| line(detail.into())))
-            .children(failure)
-            .children(progress)
-            .children(notes)
-            .child(buttons),
+                .id("update-panel")
+                .role(Role::Region)
+                .aria_label(tr("Agent update", cx))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .w(px(320.))
+                .p(px(4.))
+                .child(div().font_weight(FontWeight::MEDIUM).child(view.title.clone()))
+                .children(view.detail.clone().map(|detail| line(detail.into())))
+                .children(failure)
+                .children(progress)
+                .children(notes)
+                .child(buttons),
         )
     }
 }

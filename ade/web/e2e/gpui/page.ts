@@ -550,8 +550,16 @@ export class Locator extends Queries {
   }
 
   async hover(options: Click = {}) {
-    const { x, y } = await this.point({ ...options, force: true });
-    await this.owner.mouse.move(x, y);
+    for (const until = Date.now() + (options.timeout ?? this.owner.patience); ; ) {
+      const { x, y, on } = await this.point({ ...options, force: true });
+      await this.owner.mouse.move(x, y);
+      // It may have moved between the look and the pointer, as a menu's entries do when one more comes: Playwright saw
+      // that the pointer was over something else, and tried again.
+      const now = (await this.nodes().catch(() => []))[0];
+      if (!now || String(now.raw.box) === String(on.box) || Date.now() > until) return;
+      const [left, top, width, height] = now.raw.box;
+      if (x >= left && x < left + width && y >= top && y < top + height) return;
+    }
   }
 
   async focus(options: Timeout = {}) {
