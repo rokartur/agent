@@ -801,7 +801,7 @@ impl Render for FileEditor {
         let left = PADDING + digit * digits.max(3.) - ((digit * digits + 8.).max(27.) - 3.);
         let gutter = GutterStyle::default().with_gap(px(-2.)).with_line_number_color(look.text_secondary).with_active_line_number_color(look.text_secondary).with_line_number_font_family(mono.clone()).with_line_number_font_size(px(size));
         let editor = self.open.as_ref().map(|open| {
-            Editor::new(&open.editor)
+            let editor = Editor::new(&open.editor)
                 .appearance(false)
                 .bordered(false)
                 .h_full()
