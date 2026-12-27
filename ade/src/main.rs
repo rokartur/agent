@@ -36,7 +36,6 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, point, px, size};
 
-
 /// On Linux through X11, also on a Wayland desktop, as the versions on Chromium were: a browser tab is an X11 window
 /// inside this one, and Wayland has nothing like it.
 fn application() -> gpui_kit::Application {

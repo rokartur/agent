@@ -34,13 +34,13 @@ use self::search::Search;
 use crate::i18n::tr;
 use crate::look::{look, text};
 use crate::query::{self, Held};
-use crate::ui::{composer, data, files};
 use crate::ui::kit::command_palette::{CommandPalette, Event, Item, Rows};
 use crate::ui::kit::dialog::{Dialog, Handle};
 use crate::ui::kit::overlay::{Initial, Reason};
 use crate::ui::kit::toast_stack::{Toast, show};
 use crate::ui::nav::{self, Go, OpenFile, go};
 use crate::ui::sidebar::prefs::{self, key};
+use crate::ui::{composer, data, files};
 use crate::{host, prefs as device};
 
 /// How long typing pauses before a search runs.
@@ -371,7 +371,8 @@ impl Palette {
         let popped = own.is_some_and(|id| nav::shown(window, cx).read(cx).popped_out.contains_key(id));
         let views = asked.views.data(cx).cloned();
         let ports = asked.ports.as_ref().and_then(|held| held.data(cx)).cloned();
-        let (projects, actions, servers) = (asked.projects.data(cx).cloned(), asked.actions.as_ref().and_then(|held| held.data(cx)).cloned(), asked.servers.as_ref().and_then(|held| held.data(cx)).cloned());
+        let (projects, actions, servers) =
+            (asked.projects.data(cx).cloned(), asked.actions.as_ref().and_then(|held| held.data(cx)).cloned(), asked.servers.as_ref().and_then(|held| held.data(cx)).cloned());
         let here = Here {
             chat: self.chat.as_ref(),
             projects: projects.as_deref().map(Vec::as_slice).unwrap_or_default(),
@@ -441,7 +442,10 @@ impl Palette {
             return cx.spawn(async move |_| {
                 let lines: HashMap<String, String> = hits.await.unwrap_or_default().into_iter().map(|hit| (hit.id, hit.line)).collect();
                 // The newest first, as the jump to a session lists them.
-                let found = sessions.iter().flat_map(|sessions| sessions.iter()).filter_map(|session| Some(Item::new(session.id.clone(), session.title.clone()).description(Some(lines.get(&session.id)?.clone()))));
+                let found = sessions
+                    .iter()
+                    .flat_map(|sessions| sessions.iter())
+                    .filter_map(|session| Some(Item::new(session.id.clone(), session.title.clone()).description(Some(lines.get(&session.id)?.clone()))));
                 found.collect()
             });
         }

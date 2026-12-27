@@ -165,7 +165,10 @@ pub fn entries(here: &Here, cx: &App) -> Vec<Entry> {
     });
     all.push(forward.keywords(&["preview tunnel", "remote localhost"]).reason(reason));
     for port in here.ports.iter().flat_map(|ports| &ports.items) {
-        all.push(Entry::does(format!("forward:{}", port.port), ports, format!("Open localhost:{}", port.port), page(files::ports::local(None, port.port, port.local))).description(remote.unwrap_or_default()));
+        all.push(
+            Entry::does(format!("forward:{}", port.port), ports, format!("Open localhost:{}", port.port), page(files::ports::local(None, port.port, port.local)))
+                .description(remote.unwrap_or_default()),
+        );
     }
     for server in here.servers {
         let name = format!("localhost:{}", server.port);
@@ -190,7 +193,8 @@ mod tests {
         crate::host::tests::host(cx, |_| {});
         cx.update(|cx| {
             let all = entries(&Here::default(), cx);
-            let reasons = ["ade::QuickOpen", "ade::ForkThread", "current-project", "ports", "action:toggle-boring-sidebar", "action:new-coordinator-session", "action:restart-agent-session", "ade::Quit"];
+            let reasons =
+                ["ade::QuickOpen", "ade::ForkThread", "current-project", "ports", "action:toggle-boring-sidebar", "action:new-coordinator-session", "action:restart-agent-session", "ade::Quit"];
             assert_eq!(
                 reasons.map(|id| reason(&all, id)),
                 [
@@ -215,7 +219,10 @@ mod tests {
             let chat = SessionInfo { remote_host: Some("box".into()), project: "/work/agent".into(), ..session("one") };
             let ports = Ports { reason: None, items: vec![files::Port { port: 3000, local: 5123 }] };
             let all = entries(&Here { chat: Some(&chat), ports: Some(&ports), ..Here::default() }, cx);
-            assert_eq!(["ade::QuickOpen", "ports", "ade::PopOutTab", "ade::ToggleThreadRead"].map(|id| reason(&all, id)), ["Choose a local project first.", "", "Enable separate thread windows in Settings.", "This session has no messages to mark unread."]);
+            assert_eq!(
+                ["ade::QuickOpen", "ports", "ade::PopOutTab", "ade::ToggleThreadRead"].map(|id| reason(&all, id)),
+                ["Choose a local project first.", "", "Enable separate thread windows in Settings.", "This session has no messages to mark unread."]
+            );
             let forward = all.iter().find(|entry| entry.id == "forward:3000").unwrap();
             assert_eq!((forward.label.as_ref(), forward.description.as_deref()), ("Open localhost:3000", Some("box")));
         });

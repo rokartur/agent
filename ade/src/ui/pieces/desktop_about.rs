@@ -23,7 +23,9 @@ pub fn page(window: &mut Window, cx: &mut App) -> AnyElement {
         about::sample(Updates::with(app, cli), "No update is downloaded yet.", cx)
     });
     let section = section.read(cx).clone();
-    let chips = |field, names: &[&'static str], chosen| chip_line(field, names.iter().map(|name| ((*name).into(), *name == chosen, Box::new(|_: &mut Window, _: &mut App| ()) as Box<dyn Fn(&mut Window, &mut App)>)).collect(), cx);
+    let chips = |field, names: &[&'static str], chosen| {
+        chip_line(field, names.iter().map(|name| ((*name).into(), *name == chosen, Box::new(|_: &mut Window, _: &mut App| ()) as Box<dyn Fn(&mut Window, &mut App)>)).collect(), cx)
+    };
     let filters = div().mt(px(24.)).child(chips("status", &["Idle", "Needs you", "Working"], "Working")).child(chips("agent", &["claude", "codex"], ""));
     div().p(px(24.)).w(px(640.)).child(section).child(filters).into_any_element()
 }
