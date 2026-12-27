@@ -554,12 +554,12 @@ impl DiffReview {
                     window.request_animation_frame();
                 }
             }
-            let row = div().flex().min_w_full().child(lines);
+            let row = div().flex().flex_none().min_w_full().child(lines);
             // What stands between two edges scrolls as one; the last part of it has the bar.
             if edge {
-                ScrollArea::plain("scroll", ScrollbarAxis::Horizontal).track_scroll(scroll).child(row).into_any_element()
+                ScrollArea::plain("scroll", ScrollbarAxis::Horizontal).wide().track_scroll(scroll).child(row).into_any_element()
             } else {
-                let mut area = div().id("scroll").overflow_x_scroll().track_scroll(scroll).child(row);
+                let mut area = div().id("scroll").flex().overflow_x_scroll().track_scroll(scroll).child(row);
                 area.style().restrict_scroll_to_axis = Some(true);
                 area.into_any_element()
             }
