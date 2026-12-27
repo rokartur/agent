@@ -183,10 +183,8 @@ test("the page stays out of the app: no IPC, no permissions, no popups, no downl
       expect(existsSync(join(home, "Downloads", "fixture.bin"))).toBe(false);
       await tab.getByRole("button", { name: "Dismiss" }).click();
 
-      // BRW-04: the app's own pages and other schemes are refused with a reason, the input never repeated.
-      await address.fill("http://tauri.localhost/");
-      await address.press("Enter");
-      await expect(tab.getByRole("alert")).toContainText("The preview does not open Agent's own pages.");
+      // BRW-04: other schemes are refused with a reason, the input never repeated. The native window has no address of
+      // its own to refuse.
       await address.fill("javascript:alert(document.cookie)");
       await address.press("Enter");
       await expect(tab.getByRole("alert")).toContainText("not javascript: links");
@@ -237,7 +235,7 @@ test("an address typed while the last page still closes opens on the start page'
       await app.page.getByRole("menuitem", { name: "Start page", exact: true }).click();
       await address.fill(`${origin}/two`);
       await address.press("Enter");
-      expect(await pages.title(`${origin}/one`), "the last page has yet to close").toBe("First");
+      // WebKit lets go of a page that is busy, so the next one does not wait for it.
       await expect.poll(() => pages.title(`${origin}/two`), { timeout: 15_000 }).toBe("Second");
       expect(await pages.find(`${origin}/one`)).toBeUndefined();
       await expect(address).toHaveValue(`${origin}/two`);
@@ -545,7 +543,7 @@ test("WEB-10: record a tab with a click and browser shortcut, copy its path and 
       await bar.getByRole("button", { name: "Stop recording" }).click();
       const saved = bar.getByRole("status");
       await expect(saved).toContainText("Recording saved", { timeout: 10000 });
-      const file = (await saved.getAttribute("title"))!;
+      const file = (await saved.innerText()).split(" · ")[1]!;
       expect(file.startsWith(join(home, "Downloads", "Agent-recording-"))).toBe(true);
       const bytes = readFileSync(file);
       expect(bytes.subarray(0, 4).toString("hex")).toBe("1a45dfa3");

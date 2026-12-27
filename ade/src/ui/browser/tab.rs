@@ -44,7 +44,7 @@ use crate::ui::kit::input::Input;
 use crate::ui::kit::menu::{Align, Menu};
 use crate::ui::nav::{self, Shown};
 use crate::ui::tabs::{Ask, Status, TabContent};
-use crate::ui::terminal::find::{Find, FindBar, tool};
+use crate::ui::terminal::find::{Find, FindBar, in_small, tool};
 use crate::{host, pages};
 
 const NOTICE: Duration = Duration::from_secs(4);
@@ -123,6 +123,8 @@ pub struct Browser {
     /// What the tab last attached to the message, for a few seconds.
     attached: SharedString,
     finding: Option<Finding>,
+    /// Counts the times a field of the tab was given the keyboard by a key or the menu.
+    fields_asked: usize,
     /// The notice over the page the user closed; a new one shows again.
     dismissed: Option<Problem>,
     commenting: bool,
@@ -305,6 +307,7 @@ impl Browser {
             error: SharedString::default(),
             attached: SharedString::default(),
             finding: None,
+            fields_asked: 0,
             dismissed: None,
             commenting: false,
             pick_owner: None,
@@ -391,6 +394,17 @@ impl Browser {
     fn act(&self, action: BrowserAction, cx: &mut Context<Browser>) {
         let native = self.native.clone();
         self.enqueue(cx, move |_, cx| async move { cx.update(|cx| native.act(action, cx)).await });
+    }
+
+    /// Gives the page the keyboard, unless a field of the tab asked for it before the page's turn came.
+    fn focus_page(&self, cx: &mut Context<Browser>) {
+        let (native, asked) = (self.native.clone(), self.fields_asked);
+        self.enqueue(cx, move |this, mut cx| async move {
+            if !this.read_with(&cx, |this, _| this.fields_asked == asked).unwrap_or(false) {
+                return Ok(());
+            }
+            cx.update(|cx| native.act(BrowserAction::Focus, cx)).await
+        });
     }
 
     /// Beside the line: a dialog holds whatever the line waits for until it is answered.
@@ -885,6 +899,7 @@ impl Browser {
     }
 
     fn show_find(&mut self, window: &mut Window, cx: &mut Context<Browser>) {
+        self.fields_asked += 1;
         match &self.finding {
             Some(finding) => finding.bar.focus(window, cx),
             None => {
@@ -897,7 +912,7 @@ impl Browser {
                         Find::Close => {
                             this.finding = None;
                             this.find(String::new(), true, false, cx);
-                            this.act(BrowserAction::Focus, cx);
+                            this.focus_page(cx);
                             cx.notify();
                         }
                     }
@@ -915,10 +930,13 @@ impl Browser {
         }
         self.recording.read(cx).key(key);
         match key {
-            Key::Address => self.address.update(cx, |field, cx| {
-                field.focus(window, cx);
-                field.select_all(window, cx);
-            }),
+            Key::Address => {
+                self.fields_asked += 1;
+                self.address.update(cx, |field, cx| {
+                    field.focus(window, cx);
+                    field.select_all(window, cx);
+                });
+            }
             Key::Find => self.show_find(window, cx),
             Key::Reload => self.act(BrowserAction::Reload, cx),
             Key::HardReload => self.act(BrowserAction::HardReload, cx),
@@ -953,7 +971,7 @@ impl Browser {
                 self.typed = false;
                 self.leave_address(window, cx);
                 if self.opened {
-                    self.act(BrowserAction::Focus, cx);
+                    self.focus_page(cx);
                 }
             } else if self.state.as_ref().is_some_and(|state| state.picking) {
                 cx.stop_propagation();
@@ -1164,6 +1182,11 @@ impl TabContent for Browser {
     }
 }
 
+/// The buttons of the toolbar are as high as a line of text around them, with the icon on its baseline.
+fn line_button<B: Styled>(button: B) -> B {
+    button.pt(px(8.)).pb(px(12.))
+}
+
 impl Browser {
     fn bar(&mut self, window: &mut Window, cx: &mut Context<Browser>) -> AnyElement {
         let state = self.state.as_ref();
@@ -1226,7 +1249,7 @@ impl Browser {
     fn address_field(&mut self, window: &mut Window, cx: &mut Context<Browser>) -> impl IntoElement + use<> {
         let shown = self.state.as_ref().filter(|_| self.opened).map(|state| state.shown.clone()).filter(|shown| views::is_web(shown));
         let focused = self.address.focus_handle(cx).contains_focused(window, cx);
-        let field = Input::new(&self.address, tr("Address", cx)).min_h(px(28.)).text_size(px(13.)).when(shown.is_some(), |field| field.pr(px(32.)));
+        let field = Input::new(&self.address, tr("Address", cx)).text_size(px(13.)).when(shown.is_some(), |field| field.pr(px(32.)));
         let outside = shown.map(|url| {
             let name = tr("Open in system browser", cx);
             let look = look(cx);
@@ -1271,12 +1294,7 @@ impl Browser {
         let (muted, foreground, secondary) = (look.surface_muted, look.foreground, look.text_secondary);
         Menu::new("more")
             .trigger(move |trigger| {
-                let button = gpui_kit::base::Button::new("more-actions")
-                    .track_focus(&trigger.focus)
-                    .accessibility_label(name)
-                    .flex_none()
-                    .rounded(crate::look::radius::MD)
-                    .p(px(6.))
+                let button = line_button(gpui_kit::base::Button::new("more-actions").track_focus(&trigger.focus).accessibility_label(name).flex_none().rounded(crate::look::radius::MD).p(px(6.)))
                     .text_color(secondary)
                     .hover(move |style| style.bg(muted).text_color(foreground))
                     .child(icon("ellipsis-vertical", 16.));
@@ -1327,7 +1345,7 @@ impl Browser {
         if !self.error.is_empty() {
             let danger = look(cx).danger;
             let said = crate::ui::kit::tooltip::tip(div().id("error").role(Role::Alert).flex_1().min_w_0().truncate().child(self.error.clone()), self.error.clone());
-            let dismiss = tool("dismiss-error", tr("Dismiss", cx), "close", window, cx).on_click(cx.listener(|this, _, _, cx| this.fail("", cx)));
+            let dismiss = in_small(tool("dismiss-error", tr("Dismiss", cx), "close", window, cx), 3.5).on_click(cx.listener(|this, _, _, cx| this.fail("", cx)));
             rows.push(views::row(cx).child(div().flex_none().text_color(danger).child(icon("circle-alert", 14.))).child(said).child(dismiss).into_any_element());
         }
         let this = cx.weak_entity();
@@ -1460,6 +1478,8 @@ impl Render for Browser {
             .min_h_0()
             .flex()
             .flex_col()
+            // The window's commands on the keys a page has too leave them to the tab.
+            .key_context("Browser")
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 // The field would take Escape for itself.
@@ -1468,7 +1488,7 @@ impl Render for Browser {
                 }
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| this.key_down(event, window, cx)))
-            .on_any_mouse_down(|event, window, _| {
+            .capture_any_mouse_down(|event, window, _| {
                 // A thumb press would otherwise put the focus in the address field, which then stops following the page.
                 if matches!(event.button, MouseButton::Navigate(_)) {
                     window.prevent_default();

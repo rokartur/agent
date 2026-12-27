@@ -84,7 +84,7 @@ pub fn float(session: &str, floating: bool, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// A 28 px button with an icon; `pressed` says whether what it turns on is on.
+/// A button of 28 by 36 px with an icon; `pressed` says whether what it turns on is on.
 fn tool(id: &'static str, name: impl Into<SharedString>, glyph: &str, pressed: Option<bool>, disabled: bool, window: &mut Window, cx: &mut App) -> gpui_kit::base::Button {
     let name = name.into();
     let button = press(id, name.clone(), radius::MD, 0., window, cx);
@@ -92,7 +92,10 @@ fn tool(id: &'static str, name: impl Into<SharedString>, glyph: &str, pressed: O
     let (over, strong) = (look.surface_muted, look.foreground);
     let button = button
         .flex_none()
-        .p(px(6.))
+        // As high as a line of text around it, with the icon on its baseline.
+        .px(px(6.))
+        .pt(px(8.))
+        .pb(px(12.))
         .text_color(look.text_secondary)
         .disabled(disabled)
         .when(disabled, |button| button.opacity(0.4))
