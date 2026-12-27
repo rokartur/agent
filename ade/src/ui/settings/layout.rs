@@ -213,6 +213,7 @@ pub fn problem(words: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
 pub struct Section {
     id: Option<SharedString>,
     title: SharedString,
+    icon: Option<&'static str>,
     hidden: bool,
     description: Option<AnyElement>,
     action: Option<AnyElement>,
@@ -221,11 +222,17 @@ pub struct Section {
 
 impl Section {
     pub fn new(title: impl Into<SharedString>) -> Section {
-        Section { id: None, title: title.into(), hidden: false, description: None, action: None, children: Vec::new() }
+        Section { id: None, title: title.into(), icon: None, hidden: false, description: None, action: None, children: Vec::new() }
     }
 
     pub fn id(mut self, id: impl Into<SharedString>) -> Section {
         self.id = Some(id.into());
+        self
+    }
+
+    /// What stands before the title.
+    pub fn icon(mut self, icon: &'static str) -> Section {
+        self.icon = Some(icon);
         self
     }
 
@@ -273,7 +280,7 @@ impl RenderOnce for Section {
                 .gap_x(px(16.))
                 .gap_y(px(4.))
                 .px(px(frame.inset))
-                .child(text(div(), 600, 16., 24.).flex().min_h(px(28.)).items_center().when(!self.hidden, |line| line.child(self.title.clone())))
+                .child(text(div(), 600, 16., 24.).flex().min_h(px(28.)).items_center().gap(px(8.)).when(!self.hidden, |line| line.children(self.icon.map(|glyph| div().text_color(muted).child(icon(glyph, 16.)))).child(self.title.clone())))
                 .children(self.action.map(|action| div().flex().min_w(px(28.)).min_h(px(28.)).items_center().justify_end().child(action)))
                 .children(self.description.map(|line| text(div(), 400, 12., 16.).w_full().text_color(muted).child(line)))
                 .children(light)

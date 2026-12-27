@@ -229,6 +229,11 @@ pub fn number(value: f64, least: usize, most: usize, tag: &str) -> String {
     digits(value, least, most, forms(tag).grouped_from, tag)
 }
 
+/// `value` with exactly `places` decimals, its thousands not grouped.
+pub fn fixed(value: f64, places: usize, tag: &str) -> String {
+    digits(value, places, places, 100, tag)
+}
+
 fn digits(value: f64, least: usize, most: usize, grouped_from: usize, tag: &str) -> String {
     let forms = forms(tag);
     let scale = 10f64.powi(most as i32);
