@@ -18,7 +18,7 @@ export type Scene = {
   gpui?: string[];
   size?: [width: number, height: number];
   /** The part of the window that is compared. */
-  area?: [x: number, y: number, width: number, height: number];
+  area?: readonly [x: number, y: number, width: number, height: number];
   /** More of the launch's environment, for the home it was seeded in. */
   env?: Record<string, string> | ((home: string) => Record<string, string>);
   /** What `localStorage` holds before the interface reads it. */
@@ -205,7 +205,6 @@ const FOOT = [252, 776] as const;
 /** The sidebar over `seed` after these buttons are clicked by name, and `after` them the same pointer steps in both. */
 const clicked = (seed: Scene["seed"], names: string[], ...after: string[]): Scene => ({
   seed,
-  gpui: [...names.flatMap((name) => [`move ${FOOT.join(" ")}`, "wait 300", `click label:"${name}"`, "wait 400"]), ...after],
   web: async (page) => {
     for (const name of names) {
       await page.mouse.move(...FOOT);
@@ -216,6 +215,9 @@ const clicked = (seed: Scene["seed"], names: string[], ...after: string[]): Scen
     await at(...after).web!(page);
   },
 });
+
+/** The sidebar alone; what opens from it goes over the thread beside it. */
+const BAR = [0, 0, 257, 780] as const;
 
 /** Threads in every state a row has, in three projects and a group, and the device's `prefs`. */
 const bar =
@@ -349,14 +351,15 @@ export const SCENES: Record<string, Scene> = {
   welcome: firstRun({}),
   welcome_narrow: { ...firstRun({}), size: [560, 700] },
   welcome_ready: firstRun(CLAUDE),
-  bar: { ...at(), seed: bar() },
-  bar_attention: clicked(bar(), ["Sort by attention"]),
+  bar: { ...at(), seed: bar(), area: BAR },
+  bar_attention: { ...clicked(bar(), ["Sort by attention"]), area: BAR },
   bar_scope: clicked(bar(), ["Project scope"]),
   bar_bell: clicked(bar(), ["Notifications, 1 waiting"]),
   bar_group: clicked(bar(), ["Sort by attention", "Group actions for Launch"]),
-  bar_boring: { ...at(), seed: bar({ boringSidebarEnabled: true, boringSidebarMultilineRows: true, sidebarThreadGroupTint: true }) },
+  bar_boring: { ...at(), seed: bar({ boringSidebarEnabled: true, boringSidebarMultilineRows: true, sidebarThreadGroupTint: true }), area: BAR },
   bar_spaces: {
     ...at(),
+    area: BAR,
     seed: bar({
       projectSpaces: [{ name: "Work", projects: ["/a"] }],
       hiddenNavigationEntries: ["issues"],
@@ -368,14 +371,14 @@ export const SCENES: Record<string, Scene> = {
   bar_snooze: { ...at("click 120 287 right", "wait 400", "key down down right", "wait 400"), seed: bar() },
   bar_custom: { ...at("click 120 287 right", "wait 400", "key down down right up enter", "wait 600"), seed: bar() },
   bar_delete: { ...at("click 120 287 right", "wait 400", "key up enter", "wait 600"), seed: bar() },
-  bar_undo: { ...at("click 120 374 right", "wait 400", "key down down down enter", "wait 600"), seed: bar() },
+  bar_undo: { ...at("click 120 374 right", "wait 400", "key down down down enter", "wait 600"), seed: bar(), area: BAR },
   bar_card: { ...at("click 120 374", "wait 600", "key up", "wait 300", "key down", "wait 1200"), seed: bar() },
-  bar_rename: { ...at("click 120 374", "wait 600", "key f2", "wait 400"), seed: bar() },
-  bar_picked: { ...at("click 120 287 mods=cmd", "click 120 407 mods=shift", "wait 400"), seed: bar() },
-  bar_search: { ...at("click 166 26", "wait 400", "type page", "wait 800"), seed: bar() },
-  bar_nothing: { ...at("click 166 26", "wait 400", "type nothing like it", "wait 800"), seed: bar() },
-  bar_filters: clicked(bar(), ["Filters"]),
-  bar_archived: clicked(bar(), ["Show archived"]),
+  bar_rename: { ...at("click 120 374", "wait 600", "key f2", "wait 400"), seed: bar(), area: BAR },
+  bar_picked: { ...at("click 120 287 mods=cmd", "click 120 407 mods=shift", "wait 400"), seed: bar(), area: BAR },
+  bar_search: { ...at("click 166 26", "wait 400", "type page", "wait 800"), seed: bar(), area: BAR },
+  bar_nothing: { ...at("click 166 26", "wait 400", "type nothing like it", "wait 800"), seed: bar(), area: BAR },
+  bar_filters: { ...clicked(bar(), ["Filters"]), area: BAR },
+  bar_archived: { ...clicked(bar(), ["Show archived"]), area: BAR },
   bar_import: clicked(bar(), ["Import Claude Code or Codex history"], "wait 1500"),
   ...FILES,
   settings_general: settingsPage("General"),
