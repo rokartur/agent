@@ -13,7 +13,6 @@ mod detail;
 mod device;
 mod failover;
 mod forms;
-pub mod goals;
 mod grok;
 mod history;
 pub mod maintenance;
