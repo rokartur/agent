@@ -244,6 +244,9 @@ impl FileEditor {
             }
         });
         let revision = self.remote.as_ref().map(|remote| remote.revision.clone());
+        if self.focus.is_focused(window) {
+            editor.update(cx, |editor, cx| editor.focus(window, cx));
+        }
         self.open = Some(Open { editor, saved: text, crlf, dirty: restore, blocked: restore, draft, revision, turn: Arc::default(), _hears: [typed, moved] });
     }
 

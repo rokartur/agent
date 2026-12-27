@@ -226,9 +226,12 @@ impl Explorer {
         self.tree.update(cx, |tree, cx| tree.pick(path.map(|path| path.to_string().into()), cx));
     }
 
-    /// Opens a folder with everything it is in.
+    /// Opens a folder with everything it is in; the empty one is the session's own.
     pub fn reveal(&mut self, folder: &str, cx: &mut Context<Explorer>) {
-        self.expanded.extend(with_parents(folder));
+        let folder = folder.trim_matches('/');
+        if !folder.is_empty() {
+            self.expanded.extend(with_parents(&format!("{folder}/")));
+        }
         self.unfold(cx);
     }
 

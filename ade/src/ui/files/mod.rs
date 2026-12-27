@@ -37,31 +37,30 @@ mod password;
 mod pdf;
 mod pdf_view;
 pub mod ports;
+mod recovery;
+mod remote;
 pub mod review;
 mod rows;
+mod tab;
 mod text;
 mod view;
 mod watch;
 mod xml;
 mod zip;
 
-use ade_core::layout::Tab;
-use gpui_kit::{App, Task, Window};
+use gpui_kit::{AnyElement, App, Task, Window};
 
 pub use self::page::Document;
-use super::unbuilt::unbuilt;
-
-unbuilt!(
-    /// The files of a session's folder, or one of them in a tab of its own (`pinned`).
-    Files(session: String, pinned: Option<Tab>)
-);
+pub use self::tab::{Files, listing};
+use super::nav::OpenFile;
 
 /// Opens the folder, or `file` in it, in the editor the user prefers; false without one that can.
-pub fn open_in_editor(_session: &str, _file: Option<&super::nav::OpenFile>, _: &mut Window, _: &mut App) -> Task<Result<bool, String>> {
-    Task::ready(Ok(false))
+pub fn open_in_editor(session: &str, file: Option<&OpenFile>, _: &mut Window, cx: &mut App) -> Task<Result<bool, String>> {
+    let on_remote = super::data::session(session, cx).is_some_and(|session| remote::place(&session).is_some());
+    editors::open_favorite(session, file, on_remote, cx)
 }
 
-/// Edits of remote files whose saving failed, to look at before the app quits; None without any (`file-remote-recovery.tsx`).
-pub fn recover_drafts(_: &mut App) -> Option<gpui_kit::AnyElement> {
-    None
+/// The button that shows the edits of remote files whose saving failed, before the app quits; None without any.
+pub fn recover_drafts(cx: &mut App) -> Option<AnyElement> {
+    recovery::button(cx)
 }
