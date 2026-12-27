@@ -152,7 +152,7 @@ impl Composer {
     pub(super) fn send(&mut self, intent: Enter, window: &mut Window, cx: &mut Context<Self>) {
         match intent {
             Enter::Newline | Enter::Swallow => return,
-            Enter::SteerQueued => return self.steer_queued(cx),
+            Enter::SteerQueued => return self.steer_queued(window, cx),
             _ => {}
         }
         if self.queue.read(cx).editing.is_some() {
@@ -533,7 +533,7 @@ impl Composer {
         .detach();
     }
 
-    pub(super) fn steer_queued(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn steer_queued(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(first) = self.queue.read(cx).entries.first().map(|entry| entry.id) {
             self.send_entry_now(first, cx);
         }
