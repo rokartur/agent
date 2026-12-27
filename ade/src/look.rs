@@ -317,7 +317,7 @@ impl Global for Emulated {}
 pub fn painted(cx: &App) -> BTreeMap<String, String> {
     let look = look(cx);
     let (sheet, over) = if look.dark { (DARK, &look.choice.darks) } else { (LIGHT, &look.choice.light) };
-    let names = sheet.lines().filter_map(|line| Some(line.split_once(": ")?.0)).chain(over.keys().map(String::as_str));
+    let names = sheet.lines().filter_map(|line| Some(line.split_once(": ")?.0)).chain(over.keys().map(String::as_str)).chain(["--system-accent"]);
     names.filter_map(|name| Some((name.to_string(), variable(look.dark, over, &look.accent_text, name)?))).collect()
 }
 
