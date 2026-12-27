@@ -677,7 +677,7 @@ impl UsagePage {
             small(format!("Showing {} of {of} sessions, the largest first.", count(merged.sessions.len())), cx)
         });
         let title = div().flex().flex_wrap().items_center().justify_between().gap(px(8.)).child(heading("usage-breakdown", "Breakdown")).child(control);
-        div().flex().flex_col().gap(px(12.)).child(title).child(table).children(below)
+        div().id("breakdown-section").role(Role::Region).aria_label("Breakdown").flex().flex_col().gap(px(12.)).child(title).child(table).children(below)
     }
 }
 
@@ -725,7 +725,7 @@ fn provider_row(of: &ProviderTotals, tokens: bool, providers: &[String], tag: &s
         .child(div().flex_none().font_features(tabular()).child(figure));
     let percent = if unpriced { String::new() } else { format::share(share, tag) };
     let below = div().flex().items_center().gap(px(8.)).child(bar.flex_1()).child(small(percent, cx).flex_none().w(px(40.)).text_right().font_features(tabular()));
-    div().flex().flex_col().gap(px(4.)).child(row).child(below)
+    div().id(SharedString::from(of.provider.clone())).role(Role::ListItem).flex().flex_col().gap(px(4.)).child(row).child(below)
 }
 
 impl Focusable for UsagePage {

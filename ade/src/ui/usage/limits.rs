@@ -162,8 +162,8 @@ fn group(at: usize, group: &UsageLimitGroup, now: i64, show_used: bool, window: 
         .when(!session.is_empty(), |card| card.child(div().flex().child(ghost("open", open).on_click(move |_, window, cx| go(Go::Session(session.clone()), window, cx)))))
 }
 
-fn section(id: &'static str, title: &'static str, about: &'static str, cx: &App) -> gpui_kit::Div {
-    div().flex().flex_col().gap(px(12.)).child(heading(id, title)).child(quiet(about, cx))
+fn section(id: &'static str, title: &'static str, about: &'static str, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div().id((id, 0usize)).role(Role::Region).aria_label(title).flex().flex_col().gap(px(12.)).child(heading(id, title)).child(quiet(about, cx))
 }
 
 const WINDOWS: [&str; 5] = ["Requests 5 h", "Requests 7 d", "Tokens 5 h", "Tokens 7 d", "Last used"];

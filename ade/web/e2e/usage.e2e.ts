@@ -264,7 +264,7 @@ test("Cost shows the totals of the journals, with an unpriced model kept apart",
   await expect(providers.getByRole("listitem").filter({ hasText: "ChatGPT" })).toContainText("$0.50");
   await expect(providers.getByRole("listitem").filter({ hasText: "Openrouter" })).toContainText("Unpriced");
 
-  const dl = page.locator("dl[aria-label='Totals']");
+  const dl = page.getByRole("list", { name: "Totals" });
   await expect(dl).toContainText("Input204K");
   await expect(dl).toContainText("Cached input400K");
   await expect(dl).toContainText("Cache writes0");
@@ -1032,7 +1032,11 @@ test("USE-03 limit direction persists across restarts and resets to the remainin
   await choose(view, "Limits");
   const bar = view.getByRole("article").filter({ hasText: "Reported" }).getByRole("progressbar");
   await expect(bar).toHaveAttribute("aria-valuetext", "42% used");
-  await expect(bar.locator("span").first()).toHaveAttribute("style", /width: 42%/);
+  const filled = async () => {
+    const [part, whole] = [await bar.locator("#fill").boundingBox(), await bar.boundingBox()];
+    return Math.round((100 * part!.width) / whole!.width);
+  };
+  await expect.poll(filled).toBe(42);
   const saved = await settings();
   await expect(saved).toBeChecked();
   await app.page.getByRole("button", { name: "Reset usage limit bar direction to default" }).click();
@@ -1040,7 +1044,7 @@ test("USE-03 limit direction persists across restarts and resets to the remainin
   await app.page.keyboard.press("Escape");
   await open(app.page);
   await expect(bar).toHaveAttribute("aria-valuetext", "58% remaining");
-  await expect(bar.locator("span").first()).toHaveAttribute("style", /width: 58%/);
+  await expect.poll(filled).toBe(58);
   await app.quit();
 });
 

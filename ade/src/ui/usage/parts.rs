@@ -58,14 +58,14 @@ pub fn heat(used: f64, cx: &App) -> Hsla {
 pub fn meter(id: impl Into<ElementId>, share: f64, height: f32, color: Hsla, window: &mut Window, cx: &mut App) -> Div {
     let share = transition(part(&id.into(), "share"), share as f32, Transition::new(duration::CONSIDERED).easing(motion::easing(motion::STANDARD)), window, cx);
     let track = div().relative().h(px(height)).overflow_hidden().rounded_full().bg(look(cx).surface_muted);
-    track.child(div().h_full().rounded_full().w(relative(share)).bg(color))
+    track.child(div().id("fill").h_full().rounded_full().w(relative(share)).bg(color))
 }
 
 /// Lines with a sign before each, `name` for a screen reader. None without a line.
 pub fn notes(name: &'static str, lines: &[String], cx: &App) -> Option<impl IntoElement + use<>> {
-    let row = |line: &String| div().flex().gap(px(6.)).child(div().mt(px(2.)).child(icon("info", 16.))).child(div().min_w_0().child(line.clone()));
+    let row = |(at, line): (usize, &String)| div().id(at).role(Role::ListItem).flex().gap(px(6.)).child(div().mt(px(2.)).child(icon("info", 16.))).child(div().min_w_0().child(line.clone()));
     let list = text(div(), 400, 12., 16.).id(name).role(Role::List).aria_label(name).flex().flex_col().gap(px(4.)).text_color(look(cx).text_secondary);
-    (!lines.is_empty()).then(|| list.children(lines.iter().map(row)))
+    (!lines.is_empty()).then(|| list.children(lines.iter().enumerate().map(row)))
 }
 
 pub fn small(line: impl Into<SharedString>, cx: &App) -> Div {
@@ -78,7 +78,7 @@ pub fn quiet(line: impl Into<SharedString>, cx: &App) -> Div {
 
 /// A heading of the page, `text-sm font-medium`.
 pub fn heading(id: &'static str, title: &'static str) -> impl IntoElement {
-    text(div(), 500, 14., 20.).id(id).role(Role::Heading).aria_label(title).child(title)
+    text(div(), 500, 14., 20.).id(id).role(Role::Heading).aria_level(2).aria_label(title).child(title)
 }
 
 /// A small button of the second rank with only a text.
@@ -169,16 +169,18 @@ impl RenderOnce for Table {
         let whole: f32 = widths.iter().sum();
         let look = look(cx);
         let cell = |at: usize, right: bool| {
-            let cell = div().flex().flex_none().items_center().gap(px(8.)).w(px(widths[at])).py(px(8.)).pl(px(if at == 0 { EDGE } else { BETWEEN }));
+            let cell = div().id(at).role(Role::Cell).flex().flex_none().items_center().gap(px(8.)).w(px(widths[at])).py(px(8.)).pl(px(if at == 0 { EDGE } else { BETWEEN }));
             cell.when(at == last, |cell| cell.pr(px(EDGE))).when(right, |cell| cell.justify_end()).whitespace_nowrap()
         };
         let head = text(div(), 400, 12., 16.)
+            .id("head")
+            .role(Role::Row)
             .flex()
             .w(px(whole))
             .border_b_1()
             .border_color(look.border)
             .text_color(look.text_secondary)
-            .children(self.columns.iter().enumerate().map(|(at, column)| cell(at, column.right).child(column.title.clone())));
+            .children(self.columns.iter().enumerate().map(|(at, column)| cell(at, column.right).role(Role::ColumnHeader).child(column.title.clone())));
         let rows = self.rows.into_iter().enumerate().map(|(row, cells)| {
             let name = cells.iter().map(|cell| cell.text.as_ref()).collect::<Vec<_>>().join(", ");
             let hover = look.surface_muted;

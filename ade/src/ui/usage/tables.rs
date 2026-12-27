@@ -6,7 +6,7 @@ use std::rc::Rc;
 use ade_host::usage::UsageSessionRow;
 use gpui_kit::base::{self, ScrollbarAxis};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Role, ScrollHandle, SharedString, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, Div, ElementId, Role, ScrollHandle, SharedString, Stateful, Window, div, px, relative};
 
 use super::format;
 use super::model::{ModelTotals, Period, Span, ago, provider_label, sum};
@@ -29,8 +29,9 @@ type Draw = Rc<dyn Fn(usize, &mut Window, &mut App) -> Vec<AnyElement>>;
 /// A column: its title, its width with None for the rest, and whether its text ends at the right.
 struct Head(&'static str, Option<f32>, bool);
 
-fn cell(width: Option<f32>, right: bool) -> Div {
-    let cell = div().min_w_0().px(px(8.)).when(right, |cell| cell.text_right());
+/// `id` is the column's, one of a row.
+fn cell(id: &'static str, width: Option<f32>, right: bool) -> Stateful<Div> {
+    let cell = div().id(id).role(Role::Cell).min_w_0().px(px(8.)).when(right, |cell| cell.text_right());
     match width {
         Some(width) => cell.flex_none().w(px(width)),
         None => cell.flex_1(),
@@ -47,19 +48,22 @@ fn rows(id: &'static str, name: &'static str, heads: Vec<Head>, names: Vec<Share
     let look = look(cx);
     let (line, hover) = (fade(look.border, 0.5), look.surface_muted);
     let head = text(div(), 400, 12., 16.)
+        .id("head")
+        .role(Role::Row)
+        .aria_row_index(1)
         .flex()
         .flex_none()
         .border_b_1()
         .border_color(look.border)
         .text_color(look.text_secondary)
-        .children(heads.iter().map(|Head(title, width, right)| cell(*width, *right).py(px(8.)).child(*title)));
+        .children(heads.iter().map(|Head(title, width, right)| cell(title, *width, *right).role(Role::ColumnHeader).py(px(8.)).child(*title)));
     let drawn: Vec<_> = shown
         .map(|at| {
             text(div(), 400, 14., 20.)
                 .id(("row", at))
                 .role(Role::Row)
                 .aria_label(names[at].clone())
-                .aria_row_index(at + 1)
+                .aria_row_index(at + 2)
                 .absolute()
                 .top(px(at as f32 * ROW))
                 .left_0()
@@ -135,14 +139,14 @@ pub fn models(models: Rc<Vec<ModelTotals>>, tokens: bool, providers: Rc<Vec<Stri
             .child(div().flex().items_center().gap(px(8.)).child(mark(&model.provider, 14., cx)).child(div().min_w_0().truncate().child(model.model.clone())))
             .when(amount > 0. && peak > 0., |button| button.child(div().mt(px(6.)).h(px(2.)).max_w(px(192.)).child(div().h_full().rounded_full().min_w(px(8.)).w(relative((amount / peak) as f32)).bg(bar))));
         let mut cells = vec![
-            text(cell(Some(32.), false), 400, 12., 16.).text_color(quiet).child((at + 1).to_string()).into_any_element(),
-            cell(None, false).child(button).into_any_element(),
-            cell(Some(104.), true).child(cost("cost", model.cost_unknown, model.cost_partial, model.totals.cost_usd, model.totals.custom_records > 0, cx)).into_any_element(),
+            text(cell("rank", Some(32.), false), 400, 12., 16.).text_color(quiet).child((at + 1).to_string()).into_any_element(),
+            cell("model", None, false).child(button).into_any_element(),
+            cell("cost", Some(104.), true).child(cost("cost", model.cost_unknown, model.cost_partial, model.totals.cost_usd, model.totals.custom_records > 0, cx)).into_any_element(),
         ];
         if wide {
-            cells.push(cell(Some(72.), true).text_color(quiet).child(share.map(|share| format::share(share, &tag)).unwrap_or_default()).into_any_element());
+            cells.push(cell("share", Some(72.), true).text_color(quiet).child(share.map(|share| format::share(share, &tag)).unwrap_or_default()).into_any_element());
         }
-        cells.push(cell(Some(88.), true).text_color(quiet).child(format::tokens(model.totals.total_tokens, &tag)).into_any_element());
+        cells.push(cell("tokens", Some(88.), true).text_color(quiet).child(format::tokens(model.totals.total_tokens, &tag)).into_any_element());
         cells
     };
     rows("usage-models", "Usage by model", heads, names, Rc::new(draw), window, cx)
@@ -172,20 +176,20 @@ pub fn sessions(list: Rc<Vec<UsageSessionRow>>, now: i64, open: Choose, window: 
             .child(text(div(), 400, 12., 16.).truncate().text_color(quiet).child(under));
         let title = if row.id.is_empty() {
             // The session ran in the CLI alone: there is no thread to open.
-            Tooltip::text("This session ran in the CLI and was never opened in Agent. Open it from the Agent CLI list.").on(div().id("closed").min_w_0().child(words)).into_any_element()
+            Tooltip::text("This session ran in the CLI and was never opened in Agent. Open it from the Agent CLI list.").on(div().id("closed").role(Role::Button).aria_label(row.title.clone()).aria_disabled(true).min_w_0().child(words)).into_any_element()
         } else {
             let (id, open) = (row.id.clone(), open.clone());
             row_button(("open", at), row.title.clone(), window, cx).cursor_pointer().on_click(move |_, window, cx| open(&id, window, cx)).child(words).into_any_element()
         };
-        let mut cells = vec![cell(None, false).child(title).into_any_element()];
+        let mut cells = vec![cell("session", None, false).child(title).into_any_element()];
         if wide {
             let project = div().id("project").truncate().child(row.project.clone());
-            cells.push(cell(Some(144.), false).text_color(quiet).child(Tooltip::text(row.project.clone()).break_all().on(project)).into_any_element());
+            cells.push(cell("project", Some(144.), false).text_color(quiet).child(Tooltip::text(row.project.clone()).break_all().on(project)).into_any_element());
         }
-        cells.push(cell(Some(104.), true).child(cost("cost", unknown, !unknown && row.unpriced_records > 0, row.cost_usd, false, cx)).into_any_element());
-        cells.push(cell(Some(88.), true).text_color(quiet).child(format::tokens(sum(&row.tokens), &format::tag(cx))).into_any_element());
+        cells.push(cell("cost", Some(104.), true).child(cost("cost", unknown, !unknown && row.unpriced_records > 0, row.cost_usd, false, cx)).into_any_element());
+        cells.push(cell("tokens", Some(88.), true).text_color(quiet).child(format::tokens(sum(&row.tokens), &format::tag(cx))).into_any_element());
         if wide {
-            cells.push(cell(Some(96.), true).text_color(quiet).child(ago(row.last_at, now)).into_any_element());
+            cells.push(cell("last", Some(96.), true).text_color(quiet).child(ago(row.last_at, now)).into_any_element());
         }
         cells
     };

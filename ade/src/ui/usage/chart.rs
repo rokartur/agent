@@ -165,7 +165,7 @@ impl RenderOnce for Chart {
         });
         let below = text(div(), 400, 11., 16.5).relative().h(px(16.)).font_features(tabular()).text_color(look.text_secondary).children(ticks);
         let legend = providers.iter().map(|provider| {
-            div().flex().items_center().gap(px(6.)).child(div().size(px(8.)).rounded_full().bg(color(provider, &providers, cx))).child(provider_label(provider))
+            div().id(SharedString::from(provider.clone())).role(Role::ListItem).flex().items_center().gap(px(6.)).child(div().size(px(8.)).rounded_full().bg(color(provider, &providers, cx))).child(provider_label(provider))
         });
         div()
             .id(id.clone())
