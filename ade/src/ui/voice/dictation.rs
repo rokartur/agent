@@ -18,7 +18,7 @@ use gpui_kit::{
     div, px, relative, rgb,
 };
 
-use super::controller::{LEVEL_BARS, Phase, Refused, Release, Sink, Sound, Voice, VoiceError, transcript_insertion, voice};
+use super::controller::{LEVEL_BARS, Phase, Refusal, Refused, Release, Sink, Sound, Voice, VoiceError, transcript_insertion, voice};
 use super::mound::{Mound, Places, mound};
 use super::prefs::{self, VoiceLook};
 use crate::host;
@@ -454,12 +454,29 @@ impl Dictation {
         let may = Voice::may_start(&self.voice.clone(), self.owner, cx);
         cx.spawn(async move |this, cx| {
             may.await?;
-            let _ = this.update(cx, |this, cx| {
+            // The microphone may still be refused: the command is done once it has answered.
+            let (tell, answer) = async_channel::bounded(1);
+            let listens = this.update(cx, |this, cx| {
                 if !this.recording(cx) {
-                    cx.emit(Heard::Focus);
-                    cx.emit(Heard::Said("Recording. Enter ends it, Esc or Ctrl+C discards it."));
                     this.begin(Ends::Stop, cx);
                 }
+                let answered = move |_: &mut Dictation, voice: Entity<Voice>, cx: &mut Context<Dictation>| {
+                    let voice = voice.read(cx);
+                    let _ = match (voice.phase, &voice.error) {
+                        (Phase::Preparing, _) => Ok(()),
+                        (Phase::Error, Some(error)) => tell.try_send(Err(Refused { reason: Refusal::Failed, message: error.message.clone() })),
+                        _ => tell.try_send(Ok(())),
+                    };
+                };
+                let voice = this.voice.clone();
+                answered(this, voice.clone(), cx);
+                cx.observe(&voice, answered)
+            });
+            let Ok(_listens) = listens else { return Ok(()) };
+            answer.recv().await.unwrap_or(Ok(()))?;
+            let _ = this.update(cx, |_, cx| {
+                cx.emit(Heard::Focus);
+                cx.emit(Heard::Said("Recording. Enter ends it, Esc or Ctrl+C discards it."));
             });
             Ok(())
         })

@@ -491,7 +491,7 @@ impl One {
                     .child(quiet(format!("{read} of {all} messages in this pass, {} parts read. It goes on after a restart.", analysis.batches), cx))
             })
             .when(!analysis.stopped.is_empty() && !one.running, |card| card.child(alert("stopped", analysis.stopped.clone())))
-            .children(written("summary", &analysis.summary))
+            .children(summary("summary", &analysis.summary))
             .children(next)
             .into_any_element()
     }
@@ -666,7 +666,7 @@ impl One {
             },
         );
         let last = card("import-now", "Import", cx).role(Role::Group)
-            .child(Checkbox::new("enable", enable).label("Switch its routines on at once").description("Off by default, so a routine does not run twice while Grok Bot still has it.").on_change(
+            .child(Checkbox::new("enable", enable).label("Switch its routines on at once").muted(look(cx).text_secondary).description("Off by default, so a routine does not run twice while Grok Bot still has it.").on_change(
                 cx.processor(|one: &mut One, on: bool, _, cx| {
                     one.enable = on;
                     cx.notify();

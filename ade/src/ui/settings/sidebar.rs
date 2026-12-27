@@ -273,7 +273,7 @@ fn fields(preset: &Preset, change: Rc<dyn Fn(Preset, &mut App)>, window: &mut Wi
                 "time",
                 "Time".into(),
                 time.clone().into(),
-                89.5,
+                89.,
                 move |typed, _, cx| match time_of(typed) {
                     Some(time) => {
                         change(Preset::At { day, time }, cx);
@@ -285,7 +285,7 @@ fn fields(preset: &Preset, change: Rc<dyn Fn(Preset, &mut App)>, window: &mut Wi
                 cx,
             );
             // The clock a page's field for a time has at its end.
-            let clock = div().absolute().right(px(9.)).top(px(9.)).text_color(look(cx).foreground).child(icon("clock", 14.));
+            let clock = div().absolute().right(px(12.5)).top(px(9.)).text_color(look(cx).foreground).child(icon("clock", 14.));
             row.child(described("at", cx)).child(div().relative().child(field).child(clock)).into_any_element()
         }
     }

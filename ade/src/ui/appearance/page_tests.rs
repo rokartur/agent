@@ -1,7 +1,7 @@
 //! The appearance page in the settings: what is tried on, kept, undone, edited and brought in.
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{ElementId, Entity, TestAppContext, VisualTestContext, px, size};
+use gpui_kit::{Context, ElementId, Entity, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div, px, size};
 
 use super::*;
 use crate::ui::settings::SettingsPage;
@@ -57,6 +57,63 @@ fn a_card_under_the_pointer_is_tried_on_and_a_click_keeps_it_until_undone(cx: &m
     assert_eq!(themes(cx), before);
     click("redo", cx);
     assert_eq!(themes(cx).1, tried.0);
+}
+
+struct Kept(Entity<SettingsPage>);
+
+impl Render for Kept {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(gpui_kit::AnyView::from(self.0.clone()).cached(gpui_kit::StyleRefinement::default().size_full()))
+    }
+}
+
+#[gpui_kit::test]
+fn a_dialog_gives_the_focus_back_to_what_opened_it(cx: &mut TestAppContext) {
+    // As the window has it: the page is drawn again only when something in it changed.
+    let (_home, _, cx) = stage::open(cx, |window, cx| {
+        let page = cx.new(|cx| SettingsPage::new(Some("Appearance".into()), window, cx));
+        cx.new(|_| Kept(page))
+    });
+    cx.simulate_resize(size(px(1100.), px(6000.)));
+    cx.run_until_parked();
+    let focused = |cx: &mut VisualTestContext| cx.update(|window, cx| window.focused(cx));
+    click("theme editor", cx);
+    click("theme editor", cx);
+    cx.simulate_keystrokes("shift-tab");
+    cx.run_until_parked();
+    let opener = focused(cx);
+    let on = |cx: &mut VisualTestContext| cx.update(|window, _| window.try_find("import").and_then(|button| button.focused()));
+    assert_eq!(on(cx), Some(true), "it stands before the button that was pressed");
+    let enter = gpui_kit::Keystroke::parse("enter").expect("it is a key");
+    cx.simulate_event(gpui_kit::KeyDownEvent { keystroke: enter.clone(), is_held: false, prefer_character_input: false });
+    cx.simulate_event(gpui_kit::KeyUpEvent { keystroke: enter });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.run_until_parked();
+    assert_ne!(focused(cx), opener, "the dialog has the focus");
+    // Every control of it, the text of a theme too, lets Tab go on.
+    let mut seen = Vec::new();
+    for _ in 0..12 {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        seen.push(focused(cx));
+    }
+    let first = seen[0].clone();
+    assert!(seen[1..].contains(&first) && seen[1] != seen[2], "Tab goes around in the dialog");
+    assert!(!seen.contains(&opener));
+    for _ in 0..3 {
+        cx.update(|window, cx| window.render_frame(cx));
+    }
+    // A frame may be drawn before the dialog has given the focus back.
+    cx.update(|window, cx| {
+        window.dispatch_keystroke(gpui_kit::Keystroke::parse("escape").expect("it is a key"), cx);
+        window.render_frame(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(focused(cx), opener, "the focus went back");
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.run_until_parked();
+    assert_eq!((focused(cx), on(cx)), (opener, Some(true)), "and it stays there");
 }
 
 #[gpui_kit::test]

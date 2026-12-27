@@ -441,6 +441,8 @@ impl Attachment {
         let track = self.track.clone();
         let slider = div()
             .id("position")
+            // Home and End are its own, not the thread's.
+            .key_context("Slider")
             .track_focus(&self.slider)
             .tab_index(0)
             .role(Role::Slider)

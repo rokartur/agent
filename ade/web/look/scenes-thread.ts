@@ -185,7 +185,7 @@ export const threadScenes = (): Record<string, Scene> => ({
   thread_narrow: thread(work(), [560, 900]),
   thread_find: thread(work(), usual, {
     web: async (page) => {
-      await page.getByRole("log", { name: "Thread" }).click({ position: { x: 5, y: 5 } });
+      await page.getByRole("log", { name: "Thread" }).click({ position: { x: 30, y: 8 } });
       await page.keyboard.press("Meta+f");
       await page.keyboard.type("test");
       await page.waitForTimeout(800);

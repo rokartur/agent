@@ -554,12 +554,12 @@ impl DiffReview {
                     window.request_animation_frame();
                 }
             }
-            let row = div().flex().min_w_full().child(lines);
+            let row = div().flex().flex_none().min_w_full().child(lines);
             // What stands between two edges scrolls as one; the last part of it has the bar.
             if edge {
-                ScrollArea::plain("scroll", ScrollbarAxis::Horizontal).track_scroll(scroll).child(row).into_any_element()
+                ScrollArea::plain("scroll", ScrollbarAxis::Horizontal).wide().track_scroll(scroll).child(row).into_any_element()
             } else {
-                let mut area = div().id("scroll").overflow_x_scroll().track_scroll(scroll).child(row);
+                let mut area = div().id("scroll").flex().overflow_x_scroll().track_scroll(scroll).child(row);
                 area.style().restrict_scroll_to_axis = Some(true);
                 area.into_any_element()
             }
@@ -1161,7 +1161,7 @@ impl DiffReview {
         } else {
             self.files_button(cx).into_any_element()
         };
-        let bar = div().flex().flex_none().items_center().border_b_1().border_color(look(cx).border).pl(px(12.)).pr(px(6.));
+        let bar = div().id("review-toolbar").data("slot", "diff-review-toolbar").flex().flex_none().items_center().border_b_1().border_color(look(cx).border).pl(px(12.)).pr(px(6.));
         if self.options.plain {
             return bar.h(px(44.)).gap(px(8.)).child(title);
         }

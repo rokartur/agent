@@ -357,12 +357,13 @@ impl RenderOnce for CodeViewer {
             .child(
                 div()
                     .id("code")
+                    .data("tag", "pre")
                     .role(gpui_kit::Role::Region)
                     .aria_label(format!("{label} code"))
                     .track_scroll(&scroll)
                     .overflow_scroll()
                     .when(collapsed, |region| region.max_h(COLLAPSED))
-                    .child(div().flex().min_w_full().when(wrap, |row| row.w_full()).child(code_lines("lines", code.clone(), metrics).caret(caret))),
+                    .child(div().id("text").data("tag", "span").flex().min_w_full().when(wrap, |row| row.w_full()).child(code_lines("lines", code.clone(), metrics).caret(caret))),
             )
             // The web fades the text out; over one flat surface that surface fading in is the same.
             .when(collapsed, |region| {
