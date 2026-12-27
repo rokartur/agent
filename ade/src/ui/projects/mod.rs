@@ -2,6 +2,7 @@
 //! `project-*.ts*`, `projects-page.tsx`, `worktrees*.ts*`, `workspace-picker.tsx`).
 
 pub mod actions;
+mod add;
 mod cleanup;
 pub mod icon;
 pub mod inventory;
@@ -12,6 +13,7 @@ pub mod raw;
 pub mod script_form;
 pub mod settings;
 pub mod sources;
+pub mod toasts;
 pub mod worktrees;
 
 use std::collections::VecDeque;
@@ -25,7 +27,9 @@ use super::data;
 pub use page::ProjectsPage;
 
 /// Adds a project.
-pub fn add(_: &mut Window, _: &mut App) {}
+pub fn add(window: &mut Window, cx: &mut App) {
+    add::open(window, cx);
+}
 
 /// The settings of a project; those of the folder of `session` when that is not a project yet.
 pub fn settings(project: String, session: Option<String>, window: &mut Window, cx: &mut App) {
