@@ -256,6 +256,7 @@ impl RenderOnce for Tooltip {
         }
         let (bounds, off) = (state.read(cx).bounds, state.read(cx).off);
         let (side, anywhere, through) = (self.side, self.anywhere, self.through);
+        let title = if let Content::Text(words) = &self.content { Some(words.clone()) } else { None };
         let popup = (opacity > 0.).then(|| {
             let words = if let Content::Text(words) = &self.content { Some(words.clone()) } else { None };
             let content = match self.content {
@@ -329,6 +330,8 @@ impl RenderOnce for Tooltip {
         let border = self.border;
         div()
             .id("tooltip")
+            // The end to end tests read it as the title of what it is on.
+            .when_some(title, |tooltip, title| tooltip.data("title", title))
             .absolute()
             .inset(-border)
             .on_hover(move |is, _, cx| {

@@ -62,7 +62,7 @@ export class Node {
   ) {}
 
   /** A choice of a closed select, which is not drawn: the select tells its name, as a page's has its options. */
-  private get choice(): string | undefined {
+  get choice(): string | undefined {
     const { data, role } = this.raw;
     return role === undefined && data?.tag === "option" ? (data.label ?? "") : undefined;
   }
@@ -76,8 +76,8 @@ export class Node {
   /** The texts in it, joined as the page's `textContent` was, and with spaces between separate ones. */
   get texts(): string[] {
     if (this.raw.text !== undefined) return [this.raw.text];
-    // An editor draws its lines itself: its text is its value, as the page's was its content.
-    if (this.raw.role === "MultilineTextInput") return [this.raw.value ?? ""];
+    // An editor and a terminal draw their lines themselves: their text is their value, as the page's was its content.
+    if (this.raw.role === "MultilineTextInput" || this.raw.role === "Terminal") return [this.raw.value ?? ""];
     // `.data("again", "")` holds the parts of a text that another element there says as a whole.
     return this.children.flatMap((child) => (child.raw.data?.again === undefined ? child.texts : []));
   }
@@ -166,7 +166,8 @@ export class Node {
 
   /** What a field holds: the value of a choice, which is not what it shows, or its text. */
   get value(): string {
-    return this.raw.data?.value ?? this.raw.value ?? "";
+    // A hidden field keeps its value from a screen reader; its box tells it to the tests.
+    return this.raw.data?.value ?? this.raw.value ?? this.fieldBox?.data?.value ?? "";
   }
 
   /**
@@ -243,7 +244,8 @@ export class Node {
       case "aria-keyshortcuts":
         return text(raw.shortcut);
       case "placeholder":
-        return text(raw.placeholder);
+        // One that wraps is told with the ends of its lines.
+        return raw.placeholder?.replaceAll("\n", " ") ?? null;
       case "type":
         return raw.role === "PasswordInput" ? "password" : this.role === "textbox" ? "text" : null;
       case "readonly":
@@ -289,6 +291,12 @@ export function read(shown: Shown): Node {
       const { "of-parent": _, ...data } = node.raw.data;
       node.parent.raw.data = { ...node.parent.raw.data, ...data };
       continue;
+    }
+    // A tooltip's words are the title of what it is on.
+    if (node.raw.id === "tooltip" && node.raw.data?.title !== undefined) {
+      const { title, ...data } = node.raw.data;
+      node.raw.data = data;
+      node.parent.raw.data = { title, ...node.parent.raw.data };
     }
     // What is drawn over everything stands at the end of the tree; `.data("in", "chat")` says where it belongs.
     const home = node.raw.data?.in;
@@ -530,6 +538,8 @@ export function byRole(scope: Node, role: string, options: RoleOptions = {}) {
   return [...scope.within()].filter(
     (node) =>
       node.role === role &&
+      // The page's own selects had no options in it until they opened, so only a question to the select finds these.
+      (node.choice === undefined || node.parent === scope || node.parent?.parent === scope) &&
       (options.includeHidden || node.visible) &&
       (options.name === undefined || matches(node.name, options.name, options.exact)) &&
       state(options.checked, node.checked) &&
