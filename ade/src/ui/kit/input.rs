@@ -160,7 +160,7 @@ impl RenderOnce for Input {
         // A masked field tells nobody its text and one with a text none its placeholder, only an end to end test.
         frame(self.state.entity_id(), self.field, &focus, 32., inside, window, cx)
             .data("value", self.state.read(cx).value())
-            .data("placeholder", self.state.read(cx).placeholder().clone())
+            .data("placeholder", self.state.read(cx).presentation().placeholder().clone())
     }
 }
 

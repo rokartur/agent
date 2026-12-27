@@ -87,14 +87,6 @@ pub struct Narrower {
     child: AnyElement,
 }
 
-impl IntoElement for Narrower {
-    type Element = Narrower;
-
-    fn into_element(self) -> Narrower {
-        self
-    }
-}
-
 impl Element for Narrower {
     type RequestLayoutState = ();
     type PrepaintState = ();
