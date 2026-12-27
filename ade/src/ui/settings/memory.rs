@@ -21,7 +21,7 @@ actions!(memory, [Save]);
 const CONTEXT: &str = "MemoryEditor";
 
 pub fn bind(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("secondary-s", Save, Some(CONTEXT)), KeyBinding::new("ctrl-s", Save, Some(CONTEXT))]);
+    cx.bind_keys([KeyBinding::new("cmd-s", Save, Some(CONTEXT)), KeyBinding::new("ctrl-s", Save, Some(CONTEXT))]);
 }
 
 /// The document each window has open.
