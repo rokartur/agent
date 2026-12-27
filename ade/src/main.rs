@@ -4,6 +4,7 @@
 #![allow(dead_code, unused_imports)]
 
 mod a11y;
+mod badge;
 mod bench;
 mod broadcast;
 #[cfg(feature = "driver")]
