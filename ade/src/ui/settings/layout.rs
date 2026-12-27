@@ -18,8 +18,9 @@ use gpui_kit::{
 
 use super::policy;
 use crate::i18n::tr;
-use crate::look::{duration, fade, look, mix_srgb, radius, shadow, text};
+use crate::look::{fade, look, mix_srgb, radius, shadow, text};
 use crate::ui::icons::icon;
+use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::kit::{focus_ring, focus_visible, motion, part};
 use crate::ui::nav;
@@ -139,6 +140,13 @@ pub(super) fn find(id: &str, since: Instant, last: bool, window: &Window, cx: &m
         anchor.seen.left() >= view.left() - px(1.) && anchor.seen.right() <= view.right() + px(1.) && anchor.seen.top() >= view.top() - px(1.) && anchor.seen.bottom() <= view.bottom() + px(1.)
     });
     Some(Found { scroll: scroll.cloned(), bounds: anchor.bounds, focus: anchor.focus.clone() })
+}
+
+/// The row the focus is in, for the way back to it.
+pub(super) fn focused_row(window: &Window, cx: &mut App) -> Option<SharedString> {
+    let anchors: Vec<_> = page(window, cx).anchors.iter().map(|(id, anchor)| (id.clone(), anchor.focus.clone(), anchor.bounds.size.height)).collect();
+    // The innermost: a row lies in its section, which has an anchor too.
+    anchors.into_iter().filter(|(_, focus, _)| focus.contains_focused(window, cx)).min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal)).map(|(id, ..)| id)
 }
 
 /// How long the outline of a row that was asked for lasts: it comes and goes twice.
@@ -534,5 +542,10 @@ pub fn embedded(title: SharedString, body: impl IntoElement) -> AnyElement {
     Section::new(title).hidden().child(div().flex().min_w_0().flex_col().gap(px(16.)).child(body)).into_any_element()
 }
 
-/// What fades in with a change of its color, as every hover in the web does.
-pub const HOVER: Duration = duration::FAST;
+/// A `<select>` of the system in the web's page: a bordered control as wide as what it shows.
+pub fn native_select(
+    id: impl Into<ElementId>, name: impl Into<SharedString>, value: impl Into<SharedString>, choices: Vec<Choice>, change: impl Fn(&SharedString, &mut Window, &mut App) + 'static, _: &mut Window, cx: &mut App,
+) -> Select {
+    let border = look(cx).border;
+    Select::new(id, name, value).options(choices).on_change(change).w_auto().h(px(32.)).min_h(px(32.)).px(px(8.)).border_1().border_color(border).rounded(radius::LG)
+}

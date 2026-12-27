@@ -115,6 +115,7 @@ pub struct HostField {
     pub on: Vec<(Target, SettingField)>,
 }
 
+#[derive(Clone)]
 pub struct HostPage {
     pub title: String,
     pub note: Option<String>,
@@ -165,6 +166,12 @@ pub fn merge_pages(reads: &[Read]) -> Vec<HostPage> {
         }
     }
     pages.into_iter().map(|(title, note, fields)| HostPage { title, note, fields: fields.into_iter().map(merge_field).collect() }).collect()
+}
+
+/// `field` as the computers of `reads` hold it; on none of them when no page has it any more.
+pub fn field_of(reads: &[Read], field: HostField) -> HostField {
+    let found = merge_pages(reads).into_iter().flat_map(|page| page.fields).find(|other| other.field.path == field.field.path);
+    found.unwrap_or(HostField { on: Vec::new(), ..field })
 }
 
 /// What one computer holds of a key, for a row that shows several: "Studio: On".
