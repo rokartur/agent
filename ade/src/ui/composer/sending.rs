@@ -190,7 +190,7 @@ impl Composer {
             return self.announce(over, cx);
         }
         if self.facts.state.served && self.direct_command(&shown, window, cx) {
-            return;
+            return self.announce("Message sent", cx);
         }
         if self.dictation.update(cx, |dictation, cx| dictation.send(cx)) {
             return;
@@ -206,7 +206,7 @@ impl Composer {
         let files = self.files.update(cx, |files, cx| files.take(cx));
         (self.problem, self.notice) = Default::default();
         (self.lost_retry, self.lost_stash) = (None, None);
-        cx.notify();
+        self.announce("Message sent", cx);
         cx.spawn_in(window, async move |this, cx| {
             let Err(problem) = deliver(&this, &text, files.clone(), intent, by_hand, cx).await else { return };
             let _ = this.update_in(cx, |this, window, cx| {
