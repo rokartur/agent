@@ -14,7 +14,9 @@ use std::rc::Rc;
 
 use gpui_kit::base::{self, Root, RootPlugin};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window, canvas, div, px, transparent_black};
+use gpui_kit::{
+    AnyElement, App, BorderStyle, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window, canvas, div, px, quad, transparent_black,
+};
 
 pub use super::markdown::prose;
 pub use super::overlay::Initial;
@@ -340,6 +342,16 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
             }
         },
     );
+    // The ring of a dialog that has the keyboard itself. The panel clips what is in it, so it is painted beside it.
+    let ring = shown.dialog.own.as_ref().filter(|own| shown.layer.is_some() && focus_visible(own, window)).map(|_| {
+        let (scroll, color, width) = (shown.scroll.clone(), look.focus_outline, if look.choice.high_contrast { 3. } else { 2. });
+        let ring = move |window: &mut Window| {
+            let out = 1. + width;
+            let corners = Pixels::from(radius::SURFACE) + px(out);
+            window.paint_quad(quad(scroll.bounds().dilate(px(out)), corners, transparent_black(), px(width), color, BorderStyle::default()));
+        };
+        canvas(|_, _, _| {}, move |_, (), window, _| ring(window)).absolute().size_0()
+    });
     let mut layer = base::Dialog::new(cx).stacked_layer(shown.id, index, top).focus_handle(shown.focus.clone()).close_on_escape(false).close_on_backdrop_press(false);
     if let Some(name) = name {
         layer = layer.accessibility_label(name);
@@ -358,6 +370,7 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
                 .on_click(move |_, window, cx| beside.ask(Reason::Outside, window, cx)),
         )
         .popup(panel.child(marks.absolute().size_0()).child(Inside { content: shown.dialog.content.clone(), handle }))
+        .children(ring)
 }
 
 /// Builds the content outside the host's own update, so the content may ask its handle.
