@@ -34,7 +34,7 @@ use self::access::Access;
 use self::chart::Chart;
 use self::dialogs::{ModelView, segment, share_bar, stat, token_bar};
 use self::model::{Aliases, METRICS, Merged, Metric, ModelTotals, Period, Preferences, Prices, ProviderTotals, Shortcut, Span, WINDOWS};
-use self::parts::{action, ghost, heading, mark, meter, notes, small};
+use self::parts::{action, ghost, heading, mark_beside, meter, notes, small};
 use self::quota::{Quotas, UsageCredits};
 use crate::look::{fade, look, radius, text};
 use crate::query::{self, Held};
@@ -50,7 +50,7 @@ use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::segmented_control::SegmentedControl;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::skeleton::Skeleton;
-use crate::ui::kit::tabular;
+use crate::ui::kit::{focus_ring, focus_visible, tabular};
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::nav::{Go, go};
 
@@ -646,7 +646,7 @@ impl UsagePage {
                     .flex_col()
                     .gap(px(4.))
                     .child(small(title, cx))
-                    .child(text(div(), 600, 30., 36.).id("big").aria_label(format!("{name} {big}")).font_features(tabular()).child(Label::new(big).tracking(-0.025)))
+                    .child(text(div(), 400, 30., 36.).id("big").role(Role::Paragraph).aria_label(format!("{name} {big}")).font_features(tabular()).child(Label::new(big).tracking(-0.025)))
                     .child(small(under, cx)),
             )
             .children(missing)
@@ -696,7 +696,7 @@ fn pick<const N: usize>(
     cx: &App,
 ) -> AnyElement {
     if wide {
-        let control = SegmentedControl::new(name, name, options, chosen).idle(look(cx).text_secondary).on_choose(move |at, window, cx| choose(&at, window, cx));
+        let control = SegmentedControl::new(name, name, options, chosen).idle(look(cx).text_secondary).ground(fade(look(cx).foreground, 0.09)).on_choose(move |at, window, cx| choose(&at, window, cx));
         return Tooltip::text(keys).on(div().id((name, 0usize)).relative().child(control)).into_any_element();
     }
     let choices = options.iter().map(|label| Choice::new(*label, *label));
@@ -724,7 +724,7 @@ fn provider_row(of: &ProviderTotals, tokens: bool, providers: &[String], tag: &s
         .flex()
         .items_center()
         .gap(px(8.))
-        .child(mark(&of.provider, 16., cx))
+        .child(mark_beside(&of.provider, 16., cx))
         .child(div().flex_1().min_w_0().truncate().child(model::provider_label(&of.provider)))
         .child(div().flex_none().font_features(tabular()).child(figure));
     let percent = if unpriced { String::new() } else { format::share(share, tag) };
@@ -745,6 +745,7 @@ impl Render for UsagePage {
         let room = px(width.min(1024.) - 2. * padding);
         let header = self.header(width, cx);
         let content = self.content(width, room, window, cx);
+        let ring = focus_visible(&self.focus, window).then(|| focus_ring(radius::MD, 0., 1., cx));
         let page = cx.entity();
         let column = div().flex().flex_col().gap(px(24.)).w_full().max_w(px(1024.)).mx_auto().px(px(padding)).py(px(20.)).child(header).children(content);
         div()
@@ -752,6 +753,7 @@ impl Render for UsagePage {
             .role(Role::Region)
             .aria_label("Usage")
             .track_focus(&self.focus)
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -765,5 +767,6 @@ impl Render for UsagePage {
                 })
             })
             .child(ScrollArea::plain("usage-scroll", ScrollbarAxis::Vertical).flex_1().child(column))
+            .children(ring)
     }
 }

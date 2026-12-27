@@ -656,6 +656,11 @@ export class Locator extends Queries {
     return { x, y, width, height };
   }
 
+  /** Everything it is made of, for a test that looks for what must not be there. */
+  innerHTML() {
+    return this.ariaSnapshot();
+  }
+
   async ariaSnapshot() {
     return outline(await this.ready({}, () => null));
   }

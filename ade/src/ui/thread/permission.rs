@@ -18,6 +18,7 @@ use super::tools::tool_preview;
 use crate::i18n::tr;
 use crate::look::{fade, look, mono_family, text};
 use crate::ui::composer::pill::Pill;
+use crate::ui::keys::composing;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::textarea::Textarea;
 use crate::ui::kit::toast_stack::{self, Toast};
@@ -177,7 +178,7 @@ impl PermissionCard {
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<PermissionCard>) {
         let (stroke, held) = (&event.keystroke, event.is_held);
         let modifiers = stroke.modifiers;
-        if self.busy || modifiers.platform || modifiers.shift || stroke.is_ime_in_progress() {
+        if self.busy || modifiers.platform || modifiers.shift || composing(stroke) {
             return;
         }
         // Control+C backs out by one level, as in the terminal.
