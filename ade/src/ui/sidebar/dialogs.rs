@@ -179,14 +179,9 @@ pub fn ask_setup(file: String, script: String, on: impl Fn(bool, &mut Window, &m
 
 /// `.sb-input`: a field of 32 px in the sidebar's own dress.
 pub fn field(state: &Entity<InputState>, name: &'static str, window: &Window, cx: &App) -> Stateful<Div> {
-    sized_field(state, name, 13., window, cx)
-}
-
-/// The same with a text of `size` px: the settings write theirs in 14.
-pub fn sized_field(state: &Entity<InputState>, name: &'static str, size: f32, window: &Window, cx: &App) -> Stateful<Div> {
     let look = look(cx);
     let focused = state.focus_handle(cx).is_focused(window);
-    let inside = kit_input::Input::new(state).appearance(false).bordered(false).focus_bordered(false).aria_label(tr(name, cx)).p_0().h(px(20.)).text_size(px(size)).line_height(px(20.));
+    let inside = kit_input::Input::new(state).appearance(false).bordered(false).focus_bordered(false).aria_label(tr(name, cx)).p_0().h(px(20.)).text_size(px(13.)).line_height(px(20.));
     let line = BoxShadow { color: look.border_strong, offset: Default::default(), blur_radius: px(0.), spread_radius: px(1.), inset: false };
     div()
         .id(name)
@@ -216,7 +211,7 @@ fn body() -> Div {
 }
 
 /// Up and Down in a field, as a date or a number of the web steps with them.
-pub fn steps(event: &KeyDownEvent) -> Option<i64> {
+fn steps(event: &KeyDownEvent) -> Option<i64> {
     match event.keystroke.key.as_str() {
         _ if event.keystroke.modifiers.modified() => None,
         "up" => Some(1),
