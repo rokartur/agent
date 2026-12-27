@@ -313,9 +313,12 @@ impl Transcript {
         this
     }
 
-    /// What the host says of the terminal's own transcript; None for an agent that says nothing.
+    /// What `agent` says of how its own sessions show, None for another agent: its records may hold it from before a
+    /// handoff.
     fn host<'a>(&self, cx: &'a App) -> Option<&'a ade_core::event::TranscriptPreferences> {
-        self.conversation.read(cx).shown.thread.transcript.as_ref()
+        let conversation = self.conversation.read(cx);
+        let served = conversation.live.read(cx).transcript.as_ref().is_some_and(|transcript| transcript.served);
+        conversation.shown.thread.transcript.as_ref().filter(|_| served)
     }
 
     pub(super) fn inline_diffs(&self, cx: &App) -> bool {
