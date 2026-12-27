@@ -91,7 +91,7 @@ fn unique() -> String {
 
 /// Starts recording, and for text the server that will transcribe. The events, from `Started` to `Stopped`, come from
 /// the recording's own thread.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn start(setup: &Setup, take: Take, events: Events, control: Receiver<Control>, clip: Clip) -> Result<(), Failure> {
     start_with_inputs(setup, &[], take, events, control, clip)
 }

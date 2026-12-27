@@ -345,7 +345,7 @@ impl Jobs {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn settle(jobs: &Jobs, id: &str) -> Vec<JobEvent> {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
