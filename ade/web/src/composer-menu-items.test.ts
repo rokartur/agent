@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  SECRET_COMMAND,
   argumentMenu,
   commandMenu,
   emptyMenuText,
@@ -80,6 +81,14 @@ describe("commandMenu", () => {
       "/skill:release",
     ]);
     expect(labels(commandMenu({ commands, query: "cl", atStart: false }))).toEqual([]);
+  });
+
+  test("the window's own /secret is offered anywhere and leaves nothing in the text, an agent's /secret is not", () => {
+    const own = commandMenu({ commands: [...commands, SECRET_COMMAND], query: "sec", atStart: false });
+    expect(own).toMatchObject([{ label: "/secret", kind: "command", insert: "" }]);
+    const agents = [command("secret", "Of the agent")];
+    expect(commandMenu({ commands: agents, query: "sec", atStart: false })).toEqual([]);
+    expect(commandMenu({ commands: agents, query: "sec", atStart: true })).toMatchObject([{ insert: "/secret " }]);
   });
 
   test("leaves skills out when the setting hides them from the slash menu", () => {

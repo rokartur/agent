@@ -15,7 +15,7 @@ type ChipProps = {
   onRemove: (quote: CitedQuote) => void;
 };
 
-const ACTION =
+export const CHIP_ACTION =
   "inline-flex size-4 shrink-0 items-center justify-center rounded-full hover:bg-surface-muted hover:text-foreground";
 
 export function CitationChip({ quote, onOpen, onComment, onRemove }: ChipProps) {
@@ -56,7 +56,7 @@ export function CitationChip({ quote, onOpen, onComment, onRemove }: ChipProps) 
           type="button"
           aria-label={`${comment}: ${label}`}
           title={comment}
-          className={ACTION}
+          className={CHIP_ACTION}
           onClick={() => onComment(quote)}
         >
           <Icon name="pencil" className="size-3" />
@@ -66,7 +66,7 @@ export function CitationChip({ quote, onOpen, onComment, onRemove }: ChipProps) 
         type="button"
         aria-label={reply ? "Cancel reply" : `Remove citation: ${label}`}
         title={reply ? "Cancel reply" : "Remove citation"}
-        className={`-me-1 ${ACTION}`}
+        className={`-me-1 ${CHIP_ACTION}`}
         onClick={() => onRemove(quote)}
       >
         <Icon name="close" className="size-3" />

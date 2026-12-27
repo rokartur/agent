@@ -8,7 +8,7 @@ import { openLink } from "./ipc";
 import { DECLINE } from "./question";
 import { acceptPastedKey, type SecretField, type SecretRequest } from "./secret-request";
 
-const PRIVACY =
+export const PRIVACY =
   "The value goes to a private file on this computer for about 24 hours. The agent's commands can read the file. " +
   "It is never saved in the conversation.";
 const REFERENCE = "reference";
@@ -168,7 +168,7 @@ export function SecretRequestCard({
   );
 }
 
-function SecretInput({
+export function SecretInput({
   field,
   hideLabel,
   disabled,

@@ -37,5 +37,35 @@ export function splitKeys(text: string) {
   return { keys, plain: plain.join("\n") };
 }
 
+/** Why `name` may not stand for `value` in a message, which keeps the name; "" when it may. */
+export function nameProblem(name: string, value = "") {
+  if (splitKeys(name).keys.length || (value && name === value))
+    return "The name is saved in the conversation. Put the secret in the value field.";
+  if (!/^[A-Za-z_]\w{0,63}$/.test(name))
+    return "Use a variable name with up to 64 letters, numbers or underscores. Start with a letter or underscore.";
+  return "";
+}
+
+/** What a saved key leaves in a message: its name and its file, never the value. */
+export const savedKey = (name: string, path: string) =>
+  name + " (saved in `" + path + "`; read it inside commands and never print it)";
+export const SAVED_KEY =
+  /\b([a-z_]\w{0,63}) \(saved in `([^`\r\n]+[\\/]secrets[\\/]files[\\/][a-f0-9]{32})`; read it inside commands and never print it\)/gi;
+
+export type SavedKey = { name: string; path: string; line: string };
+/** The saved keys `text` names, each file once. */
+export function savedKeys(text: string): SavedKey[] {
+  const keys = new Map<string, SavedKey>();
+  for (const [line, name, path] of text.matchAll(SAVED_KEY)) keys.set(path!, { name: name!, path: path!, line });
+  return [...keys.values()];
+}
+
+/** `text` without the line of `key` and the space or line break written after it. */
+export const withoutKey = (text: string, { line }: SavedKey) =>
+  text
+    .replaceAll(line + " ", "")
+    .replaceAll(line + "\n", "")
+    .replaceAll(line, "");
+
 /** Whether `text` points at a file of `pasted_keys.rs`, which only the computer that saved the key has. */
 export const namesSavedKey = (text: string) => /[\\/]secrets[\\/]files[\\/][a-f0-9]{32}(?![a-z0-9])/i.test(text);

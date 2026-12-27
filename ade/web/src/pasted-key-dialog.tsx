@@ -1,8 +1,8 @@
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
-import { invoke } from "@tauri-apps/api/core";
 import { useState, useRef, type ClipboardEvent } from "react";
-import { splitKeys, type PastedKey } from "./pasted-keys";
+import { nameProblem, savedKey, splitKeys, type PastedKey } from "./pasted-keys";
+import { secureKey } from "./saved-keys";
 import { fillSecretRequest } from "./secret-request";
 
 export function usePastedKeys(session: string, insert: (text: string) => void) {
@@ -41,8 +41,9 @@ export function usePastedKeys(session: string, insert: (text: string) => void) {
   };
   const secure = async (keys: PastedKey[]) => {
     if (busy) return;
-    if (keys.some((key) => !/^[A-Za-z_]\w{0,63}$/.test(key.name))) {
-      fail("Use a variable name with up to 64 letters, numbers or underscores. Start with a letter or underscore.");
+    const problem = keys.map((key) => nameProblem(key.name)).find(Boolean);
+    if (problem) {
+      fail(problem);
       return;
     }
     setBusy(true);
@@ -50,11 +51,9 @@ export function usePastedKeys(session: string, insert: (text: string) => void) {
     reveal(null);
     try {
       for (const key of keys) {
-        const path = await invoke<string>("secure_pasted_key", new TextEncoder().encode(key.value), {
-          headers: { "agent-session": session },
-        });
+        const path = await secureKey(session, key.value);
         if (current.current !== session) return;
-        insert(key.name + " (saved in `" + path + "`; read it inside commands and never print it)\n");
+        insert(savedKey(key.name, path) + "\n");
         setPending((old) => old.filter((item) => item !== key));
       }
     } catch {

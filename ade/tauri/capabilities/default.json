@@ -123,6 +123,8 @@
     "allow-workspace-session",
     "allow-continue-after-setup",
     "allow-secure-pasted-key",
+    "allow-secure-secret-reference",
+    "allow-forget-pasted-key",
     "allow-save-attachment",
     "allow-snapshot-windows",
     "allow-snapshot-window",

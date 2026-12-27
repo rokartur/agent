@@ -47,6 +47,8 @@ type Props = {
   suspended: boolean;
   /** A pull request was picked: its text is attached to the message. */
   onPullRequest: (number: number) => void;
+  /** `/secret` was picked. */
+  onSecret: () => void;
   report: (error: unknown) => void;
 };
 
@@ -92,6 +94,7 @@ export function ComposerMenu({
   sources,
   suspended,
   onPullRequest,
+  onSecret,
   report,
 }: Props) {
   const { text, caret, focused, disabled, textareaRef, setMenu, announce, t } = usePromptInput("ComposerMenu");
@@ -324,6 +327,7 @@ export function ComposerMenu({
     }
     if (!replace(item.insert)) return;
     if (item.kind === "pull-request") onPullRequest(Number(item.value));
+    if (item.kind === "command" && !item.insert) onSecret();
   };
 
   // Use PromptInput's menu contract so the focused textarea owns its ARIA relationships. Only a menu with rows takes

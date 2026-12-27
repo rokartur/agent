@@ -145,7 +145,7 @@ esac`,
 export const toolPath = (dir: string) =>
   [dir, ...(win ? (process.env.PATH ?? "").split(delimiter) : ["/usr/bin", "/bin", "/usr/sbin"])].join(delimiter);
 
-const security = (home: string, ...args: string[]) =>
+export const security = (home: string, ...args: string[]) =>
   spawnSync("/usr/bin/security", args, {
     env: { PATH: "/usr/bin:/bin", HOME: home, CFFIXED_USER_HOME: home },
     encoding: "utf8",

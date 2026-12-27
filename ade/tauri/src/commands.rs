@@ -120,6 +120,8 @@ macro_rules! all {
             ipc::workspace_session,
             ipc::continue_after_setup,
             pasted_keys::secure_pasted_key,
+            pasted_keys::secure_secret_reference,
+            pasted_keys::forget_pasted_key,
             ipc::save_attachment,
             os::snapshot_windows,
             os::snapshot_window,

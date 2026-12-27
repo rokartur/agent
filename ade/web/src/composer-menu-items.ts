@@ -51,6 +51,14 @@ export const MENU_LOADING: Partial<Record<TriggerKind, string>> = {
   "pull-request": "Finding pull request...",
 };
 
+/** The window's own `/secret`: offered anywhere in a message, and a pick opens its dialog in place of the word. */
+export const SECRET_COMMAND = {
+  name: "secret",
+  description: "Add a secret to this message",
+  hint: "",
+  wait_for_turn: false,
+};
+
 const BOUNDARIES = ["-", "_", "/", ".", ":", " "];
 
 /**
@@ -95,7 +103,7 @@ function ranked<T>(rows: { item: T; score: number | null; order: number }[]) {
 
 /**
  * The `/` menu: the session's commands, then its skills. Away from the start of the prompt a command of the agent
- * would not run, so offer skills there and keep `/model` at the start of each line.
+ * would not run, so offer skills and `/secret` there and keep `/model` at the start of each line.
  */
 export function commandMenu({
   commands,
@@ -115,7 +123,8 @@ export function commandMenu({
   const rows = commands.flatMap((command) => {
     const skill = skillOf(command);
     if (command.hint === "fx-skill" || (skill !== null && (!showSkills || hiddenSkills.includes(skill)))) return [];
-    if (skill === null && !atStart && !(atLineStart && command.name === "model")) return [];
+    const anywhere = command === SECRET_COMMAND;
+    if (skill === null && !anywhere && !atStart && !(atLineStart && command.name === "model")) return [];
     const item: ComposerMenuItem = {
       id: `command:${command.name}`,
       kind: skill === null ? "command" : "skill",
@@ -123,7 +132,7 @@ export function commandMenu({
       description: command.description || undefined,
       hint: command.hint || undefined,
       value: skill ?? command.name,
-      insert: `/${command.name} `,
+      insert: anywhere ? "" : `/${command.name} `,
     };
     const name = best(
       scoreMatch(command.name, query, 0, false),

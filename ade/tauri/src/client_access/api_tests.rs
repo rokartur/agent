@@ -690,6 +690,8 @@ fn a_method_outside_the_table_does_not_exist() {
         "environment_run",
         "update_install",
         "secure_pasted_key",
+        "secure_secret_reference",
+        "forget_pasted_key",
         "save_attachment",
         "browser_open",
         "stop_browser_server",

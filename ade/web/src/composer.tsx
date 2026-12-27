@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { ReviewChips } from "./file-review";
 import { usePastedKeys } from "./pasted-key-dialog";
 import { Button } from "@rokartur/ui/button";
@@ -77,11 +77,13 @@ import { useBotsToAsk } from "./bots-session";
 import { withoutChip, type Chip, type KnownMentions } from "./composer-mentions";
 import { goalAdapter, goalMenu, parseGoal } from "./provider-goals";
 import { ComposerMenu } from "./composer-menu";
-import type { MentionSources } from "./composer-menu-items";
+import { SECRET_COMMAND, type MentionSources } from "./composer-menu-items";
 import { branchMenu } from "./side-chat-model";
 import { notify } from "./add-project-toasts";
 import { mentionRanges } from "./composer-tokens";
 import { pullRequestDocument, pullRequestFileName, pullRequestOf } from "./composer-pull-request";
+import { SecretsRow, useComposerSecrets, type ComposerSecrets } from "./composer-secrets";
+import { keysSent } from "./saved-keys";
 import { nextToSend, type QueueState, type QueuedEntry } from "./composer-queue";
 import { useShellReview } from "./composer-shell";
 import { QueueList } from "./composer-queue-list";
@@ -411,10 +413,10 @@ export function Composer({
   const goals = goalAdapter(agent, served, agentVersion, availableCommands);
   const commands = useMemo(() => goalMenu(goals, availableCommands), [goals, availableCommands]);
   const branches = !!onSidePrompt;
-  const menuCommands = useMemo(
-    () => (branches ? branchMenu(commands, served) : commands),
-    [branches, commands, served],
-  );
+  const menuCommands = useMemo(() => {
+    const listed = branches ? branchMenu(commands, served) : commands;
+    return isTauri() ? [...listed.filter(({ name }) => name !== SECRET_COMMAND.name), SECRET_COMMAND] : listed;
+  }, [branches, commands, served]);
   const followUpSetting = followUpOverride ?? "steer";
   const claudeSteer =
     (!served && (agent[0] === "ade-grok" || agent[0] === "opencode" || agent[0] === "kiro-cli")) ||
@@ -596,13 +598,20 @@ export function Composer({
       if (shown) then(shown);
     });
   };
-  const pastedKeys = usePastedKeys(id, (value) =>
+  const insertKey = (value: string) =>
     withField((field) => {
       const start = field.selectionStart;
       const prefix = start && !/\s/.test(field.value[start - 1]!) ? "\n" : "";
       insertText(field, prefix + value, start, field.selectionEnd);
-    }),
-  );
+    });
+  const pastedKeys = usePastedKeys(id, insertKey);
+  const secrets = useComposerSecrets({
+    session: id,
+    remote: stashEnvironment !== "local",
+    insert: insertKey,
+    setText,
+    report,
+  });
   const fresh = useFreshStart(id, draftFresh, onSession, () => withField((field) => field.focus()), report);
   // What the handle does with what is defined further down, as it is on the latest render.
   const acts = useRef<Pick<ComposerHandle, "busy" | "cite" | "retry" | "effort">>({
@@ -1216,6 +1225,7 @@ export function Composer({
     const message = served && !attached.length ? canonicalCommand(full) : full;
     const intent = sendIntent.current;
     sendIntent.current = null;
+    keysSent(full);
     setProblem("");
     setNotice("");
     setLostRetry(null);
@@ -1607,6 +1617,7 @@ export function Composer({
       return;
     }
     const entry = queue.entries.find((item) => item.id === editing.id);
+    keysSent(value);
     dispatch({ type: "save", text: value, files: entry?.files ?? [] });
     setProblem("");
     setText(editing.held.text);
@@ -1624,9 +1635,17 @@ export function Composer({
     dispatch({ type: "remove", id: entry });
   };
 
+  /** `/secret` on its own opens the dialog and sends nothing, so the attached files stay. */
+  const opensSecret = () => {
+    const input = prompt.current;
+    if (!secrets || input?.text.trim() !== "/secret") return false;
+    input.setText("");
+    secrets.add();
+    return true;
+  };
   const send = (intent: SendIntent) => {
     const input = prompt.current;
-    if (!input) return;
+    if (!input || opensSecret()) return;
     if (queue.editing) {
       saveEdit();
       return;
@@ -1950,6 +1969,7 @@ export function Composer({
       )}
       {shell.dialog}
       {pastedKeys.dialog}
+      {secrets?.dialog}
       {feedback !== null && (
         <Dialog
           open
@@ -2148,9 +2168,11 @@ export function Composer({
             return;
           }
           // A queued message open in the field is updated, not sent, and a prompt over the limit stays where it is.
-          if (!queue.editing && !over) return;
+          const opened = opensSecret();
+          if (!opened && !queue.editing && !over) return;
           event.preventDefault();
           event.stopPropagation();
+          if (opened) return;
           if (queue.editing) saveEdit();
           else prompt.current?.announce(over ?? "");
         }}
@@ -2197,6 +2219,7 @@ export function Composer({
           // `/workspace add` and `/workspace remove` complete folders with a menu of their own.
           suspended={served && /^\/workspace (?:add|remove) /u.test(text)}
           onPullRequest={attachPullRequest}
+          onSecret={() => secrets?.add()}
           report={report}
         />
         <Surface
@@ -2214,6 +2237,7 @@ export function Composer({
           id={id}
           served={served}
           pastes={pastes}
+          secrets={secrets}
           working={working}
           busy={busy}
           cloneReason={cloneReason}
@@ -2332,6 +2356,7 @@ type SurfaceProps = {
   id: string;
   served: boolean;
   pastes: Pastes;
+  secrets: ComposerSecrets | null;
   /** A turn runs. */
   working: boolean;
   /** A turn runs, or a message is on its way. */
@@ -2400,6 +2425,7 @@ function Surface({
   id,
   served,
   pastes,
+  secrets,
   working,
   busy,
   cloneReason,
@@ -2607,6 +2633,7 @@ function Surface({
           onRemove={removeCitation}
         />
         <ChipsRow text={text} known={known} onOpen={onOpenMention} onRemove={removeChip} />
+        {secrets && <SecretsRow text={text} secrets={secrets} />}
         <ComposerField
           served={served}
           rich={rich}
@@ -2645,6 +2672,7 @@ function Surface({
       <PromptInputFooter hidden={collapsed}>
         <PromptInputTools>
           <ComposerAddMenu sessionId={id} remote={remote}>
+            {secrets && <MenuItem onSelect={secrets.add}>Add secret</MenuItem>}
             {mentionableAttachments(files).map((file) => (
               <MenuItem
                 key={file.id}

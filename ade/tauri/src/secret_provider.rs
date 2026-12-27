@@ -42,7 +42,7 @@ fn view(store: &Store) -> Value {
         Mode::Connect => "connect",
         _ => "",
     };
-    json!({"enabled":available(),"locked":locked(store),"mode":mode})
+    json!({"enabled":available(),"locked":locked(store),"mode":mode,"keychain":ade_core::keychain::available()})
 }
 
 /// Whether a secret can be given as a 1Password reference here.

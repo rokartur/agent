@@ -39,6 +39,11 @@ pub fn write(service: &str, secret: &str) -> Result<(), String> {
     }
 }
 
+/// Whether this system has a store to read: on Linux it is reached through a tool the user may not have.
+pub fn available() -> bool {
+    !cfg!(target_os = "linux") || crate::agents::program_on_path("secret-tool")
+}
+
 /// The value of the item `service`.
 pub fn read(service: &str) -> Result<String, String> {
     system::read(service)

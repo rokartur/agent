@@ -7,9 +7,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
+use tauri::{AppHandle, Manager};
 
 const TTL: Duration = Duration::from_secs(24 * 3600);
 const FAILED: &str = "Could not save this key privately on this computer.";
+const FORGET_FAILED: &str = "Could not delete the private file of this key. It is deleted 24 hours after it was saved.";
 
 fn directory(root: &Path, create: bool) -> Result<PathBuf, &'static str> {
     let mut path = ade_core::workspace::canonicalize(root).map_err(|_| FAILED)?;
@@ -91,13 +93,18 @@ fn create_private(path: &Path) -> std::io::Result<fs::File> {
     Ok(unsafe { fs::File::from_raw_handle(handle) })
 }
 
+/// The name `save` gives a file.
+fn is_key(name: &str) -> bool {
+    name.len() == 32 && name.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
 fn sweep(root: &Path, now: SystemTime) {
     let Ok(dir) = directory(root, false) else { return };
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        if name.len() != 32 || !name.bytes().all(|c| c.is_ascii_hexdigit()) {
+        if !is_key(name) {
             continue;
         }
         let Ok(meta) = entry.path().symlink_metadata() else { continue };
@@ -134,18 +141,51 @@ pub(crate) fn save(root: &Path, bytes: &[u8]) -> Result<String, &'static str> {
     Ok(name.to_owned())
 }
 
-#[tauri::command]
-pub fn secure_pasted_key(store: tauri::State<Mutex<Store>>, request: tauri::ipc::Request) -> Result<String, String> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err(FAILED.into()) };
-    let id = request.headers().get("agent-session").and_then(|v| v.to_str().ok()).ok_or(FAILED)?;
+/// Deletes the file `name` before its day is over; one that is gone already is no error.
+fn forget(root: &Path, name: &str) -> Result<(), &'static str> {
+    if !is_key(name) {
+        return Err(FORGET_FAILED);
+    }
+    let path = directory(root, false).map_err(|_| FORGET_FAILED)?.join(name);
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(FORGET_FAILED),
+        _ => Ok(()),
+    }
+}
+
+/// Where the keys of session `id` go. Its agent has to run on this computer to read them.
+fn root_of(store: &Mutex<Store>, id: &str) -> Result<PathBuf, String> {
     let store = store.lock().unwrap();
     let session = store.session(id).ok_or("The session is closed.")?;
     if ade_core::agents::attach::host(&session.command).is_some() {
         return Err("Secure the key on the destination computer.".into());
     }
-    let root = store.root.clone();
-    drop(store);
-    save(&root, bytes).map_err(str::to_string)
+    Ok(store.root.clone())
+}
+
+#[tauri::command]
+pub fn secure_pasted_key(store: tauri::State<Mutex<Store>>, request: tauri::ipc::Request) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err(FAILED.into()) };
+    let id = request.headers().get("agent-session").and_then(|v| v.to_str().ok()).ok_or(FAILED)?;
+    save(&root_of(&store, id)?, bytes).map_err(str::to_string)
+}
+
+/// Saves the value a `keychain:` or `op://` reference names, read here so that it never reaches the page.
+#[tauri::command]
+pub async fn secure_secret_reference(app: AppHandle, id: String, name: String, reference: String) -> Result<String, String> {
+    let root = root_of(&app.state::<Mutex<Store>>(), &id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let read = ade_core::agents::secrets(&[(name, reference)])?;
+        save(&root, read[0].1.as_bytes()).map_err(str::to_string)
+    })
+    .await
+    .map_err(|_| FAILED)?
+}
+
+#[tauri::command]
+pub fn forget_pasted_key(store: tauri::State<Mutex<Store>>, key: &str) -> Result<(), String> {
+    let root = store.lock().unwrap().root.clone();
+    forget(&root, key).map_err(str::to_string)
 }
 
 #[cfg(test)]
@@ -165,6 +205,20 @@ mod tests {
         assert!(path.exists());
         sweep(root.path(), time + TTL);
         assert!(!path.exists() && other.exists());
+    }
+    #[test]
+    fn only_a_saved_key_can_be_forgotten() {
+        let root = tempfile::tempdir().unwrap();
+        let path = PathBuf::from(save(root.path(), b"example-value").unwrap());
+        let other = path.with_file_name("notes");
+        fs::write(&other, b"other").unwrap();
+        for name in ["notes", "../files/notes", ""] {
+            assert_eq!(forget(root.path(), name), Err(FORGET_FAILED), "{name:?}");
+        }
+        assert!(path.exists() && other.exists());
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert_eq!((forget(root.path(), name), path.exists()), (Ok(()), false));
+        assert_eq!(forget(root.path(), name), Ok(()), "it expired in the meantime");
     }
     #[test]
     #[cfg(windows)]

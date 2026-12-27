@@ -1,27 +1,15 @@
 // CHAT-36: the agent asks for a secret in a card. What is typed goes to one private file; the agent, the transcript and
 // everything else the app keeps on disk hold only that file's name.
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { session, SOON, trust } from "./agent-bridge";
 import { expect, invoke, test } from "./app";
+import { holding, ownerOnly } from "./secret-files";
 import { chat, openSource, replies, submit } from "./serve-command-fixture";
 import { test as serveTest } from "./serve-fixture";
 
 const SECRET = "pw-e2e-7f3c91-correct-horse";
 const KEPT = /[\\/]secrets[\\/]files[\\/][0-9a-f]{32}$/;
-/** The files under `home` that hold `text`, the browser's profile and session logs included; its databases use UTF-16. */
-function holding(home: string, text: string): string[] {
-  const forms = [Buffer.from(text), Buffer.from(text, "utf16le")];
-  return readdirSync(home, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(home, entry.name);
-    if (entry.isDirectory()) return holding(path, text);
-    if (!entry.isFile()) return [];
-    const bytes = readFileSync(path);
-    return forms.some((form) => bytes.includes(form)) ? [path] : [];
-  });
-}
-/** Windows has no mode: `pasted_keys.rs` checks the file's access list there. */
-const ownerOnly = (file: string) => process.platform === "win32" || (statSync(file).mode & 0o777) === 0o600;
 
 test("CHAT-36: typed values go to private files and nowhere else", async ({ launch }) => {
   const { app, home, page, request, call } = await session(launch, "default");

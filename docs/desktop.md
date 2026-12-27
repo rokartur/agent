@@ -213,6 +213,8 @@ An agent pushes its branch and opens the pull request with `pull_request_create`
 
 When an agent needs a password or a token, it opens a card in the session. Type the value, paste it, or name a 1Password field when 1Password is connected in **Settings → Secrets**, then choose **Save securely**. The value goes to a file that only your user can read and that is deleted after 24 hours. The agent, the conversation and the logs get only the file's name. **Decline** gives the agent nothing.
 
+To give a secret before an agent asks, choose **Add secret** in the composer's add menu or type `/secret` anywhere in a message. Enter a name and the value. Instead of the value you can name an item of the system's own store: the login keychain on macOS, Credential Manager on Windows, or the desktop keyring on Linux, which needs `secret-tool`. A 1Password field works too when 1Password is connected. The secret shows as a chip above the message, where you can change or remove it until you send. The message holds only the name and the file.
+
 A key you paste into a message can be saved the same way. The file stays on this computer, so a stashed prompt that names one cannot be restored in a session on another computer: secure the key again there.
 
 ## Watch a pull request

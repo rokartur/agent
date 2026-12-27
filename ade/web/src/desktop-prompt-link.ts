@@ -2,6 +2,7 @@
 // of a new session, `agent://threads/<id>?prompt=…` the draft of that session. A link never sends, never picks a
 // permission mode and never switches a branch: any web page can open one, so a person reads the prompt first.
 // T3 Code routes its links through its hosted app; Agent has none, so a link is the `agent://` address itself.
+import { SAVED_KEY } from "./pasted-keys";
 
 export const PROMPT_LINK_MAX_PROMPT_LENGTH = 8_000;
 export const LINK_SCHEME = "agent:";
@@ -273,10 +274,7 @@ export function promptLinkRepositoryName(repository: PromptLinkRepository): stri
 // A saved key's name, private file path and instructions belong to its
 // originating session. Strip the whole chip before URL encoding, on every route.
 function sharedPrompt(text: string): string {
-  return text.replace(
-    /\b[A-Za-z_][A-Za-z0-9_]{0,63} \(saved in `[^`\r\n]+[\\/]secrets[\\/]files[\\/][a-f0-9]{32}`; read it inside commands and never print it\)/gi,
-    "",
-  );
+  return text.replace(SAVED_KEY, "");
 }
 
 /** An `agent://new` link carrying `prompt`, and where it should open when given. */

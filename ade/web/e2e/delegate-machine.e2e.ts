@@ -264,6 +264,12 @@ test("CHAT-36: a stashed prompt that names a saved key is not restored on anothe
     await expect(chat(page)).toContainText("Secure the key again on this one");
     await expect(input(page)).toHaveValue("");
     await capture(page, "stash-other-computer");
+    await input(page).pressSequentially("/secret");
+    await input(page).press("Enter");
+    const adding = dialog(page, "Add secret");
+    await expect(adding.getByRole("alert")).toContainText("This session runs on another computer");
+    await expect(adding.getByRole("button", { name: "Add secret", exact: true })).toBeDisabled();
+    await page.keyboard.press("Escape");
 
     await back();
     await input(page).press("ControlOrMeta+s");
