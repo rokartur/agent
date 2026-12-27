@@ -107,29 +107,69 @@ pub struct Question {
 pub enum Body {
     /// `seq`: its record's, which begins its turn, as a feedback card names the turn it was made in; `at`: when it was
     /// sent, shown with its actions.
-    User { text: String, attachments: Vec<String>, seq: Option<u64>, at: Option<u64> },
+    User {
+        text: String,
+        attachments: Vec<String>,
+        seq: Option<u64>,
+        at: Option<u64>,
+    },
     Text(String),
     /// What the agent sent with a `send_to_user` call: its own words, as a reply.
-    Sent { call: Rc<Call>, text: String },
+    Sent {
+        call: Rc<Call>,
+        text: String,
+    },
     Thought(String),
-    Image { mime: String, data: Rc<str> },
+    Image {
+        mime: String,
+        data: Rc<str>,
+    },
     /// `cards`, on a copy the transcript shows: the results of calls it leaves out, which show as cards wherever the
     /// calls are folded or hidden.
-    Tools { calls: Vec<Rc<Call>>, cards: Vec<Rc<Call>> },
-    Subagent { call: Rc<Call>, steps: Vec<Rc<Call>> },
-    Report { session: String, title: String, text: String },
-    Trigger { trigger: String, text: String, context: bool },
-    LinkRequest { seq: Option<u64>, link: String, number: u64, answer: Option<bool> },
-    Gate { text: String, decided: bool },
+    Tools {
+        calls: Vec<Rc<Call>>,
+        cards: Vec<Rc<Call>>,
+    },
+    Subagent {
+        call: Rc<Call>,
+        steps: Vec<Rc<Call>>,
+    },
+    Report {
+        session: String,
+        title: String,
+        text: String,
+    },
+    Trigger {
+        trigger: String,
+        text: String,
+        context: bool,
+    },
+    LinkRequest {
+        seq: Option<u64>,
+        link: String,
+        number: u64,
+        answer: Option<bool>,
+    },
+    Gate {
+        text: String,
+        decided: bool,
+    },
     Plan(Vec<PlanEntry>),
     Permission(Permission),
     Question(Question),
     Divider(String),
     Note(String),
     /// `at`: when the error came, in milliseconds since the epoch.
-    Banner { text: String, rate_limit: bool, at: Option<u64> },
+    Banner {
+        text: String,
+        rate_limit: bool,
+        at: Option<u64>,
+    },
     /// An `app` has its own page, and `html` is empty then.
-    Html { html: Rc<str>, app: Option<Rc<McpApp>> },
+    Html {
+        html: Rc<str>,
+        app: Option<Rc<McpApp>>,
+    },
     Footer(Footer),
 }
 
@@ -206,7 +246,14 @@ pub const VISIT: &str = "New since your last visit";
 fn draws(event: &Event) -> bool {
     matches!(
         event,
-        Event::User { .. } | Event::AgentText { .. } | Event::AgentImage { .. } | Event::AgentHtml { .. } | Event::ToolCall { .. } | Event::Permission { .. } | Event::Question { .. } | Event::Error { .. }
+        Event::User { .. }
+            | Event::AgentText { .. }
+            | Event::AgentImage { .. }
+            | Event::AgentHtml { .. }
+            | Event::ToolCall { .. }
+            | Event::Permission { .. }
+            | Event::Question { .. }
+            | Event::Error { .. }
     )
 }
 
@@ -347,7 +394,11 @@ impl Thread {
         for item in &call.content {
             let block = &item["content"];
             let resource = &block["resource"];
-            if block["type"] == "resource" && resource["mimeType"].as_str().is_some_and(|mime| mime.starts_with("text/html")) && !mcp_app::is_app_resource(resource) && let Some(html) = resource["text"].as_str() {
+            if block["type"] == "resource"
+                && resource["mimeType"].as_str().is_some_and(|mime| mime.starts_with("text/html"))
+                && !mcp_app::is_app_resource(resource)
+                && let Some(html) = resource["text"].as_str()
+            {
                 self.append_frame(html, None);
             }
         }
@@ -373,7 +424,11 @@ impl Thread {
         let last = tail.checked_sub(1);
         match event {
             Event::AgentText { text } => match last.filter(|ix| self.rows[*ix].is_text()) {
-                Some(ix) => self.change(ix, |body| if let Body::Text(old) = body { old.push_str(text) }),
+                Some(ix) => self.change(ix, |body| {
+                    if let Body::Text(old) = body {
+                        old.push_str(text)
+                    }
+                }),
                 None => self.push(Body::Text(text.clone())),
             },
             Event::User { text, attachments } => {
@@ -381,7 +436,11 @@ impl Thread {
                 self.push(Body::User { text: text.clone(), attachments: attachments.clone(), seq, at: Some(at) });
             }
             Event::Thought { text } => match last.filter(|ix| matches!(self.rows[*ix].body, Body::Thought(_))) {
-                Some(ix) => self.change(ix, |body| if let Body::Thought(old) = body { old.push_str(text) }),
+                Some(ix) => self.change(ix, |body| {
+                    if let Body::Thought(old) = body {
+                        old.push_str(text)
+                    }
+                }),
                 None => self.push(Body::Thought(text.clone())),
             },
             Event::AgentImage { mime, data } => self.push(Body::Image { mime: mime.clone(), data: data.as_str().into() }),
@@ -392,7 +451,10 @@ impl Thread {
             Event::TurnTiming { elapsed_ms, session_ms } => self.change_footer(|footer| footer.timing = Some(Timing { elapsed: *elapsed_ms, session: *session_ms })),
             Event::ToolCall { id, title, kind, status, input, content, parent, .. } => {
                 let script = last.and_then(|ix| match &self.rows[ix].body {
-                    Body::Tools { calls, .. } => calls.iter().rfind(|call| call.status == "in_progress" && starts_word(&call.title, "Code") && id.strip_prefix(&call.id).is_some_and(|rest| rest.starts_with('-'))).map(|call| call.id.clone()),
+                    Body::Tools { calls, .. } => calls
+                        .iter()
+                        .rfind(|call| call.status == "in_progress" && starts_word(&call.title, "Code") && id.strip_prefix(&call.id).is_some_and(|rest| rest.starts_with('-')))
+                        .map(|call| call.id.clone()),
                     _ => None,
                 });
                 let call = Rc::new(Call {
@@ -415,9 +477,17 @@ impl Thread {
                 } else if call.kind == "subagent" {
                     self.push(Body::Subagent { call: call.clone(), steps: Vec::new() });
                 } else if let Some(ix) = owner {
-                    self.change(ix, |body| if let Body::Subagent { steps, .. } = body { steps.push(call.clone()) });
+                    self.change(ix, |body| {
+                        if let Body::Subagent { steps, .. } = body {
+                            steps.push(call.clone())
+                        }
+                    });
                 } else if let Some(ix) = last.filter(|ix| matches!(self.rows[*ix].body, Body::Tools { .. })) {
-                    self.change(ix, |body| if let Body::Tools { calls, .. } = body { calls.push(call.clone()) });
+                    self.change(ix, |body| {
+                        if let Body::Tools { calls, .. } = body {
+                            calls.push(call.clone())
+                        }
+                    });
                 } else {
                     self.push(Body::Tools { calls: vec![call.clone()], cards: Vec::new() });
                 }
@@ -425,7 +495,11 @@ impl Thread {
             }
             Event::ToolUpdate { id, status, title, content, output, input } => {
                 let updated = self.update_call(id, |call| {
-                    let set = |field: &mut String, value: &Option<String>| if let Some(value) = value { field.clone_from(value) };
+                    let set = |field: &mut String, value: &Option<String>| {
+                        if let Some(value) = value {
+                            field.clone_from(value)
+                        }
+                    };
                     set(&mut call.status, status);
                     set(&mut call.title, title);
                     if let Some(input) = input {
@@ -574,7 +648,11 @@ impl Thread {
             Event::LinkAnswered { kind, number, linked } => {
                 let asked = |row: &Rc<Row>| matches!(&row.body, Body::LinkRequest { link, number: asked, .. } if link == kind && asked == number);
                 if let Some(ix) = self.rows.iter().rposition(asked) {
-                    self.change(ix, |body| if let Body::LinkRequest { answer, .. } = body { *answer = Some(*linked) });
+                    self.change(ix, |body| {
+                        if let Body::LinkRequest { answer, .. } = body {
+                            *answer = Some(*linked)
+                        }
+                    });
                 }
             }
             Event::Commands { commands, transcript } => (self.commands, self.transcript) = (commands.clone(), transcript.clone()),
@@ -582,7 +660,11 @@ impl Thread {
             Event::Limits { .. } => self.limits_revision += 1,
             Event::Decided => {
                 if let Some(ix) = self.rows.iter().rposition(|row| matches!(row.body, Body::Gate { decided: false, .. })) {
-                    self.change(ix, |body| if let Body::Gate { decided, .. } = body { *decided = true });
+                    self.change(ix, |body| {
+                        if let Body::Gate { decided, .. } = body {
+                            *decided = true
+                        }
+                    });
                 }
             }
             // One-shot actions never run from a transcript, and the rest draws nothing.
@@ -675,7 +757,16 @@ pub fn find_matches(rows: &[Rc<Row>], query: &str) -> Vec<Match> {
 pub fn row_text(row: &Row) -> String {
     let titles = |calls: &mut dyn Iterator<Item = &Rc<Call>>| calls.map(|call| call.title.as_str()).collect::<Vec<_>>().join("\n");
     match &row.body {
-        Body::User { text, .. } | Body::Text(text) | Body::Sent { text, .. } | Body::Thought(text) | Body::Divider(text) | Body::Note(text) | Body::Banner { text, .. } | Body::Trigger { text, .. } | Body::Report { text, .. } | Body::Gate { text, .. } => text.clone(),
+        Body::User { text, .. }
+        | Body::Text(text)
+        | Body::Sent { text, .. }
+        | Body::Thought(text)
+        | Body::Divider(text)
+        | Body::Note(text)
+        | Body::Banner { text, .. }
+        | Body::Trigger { text, .. }
+        | Body::Report { text, .. }
+        | Body::Gate { text, .. } => text.clone(),
         Body::Tools { .. } | Body::Subagent { .. } => titles(&mut calls_of(row)),
         Body::Plan(entries) => entries.iter().map(|entry| entry.content.as_str()).collect::<Vec<_>>().join("\n"),
         Body::Permission(permission) => permission.title.clone(),

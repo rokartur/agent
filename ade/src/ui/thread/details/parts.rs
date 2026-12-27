@@ -58,7 +58,14 @@ pub fn tip_lines(title: impl Into<SharedString>, lines: Vec<String>, cx: &App) -
     let title = title.into();
     let tooltip = Tooltip::rich(move |_, cx| {
         let look = look(cx);
-        text(div(), 400, 12., 16.).flex().flex_col().gap(px(2.)).max_w(px(288.)).text_color(look.text_muted).child(div().font_weight(FontWeight::MEDIUM).text_color(look.foreground).child(title.clone())).children(lines.clone())
+        text(div(), 400, 12., 16.)
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .max_w(px(288.))
+            .text_color(look.text_muted)
+            .child(div().font_weight(FontWeight::MEDIUM).text_color(look.foreground).child(title.clone()))
+            .children(lines.clone())
     });
     dressed(tooltip, cx)
 }
@@ -73,7 +80,8 @@ pub fn icon_action(id: impl Into<ElementId>, label: impl Into<SharedString>, dan
     let label = label.into();
     let color = if danger { look(cx).danger } else { fade(look(cx).foreground, 0.8) };
     let over = hover(cx);
-    let button = plain_button(id, label.clone()).flex().flex_none().items_center().justify_center().size(px(24.)).rounded(radius::MD).text_color(color).hover(move |button| button.bg(over)).child(child);
+    let button =
+        plain_button(id, label.clone()).flex().flex_none().items_center().justify_center().size(px(24.)).rounded(radius::MD).text_color(color).hover(move |button| button.bg(over)).child(child);
     tip(label, cx).on(button)
 }
 

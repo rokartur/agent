@@ -21,18 +21,18 @@ use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Hsla
 use gpui_webview::WebView;
 use serde_json::{Value, json};
 
+use super::controls;
 use super::inert;
 use super::mcp_app::{self, McpApp};
 use super::mcp_app_host::{Ask, Bridge, Contents, DECLINED, Download, Out, Refusal};
 use super::transcript::{Act, LANE, Transcript};
-use super::controls;
 use crate::host;
 use crate::look::{ChatWidth, look, radius, shadow, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size as ButtonSize, Variant, spinner};
 use crate::ui::kit::dialog::{self, Dialog, Handle, Header};
-use crate::ui::nav::{self, Go, Insert};
 use crate::ui::kit::tooltip::tip;
+use crate::ui::nav::{self, Go, Insert};
 
 /// The width of the chat's wide pages, `max-w-[68rem]`.
 const WIDE: Pixels = px(1088.);
@@ -90,7 +90,12 @@ impl Transcript {
         let key = (id, mini.is_some());
         let (session, me) = (self.session.clone(), cx.weak_entity());
         let local = self.can.local_images;
-        let visual = self.frames.visuals.entry(key).or_insert_with(|| cx.new(|_| Visual { session, transcript: me, row: id, back: None, local, html: "".into(), dark: None, images: None, page: None, expanded: None })).clone();
+        let visual = self
+            .frames
+            .visuals
+            .entry(key)
+            .or_insert_with(|| cx.new(|_| Visual { session, transcript: me, row: id, back: None, local, html: "".into(), dark: None, images: None, page: None, expanded: None }))
+            .clone();
         visual.update(cx, |visual, _| {
             visual.back = mini;
             if visual.html != *html || visual.local != local {
@@ -126,7 +131,13 @@ fn page(_name: SharedString, builder: wry::WebViewBuilder, window: &mut Window, 
     if cfg!(test) {
         return Err("There is no web view in a test.".into());
     }
-    let builder = builder.with_devtools(false).with_incognito(true).with_clipboard(false).with_transparent(true).with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny).with_download_started_handler(|_, _| false);
+    let builder = builder
+        .with_devtools(false)
+        .with_incognito(true)
+        .with_clipboard(false)
+        .with_transparent(true)
+        .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+        .with_download_started_handler(|_, _| false);
     let view = WebView::build(builder, window, cx).map_err(|error| error.to_string())?;
     let _ = view.set_theme(if look(cx).dark { wry::Theme::Dark } else { wry::Theme::Light });
     let view = crate::pages::part(view, cx);
@@ -253,7 +264,16 @@ impl Render for Visual {
                 cx.notify();
             });
         });
-        let face = face.data("visual-reply", "mini").absolute().right(px(16.)).bottom(px(16.)).h(px(192.)).w(px(320.)).max_w(gpui_kit::relative(0.9)).bg(look.background).shadow(vec![shadow(0.1, 10., 15., -3.), shadow(0.1, 4., 6., -4.)]);
+        let face = face
+            .data("visual-reply", "mini")
+            .absolute()
+            .right(px(16.))
+            .bottom(px(16.))
+            .h(px(192.))
+            .w(px(320.))
+            .max_w(gpui_kit::relative(0.9))
+            .bg(look.background)
+            .shadow(vec![shadow(0.1, 10., 15., -3.), shadow(0.1, 4., 6., -4.)]);
         face.occlude().child(bar.child(back).child(expand).child(close)).children(body).into_any_element()
     }
 }
@@ -696,14 +716,24 @@ impl AppFrame {
                 }
             };
             let look = look(cx);
-            let words = text(div(), 400, 12., 16.).id("asked").max_h(px(240.)).overflow_scroll().rounded(radius::MD).bg(look.surface_muted).p(px(8.)).font_family(look.mono.family.clone()).child(question.text.clone());
+            let words = text(div(), 400, 12., 16.)
+                .id("asked")
+                .max_h(px(240.))
+                .overflow_scroll()
+                .rounded(radius::MD)
+                .bg(look.surface_muted)
+                .p(px(8.))
+                .font_family(look.mono.family.clone())
+                .child(question.text.clone());
             let buttons = div()
                 .flex()
                 .justify_end()
                 .gap(px(8.))
                 .child(Button::new("no").variant(Variant::Ghost).label(question.no).on_click(choose(false)))
                 .child(Button::new("yes").variant(Variant::Primary).label(question.yes).on_click(choose(true)));
-            div().child(Header::new(handle).title(question.title.clone()).description(question.description)).child(dialog::body().child(div().flex().flex_col().gap(px(12.)).child(words).child(buttons)))
+            div()
+                .child(Header::new(handle).title(question.title.clone()).description(question.description))
+                .child(dialog::body().child(div().flex().flex_col().gap(px(12.)).child(words).child(buttons)))
         })
         .on_close(move |_, cx| {
             let _ = no.try_send(false);
@@ -852,7 +882,19 @@ impl Render for AppFrame {
         cx.defer(move |cx| drop(me.update(cx, |this, cx| this.context_changed(cx))));
         let look = look(cx);
         let name = tip(div().id("title").min_w_0().flex_1().truncate().child(title.clone()), self.app.uri.clone().into());
-        let head = text(div(), 400, 12., 16.).flex().flex_none().items_center().gap(px(4.)).border_b_1().border_color(look.border_subtle).px(px(8.)).py(px(4.)).text_color(look.text_secondary).child(icon("layers", 14.)).child(name).children(buttons);
+        let head = text(div(), 400, 12., 16.)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(4.))
+            .border_b_1()
+            .border_color(look.border_subtle)
+            .px(px(8.))
+            .py(px(4.))
+            .text_color(look.text_secondary)
+            .child(icon("layers", 14.))
+            .child(name)
+            .children(buttons);
         let (size, me) = (self.size.clone(), cx.weak_entity());
         let measured = canvas(
             move |bounds, window, cx| {
@@ -1011,7 +1053,15 @@ fn css(color: Hsla) -> String {
 
 /// A page knows the system's font by another name.
 fn families(font: &gpui_kit::Font) -> String {
-    let named = |family: &str| if family == ".SystemUIFont" { "system-ui".to_string() } else if family.contains(' ') { format!("\"{family}\"") } else { family.to_string() };
+    let named = |family: &str| {
+        if family == ".SystemUIFont" {
+            "system-ui".to_string()
+        } else if family.contains(' ') {
+            format!("\"{family}\"")
+        } else {
+            family.to_string()
+        }
+    };
     let fallbacks = font.fallbacks.as_ref().map(|fallbacks| fallbacks.fallback_list().to_vec()).unwrap_or_default();
     std::iter::once(font.family.to_string()).chain(fallbacks).map(|family| named(&family)).collect::<Vec<_>>().join(", ")
 }

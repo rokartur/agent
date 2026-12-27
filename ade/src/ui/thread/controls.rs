@@ -108,7 +108,15 @@ pub fn find_bar(
 }
 
 /// A line that opens what is under it (`Disclosure`).
-pub fn disclosure(id: impl Into<ElementId>, open: bool, glyph: Option<&str>, label: impl Into<SharedString>, running: bool, color: Hsla, click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Button {
+pub fn disclosure(
+    id: impl Into<ElementId>,
+    open: bool,
+    glyph: Option<&str>,
+    label: impl Into<SharedString>,
+    running: bool,
+    color: Hsla,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
     let (id, label) = (id.into(), label.into());
     let shown = if running { div().min_w_0().overflow_hidden().child(TextShimmer::new("shimmer", label.clone())) } else { div().min_w_0().truncate().child(label.clone()) };
     text(plain_button(id, label), 400, 13., 19.5)
@@ -145,7 +153,11 @@ impl RenderOnce for Chevron {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         use crate::ui::kit::motion;
         let to = if self.open { 1. } else { 0. };
-        let turn = if look(cx).reduced_motion { to } else { gpui_kit::base::transition("chevron", to, gpui_kit::base::Transition::new(std::time::Duration::from_millis(150)).easing(motion::easing(motion::ENTER)), window, cx) };
+        let turn = if look(cx).reduced_motion {
+            to
+        } else {
+            gpui_kit::base::transition("chevron", to, gpui_kit::base::Transition::new(std::time::Duration::from_millis(150)).easing(motion::easing(motion::ENTER)), window, cx)
+        };
         icon("chevron-right", 16.).rotate(gpui_kit::radians(turn * std::f32::consts::FRAC_PI_2))
     }
 }
@@ -158,7 +170,12 @@ pub fn card(cx: &App) -> Div {
 
 /// `CardHead`: an icon, and the title in one line.
 pub fn card_head(glyph: &str, color: Hsla, title: impl IntoElement) -> Div {
-    text(div(), 400, 13., 19.5).flex().items_center().gap(px(8.)).child(icon(glyph, 16.).text_color(color)).child(div().min_w_0().flex_1().truncate().font_weight(gpui_kit::FontWeight::MEDIUM).child(title))
+    text(div(), 400, 13., 19.5)
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(icon(glyph, 16.).text_color(color))
+        .child(div().min_w_0().flex_1().truncate().font_weight(gpui_kit::FontWeight::MEDIUM).child(title))
 }
 
 /// A row of icon and words that stands for a card while its question waits elsewhere.

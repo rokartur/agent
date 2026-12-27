@@ -216,7 +216,10 @@ mod tests {
         let list = reply("", &[("work", "/skills repo review"), ("✓ review", "/skills disable review")]);
         assert_eq!(repositories(&list)["review"], "work");
         assert_eq!(rows(&list, true).len(), 1);
-        assert_eq!(accounts(&reply("", &[("✓ openai · work", r#"/account ["openai","work"]"#), ("x", "/account add")])), [(r#"/account ["openai","work"]"#.to_string(), "openai".to_string(), "work".to_string())]);
+        assert_eq!(
+            accounts(&reply("", &[("✓ openai · work", r#"/account ["openai","work"]"#), ("x", "/account add")])),
+            [(r#"/account ["openai","work"]"#.to_string(), "openai".to_string(), "work".to_string())]
+        );
     }
 
     #[test]

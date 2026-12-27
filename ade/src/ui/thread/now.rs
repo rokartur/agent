@@ -18,8 +18,8 @@ use serde_json::Value;
 
 use super::conversation::{Changed, Conversation};
 use super::rows::{Call, Row, calls_of};
-use super::tools::kind_icon;
 use super::times;
+use super::tools::kind_icon;
 use crate::live::LiveEvent;
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
@@ -326,7 +326,8 @@ mod tests {
 
     #[test]
     fn the_last_five_calls_are_shown_the_newest_at_the_end() {
-        let calls: Vec<Value> = (0..7).map(|at| json!({"type": "tool_call", "title": format!("Call {at}"), "kind": "read", "id": at.to_string(), "content": [], "locations": [], "status": "completed"})).collect();
+        let calls: Vec<Value> =
+            (0..7).map(|at| json!({"type": "tool_call", "title": format!("Call {at}"), "kind": "read", "id": at.to_string(), "content": [], "locations": [], "status": "completed"})).collect();
         let mut thread = Thread::default();
         thread.apply(&records(&calls));
         assert_eq!(recent(&thread.rows).iter().map(|call| call.title.as_str()).collect::<Vec<_>>(), ["Call 2", "Call 3", "Call 4", "Call 5", "Call 6"]);

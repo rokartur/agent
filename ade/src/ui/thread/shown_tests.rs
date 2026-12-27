@@ -165,8 +165,21 @@ fn each_mode_hides_its_calls_and_approvals_stay() {
     assert_eq!(
         list(&shown(&rows, ToolCalls::Failed, &[]).rows),
         [
-            "user: one", "footer: end_turn", "thought: hmm", "tools: cargo build", "text: first look", "text: answer one", "user: two", "footer: end_turn", "plan", "text: answer two", "permission", "user: three",
-            "footer: running", "tools: grep", "text: still typing",
+            "user: one",
+            "footer: end_turn",
+            "thought: hmm",
+            "tools: cargo build",
+            "text: first look",
+            "text: answer one",
+            "user: two",
+            "footer: end_turn",
+            "plan",
+            "text: answer two",
+            "permission",
+            "user: three",
+            "footer: running",
+            "tools: grep",
+            "text: still typing",
         ],
     );
     let none = list(&shown(&rows, ToolCalls::None, &[]).rows);
