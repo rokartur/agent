@@ -16,7 +16,10 @@ use ade_host::shell::{Channel, task};
 use gpui_kit::driver::Session;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PinchEvent, PlatformInput, TouchPhase, Window, point, px};
+use gpui_kit::{
+    AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PinchEvent,
+    PlatformInput, TouchPhase, Window, point, px,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -168,7 +171,22 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             FOCUSED.with_borrow_mut(|told| told.insert(label.clone(), handles));
             tree(window, cx)
         })),
-        Some("input") => reply(line(&label, request["line"].as_str().unwrap_or_default(), cx)),
+        // A press may say what it is for: the window drew since the test looked, and something else may lie there now.
+        Some("input") => {
+            let there = match &request["on"] {
+                Value::Null => Ok(true),
+                on => in_window(&label, cx, |window, cx| {
+                    window.render_frame(cx);
+                    let shown = tree(window, cx);
+                    shown["nodes"].as_array().is_some_and(|nodes| nodes.iter().any(|node| node["box"] == on["box"] && node["id"] == on["id"]))
+                }),
+            };
+            reply(match there {
+                Ok(true) => line(&label, request["line"].as_str().unwrap_or_default(), cx),
+                Ok(false) => Err("it moved".into()),
+                Err(error) => Err(error),
+            });
+        }
         Some("insert") => {
             // As a paste or an input method gives it: whole, into the field with the focus.
             let text = request["text"].as_str().unwrap_or_default().to_string();

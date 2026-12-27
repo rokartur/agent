@@ -711,7 +711,8 @@ fn titled(app: &AppHandle, tab: &Tab, title: String) -> bool {
     let remembered = {
         let mut inner = tab.inner.lock().unwrap();
         inner.view.title = title.clone();
-        inner.remembered.clone().filter(|url| *url == inner.view.shown)
+        // A page on its way out loses its title before the next one is there: that is no title to keep.
+        inner.remembered.clone().filter(|url| *url == inner.view.shown && !title.is_empty())
     };
     if let Some(url) = remembered {
         record(app, |root| history::retitle(root, &url, &title));
