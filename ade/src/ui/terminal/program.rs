@@ -235,7 +235,7 @@ pub fn prepare_own(id: String, command: Vec<String>, cx: &mut App) {
     programs.prepared.insert(id, Launch { cwd: None, command, started: None });
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub fn own(cx: &App) -> Vec<String> {
     cx.try_global::<Programs>().map(|programs| programs.own.iter().cloned().collect()).unwrap_or_default()
 }
