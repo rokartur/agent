@@ -7,7 +7,6 @@ use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Focusable as _, Role, SharedString, Subscription, Window, div, px};
 
-use ade_host::automations::model::MAX_SKIPPED_KEPT;
 use super::parts::{self, KEY, quiet};
 use crate::host;
 use crate::query::{self, Held};
@@ -15,6 +14,7 @@ use crate::ui::kit::button::Variant;
 use crate::ui::kit::input::Input;
 use crate::ui::kit::switch::Switch;
 use crate::ui::projects::raw::{Text, alert, small, small_button};
+use ade_host::automations::model::MAX_SKIPPED_KEPT;
 
 pub struct WorkflowLabs {
     view: Held<View>,

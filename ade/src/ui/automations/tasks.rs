@@ -66,18 +66,7 @@ impl ScheduledTasks {
     pub fn new(project: Option<String>, agent: Vec<String>, session: Option<OpenSession>, cx: &mut Context<ScheduledTasks>) -> ScheduledTasks {
         let view = parts::view(cx);
         let schedules = session.clone().map(|session| cx.new(|_| SessionSchedules { session, jobs: None, detail: None, error: None, busy: false }));
-        ScheduledTasks {
-            project: project.unwrap_or_default(),
-            agent,
-            session,
-            schedules,
-            _watching: query::watch(&view, cx),
-            view,
-            upcoming: None,
-            expanded: None,
-            failure: None,
-            _clock: clock(cx),
-        }
+        ScheduledTasks { project: project.unwrap_or_default(), agent, session, schedules, _watching: query::watch(&view, cx), view, upcoming: None, expanded: None, failure: None, _clock: clock(cx) }
     }
 
     /// The runs of the next days: asked again when the hour or a task changes, not each time the clock moves.
@@ -247,7 +236,13 @@ impl ScheduledTasks {
         let runs = self.upcoming.as_ref().and_then(|(_, held, _)| held.data(cx)).filter(|runs| !runs.is_empty())?;
         let title = |id: &str| view.tasks.iter().find(|task| task.task.id == id).map(|task| task.task.title.clone()).unwrap_or_default();
         let lines = runs.iter().take(SHOWN).enumerate().map(|(at, run)| {
-            text(div(), 400, 16., 24.).id(("coming", at)).role(Role::ListItem).flex().gap(px(8.)).child(div().data("tag", "time").data("datetime", iso(run.at)).flex_none().font_features(tabular()).child(format_when(run.at))).child(div().min_w_0().truncate().child(title(&run.task)))
+            text(div(), 400, 16., 24.)
+                .id(("coming", at))
+                .role(Role::ListItem)
+                .flex()
+                .gap(px(8.))
+                .child(div().data("tag", "time").data("datetime", iso(run.at)).flex_none().font_features(tabular()).child(format_when(run.at)))
+                .child(div().min_w_0().truncate().child(title(&run.task)))
         });
         let list = div().id("coming").role(Role::List).aria_label(tr("Upcoming runs", cx)).children(lines);
         // No count: the host lists only the first runs of a task that starts every few minutes.
@@ -261,10 +256,7 @@ impl ScheduledTasks {
         let page = cx.entity();
         let words = div()
             .child(row_title(RECEIVE))
-            .child(quiet(
-                "Listens on 127.0.0.1 only, so programs on this computer can start a webhook task. Nothing outside it can reach the address unless you forward a port to it yourself.",
-                cx,
-            ))
+            .child(quiet("Listens on 127.0.0.1 only, so programs on this computer can start a webhook task. Nothing outside it can reach the address unless you forward a port to it yourself.", cx))
             .child(listener(view, hooks, cx));
         let switch = Switch::new("webhooks", view.settings.webhooks).name(RECEIVE).disabled(view.webhook_denial.is_some()).on_change(move |on, _, cx| {
             let patch = SettingsPatch { webhooks: Some(on), ..SettingsPatch::default() };
@@ -383,13 +375,7 @@ impl Render for TaskRuns {
 type Move = Rc<dyn Fn(u64, &mut Window, &mut App) -> gpui_kit::Task<Result<View, SharedString>>>;
 
 /// Moves the next run of a task once; its schedule stays.
-pub fn postpone(
-    title: &str,
-    next: Option<u64>,
-    run: impl Fn(u64, &mut Window, &mut App) -> gpui_kit::Task<Result<View, SharedString>> + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) {
+pub fn postpone(title: &str, next: Option<u64>, run: impl Fn(u64, &mut Window, &mut App) -> gpui_kit::Task<Result<View, SharedString>> + 'static, window: &mut Window, cx: &mut App) {
     let title = tr_with("Postpone {title}", &[("title", &title)], cx);
     let view = cx.new(|cx| Postpone {
         at: Text::new(local_input(next.unwrap_or_else(now) + HOUR), "", window, cx, |postpone: &mut Postpone, event, _, window, cx| match event {
@@ -526,9 +512,11 @@ impl Render for SessionSchedules {
         let about = format!("Scheduled prompts and wakeups in {} expire when its process exits.", self.session.title);
         let label = if self.jobs.is_some() { "Refresh schedules" } else { "Show schedules" };
         let list = small_button("schedules", label, Variant::Secondary).disabled(self.busy).on_click(cx.listener(|schedules, _, _, cx| schedules.ask(Operation::List, String::new(), cx)));
-        let entries: Option<Vec<(String, String)>> = self.jobs.as_ref().and_then(|jobs| jobs.tasks.as_ref()).map(|tasks| {
-            tasks.iter().filter(|task| task.kind == "job" && is_schedule(&task.id)).map(|task| (task.id.clone(), task.summary.clone())).collect()
-        });
+        let entries: Option<Vec<(String, String)>> = self
+            .jobs
+            .as_ref()
+            .and_then(|jobs| jobs.tasks.as_ref())
+            .map(|tasks| tasks.iter().filter(|task| task.kind == "job" && is_schedule(&task.id)).map(|task| (task.id.clone(), task.summary.clone())).collect());
         let is_empty = entries.as_ref().is_some_and(Vec::is_empty);
         let rows = entries.into_iter().flatten().enumerate().map(|(at, (id, summary))| {
             let buttons = [(Operation::Show, "View"), (Operation::Stop, "Cancel")].into_iter().filter(|(operation, _)| self.offers(*operation, &id)).map(|(operation, label)| {

@@ -573,9 +573,8 @@ pub fn clone_path(remote: &str, ghq: bool, repository: Option<&str>) -> String {
         let last = parts.pop()?;
         parts.push(last.strip_suffix(".git").unwrap_or(last));
         parts.insert(0, &host);
-        let unsafe_name = |part: &&str| {
-            part.is_empty() || part.ends_with([' ', '.']) || part.contains(|char: char| char.is_control() || "\\:*?\"<>|".contains(char)) || is_reserved(before(part, &['.']))
-        };
+        let unsafe_name =
+            |part: &&str| part.is_empty() || part.ends_with([' ', '.']) || part.contains(|char: char| char.is_control() || "\\:*?\"<>|".contains(char)) || is_reserved(before(part, &['.']));
         (!parts.iter().any(unsafe_name)).then(|| parts.join("/"))
     };
     if ghq { grouped().unwrap_or(leaf) } else { leaf }

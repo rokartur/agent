@@ -92,9 +92,13 @@ async fn an_action_is_written_only_after_its_review(cx: &mut TestAppContext) {
     git(code.path(), &["init", "-q", "-b", "main"]);
     ade_core::projects::add(&mut store, &project).unwrap();
     let file = code.path().join("t3.json");
-    let (_, window, _) = open(cx, |app| {
+    let (_, window, _) = open(
+        cx,
+        |app| {
             app.manage(Mutex::new(store));
-        }, |window, cx| cx.new(|cx| ProjectSettings::new(project, None, window, cx)));
+        },
+        |window, cx| cx.new(|cx| ProjectSettings::new(project, None, window, cx)),
+    );
     until(window, cx, |window, _| window.try_find("add-action").is_some_and(|button| button.disabled() != Some(true)));
     act(window, cx, |window, cx| window.click("add-action", cx));
     act(window, cx, |window, cx| {
@@ -132,9 +136,13 @@ async fn a_project_is_added_and_archived_on_its_page(cx: &mut TestAppContext) {
     let (home, code) = (folder(), folder());
     let project = real(code.path());
     let store = Store::open(home.path()).unwrap();
-    let (app, window, _) = open(cx, |app| {
+    let (app, window, _) = open(
+        cx,
+        |app| {
             app.manage(Mutex::new(store));
-        }, |window, cx| cx.new(|cx| ProjectsPage::new(window, cx)));
+        },
+        |window, cx| cx.new(|cx| ProjectsPage::new(window, cx)),
+    );
     act(window, cx, |window, cx| {
         assert_eq!(window.find("add-project").disabled(), Some(true));
         window.click("input-state", cx);

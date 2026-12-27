@@ -441,7 +441,9 @@ impl Render for Editor {
                 let time = self.input(Part::Time, "Time", Some(Field::Time)).description("In this computer's time zone.");
                 div().flex().flex_col().gap(px(16.)).child(time).child(self.days(window, cx)).into_any_element()
             }
-            TriggerKind::Cron => self.input(Part::Cron, "Cron expression", Some(Field::Cron)).description("Minute, hour, day of month, month, weekday, in this computer's time zone.").into_any_element(),
+            TriggerKind::Cron => {
+                self.input(Part::Cron, "Cron expression", Some(Field::Cron)).description("Minute, hour, day of month, month, weekday, in this computer's time zone.").into_any_element()
+            }
             TriggerKind::Once => self.input(Part::RunAt, "Day and time", Some(Field::RunAt)).into_any_element(),
             TriggerKind::Webhook => self.webhook(narrow, cx).into_any_element(),
         };
@@ -472,7 +474,11 @@ impl Render for Editor {
             self.choice("workflow", "Workflow", options.collect(), at, move |form, at| form.workflow = files[at].clone(), cx)
         });
         let cancel = Button::new("cancel").variant(Variant::Ghost).label("Cancel").disabled(self.saving).on_click(cx.listener(|editor, _, window, cx| editor.close(window, cx)));
-        let save = Button::new("save").variant(Variant::Primary).label(if form.id.is_some() { "Save task" } else { "Add task" }).loading(self.saving).on_click(cx.listener(|editor, _, window, cx| editor.save(window, cx)));
+        let save = Button::new("save")
+            .variant(Variant::Primary)
+            .label(if form.id.is_some() { "Save task" } else { "Add task" })
+            .loading(self.saving)
+            .on_click(cx.listener(|editor, _, window, cx| editor.save(window, cx)));
         div()
             .flex()
             .flex_col()

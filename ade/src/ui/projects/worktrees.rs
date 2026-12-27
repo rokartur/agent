@@ -278,10 +278,9 @@ pub fn describe_failure(failure: &Failure) -> (String, Vec<String>) {
 pub fn afterwards(outcome: &Outcome, draft_kept: bool) -> Option<String> {
     let draft = if draft_kept { " Your draft is kept." } else { "" };
     match outcome {
-        Outcome::Created { worktree, setup_failure: Some(_), .. } => Some(format!(
-            "The worktree is ready at {}, but its setup script failed. Fix the cause and run the script in a terminal, or retry with a new worktree.{draft}",
-            worktree.path
-        )),
+        Outcome::Created { worktree, setup_failure: Some(_), .. } => {
+            Some(format!("The worktree is ready at {}, but its setup script failed. Fix the cause and run the script in a terminal, or retry with a new worktree.{draft}", worktree.path))
+        }
         Outcome::Created { .. } | Outcome::Layout { .. } => None,
         Outcome::Failed { .. } => Some(format!("Nothing was created.{draft} Fix the cause and retry.")),
         Outcome::Cancelled { cancelled, .. } => Some(format!("{}{draft}", cancelled.note)),
@@ -430,12 +429,7 @@ mod tests {
             repo_name: "p".into(),
             blocked: None,
             detached: false,
-            refs: vec![
-                reference("origin/main", RefKind::Remote, false),
-                reference("v1", RefKind::Tag, false),
-                reference("dev", RefKind::Local, false),
-                reference("main", RefKind::Local, true),
-            ],
+            refs: vec![reference("origin/main", RefKind::Remote, false), reference("v1", RefKind::Tag, false), reference("dev", RefKind::Local, false), reference("main", RefKind::Local, true)],
             start_from: "main".into(),
             branch_prefix: "agent/".into(),
             default_mode: Mode::New,
@@ -669,10 +663,7 @@ mod tests {
         assert_eq!(removal_message(&removal(true, &[], Some("exit 1"))), "Removed. The cleanup script failed: exit 1");
         assert_eq!(removal_message(&removal(false, &["a", "b"], None)), "Removing it would lose 2 things. Nothing was removed.");
         assert!(removal_message(&removal(false, &["a"], None)).contains("1 thing."));
-        assert_eq!(
-            pruned_message(&Pruned { entries: 2, deleted: vec!["x".into()], kept: vec!["y: has commits".into()] }),
-            "Forgot 2 missing worktrees, deleted x, kept y: has commits."
-        );
+        assert_eq!(pruned_message(&Pruned { entries: 2, deleted: vec!["x".into()], kept: vec!["y: has commits".into()] }), "Forgot 2 missing worktrees, deleted x, kept y: has commits.");
         assert_eq!(pruned_message(&Pruned::default()), "Forgot 0 missing worktrees.");
     }
 

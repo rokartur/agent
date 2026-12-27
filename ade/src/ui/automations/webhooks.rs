@@ -105,7 +105,14 @@ impl Address {
                 cx.notify();
             }));
             let replace = small_button("replace", "Replace the address", Variant::Danger).on_click(cx.listener(|address, _, _, cx| address.replace(cx)));
-            div().flex().flex_wrap().items_center().gap(px(8.)).child(small(div()).flex_1().min_w_0().child("The old address stops working at once. Senders need the new one.")).child(keep).child(replace)
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .child(small(div()).flex_1().min_w_0().child("The old address stops working at once. Senders need the new one."))
+                .child(keep)
+                .child(replace)
         } else {
             let ask = small_button("ask-replace", "Replace the address…", Variant::Ghost).on_click(cx.listener(|address, _, _, cx| {
                 address.confirming = true;
