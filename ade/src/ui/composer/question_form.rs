@@ -136,6 +136,8 @@ pub struct QuestionForm {
     focus: FocusHandle,
     heading: FocusHandle,
     options: Vec<FocusHandle>,
+    /// The option that had the focus in the last frame.
+    stood: Option<usize>,
     field: Option<(usize, Field, Subscription)>,
     /// What the empty answer box says, and the width its rows were broken for.
     hint: &'static str,
@@ -207,6 +209,7 @@ impl QuestionForm {
             secrets: BTreeMap::new(),
             focus: cx.focus_handle(),
             heading: cx.focus_handle(),
+            stood: None,
             options: Vec::new(),
             field: None,
             hint: "",
@@ -1096,6 +1099,14 @@ fn shortcut(digit: usize, modified: bool, cx: &App) -> Div {
 
 impl Render for QuestionForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // An option that takes the focus comes into sight, as in a browser.
+        let stands = self.options.iter().position(|option| option.is_focused(window));
+        if stands != self.stood {
+            self.stood = stands;
+            if let Some(at) = stands.filter(|at| !self.option_shows(*at)) {
+                self.scroll.scroll_to_item(self.option_child(at));
+            }
+        }
         let answers = self.answers.read(cx);
         let (index, collapsed, count) = (answers.index, answers.collapsed, self.asked.questions.len());
         if let Some(next) = self.next.take() {
