@@ -5,13 +5,12 @@ use ade_host::open_vsx::{self, Extension};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::scroll::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, PathPromptOptions, Role, SharedString, Subscription, Task, WeakEntity, Window, div};
+use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, PathPromptOptions, Role, SharedString, Subscription, Task, WeakEntity, Window, div, px};
 
 use super::page::AppearancePage;
 use super::themes::{self, Mode, Theme};
 use super::{appearance, change, set};
-use crate::look::page::{px, text};
-use crate::look::look;
+use crate::look::{look, text};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::input::{Input, InputState};
