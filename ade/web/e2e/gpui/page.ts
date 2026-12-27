@@ -44,6 +44,14 @@ const KEYS: Record<string, string> = {
   " ": "space",
   esc: "escape",
   return: "enter",
+  comma: ",",
+  period: ".",
+  slash: "/",
+  equal: "=",
+  minus: "-",
+  numpadadd: "+",
+  numpadsubtract: "-",
+  numpad0: "0",
 };
 /** The keys Playwright names by their place, as an American keyboard has them. */
 const PLACES: Record<string, string> = {
@@ -99,7 +107,16 @@ export class Keyboard {
 
   constructor(private readonly page: Page) {}
 
+  /** The modifiers that are down now, as the app hears of each change. */
+  private modifiers() {
+    return this.page.request("modifiers", { held: this.mods });
+  }
+
   async press(key: string, options: { delay?: number } = {}) {
+    if (MODIFIERS[key.toLowerCase()]) {
+      await this.down(key);
+      return this.up(key);
+    }
     const stroke = keystroke(key);
     const held = [...this.held].filter((modifier) => !stroke.split("-").slice(0, -1).includes(modifier));
     await this.page.input(`key ${[...held, stroke].join("-")}`);
@@ -119,15 +136,23 @@ export class Keyboard {
 
   async down(key: string) {
     const modifier = MODIFIERS[key.toLowerCase()];
-    if (modifier) return void this.held.add(modifier);
+    if (modifier) {
+      this.held.add(modifier);
+      return this.modifiers();
+    }
+    await this.page.request("holding", { key: true });
     await this.page.request("key", { key: this.stroke(key), held: this.pressed.has(key) });
     this.pressed.add(key);
   }
 
   async up(key: string) {
     const modifier = MODIFIERS[key.toLowerCase()];
-    if (modifier) return void this.held.delete(modifier);
+    if (modifier) {
+      this.held.delete(modifier);
+      return this.modifiers();
+    }
     this.pressed.delete(key);
+    await this.page.request("holding", { key: false });
     await this.page.request("key", { key: this.stroke(key), up: true });
   }
 
@@ -691,6 +716,7 @@ export class Page extends Queries {
             size: [0, 0],
             title: "",
             active: false,
+            scale: 1,
             nodes: [],
           }),
       ),

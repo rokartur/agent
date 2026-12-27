@@ -268,7 +268,7 @@ export async function run(
   if (typeof script !== "function") throw new Unsupported("a script given as text");
   const look = new Look(page, await page.tree());
   const stored = await page.request<Record<string, string>>("stored");
-  const { size, active, title } = look.root.shown;
+  const { size, active, title, scale } = look.root.shown;
   // As the page's: what is stored are its own properties, so a script can list them and write them out.
   const localStorage = Object.assign(Object.create(null) as Record<string, unknown>, stored);
   const methods = {
@@ -328,7 +328,7 @@ export async function run(
     CSS: { highlights, escape: (text: string) => text.replace(/[^\w-]/g, "\\$&") },
     innerWidth: size[0],
     innerHeight: size[1],
-    devicePixelRatio: 2,
+    devicePixelRatio: scale,
     navigator: strict("navigator", {
       userAgent: "",
       platform: process.platform === "darwin" ? "MacIntel" : process.platform,

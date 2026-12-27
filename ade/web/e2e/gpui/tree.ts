@@ -216,6 +216,8 @@ export class Node {
         return text(raw.orientation);
       case "aria-keyshortcuts":
         return text(raw.shortcut);
+      case "type":
+        return raw.role === "PasswordInput" ? "password" : null;
       case "placeholder":
         return text(raw.placeholder);
       case "type":

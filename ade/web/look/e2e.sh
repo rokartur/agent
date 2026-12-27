@@ -23,7 +23,7 @@ ssh studio bash -s > "$log" 2>&1 << REMOTE
 $path
 cd "$mirror/ade/web"
 behind=\$PWD/look/.behind.dylib
-[[ -f \$behind ]] || clang -dynamiclib -fobjc-arc -framework AppKit ../scripts/e2e-behind.m -o "\$behind"
+[[ \$behind -nt ../scripts/e2e-behind.m ]] || clang -dynamiclib -fobjc-arc -framework AppKit ../scripts/e2e-behind.m -o "\$behind"
 export ADE_AGENT_CLI=\$PWD/../../cli/target/debug/agent ADE_APP=\$PWD/../target/debug/ade ADE_E2E_PORT=$port ADE_TEST_BEHIND=\$behind
 bunx playwright test --reporter=list $1
 REMOTE

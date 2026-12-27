@@ -329,7 +329,6 @@ fn menu_items(items: Vec<Item>, shown: &mut Vec<(String, Box<dyn Action>)>, cx: 
         .map(|item| match item {
             Item::Separator => MenuItem::Separator,
             Item::Submenu { text, items } => MenuItem::submenu(Menu::new(text).items(menu_items(items, shown, cx))),
-            Item::Label(text) => MenuItem::action(text, gpui_kit::NoAction).disabled(true),
             Item::Action { action, text, accelerator } => {
                 let chosen = MenuItemChosen(action.name().into());
                 let key = match keys::menu_command(action.name()) {
