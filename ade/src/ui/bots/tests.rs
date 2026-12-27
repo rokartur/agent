@@ -264,7 +264,19 @@ async fn a_bots_own_session_names_no_other_bot(cx: &mut TestAppContext) {
     assert_eq!(said, Err("Write what Ana should do.".into()));
     assert!(desk.view(cx).jobs.is_empty());
     let mut view = (*desk.view(cx)).clone();
-    view.sessions = vec![ade_host::bots::BotSession { id: "s".into(), bot: "a".into(), title: String::new(), said: String::new(), project: String::new(), updated: 0, unread: false, running: false, asks: false, failed: false, archived: false }];
+    view.sessions = vec![ade_host::bots::BotSession {
+        id: "s".into(),
+        bot: "a".into(),
+        title: String::new(),
+        said: String::new(),
+        project: String::new(),
+        updated: 0,
+        unread: false,
+        running: false,
+        asks: false,
+        failed: false,
+        archived: false,
+    }];
     cx.update(|_, cx| crate::query::set(BOTS, view, cx));
     assert!(names("s", false, cx).is_empty());
 }

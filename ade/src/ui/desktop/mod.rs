@@ -8,7 +8,7 @@ pub mod capture;
 mod copy;
 pub mod hotkey;
 pub mod linked;
-mod links;
+pub mod links;
 pub mod notifications;
 pub mod prompt_link;
 pub mod snapshots;
@@ -290,4 +290,6 @@ impl Render for Desktop {
 }
 
 /// Updates the app, the agents' programs and the other computers in one go (`UpdateEverything`).
-pub fn update_everything(_: &mut Window, _: &mut App) {}
+pub fn update_everything(_: &mut Window, cx: &mut App) {
+    everything_dialog::open_update_everything(cx);
+}

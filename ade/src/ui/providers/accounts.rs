@@ -15,7 +15,6 @@ use super::account_limits::{bars, peak, rules, switch_percent, usage_note};
 use super::Account as Mode;
 use super::device;
 use super::parts::{Told, card, field, mask, put, quiet, read, small, text_in, titled, typed};
-use super::terminal;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
@@ -29,6 +28,7 @@ use crate::ui::kit::{focus_ring, focus_visible};
 use crate::ui::settings::forms::Draft;
 use crate::ui::settings::layout::{Work, follow};
 use crate::ui::settings::limits::{self, Group, ROUTING};
+use crate::ui::terminal::sign_in;
 use crate::host;
 
 
@@ -255,7 +255,7 @@ pub fn accounts(locked: bool, installed: bool, changed: Rc<dyn Fn(&mut App)>, wi
             let command = |cx: &mut App| host::blocking(|app| provider_auth_command(app.state(), app.state(), app.state(), "agent-serve".into(), String::new(), AuthAction::Login, None), cx);
             let started = move |command, cx: &mut App| {
                 cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, cx| terminal::open(command, move |_, _, cx| reread(cx), window, cx));
+                    let _ = handle.update(cx, |_, window, cx| sign_in(command, move |_, _, cx| reread(cx), window, cx));
                 });
             };
             Work::run(&work, command, started, cx);
@@ -499,7 +499,9 @@ fn key_form(view: &Accounts, busy: bool, save: &Save, adding: &Entity<bool>, win
     }
     let (border, ground) = (crate::look::fade(look(cx).border, 0.6), look(cx).surface);
     let options = view.keys.iter().map(|id| Choice::new(id.clone(), key_provider(id).to_string())).collect::<Vec<_>>();
-    let choose = Select::new("key provider", "Provider", of).labelled().options(options).w(px(208.)).gap(px(4.)).px(px(8.)).on_change(move |value, _, cx| put(&provider, value.to_string(), cx));
+    let choose = Select::new("key provider", "API key provider", of).options(options).w(px(208.)).gap(px(4.)).px(px(8.)).on_change(move |value, _, cx| put(&provider, value.to_string(), cx));
+    // A screen reader hears more than the word over it.
+    let choose = div().flex().flex_col().gap(px(6.)).child(text(div(), 500, 14., 20.).child("Provider")).child(choose);
     div()
         .id("key form")
         .role(Role::Form)

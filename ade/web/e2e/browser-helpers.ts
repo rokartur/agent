@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { Browser, Locator, Page } from "@playwright/test";
 import { expect, NATIVE } from "./app";
 import type { App as NativeApp } from "./gpui/app";
+import type { Page as NativePage } from "./gpui/page";
 
 /** A home for one app under `/tmp/ade-t3-6517-browser2-*`, as the Studio's shared /tmp asks. */
 export function browserHome() {
@@ -80,15 +81,32 @@ export async function nativePages(browser: Browser): Promise<Pages> {
   return NATIVE ? systemPages((browser as unknown as { native: NativeApp }).native) : chromiumPages(browser);
 }
 
-type SystemPage = { label: string; url: string; shown: boolean };
+type SystemPage = {
+  label: string;
+  url: string;
+  shown: boolean;
+  /** The process that draws it, 0 where the system does not say. */
+  process: number;
+  inspected: boolean;
+  zoom: number;
+};
+
+/** What a page is while a menu, a list or a dialog of the app is over it. A native view draws above every popup of a web
+ *  page, so there it has to go; in the native app what opens draws above the page, which stays. */
+export const UNDER_POPUP = NATIVE && process.platform !== "win32" ? "visible" : "hidden";
+
+/** What the browser tab `id` says of itself, one behind another too, which the native app does not draw. */
+export async function tabState(page: Page, id: string, name: string): Promise<string | null> {
+  if (!NATIVE) return page.locator(`[data-browser-tab="${id}"]`).getAttribute(name);
+  const tabs = await (page as unknown as NativePage).request<Record<string, string>[]>("tabs");
+  return tabs.find((tab) => tab["browser-tab"] === id)?.[name.replace(/^data-/, "")] ?? null;
+}
 
 /** The same of the native app, whose pages are the system's: the app passes the calls on (`pages` of ade/src/e2e.rs). */
 function systemPages(app: NativeApp): Pages {
-  const unsupported = (what: string) => async (): Promise<never> => {
-    throw new Error(`The system's web view has no ${what}.`);
-  };
+  const open = () => app.request<SystemPage[]>("pages");
   const targets = async () =>
-    (await app.request<SystemPage[]>("pages")).map(({ label, url }) => ({ targetId: label, type: "page", url, title: "" }));
+    (await open()).map(({ label, url }) => ({ targetId: label, type: "page", url, title: "" }));
   const find = async (prefix: string) => (await targets()).find((target) => target.url.startsWith(prefix));
   const reached = async (prefix: string) => {
     let target: Target | undefined;
@@ -103,9 +121,11 @@ function systemPages(app: NativeApp): Pages {
     return Promise.race([call, silence]);
   };
   const evaluate = async (prefix: string, expression: string) => {
-    // One the page keeps out of sight still lays out, so only the app knows whether it shows.
-    if (expression === "document.visibilityState") {
-      const page = (await app.request<SystemPage[]>("pages")).find((each) => each.url.startsWith(prefix));
+    // One the app keeps out of sight still lays out, and WebKit tells no page of its zoom: the view knows both.
+    if (expression === "document.visibilityState" || expression === "devicePixelRatio") {
+      await reached(prefix);
+      const page = (await open()).find((each) => each.url.startsWith(prefix));
+      if (expression === "devicePixelRatio") return page?.zoom;
       return page?.shown ? "visible" : "hidden";
     }
     const result = await send(prefix, "Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
@@ -113,8 +133,8 @@ function systemPages(app: NativeApp): Pages {
   };
   return {
     targets,
-    renderers: unsupported("list of processes"),
-    inspectors: unsupported("list of inspectors"),
+    renderers: async () => 1 + new Set((await open()).map((page) => page.process)).size,
+    inspectors: async () => (await open()).filter((page) => page.inspected).map((page) => page.url),
     find,
     send,
     title: async (prefix: string) => ((await find(prefix)) ? ((await evaluate(prefix, "document.title")) as string) : undefined),

@@ -97,6 +97,7 @@ const line = (text: string) => JSON.stringify(text);
 
 type Press = {
   key?: string;
+  code?: string;
   isComposing?: boolean;
   repeat?: boolean;
   ctrlKey?: boolean;
@@ -651,12 +652,12 @@ export class Locator extends Queries {
       const [x, y, width, height] = (await this.ready({}, () => null)).raw.box;
       return this.owner.mouse.gesture({ x: x + width / 2, y: y + height / 2 }, init);
     }
-    if ((type === "keydown" || type === "keyup") && init.key) {
-      await this.focus();
+    if ((type === "keydown" || type === "keyup") && (init.key ?? init.code)) {
+      await this.focusIn(await this.ready({}, () => null));
       // The system's input method keeps a key without a character, such as Enter, while it composes.
-      if (init.isComposing && init.key.length > 1) return;
+      if (init.isComposing && (init.key ?? "").length > 1) return;
       const held = [init.ctrlKey && "ctrl", init.altKey && "alt", init.shiftKey && "shift", init.metaKey && "cmd"];
-      const key = [...held.filter(Boolean), keystroke(init.key)].join("-");
+      const key = [...held.filter(Boolean), keystroke(init.code ?? init.key ?? "")].join("-");
       return this.owner.request("key", { key, up: type === "keyup", held: !!init.repeat, composing: !!init.isComposing });
     }
     throw new Unsupported(`${this.what}.dispatchEvent(${type}): the app has no DOM events`);
@@ -676,23 +677,6 @@ export class Locator extends Queries {
     await this.click();
     // The composer's chooser is an item of its add menu.
     if (menu) await this.owner.getByRole("menuitem", { name: menu, exact: true }).click();
-  }
-
-  /** Opens it and presses the choice of that value, or of that name. */
-  async selectOption(choice: string | { value?: string; label?: string }) {
-    const { value, label } = typeof choice === "string" ? { value: choice, label: choice } : choice;
-    await this.click();
-    const open = new Locator(
-      this.owner,
-      (root) => {
-        const all = [...root.within()].filter((node) => CHOICES.includes(node.role) && node.visible);
-        const same = all.filter((node) => value !== undefined && node.raw.data?.value === value);
-        return same.length ? same : all.filter((node) => label !== undefined && node.name === label);
-      },
-      `the choice ${line(value ?? label ?? "")} of ${this.what}`,
-    );
-    await open.click();
-    return [value ?? label ?? ""];
   }
 }
 

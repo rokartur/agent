@@ -5,7 +5,9 @@ use std::hash::{BuildHasher as _, Hasher as _};
 use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, Context, DispatchPhase, ElementId, Entity, Global, Hsla, MouseMoveEvent, PathBuilder, Pixels, Point, SharedString, Task, WeakEntity, Window, canvas, div, point, px, white};
+use gpui_kit::{
+    App, Bounds, Context, DispatchPhase, ElementId, Entity, Global, Hsla, MouseMoveEvent, PathBuilder, Pixels, Point, SharedString, Task, WeakEntity, Window, canvas, div, point, px, white,
+};
 
 use super::figures::{BOX, points, tint};
 use super::model::BotStatus;
@@ -280,9 +282,11 @@ fn eye(kind: Eyes) -> Vec<(f64, f64)> {
 
 fn paint(frame: &Frame, color: Hsla, bounds: Bounds<Pixels>, window: &mut Window) {
     let scale = f64::from(bounds.size.width.as_f32()) / BOX;
-    let place = |of: Affine| move |from: (f64, f64)| {
-        let (x, y) = of.of(from);
-        bounds.origin + point(px((x * scale) as f32), px((y * scale) as f32))
+    let place = |of: Affine| {
+        move |from: (f64, f64)| {
+            let (x, y) = of.of(from);
+            bounds.origin + point(px((x * scale) as f32), px((y * scale) as f32))
+        }
     };
     let body = frame.figure.then(frame.turn);
     for bar in frame.bars.iter().filter(|bar| bar.opacity > 0.) {
@@ -290,12 +294,7 @@ fn paint(frame: &Frame, color: Hsla, bounds: Bounds<Pixels>, window: &mut Window
         let (left, right, top, bottom, round) = (2.8, 21.2, bar.y, bar.y + 2.3, 0.4);
         let mut path = PathBuilder::fill();
         path.move_to(at((left + round, top)));
-        for (corner, next) in [
-            ((right, top), (right, top + round)),
-            ((right, bottom), (right - round, bottom)),
-            ((left, bottom), (left, bottom - round)),
-            ((left, top), (left + round, top)),
-        ] {
+        for (corner, next) in [((right, top), (right, top + round)), ((right, bottom), (right - round, bottom)), ((left, bottom), (left, bottom - round)), ((left, top), (left + round, top))] {
             let before = match corner {
                 (x, y) if x == right && y == top => (right - round, top),
                 (x, y) if x == right && y == bottom => (right, bottom - round),

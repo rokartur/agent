@@ -15,7 +15,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyWindowHandle, App, AsyncApp, Context, Div, Entity, Global, HighlightStyle, Role, SharedString, StyledText, Subscription, Task, Window, div, px};
 use serde_json::{Value, json};
 
-use super::everything::{self, APP_ITEM, Findings, Item, Kind, Plan, Progress, Progresses, ProviderRelease, Said, effects, is_asked, is_out_of_reach, plan, tally};
+use super::everything::{self, APP_ITEM, Findings, Item, Kind, Plan, Progress, Progresses, Said, effects, is_asked, is_out_of_reach, plan, tally};
 use super::{RESTART_DELAY, Updates, updates};
 use crate::i18n::{tr, tr_with};
 use crate::look::look;
@@ -26,6 +26,7 @@ use crate::ui::environments::{Answered, Follow, OfflineCommand, PromptForm, data
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::focus_visible;
+use crate::ui::providers::{self, maintenance::Release};
 use crate::{host, query};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -134,7 +135,7 @@ async fn maintenance<T: serde::de::DeserializeOwned>(request: Value, cx: &mut As
     serde_json::from_value(answer).map_err(|error| error.to_string())
 }
 
-async fn provider_releases(cx: &mut AsyncApp) -> Result<Vec<ProviderRelease>, String> {
+async fn provider_releases(cx: &mut AsyncApp) -> Result<Vec<Release>, String> {
     let options: Value = maintenance(json!({ "action": "read" }), cx).await?;
     let refused = match (&options["locked"], &options["checks"]) {
         (Value::Bool(true), _) => "Managed by policy.",
@@ -223,11 +224,7 @@ impl UpdateEverything {
             let _ = this.update(cx, |this, cx| {
                 if let Ok(rows) = &providers {
                     // Kept, so the pill in the sidebar knows it too.
-                    let rows = Rc::new(rows.clone());
-                    updates(cx).update(cx, |updates, cx| {
-                        updates.releases = Some(rows);
-                        cx.notify();
-                    });
+                    providers::maintenance::heard(rows.clone(), false, cx);
                 }
                 if this.round != mine {
                     return;
@@ -601,17 +598,14 @@ fn update_item(this: &Entity<UpdateEverything>, item: Item, said: Said, cx: &mut
         }
         Kind::Provider => cx.spawn(async move |cx| {
             let id = item.id.strip_prefix("provider:").unwrap_or(&item.id).to_string();
-            let rows: Vec<ProviderRelease> = maintenance(json!({ "action": "update", "confirmed": true, "versions": { id.clone(): item.to } }), cx).await?;
+            let rows: Vec<Release> = maintenance(json!({ "action": "update", "confirmed": true, "versions": { id.clone(): item.to } }), cx).await?;
             let row = rows.into_iter().find(|row| row.id == id).unwrap_or_default();
-            if row.error.is_some() || row.updated != Some(true) {
+            if row.error.is_some() || !row.updated {
                 return Err(row.error.unwrap_or_else(|| cx.update(|cx| tr(UNFINISHED, cx)).to_string()));
             }
             cx.update(|cx| {
                 query::invalidate("provider", cx);
-                updates(cx).update(cx, |updates, cx| {
-                    updates.releases = None;
-                    cx.notify();
-                });
+                providers::maintenance::heard(vec![row], true, cx);
             });
             Ok(String::new())
         }),

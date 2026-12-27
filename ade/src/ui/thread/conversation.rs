@@ -6,10 +6,11 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use ade_host::ipc::previous::PreviousHistory;
+use ade_host::thread::Transcript;
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global, SharedString, Subscription, WeakEntity};
 
 use super::earlier;
-use super::rows::{LiveThread, Row};
+use super::rows::{Body, LiveThread, Row};
 use crate::live::{self, Live, LiveEvent};
 use crate::query::{self, Held};
 
@@ -51,6 +52,18 @@ pub fn conversation(id: &str, cx: &mut App) -> Entity<Conversation> {
     shared.0.retain(|_, shown| shown.upgrade().is_some());
     shared.0.insert(id.into(), shown.downgrade());
     shown
+}
+
+/// The stored rows of an archived session alone: nothing comes after them, and no page of an app is among them.
+pub fn stored(id: &str, transcript: &Transcript, cx: &mut App) -> Entity<Conversation> {
+    let transcript = Transcript { previous_session: None, seen: None, working: false, ..transcript.clone() };
+    let live = live::stored(id, transcript, cx);
+    cx.new(|cx| {
+        let mut this = Conversation::new(id.into(), live, cx);
+        this.shown.thread.rows.retain(|row| !matches!(row.body, Body::Html { .. }));
+        (this.before, this.all) = (Vec::new(), Vec::new());
+        this
+    })
 }
 
 impl Conversation {

@@ -10,8 +10,8 @@ use ade_host::bots::View;
 use gpui_kit::base::{Align, ElementExt as _, Placement, Positioner, TOP_PRIORITY};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, BoxShadow, Canvas, Context, Div, ElementId, Entity, Global, Hsla, PathBuilder, Pixels, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window, canvas, deferred,
-    div, point, px, rgb, white,
+    AnyElement, App, Bounds, BoxShadow, Canvas, Context, Div, ElementId, Entity, Global, Hsla, PathBuilder, Pixels, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window, canvas,
+    deferred, div, point, px, rgb, white,
 };
 
 use super::figure::Figure;
@@ -193,12 +193,7 @@ pub fn marked(id: impl Into<ElementId>, bot: &Bot, size: f32, status: BotStatus,
     let scale = gpui_kit::base::spring(part(&id, "grown"), to, motion::MORPH, window, cx);
     let figure = Figure::new(bot.avatar, size * scale).lives(part(&id, "figure"), bot.id.clone(), status, bot.state == BotState::Paused);
     let over = px(size * (1. - scale) / 2.);
-    div()
-        .relative()
-        .flex_none()
-        .size(px(size))
-        .child(div().absolute().left(over).top(over).child(figure))
-        .children(mark(part(&id, "mark"), status, beside, false, window, cx))
+    div().relative().flex_none().size(px(size)).child(div().absolute().left(over).top(over).child(figure)).children(mark(part(&id, "mark"), status, beside, false, window, cx))
 }
 
 /// A bot at work glows in its color.
@@ -385,8 +380,16 @@ pub fn with_card(id: impl Into<ElementId>, bot: &str, view: &Rc<View>, focused: 
             })
             .child(card(bot, view, window, cx));
         let placed = side.clone();
-        deferred(Positioner::side(state.read(cx).bounds).placement(side.get()).align(Align::Start).offset(px(8.)).margin(px(12.)).on_position(move |to| placed.set(to.placement.unwrap_or(Placement::Right))).child(surface))
-            .with_priority(TOP_PRIORITY)
+        deferred(
+            Positioner::side(state.read(cx).bounds)
+                .placement(side.get())
+                .align(Align::Start)
+                .offset(px(8.))
+                .margin(px(12.))
+                .on_position(move |to| placed.set(to.placement.unwrap_or(Placement::Right)))
+                .child(surface),
+        )
+        .with_priority(TOP_PRIORITY)
     });
     let (over, measured) = (state.clone(), state);
     div()

@@ -59,7 +59,7 @@ pub fn thumb(request: &Value, window: &mut Window, cx: &mut App) -> Result<(), S
 /// The window's view, which the system's input method talks to.
 #[cfg(target_os = "macos")]
 pub fn composes(window: &Window) -> Result<objc2::rc::Retained<objc2_app_kit::NSView>, String> {
-    use wry::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+    use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let handle = HasWindowHandle::window_handle(window).map_err(|error| error.to_string())?;
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return Err("the window has no view".into()) };
     // SAFETY: the window's own view, alive while the window is.

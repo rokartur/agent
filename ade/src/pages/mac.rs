@@ -638,6 +638,16 @@ impl Native for Mac {
         unsafe { msg_send![&*self.view, _killWebContentProcess] }
     }
 
+    #[cfg(feature = "driver")]
+    fn facts(&self) -> (i32, bool, f64) {
+        // SAFETY: getters of the view and of its inspector.
+        unsafe {
+            let inspector: Option<Retained<AnyObject>> = msg_send![&*self.view, _inspector];
+            let inspected = inspector.is_some_and(|inspector| msg_send![&*inspector, isVisible]);
+            (msg_send![&*self.view, _webProcessIdentifier], inspected, self.view.pageZoom())
+        }
+    }
+
     fn store_cookies(&self, cookies: Vec<Cookie>, answer: async_channel::Sender<Result<Vec<String>, String>>) {
         // SAFETY: on the main thread.
         let store = unsafe { self.store().httpCookieStore() };
