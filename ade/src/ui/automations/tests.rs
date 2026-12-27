@@ -40,7 +40,9 @@ pub fn open<V: Render>(cx: &mut TestAppContext, ready: impl FnOnce(&AppHandle), 
 #[track_caller]
 pub fn until(window: AnyWindowHandle, cx: &mut TestAppContext, what: impl Fn(&mut Window, &mut App) -> bool) {
     cx.executor().allow_parking();
-    for _ in 0..500 {
+    // Long enough for git on a machine that runs every other test at the same time.
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(15) {
         cx.run_until_parked();
         let there = cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
