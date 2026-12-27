@@ -12,7 +12,7 @@ use ade_host::shell::task;
 use gpui_kit::driver::Session;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, App, ClipboardItem, Global, Window};
+use gpui_kit::{AnyWindowHandle, App, ClipboardItem, Global, Keystroke, Modifiers, Window};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -92,6 +92,22 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             tree(window)
         })),
         Some("input") => reply(input(&label, request["line"].as_str().unwrap_or_default(), cx)),
+        Some("insert") => {
+            // As a paste or an input method gives it: whole, into the field with the focus.
+            let text = request["text"].as_str().unwrap_or_default().to_string();
+            reply(in_window(&label, cx, |window, cx| {
+                window.dispatch_keystroke(Keystroke { modifiers: Modifiers::default(), key: "insertion".into(), key_char: Some(text) }, cx);
+                window.render_frame(cx);
+                Value::Null
+            }));
+        }
+        Some("focus") => {
+            let node = request["node"].as_u64().unwrap_or(u64::MAX) as usize;
+            reply(in_window(&label, cx, |window, cx| {
+                let focus = window.inspected().get(node).and_then(|node| node.focus.as_ref()).and_then(|focus| focus.upgrade());
+                focus.ok_or_else(|| String::from("it does not take the focus")).map(|focus| focus.focus(window, cx))
+            }).and_then(|focused| focused).map(|()| Value::Null));
+        }
         Some("clipboard") => {
             if let Some(text) = request["text"].as_str() {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
@@ -157,7 +173,7 @@ fn tree(window: &Window) -> Value {
             };
             put("id", json!(inspected.id));
             put("text", json!(inspected.text));
-            put("focusable", json!(inspected.focusable));
+            put("focusable", json!(inspected.focus.is_some()));
             put("focused", json!(inspected.focused));
             if let Some(node) = &inspected.node {
                 put("role", json!(format!("{:?}", node.role())));

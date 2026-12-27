@@ -30,7 +30,7 @@ def parameters(text: str) -> list[str]:
 def find(path: str):
     *module, name = path.split("::")
     folder = HOST.joinpath(*module)
-    candidates = [folder.with_suffix(".rs"), folder / "mod.rs", *sorted(folder.rglob("*.rs"))] if module else [HOST / "lib.rs"]
+    candidates = [folder.with_suffix(".rs"), folder / "mod.rs", HOST / f"{'_'.join(module)}.rs", *sorted(folder.rglob("*.rs"))] if module else [HOST / "lib.rs"]
     head = re.compile(r"^pub (async )?fn " + name + r"(?:<[^>]*>)?\(", re.M)
     for file in candidates:
         if not file.is_file():
@@ -72,9 +72,13 @@ def main() -> None:
                 given.append("app.state()")
             elif re.fullmatch(r"&?(crate::shell::)?Window", kind):
                 given.append("&window" if kind[0] == "&" else "window")
+            elif re.match(r"(?:\w+::)*Channel<", kind):
+                # No test reads one: it listens to the window that has the channel.
+                given.append("Channel::new(|_| true)")
             else:
                 camel = re.sub(r"_(\w)", lambda match: match[1].upper(), name)
-                value = f'arg(&args, "{camel}")?'
+                owned = {"&str": "::<String>", "&[": "::<Vec<_>>"}.get(kind if kind == "&str" else kind[:2], "")
+                value = f'arg{owned}(&args, "{camel}")?'
                 given.append(f"&{value}" if kind[0] == "&" else value)
         call = f"ade_host::{path}({', '.join(given)})" + (".await" if is_async else "")
         call = f"answer({call}.map_err(|error| error.to_string())?)" if "Result<" in returns.split("where")[0] else f"answer({call})"
@@ -82,7 +86,7 @@ def main() -> None:
         arms.append(f'{gate}        "{path.split("::")[-1]}" => {call},\n')
     (ADE / "src/e2e/commands.rs").write_text(
         "// Written by scripts/e2e-commands.py from commands.txt: do not edit.\n"
-        "use ade_host::shell::AppHandle;\nuse serde_json::Value;\n\nuse super::{answer, arg};\n\n"
+        "use ade_host::shell::{AppHandle, Channel};\nuse serde_json::Value;\n\nuse super::{answer, arg};\n\n"
         "#[rustfmt::skip]\n#[allow(unused_variables)]\n"
         "pub async fn invoke(app: AppHandle, label: &str, command: &str, args: Value) -> Result<Value, String> {\n"
         "    let window = app.caller(label);\n    match command {\n" + "".join(arms) + '        _ => Err(format!("no command {command}")),\n    }\n}\n'
