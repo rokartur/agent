@@ -205,3 +205,8 @@ pub fn trigger(_trigger: &Trigger) -> Option<String> {
 pub fn relative_time(_at: u64, _now: u64) -> Option<String> {
     None
 }
+
+/// Sidebar: the mark of a session's state (`StatusGlyph`).
+pub fn status_glyph(_status: ade_core::sidebar::Status, _: &App) -> Option<AnyElement> {
+    None
+}

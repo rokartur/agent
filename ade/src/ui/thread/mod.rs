@@ -11,6 +11,7 @@ pub use subagents::Subagents;
 
 mod agents;
 pub mod calls;
+pub mod card;
 mod cards;
 pub mod children;
 mod controls;
@@ -27,6 +28,7 @@ pub mod mcp_app_host;
 mod media;
 pub mod mentions;
 mod now;
+pub mod plugins;
 mod prompt_link;
 mod prose;
 mod rail;
@@ -45,8 +47,8 @@ mod tools;
 mod transcript;
 
 /// What the session's plugins say in the title bar, None when they say nothing (`ThreadPluginStatus`).
-pub fn plugin_status(_session: &str, _: &mut Window, _: &mut App) -> Option<AnyElement> {
-    None
+pub fn plugin_status(session: &str, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    plugins::indicator(session, window, cx)
 }
 
 /// Ends a side conversation whose lane was closed, once its draft is saved (`side-chat-actions.ts`).
@@ -55,8 +57,8 @@ pub fn close_side(session: String, _: &mut Window, cx: &mut App) {
 }
 
 /// `element` with the card of a session that opens over it after a rest of the pointer (`SessionHover`).
-pub fn hover_card(element: impl IntoElement, _session: &ade_host::window::SessionInfo, _: &mut Window, _: &mut App) -> AnyElement {
-    element.into_any_element()
+pub fn hover_card(element: impl IntoElement, session: &ade_host::window::SessionInfo, _: &mut Window, _: &mut App) -> AnyElement {
+    card::hovered("session-hover", element, card::of(session))
 }
 
 #[cfg(test)]
