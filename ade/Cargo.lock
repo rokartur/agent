@@ -250,6 +250,7 @@ dependencies = [
  "windows 0.62.2",
  "wry",
  "wuff",
+ "x11rb",
 ]
 
 [[package]]

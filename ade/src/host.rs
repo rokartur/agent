@@ -270,6 +270,8 @@ fn perform(act: WindowAct, window: &mut Window, cx: &mut App) {
             if let Some(main) = objc2_foundation::MainThreadMarker::new() {
                 objc2_app_kit::NSApplication::sharedApplication(main).unhideWithoutActivation();
             }
+            #[cfg(not(target_os = "macos"))]
+            crate::hiding::show(window);
             cx.activate(true);
             window.activate_window();
         }
@@ -278,7 +280,7 @@ fn perform(act: WindowAct, window: &mut Window, cx: &mut App) {
             #[cfg(target_os = "macos")]
             cx.hide();
             #[cfg(not(target_os = "macos"))]
-            window.minimize_window();
+            crate::hiding::hide(window);
         }
         WindowAct::Close => window.remove_window(),
         WindowAct::Minimize => window.minimize_window(),

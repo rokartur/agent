@@ -136,21 +136,22 @@ pub fn picture(id: impl Into<ElementId>, mime: &str, data: &std::rc::Rc<str>, wi
         None
     });
     let Some(image) = held.read(cx).clone() else { return div().into_any_element() };
-    let Some(image) = image else { return chip("image.png", None).into_any_element_in(cx) };
+    let Some(image) = image else { return div().flex().child(chip("image.png", None).into_any_element_in(cx)).into_any_element() };
     let fitted = image.clone().use_render_image(window, cx).map(|drawn| {
         let natural = drawn.size(0).map(|side| side.0 as f32);
         let scale = (480. / natural.width).min(360. / natural.height).min(1.);
         natural.map(|side| px(side * scale))
     });
     let shown = image.clone();
-    gpui_kit::base::Button::new("picture")
+    let button = gpui_kit::base::Button::new("picture")
         .accessibility_label("Open image.png")
         .when_some(fitted, |button, fitted| {
             let picture = img(image).w(fitted.width).h(fitted.height).rounded(radius::MD);
             button.child(div().id("image").role(Role::Image).data("tag", "img").data("src", format!("data:{mime};base64,")).child(picture))
         })
-        .on_click(move |_, window, cx| view(shown.clone(), "image.png".into(), window, cx))
-        .into_any_element()
+        .on_click(move |_, window, cx| view(shown.clone(), "image.png".into(), window, cx));
+    // As wide as the picture: a click beside it is not on it. The web's stood on a line of text, whose descent is under it.
+    div().flex().items_start().pb(px(6.)).child(button).into_any_element()
 }
 
 /// The chip of a file: an icon, its name, and what else it offers.
@@ -208,6 +209,9 @@ enum Playing {
     Error,
 }
 
+/// Moves the thread by a turn of the wheel.
+type Roll = Box<dyn Fn(Pixels, &mut App)>;
+
 /// A video in its row: a chip until it is played, so that only what plays has a web view.
 enum Film {
     Tile,
@@ -224,14 +228,14 @@ struct Attachment {
     preview: Option<Held<Option<Arc<Image>>>>,
     player: Player,
     film: Film,
-    roll: Box<dyn Fn(Pixels, &mut App)>,
+    roll: Roll,
     notice: Option<(SharedString, Task<()>)>,
     track: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     slider: FocusHandle,
 }
 
 impl Attachment {
-    fn new(path: String, relative: Option<String>, roll: Box<dyn Fn(Pixels, &mut App)>, cx: &mut Context<Attachment>) -> Attachment {
+    fn new(path: String, relative: Option<String>, roll: Roll, cx: &mut Context<Attachment>) -> Attachment {
         let name: SharedString = base_name(&path).to_string().into();
         let preview = decodable(&name).then(|| {
             let asked = path.clone();
