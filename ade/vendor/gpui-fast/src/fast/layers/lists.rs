@@ -2693,15 +2693,16 @@ pub(crate) fn end_list(
 /// `needed`, lands on the pixels it would if painted afresh when its content
 /// is moved by `translation`: the row lies at `tops` (its top and height),
 /// at the same fraction of a device pixel as it does moved, and neither its
-/// top nor its bottom lies half way between device pixels.
+/// top nor its bottom lies where rounding turns from down to up.
 ///
-/// A row's edges are rounded to device pixels as the row is painted, half
-/// way toward zero. Rounding a position and then moving it by whole device
-/// pixels lands where rounding the moved position does, unless the position
-/// is half way: its rounding then depends on its sign, which the move can
-/// flip, and on the last bits of how the list added up the rows' heights,
-/// which differ from frame to frame. Rows whose height is not a whole number
-/// of device pixels (30 px at a scale of 1.25) put edges there.
+/// A row's edges are rounded to device pixels as the row is painted. Rounding
+/// a position and then moving it by whole device pixels lands where rounding
+/// the moved position does, unless the position is where rounding turns: it
+/// then depends on the last bits of how the list added up the rows' heights,
+/// which differ from frame to frame. Agent's change: rounding turns a little
+/// under a half ([`crate::util::HALF`]), so the edges of rows whose height is
+/// not a whole number of device pixels (30 px at a scale of 1.25) do not lie
+/// there.
 fn held_rows_land_alike(
     rows: &BTreeMap<usize, Row>,
     kept: &BTreeSet<usize>,
@@ -2711,7 +2712,7 @@ fn held_rows_land_alike(
     scale_factor: f32,
 ) -> bool {
     const EPSILON: f32 = 0.01;
-    let half_way = |value: f32| ((value - value.floor()) - 0.5).abs() < EPSILON;
+    let turns = |value: f32| ((value - value.floor()) - crate::util::HALF).abs() < 0.002;
     rows.range(needed.clone())
         .filter(|(row, _)| kept.contains(row))
         .all(|(row, held)| {
@@ -2721,7 +2722,7 @@ fn held_rows_land_alike(
             let top = top.0 * scale_factor;
             let bottom = top + height.0 * scale_factor;
             let moved = held.slot.origin.y.0 + translation.y.0;
-            (moved - top).abs() < EPSILON && !half_way(top) && !half_way(bottom)
+            (moved - top).abs() < EPSILON && !turns(top) && !turns(bottom)
         })
 }
 
