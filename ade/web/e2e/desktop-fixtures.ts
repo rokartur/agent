@@ -15,7 +15,7 @@ import type { Page } from "@playwright/test";
 import type { Action, CliCommandState_Serialize, DesktopState, FrontendState_Serialize } from "../src/desktop-bindings";
 import { desktopFrontendMiddleware, worktreeKey } from "../src/desktop-frontend-vite";
 import type { SessionInfo_Serialize, Transcript_Serialize } from "../src/bindings";
-import { expect, invoke, newHome, seedIndex, type Launch } from "./app";
+import { expect, invoke, NATIVE, newHome, seedIndex, type Launch } from "./app";
 import { Page as NativePage } from "./gpui/page";
 
 /** The fake agent answers in three chunks, at once. */
@@ -46,6 +46,9 @@ const shellWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
  * process the harness started is then the app itself, as its DevTools check asks.
  */
 export async function launchWith(launch: Launch, home: string, args: string[], env: Record<string, string> = {}) {
+  // The native harness passes them on. A script would lose its library too: macOS drops DYLD_ variables on the way
+  // through /bin/sh.
+  if (NATIVE) return launch(home, env, { args });
   const app = process.env.ADE_APP;
   if (!app) throw new Error("ADE_APP names the built app's executable");
   const script = join(home, "launch-with-arguments.sh");
@@ -78,6 +81,12 @@ export async function notice(page: Page, ...texts: string[]) {
 
 /** Waits for the workspace with session `id` in front. */
 export async function front(page: Page, id: string) {
+  // A maximized panel covers the chat, which the native app then does not draw; its window says whose session it is.
+  if (page instanceof NativePage) {
+    const workspace = page.locator("main#workspace");
+    await expect(workspace).toHaveAttribute("data-session-in-front", id, { timeout: 20_000 });
+    if ((await page.locator("[data-panel-mode]").getAttribute("data-panel-mode")) === "maximized") return;
+  }
   await expect(chat(page)).toHaveAttribute("data-thread", id, { timeout: 20_000 });
 }
 
