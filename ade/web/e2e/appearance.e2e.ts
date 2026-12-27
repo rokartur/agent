@@ -551,12 +551,13 @@ test.describe("layout", () => {
         })
         .toEqual([width, 900]);
       await expect.poll(async () => await sides(backdrop)).toEqual(await sides(thread(page)));
-      // The picture is drawn anew for the size: it reaches the last corner of the pane.
+      // The picture is drawn anew for the size.
       await expect
-        .poll(() =>
-          read(backdrop, (drawn, [x, y, wide, high]) => drawn.colors([x + wide - 60, y + high * 0.2, 60, high * 0.6]).length),
-        )
-        .toBeGreaterThan(1);
+        .poll(async () => {
+          const [pane, picture] = [await sides(backdrop), await sides(backdrop.locator("canvas"))];
+          return [picture.right - pane.right, picture.bottom - pane.bottom].every((over) => over >= 0 && over < 2);
+        })
+        .toBe(true);
     }
     await prompt(page).fill("hello");
     await prompt(page).press("Enter");

@@ -132,6 +132,12 @@ impl Widths {
     }
 }
 
+/// How wide a line is that does not wrap.
+pub fn width(text: &str, metrics: &Metrics, window: &Window) -> Pixels {
+    let ascii = shape("0".into(), Hsla::default(), &[], metrics, window).width;
+    Widths { ascii, other: HashMap::new() }.sum(&untabbed(text), metrics, window)
+}
+
 fn shape(text: SharedString, color: Hsla, colors: &[(Range<usize>, Hsla)], metrics: &Metrics, window: &Window) -> ShapedLine {
     let runs = runs(text.len(), color, colors, metrics);
     window.text_system().shape_line(text, metrics.size, &runs, None)

@@ -318,7 +318,9 @@ export async function run(
     querySelectorAll: (selector: string) => look.element(look.root).querySelectorAll(selector),
     getElementById: (id: string) => look.element(look.root).querySelector(`#${id}`),
     elementFromPoint(x: number, y: number) {
-      const over = [...look.root.within()].filter(
+      // A box that has no role, no words and no name is a layer the app lays out with: it takes no press.
+      const told = ({ raw }: Node) => raw.role !== undefined || raw.text !== undefined || raw.data !== undefined;
+      const over = [...look.root.within()].filter(told).filter(
         ({ visibleBox: box }) => box && x >= box[0] && x < box[0] + box[2] && y >= box[1] && y < box[1] + box[3],
       );
       return over.length ? look.element(over.at(-1)!) : null;

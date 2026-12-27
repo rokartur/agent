@@ -40,7 +40,15 @@ fn heading(words: &'static str, cx: &gpui_kit::App) -> Div {
 }
 
 impl LinkedHostsSettings {
-    fn does(&self, id: impl Into<gpui_kit::ElementId>, variant: Variant, label: &'static str, off: bool, does: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> Button {
+    fn does(
+        &self,
+        id: impl Into<gpui_kit::ElementId>,
+        variant: Variant,
+        label: &'static str,
+        off: bool,
+        does: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Button {
         small(id, variant, label).disabled(off).on_click(cx.listener(move |this, _, window, cx| does(this, window, cx)))
     }
 
@@ -69,8 +77,8 @@ impl LinkedHostsSettings {
             .child(Badge::new("state", state).tone(tone).small())
             .child(told("access", Badge::new("badge", link.access.title()).tone(Tone::Info).small(), "What agents here may do there"))
             .when(link.often_offline, |top| top.child(told("offline", Badge::new("badge", "Often offline").small(), "Picked for a new session only when no other computer can take it.")));
-        let says = (link.status != Status::Reachable || link.expires_in_days.is_some())
-            .then(|| sm().text_color(if tone == Tone::Danger { look(cx).danger } else { look(cx).text_secondary }).child(stands));
+        let says =
+            (link.status != Status::Reachable || link.expires_in_days.is_some()).then(|| sm().text_color(if tone == Tone::Danger { look(cx).danger } else { look(cx).text_secondary }).child(stands));
         let mut facts = vec![format!("Linked {}", since(link.created, view.now))];
         if link.reached > 0 {
             facts.push(format!("Last reached {}", since(link.reached, view.now)));
@@ -92,10 +100,7 @@ impl LinkedHostsSettings {
                 let _ = this.update(cx, |this, cx| this.change(move |app| async move { host_side::linked_hosts_share_prs(app.state(), id, pr).await }, cx));
             };
             let color = if tone == Tone::Warning { look(cx).warning } else { look(cx).text_secondary };
-            line()
-                .child(heading("Pull requests", cx))
-                .child(pr_select(format!("Pull request sharing with {}", link.label), link.pr, locked, share, cx))
-                .child(xs().text_color(color).child(says))
+            line().child(heading("Pull requests", cx)).child(pr_select(format!("Pull request sharing with {}", link.label), link.pr, locked, share, cx)).child(xs().text_color(color).child(says))
         });
         let label = &link.label;
         let (id, again, renamed, forgotten) = (link.id.clone(), link.id.clone(), link.clone(), link.clone());
@@ -105,7 +110,7 @@ impl LinkedHostsSettings {
             let link = link.clone();
             self.does("sessions", Variant::Secondary, "Sessions", off, move |_, window, cx| show_sessions(&link, window, cx), cx)
         };
-        
+
         let buttons = div()
             .flex()
             .flex_wrap()
@@ -113,14 +118,7 @@ impl LinkedHostsSettings {
             .child(first)
             .child(self.does("rename", Variant::Ghost, "Rename", locked, move |_, window, cx| rename(&renamed, window, cx), cx).name(format!("Rename {label}")))
             .child(self.does("forget", Variant::Danger, "Forget", self.busy, move |this, window, cx| this.forget(&forgotten, window, cx), cx).name(format!("Forget {label}")));
-        row(id, label.clone().into())
-            .gap(px(8.))
-            .child(top)
-            .children(says)
-            .child(note(facts.join(" · "), cx))
-            .child(self.routes(link, locked, off, cx))
-            .children(sharing)
-            .child(buttons)
+        row(id, label.clone().into()).gap(px(8.)).child(top).children(says).child(note(facts.join(" · "), cx)).child(self.routes(link, locked, off, cx)).children(sharing).child(buttons)
     }
 
     fn routes(&self, link: &LinkView, locked: bool, off: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -178,14 +176,8 @@ impl LinkedHostsSettings {
     }
 
     fn forget(&mut self, link: &LinkView, window: &mut Window, cx: &mut Context<Self>) {
-        let question = Question {
-            title: format!("Forget {}?", link.label).into(),
-            note: forget_note(&link.label).into(),
-            action: "Forget".into(),
-            doing: "Forgetting…".into(),
-            danger: true,
-            width: 32.,
-        };
+        let question =
+            Question { title: format!("Forget {}?", link.label).into(), note: forget_note(&link.label).into(), action: "Forget".into(), doing: "Forgetting…".into(), danger: true, width: 32. };
         let id = link.id.clone();
         let end = move |app: ade_host::shell::AppHandle| {
             let id = id.clone();
@@ -195,14 +187,8 @@ impl LinkedHostsSettings {
     }
 
     fn revoke(&mut self, inbound: &InboundView, window: &mut Window, cx: &mut Context<Self>) {
-        let question = Question {
-            title: format!("Revoke {}?", inbound.label).into(),
-            note: revoke_note(&inbound.label).into(),
-            action: "Revoke".into(),
-            doing: "Revoking…".into(),
-            danger: true,
-            width: 32.,
-        };
+        let question =
+            Question { title: format!("Revoke {}?", inbound.label).into(), note: revoke_note(&inbound.label).into(), action: "Revoke".into(), doing: "Revoking…".into(), danger: true, width: 32. };
         let (id, said) = (inbound.id.clone(), format!("Revoked {}. Agents there no longer work here.", inbound.label));
         let end = move |app: ade_host::shell::AppHandle| {
             let (id, said) = (id.clone(), said.clone());

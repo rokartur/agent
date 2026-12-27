@@ -137,7 +137,9 @@ impl FirstRun {
         self.enter(window, cx);
         let Some(exit) = exit else {
             // The settings the page was opened from close with it.
-            return if returns { go(Go::Panes, window, cx) };
+            return if returns {
+                go(Go::Panes, window, cx)
+            };
         };
         cx.spawn_in(window, async move |_, cx| {
             // The workspace takes a session only once it knows the ones there are.

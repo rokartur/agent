@@ -16,7 +16,8 @@ fn environments() -> EnvironmentsView {
     let mini = HostView { online: false, often_offline: true, ..host("mini") };
     let found = HostView { saved: false, discovered: true, listener: Listener::Down { reason: "Connection refused".into() }, ..host("orchard") };
     let facts = Facts { os: "Linux".into(), arch: "x86_64".into(), agent: "agent 0.1.140".into(), checked: now_ms() - 60_000, ..Facts::default() };
-    let build = HostView { id: "ssh:build".into(), name: None, label: "Build box".into(), kind: HostKind::Ssh, route: Some(Route::Ssh { target: "build".into() }), facts: Some(facts), ..host("build") };
+    let build =
+        HostView { id: "ssh:build".into(), name: None, label: "Build box".into(), kind: HostKind::Ssh, route: Some(Route::Ssh { target: "build".into() }), facts: Some(facts), ..host("build") };
     EnvironmentsView {
         checked: Some(now_ms() - 5 * 60_000),
         local: LocalView { service: Service::Running { pid: 7 }, listening: true, ..local() },

@@ -117,6 +117,9 @@ pub struct Workspace {
     open: bool,
     /// The sidebar over the panes of a narrow window.
     drawer: bool,
+    /// Has the keyboard as the drawer opens, so that Escape is the drawer's, and what had it before.
+    drawer_focus: FocusHandle,
+    before_drawer: Option<FocusHandle>,
     pub drag: Option<Drag>,
     page: Option<OpenPage>,
     /// The right panel covers the panes.
@@ -267,6 +270,8 @@ impl Workspace {
             width,
             open,
             drawer: false,
+            drawer_focus: cx.focus_handle(),
+            before_drawer: None,
             drag: None,
             page: None,
             maximized: false,
@@ -909,9 +914,14 @@ impl Workspace {
         cx.notify();
     }
 
-    pub fn toggle_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if Self::compact(window) {
-            self.drawer = !self.drawer;
+            if self.drawer {
+                return self.close_drawer(window, cx);
+            }
+            self.drawer = true;
+            self.before_drawer = window.focused(cx);
+            self.drawer_focus.focus(window, cx);
         } else {
             self.open = !self.open;
             navigation::store_sidebar_open(self.open, cx);
