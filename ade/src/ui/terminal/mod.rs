@@ -928,3 +928,6 @@ impl EntityInputHandler for Terminal {
         None
     }
 }
+
+#[cfg(all(test, unix))]
+mod window_tests;

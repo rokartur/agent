@@ -288,15 +288,20 @@ pub fn forget(url: Option<String>, cx: &App) -> Reply<()> {
 
 /// The tabs agents have, told what new ones start with from now on.
 pub fn agents(window: String, preferences: &Preferences, cx: &App) -> Reply<Vec<AgentTab>> {
+    let defaults: Defaults = made(agent_defaults(preferences));
+    host::blocking(move |app| read(automation::agent_browsers(app.caller(&window), app.state(), defaults)?), cx)
+}
+
+/// What an agent's new tab starts with: the settings of this device (`agentDefaults`).
+fn agent_defaults(preferences: &Preferences) -> Value {
     let profiles: Vec<Value> = preferences.all_profiles().into_iter().map(|profile| json!({ "id": profile.id, "name": profile.name })).collect();
-    let defaults: Defaults = made(json!({
+    json!({
         "viewport": preferences.viewport.to_value(),
         "zoom": preferences.zoom,
         "appearance": preferences.appearance.id(),
         "profiles": profiles,
         "defaultProfileId": preferences.default_profile,
-    }));
-    host::blocking(move |app| read(automation::agent_browsers(app.caller(&window), app.state(), defaults)?), cx)
+    })
 }
 
 /// Deletes the cookies and empties the cache of a profile; with `remove` it goes for good.
@@ -349,6 +354,7 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::browser::prefs::Profile;
 
     #[test]
     fn what_the_host_says_reads_back() {
@@ -371,6 +377,22 @@ mod tests {
         .unwrap();
         assert_eq!(agent.viewport, Viewport::Free(super::super::viewport::extent(800., 600.)));
         assert_eq!(agent.dialog.unwrap().default_value, "Ann");
+    }
+
+    #[test]
+    fn agents_tabs_start_as_the_settings_say_in_any_profile() {
+        let work = Profile { id: "profile-work".into(), name: "Work".into() };
+        let preferences = Preferences { zoom: 1.5, default_profile: work.id.clone(), profiles: vec![work], ..Preferences::default() };
+        assert_eq!(
+            agent_defaults(&preferences),
+            json!({
+                "viewport": { "kind": "fill" },
+                "zoom": 1.5,
+                "appearance": "system",
+                "profiles": [{ "id": "default", "name": "Default" }, { "id": "incognito", "name": "Incognito" }, { "id": "profile-work", "name": "Work" }],
+                "defaultProfileId": "profile-work",
+            })
+        );
     }
 
     #[test]
