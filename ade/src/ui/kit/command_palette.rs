@@ -326,6 +326,13 @@ impl CommandPalette {
         self.find(cx);
     }
 
+    /// Runs the row at `index` of those shown, as a key of the window for it does.
+    pub fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<CommandPalette>) {
+        if index < self.found.len() {
+            self.choose(index, window, cx);
+        }
+    }
+
     fn choose(&mut self, row: usize, window: &mut Window, cx: &mut Context<CommandPalette>) {
         let item = &self.items[self.found[row]];
         if item.reason.is_none() {
