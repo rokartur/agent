@@ -263,7 +263,7 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
         layer = layer.accessibility_label(name);
     }
     layer
-        .backdrop(div().id("backdrop").absolute().inset_0().occlude().bg(ground).opacity(dim).on_click(move |_, window, cx| beside.ask(Reason::Outside, window, cx)))
+        .backdrop(div().id("backdrop").when(!shown.layer.is_some(), |backdrop| backdrop.data("closing", "")).absolute().inset_0().occlude().bg(ground).opacity(dim).on_click(move |_, window, cx| beside.ask(Reason::Outside, window, cx)))
         .popup(panel.child(Inside { content: shown.dialog.content.clone(), handle }))
         .child(marks.absolute().size_0())
 }

@@ -669,7 +669,7 @@ impl DiffReview {
 
     fn files_button(&self, cx: &mut Context<DiffReview>) -> impl IntoElement + use<> {
         let (none, label, this) = (self.files.is_empty(), plural(self.files.len(), "file"), cx.weak_entity());
-        let button = move |trigger: crate::ui::kit::popover::Trigger| Button::new("files").variant(Variant::Ghost).size_of(Size::Sm).ml(px(-6.)).disabled(none).track_focus(&trigger.focus).icon("list-tree", 16.).label(label);
+        let button = move |trigger: crate::ui::kit::popover::Trigger| Button::new("file-list").variant(Variant::Ghost).size_of(Size::Sm).ml(px(-6.)).disabled(none).track_focus(&trigger.focus).icon("list-tree", 16.).label(label);
         Popover::new("files-popover").trigger(button).w(px(288.)).p(px(4.)).name("Changed files").content(move |_, _, cx| {
             let tree = this.update(cx, |this, cx| this.tree(cx)).ok();
             div().id("files-list").max_h(px(320.)).overflow_y_scroll().children(tree)
@@ -918,7 +918,7 @@ impl Render for DiffReview {
                     });
                 },
             );
-            let inside = div().id("files").data("slot", "diff-review-files").relative().size_full().child(entries.size_full()).child(over.absolute().top_0().left_0().size_full()).child(Scrollbars::new("list-bars", &room, ScrollbarAxis::Vertical, Kind::System));
+            let inside = div().id("review-files").data("slot", "diff-review-files").relative().size_full().child(entries.size_full()).child(over.absolute().top_0().left_0().size_full()).child(Scrollbars::new("list-bars", &room, ScrollbarAxis::Vertical, Kind::System));
             // Another layout comes in from a third of its strength.
             if self.switched > 0 && !look(cx).reduced_motion {
                 let fade = Animation::new(Duration::from_millis(150)).with_easing(|at| motion::along(Duration::from_secs_f32(at), Duration::from_secs(1), motion::ENTER));

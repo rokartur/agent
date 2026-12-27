@@ -83,6 +83,7 @@ pub fn table(rows: Rc<Vec<Vec<String>>>, name: Option<SharedString>, look: Cells
             div()
                 .id(("cell", column))
                 .role(if head { Role::ColumnHeader } else { Role::Cell })
+                .aria_label(value.clone())
                 .flex_none()
                 .w(px(*width))
                 .px(px(look.pad.0))

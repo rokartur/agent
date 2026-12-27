@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, Point, ScrollHandle, SharedString, Style, StyledText, Window, fill, point, px, relative, size,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, Point, Role, ScrollHandle, SharedString, Style, StyledText, Window, fill, point, px, relative, size,
 };
 
 use super::lines::Track;
@@ -187,17 +187,24 @@ pub struct Words {
     drawn: StyledText,
     before: &'static str,
     marks: Vec<(Range<usize>, Hsla)>,
+    said: bool,
 }
 
 /// `before` is what parts it from the text before it in a copy.
 pub fn words(text: impl Into<SharedString>, before: &'static str) -> Words {
     let text = text.into();
-    Words { drawn: StyledText::new(text.clone()), text, before, marks: Vec::new() }
+    Words { drawn: StyledText::new(text.clone()), text, before, marks: Vec::new(), said: false }
 }
 
 impl Words {
     pub fn marked(mut self, marks: Vec<(Range<usize>, Hsla)>) -> Words {
         self.marks = marks;
+        self
+    }
+
+    /// A screen reader reads it. Nothing around it says the same, and what holds it has an id among its neighbors.
+    pub fn said(mut self) -> Words {
+        self.said = true;
         self
     }
 
@@ -212,7 +219,15 @@ impl Element for Words {
     type PrepaintState = Option<Place>;
 
     fn id(&self) -> Option<ElementId> {
-        None
+        self.said.then(|| "said".into())
+    }
+
+    fn a11y_role(&self) -> Option<Role> {
+        self.said.then_some(Role::Label)
+    }
+
+    fn write_a11y_info(&self, node: &mut gpui_kit::accesskit::Node) {
+        node.set_value(self.text.to_string());
     }
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {

@@ -635,6 +635,7 @@ impl Draw {
                 .cursor_pointer()
                 .tab_index(0)
                 .role(gpui_kit::Role::Link)
+                .data("href", target.href.clone())
                 .aria_label(format!("Back to reference {}", index + 1))
                 .text_size(face.size)
                 .line_height(face.line)
@@ -677,6 +678,7 @@ impl Draw {
             .cursor_pointer()
             .tab_index(0)
             .role(gpui_kit::Role::Link)
+            .data("href", src.clone())
             .aria_label(name)
             .on_click(move |event, window, cx| {
                 if let Some(on_link) = &on_link {

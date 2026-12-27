@@ -1,6 +1,8 @@
 //! What an archive holds, folder by folder (`file-archive.tsx`): ZIP files, whose directory is read from their end alone,
 //! and disk images (`file-disk-view.tsx`). An entry opens over the list, which keeps its place under it.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -43,17 +45,24 @@ const DISK_LATE: &str = "The disk image took too long to open.";
 /// The content of an entry.
 pub enum Shown {
     Image(Arc<RenderImage>),
+    /// What stands in the place of a picture nobody can read.
+    Broken(Box<Shown>),
     Text { text: Arc<str>, lines: Vec<Range<usize>> },
     Bytes(Arc<Vec<u8>>),
 }
 
 impl Shown {
     pub fn read(name: &str, bytes: Vec<u8>, svg: gpui_kit::SvgRenderer) -> Shown {
-        if kind(name) == Kind::Image
-            && let Ok(image) = image::decode(name, bytes.clone(), svg)
-        {
-            return Shown::Image(image);
+        if kind(name) == Kind::Image {
+            return match image::decode(name, bytes.clone(), svg) {
+                Ok(image) => Shown::Image(image),
+                Err(_) => Shown::Broken(Box::new(Shown::plain(bytes))),
+            };
         }
+        Shown::plain(bytes)
+    }
+
+    fn plain(bytes: Vec<u8>) -> Shown {
         if bytes.len() > TEXT_MAX || bytes.contains(&0) {
             return Shown::Bytes(Arc::new(bytes));
         }
@@ -75,6 +84,10 @@ impl Shown {
         type Line = Rc<dyn Fn(usize) -> String>;
         let (count, line, wide): (usize, Line, String) = match self {
             Shown::Image(image) => return image::picture(name, image, image::density(name), cx),
+            Shown::Broken(instead) => {
+                let instead = instead.view(name, scroll, focus, window, cx);
+                return div().flex().flex_col().flex_1().min_h_0().child(failure(tr(image::BROKEN, cx), cx)).child(instead).into_any_element();
+            }
             Shown::Text { text, lines } => {
                 let wide = lines.iter().max_by_key(|line| line.len()).map(|line| text[line.clone()].to_string()).unwrap_or_default();
                 let (text, lines) = (text.clone(), lines.clone());
@@ -91,7 +104,7 @@ impl Shown {
         // The longest line is only looked for by its bytes, so the width of a line of other letters is a guess.
         let wide = if wide.len() > 4000 { letter * wide.chars().count() as f32 } else { f32::from(window.text_system().shape_line(wide.into(), px(12.), &[run], None).width) };
         let shown = line.clone();
-        let build = move |view: &View, _: &mut Window, _: &mut App| view.rows.clone().map(|row| div().px(px(12.)).whitespace_nowrap().child(words(shown(row), "")).into_any_element()).collect();
+        let build = move |view: &View, _: &mut Window, _: &mut App| view.rows.clone().map(|row| div().id(row).px(px(12.)).whitespace_nowrap().child(words(shown(row), "").said()).into_any_element()).collect();
         let list = rows("rows", count, LINE, build).wide(wide + 24.).copied(Unseen { text: line, columns: Some((12., letter)) });
         let area = ScrollArea::plain("entry", ScrollbarAxis::Both)
             .role(Role::Document)
@@ -126,14 +139,23 @@ enum Opened {
     Shown(Shown),
 }
 
+type Buttons = Rc<RefCell<HashMap<usize, FocusHandle>>>;
+
+/// The keyboard's place in the row at `index`, which need not be drawn yet.
+fn button(buttons: &Buttons, index: usize, cx: &App) -> FocusHandle {
+    buttons.borrow_mut().entry(index).or_insert_with(|| cx.focus_handle().tab_stop(true)).clone()
+}
+
 pub struct ArchiveView {
     file: Source,
     listing: Load<Listing>,
     folder: String,
     /// What the folder holds.
     shown: Rc<Vec<Row>>,
-    /// The row the keyboard is on.
+    /// The row the entry was opened from: `back` returns the keyboard to it.
     row: usize,
+    /// The buttons of the rows, those in view and the one that has the keyboard.
+    buttons: Buttons,
     scroll: ScrollHandle,
     /// The entry over the list, with its content.
     entry: Option<(String, Opened)>,
@@ -164,6 +186,7 @@ impl ArchiveView {
             folder: String::new(),
             shown: Rc::default(),
             row: 0,
+            buttons: Rc::default(),
             scroll: ScrollHandle::new(),
             entry: None,
             entry_scroll: ScrollHandle::new(),
@@ -248,6 +271,7 @@ impl ArchiveView {
         let Load::Ready(listing) = &self.listing else { return };
         self.shown = Rc::new(binary::folder(&listing.entries, &folder));
         (self.folder, self.row) = (folder, 0);
+        self.buttons = Rc::default();
         self.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
         if self.folder.is_empty() { self.file.focus.focus(window, cx) } else { self.back.focus(window, cx) }
         cx.notify();
@@ -260,7 +284,7 @@ impl ArchiveView {
         }
         self.forget(cx);
         self._opening = Task::ready(());
-        self.file.focus.focus(window, cx);
+        button(&self.buttons, self.row, cx).focus(window, cx);
         cx.notify();
     }
 
@@ -366,28 +390,25 @@ impl ArchiveView {
         if keys.modifiers.alt || keys.modifiers.platform || keys.modifiers.control || self.entry.is_some() {
             return;
         }
+        if keys.key == "backspace" && !self.folder.is_empty() {
+            cx.stop_propagation();
+            return self.ascend(window, cx);
+        }
+        let Some(at) = self.buttons.borrow().iter().find(|(_, button)| button.is_focused(window)).map(|(row, _)| *row) else { return };
         let last = self.shown.len().saturating_sub(1);
         let page = ((f32::from(self.scroll.bounds().size.height) / ROW) as usize).max(1);
         let (to, forward) = match keys.key.as_str() {
-            "backspace" if !self.folder.is_empty() => {
-                cx.stop_propagation();
-                return self.ascend(window, cx);
-            }
-            "enter" | "space" => {
-                cx.stop_propagation();
-                return self.open(self.row, window, cx);
-            }
-            "up" => (self.row.saturating_sub(1), false),
-            "down" => ((self.row + 1).min(last), true),
+            "up" => (at.saturating_sub(1), false),
+            "down" => ((at + 1).min(last), true),
             "home" => (0, true),
             "end" => (last, false),
-            "pageup" => (self.row.saturating_sub(page), false),
-            "pagedown" => ((self.row + page).min(last), true),
+            "pageup" => (at.saturating_sub(page), false),
+            "pagedown" => ((at + page).min(last), true),
             _ => return,
         };
         cx.stop_propagation();
         if let Some(row) = reach(&self.shown, to, forward) {
-            self.row = row;
+            button(&self.buttons, row, cx).focus(window, cx);
             rows::show(&self.scroll, ROW, row);
             cx.notify();
         }
@@ -447,20 +468,21 @@ impl ArchiveView {
             .into_any_element()
     }
 
-    fn rows(&self, window: &mut Window, cx: &mut Context<ArchiveView>) -> AnyElement {
+    fn rows(&self, cx: &mut Context<ArchiveView>) -> AnyElement {
         let look = look(cx);
         let (secondary, border) = (look.text_secondary, look.border_subtle);
         let name = text(div(), 400, 12., 16.).flex().flex_none().h(px(32.)).items_center().bg(look.background).text_color(secondary).child(div().flex_1().px(px(12.)).child(tr("Name", cx)));
         let head = name.child(div().flex_none().w(px(80.)).px(px(12.)).text_right().child(tr("Size", cx))).child(div().flex_none().w(px(112.)).px(px(12.)).text_right().child(tr("Modified", cx)));
-        let ring = focus_visible(&self.file.focus, window).then_some(self.row);
-        let (shown, this) = (self.shown.clone(), cx.weak_entity());
-        let build = move |view: &View, _: &mut Window, cx: &mut App| view.rows.clone().map(|index| row(&shown[index], index, ring == Some(index), this.clone(), (secondary, border), cx)).collect();
+        let (shown, buttons, this) = (self.shown.clone(), self.buttons.clone(), cx.weak_entity());
+        let build = move |view: &View, window: &mut Window, cx: &mut App| {
+            buttons.borrow_mut().retain(|row, button| view.rows.contains(row) || button.is_focused(window));
+            view.rows.clone().map(|index| row(&shown[index], index, &button(&buttons, index, cx), this.clone(), (secondary, border), window, cx)).collect()
+        };
         let list = rows("rows", self.shown.len(), ROW, build);
         let empty = self.shown.is_empty().then(|| div().p(px(24.)).text_color(secondary).child(tr("This folder is empty.", cx)));
         let area = ScrollArea::plain("entries", ScrollbarAxis::Vertical)
             .name(format!("Entries of {}", self.file.path()))
             .role(Role::Table)
-            .focusable()
             .track_focus(&self.file.focus)
             .track_scroll(&self.scroll)
             .flex_1()
@@ -512,7 +534,7 @@ fn date(modified: Option<Modified>, cx: &App) -> String {
     date.map_or_else(|| "-".to_string(), |date| day(date, cx))
 }
 
-fn row(row: &Row, index: usize, ringed: bool, view: gpui_kit::WeakEntity<ArchiveView>, (secondary, border): (gpui_kit::Hsla, gpui_kit::Hsla), cx: &App) -> AnyElement {
+fn row(row: &Row, index: usize, button: &FocusHandle, view: gpui_kit::WeakEntity<ArchiveView>, (secondary, border): (gpui_kit::Hsla, gpui_kit::Hsla), window: &Window, cx: &App) -> AnyElement {
     let look = look(cx);
     let (over, primary) = (look.surface_muted, look.accent);
     let entry = &row.entry;
@@ -535,9 +557,9 @@ fn row(row: &Row, index: usize, ringed: bool, view: gpui_kit::WeakEntity<Archive
         .child(glyph)
         .child(div().truncate().child(label))
         .children(entry.encrypted.then(|| div().flex_none().text_color(secondary).child(tr("Encrypted", cx))))
-        .children(ringed.then(|| focus_ring(radius::SM, 0., -2., cx)));
+        .children(focus_visible(button, window).then(|| focus_ring(radius::SM, 0., -2., cx)));
     let name = if entry.link.is_none() {
-        name.role(Role::Button).aria_label(format!("{} {}", tr("Open", cx), entry.name)).cursor_default().hover(move |style| style.text_color(primary)).on_click(move |_, window, cx| {
+        name.role(Role::Button).track_focus(button).aria_label(format!("{} {}", tr("Open", cx), entry.name)).cursor_default().hover(move |style| style.text_color(primary)).on_click(move |_, window, cx| {
             let _ = view.update(cx, |view, cx| view.open(index, window, cx));
         })
     } else {
@@ -545,6 +567,8 @@ fn row(row: &Row, index: usize, ringed: bool, view: gpui_kit::WeakEntity<Archive
     };
     div()
         .id(index)
+        .role(Role::Row)
+        .aria_row_index(index + 2)
         .flex()
         .h(px(ROW))
         .items_center()
@@ -584,7 +608,7 @@ impl Render for ArchiveView {
             }
         };
         let head = self.head(listing, window, cx);
-        let list = self.entry.is_none().then(|| self.rows(window, cx));
+        let list = self.entry.is_none().then(|| self.rows(cx));
         let entry = self.entry.as_ref().map(|(name, opened)| {
             let content = match opened {
                 Opened::Loading(line) => waiting(tr(line, cx), cx),
@@ -629,6 +653,7 @@ mod tests {
         assert!(matches!(read("a.bin", b"a\0b"), Shown::Bytes(_)));
         assert!(matches!(read("a.txt", b"\xff\xfe"), Shown::Bytes(_)));
         // A picture that does not read shows what it is made of.
-        assert!(matches!(read("a.png", b"no picture"), Shown::Text { .. }));
+        let Shown::Broken(instead) = read("a.png", b"no picture") else { panic!("a picture nobody can read") };
+        assert!(matches!(*instead, Shown::Text { .. }));
     }
 }
