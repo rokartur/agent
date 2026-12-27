@@ -42,6 +42,36 @@ pub struct Fence {
     pub open: bool,
 }
 
+/// Where the blocks of a document stood in the last frame, for what scrolls to them or stands beside them.
+#[derive(Default)]
+pub struct Map {
+    /// In the window's coordinates.
+    pub boxes: Vec<Bounds<Pixels>>,
+    slugs: Vec<Option<SharedString>>,
+    /// How many footnotes are named up to the end of each block.
+    notes: Vec<usize>,
+}
+
+impl Map {
+    /// The block a link of the document itself leads to: `#heading`, or a footnote and the way back from it.
+    pub fn find(&self, href: &str) -> Option<usize> {
+        let name = percent_encoding::percent_decode_str(href.strip_prefix('#')?).decode_utf8().ok()?;
+        if name.starts_with("user-content-fn-") {
+            return self.boxes.len().checked_sub(1);
+        }
+        if let Some(note) = name.strip_prefix("user-content-fnref-") {
+            let note = note.split('-').next()?.parse().ok()?;
+            return self.notes.iter().position(|named| *named >= note);
+        }
+        self.slugs.iter().position(|slug| slug.as_deref() == Some(&*name))
+    }
+}
+
+pub type Places = Rc<std::cell::RefCell<Map>>;
+
+/// Draws an image in place of the kit's frame, from its address and its text.
+pub type DrawPicture = Rc<dyn Fn(&str, &str, &mut Window, &mut App) -> AnyElement>;
+
 /// Where the picture of an image's address comes from; None for one that must not load.
 pub type FindImage = Rc<dyn Fn(&str) -> Option<ImageSource>>;
 
@@ -66,11 +96,13 @@ pub struct Markdown {
     on_link: Option<OnLink>,
     fences: Option<DrawFence>,
     images: Option<FindImage>,
+    pictures: Option<DrawPicture>,
+    places: Option<Places>,
 }
 
 impl Markdown {
     pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Markdown {
-        Markdown { id: id.into(), text: text.into(), dress: Dress::Small, math: false, wrap: false, anchors: false, streaming: false, on_link: None, fences: None, images: None }
+        Markdown { id: id.into(), text: text.into(), dress: Dress::Small, math: false, wrap: false, anchors: false, streaming: false, on_link: None, fences: None, images: None, pictures: None, places: None }
     }
 
     /// `size="base"`.
@@ -111,6 +143,16 @@ impl Markdown {
 
     pub fn images(mut self, find: FindImage) -> Markdown {
         self.images = Some(find);
+        self
+    }
+
+    pub fn pictures(mut self, draw: DrawPicture) -> Markdown {
+        self.pictures = Some(draw);
+        self
+    }
+
+    pub fn places(mut self, places: &Places) -> Markdown {
+        self.places = Some(places.clone());
         self
     }
 }
@@ -286,6 +328,7 @@ struct Draw {
     on_link: Option<OnLink>,
     fences: Option<DrawFence>,
     images: Option<FindImage>,
+    pictures: Option<DrawPicture>,
     /// The block may still grow.
     grows: bool,
     /// Numbers the elements of one block.
@@ -601,6 +644,9 @@ impl Draw {
     }
 
     fn image(&mut self, src: &SharedString, alt: &SharedString, title: Option<&SharedString>, window: &mut Window, cx: &mut App) -> AnyElement {
+        if let Some(draw) = self.pictures.clone() {
+            return draw(src, alt, window, cx);
+        }
         let source = self.images.as_ref().map_or_else(|| image_source(src), |find| find(src));
         let caption = title.or(Some(alt)).filter(|caption| !caption.is_empty()).cloned();
         let look = look(cx);
@@ -637,7 +683,7 @@ impl Draw {
 }
 
 /// An image on the web, or one written into the text itself.
-fn image_source(src: &str) -> Option<ImageSource> {
+pub fn image_source(src: &str) -> Option<ImageSource> {
     if src.starts_with("http://") || src.starts_with("https://") {
         return Some(ImageSource::from(SharedString::from(src.to_owned())));
     }
@@ -753,6 +799,12 @@ impl RenderOnce for Markdown {
         let source = if self.streaming { SharedString::from(parse::complete(&self.text)) } else { self.text.clone() };
         let blocks: Vec<Rc<Node>> = state.update(cx, |read, _| {
             read.follow(&source, answer, self.math);
+            if let Some(places) = &self.places {
+                let mut map = places.borrow_mut();
+                map.boxes.resize(read.blocks.len(), Bounds::default());
+                map.slugs = read.blocks.iter().map(|(.., node)| if let Node::Heading { slug, .. } = &**node { Some(slug.clone()) } else { None }).collect();
+                map.notes = read.blocks.iter().map(|(_, after, _)| after.len()).collect();
+            }
             read.blocks.iter().map(|(.., node)| node.clone()).collect()
         });
         let look = look(cx);
@@ -769,16 +821,18 @@ impl RenderOnce for Markdown {
                 ..plain
             },
         };
-        let draw = Rc::new((self.anchors, self.wrap, self.on_link, self.fences, self.images));
+        let draw = Rc::new((self.anchors, self.wrap, self.on_link, self.fences, self.images, self.pictures));
         let gap = if answer { px(10.4) } else { px(12.) };
         let (dress, last) = (self.dress, blocks.len().checked_sub(1).filter(|_| self.streaming));
+        let places = self.places;
         let blocks = blocks.into_iter().enumerate().map(|(index, node)| {
             let (draw, body) = (draw.clone(), body.clone());
             Lazy {
                 id: ("block", index).into(),
+                place: places.clone().map(|places| (places, index)),
                 build: Some(Box::new(move |window, cx| {
-                    let (anchors, wrap, on_link, fences, images) = (*draw).clone();
-                    let mut draw = Draw { dress, body: body.clone(), anchors, wrap, on_link, fences, images, grows: last == Some(index), next: 0 };
+                    let (anchors, wrap, on_link, fences, images, pictures) = (*draw).clone();
+                    let mut draw = Draw { dress, body: body.clone(), anchors, wrap, on_link, fences, images, pictures, grows: last == Some(index), next: 0 };
                     let at = At { first: index == 0, ..At::default() };
                     let above = draw.above(&node, at);
                     div().min_w_0().w_full().when(above > 0., |block| block.pt(px(above))).child(draw.block(&node, at, &body, "\n\n", window, cx)).into_any_element()
@@ -791,9 +845,15 @@ impl RenderOnce for Markdown {
 
 type Build = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
+/// A block of a long document that is built only near the view, in the place of its last height until then.
+pub fn lazy(id: impl Into<ElementId>, build: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static) -> impl IntoElement {
+    Lazy { id: id.into(), place: None, build: Some(Box::new(build)) }
+}
+
 /// A block that is built only in view; out of it, a box of the height it had.
 struct Lazy {
     id: ElementId,
+    place: Option<(Places, usize)>,
     build: Option<Build>,
 }
 
@@ -832,6 +892,9 @@ impl Element for Lazy {
     }
 
     fn prepaint(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, block: &mut Option<AnyElement>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        if let Some((places, index)) = &self.place {
+            places.borrow_mut().boxes[*index] = bounds;
+        }
         let mut near = window.content_mask().bounds;
         near.origin.y -= NEAR;
         near.size.height += NEAR * 2.;

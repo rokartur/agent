@@ -146,7 +146,7 @@ impl Entry {
             (0..8).fold(value ^ u32::from(byte), |value, _| if value & 1 == 1 { value >> 1 ^ 0xedb8_8320 } else { value >> 1 })
         }
         let mut keys = [0x1234_5678_u32, 0x2345_6789, 0x3456_7890];
-        let mut turn = |keys: &mut [u32; 3], byte: u8| {
+        let turn = |keys: &mut [u32; 3], byte: u8| {
             keys[0] = crc(keys[0], byte);
             keys[1] = keys[1].wrapping_add(keys[0] & 0xff).wrapping_mul(134_775_813).wrapping_add(1);
             keys[2] = crc(keys[2], (keys[1] >> 24) as u8);

@@ -2,7 +2,7 @@
 //! `file-document-sheets.ts`). A formula shows its saved result; nothing is computed or fetched.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::kind::extension;
 use super::xml::{COMPLEX, Child, Element, INVALID, Reader, Refusal, positive, resolve};
@@ -57,7 +57,7 @@ pub enum Format {
 pub struct Sheet {
     pub name: String,
     /// Rows that repeat are one.
-    pub rows: Vec<Rc<Vec<String>>>,
+    pub rows: Vec<Arc<Vec<String>>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -408,8 +408,8 @@ fn office_sheets(reader: &Reader) -> Result<Document, Refusal> {
             return Err(COMPLEX);
         }
         let path = links.get(sheet.attribute("id")).ok_or(INVALID)?;
-        let mut rows: Vec<Rc<Vec<String>>> = Vec::new();
-        let blank = Rc::new(Vec::new());
+        let mut rows: Vec<Arc<Vec<String>>> = Vec::new();
+        let blank = Arc::new(Vec::new());
         reader.read_each(path, Some("row"), |entry| {
             let number = positive(entry.attribute("r"), rows.len() + 1, ROWS)?;
             if number <= rows.len() {
@@ -431,7 +431,7 @@ fn office_sheets(reader: &Reader) -> Result<Document, Refusal> {
                 row.resize(at, String::new());
                 row.push(value);
             }
-            rows.push(Rc::new(row));
+            rows.push(Arc::new(row));
             Ok(())
         })?;
         let name = Some(sheet.attribute("name")).filter(|name| !name.is_empty()).map_or_else(|| format!("Sheet {}", sheets.len() + 1), Into::into);
@@ -449,7 +449,7 @@ fn odf_value(cell: &Element) -> String {
     std::iter::once(text.as_str()).chain(saved).find(|text| !text.is_empty()).unwrap_or_default().to_string()
 }
 
-fn odf_table(reader: &Reader, table: &Element) -> Result<Vec<Rc<Vec<String>>>, Refusal> {
+fn odf_table(reader: &Reader, table: &Element) -> Result<Vec<Arc<Vec<String>>>, Refusal> {
     let mut rows = Vec::new();
     for source in table.descendants("table-row") {
         let repeat = positive(source.attribute("number-rows-repeated"), 1, ROWS)?;
@@ -467,7 +467,7 @@ fn odf_table(reader: &Reader, table: &Element) -> Result<Vec<Rc<Vec<String>>>, R
         if rows.len() + repeat > ROWS {
             return Err(COMPLEX);
         }
-        rows.resize(rows.len() + repeat, Rc::new(row));
+        rows.resize(rows.len() + repeat, Arc::new(row));
     }
     Ok(rows)
 }

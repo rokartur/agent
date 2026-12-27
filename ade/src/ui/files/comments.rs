@@ -69,6 +69,11 @@ impl Store {
     }
 }
 
+/// Draws `view` again when a comment changes, wherever it does.
+pub fn watch<V: 'static>(cx: &mut gpui_kit::Context<V>) -> gpui_kit::Subscription {
+    cx.observe_global::<Store>(|_, cx| cx.notify())
+}
+
 pub fn read(key: &Key, cx: &App) -> Vec<Comment> {
     cx.try_global::<Store>().and_then(|store| store.drafts.get(key)).cloned().unwrap_or_default()
 }

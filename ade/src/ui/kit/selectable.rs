@@ -47,11 +47,14 @@ pub struct Document {
 thread_local! {
     static OPEN: RefCell<Option<Rc<Entries>>> = const { RefCell::new(None) };
     static BEFORE: Cell<&'static str> = const { Cell::new("") };
+    /// A document with something drawn over its texts is on its way: it needs all of them.
+    static ALL: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Whether anything in the window is selected: text out of view must then be laid out too, or it could not be copied.
+/// Whether anything in the window is selected, or a search looks through the document: text out of view must then be laid
+/// out too, or it could not be copied or found.
 pub fn selecting(window: &mut Window, cx: &mut App) -> bool {
-    TextSelection::has_selection(window, cx)
+    ALL.get() || TextSelection::has_selection(window, cx)
 }
 
 /// A text's place in its document, kept from prepaint to paint.
@@ -123,12 +126,89 @@ pub fn whole(copied: SharedString, before: &'static str, color: Hsla, child: gpu
 
 /// Makes the texts inside `child` one document; inside another one they join it.
 pub fn selectable(id: impl Into<ElementId>, child: impl IntoElement) -> Selectable {
-    Selectable { id: id.into(), child: child.into_any_element() }
+    Selectable { id: id.into(), child: child.into_any_element(), over: None }
 }
 
 pub struct Selectable {
     id: ElementId,
     child: AnyElement,
+    over: Option<Over>,
+}
+
+type Over = Box<dyn FnOnce(&Texts, &mut Window, &mut App)>;
+
+impl Selectable {
+    /// Draws over the texts once they stand: what a search found, or the word a voice reads.
+    pub fn over(mut self, draw: impl FnOnce(&Texts, &mut Window, &mut App) + 'static) -> Selectable {
+        self.over = Some(Box::new(draw));
+        self
+    }
+}
+
+/// The texts of a document as they stand in the window.
+#[derive(Clone)]
+pub struct Texts(Rc<Entries>);
+
+impl Texts {
+    /// All of them as one, each after what parts it from the one before.
+    pub fn whole(&self) -> String {
+        self.each(|whole, text, _, _| whole.push_str(text))
+    }
+
+    fn each(&self, mut visit: impl FnMut(&mut String, &str, &TextLayout, Bounds<Pixels>)) -> String {
+        let mut whole = String::new();
+        for (before, entry) in self.0.0.borrow().iter() {
+            let Entry::Text { run, .. } = entry else { continue };
+            whole.push_str(before);
+            visit(&mut whole, run.text(), run.layout(), run.bounds());
+        }
+        whole
+    }
+
+    /// Where a part of the whole text stands, one box a line.
+    pub fn boxes(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {
+        let mut boxes = Vec::new();
+        self.each(|whole, text, layout, bounds| {
+            let at = whole.len();
+            whole.push_str(text);
+            if range.start < whole.len() && range.end > at {
+                boxes.extend(lines(layout, bounds, range.start.max(at) - at..range.end.min(whole.len()) - at));
+            }
+        });
+        boxes
+    }
+
+    /// The place in the whole text under a point.
+    pub fn index_at(&self, point: Point<Pixels>) -> Option<usize> {
+        let mut found = None;
+        self.each(|whole, text, layout, bounds| {
+            if found.is_none()
+                && bounds.contains(&point)
+                && let Ok(index) = layout.index_for_position(point)
+            {
+                found = Some(whole.len() + index.min(text.len()));
+            }
+            whole.push_str(text);
+        });
+        found
+    }
+}
+
+/// The boxes of a part of a text that may take several lines: to the end of each but the last.
+pub fn lines(layout: &TextLayout, bounds: Bounds<Pixels>, range: Range<usize>) -> Vec<Bounds<Pixels>> {
+    let (Some(from), Some(to)) = (layout.position_for_index(range.start), layout.position_for_index(range.end)) else { return Vec::new() };
+    let height = layout.line_height();
+    if to.y - from.y < height / 2. {
+        return vec![Bounds::from_corners(from, point(to.x, from.y + height))];
+    }
+    let mut boxes = vec![Bounds::from_corners(from, point(bounds.right(), from.y + height))];
+    if to.y - from.y > height * 1.5 {
+        boxes.push(Bounds::from_corners(point(bounds.left(), from.y + height), point(bounds.right(), to.y)));
+    }
+    if to.x > bounds.left() {
+        boxes.push(Bounds::from_corners(point(bounds.left(), to.y), point(to.x, to.y + height)));
+    }
+    boxes
 }
 
 impl Element for Selectable {
@@ -144,7 +224,10 @@ impl Element for Selectable {
     }
 
     fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
+        let before = ALL.replace(ALL.get() || self.over.is_some());
+        let layout = self.child.request_layout(window, cx);
+        ALL.set(before);
+        (layout, ())
     }
 
     fn prepaint(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Self::PrepaintState {
@@ -178,6 +261,9 @@ impl Element for Selectable {
             document.select(hitbox, bounds, window, cx);
         }
         self.child.paint(window, cx);
+        if let (Some((document, _)), Some(over)) = (state, self.over.take()) {
+            over(&Texts(document.entries.clone()), window, cx);
+        }
     }
 }
 

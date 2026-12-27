@@ -301,6 +301,7 @@ pub struct ScrollArea {
     name: Option<SharedString>,
     ground: Option<Hsla>,
     handle: Option<ScrollHandle>,
+    focus: Option<FocusHandle>,
     stop: bool,
     children: Vec<AnyElement>,
     style: StyleRefinement,
@@ -314,7 +315,7 @@ impl ScrollArea {
 
     /// `overflow: auto`, with the system's scrollbars and no fade.
     pub fn plain(id: impl Into<ElementId>, axis: ScrollbarAxis) -> ScrollArea {
-        ScrollArea { id: id.into(), axis, kind: Kind::System, name: None, ground: None, handle: None, stop: false, children: Vec::new(), style: StyleRefinement::default() }
+        ScrollArea { id: id.into(), axis, kind: Kind::System, name: None, ground: None, handle: None, focus: None, stop: false, children: Vec::new(), style: StyleRefinement::default() }
     }
 
     /// What it holds, for a screen reader.
@@ -332,6 +333,12 @@ impl ScrollArea {
     /// To scroll it from outside.
     pub fn track_scroll(mut self, handle: &ScrollHandle) -> ScrollArea {
         self.handle = Some(handle.clone());
+        self
+    }
+
+    /// To give it the keyboard from outside.
+    pub fn track_focus(mut self, focus: &FocusHandle) -> ScrollArea {
+        self.focus = Some(focus.clone());
         self
     }
 }
@@ -372,9 +379,9 @@ fn key_scroll(event: &KeyDownEvent, vertical: bool, at: f32, view: f32, most: f3
 
 impl RenderOnce for ScrollArea {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let ScrollArea { id, axis, kind, name, ground, handle, stop, children, style } = self;
+        let ScrollArea { id, axis, kind, name, ground, handle, focus, stop, children, style } = self;
         let handle = handle.unwrap_or_else(|| window.use_keyed_state(part(&id, "scroll"), cx, |_, _| ScrollHandle::new()).read(cx).clone());
-        let focus: FocusHandle = window.use_keyed_state(part(&id, "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
+        let focus = focus.unwrap_or_else(|| window.use_keyed_state(part(&id, "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone());
         // The kit's area cuts its own ring off.
         let ring = (kind == Kind::System && focus_visible(&focus, window)).then(|| focus_ring(radius::MD, 0., 1., cx));
         let (offset, most) = (handle.offset(), handle.max_offset());

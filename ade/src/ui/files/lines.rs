@@ -73,6 +73,11 @@ impl Source {
         }
     }
 
+    /// A line of a text; a table has none.
+    pub fn line_of(&self, row: usize) -> String {
+        if let Source::Lines(lines) = self { lines.line(row) } else { String::new() }
+    }
+
     pub fn truncated(&self) -> bool {
         match self {
             Source::Lines(lines) => lines.truncated,
