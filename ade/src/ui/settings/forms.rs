@@ -108,7 +108,7 @@ pub fn line(
         .flex()
         .items_center()
         .gap(px(8.))
-                // As wide as the page's own field for words.
+        // As wide as the page's own field for words.
         .child(div().min_w_0().w(px(182.)).child(Input::new(&input, line.name).invalid(!valid).disabled(line.disabled).w_full()))
         .child(Button::new("save").variant(Variant::Secondary).size_of(Size::Sm).label(line.button).name(line.says).disabled(!able).on_click(move |_, window, cx| save(typed.clone(), window, cx)))
         .into_any_element()

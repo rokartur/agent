@@ -18,7 +18,7 @@ use super::Place;
 pub use super::background_model::paused;
 use super::background_model::{INTERVALS, Interval, PAUSES, PROFILES, awake_line, awake_title, failure_delay, pause_line, report_line, skip_label, summary};
 use super::device::combo;
-use super::layout::{Group, Row, Section, follow, inert, press, problem};
+use super::layout::{Group, Row, Save, Section, follow, inert, press, problem};
 use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
@@ -284,10 +284,10 @@ fn interval_row(interval: &'static Interval, stored: u32, failures: usize, locke
         asked: Option<u32>,
         /// A value out of bounds was to be saved, until the field is typed in again.
         refused: bool,
-        save: Rc<dyn Fn(u32, &mut App)>,
+        save: Save<u32>,
         _typed: Subscription,
     }
-    let save: Rc<dyn Fn(u32, &mut App)> = Rc::new(save);
+    let save: Save<u32> = Rc::new(save);
     let typed = window.use_keyed_state(interval.id, cx, |window, cx| {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(stored.to_string()));
         let heard = cx.subscribe(&input, |this: &mut Typed, input, event: &InputEvent, cx| match event {
@@ -322,7 +322,15 @@ fn interval_row(interval: &'static Interval, stored: u32, failures: usize, locke
     let error = invalid.then(|| problem(interval.error(cx), cx));
     let title = tr(interval.title, cx);
     let border = look(cx).border;
-    let field = Input::new(&input, title.clone()).number(interval.range(), 1.).invalid(invalid).disabled(locked).w(px(80.)).px(px(8.)).rounded(radius::LG).border_color(border).bg(gpui_kit::transparent_black());
+    let field = Input::new(&input, title.clone())
+        .number(interval.range(), 1.)
+        .invalid(invalid)
+        .disabled(locked)
+        .w(px(80.))
+        .px(px(8.))
+        .rounded(radius::LG)
+        .border_color(border)
+        .bg(gpui_kit::transparent_black());
     // Escape puts the saved value back first; pressed again it closes the page.
     let field = div().flex_none().child(field).capture_action(move |_: &Escape, window, cx| {
         let kept = typed.read(cx).stored.to_string();

@@ -20,6 +20,9 @@ use crate::ui::kit::switch::Switch;
 use crate::ui::kit::textarea::{Textarea, TextareaState};
 use crate::ui::providers::parts::summary;
 
+/// What follows an answer.
+type Done = Box<dyn FnOnce(Value, &mut App)>;
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Generator {
     pub id: String,
@@ -132,7 +135,7 @@ fn entry(item: &Generator, window: &mut Window, cx: &mut App) -> AnyElement {
     let (busy, id) = (work.read(cx).busy, item.id.clone());
     let ask = {
         let (work, id) = (work.clone(), id.clone());
-        move |action: &'static str, done: Box<dyn FnOnce(Value, &mut App)>, cx: &mut App| command(&work, json!({"action": action, "id": id}), done, cx)
+        move |action: &'static str, done: Done, cx: &mut App| command(&work, json!({"action": action, "id": id}), done, cx)
     };
     let update = |shown: &Entity<Shown>, change: fn(&mut Shown), cx: &mut App| {
         shown.update(cx, |shown, cx| {

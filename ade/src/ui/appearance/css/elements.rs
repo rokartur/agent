@@ -4,7 +4,10 @@
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use gpui_kit::{AbsoluteLength, BackgroundPicture, BorderStyle, DefiniteLength, ElementOutline, Fill, FontFallbacks, FontStyle, FontWeight, PictureSize, StyleRefinement, linear_color_stop, linear_gradient, px, relative};
+use gpui_kit::{
+    AbsoluteLength, BackgroundPicture, BorderStyle, DefiniteLength, ElementOutline, Fill, FontFallbacks, FontStyle, FontWeight, PictureSize, StyleRefinement, linear_color_stop, linear_gradient, px,
+    relative,
+};
 
 use super::{MAX_BYTES, MAX_CHAIN, length};
 use crate::look::color::{self, Color};
@@ -188,9 +191,13 @@ fn width(word: &str) -> Option<AbsoluteLength> {
 fn drawn_line(value: &str) -> Option<(AbsoluteLength, Line, Option<Color>)> {
     let (mut wide, mut style, mut ink) = (None, None, None);
     for word in words(value) {
-        if style.is_none() && let Some(found) = line(&word.to_ascii_lowercase()) {
+        if style.is_none()
+            && let Some(found) = line(&word.to_ascii_lowercase())
+        {
             style = Some(found);
-        } else if wide.is_none() && let Some(found) = width(word) {
+        } else if wide.is_none()
+            && let Some(found) = width(word)
+        {
             wide = Some(found);
         } else if ink.is_none() {
             ink = Some(color_of(word)?);
