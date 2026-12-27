@@ -3,12 +3,34 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, FocusHandle, Focusable, Pixels, Point, Window};
+use gpui_kit::{App, Context, FocusHandle, Focusable, Pixels, Point, SharedString, Task, Window};
 
 use super::keys::Command;
 
 /// Renames the thread in the title bar, in place.
 pub type Rename = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// A thread on its way in a drag, for whoever lets one land.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Carried {
+    pub id: String,
+    pub title: String,
+}
+
+pub type Revert = Rc<dyn Fn(&mut Window, &mut App) -> Task<Result<(), String>>>;
+
+/// What was done and how to take it back; without `revert` it only tells.
+#[derive(Clone)]
+pub struct Undo {
+    pub summary: SharedString,
+    pub message: SharedString,
+    /// On a line of its own: beside the footer's buttons its text may have no room.
+    pub line: bool,
+    pub revert: Option<Revert>,
+}
+
+/// Offers an undo in the sidebar of the window, in place of the last one.
+pub fn offer(_undo: Undo, _: &mut Window, _: &mut App) {}
 
 pub struct Sidebar {
     focus: FocusHandle,

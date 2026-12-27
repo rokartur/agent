@@ -475,11 +475,17 @@ pub enum Step {
 
 /// Where an arrow key goes from `key`: up and down by rows, left and right along the faces.
 pub fn step_from(items: &[PanelItem], key: &str, to: Step) -> Option<String> {
-    let rows: Vec<Vec<String>> = items.iter().map(PanelItem::stops).filter(|row| !row.is_empty()).collect();
+    let rows: Vec<Vec<String>> = items.iter().map(PanelItem::stops).collect();
+    step_in(&rows.iter().map(Vec::as_slice).collect::<Vec<_>>(), key, to)
+}
+
+/// The same among the stops of the rows alone.
+pub fn step_in(rows: &[&[String]], key: &str, to: Step) -> Option<String> {
+    let rows: Vec<&[String]> = rows.iter().copied().filter(|row| !row.is_empty()).collect();
     let row = rows.iter().position(|stops| stops.iter().any(|stop| stop == key))?;
     let before = |at: usize| at.checked_sub(1);
     if matches!(to, Step::Left | Step::Right) {
-        let flat: Vec<&String> = rows.iter().flatten().collect();
+        let flat: Vec<&String> = rows.iter().copied().flatten().collect();
         let at = flat.iter().position(|stop| *stop == key)?;
         return flat.get(if to == Step::Left { before(at)? } else { at + 1 }).map(|stop| stop.to_string());
     }
