@@ -170,6 +170,25 @@ fn a_menu_is_walked_with_the_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_submenu_opens_when_one_move_comes_to_its_row_from_the_one_above(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let cx = with_menu(cx, &log);
+    let panels = |cx: &mut VisualTestContext| cx.update(|window, cx| open(window, cx).iter().map(|layer| layer.bounds.borrow().len()).collect::<Vec<_>>());
+    cx.simulate_keystrokes("down");
+    let top = cx.update(|window, cx| open(window, cx)[0].bounds.borrow()[0].top());
+    // Rename, Duplicate and Sort by, each 32 px high under 5 px of the panel.
+    let row = |row: f32| point(px(40.), top + px(5. + 32. * row + 16.));
+    cx.simulate_mouse_move(row(0.), None, Modifiers::default());
+    cx.simulate_mouse_move(row(1.), None, Modifiers::default());
+    cx.simulate_mouse_move(row(2.), None, Modifiers::default());
+    assert_eq!(panels(cx), [1]);
+    wait(cx, 100);
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert_eq!(panels(cx), [2]);
+}
+
+#[gpui_kit::test]
 fn an_entry_that_comes_late_leaves_the_chosen_row_chosen(cx: &mut TestAppContext) {
     let (log, late) = (Log::default(), Rc::new(Cell::new(false)));
     let (said, come) = (log.clone(), late.clone());
