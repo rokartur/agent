@@ -217,7 +217,7 @@ impl DiffReview {
     fn counts(&self, rolls: Option<SharedString>, added: usize, removed: usize, faint: f32, window: &mut Window, cx: &mut App) -> Stateful<Div> {
         let [more, less] = self.change_colors(cx);
         let mut count = |sign: &'static str, value: usize| match &rolls {
-            Some(id) => div().flex().child(sign).child(motion::wheels(ElementId::from((id.clone(), sign)), value as f64, &grouped(value), 12., 16., 1., Turning::Eased, window, cx)),
+            Some(id) => div().flex().child(sign).child(motion::wheels(ElementId::from((ElementId::from(id.clone()), sign)), value as f64, &grouped(value), 12., 16., 1., Turning::Eased, window, cx)),
             None => div().child(format!("{sign}{value}")),
         };
         let (added, removed) = (count("+", added), count("−", removed));
@@ -273,7 +273,7 @@ impl DiffReview {
         let (open, progress, width) = (self.is_open(&file), self.progress(&file), self.room.get());
         let decided = progress != Progress::Pending && !file.streaming;
         let name = format!("{} {}", if open { "Collapse" } else { "Expand" }, file.path);
-        let (sign, counts) = (fold((file.id.clone(), "fold").into(), name, open, window, cx), self.file_counts(&file, window, cx));
+        let (sign, counts) = (fold((ElementId::from(file.id.clone()), "fold").into(), name, open, window, cx), self.file_counts(&file, window, cx));
         let look = look(cx);
         let (folder, name) = file.path.rsplit_once('/').map_or(("", &*file.path), |(folder, name)| (&file.path[..folder.len() + 1], name));
         let title = mono(cx)
@@ -469,7 +469,7 @@ impl DiffReview {
             let shown = self.open.get(&hunk.id) == Some(&true);
             let (id, word) = (hunk.id.clone(), if shown { "Hide" } else { "Show" });
             let show = Self::click(cx, move |this, _, cx| this.set_open(&id, !shown, cx));
-            let sign = chevron((hunk.id.clone(), "fold"), "chevron-down", 16., shown, 0.5, window, cx);
+            let sign = chevron((ElementId::from(hunk.id.clone()), "fold"), "chevron-down", 16., shown, 0.5, window, cx);
             return actions
                 .child(
                     Button::new("show")
@@ -578,7 +578,7 @@ impl DiffReview {
         let title = if left.len() > 1 { format!("{} comments on {range}", left.len()) } else { format!("Comment on {range}") };
         let open = !self.folded.contains(&first.id);
         let (key, name) = (first.id.clone(), format!("{} {}", if open { "Collapse" } else { "Expand" }, title.to_lowercase()));
-        let high: Rc<Cell<Pixels>> = window.use_keyed_state((SharedString::from(first.id.clone()), "height"), cx, |_, _| Rc::default()).read(cx).clone();
+        let high: Rc<Cell<Pixels>> = window.use_keyed_state((ElementId::from(SharedString::from(first.id.clone())), "height"), cx, |_, _| Rc::default()).read(cx).clone();
         let last = high.clone();
         let toggle = Self::click(cx, move |this, _, cx| {
             let opens = this.folded.remove(&key);
@@ -591,7 +591,7 @@ impl DiffReview {
             this.list.remeasure();
             cx.notify();
         });
-        let sign = fold((SharedString::from(first.id.clone()), "fold").into(), name, open, window, cx);
+        let sign = fold((ElementId::from(SharedString::from(first.id.clone())), "fold").into(), name, open, window, cx);
         let look = look(cx);
         let metrics = self.metrics(&block, &(0..0), cx);
         let head = text(div(), 400, 12., 16.)
@@ -766,7 +766,7 @@ impl DiffReview {
                         cx.notify();
                     });
                     let muted = look.text_muted;
-                    let sign = chevron((SharedString::from(path.clone()), "fold"), "chevron-down", 14., !open, -0.25, window, cx);
+                    let sign = chevron((ElementId::from(SharedString::from(path.clone())), "fold"), "chevron-down", 14., !open, -0.25, window, cx);
                     let row = row(format!("folder:{path}").into(), name.clone().into(), 6., None)
                         .child(sign.flex_none().text_color(muted))
                         .child(icon(if open { "folder-open" } else { "folder" }, 16.).flex_none().text_color(muted))
