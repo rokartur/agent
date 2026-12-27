@@ -69,9 +69,13 @@ impl Page {
         // A page is as large as the interface around it, and so are its pixels.
         let fit = self.metrics.map_or(1., |metrics| metrics.scale);
         let drawn = fit * f64::from(crate::look::scale(cx));
-        self.engine.zoom.set(self.zoom);
-        self.engine.fit.set(fit);
-        self.engine.drawn.set(drawn);
+        // WebView2 counts what its protocol says in the page's own pixels by itself.
+        #[cfg(not(windows))]
+        {
+            self.engine.zoom.set(self.zoom);
+            self.engine.fit.set(fit);
+            self.engine.drawn.set(drawn);
+        }
         // The page's own size is what its view's counts at the zoom, cut off: a hair less keeps a whole one whole.
         let zoom = self.zoom * drawn;
         said(self.view.read(cx).set_zoom(if self.metrics.is_some() && zoom != 1. { zoom * (1. - 1e-6) } else { zoom }));

@@ -97,8 +97,6 @@ pub struct Engine {
     offered: Cell<bool>,
     dialog: RefCell<Option<Dialog>>,
     _receivers: RefCell<Vec<ICoreWebView2DevToolsProtocolEventReceiver>>,
-    pub zoom: Cell<f64>,
-    pub drawn: Cell<f64>,
 }
 
 /// A text WebView2 gives by a pointer it leaves to the caller.
@@ -122,8 +120,6 @@ pub fn engine(view: &wry::WebView, allows: Allows, heard: Listener, _: AsyncApp,
         offered: Cell::new(false),
         dialog: RefCell::default(),
         _receivers: RefCell::default(),
-        zoom: Cell::new(1.),
-        drawn: Cell::new(1.),
     });
     engine.follow().map_err(|error| error.message())?;
     Ok(engine)

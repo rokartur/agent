@@ -102,6 +102,7 @@ impl Form {
         self.app.state::<Mutex<Store>>().lock().unwrap().session("s").unwrap().draft
     }
 
+    #[cfg(unix)]
     fn announced(&self, cx: &mut VisualTestContext) -> String {
         self.composer.read_with(cx, |composer, _| composer.said.to_string())
     }
@@ -147,6 +148,33 @@ fn a_private_drafts_picture_comes_back_from_the_hosts_memory(cx: &mut TestAppCon
     assert_eq!((file.sized.name.as_str(), file.sized.size), ("pears.png", picture.len() as u64));
     assert!(file.path().unwrap().starts_with("memory://"));
     assert!(cx.update(|_, cx| super::super::file_card::picture(&file.sized, &file.source, cx)).is_some());
+}
+
+struct Measured {
+    picture: gpui_kit::ImageSource,
+    width: Option<i32>,
+}
+
+impl Render for Measured {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.width = super::super::file_card::natural_width(&self.picture, window, cx);
+        div()
+    }
+}
+
+#[gpui_kit::test]
+fn an_avif_beside_the_message_shows_its_picture(cx: &mut TestAppContext) {
+    let avif = include_bytes!("../../../tests/fixtures/fields.avif");
+    let (_form, cx) = open("Look", cx);
+    let sized = Sized { name: "fields.avif".into(), size: avif.len() as u64, kind: "image/avif".into() };
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fields.avif");
+    for source in [Source::Bytes(avif[..].into()), Source::Disk(file.into()), Source::Draft(file.into())] {
+        let picture = cx.update(|_, cx| super::super::file_card::picture(&sized, &source, cx)).unwrap();
+        // A picture is asked for while a view is drawn, and that view is drawn again once the picture is there.
+        let measured = cx.update(|window, cx| window.replace_root(cx, |_, _| Measured { picture, width: None }));
+        cx.run_until_parked();
+        assert_eq!(measured.read_with(cx, |measured, _| measured.width), Some(64));
+    }
 }
 
 #[gpui_kit::test]

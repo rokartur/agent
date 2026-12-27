@@ -20,8 +20,8 @@ if [[ -z "${ADE_KEEP:-}" ]]; then
   ssh studio "rm -rf $runs; cp -cR offload.noindex/ade-gpui-runs/trunk-$(cat /tmp/ade-gpui-train/built) $runs" 2> /dev/null || { echo "the app could not be copied on the Studio, run it again"; exit 1; }
 fi
 rsync -a --delete --exclude node_modules --exclude look/.out --exclude /dist ade/web/ "studio:$runs/ade/web/" 2> /dev/null
-# One range of ports for each checkout: 62 of them from here.
-port=$((20000 + $(cksum <<< "$top" | cut -d' ' -f1) % 140 * 64))
+# One range of ports for each checkout and log: 62 of them from here.
+port=$((20000 + $(cksum <<< "$top${ADE_LOG:-}" | cut -d' ' -f1) % 140 * 64))
 # Six suites at once: under more, the tests' own waits run out.
 slot=
 until [[ -n "$slot" ]]; do
@@ -49,7 +49,7 @@ if [[ -n "${ADE_PACKAGE:-}" ]]; then
   [[ \$ADE_APP -nt ../target/debug/ade ]] || (cd .. && scripts/package.sh) || exit 1
   [[ \$ADE_TEST_NATIVE_MENU -nt e2e/desktop-native.swift ]] || swiftc e2e/desktop-native.swift -o "\$ADE_TEST_NATIVE_MENU" || exit 1
 fi
-bunx playwright test --reporter=list --output=../target/e2e-results $1
+bunx playwright test --reporter=list --output=../target/e2e-results/${ADE_LOG:-e2e} $1
 REMOTE
 status=$?
 sed $'s/\x1b\\[[0-9;]*m//g' "$log" | grep -vE "mux_client|^ +(at |[0-9]* \||> [0-9]+ \||\|)|ApplePersistence" | tail -${ADE_TAIL:-120} | cut -c1-240

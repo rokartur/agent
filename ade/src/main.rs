@@ -12,6 +12,8 @@ mod clipboard;
 #[cfg(feature = "driver")]
 mod e2e;
 mod highlight;
+#[cfg(not(target_os = "macos"))]
+mod hiding;
 mod host;
 mod i18n;
 mod live;
@@ -189,9 +191,14 @@ fn open_main(show: bool, cx: &mut App) {
         return;
     }
     let options = WindowOptions { show, focus: show, ..window_options(cx) };
-    gpui_kit::open_window(options, cx, |window, cx| {
+    gpui_kit::open_window(options, cx, move |window, cx| {
         look::install(ui::appearance::choice(cx), window, cx);
         host::opened("main", window, cx);
+        // gpui shows every window it opens on X11.
+        #[cfg(target_os = "linux")]
+        if !show {
+            hiding::hide(window);
+        }
         cx.new(|cx| ui::onboarding::FirstRun::new(window, cx))
     })
     .detach_and_log_err(cx);
