@@ -234,7 +234,7 @@ mod tests {
     }
 
     fn typed(name: &str) -> Keystroke {
-        let key = Keystroke::parse(name).unwrap();
+        let key = Keystroke::parse_with_os(name, gpui_kit::OperatingSystem::Mac).unwrap();
         if key.key.chars().count() == 1 && !key.modifiers.control && !key.modifiers.platform { Keystroke { key_char: Some(key.key.clone()), ..key } } else { key }
     }
 

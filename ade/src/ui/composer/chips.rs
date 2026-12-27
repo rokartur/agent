@@ -17,7 +17,7 @@ use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::tooltip::tip;
-use crate::ui::kit::{focus_ring, focus_visible};
+use crate::ui::kit::{focus_ring, focus_visible, part};
 
 pub type Act<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
 
@@ -69,10 +69,10 @@ fn shell(id: impl Into<ElementId>, most: f32, cx: &App) -> Stateful<Div> {
 }
 
 /// The words of a chip; a button when they lead somewhere.
-fn face(children: Vec<AnyElement>, open: Option<(SharedString, Rc<dyn Fn(&mut Window, &mut App)>)>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn face(chip: &ElementId, children: Vec<AnyElement>, open: Option<(SharedString, Rc<dyn Fn(&mut Window, &mut App)>)>, window: &mut Window, cx: &mut App) -> AnyElement {
     let face = div().flex().min_w_0().items_center().gap(px(4.)).children(children);
     let Some((name, open)) = open else { return face.into_any_element() };
-    let focus = window.use_keyed_state("face", cx, |_, cx| cx.focus_handle()).read(cx).clone();
+    let focus = window.use_keyed_state(part(chip, "face"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
     let ring = focus_visible(&focus, window).then(|| focus_ring(radius::SM, 0., 1., cx));
     let foreground = look(cx).foreground;
     face.id("open")
@@ -88,8 +88,9 @@ fn face(children: Vec<AnyElement>, open: Option<(SharedString, Rc<dyn Fn(&mut Wi
 }
 
 /// A small round button in a chip; the last one stands closer to the edge.
-fn tool(id: &'static str, glyph: &'static str, name: SharedString, title: Option<SharedString>, last: bool, act: Rc<dyn Fn(&mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
-    let focus = window.use_keyed_state(id, cx, |_, cx| cx.focus_handle()).read(cx).clone();
+fn tool(chip: &ElementId, id: &'static str, glyph: &'static str, name: SharedString, title: Option<SharedString>, last: bool, act: Rc<dyn Fn(&mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
+    let id = part(chip, id);
+    let focus = window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone();
     let ring = focus_visible(&focus, window).then(|| focus_ring(px(8.), 0., 1., cx));
     let look = look(cx);
     let (back, foreground) = (look.surface_muted, look.foreground);
@@ -155,7 +156,7 @@ impl RenderOnce for MentionChip {
             let act: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |window, cx| open(&chip, window, cx));
             (named("Open {kind} {label}", cx), act)
         });
-        let face = face(vec![div().flex_none().child(icon(kind.icon(), 14.)).into_any_element(), div().min_w_0().truncate().child(label.clone()).into_any_element()], open, window, cx);
+        let face = face(&self.id, vec![div().flex_none().child(icon(kind.icon(), 14.)).into_any_element(), div().min_w_0().truncate().child(label.clone()).into_any_element()], open, window, cx);
         let remove = self.remove.map(|remove| {
             let chip = chip.clone();
             tool(&self.id, "remove", "close", named("Remove {kind} {label}", cx), None, true, Rc::new(move |window, cx| remove(&chip, window, cx)), window, cx)
@@ -201,12 +202,12 @@ pub fn prompt_text(prompt: &str, known: &Known, open: Option<Act<Chip>>) -> Vec<
     for (at, part) in prompt_parts(prompt, known.projects.as_ref()).into_iter().enumerate() {
         let written = match part {
             Part::Text(written) => written,
-            Part::Mention(mention) => match chip_of(mention.kind, &mention.text, &mention.value, known) {
+            Part::Mention { kind, text, value } => match chip_of(kind, &text, &value, known) {
                 Some(chip) => {
                     found.push(MentionChip::new(("mention", at), chip).on_open(open.clone()).into_any_element());
                     continue;
                 }
-                None => mention.text,
+                None => text,
             },
         };
         found.push(div().min_w_0().child(SharedString::from(written)).into_any_element());
@@ -235,6 +236,7 @@ struct CitationChip {
 impl RenderOnce for CitationChip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let quote = Rc::new(self.quote);
+        let id = ElementId::from(("quote", quote.range.start));
         let reply = quote.source.reply;
         let label = SharedString::from(quote.label.clone());
         let doing = |act: &Act<Quote>| -> Rc<dyn Fn(&mut Window, &mut App)> {
@@ -249,16 +251,16 @@ impl RenderOnce for CitationChip {
         }
         words.push(div().min_w_0().truncate().child(label.clone()).into_any_element());
         let open = self.opens.then(|| (named(if reply { "Go to the response this replies to: {label}" } else { "View cited assistant text: {label}" }, cx), doing(&self.acts.open)));
-        let face = face(words, open, window, cx);
+        let face = face(&id, words, open, window, cx);
         // A reply is answered by the message itself: only a citation takes a comment.
         let comment = (!reply).then(|| {
             let what = if quote.commented { "Edit citation comment" } else { "Add comment to citation" };
             let title = tr(what, cx);
-            tool("comment", "pencil", format!("{title}: {label}").into(), Some(title), false, doing(&self.acts.comment), window, cx)
+            tool(&id, "comment", "pencil", format!("{title}: {label}").into(), Some(title), false, doing(&self.acts.comment), window, cx)
         });
         let (name, title) = if reply { (tr("Cancel reply", cx), tr("Cancel reply", cx)) } else { (named("Remove citation: {label}", cx), tr("Remove citation", cx)) };
-        let remove = tool("remove", "close", name, Some(title), true, doing(&self.acts.remove), window, cx);
-        shell(("quote", quote.range.start), 288., cx).child(face).children(comment).child(remove)
+        let remove = tool(&id, "remove", "close", name, Some(title), true, doing(&self.acts.remove), window, cx);
+        shell(id, 288., cx).child(face).children(comment).child(remove)
     }
 }
 
@@ -298,7 +300,7 @@ pub fn terminal_row(draft: &str, remove: Act<Range<usize>>, window: &mut Window,
         let label = SharedString::from(label.to_string());
         let (remove, at) = (remove.clone(), block.start);
         let name = tr_with("Remove {label}", &[("label", &label)], cx);
-        let close = window.with_id(("terminal", at), |window| tool("remove", "close", name, None, true, Rc::new(move |window, cx| remove(&block, window, cx)), window, cx));
+        let close = tool(&ElementId::from(("terminal", at)), "remove", "close", name, None, true, Rc::new(move |window, cx| remove(&block, window, cx)), window, cx);
         chips.push(shell(("terminal", at), 288., cx).child(div().flex_none().child(icon("square-terminal", 14.))).child(div().min_w_0().truncate().child(label)).child(close).into_any_element());
     }
     (!chips.is_empty()).then(|| row("terminals", tr("Terminal output", cx), chips))

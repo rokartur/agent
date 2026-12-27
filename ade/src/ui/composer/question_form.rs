@@ -538,7 +538,7 @@ impl QuestionForm {
         };
         let Some(digit) = digit.filter(|digit| (1..=self.digits(cx)).contains(digit)) else { return false };
         // A held key picks once.
-        if !held(cx) {
+        if !keys::held(cx) {
             match (self.options.get(digit - 1), &self.field) {
                 (Some(_), _) => self.choose(digit - 1, window, cx),
                 (None, Some((_, field, _))) => field.focus(cx).focus(window, cx),
@@ -553,13 +553,13 @@ impl QuestionForm {
         let (key, modifiers) = (stroke.key.as_str(), stroke.modifiers);
         let backs_out = MAC && key == "c" && modifiers.control && !modifiers.platform && !modifiers.alt && !modifiers.shift;
         if key == "escape" || backs_out {
-            if !held(cx) {
+            if !keys::held(cx) {
                 self.finish(cancel(), NOT_DISMISSED, cx);
             }
             return true;
         }
         if MAC && self.custom(cx) && key == "v" && modifiers.control && !modifiers.platform && !modifiers.alt {
-            if !held(cx) && !self.paste(cx) {
+            if !keys::held(cx) && !self.paste(cx) {
                 self.failure = Some("Could not paste the image. Check clipboard access and try again.".into());
                 cx.notify();
             }
@@ -596,7 +596,7 @@ impl QuestionForm {
             _ if modifiers.control => return false,
             // A held Enter or Space would answer the next question with the option that lands under the focus.
             "enter" | "space" => {
-                if held(cx) {
+                if keys::held(cx) {
                     return true;
                 }
                 // Shows an option that was scrolled away first, so nobody picks one they do not see.
@@ -643,7 +643,7 @@ impl QuestionForm {
         }
         if key == "enter" {
             let sends = !modifiers.shift && !modifiers.alt && (!lines || self.enter_sends || modifiers.platform || modifiers.control);
-            if sends && !held(cx) {
+            if sends && !keys::held(cx) {
                 let missing = self.question(cx).is_none_or(|question| question.missing(&self.draft(question, cx)));
                 if !missing {
                     self.advance(false, window, cx);
@@ -812,10 +812,10 @@ impl QuestionForm {
     }
 
     fn panel(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let answers = self.answers.read(cx);
-        let (index, reviewing, in_text) = (answers.index, self.reviewing(cx), self.in_text(window, cx));
+        let index = self.answers.read(cx).index;
+        let (reviewing, in_text) = (self.reviewing(cx), self.in_text(window, cx));
         let question = self.question(cx).cloned();
-        let tokens = look(cx);
+        let tokens = look(cx).tokens.clone();
         let (body, secondary) = (fade(tokens.foreground, 0.85), tokens.text_secondary);
         let mut rows: Vec<AnyElement> = Vec::new();
         let context = &self.asked.context;
@@ -831,10 +831,11 @@ impl QuestionForm {
             rows.push(text(div(), 400, 14., 20.).id("heading").track_focus(&self.heading).pt(px(2.)).text_color(body).child("Review your answers").into_any_element());
             let list = self.asked.questions.iter().enumerate().map(|(at, question)| {
                 let summary = question.summary(&self.draft(question, cx));
-                let said: Vec<String> = Some(summary).filter(|summary| !summary.is_empty()).into_iter().chain(answers.files_of(at).map(|file| file.sized.name.clone())).collect();
+                let said: Vec<String> = Some(summary).filter(|summary| !summary.is_empty()).into_iter().chain(self.answers.read(cx).files_of(at).map(|file| file.sized.name.clone())).collect();
                 let said = if said.is_empty() { "Not answered".to_string() } else { said.join(", ") };
                 div().child(text(div(), 400, 12., 16.).text_color(secondary).child(question.header.clone())).child(text(div(), 400, 14., 20.).text_color(body).child(said))
             });
+            let list: Vec<_> = list.collect();
             rows.push(div().flex().flex_col().gap(px(6.)).mt(px(6.)).mb(px(6.)).children(list).into_any_element());
             for (at, label) in ["Submit answers", "Cancel"].into_iter().enumerate() {
                 rows.push(self.option(at, label.into(), None, text(div(), 500, 14., 20.).child(label), in_text, window, cx));
@@ -846,7 +847,7 @@ impl QuestionForm {
         }
         if let Some(question) = question.as_ref().filter(|question| self.answerable() && !question.choices.is_empty()) {
             let draft = self.draft(question, cx);
-            let (muted, mono) = (tokens.surface_muted, tokens.mono.clone());
+            let (muted, mono) = (tokens.surface_muted, look(cx).mono.clone());
             rows.push(div().h(px(6.)).into_any_element());
             for (at, choice) in question.choices.iter().enumerate() {
                 let content = div()

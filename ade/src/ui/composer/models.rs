@@ -201,7 +201,7 @@ mod tests {
     use super::*;
 
     fn choice(value: &str, description: &str) -> Choice {
-        Choice { value: value.into(), name: String::new(), description: description.into() }
+        Choice { value: value.into(), name: String::new(), description: description.into(), audio_input: None }
     }
 
     fn option(category: &str, current: &str, values: &[&str]) -> ConfigOption {

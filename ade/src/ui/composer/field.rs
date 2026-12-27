@@ -17,7 +17,7 @@ use gpui_kit::component::input::{self, InputEvent, TextDecoration, TextareaState
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, FontFeatures, HighlightStyle, Hsla, Keystroke, MouseButton, Pixels, Role, ScrollDelta,
-    ScrollWheelEvent, SharedString, StrikethroughStyle, Subscription, UnderlineStyle, Window, canvas, div, fill, point, px, size,
+    ScrollEvent, SharedString, StrikethroughStyle, Subscription, UnderlineStyle, Window, canvas, div, fill, point, px, size,
 };
 
 use super::attachments::{Sized, Source};
@@ -636,7 +636,7 @@ impl Field {
         self.state.update(cx, |state, cx| state.set_decorations(decorations, cx));
     }
 
-    fn wheel(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Field>) -> bool {
+    fn wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Field>) -> bool {
         let (Some(lines), ScrollDelta::Lines(delta)) = (self.around.scroll_lines, event.delta) else { return false };
         if delta.y == 0. || event.modifiers.control || event.modifiers.shift {
             return false;
@@ -686,12 +686,12 @@ fn shape(part: &str, window: &Window) -> gpui_kit::ShapedLine {
 
 /// Kerning and ligatures are off, as in the web, whose layer cuts its runs where a style starts.
 fn even() -> FontFeatures {
-    FontFeatures::new([*b"kern", *b"liga", *b"clig", *b"calt"].map(|tag| (gpui_kit::FontFeatureTag::new(tag), 0)))
+    FontFeatures::new([*b"kern", *b"liga", *b"clig", *b"calt"].into_iter().filter_map(gpui_kit::FontFeatureTag::new).map(|tag| (tag, 0)))
 }
 
 impl Render for Field {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = look(cx);
+        let (accent, mono, font, look) = (look(cx).system_accent, look(cx).mono.clone(), look(cx).composer.clone(), look(cx).tokens.clone());
         let (value, selection) = self.text(cx);
         let ghost = self.ghost(cx);
         let rich = self.around.rich && limits::units(&value) <= HIGHLIGHT_LIMIT;
@@ -705,7 +705,7 @@ impl Render for Field {
         let grounds = {
             let (state, marks, value) = (self.state.clone(), self.marks.clone(), value.clone());
             let code = fade(look.foreground, 0.09);
-            let mention = fade(look.system_accent, 0.16);
+            let mention = fade(accent, 0.16);
             canvas(
                 |_, _, _| {},
                 move |bounds, _, window, cx| {
@@ -750,7 +750,7 @@ impl Render for Field {
         let wheel = canvas(
             |bounds, window, _| window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal),
             move |_, hitbox, window, _| {
-                window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture && hitbox.is_hovered(window) && this.update(cx, |field, cx| field.wheel(event, cx)).unwrap_or(false) {
                         cx.stop_propagation();
                     }
@@ -810,7 +810,7 @@ impl Render for Field {
             .w_full()
             .min_w_0()
             .key_context(context)
-            .font(look.composer.clone())
+            .font(font)
             .when(rich, |editor| editor.font_features(even()))
             .text_size(px(14.))
             .line_height(LINE)
@@ -853,7 +853,7 @@ impl Render for Field {
         let preview = paste.filter(|_| window.viewport_size().height > px(480.)).map(|paste| paste_preview(&paste, cx));
         let mode = self.around.vim.then(|| {
             let mode = if self.vim.normal { "-- NORMAL --" } else { "-- INSERT --" };
-            text(div(), 500, 11., 16.).id("vim").font(look.mono.clone()).pt(px(2.)).px(px(4.)).text_color(look.text_muted).role(Role::Status).aria_label(tr("Vim mode", cx)).child(mode)
+            text(div(), 500, 11., 16.).id("vim").font(mono).pt(px(2.)).px(px(4.)).text_color(look.text_muted).role(Role::Status).aria_label(tr("Vim mode", cx)).child(mode)
         });
         div().flex().flex_col().w_full().min_w_0().children(preview).child(editor).children(mode)
     }

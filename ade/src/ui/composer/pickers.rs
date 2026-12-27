@@ -206,7 +206,7 @@ impl Pickers {
     /// Mod+Shift+A steps the permission mode, though its button may be folded away.
     pub fn key(&mut self, stroke: &Keystroke, cx: &mut Context<Self>) -> bool {
         let held = stroke.modifiers;
-        stroke.key == "a" && held.shift && held.secondary() && !held.alt && held.number_of_modifiers() == 2 && self.step("mode", true, cx).is_some()
+        stroke.key == "a" && held.shift && held.secondary(cx) && !held.alt && held.number_of_modifiers() == 2 && self.step("mode", true, cx).is_some()
     }
 
     fn star(&mut self, value: &str, cx: &mut Context<Self>) {
@@ -485,7 +485,7 @@ impl Pickers {
         }
         let key = stroke.key.as_str();
         let acts = self.acts(cx);
-        if listed && key == "d" && held.secondary() && held.number_of_modifiers() == 1 {
+        if listed && key == "d" && held.secondary(cx) && held.number_of_modifiers() == 1 {
             let model = panel.at.and_then(|at| acts.get(at)).and_then(|act| match act {
                 Act::Model(value) | Act::Star(value) | Act::Manage(value) => Some(value.clone()),
                 _ => None,
@@ -1023,9 +1023,9 @@ impl Pickers {
                     if as_bars {
                         words = words.children(bars(&levels, value));
                     }
-                    Item::new(name.clone())
-                        .checked(*checked)
-                        .when(!more.is_empty(), |item| item.py(px(6.)))
+                    let item = Item::new(name.clone()).checked(*checked);
+                    let item = if more.is_empty() { item } else { item.py(px(6.)) };
+                    item
                         .child(words.child(two_lines(name.clone(), more.clone(), cx)))
                         .on_select(move |_, cx| this.update(cx, |this, cx| this.choose(&option, &picked, cx)))
                 })

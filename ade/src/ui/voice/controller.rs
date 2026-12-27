@@ -878,7 +878,7 @@ pub mod tests {
         let ask = |cx: &mut TestAppContext| {
             let answer = cx.update(|cx| Voice::may_start(&voice, owner, cx));
             cx.run_until_parked();
-            cx.executor().block_test(answer)
+            ade_host::shell::task::block_on(answer)
         };
         assert_eq!(ask(cx), Ok(()));
         begin(&voice, other, DictationMode::Transcribe, cx);

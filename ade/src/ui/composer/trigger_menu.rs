@@ -136,7 +136,7 @@ fn keep<T: 'static>(held: Held<T>, menu: &mut Context<TriggerMenu>) -> Kept<T> {
 }
 
 /// Reads `slot` when nobody has, and again when what it has is old.
-fn read<T: 'static>(slot: &mut Option<Kept<T>>, ask: impl FnOnce(&mut App) -> Held<T>, cx: &mut Context<TriggerMenu>) {
+fn read<T: Send + 'static>(slot: &mut Option<Kept<T>>, ask: impl FnOnce(&mut App) -> Held<T>, cx: &mut Context<TriggerMenu>) {
     match slot {
         None => *slot = Some(keep(ask(cx), cx)),
         Some(kept) if kept.at.elapsed() > FRESH => {
@@ -157,10 +157,11 @@ fn failure<T>(slot: &Option<Kept<T>>, cx: &App) -> Option<SharedString> {
 
 impl TriggerMenu {
     pub fn new(session: &str, field: &Entity<Field>, cx: &mut Context<TriggerMenu>) -> TriggerMenu {
+        let (sessions, projects) = ((*data::sessions(cx)).clone(), (*data::projects(cx)).clone());
         let mut heard = vec![cx.observe(field, |this, _, cx| this.refresh(cx))];
         // Listed for every composer of the window anyway, so they are kept here from the start.
-        heard.push(cx.observe(&*data::sessions(cx), |this, _, cx| this.refresh(cx)));
-        heard.push(cx.observe(&*data::projects(cx), |this, _, cx| this.refresh(cx)));
+        heard.push(cx.observe(&sessions, |this, _, cx| this.refresh(cx)));
+        heard.push(cx.observe(&projects, |this, _, cx| this.refresh(cx)));
         TriggerMenu {
             session: session.into(),
             field: field.clone(),

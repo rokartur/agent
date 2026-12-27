@@ -153,7 +153,7 @@ mod tests {
     const LONG: &str = "one\ntwo\nthree\nfour";
 
     fn press(key: &str) -> Keystroke {
-        Keystroke::parse(key).unwrap()
+        Keystroke::parse_with_os(key, gpui_kit::OperatingSystem::Mac).unwrap()
     }
 
     fn option(letter: &str, types: &str) -> Keystroke {

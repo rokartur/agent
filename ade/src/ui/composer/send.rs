@@ -295,7 +295,7 @@ mod tests {
     const IDLE: EnterState = EnterState { shortcut: SendShortcut::Enter, prompt: "hi", working: false, pristine: false, queued: 0, live: false };
 
     fn on(mac: bool, key: &str, state: EnterState) -> Option<Enter> {
-        pressed(&Keystroke::parse(key).unwrap(), &state, mac)
+        pressed(&Keystroke::parse_with_os(key, gpui_kit::OperatingSystem::Mac).unwrap(), &state, mac)
     }
 
     #[test]
@@ -344,7 +344,7 @@ mod tests {
 
     #[test]
     fn a_held_chord_sends_once() {
-        let key = |name: &str| Keystroke::parse(name).unwrap();
+        let key = |name: &str| Keystroke::parse_with_os(name, gpui_kit::OperatingSystem::Mac).unwrap();
         assert_eq!(enter(&key("enter"), true, &IDLE), Some(Enter::Swallow));
         assert_eq!(enter(&key("shift-enter"), true, &IDLE), Some(Enter::Newline));
         assert_eq!(enter(&key("ctrl-j"), false, &IDLE), Some(Enter::Newline));

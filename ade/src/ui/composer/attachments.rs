@@ -44,7 +44,8 @@ pub enum Source {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Upload {
-    Running,
+    /// How much of a large file is with the host, in percent; None for one that goes in one piece.
+    Running(Option<u8>),
     /// What `send_prompt` and the stored draft name it by: a path of the store, or a handle of a private session.
     Done(String),
     Failed(SharedString),
@@ -261,7 +262,7 @@ mod tests {
     }
 
     fn file(id: u64, name: &str) -> Attachment {
-        Attachment { id, sized: sized(name, 1), source: Source::Bytes(Arc::from([])), upload: Upload::Running }
+        Attachment { id, sized: sized(name, 1), source: Source::Bytes(Arc::from([])), upload: Upload::Running(None) }
     }
 
     #[test]

@@ -110,7 +110,7 @@ mod tests {
     }
 
     fn press(key: &str) -> Keystroke {
-        Keystroke::parse(key).unwrap()
+        Keystroke::parse_with_os(key, gpui_kit::OperatingSystem::Mac).unwrap()
     }
 
     /// The texts that `count` steps show from an empty composer.
