@@ -425,7 +425,15 @@ test("DIFF-03: switching Unified to Split retains the visible location in a long
   await page.mouse.move(rect.x - 560, rect.y + 100, { steps: 10 });
   await page.mouse.up();
   const target = diff.getByText("after 122", { exact: true });
-  await target.evaluate((element) => element.scrollIntoView({ block: "center" }), undefined, { timeout: 3500 });
+  // Lines out of view are not drawn, so the wheel looks for the line and then takes it to the middle.
+  const files = (await diff.locator('[data-slot="diff-review-files"]').boundingBox())!;
+  await page.mouse.move(files.x + files.width / 2, files.y + files.height / 2);
+  await expect(async () => {
+    await page.mouse.wheel(0, 400);
+    await expect(target).toBeInViewport({ timeout: 100 });
+  }).toPass({ timeout: 20_000 });
+  const found = (await target.boundingBox())!;
+  await page.mouse.wheel(0, found.y - files.y - files.height / 2);
   await expect(target).toBeInViewport();
   await diff.locator('[aria-label="Split"]').click({ timeout: 3000 });
   await expect(diff.locator('[data-line^="new:"]').first()).toBeVisible();
