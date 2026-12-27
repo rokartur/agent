@@ -441,7 +441,7 @@ export class Locator extends Queries {
   private async point(options: Click): Promise<{ x: number; y: number }> {
     const until = Date.now() + (options.timeout ?? this.owner.patience);
     let before = "";
-    for (let turn = 0; ; turn++) {
+    for (;;) {
       const node = await this.ready({ timeout: Math.max(0, until - Date.now()) }, (node) =>
         !node.visible ? "it is not visible" : options.force || !node.disabled ? null : "it is disabled",
       );
@@ -463,7 +463,8 @@ export class Locator extends Queries {
         return { x: shows[0] + shows[2] / 2, y: shows[1] + shows[3] / 2 };
       }
       before = box;
-      if (turn) await pause(30);
+      // At rest over two frames, as Playwright asks: two looks right after one another see the same frame.
+      await pause(40);
     }
   }
 
