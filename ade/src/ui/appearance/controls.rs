@@ -435,22 +435,23 @@ pub(super) fn chip_color(value: &str, cx: &App) -> Option<Hsla> {
 }
 
 /// The chip of a color with a picker behind it: the browser had the system's own.
-pub(super) fn chip(token: &'static str, label: &'static str, shown: Option<Hsla>, change: impl Fn(String, &mut Window, &mut App) + 'static, cx: &App) -> impl IntoElement + use<> {
+pub(super) fn chip(token: &'static str, label: &'static str, shown: Option<Hsla>, change: impl Fn(String, &mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
     let look = look(cx);
     let (border, name) = (look.border_strong, SharedString::from(format!("Pick {label} color")));
     let title = name.clone();
     let change = Rc::new(change);
-    Popover::new(ElementId::from((token, "picker")))
+    let id = move |part: &str| ElementId::Name(format!("{token} {part}").into());
+    Popover::new(id("picker"))
         .align(Align::Start)
         .name(name.clone())
         .w(px(300.))
         .trigger(move |trigger| {
-            gpui_kit::base::Button::new((token, "chip")).track_focus(&trigger.focus).accessibility_label(name).size(px(28.)).flex_none().rounded(radius::MD).border_1().border_color(border).bg(shown.unwrap_or_else(gpui_kit::transparent_black)).cursor_pointer()
+            gpui_kit::base::Button::new(id("chip")).track_focus(&trigger.focus).accessibility_label(name).size(px(28.)).flex_none().rounded(radius::MD).border_1().border_color(border).bg(shown.unwrap_or_else(gpui_kit::transparent_black)).cursor_pointer()
         })
         .content(move |_, window, cx| {
             // Its own three numbers: a gray has no hue to read back from the color.
             let start = shown.filter(|color| color.a > 0.).unwrap_or_else(gpui_kit::black);
-            let picked = window.use_keyed_state((token, "picked"), cx, |_, _| [(start.h * 360.).round() as u16, (start.s * 100.).round() as u16, (start.l * 100.).round() as u16]);
+            let picked = window.use_keyed_state(id("picked"), cx, |_, _| [(start.h * 360.).round() as u16, (start.s * 100.).round() as u16, (start.l * 100.).round() as u16]);
             let now = *picked.read(cx);
             let slider = |at: usize, label: &'static str, most: u16, format: fn(u16) -> String| {
                 let (picked, change) = (picked.clone(), change.clone());
@@ -475,6 +476,7 @@ pub(super) fn chip(token: &'static str, label: &'static str, shown: Option<Hsla>
                 .child(slider(1, "Saturation", 100, percent))
                 .child(slider(2, "Lightness", 100, percent))
         })
+        .into_any_element()
 }
 
 /// The panel whose movement shows how long panels take, on its stage.

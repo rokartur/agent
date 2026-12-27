@@ -427,7 +427,12 @@ pub fn quit(cx: &mut App) {
         return cx.quit();
     }
     match ade_host::quitting(&app(cx)) {
-        ade_host::Leave::Now | ade_host::Leave::Hide => cx.quit(),
+        // Once the window that asked is free again: a document it edits asks about its edits there.
+        ade_host::Leave::Now | ade_host::Leave::Hide => cx.defer(|cx| {
+            if crate::ui::settings::memory::can_leave(cx) {
+                cx.quit();
+            }
+        }),
         ade_host::Leave::Ask => {
             let _ = app(cx).emit_to("main", "quit", ());
         }

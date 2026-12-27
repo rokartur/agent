@@ -147,6 +147,7 @@ fn start(host: &shell::AppHandle, root: &std::path::Path, store: Store, args: &[
     live::install(cx);
     ui::settings::install(cx);
     ui::appearance::follow(cx);
+    ui::settings::memory::bind(cx);
     #[cfg(feature = "driver")]
     e2e::listen(cx);
     host::set_menu(cx);

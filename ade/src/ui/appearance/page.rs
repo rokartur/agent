@@ -185,7 +185,7 @@ impl AppearancePage {
     fn color(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (shown, effective) = (appearance(cx).shown.clone(), appearance(cx).effective.clone());
         let known = appearance(cx).store.known();
-        let mut theme = |mode: Mode, label: &'static str, description: &'static str, window: &mut Window, cx: &mut Context<Self>| {
+        let theme = |mode: Mode, label: &'static str, description: &'static str, window: &mut Window, cx: &mut Context<Self>| {
             let options = known.iter().filter(|theme| theme.supports(mode)).map(|theme| Choice::new(theme.id.clone(), theme.name.clone()));
             let select = Select::new(label, label, shown.theme(mode).to_string())
                 .options(options.collect::<Vec<_>>())

@@ -3,8 +3,8 @@
 //!
 //! `install` before the first window, so its first frame is already the user's; `follow` once the host runs. A view
 //! reads what is no part of `look` with `appearance(cx)`: the width of a page an agent wrote, whether the composer
-//! keeps its branch and worktree controls in a started thread, the mark of a thread's machine, a theme's syntax colors
-//! and which parts of the terminal's look were chosen here.
+//! keeps its branch and worktree controls in a started thread, the mark of a thread's machine and which parts of the
+//! terminal's look were chosen here.
 
 pub mod backdrop;
 mod cards;
@@ -62,13 +62,6 @@ impl Appearance {
     /// Which of the terminal's font, size and colors the user chose here, over those of their Ghostty config.
     pub fn terminal_choices(&self) -> TerminalChoices {
         model::terminal_choices(&self.shown, &self.effective)
-    }
-
-    /// The syntax color of the theme in use for `class` (`keyword`, `string`, …), where it brings one.
-    pub fn syntax(&self, class: &str, cx: &App) -> Option<gpui_kit::Hsla> {
-        let theme = self.store.find(&self.effective.theme)?;
-        let text = theme.syntax(self.effective.mode)?.get(class)?.replace("ACCENT", &look::accent_text(cx));
-        color::parse(&text, &|_| None).map(color::hsla)
     }
 
     /// The name of the theme in use.
@@ -143,6 +136,7 @@ fn env(cx: &App) -> Env {
 pub fn choice(cx: &App) -> Choice {
     let Appearance { store, shown, effective, .. } = appearance(cx);
     let accent = look::accent_text(cx);
+    let code = |mode| store.visible(shown.theme(mode)).and_then(|theme| theme.syntax(mode).cloned()).unwrap_or_default();
     let own = |list: &str| if shown.separate_fonts { drawn(list, cx) } else { Vec::new() };
     Choice {
         dark: match shown.scheme {
@@ -152,6 +146,8 @@ pub fn choice(cx: &App) -> Choice {
         },
         light: written_over(store, shown, Mode::Light, effective.contrast, &accent),
         darks: written_over(store, shown, Mode::Dark, effective.contrast, &accent),
+        code_light: code(Mode::Light),
+        code_dark: code(Mode::Dark),
         sans: drawn(&shown.font_family_sans, cx),
         mono: drawn(&shown.font_family_code, cx),
         composer: own(&shown.font_family_composer),
