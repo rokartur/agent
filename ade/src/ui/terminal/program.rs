@@ -532,7 +532,8 @@ impl Program {
 /// Opens what a program printed or asked to open: a page where the user has links open, anything else in the system.
 pub fn follow(program: &Entity<Program>, url: String, cx: &mut App) {
     let (web, cwd) = program.read_with(cx, |program, _| (program.open_web.clone(), program.cwd.clone().unwrap_or_default()));
-    if let Some(web) = web.filter(|_| url.starts_with("http://") || url.starts_with("https://")) {
+    let inside = (url.starts_with("http://") || url.starts_with("https://")) && ui::browser::prefs::get(cx).links_inside;
+    if let Some(web) = web.filter(|_| inside) {
         return web(url, cx);
     }
     let opening = host::call(move |_| ade_host::thread::open_terminal_link(cwd, url), cx);

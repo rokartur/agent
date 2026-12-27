@@ -15,7 +15,7 @@ for (const [name, scene] of Object.entries(SCENES)) {
   test(name, async ({ launch }) => {
     const home = newHome();
     scene.seed(home);
-    const app = await launch(home);
+    const app = await launch(home, scene.env);
     const [width, height] = scene.size ?? [1100, 780];
     const cdp = await app.page.context().newCDPSession(app.page);
     await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });

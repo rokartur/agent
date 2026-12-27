@@ -513,7 +513,7 @@ mod tests {
 
     #[test]
     fn an_arrow_steps_only_the_sides_of_its_rail() {
-        let key = |keys: &str| KeyDownEvent { keystroke: gpui_kit::Keystroke::parse(keys).unwrap(), is_held: false, prefer_character_input: false };
+        let key = |keys: &'static str| KeyDownEvent { keystroke: gpui_kit::Keystroke::parse(keys).unwrap(), is_held: false, prefer_character_input: false };
         let (east, corner) = (Direction { x: 1, y: 0 }, Direction { x: -1, y: 1 });
         assert_eq!(step(east, &key("right"), 1.), Some(extent(10., 0.)));
         assert_eq!(step(east, &key("shift-left"), 2.), Some(extent(-100., 0.)));

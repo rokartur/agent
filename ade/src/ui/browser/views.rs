@@ -14,7 +14,7 @@ use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::empty_state::EmptyState;
 use crate::ui::kit::tooltip::tip;
-use crate::ui::terminal::tool;
+use crate::ui::terminal::find::tool;
 
 /// How many recent pages the start page lists.
 pub const RECENT_SHOWN: usize = 8;

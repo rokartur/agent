@@ -11,6 +11,7 @@ export type Scene = {
   web?: (page: Page) => Promise<void>;
   gpui?: string[];
   size?: [width: number, height: number];
+  env?: Record<string, string>;
   /** What `localStorage` holds before the interface reads it. */
   storage?: Record<string, string>;
 };
@@ -100,6 +101,35 @@ const at = (...gpui: string[]): Scene => ({
   },
 });
 
+/** The command `id` on the same home, called with a key that keybindings.json gives it, then what `after` does. */
+const command = (id: string, after: Pick<Scene, "web" | "gpui" | "size"> = {}): Scene => ({
+  size: after.size,
+  seed: (home) => {
+    work(home);
+    mkdirSync(join(home, ".agents", "app"), { recursive: true });
+    writeFileSync(join(home, ".agents", "app", "keybindings.json"), JSON.stringify({ [id]: "ctrl-alt-p" }));
+  },
+  web: async (page) => {
+    await page.keyboard.press("Control+Alt+KeyP");
+    await page.waitForTimeout(1_000);
+    await after.web?.(page);
+  },
+  gpui: ["key ctrl-alt-p", "wait 1000", ...(after.gpui ?? [])],
+});
+
+const press = (role: "button" | "menuitem", name: string) => ({
+  web: async (page: Page) => {
+    await page.getByRole(role, { name, exact: true }).first().click();
+    await page.waitForTimeout(800);
+  },
+  gpui: [`click "label:${name}"`, "wait 800"],
+});
+
+/** A page of the settings, from its row of their list. */
+const settings = (section: string): Scene => command("ade::OpenSettings", { ...press("button", section), size: [1100, 1400] });
+
+const PHONES = { env: { AGENT_FEATURE_FLAGS: "phones" } };
+
 export const SCENES: Record<string, Scene> = {
   empty: { seed: () => {} },
   thread: { seed: work },
@@ -110,4 +140,23 @@ export const SCENES: Record<string, Scene> = {
   title: at("click 440 26 count=2"),
   narrow: { ...at(), size: [640, 700] },
   sheet: { ...at(), size: [900, 700] },
+  browser: command("ade::OpenBrowser"),
+  browser_menu: command("ade::OpenBrowser", press("button", "More browser actions")),
+  terminal: command("terminal::ToggleTerminal"),
+  terminal_find: command("terminal::ToggleTerminal", {
+    web: async (page) => {
+      await page.keyboard.press("Meta+KeyF");
+      await page.waitForTimeout(500);
+    },
+    gpui: ["key cmd-f", "wait 500"],
+  }),
+  terminal_menu: command("terminal::ToggleTerminal", {
+    web: async (page) => {
+      await page.mouse.click(600, 700, { button: "right" });
+      await page.waitForTimeout(500);
+    },
+    gpui: ["click 600 700 right", "wait 500"],
+  }),
+  settings_browser: settings("Browser"),
+  settings_devices: { ...settings("Devices"), ...PHONES },
 };

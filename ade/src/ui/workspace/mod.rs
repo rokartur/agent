@@ -559,6 +559,11 @@ impl Workspace {
             Some(_) => {}
             None => self.floating_device = None,
         }
+        if let Some((_, device)) = &self.floating_device {
+            // A page or the panel's sheet over the chat covers it.
+            let seen = self.page.is_none() && !self.sheet(window);
+            device.update(cx, |device, cx| TabContent::show(device, seen, window, cx));
+        }
         let chat = self.chat_id();
         if self.floating_page.as_ref().is_some_and(|(id, _)| Some(id) != chat.as_ref()) {
             self.floating_page = None;

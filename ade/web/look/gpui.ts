@@ -22,7 +22,7 @@ for (const [name, scene] of Object.entries(SCENES)) {
   const [width, height] = scene.size ?? [1100, 780];
   const shot = (theme: string) => join(out, `${name}-${theme}.gpui.png`);
   const lines = ["wait 1500", "appearance light", ...(scene.gpui ?? []), `move 1 ${height - 1}`, "wait 1000", `screenshot ${shot("light")}`, "appearance dark", "wait 1000", `screenshot ${shot("dark")}`];
-  const env = { ...sandboxEnv(home, {}), GPUI_KIT_DRIVER: "stdin", GPUI_KIT_DRIVER_SIZE: `${width}x${height}`, ADE_REDUCED_MOTION: "1" };
+  const env = { ...sandboxEnv(home, scene.env ?? {}), GPUI_KIT_DRIVER: "stdin", GPUI_KIT_DRIVER_SIZE: `${width}x${height}`, ADE_REDUCED_MOTION: "1" };
   const app = spawn(process.env.ADE_GPUI!, ["--harness"], { env, stdio: ["pipe", "inherit", "inherit"] });
   app.stdin.end(lines.join("\n") + "\n");
   const code = await new Promise((resolve) => app.once("exit", resolve));

@@ -287,6 +287,12 @@ impl Webkit {
         self.state.borrow_mut().quiet = true;
     }
 
+    /// Whether the page's dialogs wait for an answer of the host instead of showing.
+    #[cfg(target_os = "linux")]
+    pub fn is_quiet(&self) -> bool {
+        self.state.borrow().quiet
+    }
+
     /// A dialog of the page, which waits until `answer` is called.
     pub fn asked(&self, kind: Kind, message: &str, default: &str, answer: DialogAnswer) {
         if !self.state.borrow().quiet {

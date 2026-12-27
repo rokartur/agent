@@ -219,7 +219,7 @@ impl Native {
     pub fn find(&self, query: String, forward: bool, next: bool, cx: &App) -> Reply<Found> {
         let Native { window, id } = self.clone();
         let finding = host::call(move |app| async move { host_browser::browser_find(app.caller(&window), app.state(), id, query, forward, next).await }, cx);
-        cx.background_spawn(async move { read(finding.await?) })
+        cx.background_executor().spawn(async move { read(finding.await?) })
     }
 
     pub fn pick(&self, on: bool, cx: &App) -> Reply<()> {
