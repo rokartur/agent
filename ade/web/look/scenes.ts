@@ -9,6 +9,7 @@ import { tools, usage } from "./reports-home";
 import { REVIEW } from "./review-scenes";
 import { FILES } from "./files";
 import { seedPrefs } from "../e2e/sidebar-helpers";
+import { composerScenes } from "./scenes-composer";
 import { threadScenes } from "./scenes-thread";
 
 export type Scene = {
@@ -337,6 +338,7 @@ export const SCENES: Record<string, Scene> = {
   narrow: { ...at(), size: [640, 700] },
   sheet: { ...at(), size: [900, 700] },
   ...threadScenes(),
+  ...composerScenes(),
   // The first run: nothing installed, then one agent ready.
   welcome: firstRun({}),
   welcome_narrow: { ...firstRun({}), size: [560, 700] },

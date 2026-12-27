@@ -12,7 +12,7 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::{self as kit, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId, Entity, FocusHandle, Focusable as _, Global, KeyDownEvent, Pixels, Role, SharedString, Stateful, Subscription, Window, div,
+    AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId, Entity, FocusHandle, Focusable as _, Global, KeyDownEvent, Pixels, Point, Role, SharedString, Stateful, Subscription, Window, div,
     linear_color_stop, linear_gradient, px, white,
 };
 
@@ -175,10 +175,11 @@ fn menu_of(bot: &Bot, view: &View, items: Items) -> Items {
     } else {
         items = items.item(item("Take out of the project".into(), Rc::new(|bot, window, cx| save(bot, |bot| bot.project.clear(), window, cx))));
     }
-    items
-        .separator()
-        .item(if bot.state == BotState::Paused { state("Resume", BotState::Active) } else { state("Pause", BotState::Paused) })
-        .item(if bot.state == BotState::Archived { state("Restore", BotState::Active) } else { state("Archive", BotState::Archived) })
+    items.separator().item(if bot.state == BotState::Paused { state("Resume", BotState::Active) } else { state("Pause", BotState::Paused) }).item(if bot.state == BotState::Archived {
+        state("Restore", BotState::Active)
+    } else {
+        state("Archive", BotState::Archived)
+    })
 }
 
 /// Whether `bot` takes the session: it works, and the session is not its own.
@@ -276,11 +277,31 @@ pub fn landing_project(cx: &App) -> Option<String> {
     target(cx)?.strip_prefix("project:").map(str::to_string)
 }
 
-/// The bot that would take the dragged thread now, as a figure and a name: `Give to {name}` under the thread's title.
-pub fn taker(cx: &mut App) -> Option<(u32, String)> {
-    let id = target(cx)?.to_string();
+/// The session on its way under the pointer, and the bot that would take it (`Carried`); None while no bots show.
+/// `grabbed` is where in its row the pointer took it.
+// shortcut: it hangs straight, where the web turns it by 1.5 degrees: the engine turns no element with text.
+pub fn carried(title: &str, grabbed: Point<Pixels>, cx: &mut App) -> Option<AnyElement> {
     let view = shown(cx)?;
-    view.bots.iter().find(|bot| bot.id == id).map(|bot| (bot.avatar, bot.name.clone()))
+    let to = target(cx).and_then(|id| view.bots.iter().find(|bot| bot.id == id));
+    let look = look(cx);
+    let chip = text(crate::ui::popup(cx), 400, 13., 18.)
+        .data("class", "bots-carried")
+        .flex()
+        .flex_col()
+        .max_w(px(260.))
+        .px(px(12.))
+        .py(px(8.))
+        .border_1()
+        .border_color(to.map_or(look.border, color_of))
+        .rounded(px(10.))
+        .bg(look.surface_raised)
+        .text_color(look.foreground)
+        .child(div().truncate().font_weight(gpui_kit::FontWeight::MEDIUM).child(SharedString::from(title.to_string())))
+        .children(to.map(|bot| {
+            let words = SharedString::from(format!("Give to {}", bot.name));
+            div().flex().items_center().gap(px(5.)).text_size(px(12.)).text_color(look.text_secondary).child(Figure::new(bot.avatar, 14.)).child(words)
+        }));
+    Some(div().flex().pl(grabbed.x + px(12.)).pt(grabbed.y + px(12.)).child(chip).into_any_element())
 }
 
 // ---- A bot's row and face -------------------------------------------------------------------------------------------
@@ -363,15 +384,9 @@ fn bot_row(id: SharedString, bot: &Bot, view: &Rc<View>, open: Option<&str>, foc
         .child(div().min_w_0().truncate().text_color(foreground).font_weight(gpui_kit::FontWeight(if status == BotStatus::Unread { 600. } else { 500. })).child(SharedString::from(bot.name.clone())))
         .when(bot.captain, |top| top.child(div().flex_none().px(px(4.)).border_1().border_color(border).rounded(px(5.)).text_size(px(10.)).line_height(px(13.)).text_color(secondary).child("captain")))
         .child(time(age(last_active(of), now()), cx).ml_auto());
-    let row = row.child(marked(part(&id.clone().into(), "figure"), bot, 22., status, Beside::Row, false, window, cx)).child(
-        div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .flex_1()
-            .child(top)
-            .child(text(div(), 400, 12., 16.).truncate().text_color(line_color(line.tone, cx)).child(SharedString::from(line.text))),
-    );
+    let row = row
+        .child(marked(part(&id.clone().into(), "figure"), bot, 22., status, Beside::Row, false, window, cx))
+        .child(div().flex().flex_col().min_w_0().flex_1().child(top).child(text(div(), 400, 12., 16.).truncate().text_color(line_color(line.tone, cx)).child(SharedString::from(line.text))));
     let row = takes_threads(stands_for(row, bot, view), bot, view);
     with_card(SharedString::from(format!("hover-{id}")), &bot.id, view, focused, row, window, cx).h_full().into_any_element()
 }
@@ -999,18 +1014,7 @@ impl Panel {
             }))
             .child(line(tint))
             .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(30.))
-                    .items_center()
-                    .rounded(px(9.))
-                    .border_1()
-                    .border_color(if focused { tint } else { border })
-                    .bg(surface)
-                    .text_color(foreground)
-                    .child(inside),
+                div().flex().flex_1().min_w_0().h(px(30.)).items_center().rounded(px(9.)).border_1().border_color(if focused { tint } else { border }).bg(surface).text_color(foreground).child(inside),
             )
             .child(
                 div()

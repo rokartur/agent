@@ -7,7 +7,7 @@ use ade_core::event::Event;
 use ade_core::turn::Turn;
 use ade_host::bots::{BotChange, View};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, ListAlignment, ListState, Role, SharedString, Subscription, Window, div, list, px};
+use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, ListAlignment, ListState, Role, SharedString, Subscription, Window, div, list, px};
 use serde_json::{Value, json};
 
 use super::model::{InboxEntry, InboxKind, WorkEntry, WorkFilter, active_work, amount, dollars, folder_name, inbox, job_label, job_tone};
@@ -17,6 +17,7 @@ use super::state::{Acts, BOTS};
 use crate::host;
 use crate::look::{look, radius};
 use crate::query::{self, Held};
+use crate::ui::composer::question_form::{QuestionForm, Request, Send, to_host};
 use crate::ui::kit::badge::{Badge, Tone};
 use crate::ui::kit::button::{Size, Variant};
 use crate::ui::kit::part;
@@ -27,10 +28,10 @@ use crate::ui::nav::BotPlace;
 
 fn tone(kind: InboxKind) -> Tone {
     match kind {
-        InboxKind::Question | InboxKind::Approval | InboxKind::Rule | InboxKind::Suggestion => Tone::Warning,
+        InboxKind::Question | InboxKind::Approval => Tone::Warning,
         InboxKind::Error => Tone::Danger,
         InboxKind::Result => Tone::Success,
-        InboxKind::Message => Tone::Info,
+        InboxKind::Suggestion | InboxKind::Rule | InboxKind::Message => Tone::Info,
     }
 }
 
@@ -282,6 +283,9 @@ pub struct SessionQuestion {
     session: String,
     fallback: String,
     asked: Held<Option<Event>>,
+    /// The form of the question it waits on, by the request it answers.
+    form: Option<(Value, Entity<QuestionForm>)>,
+    focus: FocusHandle,
     error: SharedString,
     busy: bool,
     _changes: Subscription,
@@ -300,7 +304,7 @@ impl SessionQuestion {
             cx,
         );
         let _changes = query::watch(&asked, cx);
-        SessionQuestion { session, fallback, asked, error: SharedString::default(), busy: false, _changes }
+        SessionQuestion { session, fallback, asked, form: None, focus: cx.focus_handle(), error: SharedString::default(), busy: false, _changes }
     }
 
     fn answer(&mut self, request: Value, answer: Value, cx: &mut Context<Self>) {
@@ -324,13 +328,32 @@ impl SessionQuestion {
 }
 
 impl Render for SessionQuestion {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let loading = self.asked.read(cx).data.is_none() && self.asked.read(cx).error.is_none();
         let asked = self.asked.data(cx).and_then(|asked| asked.as_ref().clone());
         match asked {
-            // shortcut: the question's words; its form is the composer's (`question-form.tsx`) and answers here once that
-            // area has it. "Open session" beside it leads to the composer, which asks the same.
-            Some(Event::Question { message, .. }) => div().children(written("question", if message.trim().is_empty() { &self.fallback } else { &message })),
+            Some(Event::Question { request, message, schema }) => {
+                if self.form.as_ref().is_none_or(|(of, _)| *of != request) {
+                    let asks = Request { session: self.session.clone(), request: request.clone(), message, schema };
+                    let send = to_host(self.session.clone(), request.clone());
+                    // Once the answer is there, the entry goes and the panel counts one less.
+                    let send: Send = Rc::new(move |value, cx| {
+                        let sent = send(value, cx);
+                        cx.spawn(async move |cx| {
+                            sent.await?;
+                            cx.update(|cx| query::invalidate(BOTS, cx));
+                            Ok(())
+                        })
+                    });
+                    let form = cx.new(|cx| {
+                        let mut form = QuestionForm::new(asks, self.focus.clone(), send, window, cx);
+                        form.enter_sends(false);
+                        form
+                    });
+                    self.form = Some((request, form));
+                }
+                div().track_focus(&self.focus).children(self.form.as_ref().map(|(_, form)| form.clone()))
+            }
             Some(Event::Permission { request, title, options, .. }) => {
                 let choices = options.into_iter().map(|option| {
                     let (request, id) = (request.clone(), option.id.clone());
@@ -387,32 +410,26 @@ impl Render for Resume {
                 cx.notify();
             })));
         };
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(px(8.))
-            .child(Textarea::new(text, "What should it do now?").labelled())
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .child(button("go-on", "Resume", Variant::Primary).disabled(busy).on_click(cx.listener(|form, _, _, cx| {
-                        let text = form.text.as_ref().map(|text| text.read(cx).value().to_string()).unwrap_or_default();
-                        let (change, this) = (BotChange::Resume { job: form.job.clone(), text }, cx.weak_entity());
-                        let closes = move |_, cx: &mut App| {
-                            let _ = this.update(cx, |form, cx| {
-                                form.text = None;
-                                cx.notify();
-                            });
-                        };
-                        form.acts.update(cx, |acts, cx| acts.change(change, "It goes on.", cx, closes));
-                    })))
-                    .child(button("cancel", "Cancel", Variant::Ghost).on_click(cx.listener(|form, _, _, cx| {
-                        form.text = None;
-                        cx.notify();
-                    }))),
-            )
+        div().flex().flex_col().w_full().gap(px(8.)).child(Textarea::new(text, "What should it do now?").labelled()).child(
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(button("go-on", "Resume", Variant::Primary).disabled(busy).on_click(cx.listener(|form, _, _, cx| {
+                    let text = form.text.as_ref().map(|text| text.read(cx).value().to_string()).unwrap_or_default();
+                    let (change, this) = (BotChange::Resume { job: form.job.clone(), text }, cx.weak_entity());
+                    let closes = move |_, cx: &mut App| {
+                        let _ = this.update(cx, |form, cx| {
+                            form.text = None;
+                            cx.notify();
+                        });
+                    };
+                    form.acts.update(cx, |acts, cx| acts.change(change, "It goes on.", cx, closes));
+                })))
+                .child(button("cancel", "Cancel", Variant::Ghost).on_click(cx.listener(|form, _, _, cx| {
+                    form.text = None;
+                    cx.notify();
+                }))),
+        )
     }
 }
 

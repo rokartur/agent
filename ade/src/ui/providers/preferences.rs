@@ -4,11 +4,12 @@
 use std::rc::Rc;
 
 use ade_host::tool_settings::RoutingEdit;
+use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Focusable as _, Role, SharedString, Window, div, px};
 use serde_json::Value;
 
-use super::parts::{bring, failed, keys, line, long_list, mask, muted, plain, put, quiet, small};
+use super::parts::{bring, failed, keys, line, long_list, mask, muted, put, quiet, small};
 use super::{custom, defaults};
 use crate::look::{look, radius, text};
 use crate::ui::kit::button::{Button, Variant};
@@ -150,7 +151,7 @@ fn value_form(panel: Panel, data: &Value, off: bool, close: Rc<dyn Fn(&mut Windo
     let words = if secret { "Enter a replacement or save an empty field to remove the token." } else { "Leave empty to use the local proxy." };
     let input = Input::new(&draft.read(cx).input.clone(), panel.title()).labelled().description(words);
     let button = Button::new("save").label("Save").disabled(off).on_click(move |_, window, cx| submit(Draft::text(&draft, cx), window, cx));
-    div().flex().flex_col().gap(px(12.)).child(input).child(div().flex().child(button)).into_any_element()
+    div().flex().flex_col().gap(px(12.)).child(div().id("preference").data("agent-preference", "").child(input)).child(div().flex().child(button)).into_any_element()
 }
 
 const SORTS: [(&str, &str); 3] = [("default", "Default"), ("alphabetical", "Alphabetical"), ("manual", "Manual")];
@@ -268,7 +269,10 @@ fn routing_list(order: bool, data: &Value, off: bool, window: &mut Window, cx: &
     });
     let tabs = line(tabs.collect::<Vec<_>>());
     let field = if search {
-        plain(&filter.read(cx).input.clone(), "Filter models", cx).into_any_element()
+        let mut inside = kit::Input::new(&filter.read(cx).input).appearance(false).bordered(false).focus_bordered(false).role(Role::EditableComboBox).aria_label("Filter models");
+        *inside.style() = text(gpui_kit::StyleRefinement::default(), 400, 14., 20.).p(px(8.));
+        let ring = filter.read(cx).input.focus_handle(cx).is_focused(window).then(|| crate::ui::kit::focus_ring(radius::MD, 1., 1., cx));
+        div().relative().rounded(radius::MD).border_1().border_color(look(cx).border).child(inside).children(ring).into_any_element()
     } else {
         let name = format!("Navigate {}", labels[usize::from(second)]);
         let ring = combo.is_focused(window).then(|| crate::ui::kit::focus_ring(radius::MD, 1., 1., cx));
@@ -338,7 +342,7 @@ fn routing_list(order: bool, data: &Value, off: bool, window: &mut Window, cx: &
         .gap(px(12.))
         .children(sort)
         .child(tabs)
-        .child(field)
+        .child(div().id("preference").data("agent-preference", "").child(field))
         .child(listed)
         .child(line(steps))
         .child(quiet(format!("Tab switches lists. {moves} Esc closes."), cx))

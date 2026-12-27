@@ -127,7 +127,7 @@ impl RenderOnce for Input {
             .readonly(self.field.read_only)
             .aria_label(self.field.label.clone())
             .when_some(self.content, |inside, content| inside.content_type(content))
-            .when(self.numeric, |inside| inside.role(gpui_kit::Role::NumberInput));
+            .when(self.numbers.is_some(), |inside| inside.role(gpui_kit::Role::NumberInput));
         let edges = Edges { left: px(12.), right: px(12.), ..Edges::default() };
         let style = inner_style(&self.field, edges, cx);
         inside.style().refine(&style);

@@ -8,10 +8,12 @@ use gpui_kit::{
 };
 use serde_json::Value;
 
-/// One half of a key press; `held` for a key that repeats.
+/// One half of a key press; `held` for a key that repeats, `composing` for one an input method takes.
 pub fn key(request: &Value, window: &mut Window, cx: &mut App) -> Result<(), String> {
     let name = request["key"].as_str().unwrap_or_default();
     let keystroke = Keystroke::parse_with_os(name, cx.platform_info().os).map_err(|error| error.to_string())?;
+    // A key that writes nothing is the input method's: every other one says what it would write.
+    let keystroke = if request["composing"] == true { keystroke } else { keystroke.with_simulated_ime() };
     let event = if request["up"] == true {
         PlatformInput::KeyUp(KeyUpEvent { keystroke })
     } else {
@@ -57,7 +59,7 @@ pub fn thumb(request: &Value, window: &mut Window, cx: &mut App) -> Result<(), S
 /// The window's view, which the system's input method talks to.
 #[cfg(target_os = "macos")]
 pub fn composes(window: &Window) -> Result<objc2::rc::Retained<objc2_app_kit::NSView>, String> {
-    use wry::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+    use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let handle = HasWindowHandle::window_handle(window).map_err(|error| error.to_string())?;
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return Err("the window has no view".into()) };
     // SAFETY: the window's own view, alive while the window is.
