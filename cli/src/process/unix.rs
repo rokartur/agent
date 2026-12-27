@@ -240,6 +240,11 @@ pub fn hang_up_children_except(keep: &[u32]) -> Vec<u32> {
     // SIGKILL ends them.
     let headless = std::env::args().any(|arg| arg == "--headless");
     std::thread::sleep(Duration::from_millis(if headless { 200 } else { 600 }));
+    if !groups.is_empty()
+        && let Ok(home) = crate::home()
+    {
+        crate::api::accounts::finish_refresh(&home);
+    }
     for &group in &groups {
         signal_group(group, SIGKILL);
     }
