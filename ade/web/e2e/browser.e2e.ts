@@ -543,7 +543,7 @@ test("WEB-10: record a tab with a click and browser shortcut, copy its path and 
       await bar.getByRole("button", { name: "Stop recording" }).click();
       const saved = bar.getByRole("status");
       await expect(saved).toContainText("Recording saved", { timeout: 10000 });
-      const file = (await saved.getAttribute("title"))!;
+      const file = (await saved.innerText()).split(" · ")[1]!;
       expect(file.startsWith(join(home, "Downloads", "Agent-recording-"))).toBe(true);
       const bytes = readFileSync(file);
       expect(bytes.subarray(0, 4).toString("hex")).toBe("1a45dfa3");

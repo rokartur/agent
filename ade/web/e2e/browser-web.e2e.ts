@@ -5,7 +5,7 @@
 // profiles read are those the test's own app makes there. The native page is reached over the app's DevTools port
 // (browser-helpers.ts).
 
-import { mkdirSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, invoke, seedIndex, test } from "./app";
@@ -356,7 +356,8 @@ test("a page whose process ends starts again by itself, and after the third time
       await expect(phone).toContainText("375 × 667");
       await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe(UNDER_POPUP);
       await phone.click();
-      await expect(phone).toHaveCount(0);
+      // A closed list still tells its options, as a page's select does.
+      await expect(app.page.getByRole("listbox")).toHaveCount(0);
       const inner = () => (pages.evaluate(url, "[innerWidth, innerHeight]") as Promise<number[]>).catch(() => []);
       await expect.poll(inner).toEqual([375, 667]);
 
@@ -465,19 +466,27 @@ test("a page that cannot be reached is tried again where it was, and a load can 
   }
 });
 
-/** Whether CEF keeps a directory called `name` for this home: its cache is under the home's own temporary folder. */
-function keeps(home: string, name: string, folder = join(home, "tmp"), depth = 4): boolean {
-  let entries: string[];
-  try {
-    entries = readdirSync(folder, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name);
-  } catch {
-    return false;
-  }
-  return (
-    entries.includes(name) || (depth > 1 && entries.some((entry) => keeps(home, name, join(folder, entry), depth - 1)))
-  );
+/**
+ * Where WebKit keeps what a profile's pages stored, once a tab opened in it: under the id the app gives the directory
+ * that the host notes for the profile (`store_id` in src/pages/mac.rs).
+ */
+function storeOf(home: string, profile: string): string {
+  const noted = readdirSync(home, { recursive: true, encoding: "utf8" }).find((path) => path.endsWith("browser-profiles.json"))!;
+  const { directories } = JSON.parse(readFileSync(join(home, noted), "utf8")) as { directories: Record<string, string> };
+  const hash = (seed: bigint) =>
+    [...Buffer.from(directories[profile]!)].reduce(
+      (hash, byte) => BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n),
+      seed,
+    );
+  const id = Buffer.alloc(16);
+  id.writeBigUInt64BE(hash(0xcbf29ce484222325n), 0);
+  id.writeBigUInt64BE(hash(0x6c62272e07bb0142n), 8);
+  id[6] = (id[6]! & 0x0f) | 0x40;
+  id[8] = (id[8]! & 0x3f) | 0x80;
+  const name = id.toString("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+  const stores = join(home, "Library", "WebKit");
+  const app = readdirSync(stores).find((app) => existsSync(join(stores, app, "WebsiteDataStore")))!;
+  return join(stores, app, "WebsiteDataStore", name.toUpperCase());
 }
 
 test("profiles keep their cookies apart; one is cleared from Settings, and one removed goes with what it kept (WEB-06)", async ({
@@ -489,6 +498,7 @@ test("profiles keep their cookies apart; one is cleared from Settings, and one r
     let app = await launch(home);
     const pages = await nativePages(app.browser);
     let removed = "";
+    let stores = { default: "", work: "" };
     try {
       const url = `http://localhost:${server.port}`;
       const cookies = () => pages.evaluate(url, "document.cookie") as Promise<string>;
@@ -536,7 +546,8 @@ test("profiles keep their cookies apart; one is cleared from Settings, and one r
       const menu = await more(app.page);
       await expect(menu.getByText("Profile: Work", { exact: true })).toBeVisible();
       await app.page.keyboard.press("Escape");
-      expect(keeps(home, `browser-profile-${id}`)).toBe(true);
+      stores = { default: storeOf(home, "default"), work: storeOf(home, id) };
+      expect(existsSync(stores.work)).toBe(true);
       await choose(app.page, "Start page");
       await expect.poll(async () => (await pages.find(url)) === undefined).toBe(true);
 
@@ -591,14 +602,14 @@ test("profiles keep their cookies apart; one is cleared from Settings, and one r
       await app.quit();
     }
 
-    // Chromium held the profile while the app ran, so its directory is still there, and goes when the app starts next.
+    // Tabs opened in the profile while the app ran, so its store is still there, and goes when the app starts next.
     expect(removed).not.toBe("");
-    expect(keeps(home, `browser-profile-${removed}`)).toBe(true);
+    expect(existsSync(stores.work)).toBe(true);
     app = await launch(home);
     try {
-      await expect.poll(() => keeps(home, `browser-profile-${removed}`)).toBe(false);
+      await expect.poll(() => existsSync(stores.work)).toBe(false);
       // The default profile's is not one to delete.
-      expect(keeps(home, "browser")).toBe(true);
+      expect(existsSync(stores.default)).toBe(true);
 
       // A cookie of the session goes with the app, and the tabs it was open in do not come back.
       const url = `http://localhost:${server.port}`;
