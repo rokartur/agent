@@ -489,7 +489,7 @@ fn closed_key(state: &Entity<State>, stroke: &Keystroke, window: &mut Window, cx
 #[allow(clippy::too_many_arguments)]
 fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style: StyleRefinement, anchor: Bounds<Pixels>, opacity: f32, _: &mut Window, cx: &mut App) -> AnyElement {
     let colors = look(cx);
-    let (border, back, foreground, muted, lit) = (colors.border, colors.surface_raised, colors.foreground, colors.text_muted, colors.surface_muted);
+    let (border, foreground, muted, lit) = (colors.border, colors.foreground, colors.text_muted, colors.surface_muted);
     let this = state.read(cx);
     let (scroll, row, value) = (this.scroll.clone(), this.row, this.value.clone());
     if this.reveal {
@@ -567,7 +567,7 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
         .rounded(radius::PANEL)
         .border_1()
         .border_color(border)
-        .bg(back)
+        .map(|panel| crate::look::glass(panel, cx))
         .p(px(4.))
         .text_color(foreground)
         .shadow(raised())

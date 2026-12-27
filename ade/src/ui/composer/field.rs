@@ -31,6 +31,7 @@ use super::pastes::{self, Pastes};
 use super::send::{self, Enter, EnterState};
 use super::vim::{self, Vim};
 use crate::i18n::{tr, tr_with};
+use crate::look::elements::{self, Hook};
 use crate::look::{fade, look, mix_srgb, radius, text};
 use crate::prefs::SendShortcut;
 use crate::ui::keys;
@@ -40,13 +41,19 @@ const MAC: bool = cfg!(target_os = "macos");
 pub const HIGHLIGHT_LIMIT: usize = 20_000;
 /// A chord's second key comes within this time, as in `cli/src/tui/keybindings.rs`.
 const CHORD: Duration = Duration::from_millis(1000);
-/// The text's line, as T3 Code's `leading-relaxed`.
-const LINE: Pixels = px(22.75);
 /// The room around the text.
-const PAD: Pixels = px(4.);
+pub(super) const PAD: Pixels = px(4.);
 /// The field scrolls past this.
 const MOST: Pixels = px(208.);
 const PLACEHOLDER: &str = "Ask Agent…  @ files, / commands, $ skills";
+
+/// How big the text is and how high its line, `leading-relaxed` of the size the settings give the prompt, unless a
+/// theme's CSS says it.
+pub(super) fn letters(cx: &App) -> (Pixels, Pixels) {
+    let (size, own) = (px(look(cx).choice.fixed(look(cx).choice.prompt_size)), elements::words(Hook::ComposerText, cx));
+    let size_now = own.font_size.map_or(size, |size| size.to_pixels(px(16.)));
+    (size_now, own.line_height.map_or(size * 1.625, |line| line.to_pixels(size_now.into(), px(16.))))
+}
 
 /// What the composer knows and the field's keys depend on.
 #[derive(Clone, Default, PartialEq)]
@@ -643,13 +650,14 @@ impl Field {
         if delta.y == 0. || event.modifiers.control || event.modifiers.shift {
             return false;
         }
+        let line = letters(cx).1;
         self.state.update(cx, |state, cx| {
             let room = px(state.content_height_f64() as f32) - (state.input_bounds().size.height - PAD * 2.);
             if room <= px(0.) {
                 return false;
             }
             let mut offset = state.scroll_offset();
-            offset.y = (offset.y + LINE * delta.y * lines).clamp(-room, px(0.));
+            offset.y = (offset.y + line * delta.y * lines).clamp(-room, px(0.));
             state.set_scroll_offset(offset, cx);
             true
         })
@@ -662,12 +670,12 @@ impl Field {
         let state = self.state.read(cx);
         let end = state.value().len();
         let (first, last) = (state.range_to_bounds(&(0..0))?, state.range_to_bounds(&(end..end))?);
-        Some(last.top() - first.top() > LINE / 2.)
+        Some(last.top() - first.top() > letters(cx).1 / 2.)
     }
 }
 
 /// The rows of the screen that `range` stands in, with the place of its part of each: what is laid out and shows.
-fn rows(state: &TextareaState, value: &str, range: &Range<usize>, window: &Window) -> Vec<(Range<usize>, Bounds<Pixels>)> {
+fn rows(state: &TextareaState, value: &str, range: &Range<usize>, line_height: Pixels, window: &Window) -> Vec<(Range<usize>, Bounds<Pixels>)> {
     let place = |at: usize| state.range_to_bounds(&(at..at));
     let mut found = Vec::new();
     let mut start = range.start;
@@ -683,7 +691,7 @@ fn rows(state: &TextareaState, value: &str, range: &Range<usize>, window: &Windo
             // The character that ends the row stands in it, and the next one below it.
             let to = ends[here.min(ends.len() - 1)];
             let shaped = shape(&value[from..to], window);
-            found.push((from..to, Bounds::new(first.origin, size(shaped.width, first.size.height.max(LINE)))));
+            found.push((from..to, Bounds::new(first.origin, size(shaped.width, first.size.height.max(line_height)))));
             from = to;
         }
         start = end + 1;
@@ -705,6 +713,7 @@ fn even() -> FontFeatures {
 impl Render for Field {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (accent, mono, font, look) = (look(cx).system_accent, look(cx).mono.clone(), look(cx).composer.clone(), look(cx).tokens.clone());
+        let (text_size, line_height) = letters(cx);
         let (value, selection) = self.text(cx);
         let ghost = self.ghost(cx);
         let rich = self.around.rich && limits::units(&value) <= HIGHLIGHT_LIMIT;
@@ -725,10 +734,10 @@ impl Render for Field {
                     let state = state.read(cx);
                     window.with_content_mask(Some(gpui_kit::ContentMask { bounds, ..Default::default() }), |window| {
                         for (range, ground) in &marks.grounds {
-                            for (_, at) in rows(state, &value, range, window) {
+                            for (_, at) in rows(state, &value, range, line_height, window) {
                                 // The browser's ground is as high as the font, in the middle of the line.
-                                let inset = (at.size.height - px(17.)) / 2.;
-                                let at = Bounds::new(at.origin + point(px(0.), inset), size(at.size.width, px(17.)));
+                                let high = text_size * (17. / 14.);
+                                let at = Bounds::new(at.origin + point(px(0.), (at.size.height - high) / 2.), size(at.size.width, high));
                                 window.paint_quad(match ground {
                                     Ground::Code => fill(at, code).corner_radii(gpui_kit::Pixels::from(radius::SM)),
                                     Ground::Mention => fill(at.dilate(px(1.)), mention).corner_radii(px(6.)),
@@ -747,11 +756,11 @@ impl Render for Field {
                     let state = state.clone();
                     window.with_content_mask(Some(gpui_kit::ContentMask { bounds, ..Default::default() }), |window| {
                         for range in &marks.strokes {
-                            for (part, at) in rows(state.read(cx), &value, range, window) {
+                            for (part, at) in rows(state.read(cx), &value, range, line_height, window) {
                                 let line = shape(&value[part], window);
                                 // Half of the stroke's 0.035 em stands outside the letters, on each side.
                                 for by in [-0.24, 0.24] {
-                                    let _ = line.paint(at.origin + point(px(by), px(0.)), LINE, gpui_kit::TextAlign::Left, None, window, cx);
+                                    let _ = line.paint(at.origin + point(px(by), px(0.)), line_height, gpui_kit::TextAlign::Left, None, window, cx);
                                 }
                             }
                         }
@@ -771,7 +780,11 @@ impl Render for Field {
             },
         );
         let field = cx.entity().downgrade();
-        let area = text(input::Textarea::new(&self.state), 400, 14., f32::from(LINE))
+        let own = elements::words(Hook::ComposerText, cx);
+        let area = input::Textarea::new(&self.state)
+            .font_weight(own.font_weight.unwrap_or(gpui_kit::FontWeight::NORMAL))
+            .text_size(text_size)
+            .line_height(line_height)
             .appearance(false)
             .bordered(false)
             .disabled(self.around.disabled)
@@ -825,7 +838,6 @@ impl Render for Field {
         // In UTF-16 units, as a page counts them; only the end to end tests ask.
         let units = |at: usize| if window.is_inspected() { value[..at].encode_utf16().count() } else { 0 };
         let editor = div()
-            .data("class", "composer-editor")
             .data("field", "")
             .data("slot", "prompt-input-textarea")
             .data("selection", format_args!("{} {}", units(selection.start), units(selection.end)))
@@ -836,8 +848,8 @@ impl Render for Field {
             .key_context(context)
             .font(font)
             .when(rich, |editor| editor.font_features(even()))
-            .text_size(px(14.))
-            .line_height(LINE)
+            .text_size(text_size)
+            .line_height(line_height)
             .text_color(look.foreground)
             .capture_action(cx.listener(|this, _: &input::Copy, window, cx| {
                 if this.copy(false, window, cx) {
@@ -876,7 +888,7 @@ impl Render for Field {
             let mode = if self.vim.normal { "-- NORMAL --" } else { "-- INSERT --" };
             text(div(), 500, 11., 16.).id("vim").font(mono).pt(px(2.)).px(px(4.)).text_color(look.text_muted).role(Role::Status).aria_label(tr("Vim mode", cx)).child(mode)
         });
-        div().flex().flex_col().w_full().min_w_0().children(preview).child(editor).children(mode)
+        div().flex().flex_col().w_full().min_w_0().children(preview).child(elements::hook(editor, Hook::ComposerText, cx)).children(mode)
     }
 }
 

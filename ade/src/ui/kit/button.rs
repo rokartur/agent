@@ -8,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, ElementId, FocusHandle, Pixels, SharedString, StyleRefinement, Window, div, px, transparent_black};
 
 use super::{focus_ring, focus_visible};
+use crate::look::elements::{self, Hook};
 use crate::look::{duration, fade, look, mix_srgb, radius, text};
 use crate::ui::icons::icon;
 
@@ -233,6 +234,7 @@ impl RenderOnce for Button {
             .transition_colors(duration::FAST);
         button = text(button, 500, 14., 20.);
         button.style().refine(&self.style);
+        let button = elements::hook(button, Hook::Button, cx);
         let over = self.hover;
         button
             .hover(move |style| {

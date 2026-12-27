@@ -602,7 +602,7 @@ impl UsageProviders {
                 .gap(px(8.))
                 .child(small(about, cx))
                 .child(Input::new(&form.url, "Hub URL").labelled().content(InputContentType::Url).disabled(form.fixed || self.changing_hub))
-                .child(Input::new(&form.secret, "Management key").labelled().disabled(self.changing_hub))
+                .child(Input::new(&form.secret, "Management key").labelled().content(InputContentType::Password).disabled(self.changing_hub))
                 .child(
                     div()
                         .flex()
@@ -671,7 +671,7 @@ impl Render for UsageProviders {
                 .border_1()
                 .border_color(look(cx).border)
                 .child(Input::new(&form.url, "Quota endpoint").labelled().content(InputContentType::Url))
-                .child(Input::new(&form.secret, "Bearer token (optional)").labelled())
+                .child(Input::new(&form.secret, "Bearer token (optional)").labelled().content(InputContentType::Password))
                 .child(small(about, cx))
                 .child(
                     div()
@@ -908,7 +908,7 @@ impl UsageCredits {
     fn claude(&mut self, ready: bool, cx: &mut Context<UsageCredits>) -> impl IntoElement + use<> {
         let about = "Claude access lasts until you remove it, revoke usage access or quit the app. Reset credits are unavailable for macOS Keychain logins.";
         let organization = Input::new(&self.organization, tr("Claude organization ID", cx)).labelled().disabled(self.pending);
-        let token = Input::new(&self.token, tr("Claude usage token", cx)).labelled().disabled(self.pending);
+        let token = Input::new(&self.token, tr("Claude usage token", cx)).labelled().content(InputContentType::Password).disabled(self.pending);
         let label = tr(if ready { "Remove Claude access" } else { "Allow Claude for this session" }, cx);
         let press = action("claude-access", label).disabled(self.pending).on_click(cx.listener(move |this, _, window, cx| this.configure(ready, window, cx)));
         let plan = ready.then(|| self.plan("claude", String::new(), cx));

@@ -30,6 +30,7 @@ use super::prose::readable;
 use super::transcript::{Act, Can, LANE, Transcript};
 use super::{clone, earlier};
 use crate::live::LiveEvent;
+use crate::look::elements::{self, Hook};
 use crate::look::{ChatWidth, fade, look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::composer::Composer;
@@ -1534,6 +1535,7 @@ impl Render for Thread {
         let inset = if self.lane { px(0.) } else { px(self.window.read(cx).inset) };
         let name = if self.lane { format!("lane-{}", self.id) } else { "chat".into() };
         let ground = div().id(if self.lane { "lane" } else { "chat" }).data("testid", name).data("thread", &self.id).relative().size_full().track_focus(&self.focus).on_key_down(cx.listener(Self::key));
+        let ground = elements::hook(ground, Hook::Chat, cx);
         if let Some(interface) = self.interface(window, cx) {
             return ground.pr(inset).child(interface);
         }

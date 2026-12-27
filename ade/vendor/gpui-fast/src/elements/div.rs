@@ -934,6 +934,13 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Agent's addition: what wins over every other style of the element, those under the pointer and with the focus
+    /// too, as an `!important` declaration does.
+    fn style_last(mut self, style: StyleRefinement) -> Self {
+        self.interactivity().last_style = Some(Box::new(style));
+        self
+    }
+
     /// Agent's change: a name and value the end to end tests find this element by, as a page has `data-` attributes.
     /// Only debug builds with the `test-support` feature keep them.
     #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
@@ -2319,6 +2326,8 @@ pub struct Interactivity {
     pub(crate) in_focus_style: Option<Box<StyleRefinement>>,
     pub(crate) focus_visible_style: Option<Box<StyleRefinement>>,
     pub(crate) hover_style: Option<Box<StyleRefinement>>,
+    /// Agent's addition: what wins over every other style of the element, `!important`.
+    pub(crate) last_style: Option<Box<StyleRefinement>>,
     /// Agent's addition: how long its colors take to change.
     pub(crate) transition: Option<Duration>,
     pub(crate) group_hover_style: crate::fast::interactivity::Rare<GroupStyle>,
@@ -3832,10 +3841,15 @@ impl Interactivity {
                 style.refine(active_style)
             }
             drop(clicked_state);
+            if let Some(last) = self.last_style.as_ref() {
+                style.refine(last);
+            }
             // Agent's addition.
             if let Some(lasts) = self.transition {
                 crate::fast::transitions::apply(&mut element_state.moving, lasts, &mut style, window, cx);
             }
+        } else if let Some(last) = self.last_style.as_ref() {
+            style.refine(last);
         }
 
         style

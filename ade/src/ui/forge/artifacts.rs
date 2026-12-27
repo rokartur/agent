@@ -69,7 +69,7 @@ impl Artifact {
                 .with_incognito(true)
                 .with_navigation_handler(|url| url.starts_with("about:") || url.starts_with("data:text/html"))
                 .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny);
-            WebView::build(builder, window, cx).map(|page| cx.new(|_| page)).map_err(|error| format!("Cannot open a web view: {error}"))
+            WebView::build(builder, window, cx).map(|page| crate::pages::part(page, cx)).map_err(|error| format!("Cannot open a web view: {error}"))
         });
         match made {
             Ok(page) => page.clone().into_any_element(),

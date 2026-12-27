@@ -18,12 +18,12 @@ mod open_vsx;
 mod page;
 #[cfg(test)]
 mod page_tests;
+mod pictures;
 pub mod scenes;
 mod store;
 mod themes;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -82,6 +82,7 @@ pub fn install(cx: &mut App) {
     let shown = store.shown();
     let effective = model::resolve(&shown, env);
     let kept = storage::get(model::STORAGE_KEY, cx);
+    weigh(&shown, cx);
     cx.set_global(Appearance { store, shown, effective, corrected: false, kept });
     let stored = storage::storage(cx);
     cx.subscribe(&stored, |_, storage::Changed(key), cx| {
@@ -190,6 +191,22 @@ fn page_of(shown: &Settings, effective: &Effective, mode: Mode) -> css::Page {
     css::Page { dark: mode == Mode::Dark, more_contrast: effective.high_contrast, reduced_motion: effective.reduced_motion, attributes: attributes(shown, effective, mode) }
 }
 
+/// What `css` gives the elements of the interface, over the variables `over` of the theme in use.
+fn dressed(css: &css::Applied, over: &BTreeMap<String, String>, mode: Mode, accent: &str, cx: &App) -> css::elements::Dressed {
+    let (picture, radii) = (pictures::width(cx).is_some(), radii_of(&css.variables));
+    let variable = |name: &str| {
+        let own = || css.variables.get(name).filter(|_| !over.contains_key(name)).cloned();
+        let radius = || look::radius::VARIABLES.iter().zip(radii).find(|((known, _), _)| *known == name).map(|(_, px)| format!("{px}px"));
+        css::elements::theme_picture(picture, name).or_else(own).or_else(radius).or_else(|| look::variable(mode == Mode::Dark, over, accent, name))
+    };
+    css::elements::dress(&css.elements, &variable, &|list| letters(list, cx))
+}
+
+/// The families of a list that can be drawn with and read.
+fn letters(list: &str, cx: &App) -> Vec<String> {
+    drawn(list, cx).into_iter().filter(|family| !PICTURES.iter().any(|word| family.to_lowercase().contains(word))).collect()
+}
+
 /// Words that name a font of pictures. A question in one could not be read.
 const PICTURES: [&str; 7] = ["dings", "dingbat", "symbol", "ornament", "emoji", "barcode", "marlett"];
 
@@ -241,6 +258,10 @@ pub fn told(cx: &App) -> (BTreeMap<&'static str, String>, BTreeMap<String, Strin
         ]
         .map(|(name, value)| (name.to_string(), value)),
     );
+    if !store.css(if look.dark { Mode::Dark } else { Mode::Light }).is_empty() {
+        variables.insert("--appearance-custom-css".into(), if look::elements::paused(cx) { "paused" } else { "on" }.into());
+    }
+    variables.extend(pictures::width(cx).map(|width| (css::elements::THEME_VARIABLE.to_string(), format!("{width}px wide"))));
     variables.extend(look::radius::VARIABLES.iter().zip(choice.radii).map(|((name, _), px)| (name.to_string(), format!("{px}px"))));
     (marks, variables)
 }
@@ -252,17 +273,18 @@ pub fn choice(cx: &App) -> Choice {
     let code = |mode| store.visible(shown.theme(mode)).and_then(|theme| theme.syntax(mode).cloned()).unwrap_or_default();
     let own = |list: &str| if shown.separate_fonts { drawn(list, cx) } else { Vec::new() };
     let css = css_of(store, shown, effective, effective.mode);
-    let letters = |family: &String| !PICTURES.iter().any(|word| family.to_lowercase().contains(word));
-    let family = css.font_family.as_deref().map(|list| drawn(list, cx).into_iter().filter(letters).collect::<Vec<_>>());
+    let family = css.font_family.as_deref().map(|list| letters(list, cx));
     let (least, most) = model::SIZE_INTERFACE;
+    let [light, darks] = [Mode::Light, Mode::Dark].map(|mode| written_over(store, shown, effective, mode, &accent));
+    let elements = dressed(&css, if effective.mode == Mode::Dark { &darks } else { &light }, effective.mode, &accent, cx).elements;
     Choice {
         dark: match shown.scheme {
             Scheme::System => None,
             Scheme::Light => Some(false),
             Scheme::Dark => Some(true),
         },
-        light: written_over(store, shown, effective, Mode::Light, &accent),
-        darks: written_over(store, shown, effective, Mode::Dark, &accent),
+        light,
+        darks,
         code_light: code(Mode::Light),
         code_dark: code(Mode::Dark),
         sans: family.filter(|families| !families.is_empty()).unwrap_or_else(|| drawn(&shown.font_family_sans, cx)),
@@ -289,7 +311,19 @@ pub fn choice(cx: &App) -> Choice {
         },
         shared_panel_width: shown.shared_panel_width,
         radii: radii_of(&css.variables),
+        elements,
     }
+}
+
+/// Reads the pictures the theme in use and its CSS put behind elements.
+fn show_pictures(cx: &mut App) {
+    let Appearance { store, shown, effective, .. } = appearance(cx);
+    let theme = store.find(&effective.theme).and_then(|theme| Some((theme.id.clone(), theme.background.clone()?)));
+    let css = css_of(store, shown, effective, effective.mode);
+    let accent = look::accent_text(cx);
+    let carried = if css.elements.is_empty() { BTreeMap::new() } else { dressed(&css, &written_over(store, shown, effective, effective.mode, &accent), effective.mode, &accent, cx).pictures };
+    pictures::of_theme(theme, cx);
+    pictures::of_css(carried, cx);
 }
 
 /// The variables the theme for `mode`, its CSS and the contrast write over the sheet's.
@@ -358,8 +392,10 @@ pub fn refresh(cx: &mut App) {
     let appearance = cx.global_mut::<Appearance>();
     appearance.shown = appearance.store.shown();
     appearance.effective = model::resolve(&appearance.shown, env);
+    weigh(&appearance.shown.clone(), cx);
     let corrected = !corrected(cx).is_empty();
     cx.global_mut::<Appearance>().corrected = corrected;
+    show_pictures(cx);
     if look::is_installed(cx) {
         let choice = choice(cx);
         if look(cx).choice != choice {
@@ -367,6 +403,12 @@ pub fn refresh(cx: &mut App) {
         }
     }
     cx.refresh_windows();
+}
+
+/// Font smoothing is the web's `-webkit-font-smoothing: antialiased`: glyphs keep their weight. Without it macOS
+/// thickens them.
+fn weigh(shown: &Settings, cx: &App) {
+    cx.text_system().set_thickens_glyphs(!shown.font_smoothing);
 }
 
 /// Takes over what something else wrote as the appearance.
@@ -417,12 +459,6 @@ fn preview(cx: &mut App, change: Option<impl FnOnce(&mut Settings)>) {
     if cx.global_mut::<Appearance>().store.preview(change) {
         refresh(cx);
     }
-}
-
-/// Whether glyphs keep their weight instead of being thickened, by the settings saved in `root`. The text system asks
-/// once, before the first window, so a change holds from the next start.
-pub fn smooths(root: &Path) -> bool {
-    model::read_stored(storage::peek(root, model::STORAGE_KEY).as_deref()).settings.font_smoothing
 }
 
 /// Hears of the themes published for this computer, and of the system's accent and appearance.
