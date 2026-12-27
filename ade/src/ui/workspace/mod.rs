@@ -1223,7 +1223,8 @@ impl Render for Workspace {
         self.sync(window, cx);
         self.offer_scripts(window, cx);
         self.give_keyboard(window, cx);
-        let root = super::root(cx).id("workspace").relative().flex().overflow_hidden().on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
+        let (compact, shown) = (Self::compact(window), self.sidebar_shown(window));
+        let root = super::root(cx).id("workspace").role(gpui_kit::Role::Main).data("class", "workspace").data("compact", compact).data("sidebar", shown).relative().flex().overflow_hidden().on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
         if self.panes.is_none() {
             return root;
         }
