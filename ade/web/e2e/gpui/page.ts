@@ -257,8 +257,13 @@ export class Mouse {
 
   async click(x: number, y: number, options: Click = {}, on?: { id?: unknown; box: unknown }) {
     this.at = { x, y };
-    const count = options.clickCount ? ` count=${options.clickCount}` : "";
-    await this.page.input(`click ${x} ${y} ${options.button ?? "left"}${count}${this.mods(options.modifiers)}`, on);
+    const rest = `${x} ${y} ${options.button ?? "left"}${this.mods(options.modifiers)}`;
+    if ((options.clickCount ?? 1) < 2) return void (await this.page.input(`click ${rest}`, on));
+    // Each press on its own, as Playwright sent them: the app draws what the first click opened before the second comes.
+    for (let click = 0; click < options.clickCount!; click++) {
+      await this.page.input(`down ${rest}`, click ? undefined : on);
+      await this.page.input(`up ${rest}`);
+    }
   }
 
   async dblclick(x: number, y: number) {
