@@ -11,7 +11,7 @@ use std::rc::Rc;
 use ade_host::diagnostics::{HistoryBucket, MonitorHealth, MonitorStatus, ProcessCategory, ProcessInfo, ProcessSignal, ResourceAggregate, ResourceHistory, ResourceSnapshot};
 use gpui_kit::base::Placement;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, Hsla, Role, SharedString, Window, div, linear_color_stop, linear_gradient, px, relative, transparent_black};
+use gpui_kit::{AnyElement, App, Div, Hsla, Role, SharedString, Window, div, linear_color_stop, linear_gradient, px, relative};
 
 use super::model::{self, Format, Key, PENDING, Tone};
 use super::parts::{Column, Kind, Room, Row, Table, banner, caps, column, cut, last_sample, mono, number, refresh_button, signal_actions, small, tiny, tone_color};
@@ -117,7 +117,7 @@ fn aggregate_card(label: &str, accent: Hsla, of: &ResourceAggregate, format: &Fo
 
 /// What the app and everything it started use right now.
 pub fn monitor(snapshot: &Read<ResourceSnapshot>, refresh: Act, window: &mut Window, cx: &mut App) -> AnyElement {
-    let (room, format) = (Room::of(window, cx), Format::of(cx));
+    let (room, format) = (Room::of(window), Format::of(cx));
     let data = snapshot.data.as_deref();
     let all = data.map(|data| &data.groups.all);
     let totals = data.map(|data| model::process_totals(&data.processes));
@@ -280,7 +280,7 @@ fn panel_title(glyph: &str, label: &str, cx: &App) -> Div {
 
 /// What the machine says about its power, and how the monitor that reads all this is doing.
 pub fn host(snapshot: &Read<ResourceSnapshot>, retrying: bool, retry: Act, window: &mut Window, cx: &mut App) -> AnyElement {
-    let (room, format) = (Room::of(window, cx), Format::of(cx));
+    let (room, format) = (Room::of(window), Format::of(cx));
     let data = snapshot.data.as_deref();
     let look = look(cx).tokens.clone();
     let state = match data.filter(|data| model::has_host_signal(&data.host)) {
@@ -404,7 +404,7 @@ pub fn figure_in(value: impl Into<SharedString>, color: Hsla, cx: &App) -> AnyEl
 
 /// The chosen period in buckets, and what each process did in it.
 pub fn timeline(history: &Read<ResourceHistory>, chosen: usize, choose: impl Fn(usize, &mut App) + 'static, refresh: Act, window: &mut Window, cx: &mut App) -> AnyElement {
-    let (room, format) = (Room::of(window, cx), Format::of(cx));
+    let (room, format) = (Room::of(window), Format::of(cx));
     let look = look(cx).tokens.clone();
     let data = history.data.as_deref();
     let mut rows = Vec::new();
@@ -548,7 +548,7 @@ pub fn tree(snapshot: Option<&ResourceSnapshot>, processes: Processes, window: &
 
 /// The bytes the app counts where its own code reads and writes, by what the work was for.
 pub fn attribution(snapshot: Option<&ResourceSnapshot>, window: &mut Window, cx: &mut App) -> AnyElement {
-    let (room, format) = (Room::of(window, cx), Format::of(cx));
+    let (room, format) = (Room::of(window), Format::of(cx));
     let look = look(cx).tokens.clone();
     let cell = |words: &str, color: Hsla| div().truncate().text_color(color).child(words.to_string());
     let rows = snapshot.iter().flat_map(|snapshot| &snapshot.attribution).map(|entry| Row {

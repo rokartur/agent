@@ -7,7 +7,7 @@ use ade_core::store::{Section, SessionMeta, Store};
 use ade_host::shell::AppHandle;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, TestAppContext, VisualTestContext, point, size};
+use gpui_kit::{KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::json;
 
 use super::*;

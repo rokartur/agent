@@ -21,7 +21,7 @@ use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::popover::Popover;
-use crate::ui::kit::{focus_ring, focus_visible, tooltip};
+use crate::ui::kit::tooltip;
 use crate::ui::{desktop, drafts, providers};
 
 /// Seconds before a restart the user asked for, to think again.

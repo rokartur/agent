@@ -189,7 +189,7 @@ pub fn label_parts(stroke: &Stroke, mac: bool) -> Vec<String> {
     };
     let names = if mac { ["⌃", "⌥", "⇧", "⌘"] } else { ["Ctrl", "Alt", "Shift", "Meta"] };
     let held = [stroke.ctrl, stroke.alt, stroke.shift, stroke.meta];
-    names.into_iter().zip(held).filter_map(|(name, held)| held.then(|| name.to_string())).chain([key]).collect()
+    names.into_iter().zip(held).filter(|&(_, held)| held).map(|(name, _)| name.to_string()).chain([key]).collect()
 }
 
 /// The stroke as a hint writes it, as T3 Code's formatShortcutLabel: `⇧⌘K` on macOS, `Ctrl+Shift+K` elsewhere.

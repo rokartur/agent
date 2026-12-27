@@ -282,7 +282,7 @@ pub fn model_choice_for<'a, C>(model: &str, choices: &'a [C], of: impl Fn(&C) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::environments::linked::pairing_link;
+    use crate::ui::environments::linked::forms::pairing_link;
 
     fn sessions() -> Vec<LinkSession> {
         [("7", "/work/widgets"), ("8", "/work/gadgets")].map(|(id, project)| LinkSession { id: id.into(), project: project.into() }).to_vec()

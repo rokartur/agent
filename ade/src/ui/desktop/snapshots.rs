@@ -67,7 +67,7 @@ pub fn play(preferences: &Snapshots) {
         let samples: Vec<i16> = samples.iter().map(|sample| (sample * f32::from(i16::MAX)) as i16).collect();
         let file = tempfile::Builder::new().prefix("agent-snapshot-").suffix(".wav").tempfile().ok()?;
         std::fs::write(file.path(), ade_host::speech::pcm::wav(&samples, RATE)).ok()?;
-        Some(file.into_temp_path().keep().ok()?)
+        file.into_temp_path().keep().ok()
     });
     let Some(file) = file.as_ref().and_then(|file| file.to_str()) else { return };
     ade_core::sound::play(file);

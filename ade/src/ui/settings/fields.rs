@@ -10,12 +10,12 @@ use std::rc::Rc;
 use ade_host::settings::{FieldKind, McpEntry, SettingField};
 use gpui_kit::component::input::{Escape, InputEvent, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Focusable as _, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Subscription, Task, Window, div, px};
 use serde_json::Value;
 
 use super::hosts::{HostField, host_values};
 use super::inheritance::{Inheritance, Input as Chain, LayerKey, Override, State, display_value, inheritance};
-use super::layout::{Combo, Frame, Group, Press, Row, Then, advanced, hairline, link, native_select, press};
+use super::layout::{Combo, Frame, Group, Press, Row, Then, advanced, hairline, link, native_select};
 use super::policy;
 use super::sections::{field_anchor, is_advanced, is_replaced};
 use crate::i18n::{tr, tr_with};

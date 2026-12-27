@@ -24,7 +24,7 @@ pub const MIN_PANEL_WIDTH: f32 = 360.;
 
 pub fn clamp_sidebar(width: f32, viewport: f32) -> f32 {
     let width = if width.is_finite() { width } else { SIDEBAR_WIDTH };
-    width.min(viewport - 360.).min(640.).max(SIDEBAR_WIDTH).round()
+    width.min(viewport - 360.).clamp(SIDEBAR_WIDTH, 640.).round()
 }
 
 /// The sidebar's stored width and whether it is open. A drawer over the panes never changes them.

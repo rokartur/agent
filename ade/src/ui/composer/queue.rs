@@ -80,7 +80,7 @@ impl<F: Clone> Queue<F> {
         }
     }
 
-    pub fn to_front(&mut self, id: u64) {
+    pub fn bring_to_front(&mut self, id: u64) {
         if let Some(at) = self.entries.iter().position(|entry| entry.id == id) {
             self.entries[..=at].rotate_right(1);
         }
@@ -180,12 +180,6 @@ pub fn next_id<F: 'static>(cx: &mut App) -> u64 {
     queues.serial
 }
 
-/// Every session with messages waiting, for a caller that must not lose them, such as a detach.
-pub fn waiting<F: 'static>(cx: &App) -> Vec<String> {
-    let Some(queues) = cx.try_global::<Queues<F>>() else { return Vec::new() };
-    queues.sessions.iter().filter(|(_, queue)| !queue.read(cx).entries.is_empty()).map(|(id, _)| id.clone()).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,7 +233,7 @@ mod tests {
         assert_eq!(ids(&three), [1, 2, 3]);
         three.move_by(1, 1);
         assert_eq!(ids(&three), [2, 1, 3]);
-        three.to_front(3);
+        three.bring_to_front(3);
         assert_eq!(ids(&three), [3, 2, 1]);
     }
 

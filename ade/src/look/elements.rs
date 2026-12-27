@@ -115,7 +115,7 @@ pub fn words(hook: Hook, cx: &App) -> TextStyleRefinement {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{AppContext as _, Context, TestAppContext, VisualTestContext};
+    use gpui_kit::{Context, TestAppContext, VisualTestContext};
 
     use super::*;
     use crate::look::{Choice, choose};

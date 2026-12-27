@@ -85,7 +85,7 @@ async fn a_task_is_written_in_its_form_and_paused_in_its_row(cx: &mut TestAppCon
         |app| {
             app.manage(automations);
         },
-        |_, cx| cx.new(|cx| ScheduledTasks::new(Some(site.clone().into()), Vec::new(), None, cx)),
+        |_, cx| cx.new(|cx| ScheduledTasks::new(Some(site.clone()), Vec::new(), None, cx)),
     );
     until(window, cx, |window, _| window.try_find("new-task").is_some_and(|button| button.disabled() != Some(true)));
     act(window, cx, |window, cx| window.click("new-task", cx));

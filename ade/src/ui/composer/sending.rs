@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use ade_host::forge::ForgeKind;
 use ade_host::ipc::{self, SessionAction};
-use gpui_kit::prelude::*;
 use gpui_kit::{App, AppContext, AsyncWindowContext, ClipboardEntry, Context, Entity, SharedString, Task, WeakEntity, Window};
 use onig::Regex;
 
@@ -37,7 +36,7 @@ use crate::ui::thread::conversation::Conversation;
 use crate::ui::thread::ground;
 use crate::ui::thread::rows::{Body, TurnEnd};
 use crate::ui::voice::controller::Sound;
-use crate::{host, i18n};
+use crate::host;
 
 const GONE: &str = "The composer closed.";
 const BUSY: &str = "The session is busy. Wait for the turn to finish, steer it or queue your message.";
@@ -118,7 +117,6 @@ enum Step {
 
 /// The ways of a message to the agent.
 enum Sent {
-    Done,
     /// A command of the session or a goal: it is over when its task is.
     Ran(Task<Result<(), String>>),
     /// A turn; the draft it belongs to, for the suggestion after it.
@@ -391,7 +389,7 @@ impl Composer {
     }
 
     /// Queue and Steer beside the round button: the draft goes to the server's queue or into its turn.
-    pub(super) fn into_turn(&mut self, action: SessionAction, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn join_turn(&mut self, action: SessionAction, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.field.read(cx).value(cx);
         let (id, full) = (self.id.clone(), self.field.read(cx).full(cx));
         self.set_mid_turn(true, cx);
@@ -513,7 +511,7 @@ impl Composer {
             return;
         }
         queue.update(cx, |queue, cx| {
-            queue.to_front(id);
+            queue.bring_to_front(id);
             queue.resume();
             cx.notify();
         });
@@ -1079,7 +1077,6 @@ async fn send_now(this: &WeakEntity<Composer>, message: &str, files: &[Attachmen
         Ok::<_, String>(sent)
     })??;
     let result = match sent {
-        Sent::Done => Ok(()),
         Sent::Ran(task) => task.await,
         Sent::Turn(task, turn) => match task.await {
             Err(problem) => Err(problem),

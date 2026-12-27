@@ -1,7 +1,6 @@
 //! Input that the kit's driver has no line for: a key held down, a trackpad's gesture, a mouse's thumb button, and text
 //! an input method composes.
 
-use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     App, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, NavigationDirection, PlatformInput, ScrollDelta, ScrollEvent, TouchPhase, Window, point, px,
@@ -60,7 +59,7 @@ pub fn thumb(request: &Value, window: &mut Window, cx: &mut App) -> Result<(), S
     let button = MouseButton::Navigate(if request["forward"] == true { NavigationDirection::Forward } else { NavigationDirection::Back });
     let modifiers = Modifiers::default();
     window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count: 1, ..MouseDownEvent::default() }), cx);
-    window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 1, ..MouseUpEvent::default() }), cx);
+    window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 1 }), cx);
     window.render_frame(cx);
     Ok(())
 }

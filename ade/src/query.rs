@@ -81,13 +81,6 @@ impl<T: 'static> Held<T> {
         self
     }
 
-    /// Leaves the answer as it is when the window comes back.
-    pub fn stays(self, cx: &mut App) -> Self {
-        if self.query.read(cx).returns {
-            self.query.update(cx, |query, _| query.returns = false);
-        }
-        self
-    }
 }
 
 struct Entry {

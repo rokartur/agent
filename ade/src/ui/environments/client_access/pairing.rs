@@ -14,7 +14,7 @@ use super::model::{Preset, TicketState, dark_runs, link_addresses, preset_scopes
 use super::settings::{reread, view};
 use crate::host;
 use crate::look::{look, mono_family, radius, text};
-use crate::query::{self, Held};
+use crate::query::Held;
 use crate::ui::environments::parts::{footer, kept_focus, paragraph, problem, sm, small, status, wide, words, xs};
 use crate::ui::kit::badge::Badge;
 use crate::ui::kit::button::{Button, Variant};

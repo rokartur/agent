@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use ade_host::file_preview::PreviewStat;
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, ScrollHandle, SharedString, Subscription, Task, TextRun, Window, div, point, px};
+use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, ScrollHandle, SharedString, Subscription, Task, Window, div, point, px};
 
 use super::binary::{count, preview_size};
 use super::columns::{layout, shaped};

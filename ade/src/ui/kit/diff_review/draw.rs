@@ -24,7 +24,7 @@ use crate::ui::kit::input::{Field, inner_style};
 use crate::ui::kit::markdown::image_source;
 use crate::ui::kit::menu;
 use crate::ui::kit::motion::Turning;
-use crate::ui::kit::popover::{Align, Initial, Popover};
+use crate::ui::kit::popover::{Initial, Popover};
 use crate::ui::kit::scroll_area::{Kind, ScrollArea, Scrollbars};
 use crate::ui::kit::selectable::selectable;
 use crate::ui::kit::text_shimmer::TextShimmer;

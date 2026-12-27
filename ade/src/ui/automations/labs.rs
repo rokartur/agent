@@ -5,7 +5,7 @@ use ade_host::automations as host_automations;
 use ade_host::automations::model::{Settings, SettingsPatch, View};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Focusable as _, Role, SharedString, Subscription, Window, div, px};
+use gpui_kit::{App, Context, Role, SharedString, Subscription, Window, div, px};
 
 use super::parts::{self, KEY, quiet};
 use crate::host;

@@ -15,7 +15,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, AsyncApp, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, SharedString, Subscription, Task,
-    WeakEntity, Window, canvas, div, point, px, size,
+    WeakEntity, Window, canvas, div, point, px,
 };
 
 use super::address::{self, Address};
@@ -28,7 +28,7 @@ use super::keys::{self, Key, Recovery};
 use super::menu::{self, Action};
 use super::prefs::{self, Appearance};
 use super::recording::Bar;
-use super::servers::{self, Servers};
+use super::servers::Servers;
 use super::strip::Strip;
 use super::viewport::{self, Direction, Extent, Viewport, extent};
 use super::views::{self, Ask as Start, Notice, Picking};
@@ -1553,6 +1553,8 @@ pub fn told(cx: &App) -> Vec<std::collections::HashMap<&'static str, String>> {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::size;
+
     use super::*;
 
     fn place() -> Bounds<Pixels> {

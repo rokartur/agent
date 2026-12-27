@@ -2,7 +2,6 @@
 
 use ade_core::layout::Tab;
 use gpui_kit::Focusable as _;
-use gpui_kit::prelude::*;
 use gpui_kit::{Context, SharedString, Window};
 
 use super::{Workspace, fresh, new_terminal, project_of};

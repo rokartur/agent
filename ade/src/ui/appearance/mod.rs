@@ -30,7 +30,7 @@ use std::time::Duration;
 use ade_core::store::Store as Host;
 use gpui_kit::{App, AppContext as _, Entity, Global, KeyBinding, SharedString, actions};
 
-pub use self::model::{ChatWidth, Effective, Env, Identification, PreviewWidth, Scheme, Settings, TerminalChoices};
+pub use self::model::{ChatWidth, Effective, Env, PreviewWidth, Scheme, Settings, TerminalChoices};
 pub use self::page::settings_page;
 use self::store::{Outcome, Store};
 use self::themes::{Mode, Theme};
@@ -69,10 +69,6 @@ impl Appearance {
         model::terminal_choices(&self.shown, &self.effective)
     }
 
-    /// The name of the theme in use.
-    pub fn theme_name(&self) -> SharedString {
-        self.store.find(&self.effective.theme).map(|theme| theme.name.clone()).unwrap_or_default().into()
-    }
 }
 
 /// Reads the saved appearance; the first window opens with `choice`.

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::{ElementExt as _, Transition, spring, transition};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton, PathBuilder, Pixels, Point, Role, SharedString, Window, canvas, div, point, px};
+use gpui_kit::{App, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton, PathBuilder, Pixels, Point, Role, SharedString, Window, canvas, div, point, px};
 
 use super::button::{Button, Size, Variant};
 use super::{focus_ring, focus_visible, label, motion, part, tabular};

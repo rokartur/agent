@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::ui::terminal::{self, Terminal};
 use crate::ui::thread::{self, Transcript};
-use crate::{host, look, ui};
+use crate::{host, ui};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Bench {

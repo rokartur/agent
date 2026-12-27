@@ -19,12 +19,12 @@ use ade_core::layout::{Layout, Tab};
 use ade_host::window::SessionInfo;
 use ade_host::worktrees::ActionsView;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, AnyWindowHandle, Context, Entity, FocusHandle, Focusable as _, Pixels, SharedString, Size, Subscription, Task, WeakFocusHandle, Window, div, px};
+use gpui_kit::{AnyView, AnyWindowHandle, Context, Entity, FocusHandle, Focusable as _, Pixels, SharedString, Size, Subscription, Task, WeakFocusHandle, Window};
 
 use super::dock::layout::{self as panes, Id, Origin, Panes, Region, lane, tab_key, terminal_owner};
 use super::dock::selection::{self, BrowserViews, Closed, Range};
 use super::dock::view::{Drag, GroupBox};
-use super::nav::{self, After, DiffRequest, Forge, Go, Insert, OpenFile, Page, Shown};
+use super::nav::{self, After, DiffRequest, Go, OpenFile, Page, Shown};
 use super::navigation::{self, COMPACT, Details, SHEET, Visits, is_scratch};
 use super::quit::Quit;
 use super::tabs::{self, Ask, Status, TabContent, TabView};

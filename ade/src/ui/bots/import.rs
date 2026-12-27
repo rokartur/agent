@@ -479,7 +479,7 @@ impl One {
         let (id, on, acts) = (one.id.clone(), !one.running, self.ctx.acts.clone());
         let pause = button("pause", if one.running { "Pause" } else { "Go on" }, Variant::Secondary).disabled(self.ctx.busy(cx)).on_click(move |_, _, cx| {
             let id = id.clone();
-            acts.update(cx, |acts, cx| acts.run("run", "", move |app| bots_import_run(app, id, on), cx, |view, cx| take(view, cx)));
+            acts.update(cx, |acts, cx| acts.run("run", "", move |app| bots_import_run(app, id, on), cx, take));
         });
         let next = (!analysis.next_step.is_empty()).then(|| {
             const LEAD: &str = "Next step:";
@@ -788,7 +788,7 @@ impl One {
         let foot = line().children(opens).child(button("undo-import", "Undo the import", Variant::Ghost).disabled(self.ctx.busy(cx)).on_click(move |_, _, cx| {
             let id = id.clone();
             acts.update(cx, |acts, cx| {
-                acts.run("run", "Undone. Its routines are gone; the history, your sessions and your own edits stay.", move |app| bots_import_undo(app, id), cx, |view, cx| take(view, cx));
+                acts.run("run", "Undone. Its routines are gone; the history, your sessions and your own edits stay.", move |app| bots_import_undo(app, id), cx, take);
             });
         }));
         Some(card("undo", "Undo", cx).role(Role::Region).child(said).when(!applied.undone, |card| card.child(foot)).into_any_element())

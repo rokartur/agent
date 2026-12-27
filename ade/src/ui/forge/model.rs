@@ -308,14 +308,6 @@ impl Offer {
         }
     }
 
-    /// Whether it asks for a text first, in a form under the buttons.
-    pub fn has_form(self) -> bool {
-        matches!(self, Offer::Commit | Offer::CommitPush | Offer::CommitBranch | Offer::CreateBranch | Offer::Publish | Offer::CreatePr)
-    }
-
-    pub fn commits(self) -> bool {
-        matches!(self, Offer::Commit | Offer::CommitPush | Offer::CommitBranch)
-    }
 }
 
 /// What the Git actions row offers for a checkout with `picked` files chosen, the likeliest first in `primary`, and why

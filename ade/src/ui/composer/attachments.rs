@@ -170,16 +170,6 @@ pub fn check(file: &Sized, others: &[Sized], large: bool) -> Option<String> {
     (images + size > LIMITS.images).then(|| format!("{name} would take the images in this message over 80 MB."))
 }
 
-/// `name`, or `name-2`, `name-3`… before the extension when it is taken.
-pub fn unique_name(name: &str, taken: &[&str]) -> String {
-    if !taken.contains(&name) {
-        return name.into();
-    }
-    let extension = extension(name);
-    let (base, tail) = if extension.is_empty() { (name, "") } else { name.split_at(name.len() - extension.len() - 1) };
-    (2..).map(|nth| format!("{base}-{nth}{tail}")).find(|candidate| !taken.contains(&candidate.as_str())).expect("a number is free")
-}
-
 // What `encodeURIComponent` leaves alone, but the characters that would end a mention or a sentence.
 const NAME: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 /// Those characters as the stored drafts have them, in lower case.
@@ -283,13 +273,6 @@ mod tests {
         assert_eq!(check(&sized("a.zip", 51 * MIB), &[], true), None);
         assert_eq!(check(&sized("a.txt", 1), &vec![sized("b.txt", 1); 100], false).unwrap(), "Only 100 files fit in one message. a.txt was left out.");
         assert!(check(&sized("a.png", 5 * MIB), &vec![sized("b.png", 10 * MIB); 8], false).unwrap().contains("over 80 MB"));
-    }
-
-    #[test]
-    fn a_taken_name_gets_a_number() {
-        assert_eq!(unique_name("a.png", &[]), "a.png");
-        assert_eq!(unique_name("a.png", &["a.png", "a-2.png"]), "a-3.png");
-        assert_eq!(unique_name("Makefile", &["Makefile"]), "Makefile-2");
     }
 
     #[test]

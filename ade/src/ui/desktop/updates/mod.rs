@@ -8,9 +8,9 @@ pub mod everything_dialog;
 
 use ade_host::shell::AppHandle;
 use ade_host::updates::cli::CliStatus;
-use ade_host::updates::{self, Channel, CliUpdate, Status, Step, UpdateState};
+use ade_host::updates::{self, Channel, CliUpdate, Status, UpdateState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Global, SharedString, Subscription, Task};
+use gpui_kit::{App, Context, Entity, Global, Subscription, Task};
 
 use crate::host;
 use crate::ui::settings::memory;
@@ -89,10 +89,6 @@ pub fn check(cx: &mut App) -> Task<Result<UpdateState, String>> {
 /// Takes the download's slot and answers with its first state, or why it cannot start; progress arrives as events.
 pub fn download(cx: &mut App) -> Task<Result<UpdateState, String>> {
     run(|app| async move { updates::update_download(app.state()) }, cx)
-}
-
-pub fn cancel(cx: &mut App) -> Task<Result<UpdateState, String>> {
-    run(|app| async move { Ok(updates::update_cancel(app.state())) }, cx)
 }
 
 /// Installs the download and quits; the new version starts once this one has exited. A memory document with changes

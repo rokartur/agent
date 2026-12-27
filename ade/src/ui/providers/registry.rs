@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::parts::{Told, failed, line, long_list, put, quiet, read, small, start, status};
+use super::parts::{Told, failed, long_list, put, quiet, read, status};
 use crate::look::{fade, look, text};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::input::Input;

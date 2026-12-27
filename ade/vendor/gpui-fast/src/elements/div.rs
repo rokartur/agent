@@ -2521,6 +2521,7 @@ impl Interactivity {
         );
 
         // Agent's change: an element wrapped in another crate's, as the kit's observed ones are, tells its data here.
+        #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
         if window.inspection.on
             && global_id.is_some()
             && let Some(data) = self.inspected_data.as_ref()

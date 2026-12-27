@@ -11,6 +11,7 @@ use super::linked::ComposerDraft;
 use super::stage::{Stage, press, said, says, stage, until, wait};
 use super::*;
 use crate::host::PasteAsText;
+use crate::query;
 use crate::ui::kit::input::{Input, InputState};
 use crate::ui::navigation::tests::session;
 

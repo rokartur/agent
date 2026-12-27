@@ -111,12 +111,6 @@ impl Dialog {
         self
     }
 
-    /// Has the focus once it closes, instead of what had it before.
-    pub fn return_focus(mut self, focus: &FocusHandle) -> Dialog {
-        self.returns = Some(focus.clone());
-        self
-    }
-
     /// Asked before Escape, a press beside it or its close button closes it; false keeps it open.
     pub fn on_ask(mut self, asked: impl Fn(Reason, &mut Window, &mut App) -> bool + 'static) -> Dialog {
         self.asked = Some(Rc::new(asked));

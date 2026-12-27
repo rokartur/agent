@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use super::rows::{Call, starts_word};
+use super::rows::Call;
 
 /// The CLI's Page tool (ADR 0003): HTML the agent writes, served by the session's server and opened in the browser tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,11 +158,6 @@ pub fn linked_session(call: &Call) -> Option<LinkedSession> {
     }
     let trimmed = |value: &Value| value.as_str().map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
     Some(LinkedSession { environment: trimmed(&call.input["environment"])?, session: trimmed(&result_of(call)?["session"])? })
-}
-
-/// Whether the call is Agent's own question, which its form shows.
-pub fn is_question(call: &Call) -> bool {
-    starts_word(&call.title, "AskUserQuestion")
 }
 
 #[cfg(test)]

@@ -40,7 +40,6 @@ use crate::prefs::SendShortcut;
 use crate::ui::keys;
 use crate::ui::kit::label;
 
-const MAC: bool = cfg!(target_os = "macos");
 /// A longer draft is shown without styles, so the field stays quick to type in.
 pub const HIGHLIGHT_LIMIT: usize = 20_000;
 /// A chord's second key comes within this time, as in `cli/src/tui/keybindings.rs`.
@@ -804,7 +803,7 @@ impl Render for Field {
                 |_, _, _| {},
                 move |bounds, _, window, cx| {
                     let state = state.read(cx);
-                    window.with_content_mask(Some(gpui_kit::ContentMask { bounds, ..Default::default() }), |window| {
+                    window.with_content_mask(Some(gpui_kit::ContentMask { bounds }), |window| {
                         for (range, ground) in &marks.grounds {
                             for (_, at) in rows(state, &value, range, line_height, window) {
                                 // The browser's ground is as high as the font, in the middle of the line.
@@ -826,7 +825,7 @@ impl Render for Field {
                 |_, _, _| {},
                 move |bounds, _, window, cx| {
                     let state = state.clone();
-                    window.with_content_mask(Some(gpui_kit::ContentMask { bounds, ..Default::default() }), |window| {
+                    window.with_content_mask(Some(gpui_kit::ContentMask { bounds }), |window| {
                         for range in &marks.strokes {
                             for (part, at) in rows(state.read(cx), &value, range, line_height, window) {
                                 let line = shape(&value[part], window);

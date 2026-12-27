@@ -26,9 +26,6 @@ use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::nav::{self, Go};
 use crate::ui::settings::layout::press;
 
-/// The palette's action, which runs `start`.
-pub const ACTION: (&str, &str, &[&str]) = ("action:triage", "Triage an issue", &["triage", "bug", "issue", "report", "broken", "debug", "help", "support"]);
-
 /// Triage as a terminal starts it, when the app cannot say: the app's own name with the word.
 const FALLBACK_COMMAND: &str = "Agent triage";
 /// A wait shorter than this shows nothing: the session opens before a notice could be read.

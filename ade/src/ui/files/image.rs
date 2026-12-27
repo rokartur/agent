@@ -73,7 +73,7 @@ fn board(color: Hsla) -> impl IntoElement {
         move |bounds, (), window, _| {
             let square = px(8.);
             let (columns, rows) = ((bounds.size.width / square).ceil() as usize, (bounds.size.height / square).ceil() as usize);
-            window.with_content_mask(Some(gpui_kit::ContentMask { bounds, ..Default::default() }), |window| {
+            window.with_content_mask(Some(gpui_kit::ContentMask { bounds }), |window| {
                 for row in 0..rows {
                     for column in (0..columns).filter(|column| (row + column) % 2 == 1) {
                         let corner = bounds.origin + point(square * column as f32, square * row as f32);

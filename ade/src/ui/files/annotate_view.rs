@@ -551,7 +551,7 @@ fn mark(picture: &RenderImage, shapes: &[Shape], accent: Hsla, svg: SvgRenderer)
     let (under, over) = (picture.as_bytes(0)?, marks.as_bytes(0)?);
     let mut out = Vec::with_capacity(under.len());
     // Both are blue, green, red and the straight alpha.
-    for (under, over) in under.chunks_exact(4).zip(over.chunks_exact(4)) {
+    for (under, over) in under.as_chunks::<4>().0.iter().zip(over.as_chunks::<4>().0) {
         let (below, above) = (f32::from(under[3]) / 255., f32::from(over[3]) / 255.);
         let alpha = above + below * (1. - above);
         for part in [2, 1, 0] {

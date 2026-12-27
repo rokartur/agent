@@ -75,7 +75,7 @@ fn streams(data: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
         return None;
     }
     let size = 1 << shift;
-    let count = (data.len() / size).checked_sub(1).filter(|count| data.len() % size == 0 && *count > 0)?;
+    let count = (data.len() / size).checked_sub(1).filter(|count| data.len().is_multiple_of(size) && *count > 0)?;
     let mut file = Compound { data, size, count, used: HashSet::new(), fat: Vec::new() };
     let (fats, more) = (u32_at(data, 44)? as usize, u32_at(data, 72)? as usize);
     if fats > count || more > count {
@@ -117,7 +117,7 @@ fn streams(data: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
         }
         let (raw, kind, start, size) = entry(index)?;
         let length = u16_at(raw, 64)? as usize;
-        if !seen.insert(index) || !(2..=64).contains(&length) || length % 2 != 0 {
+        if !seen.insert(index) || !(2..=64).contains(&length) || !length.is_multiple_of(2) {
             return None;
         }
         let name = String::from_utf16_lossy(&raw[..length - 2].as_chunks().0.iter().map(|unit| u16::from_le_bytes(*unit)).collect::<Vec<_>>());

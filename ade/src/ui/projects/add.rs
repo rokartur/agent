@@ -14,7 +14,7 @@ use gpui_kit::component::input as kit;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::scroll::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, Focusable as _, Keystroke, MouseButton, Role, ScrollHandle, SharedString, Subscription, Window, div, point, px};
+use gpui_kit::{AnyElement, App, Context, Div, Focusable as _, Keystroke, MouseButton, Role, ScrollHandle, SharedString, Subscription, Window, div, point, px};
 
 use super::raw::{self, Text};
 use super::sources::{

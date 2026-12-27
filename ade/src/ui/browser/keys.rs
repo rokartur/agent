@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui_kit::{Keystroke, MouseButton, NavigationDirection};
+use gpui_kit::Keystroke;
 use serde::Deserialize;
 
 /// Chromium's zoom levels.
@@ -53,16 +53,6 @@ pub fn key_of(stroke: &Keystroke, mac: bool) -> Option<Key> {
         ("f", false) => Some(Key::Find),
         ("l", false) => Some(Key::Address),
         ("0", false) => Some(Key::ZoomReset),
-        _ => None,
-    }
-}
-
-/// Where a mouse's thumb button steps the page's history. Over the page the engine does it, over the tab's own controls
-/// the window gets the press. True is back.
-pub fn thumb(button: MouseButton) -> Option<bool> {
-    match button {
-        MouseButton::Navigate(NavigationDirection::Back) => Some(true),
-        MouseButton::Navigate(NavigationDirection::Forward) => Some(false),
         _ => None,
     }
 }

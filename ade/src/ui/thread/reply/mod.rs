@@ -10,7 +10,6 @@ mod nature;
 mod parts;
 mod plan;
 mod plugin_setting;
-pub mod restart;
 mod settings;
 mod tasks;
 #[cfg(test)]
@@ -23,8 +22,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Context, Entity, FocusHandle, KeyDownEvent, Render, SharedString, Subscription, Window, div, relative};
 
 pub use self::parts::{Close, Desk, Run, Wait, mono, opens, pane, scroll};
-pub(super) use self::parts::{GROUPS, NextGroup, PreviousGroup, bind_groups};
-pub use self::plugin_setting::field as plugin_field;
+pub(super) use self::parts::{GROUPS, NextGroup, bind_groups};
 use super::plugins::{Plugins, account_labels};
 use crate::ui::automations::session_workflows;
 use crate::ui::kit::dialog::{self, Dialog, Handle, Header};
@@ -194,10 +192,6 @@ impl Replies {
                 cx.notify();
             }
         });
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.open.is_some()
     }
 
     /// Shows an answer in place of the one before it; none closes the dialog.

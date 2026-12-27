@@ -1,10 +1,10 @@
 //! What a review does in a window: opens, scrolls, takes comments and decisions, and follows the keys.
 
 use gpui_kit::base::Root;
-use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, TestAppContext, point, size};
 
+use super::model::occurrences;
 use super::*;
 use crate::look::{self, Choice};
 
@@ -182,9 +182,9 @@ fn keys_decide_a_change_and_go_on_to_the_next(cx: &mut TestAppContext) {
     open.press("x", cx);
     let state = open.update(cx, |review, _, _| {
         let hunks: Vec<_> = review.units().map(|(_, unit)| review.decisions.get(&unit).copied()).collect();
-        (hunks, review.unit(review.current.as_ref().unwrap()).map(|(at, _)| at), review.is_open(&review.files[0]), review.undo_label().map(str::to_owned))
+        (hunks, review.unit(review.current.as_ref().unwrap()).map(|(at, _)| at), review.is_open(&review.files[0]))
     });
-    assert_eq!(state, (vec![Some(Decision::Accepted), Some(Decision::Rejected), None], Some(2), false, Some("Rejected a change in a.rs".into())));
+    assert_eq!(state, (vec![Some(Decision::Accepted), Some(Decision::Rejected), None], Some(2), false));
     open.press("u", cx);
     let state = open.update(cx, |review, _, _| (review.decisions.len(), review.is_open(&review.files[0]), review.progress_text(&review.files[0])));
     assert_eq!(state, (1, true, Some("1 of 2 reviewed".into())));

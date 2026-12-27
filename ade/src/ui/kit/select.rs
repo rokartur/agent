@@ -149,12 +149,6 @@ impl Select {
         self
     }
 
-    /// Shows this in the control instead of the chosen label.
-    pub fn shown(mut self, shown: impl IntoElement) -> Select {
-        self.shown = Some(shown.into_any_element());
-        self
-    }
-
     pub fn disabled(mut self, disabled: bool) -> Select {
         self.disabled = disabled;
         self
@@ -179,10 +173,6 @@ impl Select {
         self
     }
 
-    pub fn list_style(mut self, style: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Select {
-        self.list = style(self.list);
-        self
-    }
 }
 
 impl Styled for Select {

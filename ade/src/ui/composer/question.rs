@@ -418,16 +418,6 @@ pub fn answer_failure(failed: &str, reason: &str, secret: bool) -> String {
     format!("{failed}{} Your answers are kept. Try again.", if why.is_empty() { String::new() } else { format!(" {why}.") })
 }
 
-/// How the answered question reads in the transcript when it was a secret card.
-pub fn secret_outcome(answer: Option<&str>) -> &'static str {
-    match answer {
-        None => "not answered",
-        Some("declined") => "Declined",
-        Some("cancelled") => "Closed without an answer",
-        Some(_) => "Saved securely",
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct SecretField {
     pub name: String,
@@ -703,6 +693,5 @@ mod tests {
         for schema in [Value::Null, json!({}), json!({ "x-ade-secret": { "fields": [] } })] {
             assert_eq!(secret_request(&schema), None);
         }
-        assert_eq!([None, Some("declined"), Some("cancelled"), Some("answered: [secret]")].map(secret_outcome), ["not answered", "Declined", "Closed without an answer", "Saved securely"]);
     }
 }

@@ -11,12 +11,12 @@ use ade_host::file_preview::{PreviewStat, preview_read};
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, App, AsyncApp, ClickEvent, Context, Div, Entity, FocusHandle, Focusable as _, KeyDownEvent, Role, SharedString, Stateful, Subscription, Task, Window, base, div, px,
+    AnyElement, AnyView, App, AsyncApp, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent, Role, SharedString, Stateful, Subscription, Task, Window, base, div, px,
 };
 
 use super::{binary, find};
 use crate::i18n::tr;
-use crate::look::{duration, fade, look, radius, text};
+use crate::look::{fade, look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::input::InputState;
 use crate::ui::kit::selectable::Texts;
@@ -201,11 +201,6 @@ impl Tool {
 
     pub fn pressed(mut self, pressed: bool) -> Tool {
         self.pressed = Some(pressed);
-        self
-    }
-
-    pub fn disabled(mut self, disabled: bool) -> Tool {
-        self.disabled = disabled;
         self
     }
 
@@ -440,8 +435,3 @@ pub fn strip(line: impl Into<SharedString>, muted: bool, cx: &App) -> Div {
         .child(line.into())
 }
 
-/// The hover of a plain row or link: the muted surface, at once.
-pub fn hovered(el: Stateful<Div>, cx: &App) -> Stateful<Div> {
-    let (over, strong) = (look(cx).surface_muted, look(cx).foreground);
-    el.hover(move |style| style.bg(over).text_color(strong)).transition_colors(duration::FAST)
-}

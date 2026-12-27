@@ -4,7 +4,7 @@
 use std::pin::Pin;
 
 use ade_host::browser::automation::{self, AgentBrowserAction, Defaults};
-use ade_host::browser::{self as host_browser, BrowserAction, BrowserAddress, BrowserBounds, BrowserOpening, PickedElement, RecentPage};
+use ade_host::browser::{self as host_browser, BrowserAction, BrowserAddress, BrowserBounds, BrowserOpening, PickedElement};
 use gpui_kit::{App, AsyncApp, Task};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -276,10 +276,6 @@ impl Native {
 
 pub fn reveal(window: String, path: String, cx: &App) -> Reply<()> {
     host::blocking(move |app| host_browser::recording::reveal_browser_recording(app.caller(&window), path), cx)
-}
-
-pub fn recent(cx: &App) -> Reply<Vec<RecentPage>> {
-    host::blocking(|app| host_browser::browser_recent(app.state()), cx)
 }
 
 /// Forgets one page, or every one for none.

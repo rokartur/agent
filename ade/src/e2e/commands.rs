@@ -15,7 +15,10 @@ pub async fn invoke(app: AppHandle, label: &str, command: &str, args: Value) -> 
         "cli_hosts" => answer(ade_host::cli_sessions::cli_hosts().await.map_err(|error| error.to_string())?),
         "cli_sessions" => answer(ade_host::cli_sessions::cli_sessions(app.state(), arg(&args, "host")?, arg(&args, "source")?).await.map_err(|error| error.to_string())?),
         "open_cli_session" => answer(ade_host::cli_sessions::open_cli_session(app.state(), app.state(), arg(&args, "host")?, arg(&args, "session")?, arg(&args, "freshFrom")?).await.map_err(|error| error.to_string())?),
-        "subscribe" => answer(ade_host::ipc::subscribe(window, app.state(), Channel::new(|_| true))),
+        "subscribe" => {
+            ade_host::ipc::subscribe(window, app.state(), Channel::new(|_| true));
+            answer(())
+        },
         "mobile_terminal_view" => answer(ade_host::mobile_terminal::mobile_terminal_view(app.clone()).await.map_err(|error| error.to_string())?),
         "mobile_terminal_end" => answer(ade_host::mobile_terminal::mobile_terminal_end(app.clone(), arg(&args, "terminal")?).await.map_err(|error| error.to_string())?),
         "mobile_terminal_end_all" => answer(ade_host::mobile_terminal::mobile_terminal_end_all(app.clone()).await.map_err(|error| error.to_string())?),
@@ -145,7 +148,10 @@ pub async fn invoke(app: AppHandle, label: &str, command: &str, args: Value) -> 
         "read_text_file" => answer(ade_host::files::read_text_file(app.state(), arg(&args, "id")?, arg(&args, "path")?).await.map_err(|error| error.to_string())?),
         "file_blame" => answer(ade_host::files::file_blame(app.state(), arg(&args, "id")?, arg(&args, "path")?, arg(&args, "line")?).await.map_err(|error| error.to_string())?),
         "watch_files" => answer(ade_host::files::watch_files(window, app.state(), app.state(), arg(&args, "id")?, arg(&args, "token")?, Channel::new(|_| true)).map_err(|error| error.to_string())?),
-        "unwatch_files" => answer(ade_host::files::unwatch_files(window, app.state(), arg(&args, "token")?)),
+        "unwatch_files" => {
+            ade_host::files::unwatch_files(window, app.state(), arg(&args, "token")?);
+            answer(())
+        },
         "write_text_file" => answer(ade_host::files::write_text_file(app.state(), arg(&args, "id")?, arg(&args, "path")?, arg(&args, "expected")?, arg(&args, "text")?, arg(&args, "revision")?).await.map_err(|error| error.to_string())?),
         "import_files" => answer(ade_host::files::import_files(app.state(), arg(&args, "id")?, arg(&args, "folder")?, arg(&args, "sources")?).await.map_err(|error| error.to_string())?),
         "format_file" => answer(ade_host::files::format_file(app.state(), arg(&args, "id")?, arg(&args, "path")?).await.map_err(|error| error.to_string())?),
@@ -159,7 +165,10 @@ pub async fn invoke(app: AppHandle, label: &str, command: &str, args: Value) -> 
         "term_settle" => answer(ade_host::term::term_settle(window, app.state(), arg(&args, "ids")?).await.map_err(|error| error.to_string())?),
         "term_forget" => answer(ade_host::term::term_forget(window, arg(&args, "tabs")?).await.map_err(|error| error.to_string())?),
         "ghostty_look" => answer(ade_host::term::ghostty_look().await),
-        "term_close" => answer(ade_host::term::term_close(window, app.state(), arg(&args, "id")?)),
+        "term_close" => {
+            ade_host::term::term_close(window, app.state(), arg(&args, "id")?);
+            answer(())
+        },
         "term_resize" => answer(ade_host::term::term_resize(window, app.state(), arg(&args, "id")?, arg(&args, "cols")?, arg(&args, "rows")?).map_err(|error| error.to_string())?),
         "take_opened" => answer(ade_host::os::take_opened(app.state())),
         "notify" => answer(ade_host::os::notify(app.clone(), arg(&args, "session")?, arg(&args, "needsYou")?).map_err(|error| error.to_string())?),
@@ -191,7 +200,10 @@ pub async fn invoke(app: AppHandle, label: &str, command: &str, args: Value) -> 
         "set_keybinding" => answer(ade_host::window::set_keybinding(app.state(), arg(&args, "id")?, arg(&args, "key")?, arg(&args, "default")?).map_err(|error| error.to_string())?),
         "sessions" => answer(ade_host::window::sessions(app.clone()).await),
         "working" => answer(ade_host::window::working(app.state())),
-        "quit" => answer(ade_host::window::quit(&app)),
+        "quit" => {
+            ade_host::window::quit(&app);
+            answer(())
+        },
         "sidebar" => answer(ade_host::sidebar::sidebar(app.state(), app.state(), app.state(), arg(&args, "view")?)),
         "file_sessions" => answer(ade_host::sidebar::file_sessions(app.clone(), app.state(), app.state(), arg(&args, "ids")?, arg(&args, "section")?, arg(&args, "archived")?, arg(&args, "seen")?).map_err(|error| error.to_string())?),
         "restore_sessions" => answer(ade_host::sidebar::restore_sessions(app.clone(), app.state(), app.state(), arg(&args, "filed")?).map_err(|error| error.to_string())?),
@@ -284,8 +296,14 @@ pub async fn invoke(app: AppHandle, label: &str, command: &str, args: Value) -> 
         "dictation_available" => answer(ade_host::speech::dictation_available(app.clone(), app.state())),
         "voice_status" => answer(ade_host::speech::voice_status(app.clone(), app.state())),
         "dictation_start" => answer(ade_host::speech::dictation_start(app.clone(), app.state(), super::heard(&args), arg(&args, "options")?).map_err(|error| error.to_string())?),
-        "dictation_stop" => answer(ade_host::speech::dictation_stop(app.state())),
-        "dictation_cancel" => answer(ade_host::speech::dictation_cancel(app.state())),
+        "dictation_stop" => {
+            ade_host::speech::dictation_stop(app.state());
+            answer(())
+        },
+        "dictation_cancel" => {
+            ade_host::speech::dictation_cancel(app.state());
+            answer(())
+        },
         "dictation_audio" => answer(ade_host::speech::dictation_audio(app.state()).map_err(|error| error.to_string())?),
         "media_sources" => answer(ade_host::media::media_sources().await.map_err(|error| error.to_string())?),
         "media_capture" => answer(ade_host::media::media_capture(app.clone(), arg(&args, "source")?, arg(&args, "flash")?, arg(&args, "includeAccessibility")?).await.map_err(|error| error.to_string())?),
@@ -476,7 +494,10 @@ pub async fn invoke(app: AppHandle, label: &str, command: &str, args: Value) -> 
         "voice_cleanup" => answer(ade_host::speech::voice_cleanup(app.state(), arg(&args, "model")?, arg(&args, "text")?, arg(&args, "prompt")?, arg(&args, "correction")?).await.map_err(|error| error.to_string())?),
         "voice_silence_model" => answer(ade_host::speech::voice_silence_model(arg(&args, "install")?).await.map_err(|error| error.to_string())?),
         "voice_inputs" => answer(ade_host::speech::voice_inputs().await.map_err(|error| error.to_string())?),
-        "voice_model_unload" => answer(ade_host::speech::voice_model_unload(app.state())),
+        "voice_model_unload" => {
+            ade_host::speech::voice_model_unload(app.state());
+            answer(())
+        },
         "voice_model_import" => answer(ade_host::speech::voice_model_import(app.clone(), app.state(), window).await.map_err(|error| error.to_string())?),
         "voice_model_delete" => answer(ade_host::speech::voice_model_delete(app.clone(), app.state(), arg(&args, "name")?).map_err(|error| error.to_string())?),
         "voice_cloud" => answer(ade_host::speech::voice_cloud(app.clone()).await.map_err(|error| error.to_string())?),
@@ -486,10 +507,16 @@ pub async fn invoke(app: AppHandle, label: &str, command: &str, args: Value) -> 
         "voice_openrouter_sign_in" => answer(ade_host::speech::voice_openrouter_sign_in(app.clone(), arg(&args, "paste")?).await.map_err(|error| error.to_string())?),
         "voice_openrouter_status" => answer(ade_host::speech::voice_openrouter_status(app.state(), arg(&args, "id")?)),
         "voice_openrouter_finish" => answer(ade_host::speech::voice_openrouter_finish(app.clone(), arg(&args, "id")?, arg(&args, "code")?).await.map_err(|error| error.to_string())?),
-        "voice_openrouter_cancel" => answer(ade_host::speech::voice_openrouter_cancel(app.state(), arg(&args, "id")?)),
+        "voice_openrouter_cancel" => {
+            ade_host::speech::voice_openrouter_cancel(app.state(), arg(&args, "id")?);
+            answer(())
+        },
         "read_aloud_speak" => answer(ade_host::speech::reading::read_aloud_speak(app.clone(), arg(&args, "reading")?, arg(&args, "engine")?, arg(&args, "model")?, arg(&args, "voice")?, arg(&args, "text")?).await.map_err(|error| error.to_string())?),
         "read_aloud_words" => answer(ade_host::speech::reading::read_aloud_words(app.clone(), arg(&args, "reading")?, arg(&args, "words")?, arg(&args, "sound")?).await.map_err(|error| error.to_string())?),
-        "read_aloud_stop" => answer(ade_host::speech::reading::read_aloud_stop(app.state(), arg(&args, "reading")?)),
+        "read_aloud_stop" => {
+            ade_host::speech::reading::read_aloud_stop(app.state(), arg(&args, "reading")?);
+            answer(())
+        },
         "read_aloud_choices" => answer(ade_host::speech::reading::read_aloud_choices(app.clone(), arg(&args, "engine")?).await.map_err(|error| error.to_string())?),
         "read_aloud_models" => answer(ade_host::speech::reading::read_aloud_models(app.state())),
         "read_aloud_model_download" => answer(ade_host::speech::reading::read_aloud_model_download(app.state(), arg(&args, "id")?).map_err(|error| error.to_string())?),
@@ -503,7 +530,10 @@ pub async fn invoke(app: AppHandle, label: &str, command: &str, args: Value) -> 
         "device_close" => answer(ade_host::devices::device_close(app.clone(), arg(&args, "thread")?, arg(&args, "host")?, arg(&args, "device")?, arg(&args, "shutdown")?).await.map_err(|error| error.to_string())?),
         "device_shutdown" => answer(ade_host::devices::device_shutdown(app.clone(), arg(&args, "host")?, arg(&args, "device")?).await.map_err(|error| error.to_string())?),
         "device_stream_start" => answer(ade_host::devices::device_stream_start(window, app.clone(), arg(&args, "thread")?, arg(&args, "host")?, arg(&args, "device")?, Channel::new(|_| true), Channel::new(|_| true)).await.map_err(|error| error.to_string())?),
-        "device_stream_stop" => answer(ade_host::devices::device_stream_stop(app.clone(), arg(&args, "stream")?)),
+        "device_stream_stop" => {
+            ade_host::devices::device_stream_stop(app.clone(), arg(&args, "stream")?);
+            answer(())
+        },
         "device_input" => answer(ade_host::devices::device_input(app.clone(), arg(&args, "host")?, arg(&args, "device")?, arg(&args, "input")?).await.map_err(|error| error.to_string())?),
         "device_action" => answer(ade_host::devices::device_action(app.clone(), arg(&args, "host")?, arg(&args, "device")?, arg(&args, "action")?).await.map_err(|error| error.to_string())?),
         "device_detail" => answer(ade_host::devices::device_detail(app.clone(), arg(&args, "host")?, arg(&args, "device")?).await.map_err(|error| error.to_string())?),
@@ -534,7 +564,10 @@ pub async fn invoke(app: AppHandle, label: &str, command: &str, args: Value) -> 
         "diagnostics_resources" => answer(ade_host::diagnostics::diagnostics_resources(app.state()).await.map_err(|error| error.to_string())?),
         "diagnostics_resource_history" => answer(ade_host::diagnostics::diagnostics_resource_history(app.state(), arg(&args, "windowMs")?, arg(&args, "bucketMs")?).await.map_err(|error| error.to_string())?),
         "diagnostics_resource_retry" => answer(ade_host::diagnostics::diagnostics_resource_retry(app.state()).await.map_err(|error| error.to_string())?),
-        "diagnostics_watch" => answer(ade_host::diagnostics::diagnostics_watch(window, app.state(), arg(&args, "watching")?)),
+        "diagnostics_watch" => {
+            ade_host::diagnostics::diagnostics_watch(window, app.state(), arg(&args, "watching")?);
+            answer(())
+        },
         "diagnostics_signal" => answer(ade_host::diagnostics::diagnostics_signal(app.state(), arg(&args, "pid")?, arg(&args, "startTimeMs")?, arg(&args, "signal")?).await.map_err(|error| error.to_string())?),
         "diagnostics_traces" => answer(ade_host::diagnostics::diagnostics_traces(app.state()).await.map_err(|error| error.to_string())?),
         "otlp_state" => answer(ade_host::diagnostics::otlp_state(app.state(), app.state())),
@@ -576,7 +609,10 @@ pub async fn invoke(app: AppHandle, label: &str, command: &str, args: Value) -> 
         "desktop_menu_popup" => answer(ade_host::desktop::desktop_menu_popup(window, app.state(), arg(&args, "x")?, arg(&args, "y")?).map_err(|error| error.to_string())?),
         "desktop_take_links" => answer(ade_host::desktop::desktop_take_links(app.state())),
         "desktop_take_control" => answer(ade_host::desktop::desktop_take_control(app.state(), arg(&args, "page")?)),
-        "desktop_control_reply" => answer(ade_host::desktop::desktop_control_reply(app.state(), arg(&args, "reply")?)),
+        "desktop_control_reply" => {
+            ade_host::desktop::desktop_control_reply(app.state(), arg(&args, "reply")?);
+            answer(())
+        },
         "desktop_paste_text" => answer(ade_host::desktop::desktop_paste_text(window, app.state()).map_err(|error| error.to_string())?),
         "desktop_frontend_state" => answer(ade_host::desktop::desktop_frontend_state(app.state())),
         "desktop_frontend_check" => answer(ade_host::desktop::desktop_frontend_check(app.clone(), arg(&args, "input")?).await.map_err(|error| error.to_string())?),

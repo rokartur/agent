@@ -12,21 +12,18 @@ use std::time::Duration;
 use ade_host::background::{self as host_background, BackgroundState, Schedule, Values};
 use gpui_kit::component::input::{Escape, InputEvent};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Subscription, Task, Toggled, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Subscription, Task, Window, div, px};
 
 use super::Place;
-pub use super::background_model::paused;
-use super::background_model::{INTERVALS, Interval, PAUSES, PROFILES, awake_line, awake_title, failure_delay, pause_line, report_line, skip_label, summary};
+use super::background_model::{INTERVALS, Interval, PAUSES, PROFILES, awake_line, failure_delay, pause_line, report_line, skip_label, summary};
 use super::device::combo;
-use super::layout::{Group, Row, Save, Section, follow, inert, press, problem};
+use super::layout::{Group, Row, Save, Section, follow, inert, problem};
 use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
-use crate::ui::icons::icon;
 use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::switch::Switch;
-use crate::ui::kit::tooltip::Tooltip;
 
 const STATE: &str = "background/state";
 const SCHEDULE: &str = "background/schedule";
@@ -345,59 +342,4 @@ fn interval_row(interval: &'static Interval, stored: u32, failures: usize, locke
         });
     });
     Row::new(title).id(interval.id).description(interval.describe(cx)).managed(locked).status(error).control(field).into_any_element()
-}
-
-// --- The footer's button ---------------------------------------------------------------------------------------------
-
-/// The keep awake button of the sidebar's footer: pressed while `keep_awake` is on and warm while the host holds the
-/// computer awake. `running` is any number that changes when a turn starts or ends in the window: the button reads the
-/// hold again then, and when the pointer reaches it.
-pub fn keep_awake_button(running: usize, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    let held = state(window, cx);
-    window.use_keyed_state(("keep awake", running), cx, |_, cx| {
-        // A turn's end reaches the window about when the host drops the hold, so it asks once more a second later.
-        cx.spawn(async move |_, cx| {
-            cx.update(|cx| query::invalidate(STATE, cx));
-            cx.background_executor().timer(Duration::from_secs(1)).await;
-            cx.update(|cx| query::invalidate(STATE, cx));
-        })
-    });
-    let awake = held.data(cx)?.awake.clone();
-    let changes = window.use_keyed_state("keep awake changes", cx, |_, _| Changes::default());
-    let failure = changes.read(cx).failure.clone().map(|(_, error)| error);
-    let policy = super::policy::policy(cx).filter(|_| awake.locked);
-    let title = failure.clone().unwrap_or_else(|| {
-        let managed = policy.map(|policy| format!(" {}", tr_with("Managed by {organization}.", &[("organization", &policy.owner)], cx)));
-        format!("{}{}", tr(awake_title(&awake), cx), managed.unwrap_or_default()).into()
-    });
-    let button = press("keep awake", tr("Keep awake while agents work", cx), radius::MD, 1., window, cx);
-    let look = look(cx);
-    let (over, strong) = (look.surface_muted, look.foreground);
-    let (rest, over_text) = match (failure.is_some(), awake.held, awake.enabled) {
-        (true, ..) => (look.danger, look.danger),
-        (_, true, _) => (look.warning, look.warning),
-        (_, _, true) => (strong, strong),
-        _ => (look.text_secondary, strong),
-    };
-    let button = button
-        .p(px(6.))
-        .text_color(rest)
-        .hover(move |style| style.bg(over).text_color(over_text))
-        .aria_toggled(if awake.enabled { Toggled::True } else { Toggled::False })
-        .when(!awake.enabled, |button| button.opacity(0.5))
-        .on_hover(|over, _, cx| {
-            if *over {
-                query::invalidate(STATE, cx);
-            }
-        })
-        // Not disabled: the button keeps the focus and its tooltip, which says the policy sets it.
-        .map(|button| {
-            if awake.locked {
-                button.cursor_not_allowed()
-            } else {
-                button.on_click(move |_, _, cx| change(&changes, At::Awake, at_once(move |app| host_background::background_set_keep_awake(app, !awake.enabled)), cx))
-            }
-        })
-        .child(icon("sun", 16.));
-    Some(Tooltip::text(title).on(button).into_any_element())
 }

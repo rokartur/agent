@@ -18,15 +18,6 @@ pub enum Kind {
 pub const KINDS: [Kind; 5] = [Kind::Code, Kind::Tests, Kind::Mocks, Kind::Generated, Kind::Docs];
 
 impl Kind {
-    pub fn name(self) -> &'static str {
-        match self {
-            Kind::Code => "code",
-            Kind::Tests => "tests",
-            Kind::Mocks => "mocks",
-            Kind::Generated => "generated",
-            Kind::Docs => "docs",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

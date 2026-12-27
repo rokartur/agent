@@ -568,7 +568,7 @@ impl Choice {
     }
 
     /// Whether the voice can read: a local one is on this device, a provider has its key.
-    async fn is_set_up(self, app: ade_host::shell::AppHandle) -> Result<bool, String> {
+    async fn can_read(self, app: ade_host::shell::AppHandle) -> Result<bool, String> {
         use ade_host::speech::{self, KeySource, ModelState};
         if self.engine == "local" {
             let models = speech::reading::read_aloud_models(app.state());
@@ -688,7 +688,7 @@ impl Sounds {
             let set_up = ready
                 .get_or_init(async || {
                     let asks = choice.clone();
-                    match cx.update(|cx| host::call(move |app| asks.is_set_up(app), cx)).await {
+                    match cx.update(|cx| host::call(move |app| asks.can_read(app), cx)).await {
                         Ok(true) => Ok(()),
                         Ok(false) => Err(cx.update(|cx| lead_to_settings(window, cx))),
                         Err(why) => Err(Refused::Because(why.into())),

@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use ade_host::onboarding::ProjectScan;
-use gpui_kit::base::{Root, TestSupportExt as _};
+use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, ElementId, Modifiers, SharedString, TestAppContext, VisualTestContext, point, size};
 

@@ -123,11 +123,6 @@ impl PermissionCard {
         }
     }
 
-    /// Its keys are heard only while the focus is in it: a digit typed in another field must never answer the request.
-    pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        self.root.focus(window, cx);
-    }
-
     fn choose(&mut self, at: usize, window: &mut Window, cx: &mut Context<PermissionCard>) {
         let Some(option) = self.asks.options.get(at).cloned().filter(|_| !self.busy) else { return };
         if option.id == REJECT_WITH_NOTE && self.noted.is_none() {

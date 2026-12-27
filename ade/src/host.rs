@@ -462,7 +462,7 @@ pub fn quit(cx: &mut App) {
 
 /// The Dock, a logout or another app asks this one to end: whether it may at once. Else it asks its user or saves
 /// first, and ends by itself.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(test)))]
 fn may_end(cx: &mut App) -> bool {
     if cx.global::<Shared>().0.read(cx).leaving || !runs(cx) || window("main", cx).is_none() {
         return true;
@@ -497,7 +497,7 @@ fn answer_termination(cx: &App) {
         if let Some(delegate) = delegate.as_ref() {
             let class = std::ptr::from_ref(delegate.class()).cast_mut();
             let method: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> usize = should_terminate;
-            class_addMethod(class, sel!(applicationShouldTerminate:), std::mem::transmute::<_, Imp>(method), c"Q@:@".as_ptr());
+            class_addMethod(class, sel!(applicationShouldTerminate:), std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> usize, Imp>(method), c"Q@:@".as_ptr());
         }
     }
 }

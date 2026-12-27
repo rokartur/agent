@@ -15,7 +15,7 @@ use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::nav::{self, Go, Shown};
 use crate::ui::tabs::{self, Ask, TabView};
-use crate::ui::{data, desktop, drafts, keys, projects, thread};
+use crate::ui::{data, desktop, drafts, keys, thread};
 use crate::{host, query};
 
 impl Workspace {

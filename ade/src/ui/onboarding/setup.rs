@@ -7,14 +7,12 @@ use std::time::Duration;
 
 use ade_host::onboarding::{self as host_side, AuthFlow, AuthPhase, InstallPhase, InstallState};
 use ade_host::providers::{self, AuthAction, ProviderChange, ProviderEntry, ProviderStatus, ProvidersView};
-use gpui_kit::prelude::*;
 use gpui_kit::{AsyncWindowContext, Context, Entity, Subscription, Task, WeakEntity, Window};
 
 use super::model::{Agent, Groups, SetupStep, enqueue, group_agents, installing, offered, signing_in};
 use crate::host;
 use crate::query::{self, Held};
 use crate::ui::kit::toast_stack::{self, Toast};
-use crate::ui::providers as provider_views;
 
 /// The providers page's keys, so both pages share one check of each agent.
 const PROVIDERS: &str = "providers";

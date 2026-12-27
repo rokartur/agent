@@ -10,7 +10,7 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::scroll::ScrollbarAxis;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, Focusable, KeyDownEvent, KeystrokeEvent, Role, ScrollHandle, SharedString, Subscription, Task, Window, div, px, relative,
+    AnyElement, App, ClipboardItem, Context, FocusHandle, Focusable, KeyDownEvent, KeystrokeEvent, Role, ScrollHandle, SharedString, Subscription, Task, Window, div, px, relative,
 };
 
 use super::parts::reveal;

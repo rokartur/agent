@@ -17,7 +17,6 @@ use super::figures::{Drawing, FigureColor, avatar_of, figure_of, tint};
 use super::model::{BotStatus, folder_name, group_names};
 use super::motion::Move;
 use super::parts::*;
-use super::state::BOTS;
 use super::templates::templates;
 use crate::look::{fade, look, mix_srgb, radius, text};
 use crate::query::{self, Held};

@@ -485,12 +485,6 @@ pub enum Step {
     Right,
 }
 
-/// Where an arrow key goes from `key`: up and down by rows, left and right along the faces.
-pub fn step_from(items: &[PanelItem], key: &str, to: Step) -> Option<String> {
-    let rows: Vec<Vec<String>> = items.iter().map(PanelItem::stops).collect();
-    step_in(&rows.iter().map(Vec::as_slice).collect::<Vec<_>>(), key, to)
-}
-
 /// The same among the stops of the rows alone.
 pub fn step_in(rows: &[&[String]], key: &str, to: Step) -> Option<String> {
     let rows: Vec<&[String]> = rows.iter().copied().filter(|row| !row.is_empty()).collect();

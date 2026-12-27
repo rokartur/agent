@@ -151,11 +151,6 @@ impl ThreadLinks {
         ThreadLinks { session, links, settings, open, hand_off, states: BTreeMap::new(), _repeat: repeat, _seen: seen }
     }
 
-    /// Whether the card has something of it to show.
-    pub fn any(&self, cx: &App) -> bool {
-        self.links.data(cx).is_some_and(|links| !links.is_empty())
-    }
-
     fn expanded(&self, list: &str, cx: &App) -> bool {
         storage::get(&expanded_key(&self.session, list), cx).as_deref() == Some("1")
     }

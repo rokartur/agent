@@ -7,7 +7,7 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, Context, CursorStyle, Div, Empty, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, Stateful, StyleRefinement, Window, canvas, div, point, px, relative, size};
 
-use super::layout::{Dock, Group, Id, Node, Region, Zone, agent_tab_id, tab_key};
+use super::layout::{Dock, Group, Id, Node, Region, Zone, tab_key};
 use super::selection::{self, Close};
 use crate::i18n::tr;
 use crate::look::{TITLE_HEIGHT, fade, look, radius, shadow, text};
@@ -774,10 +774,6 @@ impl Workspace {
         prefs::get(cx).thread_popout_windows_enabled
     }
 
-    /// The page an agent opened has one place at a time.
-    pub fn is_agents(tab: &Tab) -> bool {
-        agent_tab_id(tab).is_some()
-    }
 }
 
 /// The shares of a split once the handle before child `index` moved by the part `moved` of its length; neither side of

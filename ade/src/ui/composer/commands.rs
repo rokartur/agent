@@ -10,9 +10,8 @@ use std::time::{Duration, Instant};
 use ade_core::event::ConfigOption;
 use ade_host::ipc::{self, SessionAction};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, AsyncWindowContext, ClipboardItem, Context, Entity, Focusable, Image, ImageFormat, Keystroke, Role, SharedString, Subscription, Task, WeakEntity, Window, div, px};
+use gpui_kit::{App, AsyncWindowContext, ClipboardItem, Context, Entity, Focusable, Image, ImageFormat, Keystroke, Role, SharedString, Task, WeakEntity, Window, div, px};
 use onig::Regex;
-use serde_json::Value;
 
 use super::attachments::{Attachment, Sized, Source, check, mime_for};
 use super::background::{self, Background, BackgroundEvent};
@@ -187,7 +186,7 @@ impl Composer {
     }
 
     /// What the session answers stands over the field, a refusal too: it is news, not a problem.
-    pub(super) fn to_background(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn send_to_background(&mut self, cx: &mut Context<Self>) {
         self.problem = SharedString::default();
         let id = self.id.clone();
         let told = host::call(move |app| ipc::session_action(app, id, SessionAction::Background, String::new()), cx);

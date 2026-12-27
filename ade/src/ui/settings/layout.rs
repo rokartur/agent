@@ -500,12 +500,6 @@ impl Row {
         self
     }
 
-    /// What stands after the title.
-    pub fn badge(mut self, badge: Option<impl IntoElement>) -> Row {
-        self.badge = badge.map(IntoElement::into_any_element);
-        self
-    }
-
     pub fn description(mut self, description: impl Into<SharedString>) -> Row {
         self.description = Some(description.into());
         self

@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use ade_host::background::{Awake, Pause, Profile, Report, Schedule, Skip, Values};
+use ade_host::background::{Awake, Pause, Profile, Report, Skip, Values};
 use gpui_kit::{App, SharedString};
 
 use crate::i18n::{tr, tr_with};
@@ -146,18 +146,6 @@ pub fn awake_line(awake: &Awake, cx: &App) -> SharedString {
     }
 }
 
-/// The footer button's tooltip: what it does now and what a click does.
-pub fn awake_title(awake: &Awake) -> &'static str {
-    match awake {
-        Awake { locked: true, enabled: true, .. } => "Keeps the computer awake while agents work. The machine's policy sets this, so it cannot be changed here.",
-        Awake { locked: true, .. } => "The computer may sleep while agents work. The machine's policy sets this, so it cannot be changed here.",
-        Awake { enabled: false, .. } => "The computer may sleep while agents work. Click to keep it awake.",
-        Awake { held: true, .. } => "Keeping the computer awake while agents work. Click to let it sleep.",
-        Awake { running: 0, .. } => "Keeps the computer awake while agents work. Click to let it sleep.",
-        _ => "Agent could not keep the computer awake. Its log says why. Click to turn this off.",
-    }
-}
-
 /// Why a thread that was working when Agent closed was left as it was.
 pub fn skip_label(reason: Skip, limit: u32, cx: &App) -> SharedString {
     let words = match reason {
@@ -186,11 +174,6 @@ pub fn report_line(report: &Report, cx: &App) -> SharedString {
         (0, skipped) => count("This start left {count} threads as they were.", skipped),
         (resumed, skipped) => tr_with("This start resumed {resumed} and left {skipped} as they were.", &[("resumed", &resumed), ("skipped", &skipped)], cx),
     }
-}
-
-/// Whether a pause of the profile holds now. Never before the first schedule arrives: what is not known pauses nothing.
-pub fn paused(schedule: Option<&Schedule>) -> bool {
-    schedule.is_some_and(|schedule| schedule.paused != Pause::No)
 }
 
 /// The wait before the run after `failures` failed ones in a row: from half a minute, doubled each time up to a quarter
@@ -235,7 +218,6 @@ mod tests {
             assert_eq!(awake_line(&awake(true, true, 3), cx), "On. The computer stays awake while 3 turns run.");
             assert_eq!(awake_line(&awake(true, false, 2), cx), "On, but Agent could not keep the computer awake. Its log says why.");
             assert_eq!(awake_line(&awake(true, false, 0), cx), "On. No turn runs now, so the computer may sleep.");
-            assert!(!awake_title(&Awake { locked: true, ..awake(true, true, 1) }).contains("Click"));
             assert_eq!(report_line(&Report::default(), cx), "This start found no thread that was cut off.");
             assert_eq!(skip_label(Skip::CrashLoop, 3, cx), "Left as it was: 3 resumes in a row were cut off. Send it a message to go on.");
         });

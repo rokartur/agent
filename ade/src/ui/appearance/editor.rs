@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Hsla, Role, SharedString, Subscription, WeakEntity, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Role, SharedString, Subscription, WeakEntity, Window, div, px};
 
 use super::controls::{Lines, aside, card, chip, chip_color, choice, columns, plain_row, toggle, words};
 use super::css::{self, Cleaned};

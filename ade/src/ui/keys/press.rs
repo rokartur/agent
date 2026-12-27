@@ -155,7 +155,7 @@ pub fn listen() {
 #[cfg_attr(test, allow(dead_code))]
 mod mac {
     use block2::RcBlock;
-    use objc2::rc::Retained;
+    
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send, sel};
     use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags};

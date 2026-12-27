@@ -23,7 +23,7 @@ use crate::ui::kit::label::Label;
 use crate::ui::kit::part;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::tooltip::Tooltip;
-use crate::ui::settings::layout::{Frame, NAVIGATION, RAIL, press};
+use crate::ui::settings::layout::press;
 
 pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
@@ -39,20 +39,16 @@ pub struct Room {
     /// The padding of a block's sides.
     pub inset: f32,
     pub gutter: f32,
-    /// Inside a group's border.
-    pub width: f32,
 }
 
 /// The widest the column of the page is.
 pub const COLUMN: f32 = 1152.;
 
 impl Room {
-    pub fn of(window: &Window, cx: &mut App) -> Room {
-        let frame = Frame::of(window, cx);
+    pub fn of(window: &Window) -> Room {
         let whole = f32::from(window.viewport_size().width);
         let (inset, gutter) = if whole >= 640. { (20., 24.) } else { (16., 20.) };
-        let main = frame.page - if frame.narrow { RAIL } else { NAVIGATION };
-        Room { sm: whole >= 640., md: whole >= 768., lg: whole >= 1024., inset, gutter, width: main.min(COLUMN) - 2. * gutter - 2. }
+        Room { sm: whole >= 640., md: whole >= 768., lg: whole >= 1024., inset, gutter }
     }
 }
 
@@ -309,7 +305,7 @@ pub struct Table {
 
 impl RenderOnce for Table {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let room = Room::of(window, cx);
+        let room = Room::of(window);
         let look = look(cx).tokens.clone();
         let last = self.columns.len() - 1;
         let open = self.kind == Kind::Open;

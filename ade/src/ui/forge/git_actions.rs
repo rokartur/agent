@@ -22,7 +22,7 @@ use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::Choice;
 use crate::ui::kit::textarea::Textarea;
-use crate::ui::repeat::{self, Probe, Repeat};
+use crate::ui::repeat::{self, Repeat};
 
 /// Hosts that take a new repository from here, by whose choice is on and whose server is not turned off.
 fn publish_hosts(settings: Option<&ForgeSettings>) -> Vec<Provider> {
@@ -153,7 +153,7 @@ impl GitActions {
                 let state = this.state.read(cx);
                 !state.busy && state.ask.is_none() && this.form.is_none() && this.writing.is_none() && !this.status.data(cx).is_some_and(|status| status.pushing)
             };
-            self.pulls = Some(repeat::on_profile(Probe::GitFetch, Duration::ZERO, cx, free, |this, cx| this.auto_pull(cx)));
+            self.pulls = Some(repeat::on_profile(Duration::ZERO, cx, free, |this, cx| this.auto_pull(cx)));
         }
     }
 
