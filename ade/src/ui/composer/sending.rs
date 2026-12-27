@@ -152,7 +152,7 @@ impl Composer {
     pub(super) fn send(&mut self, intent: Enter, window: &mut Window, cx: &mut Context<Self>) {
         match intent {
             Enter::Newline | Enter::Swallow => return,
-            Enter::SteerQueued => return self.steer_queued(window, cx),
+            Enter::SteerQueued => return self.steer_queued(cx),
             _ => {}
         }
         if self.queue.read(cx).editing.is_some() {
@@ -465,7 +465,7 @@ impl Composer {
         self.facts.state.served && entry.files.is_empty() && !is_command(&entry.text) && !entry.text.trim_start().starts_with('!')
     }
 
-    pub(super) fn send_entry_now(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn send_entry_now(&mut self, id: u64, cx: &mut Context<Self>) {
         self.problem = SharedString::default();
         cx.notify();
         let state = &self.facts.state;
@@ -533,9 +533,9 @@ impl Composer {
         .detach();
     }
 
-    pub(super) fn steer_queued(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn steer_queued(&mut self, cx: &mut Context<Self>) {
         if let Some(first) = self.queue.read(cx).entries.first().map(|entry| entry.id) {
-            self.send_entry_now(first, window, cx);
+            self.send_entry_now(first, cx);
         }
     }
 

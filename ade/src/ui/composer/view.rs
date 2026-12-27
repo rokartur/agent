@@ -424,7 +424,7 @@ impl Composer {
                 PickerEvent::Back => this.focus_answer(window, cx),
             }),
             cx.subscribe_in(&list, window, |this, _, event, window, cx| match event {
-                QueueEvent::SendNow(id) => this.send_entry_now(*id, window, cx),
+                QueueEvent::SendNow(id) => this.send_entry_now(*id, cx),
                 QueueEvent::Edit(id) => this.edit_entry(*id, window, cx),
                 QueueEvent::CancelEdit => this.cancel_edit(window, cx),
                 QueueEvent::Resume => this.queue.update(cx, |queue, cx| {
@@ -1066,7 +1066,7 @@ impl Composer {
         } else if now && self.live(cx) {
             self.send(Enter::Now, window, cx);
         } else if (steer || now) && queued {
-            self.steer_queued(window, cx);
+            self.steer_queued(cx);
         } else {
             return false;
         }
@@ -1579,19 +1579,20 @@ fn anchor((menu, paths, drawer): &(Entity<TriggerMenu>, Entity<WorkspacePaths>, 
     menu.update(cx, |menu, cx| {
         if menu.anchor != bounds {
             menu.anchor = bounds;
-            cx.notify();
+            // Told once the frame is drawn: a view says nothing while it is.
+            cx.defer({ let this = cx.entity_id(); move |cx| cx.notify(this) });
         }
     });
     paths.update(cx, |paths, cx| {
         if paths.anchor != bounds {
             paths.anchor = bounds;
-            cx.notify();
+            cx.defer({ let this = cx.entity_id(); move |cx| cx.notify(this) });
         }
     });
     drawer.update(cx, |drawer, cx| {
         if drawer.anchor != bounds {
             drawer.anchor = bounds;
-            cx.notify();
+            cx.defer({ let this = cx.entity_id(); move |cx| cx.notify(this) });
         }
     });
 }
