@@ -439,7 +439,7 @@ test("WIN-08: on macOS and Windows a middle click pastes neither the selection n
 
   await page.keyboard.press("ControlOrMeta+j");
   const terminal = page.locator("[data-terminal]:visible .xterm");
-  await expect(terminal.locator(".xterm-helper-textarea")).toBeFocused();
+  await expect(page.locator("[data-terminal]:visible .xterm-helper-textarea")).toBeFocused();
   await terminal.click({ button: "middle" });
   await page.waitForTimeout(500);
   await page.keyboard.type("echo typed > typed-proof");

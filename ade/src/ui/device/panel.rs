@@ -626,6 +626,7 @@ impl Render for Device {
         let look = look(cx);
         let panel = div()
             .id("device-panel")
+            .data("testid", "device")
             .role(Role::Region)
             .aria_label("Device")
             .track_focus(&self.focus)

@@ -397,6 +397,7 @@ impl RenderOnce for Section {
         .role(if self.region { Role::Region } else { Role::Group })
         .aria_label(self.title)
         .data("tag", "section")
+        .data("aria-labelledby", "title")
     }
 }
 
