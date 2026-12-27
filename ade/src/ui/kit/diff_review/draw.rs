@@ -713,8 +713,13 @@ impl DiffReview {
         if let Some((file, Some(hunk))) = at.and_then(|at| self.items[at].place()) {
             let head = (0..=at.unwrap_or(top)).rev().find(|at| self.items[*at] == Item::Hunk(file, hunk));
             if let Some(head) = head.filter(|head| y(*head).is_none_or(|y| y < under)) {
-                let end = (head..self.items.len()).find(|at| self.items[*at].place() != Some((file, Some(hunk)))).and_then(y);
-                stuck.push((div().id("stuck-hunk").occlude().w_full().child(self.hunk_header(file, hunk, window, cx)).into_any_element(), end.map_or(under, |end| under.min(end - HUNK))));
+                // In the long list it is part of the first lines, and leaves with them.
+                let leaves = |item: &Item| item.place() != Some((file, Some(hunk))) || self.options.bare && matches!(item, Item::Lines(_, range) if range.start >= CHUNK);
+                let end = (head..self.items.len()).find(|at| leaves(&self.items[*at]));
+                if end.is_none_or(|end| end >= top) {
+                    let end = end.and_then(y);
+                    stuck.push((div().id("stuck-hunk").occlude().w_full().child(self.hunk_header(file, hunk, window, cx)).into_any_element(), end.map_or(under, |end| under.min(end - HUNK))));
+                }
             }
         }
         if let Some((file, _)) = self.items.get(top).and_then(Item::place).filter(|_| !self.options.bare) {
