@@ -146,6 +146,8 @@ impl Focusable for CommandPalette {
 const ROW: f32 = 34.;
 const HEADING: f32 = 25.;
 const GAP: f32 = 6.;
+/// How much lower a line of 12 px starts to stand on the baseline of one of 14 px: the engine aligns their boxes.
+const BASELINE: f32 = 2.5;
 /// Rows that move no further than this glide to their new places; a longer way is a jump.
 const GLIDE: usize = 6;
 /// `spring.smooth`, whose `visualDuration` is five sixths of the time a spring here is given.
@@ -305,8 +307,9 @@ impl CommandPalette {
             "enter" => {
                 // After typing, with nothing highlighted yet, it is the best match.
                 let row = self.row.or((!empty).then_some(0));
-                let Some(row) = row.filter(|row| *row < self.found.len()) else { return false };
-                self.choose(row, window, cx);
+                if let Some(row) = row.filter(|row| *row < self.found.len()) {
+                    self.choose(row, window, cx);
+                }
             }
             "backspace" if empty && self.nested => cx.emit(Event::Back),
             "escape" if empty => cx.emit(Event::Close),
@@ -408,6 +411,8 @@ impl CommandPalette {
                     .border_color(look.border)
                     .bg(look.surface_muted)
                     .px(px(6.))
+                    // The web's line is half a pixel higher for the ⌘ from another font.
+                    .pb(px(1.))
                     .text_color(muted)
                     .child(if cfg!(target_os = "macos") { "⌘ K" } else { "Ctrl K" }),
             )
@@ -435,7 +440,8 @@ impl CommandPalette {
             .gap(px(10.))
             .rounded(px(8.))
             .px(px(8.))
-            .opacity(if disabled { shown * 0.6 } else { shown })
+            // The web's own fade hides that a row with a reason was meant to be paler.
+            .opacity(shown)
             .transition_colors(duration::INSTANT)
             .when(selected, |row| row.bg(lit))
             .when(disabled, |row| row.aria_disabled(true).cursor_not_allowed())
@@ -463,10 +469,9 @@ impl CommandPalette {
                     .flex()
                     .min_w_0()
                     .flex_1()
-                    .items_baseline()
                     .gap(px(8.))
                     .child(text(div(), 500, 14., 20.).flex_none().max_w_full().truncate().child(item.label.clone()))
-                    .children(description.map(|line| text(div(), 400, 12., 16.).min_w_0().truncate().text_color(muted).child(line.clone()))),
+                    .children(description.map(|line| text(div(), 400, 12., 16.).min_w_0().pt(px(BASELINE)).truncate().text_color(muted).child(line.clone()))),
             )
             .children(shortcut.map(|keys| {
                 text(div(), 500, 11., 11.)
@@ -502,9 +507,8 @@ impl CommandPalette {
                 .child(
                     div()
                         .flex()
-                        .items_baseline()
                         .child(text(div(), 500, 14., 20.).child(tr("No matching actions", cx)))
-                        .child(text(div(), 400, 12., 16.).text_color(muted).child(tr("Try a different word or clear the search.", cx))),
+                        .child(text(div(), 400, 12., 16.).pt(px(BASELINE)).text_color(muted).child(tr("Try a different word or clear the search.", cx))),
                 );
             return vec![empty.into_any_element()];
         }

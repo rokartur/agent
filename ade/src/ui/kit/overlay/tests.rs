@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
 use gpui_kit::base::Root;
-use gpui_kit::{Focusable as _, Modifiers, SharedString, TestAppContext, VisualTestContext};
+use gpui_kit::{Focusable as _, KeyUpEvent, Modifiers, SharedString, TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::look;
@@ -104,6 +104,13 @@ fn at(x: f32, y: f32) -> Point<Pixels> {
 
 fn click(cx: &mut VisualTestContext, x: f32, y: f32) {
     cx.simulate_click(at(x, y), Modifiers::default());
+}
+
+/// Enter, let go too: a button is clicked only then.
+fn enter(cx: &mut VisualTestContext) {
+    let keystroke = Keystroke::parse("enter").expect("it is a key");
+    cx.simulate_event(KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false });
+    cx.simulate_event(KeyUpEvent { keystroke });
 }
 
 fn wait(cx: &mut VisualTestContext, millis: u64) {
@@ -213,18 +220,19 @@ fn escape_closes_the_topmost_and_the_focus_goes_back(cx: &mut TestAppContext) {
     });
     cx.simulate_keystrokes("tab");
     let first = cx.update(|window, cx| window.focused(cx));
-    cx.simulate_keystrokes("enter");
+    enter(cx);
     assert_eq!(kinds(cx), [Kind::Dialog]);
     let more = cx.update(|window, cx| window.focused(cx));
     assert_ne!(more, first);
-    cx.simulate_keystrokes("enter");
+    enter(cx);
     assert_eq!(kinds(cx), [Kind::Dialog, Kind::Popover]);
     cx.simulate_keystrokes("escape");
     assert_eq!(kinds(cx), [Kind::Dialog]);
     assert_eq!(cx.update(|window, cx| window.focused(cx)), more);
 
     // An alert over it waits for an answer, and Escape is one.
-    cx.simulate_keystrokes("tab enter");
+    cx.simulate_keystrokes("tab");
+    enter(cx);
     assert_eq!(kinds(cx), [Kind::Dialog, Kind::Dialog]);
     click(cx, 2., 2.);
     assert_eq!(kinds(cx), [Kind::Dialog, Kind::Dialog]);
@@ -326,6 +334,14 @@ fn a_hover_card_waits_for_a_resting_pointer(cx: &mut TestAppContext) {
     assert_eq!(kinds(cx), [Kind::Card]);
     cx.simulate_mouse_move(at(500., 300.), None, Modifiers::default());
     wait(cx, 350);
+    assert_eq!(kinds(cx), []);
+    // So does the focus coming to something.
+    cx.simulate_mouse_move(at(10., 10.), None, Modifiers::default());
+    wait(cx, 600);
+    assert_eq!(kinds(cx), [Kind::Card]);
+    let other = cx.update(|_, cx| cx.focus_handle());
+    cx.update(|window, cx| other.focus(window, cx));
+    cx.run_until_parked();
     assert_eq!(kinds(cx), []);
 }
 
