@@ -18,8 +18,11 @@ pub mod empty_state;
 pub mod hover_card;
 pub mod input;
 pub mod kbd;
+pub mod label;
+pub mod line_icon;
 pub mod markdown;
 pub mod menu;
+pub mod motion;
 pub mod popover;
 pub mod radio_cards;
 pub mod scroll_area;
@@ -27,8 +30,11 @@ pub mod search_field;
 pub mod segmented_control;
 pub mod select;
 pub mod skeleton;
+#[cfg(test)]
+mod small_controls_tests;
 pub mod split_bar;
 pub mod streaming;
+mod strip;
 pub mod switch;
 pub mod tabs;
 pub mod text_shimmer;
@@ -38,7 +44,7 @@ pub mod tooltip;
 pub mod tree_view;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, FocusHandle, Pixels, Window, div, px};
+use gpui_kit::{App, Div, ElementId, FocusHandle, FontFeatureTag, FontFeatures, Pixels, Window, div, px};
 
 use crate::look::look;
 
@@ -54,4 +60,14 @@ pub fn focus_ring(radius: Pixels, border: f32, offset: f32, cx: &App) -> Div {
 /// `:focus-visible`: it has the focus, and the keyboard was used last.
 pub fn focus_visible(handle: &FocusHandle, window: &Window) -> bool {
     handle.is_focused(window) && window.last_input_was_keyboard()
+}
+
+/// Digits of one width, `tabular-nums`.
+pub fn tabular() -> FontFeatures {
+    FontFeatures::new(FontFeatureTag::new(*b"tnum").map(|tag| (tag, 1)))
+}
+
+/// The id of what a control named `id` keeps for one of its parts.
+pub fn part(id: &ElementId, name: &'static str) -> ElementId {
+    ElementId::NamedChild(std::sync::Arc::new(id.clone()), name.into())
 }
