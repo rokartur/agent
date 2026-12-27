@@ -150,8 +150,8 @@ pub fn picture(id: impl Into<ElementId>, mime: &str, data: &std::rc::Rc<str>, wi
             button.child(div().id("image").role(Role::Image).data("tag", "img").data("src", format!("data:{mime};base64,")).child(picture))
         })
         .on_click(move |_, window, cx| view(shown.clone(), "image.png".into(), window, cx));
-    // As wide as the picture: a click beside it is not on it.
-    div().flex().items_start().child(button).into_any_element()
+    // As wide as the picture: a click beside it is not on it. The web's stood on a line of text, whose descent is under it.
+    div().flex().items_start().pb(px(6.)).child(button).into_any_element()
 }
 
 /// The chip of a file: an icon, its name, and what else it offers.
