@@ -55,7 +55,7 @@ pub fn pair(session: &str, revision: usize, scope: DiffScope, checkout: Option<S
             Ok(Pair { before: read(&pair["before"]), after: read(&pair["after"]) })
         }
     };
-    query::query(key, ask, cx)
+    query::query(key, ask, cx).fresh_for(query::ALWAYS, cx)
 }
 
 pub fn view(path: &str, pair: &Held<Pair>, cx: &App) -> AnyElement {

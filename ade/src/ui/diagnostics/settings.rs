@@ -55,9 +55,8 @@ pub struct DiagnosticsSettings {
 
 impl DiagnosticsSettings {
     pub fn new(place: Place, cx: &mut Context<DiagnosticsSettings>) -> DiagnosticsSettings {
-        let feedback = query::blocking(FEEDBACK, |app| Ok(feedback_settings(app.state(), app.state())), cx);
+        let feedback = query::blocking(FEEDBACK, |app| Ok(feedback_settings(app.state(), app.state())), cx).fresh_for(query::ALWAYS, cx);
         let logs = query::query("diagnostics/logs", |app: AppHandle| async move { diagnostics_logs(app.state(), None).await }, cx);
-        query::reopened(&feedback, cx);
         query::reopened(&logs, cx);
         let (about, view) = (triage::about(cx), crate::ui::settings::view(None, cx));
         let _changes = [query::watch(&feedback, cx), query::watch(&logs, cx), query::watch(&about, cx), query::watch(&view, cx)];

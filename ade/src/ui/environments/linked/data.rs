@@ -1,11 +1,9 @@
 //! What the views of linked computers read, each answer kept by a key of its own: an event tells only that the list
 //! of computers or an agent's request changed, never that another computer's sessions did.
 
-use std::rc::{Rc, Weak};
-
 use ade_host::linked_hosts::{self as host_side, LinkedHostsView, RequestView};
 use ade_host::shell::AppHandle;
-use gpui_kit::{App, Global};
+use gpui_kit::App;
 
 use super::model::{Lines, RemoteSession, read_sessions, read_transcript};
 use crate::query::{self, Held};
@@ -57,24 +55,4 @@ pub fn records(link: &str, session: &str, cx: &mut App) -> Held<(Lines, bool)> {
         async move { host_side::linked_hosts_records(app.state(), link, session, None).await.map(|records| read_transcript(&records)) }
     };
     query::query(format!("linked-records/{link}/{session}"), ask, cx)
-}
-
-/// The links whose sessions are open here. Asking an idle link for its computer's load would renew the link's days, so
-/// the warnings about load ask these alone.
-#[derive(Default)]
-struct Watched(Vec<(String, Weak<()>)>);
-
-impl Global for Watched {}
-
-/// Counts `link` among them while the answer is kept.
-pub fn hold(link: &str, cx: &mut App) -> Rc<()> {
-    let held = Rc::new(());
-    let watched = &mut cx.default_global::<Watched>().0;
-    watched.retain(|(_, held)| held.strong_count() > 0);
-    watched.push((link.into(), Rc::downgrade(&held)));
-    held
-}
-
-pub fn watched(link: &str, cx: &App) -> bool {
-    cx.try_global::<Watched>().is_some_and(|watched| watched.0.iter().any(|(id, held)| id == link && held.strong_count() > 0))
 }

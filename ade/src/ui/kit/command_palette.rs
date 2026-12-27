@@ -491,7 +491,6 @@ impl CommandPalette {
                     .child(text(div(), 500, 14., 20.).flex_none().max_w_full().truncate().child(item.label.clone()))
                     .children(description.map(|line| text(div(), 400, 12., 16.).min_w_0().pt(px(BASELINE)).truncate().text_color(muted).child(line.clone()))),
             )
-            // TODO: the kit's `kbd` once it is ported.
             .children(shortcut.map(|keys| {
                 text(div(), 500, 11., 11.)
                     .flex()

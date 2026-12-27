@@ -56,7 +56,7 @@ pub fn requests(thread: &str, cx: &mut App) -> Held<Vec<FeedbackRequest>> {
         let of = of.clone();
         async move { feedback_requests(app.state(), Some(of)).await.map(ordered) }
     };
-    query::query(key(thread), ask, cx)
+    query::query(key(thread), ask, cx).fresh_for(query::ALWAYS, cx)
 }
 
 /// The cards of `thread` for a view that shows them, kept current by the app's events for as long as it holds this.

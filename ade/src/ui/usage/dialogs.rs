@@ -13,7 +13,6 @@ use super::chart::Chart;
 use super::format;
 use super::model::{Aliases, ModelTotals, Prices, Rates, parse_rate, provider_label, resolve_aliases};
 use super::parts::{action, quiet, small};
-use crate::ui::settings::forms::Act;
 use crate::look::{look, mix, text};
 use crate::ui::kit::badge::{self, Badge};
 use crate::ui::kit::button::{Button, Variant};
@@ -22,6 +21,7 @@ use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::split_bar::{Segment, SplitBar};
 use crate::ui::kit::tabular;
+use crate::ui::settings::forms::Act;
 
 pub fn segment(id: &str, label: impl Into<SharedString>, value: f64, color: Hsla) -> Segment {
     Segment { id: SharedString::from(id.to_string()), label: label.into(), value, color }

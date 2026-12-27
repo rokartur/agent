@@ -165,7 +165,7 @@ impl ChildSessions {
     fn edit(&mut self, cx: &mut Context<ChildSessions>) {
         self.editing = !self.editing;
         if self.editing && self.providers.is_none() {
-            let held = query::blocking("child-providers", |app| Ok(providers::providers_view(app.state())), cx);
+            let held = query::blocking("child-providers", |app| Ok(providers::providers_view(app.state())), cx).fresh_for(Duration::from_secs(30), cx);
             let watched = query::watch(&held, cx);
             self.providers = Some((held, watched));
         }

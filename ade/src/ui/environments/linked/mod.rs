@@ -12,7 +12,7 @@ mod session;
 mod settings;
 
 pub use call::{LinkedCall, linked_session_card, linked_session_of_call};
-pub use data::{view, watched};
+pub use data::view;
 pub use forms::pairing_link;
 #[cfg(any(test, feature = "driver"))]
 pub use model::tests as fixtures;

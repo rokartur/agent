@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::time::Duration;
 
 use ade_host::shell::AppHandle;
 use ade_host::usage::{UsageAccess, UsageAccessAgent, UsageAccessChoice, UsageAccessInput, UsageAccessState, UsageAgent};
@@ -24,7 +25,7 @@ use crate::ui::kit::switch::Switch;
 pub const KEY: &str = "usage-access";
 
 pub fn answers(cx: &mut App) -> Held<UsageAccess> {
-    query::query(KEY, |app: AppHandle| async move { ade_host::usage::usage_access(app.state()).await }, cx)
+    query::query(KEY, |app: AppHandle| async move { ade_host::usage::usage_access(app.state()).await }, cx).fresh_for(Duration::from_secs(5), cx)
 }
 
 /// The answers as a part of a key: what was read under other answers is not shown under these.

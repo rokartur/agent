@@ -445,6 +445,8 @@ for (const keyboard of [false, true])
       const allowOnce = chat(page).getByRole("button", { name: "Allow once" });
       await expect(allowOnce).toBeVisible();
       await allowOnce.click();
+      // The queued prompt goes to the top as its turn starts, away from the first turn's work.
+      await expect(replies(page).last()).toContainText("One receipt.");
       await showWork(page);
       await expect(replies(page)).toHaveText([/Starting a receipt\./, /Signed\./, /One receipt\./]);
       const note = (window: Page) => chat(window).getByText("* agent: Steered: " + steering, { exact: true });

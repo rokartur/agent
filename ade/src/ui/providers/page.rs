@@ -128,7 +128,8 @@ fn now() -> i64 {
 impl Providers {
     /// `session` is the chat's, for the account it runs on and its Agent CLI.
     pub fn new(session: Option<String>, project: Option<String>, room: f32, cx: &mut Context<Providers>) -> Providers {
-        let view = query::blocking(PROVIDERS, |app| Ok(providers_view(app.state())), cx);
+        // The message field shares this answer and takes one of the last half minute; the page wants it as it is now.
+        let view = query::blocking(PROVIDERS, |app| Ok(providers_view(app.state())), cx).fresh_for(Duration::ZERO, cx);
         let linked = session.clone().map(|id| query::blocking(format!("session-limits/{id}"), move |app| session_limits(app, id.clone()), cx));
         query::reopened(&view, cx);
         if let Some(linked) = &linked {
@@ -182,7 +183,7 @@ impl Providers {
             return held.clone();
         }
         let of = (id.to_string(), account.to_string());
-        let held = query::query(key.clone(), move |app| provider_status(app, of.0.clone(), of.1.clone(), false, false), cx);
+        let held = query::query(key.clone(), move |app| provider_status(app, of.0.clone(), of.1.clone(), false, false), cx).fresh_for(Duration::from_secs(300), cx);
         self.follows.push(query::watch(&held, cx));
         self.statuses.insert(key, held.clone());
         held

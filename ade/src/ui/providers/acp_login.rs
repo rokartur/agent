@@ -13,10 +13,10 @@ use serde_json::{Value, json};
 
 use super::parts::{Told, failed, field, put, read, reference, ruled, small, start, status, text_in};
 use super::secrets;
-use crate::ui::settings::forms::Act;
 use crate::host;
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::input::Input;
+use crate::ui::settings::forms::Act;
 use crate::ui::settings::layout::Work;
 
 pub type OnTerminal = Rc<dyn Fn(TerminalCommand, &mut Window, &mut App)>;

@@ -28,28 +28,20 @@ pub(crate) fn quantize_origin(origin: Point<ScaledPixels>) -> (Point<ScaledPixel
 
 /// The whole pixel at or below `value` plus the nearest of `variants` steps
 /// within it, ties away from the pixel, as Skia rounds (Agent's change); the last step carries into the next pixel.
-/// On non-negative values `floor` is `trunc` and the steps round like
-/// upstream's `round_half_toward_zero(value * variants)`.
 fn quantize_axis(value: f32, variants: u8) -> (f32, u8) {
-    let whole = value.floor();
     if variants == 1 {
-        return (whole + f32::from(value - whole >= 0.5), 0);
+        // A baseline stands on layout's own units, and often on a half.
+        return (round_half_toward_zero(value), 0);
     }
-    let scaled = (value - whole) * variants as f32;
-    let lower = scaled as i32;
-    let steps = lower + i32::from(scaled - lower as f32 >= 0.5);
+    let whole = value.floor();
+    let steps = ((value - whole) * variants as f32 + 0.5) as i32;
     let carry = steps / variants as i32;
     (whole + carry as f32, (steps % variants as i32) as u8)
 }
 
-/// An emoji's whole-pixel origin: the nearest whole pixel, ties toward the
-/// pixel below, which is upstream's `round_half_toward_zero` on non-negative
-/// values and shifts with whole-pixel moves on negative ones.
+/// An emoji's whole-pixel origin: the nearest whole pixel, which shifts with whole-pixel moves.
 pub(crate) fn quantize_emoji_origin(origin: Point<ScaledPixels>) -> Point<ScaledPixels> {
-    origin.map(|c| {
-        let whole = c.0.floor();
-        ScaledPixels(whole + round_half_toward_zero(c.0 - whole))
-    })
+    origin.map(|c| ScaledPixels(round_half_toward_zero(c.0)))
 }
 
 /// [`LineGlyphPainter::may_reach`] for a glyph on its own.

@@ -7,7 +7,7 @@ use std::time::Duration;
 use ade_host::file_preview::PreviewStat;
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Hsla, RenderImage, Role, SharedString, Subscription, SvgRenderer, Task, Window, base, div, img, px, relative};
+use gpui_kit::{App, Context, Hsla, RenderImage, Role, SharedString, Subscription, SvgRenderer, Task, TextSystem, Window, base, div, img, px, relative};
 use onig::Regex;
 
 use super::image::{decode, density};
@@ -16,6 +16,7 @@ use crate::i18n::tr;
 use crate::look::{Look, look, text};
 use crate::ui::kit::dialog::{Dialog, Header, body};
 use crate::ui::kit::scroll_area::ScrollArea;
+use crate::ui::mermaid::{self, Colors};
 
 /// The longest source a diagram is made of.
 const MAX: u64 = 65_536;
@@ -34,55 +35,18 @@ fn unsupported(source: &str) -> bool {
 }
 
 /// The colors of the theme a diagram is drawn in.
-#[derive(Clone, PartialEq)]
-struct Colors {
-    ground: String,
-    ink: String,
-    fill: String,
-    border: String,
-    muted: String,
+fn colors(look: &Look) -> Colors {
+    let hex = |color: Hsla| {
+        let color = gpui_kit::Rgba::from(look.surface.blend(color));
+        let part = |part: f32| (part * 255.).round() as u8;
+        format!("#{:02x}{:02x}{:02x}", part(color.r), part(color.g), part(color.b))
+    };
+    let [ground, ink, fill, border, muted] = [look.surface, look.foreground, look.surface_muted, look.border, look.text_secondary].map(hex);
+    Colors { inner: fill.clone(), ground, ink, fill, border, muted }
 }
 
-impl Colors {
-    fn of(look: &Look) -> Colors {
-        let hex = |color: Hsla| {
-            let color = gpui_kit::Rgba::from(look.surface.blend(color));
-            let part = |part: f32| (part * 255.).round() as u8;
-            format!("#{:02x}{:02x}{:02x}", part(color.r), part(color.g), part(color.b))
-        };
-        Colors { ground: hex(look.surface), ink: hex(look.foreground), fill: hex(look.surface_muted), border: hex(look.border), muted: hex(look.text_secondary) }
-    }
-}
-
-/// The diagram of `source` as a drawing.
-fn draw(source: &str, colors: &Colors) -> Option<String> {
-    let theme = serde_json::json!({
-        "theme": "base",
-        "fontFamily": "Inter, system-ui, sans-serif",
-        "maxEdges": 2048,
-        "themeVariables": {
-            "background": colors.ground, "primaryColor": colors.fill, "primaryBorderColor": colors.border, "primaryTextColor": colors.ink,
-            "secondaryColor": colors.fill, "tertiaryColor": colors.ground, "lineColor": colors.ink, "textColor": colors.ink, "titleColor": colors.ink,
-            "edgeLabelBackground": colors.ground, "clusterBkg": colors.ground, "clusterBorder": colors.border, "noteBkgColor": colors.fill,
-            "noteTextColor": colors.ink, "noteBorderColor": colors.border, "signalColor": colors.ink, "labelTextColor": colors.muted
-        }
-    });
-    let engine = merman::MermaidEngine::new().with_site_config(merman::SourcePresentationConfig::from_value(theme));
-    let mut request = merman::SvgRequest::default().with_prefer_shoal_layout(false);
-    request.pipeline = Some(merman::svg::SvgPipeline::resvg_safe());
-    let drawn = merman::Renderer::new()
-        .with_presentation_engine(engine)
-        .render(merman::RenderRequest::svg(source, merman::OperationControl::new(), request))
-        .inspect_err(|error| eprintln!("a Mermaid diagram was not drawn: {error}"))
-        .ok()?;
-    match drawn {
-        merman::RenderOutput::Svg(Some(drawing)) => Some(drawing.svg().to_string()),
-        _ => None,
-    }
-}
-
-fn picture(source: &str, colors: &Colors, svg: SvgRenderer) -> Result<Arc<RenderImage>, &'static str> {
-    let drawing = draw(source, colors).ok_or(FAILED)?;
+fn picture(source: &str, colors: &Colors, svg: SvgRenderer, fonts: &Arc<TextSystem>) -> Result<Arc<RenderImage>, &'static str> {
+    let drawing = mermaid::draw(source, colors, fonts).inspect_err(|error| eprintln!("a Mermaid diagram was not drawn: {error}")).map_err(|_| FAILED)?;
     decode("diagram.svg", drawing.into_bytes(), svg).map_err(|_| BROKEN)
 }
 
@@ -101,13 +65,13 @@ impl MermaidView {
     pub fn new(file: Source, cx: &mut Context<MermaidView>) -> MermaidView {
         cx.on_release(|view, cx| view.forget(cx)).detach();
         let looks = cx.observe_global::<Look>(|view, cx| {
-            let colors = Colors::of(look(cx));
-            if colors != view.colors {
-                view.colors = colors;
+            let now = colors(look(cx));
+            if now != view.colors {
+                view.colors = now;
                 view.draw(cx);
             }
         });
-        let mut view = MermaidView { file, source: Load::new(cx), diagram: None, colors: Colors::of(look(cx)), _loading: Task::ready(()), _drawing: Task::ready(()), _look: looks };
+        let mut view = MermaidView { file, source: Load::new(cx), diagram: None, colors: colors(look(cx)), _loading: Task::ready(()), _drawing: Task::ready(()), _look: looks };
         view.start(cx);
         view
     }
@@ -136,12 +100,12 @@ impl MermaidView {
             self.diagram = Some(Err(tr(UNSAFE, cx)));
             return cx.notify();
         }
-        let (source, colors, svg) = (source.clone(), self.colors.clone(), cx.svg_renderer());
+        let (source, colors, svg, fonts) = (source.clone(), self.colors.clone(), cx.svg_renderer(), cx.text_system().clone());
         let place = |view: &mut MermaidView, drawn: Option<Result<Arc<RenderImage>, &'static str>>, cx: &mut Context<MermaidView>| {
             view.forget(cx);
             view.diagram = Some(drawn.unwrap_or(Err(FAILED)).map_err(|error| tr(error, cx)));
         };
-        self._drawing = limited(LIMIT, move || picture(&source, &colors, svg), place, cx);
+        self._drawing = limited(LIMIT, move || picture(&source, &colors, svg, &fonts), place, cx);
     }
 }
 
@@ -207,11 +171,6 @@ impl Render for MermaidView {
 mod tests {
     use super::*;
 
-    fn colors() -> Colors {
-        let hex = |color: &str| color.to_string();
-        Colors { ground: hex("#ffffff"), ink: hex("#111111"), fill: hex("#eeeeee"), border: hex("#cccccc"), muted: hex("#666666") }
-    }
-
     #[test]
     fn a_source_that_reaches_out_is_refused() {
         for source in
@@ -226,7 +185,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn a_diagram_becomes_a_picture_and_a_broken_one_says_so(cx: &mut gpui_kit::TestAppContext) {
-        let svg = cx.update(|cx| cx.svg_renderer());
+        let (svg, fonts, colors) = (cx.update(|cx| cx.svg_renderer()), cx.update(|cx| cx.text_system().clone()), mermaid::greys());
         for source in [
             "graph TD\n A[one] --> B[two]",
             "flowchart LR\nA[Inbox] --> B[Archive]",
@@ -234,8 +193,8 @@ mod tests {
             "sequenceDiagram\n Alice->>Bob: hi",
             "pie\n \"a\" : 3\n \"b\" : 4",
         ] {
-            assert!(picture(source, &colors(), svg.clone()).unwrap().size(0).width.0 > 40, "{source}");
+            assert!(picture(source, &colors, svg.clone(), &fonts).unwrap().size(0).width.0 > 40, "{source}");
         }
-        assert_eq!(picture("not a diagram", &colors(), svg).err(), Some(FAILED));
+        assert_eq!(picture("not a diagram", &colors, svg, &fonts).err(), Some(FAILED));
     }
 }

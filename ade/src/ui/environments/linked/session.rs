@@ -11,11 +11,12 @@ use gpui_kit::{AnyElement, App, Context, Div, Entity, Role, ScrollHandle, Shared
 use serde::Deserialize;
 
 use super::call::{LinkedCall, link_named};
-use super::data::{self, hold};
+use super::data;
 use super::model::{Kind, Line, Lines, RemoteSession, read_updates};
 use crate::host;
 use crate::look::{look, text};
 use crate::query::{self, Held};
+use crate::ui::diagnostics::pressure;
 use crate::ui::environments::parts::{kept_focus, note, problem, rows, short_note, sm, small, status, truncated, wide, xs};
 use crate::ui::kit::badge::{Badge, Tone};
 use crate::ui::kit::button::Variant;
@@ -60,7 +61,7 @@ impl Sessions {
     fn new(through: Through, cx: &mut Context<Sessions>) -> Sessions {
         let list = data::sessions(&through.id, cx);
         let hears = query::watch(&list, cx);
-        Sessions { _reads: Some(hold(&through.id, cx)), through, list, open: None, _hears: hears }
+        Sessions { _reads: Some(pressure::watch(&through.id, cx)), through, list, open: None, _hears: hears }
     }
 
     fn read(&mut self, session: &RemoteSession, window: &mut Window, cx: &mut Context<Sessions>) {
@@ -75,7 +76,7 @@ impl Render for Sessions {
         let label = self.through.label.clone();
         if let Some(pane) = &self.open {
             let back = small("back", Variant::Ghost, format!("← All sessions on {label}")).on_click(cx.listener(|this, _, _, cx| {
-                (this.open, this._reads) = (None, Some(hold(&this.through.id, cx)));
+                (this.open, this._reads) = (None, Some(pressure::watch(&this.through.id, cx)));
                 cx.notify();
             }));
             return div().flex().flex_col().gap(px(8.)).child(div().flex().child(back)).child(pane.clone()).into_any_element();
@@ -187,7 +188,7 @@ impl Pane {
             }
         })
         .detach();
-        let reads = Some(hold(&through.id, cx));
+        let reads = Some(pressure::watch(&through.id, cx));
         Pane {
             through,
             session,
@@ -217,7 +218,7 @@ impl Pane {
             }
             "hello" => {
                 self.closed.clear();
-                self.reads = Some(hold(&self.through.id, cx));
+                self.reads = Some(pressure::watch(&self.through.id, cx));
             }
             _ => return,
         }
@@ -226,7 +227,7 @@ impl Pane {
 
     fn again(&mut self, cx: &mut Context<Pane>) {
         self.lines.clear();
-        (self.working, self.closed, self.reads) = (None, String::new(), Some(hold(&self.through.id, cx)));
+        (self.working, self.closed, self.reads) = (None, String::new(), Some(pressure::watch(&self.through.id, cx)));
         self.read.update(cx, |read, cx| read.refetch(cx));
         cx.notify();
     }

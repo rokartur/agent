@@ -518,10 +518,9 @@ impl LineWrapper {
         (text, Cow::Borrowed(runs))
     }
 
-    /// The byte offsets in `text` at which a line break is allowed.
+    /// The byte offsets in `text` at which a line break is allowed. Agent's change: as in Blink.
     pub(crate) fn break_indices(text: &str) -> impl Iterator<Item = usize> {
-        icu_segmenter::LineSegmenter::new_for_non_complex_scripts(Default::default())
-            .segment_str(text)
+        super::line_breaks(text).into_iter()
     }
 
     #[inline(always)]
@@ -576,9 +575,11 @@ pub(crate) fn truncate_runs(
 ) -> Vec<TextRun> {
     // Preserve the style on the removed side of the cut, including when the
     // cut falls exactly between differently styled runs.
+    // Agent's change: a cut behind the only character lies past the last run, which then takes the affix.
+    let last_index = runs.iter().map(|run| run.len).sum::<usize>().saturating_sub(1);
     let affix_index = match truncate_from {
         TruncateFrom::Start => removed.end.saturating_sub(1),
-        TruncateFrom::End | TruncateFrom::Middle => removed.start,
+        TruncateFrom::End | TruncateFrom::Middle => removed.start.min(last_index),
     };
     let mut result_runs = Vec::new();
     let mut run_start = 0;
@@ -1037,7 +1038,8 @@ mod tests {
         let mut wrapper = build_wrapper();
         for (text, fitting_prefix, expected_index) in [
             ("aaa required!", "aaa required", 4),
-            ("aaa foo/bar", "aaa foo/", 8),
+            // Agent's change: a path moves to the next line whole, as in Blink.
+            ("aaa foo/bar", "aaa foo/", 4),
             ("aaa (hello)", "aaa (hello", 4),
             ("aaa αβγδε", "aaa αβγδ", 4),
             ("aaa a\u{a0}b", "aaa a\u{a0}", 4),
@@ -1097,7 +1099,8 @@ mod tests {
                     format!("a{cluster}zzzz"),
                     cluster_width + 3.,
                     TruncateFrom::End,
-                    format!("a{cluster}…"),
+                    // Agent's change: what fits exactly stays.
+                    format!("a{cluster}z…"),
                 ),
                 (
                     format!("zzzz{cluster}a"),
@@ -1128,7 +1131,9 @@ mod tests {
                 let runs = generate_test_runs(&[cluster.len()]);
                 let (result, result_runs) =
                     wrapper.truncate_line(cluster.into(), px(1.), "…", &runs, direction);
-                assert_eq!(result.as_ref(), "…", "{cluster:?}, {direction:?}");
+                // Agent's change: the first character stays beside an ellipsis at the end.
+                let kept = if matches!(direction, TruncateFrom::End) { cluster } else { "" };
+                assert_eq!(result.as_ref(), format!("{kept}…"), "{cluster:?}, {direction:?}");
                 assert_eq!(
                     result_runs.iter().map(|run| run.len).sum::<usize>(),
                     result.len(),
