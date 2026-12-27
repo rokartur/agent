@@ -381,7 +381,8 @@ impl Program {
         let (ended, ends) = Channel::pair();
         let (activity, works) = Channel::pair();
         let (browser, links) = Channel::pair();
-        let history = self.keeps.then(|| term::History::new(self.id.clone(), restore));
+        let (lost, losses) = Channel::pair();
+        let history = self.keeps.then(|| term::History::new(self.id.clone(), restore, lost));
         let (pty, (cols, rows), cwd, agent) = (self.pty, self.size, self.cwd.clone(), self.agent.clone());
         let opening = host::blocking(move |app| term::term_open(app.caller(OWNER), app.state(), pty, command, cwd, cols, rows, output, ended, activity, browser, agent, history), cx);
         self._output = vec![
@@ -413,6 +414,11 @@ impl Program {
                 // The output ends before the program says how, so nothing of it comes after this.
                 if let Ok(how) = ends.recv().await {
                     let _ = this.update(cx, |program, cx| program.end(how.into(), cx));
+                }
+            }),
+            cx.spawn(async move |this, cx| {
+                if losses.recv().await.is_ok() {
+                    let _ = this.update(cx, |program, cx| warn(program.window.clone().as_deref(), "Could not restore the terminal history. The shell is still connected.", cx));
                 }
             }),
             cx.spawn(async move |this, cx| {
