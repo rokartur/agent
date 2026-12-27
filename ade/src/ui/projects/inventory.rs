@@ -82,8 +82,13 @@ impl Inventory {
     }
 
     /// Does one change at a time, shows how it went and reads the list again.
-    fn run<T, F>(&mut self, work: impl FnOnce(AppHandle) -> F + Send + 'static, window: &mut Window, cx: &mut Context<Inventory>, done: impl FnOnce(&mut Inventory, T, &mut Window, &mut Context<Inventory>) + 'static)
-    where
+    fn run<T, F>(
+        &mut self,
+        work: impl FnOnce(AppHandle) -> F + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Inventory>,
+        done: impl FnOnce(&mut Inventory, T, &mut Window, &mut Context<Inventory>) + 'static,
+    ) where
         T: Send + 'static,
         F: Future<Output = Result<T, String>> + Send + 'static,
     {
@@ -133,12 +138,7 @@ impl Inventory {
         // The branch it was started from is not recorded: the project's default base stands in for it.
         let base = self.options.data(cx).map(|options| options.start_from.clone()).unwrap_or_default();
         let project = self.project.clone();
-        self.run(
-            move |app| api::worktree_adopt(app, project, entry.path, base),
-            window,
-            cx,
-            |inventory, _, _, _| inventory.message = Some("Took over the worktree.".into()),
-        );
+        self.run(move |app| api::worktree_adopt(app, project, entry.path, base), window, cx, |inventory, _, _, _| inventory.message = Some("Took over the worktree.".into()));
     }
 
     fn prune(&mut self, window: &mut Window, cx: &mut Context<Inventory>) {
@@ -287,14 +287,15 @@ fn confirm_removal(entry: &Entry, risk: Vec<String>, window: &mut Window, cx: &m
     let first = keep.clone();
     Dialog::new(move |handle, _, cx| {
         let lost = risk.iter().map(|item| div().flex().gap(px(8.)).child("•").child(div().min_w_0().child(item.clone())));
-        let list = ScrollArea::plain("lost", ScrollbarAxis::Vertical).name("What would be lost").max_h(px(240.)).child(mono(text(div(), 400, 12., 16.), cx).flex().flex_col().pl(px(8.)).children(lost));
+        let list =
+            ScrollArea::plain("lost", ScrollbarAxis::Vertical).name("What would be lost").max_h(px(240.)).child(mono(text(div(), 400, 12., 16.), cx).flex().flex_col().pl(px(8.)).children(lost));
         let (stay, go, remove) = (handle.clone(), handle.clone(), remove.clone());
-        let buttons = footer()
-            .child(small_button("keep", "Keep it", Variant::Primary).track_focus(&keep).on_click(move |_, window, cx| stay.close(window, cx)))
-            .child(small_button("lose", "Remove and lose these", Variant::Ghost).on_click(move |_, window, cx| {
+        let buttons = footer().child(small_button("keep", "Keep it", Variant::Primary).track_focus(&keep).on_click(move |_, window, cx| stay.close(window, cx))).child(
+            small_button("lose", "Remove and lose these", Variant::Ghost).on_click(move |_, window, cx| {
                 go.close(window, cx);
                 remove(window, cx);
-            }));
+            }),
+        );
         let content = div().flex().flex_col().gap(px(12.)).child(small(div()).child("Removing it also deletes the following. This cannot be undone.")).child(list).child(buttons);
         div().child(Header::new(handle).title("Remove this worktree?").description(of.clone())).child(body().child(content))
     })
@@ -397,7 +398,8 @@ impl Render for Review {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Review>) -> impl IntoElement {
         let count = |status: &str| self.rows.iter().filter(|row| row.status == status).count();
         let waiting = self.pending.then(|| status("sweeping", if self.stage == Stage::Review { "Checking worktrees…" } else { "Rechecking selected worktrees…" }));
-        let report = (self.stage == Stage::Done).then(|| status("report", format!("Removed {} · Kept {} · Failed {} · Orphaned {}", count("removed"), count("kept"), count("failed"), count("orphan"))));
+        let report =
+            (self.stage == Stage::Done).then(|| status("report", format!("Removed {} · Kept {} · Failed {} · Orphaned {}", count("removed"), count("kept"), count("failed"), count("orphan"))));
         let shown = self.rows.iter().filter(|row| self.stage != Stage::Confirm || row.confirmation.as_ref().is_some_and(|token| self.selected.contains(token)));
         let rows: Vec<_> = shown
             .enumerate()
@@ -422,15 +424,19 @@ impl Render for Review {
                 div().child(first).child(note(format!("{} · {reason}", row.status), cx))
             })
             .collect();
-        let close = small_button("close", if self.stage == Stage::Done || self.error.is_some() { "Close" } else { "Cancel" }, Variant::Secondary).disabled(self.pending).on_click(cx.listener(|review, _, window, cx| {
-            if let Some(handle) = review.handle.clone() {
-                handle.close(window, cx);
-            }
-        }));
+        let close = small_button("close", if self.stage == Stage::Done || self.error.is_some() { "Close" } else { "Cancel" }, Variant::Secondary).disabled(self.pending).on_click(cx.listener(
+            |review, _, window, cx| {
+                if let Some(handle) = review.handle.clone() {
+                    handle.close(window, cx);
+                }
+            },
+        ));
         let next = match self.stage {
-            Stage::Review => Some(small_button("next", format!("Review selected ({})", self.selected.len()), Variant::Primary).disabled(self.selected.is_empty() || self.pending).on_click(cx.listener(|review, _, _, cx| {
-                review.enter(Stage::Confirm, cx);
-            }))),
+            Stage::Review => Some(small_button("next", format!("Review selected ({})", self.selected.len()), Variant::Primary).disabled(self.selected.is_empty() || self.pending).on_click(
+                cx.listener(|review, _, _, cx| {
+                    review.enter(Stage::Confirm, cx);
+                }),
+            )),
             Stage::Confirm if self.error.is_none() => {
                 Some(small_button("delete", "Delete selected", Variant::Primary).disabled(self.pending).on_click(cx.listener(|review, _, _, cx| review.sweep(review.selected.clone(), cx))))
             }

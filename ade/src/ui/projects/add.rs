@@ -7,11 +7,11 @@ use ade_core::store::Store;
 use ade_host::environments::Distro;
 use ade_host::forge::{ForgeConfirm, ForgeGitAction, ForgeOutcome, ForgeScope, ForgeSettings, Provider};
 use ade_host::project_sources::{self as host_sources, BrowseEntry, GithubStatus, Listing, SourcesInfo};
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::base;
 use gpui_kit::component::input as kit;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::scroll::ScrollbarAxis;
-use gpui_kit::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, Focusable as _, Keystroke, MouseButton, Role, ScrollHandle, SharedString, Subscription, Window, div, point, px};
 
@@ -342,9 +342,7 @@ impl Palette {
             Flow::Repository(_) => Vec::new(),
             Flow::Folder | Flow::Confirm(_) if !browsing.can_submit() => Vec::new(),
             // ".." stays while a name is typed.
-            Flow::Folder | Flow::Confirm(_) => {
-                browsing.path.parent.iter().map(|_| Row::Up).chain(browsing.folders.visible.iter().cloned().map(Row::Folder)).collect()
-            }
+            Flow::Folder | Flow::Confirm(_) => browsing.path.parent.iter().map(|_| Row::Up).chain(browsing.folders.visible.iter().cloned().map(Row::Folder)).collect(),
         }
     }
 
@@ -362,7 +360,8 @@ impl Palette {
     /// The typed path; one that names a listed folder is spelled as on the disk.
     fn resolved(&self, browsing: &Browsing) -> String {
         let trimmed = self.query.trim();
-        let listed = if ends_in_separator(&self.query) { browsing.listing.as_ref().map(|listing| listing.parent_path.clone()) } else { browsing.folders.exact.as_ref().map(|entry| entry.full_path.clone()) };
+        let listed =
+            if ends_in_separator(&self.query) { browsing.listing.as_ref().map(|listing| listing.parent_path.clone()) } else { browsing.folders.exact.as_ref().map(|entry| entry.full_path.clone()) };
         listed.unwrap_or_else(|| trimmed.into())
     }
 
@@ -509,7 +508,13 @@ impl Palette {
             let top = self.label_height() + rows[..index].iter().map(Row::height).sum::<f32>();
             let bottom = LIST_PADDING + top + rows[index].height() + LIST_PADDING;
             let (view, at) = (f32::from(self.scroll.bounds().size.height), -f32::from(self.scroll.offset().y));
-            let to = if top < at { top } else if bottom > at + view { bottom - view } else { at };
+            let to = if top < at {
+                top
+            } else if bottom > at + view {
+                bottom - view
+            } else {
+                at
+            };
             self.scroll.set_offset(point(px(0.), px(-to.max(0.))));
         }
         cx.notify();
@@ -686,10 +691,13 @@ impl Palette {
         self.busy = Some(Busy::Creating);
         cx.notify();
         let folder = new_project_folder(&name);
-        let creating = host::call({
-            let folder = folder.clone();
-            move |app| host_sources::project_create_new(app, name, folder, Some(true))
-        }, cx);
+        let creating = host::call(
+            {
+                let folder = folder.clone();
+                move |app| host_sources::project_create_new(app, name, folder, Some(true))
+            },
+            cx,
+        );
         cx.spawn_in(window, async move |this, cx| {
             let created = creating.await;
             let _ = this.update_in(cx, |palette, window, cx| {
@@ -801,7 +809,11 @@ impl Palette {
         }
         let typed = self.query.trim();
         let start = (!typed.is_empty() && !browsing.needs_project).then(|| {
-            let folder = if ends_in_separator(&self.query) { browsing.listing.as_ref().map(|listing| listing.parent_path.clone()) } else { Some(browsing.path.directory.clone()).filter(|folder| !folder.is_empty()) };
+            let folder = if ends_in_separator(&self.query) {
+                browsing.listing.as_ref().map(|listing| listing.parent_path.clone())
+            } else {
+                Some(browsing.path.directory.clone()).filter(|folder| !folder.is_empty())
+            };
             resolve_path(&folder.unwrap_or_else(|| typed.into()), self.cwd.as_deref(), &self.platform(cx))
         });
         self.picking = true;
@@ -973,9 +985,13 @@ fn words(title: impl Into<SharedString>, description: Option<SharedString>, stac
 /// The two lines over the list: what is made, or what is cloned.
 fn summary(label: Option<&'static str>, glyph: &str, title: impl Into<SharedString>, description: impl Into<SharedString>, cx: &App) -> Div {
     let muted = look(cx).text_muted;
-    div().data("class", "ap-summary").flex_none().px(px(8.)).pt(px(8.)).children(label.map(|label| group_label(label, cx))).child(
-        line().child(div().flex_none().text_color(muted).child(icon(glyph, 16.))).child(words(title, Some(description.into()), true, cx)),
-    )
+    div()
+        .data("class", "ap-summary")
+        .flex_none()
+        .px(px(8.))
+        .pt(px(8.))
+        .children(label.map(|label| group_label(label, cx)))
+        .child(line().child(div().flex_none().text_color(muted).child(icon(glyph, 16.))).child(words(title, Some(description.into()), true, cx)))
 }
 
 fn group_label(label: &'static str, cx: &App) -> Div {
@@ -1134,14 +1150,24 @@ impl Palette {
         hints.truncate(if narrow { 2 } else { hints.len() });
         let platform = self.platform(cx);
         let action = |id: &'static str, label: String| {
-            Button::new(id).variant(Variant::Ghost).size_of(Size::Sm).label(label).disabled(self.picking).min_h_0().h_auto().px(px(8.)).text_size(px(12.)).hovered(move |style| style.bg(gpui_kit::transparent_black()).text_color(foreground))
+            Button::new(id)
+                .variant(Variant::Ghost)
+                .size_of(Size::Sm)
+                .label(label)
+                .disabled(self.picking)
+                .min_h_0()
+                .h_auto()
+                .px(px(8.))
+                .text_size(px(12.))
+                .hovered(move |style| style.bg(gpui_kit::transparent_black()).text_color(foreground))
         };
         let wsl = self.distros.as_ref().filter(|_| self.flow == Flow::Folder).and_then(|(held, _)| {
             let distros: Vec<(String, bool)> = held.data(cx)?.iter().map(|distro| (distro.name.clone(), distro.default)).collect();
             wsl_root(&platform, &distros)
         });
         let wsl = wsl.map(|root| action("wsl", "Open WSL folder".into()).on_click(cx.listener(move |palette, _, window, cx| palette.pick(Some(root.clone()), window, cx))));
-        let chooser = action("chooser", format!("Open in {}", file_manager(if platform.is_empty() { std::env::consts::OS } else { &platform }))).on_click(cx.listener(|palette, _, window, cx| palette.pick(None, window, cx)));
+        let chooser = action("chooser", format!("Open in {}", file_manager(if platform.is_empty() { std::env::consts::OS } else { &platform })))
+            .on_click(cx.listener(|palette, _, window, cx| palette.pick(None, window, cx)));
         text(div(), 500, 14., 20.)
             .data("class", "ap-footer")
             .flex()
@@ -1168,7 +1194,15 @@ impl Palette {
         });
         let choice = raw::select("publish", "Publish repository", self.publish.map(Provider::id).unwrap_or_default(), options, false, move |value, window, cx| change(value.clone(), window, cx));
         let border = look(cx).border;
-        raw::small(div()).flex().items_center().justify_between().gap(px(8.)).mx(px(16.)).my(px(8.)).child("Publish repository").child(div().rounded(px(4.)).border_1().border_color(border).px(px(8.)).py(px(4.)).child(choice))
+        raw::small(div())
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .mx(px(16.))
+            .my(px(8.))
+            .child("Publish repository")
+            .child(div().rounded(px(4.)).border_1().border_color(border).px(px(8.)).py(px(4.)).child(choice))
     }
 }
 
@@ -1227,7 +1261,8 @@ impl Render for Palette {
         if self.flow == Flow::New
             && let Some(root) = self.info.data(cx).map(|info| info.projects_root.clone())
         {
-            let (title, where_to) = if name.is_empty() { ("New project".to_string(), format!("Goes in {root}")) } else { (name.to_string(), format!("Creates {}", clone_destination(&root, &new_project_folder(name)))) };
+            let (title, where_to) =
+                if name.is_empty() { ("New project".to_string(), format!("Goes in {root}")) } else { (name.to_string(), format!("Creates {}", clone_destination(&root, &new_project_folder(name)))) };
             panel = panel.child(summary(None, "git-branch", title, where_to, cx));
         }
         let hosts = publish_hosts(self.hosts.data(cx).map(Rc::as_ref));
@@ -1249,16 +1284,7 @@ impl Render for Palette {
         }
         let enter = enter_hint(&self.flow, at.is_some(), browsing.can_submit(), on_folder);
         let footer = self.footer(enter, browsing.path.browsing, f32::from(viewport.width) < NARROW, cx);
-        raw::small(div())
-            .id("add-project")
-            .flex()
-            .flex_col()
-            .flex_auto()
-            .min_h_0()
-            .on_key_up(cx.listener(|palette, _, _, _| palette.down = None))
-            .child(field)
-            .child(panel)
-            .child(footer)
+        raw::small(div()).id("add-project").flex().flex_col().flex_auto().min_h_0().on_key_up(cx.listener(|palette, _, _, _| palette.down = None)).child(field).child(panel).child(footer)
     }
 }
 
@@ -1353,10 +1379,29 @@ impl Render for Publishing {
         let (border, secondary) = (look(cx).border, look(cx).text_secondary);
         let ask = self.ask.as_ref().map(|ask| {
             let token = ask.token.clone();
-            let confirm = Button::new("confirm").variant(Variant::Primary).label("Confirm").disabled(self.busy).on_click(cx.listener(move |publishing, _, window, cx| publishing.send(Some(token.clone()), window, cx)));
+            let confirm = Button::new("confirm")
+                .variant(Variant::Primary)
+                .label("Confirm")
+                .disabled(self.busy)
+                .on_click(cx.listener(move |publishing, _, window, cx| publishing.send(Some(token.clone()), window, cx)));
             let cancel = Button::new("cancel").variant(Variant::Ghost).label("Cancel").on_click(cx.listener(|publishing, _, window, cx| publishing.keep_local(window, cx)));
             let words = div().flex().flex_col().flex_1().min_w_0().child(text(div(), 500, 14., 20.).child(ask.title.clone())).child(raw::note(ask.detail.clone(), cx));
-            div().id("ask").role(Role::AlertDialog).aria_label(ask.title.clone()).child(Asks).flex().flex_wrap().items_center().gap(px(8.)).rounded(px(6.)).border_1().border_color(border).p(px(8.)).child(words).child(confirm).child(cancel)
+            div()
+                .id("ask")
+                .role(Role::AlertDialog)
+                .aria_label(ask.title.clone())
+                .child(Asks)
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(border)
+                .p(px(8.))
+                .child(words)
+                .child(confirm)
+                .child(cancel)
         });
         let result = self.message.clone().filter(|_| self.ask.is_none()).map(|message| raw::status("result", message).text_color(secondary));
         let local = (self.ask.is_none() && !self.busy).then(|| Button::new("local").label("Open local project").on_click(cx.listener(|publishing, _, window, cx| publishing.keep_local(window, cx))));
