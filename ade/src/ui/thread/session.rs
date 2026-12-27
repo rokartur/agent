@@ -1197,6 +1197,9 @@ impl TabContent for Thread {
     fn show(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.visible = shown;
         self.transcript.update(cx, |transcript, cx| transcript.show(shown, cx));
+        if let Some((_, terminal)) = &self.agent {
+            terminal.update(cx, |terminal, cx| terminal.show(shown, window, cx));
+        }
         if shown {
             self.follow(window, cx);
         }
@@ -1500,7 +1503,9 @@ impl Thread {
         let name = format!("agent-{}-{}", self.view, self.generation);
         if self.agent.as_ref().is_none_or(|(shown, _)| *shown != name) {
             let agent = AgentView { session: self.id.clone(), cwd: self.info.as_ref().map(|info| info.cwd.clone()), resume: claude.then(|| act(true)), restart: act(false) };
-            self.agent = Some((name.clone(), cx.new(|cx| Terminal::agent(name, agent, window, cx))));
+            let terminal = cx.new(|cx| Terminal::agent(name.clone(), agent, window, cx));
+            terminal.update(cx, |terminal, cx| terminal.show(self.visible, window, cx));
+            self.agent = Some((name, terminal));
         }
         let shown = self.agent.as_ref().map(|(_, terminal)| terminal.clone())?;
         let problem = (!self.problem.is_empty()).then(|| div().id("problem").role(Role::Alert).child(self.problem.clone()));
