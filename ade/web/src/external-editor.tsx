@@ -1,6 +1,6 @@
 // "Open in": T3 Code's OpenInPicker (apps/web/src/components/chat/OpenInPicker.tsx), its favorite editor shortcut
 // (`editor.openFavorite`, mod+o) and the file menu of apps/web/src/fileContextMenu.ts. The page names an editor by
-// T3's id and a path inside the session's folder; ade/tauri/src/file_preview.rs finds the program and launches it.
+// T3's id and a path inside the session's folder; ade/host/src/file_preview.rs finds the program and launches it.
 import {
   DropdownMenuPanel,
   DropdownMenuRoot,

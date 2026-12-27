@@ -1,6 +1,6 @@
 // What the scheduled tasks and workflows pages say and check before they ask Rust: a task's form and the draft it
 // becomes, how a schedule and a time read, which runs need the user, and where the keys move the selection. Rust
-// (`ade/tauri/src/automations/engine.rs`) decides everything again when it saves; this file only keeps a mistake
+// (`ade/host/src/automations/engine.rs`) decides everything again when it saves; this file only keeps a mistake
 // from costing a round trip and words the page the same way everywhere.
 import type {
   Delivery,

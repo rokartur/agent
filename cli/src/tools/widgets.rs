@@ -1,7 +1,7 @@
 //! Home Screen widgets: small cards an agent keeps up to date for the user's paired phone or tablet, Agent's
 //! counterpart of T3 Code's `t3_widget_set`, `t3_widget_list` and `t3_widget_delete`, with the same content rules.
 //! They live in `~/.agents/widgets.json`. Agent's app serves that file to paired devices and writes their taps back
-//! into it under the same lock (`ade/tauri/src/widgets/store.rs` keeps the format). Offered only when
+//! into it under the same lock (`ade/host/src/widgets/store.rs` keeps the format). Offered only when
 //! `AGENT_FEATURE_FLAGS` names `home_widgets`, and never to a private session (`--no-session`), which leaves nothing
 //! behind.
 

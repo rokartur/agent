@@ -1,4 +1,4 @@
-// What the "Use Agent in another app (MCP)" tests draw and count: a view as `ade/tauri/src/external_mcp.rs` sends
+// What the "Use Agent in another app (MCP)" tests draw and count: a view as `ade/host/src/external_mcp.rs` sends
 // it, with made-up apps, addresses and ids. No real app, receiver, sign-in or code is in here.
 import { MINUTE, NOW } from "./client-access-fixtures";
 import type { ExternalMcpView, LevelView, PendingView, SubscriptionView, ToolView } from "./external-mcp-ipc";
@@ -21,7 +21,7 @@ export const tool = (over: Partial<ToolView> = {}): ToolView => ({
   ...over,
 });
 
-/** Six of the tools of `ade/tauri/src/external_mcp/tools.rs`: three that read, three that act. */
+/** Six of the tools of `ade/host/src/external_mcp/tools.rs`: three that read, three that act. */
 export const TOOLS: ToolView[] = [
   tool(),
   tool({ name: "agent_thread_read", title: "Read a thread" }),

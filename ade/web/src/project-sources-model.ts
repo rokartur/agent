@@ -7,7 +7,7 @@ import type { Provider } from "./forge-ipc";
 
 import type { BrowseEntry, ClonePhase, CloneSnapshot_Serialize, CloneStage } from "./bindings";
 
-// The app's own types, as `ade/tauri/src/project_sources` sends them.
+// The app's own types, as `ade/host/src/project_sources` sends them.
 export type { BrowseEntry, ClonePhase, CloneStage };
 export type CloneSnapshot = CloneSnapshot_Serialize;
 

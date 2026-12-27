@@ -1,4 +1,4 @@
-// The welcome page's commands of `ade/tauri/src/onboarding.rs`. Tauri names a Rust parameter's argument in camelCase;
+// The welcome page's commands of `ade/host/src/onboarding.rs`. Tauri names a Rust parameter's argument in camelCase;
 // these have one word each. Installs and sign-ins run in Rust: the page asks after them while one runs.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";

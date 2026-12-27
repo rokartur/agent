@@ -1,6 +1,6 @@
 // What a thread's window does for forks and side chats: "Fork from this response", "Fork thread", "Ask in side
 // chat", `+ → Side chat`, `/btw`, `/side` and `/fork`, why each is not offered, and the question about a worktree's
-// setup script. `side-chat-flow.ts` has the steps and `ade/tauri/src/branches.rs` decides what is written. T3 Code's
+// setup script. `side-chat-flow.ts` has the steps and `ade/host/src/branches.rs` decides what is written. T3 Code's
 // `useSideChat.ts` and `useThreadActions.ts`.
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";

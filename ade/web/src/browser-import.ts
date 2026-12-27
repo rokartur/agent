@@ -1,5 +1,5 @@
 // What the wizard that imports another browser's cookies (browser-import-wizard.tsx) shows next, and the import into a
-// profile of Agent's. ade/tauri/src/browser/import.rs reads and stores the cookies; none of them come here.
+// profile of Agent's. ade/host/src/browser/import.rs reads and stores the cookies; none of them come here.
 // The steps and most of the words are T3 Code's, apps/web/src/components/settings/browserImportWizard.logic.ts and
 // importBrowserCookiesIntoTarget in IntegrationsSettings.tsx at 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.

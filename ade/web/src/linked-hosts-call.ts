@@ -1,4 +1,4 @@
-// The calls of the linked environments tools (`ade/tauri/src/linked_hosts/tools.rs`) in a session's transcript
+// The calls of the linked environments tools (`ade/host/src/linked_hosts/tools.rs`) in a session's transcript
 // (HOST-11): the session an agent started on a linked computer, for a card under the call that opens it read only, as
 // T3 Code's "Read thread" opens a linked thread. Every call row of every transcript asks, so this is small and reads
 // only the call: nothing of the module loads until the owner opens the session.

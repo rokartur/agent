@@ -1,4 +1,4 @@
-// The browser tab: T3 Code's preview as a tab of the session's dock. The page is a native view that ade/tauri/src/
+// The browser tab: T3 Code's preview as a tab of the session's dock. The page is a native view that ade/host/src/
 // browser.rs lays over this tab's empty viewport, in a profile of its own and with no way into the app; this component
 // is its address bar, its buttons and what shows while there is no page. Anything that would overlap the page (a menu,
 // a dialog, a covered tab) hides it, since a native view always draws above the window's DOM.

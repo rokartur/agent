@@ -1,7 +1,7 @@
 // What `/connect-agent` and `/approve-agent` read from their address. It is apart from the pages so the router can
 // check a link without loading them.
 
-/** A sign-in's id as `ade/tauri/src/external_mcp/oauth.rs` makes it: 16 random bytes, base64url without padding. */
+/** A sign-in's id as `ade/host/src/external_mcp/oauth.rs` makes it: 16 random bytes, base64url without padding. */
 const REQUEST = /^[A-Za-z0-9_-]{22}$/;
 
 export type AgentSignInSearch = { request?: string };

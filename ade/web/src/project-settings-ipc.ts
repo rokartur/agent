@@ -1,6 +1,6 @@
-// The project settings commands (ade/tauri/src/project_settings.rs). Tauri turns a Rust parameter into a camelCase
+// The project settings commands (ade/host/src/project_settings.rs). Tauri turns a Rust parameter into a camelCase
 // argument; the results keep Rust's snake_case names. The types are written out here, not generated: they mirror
-// ade/tauri/src/project_settings/model.rs and a test holds both sides to the fixture next to it (contract.json).
+// ade/host/src/project_settings/model.rs and a test holds both sides to the fixture next to it (contract.json).
 // Swap them for the ones in bindings.ts once the commands are registered there.
 
 import { invoke } from "@tauri-apps/api/core";

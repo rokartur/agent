@@ -1,6 +1,6 @@
 // What the voice, media and capture specs share. Everything here is made up: the windows are two names in a JSON
 // file, the capture tools are shell scripts that write fixed bytes, the pictures and sounds are generated. The app
-// reads them through ADE_MEDIA_TOOLS and ADE_FAKE_DICTATION (ade/tauri/src/{media,speech}.rs), so no spec looks at
+// reads them through ADE_MEDIA_TOOLS and ADE_FAKE_DICTATION (ade/host/src/{media,speech}.rs), so no spec looks at
 // the real screen, a real device or a microphone, opens another app, or asks the system for a permission.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -28,7 +28,7 @@ const SIMULATORS = {
 };
 
 // A recorder waits in `wait`, where a shell runs a trap at once, and marks `ready` once it listens for its
-// interrupt: one sent earlier would end it without a file. It mirrors the fixtures of ade/tauri/src/media/record.rs.
+// interrupt: one sent earlier would end it without a file. It mirrors the fixtures of ade/host/src/media/record.rs.
 const RECORD = `echo $$ > "$here/recorder.pid"
 trap 'printf ${FAKE_VIDEO} > "$last"; : > "$here/ended"; exit 0' INT
 : > "$here/ready"
