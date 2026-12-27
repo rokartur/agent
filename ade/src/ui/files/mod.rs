@@ -14,6 +14,8 @@ mod disk;
 mod document_view;
 mod documents;
 mod download;
+mod drafts;
+mod editor;
 pub mod editors;
 pub mod explorer;
 pub mod explorer_view;
