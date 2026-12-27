@@ -67,16 +67,6 @@ pub fn hover_card(element: impl IntoElement, session: &ade_host::window::Session
     card::hovered("session-hover", element, card::of(session))
 }
 
-/// The transcript alone of a session that runs, whose links open nothing.
-pub fn streaming(conversation: gpui_kit::Entity<conversation::Conversation>, window: &mut Window, cx: &mut App) -> gpui_kit::AnyView {
-    let shown = cx.new(|cx| {
-        let mut transcript = transcript::Transcript::new(conversation, window, cx);
-        transcript.on_link = std::rc::Rc::new(|_, _, _, _| {});
-        transcript
-    });
-    shown.into()
-}
-
 /// The conversation of an archived session, read-only: its links open nothing. None for a session without rows.
 pub fn archived(id: &str, records: std::rc::Rc<ade_host::thread::Transcript>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let key = gpui_kit::SharedString::from(format!("archived {id}"));
