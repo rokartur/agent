@@ -36,7 +36,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, invoke, newHome, seedIndex, test, type Launch } from "./app";
 import { confirmPlan, finishJob, manage, openEnvironments, PASSPHRASE, row, SSHD } from "./environment-machines";
 import { cliReleases, installedCli, nextCli, startHosts, stopHosts } from "./update-hosts";
@@ -597,17 +597,17 @@ test.describe("with other computers", () => {
       await expect(dialog.getByText(/^Question from (alpha|beta)$/)).toBeVisible({ timeout: 30_000 });
       const fingerprintShown = await dialog
         .getByRole("region", { name: "Question from ssh" })
-        .locator("pre")
+        .locator("#text")
         .innerText();
       await dialog.getByRole("button", { name: "Trust this host" }).click();
       if (asked === 0)
-        await expect(dialog.getByRole("region", { name: "Question from ssh" }).locator("pre")).not.toHaveText(
+        await expect(dialog.getByRole("region", { name: "Question from ssh" }).locator("#text")).not.toHaveText(
           fingerprintShown,
           { timeout: 30_000 },
         );
     }
     await expect(dialog).toContainText("Update 3 computers?", { timeout: 60_000 });
-    expect(await dialog.locator("details li").allTextContents(), "nothing is left out").toEqual([]);
+    expect(await leftOut(dialog), "nothing is left out").toEqual([]);
     const updates = dialog.getByRole("list", { name: "Updates" });
     const part = (machine: string, name: string) =>
       updates.getByRole("listitem", { name: machine }).getByRole("group", { name, exact: true });
@@ -693,14 +693,17 @@ test.describe("with other computers", () => {
       for (let step = 0; step < 12; step++) {
         await expect(ended.or(trust).or(secret).first()).toBeVisible({ timeout: 60_000 });
         if (await ended.isVisible()) return;
-        const asked = await dialog.getByLabel("Question from ssh").elementHandle();
+        const question = dialog.getByRole("region", { name: "Question from ssh" });
+        const asked = await question.getAttribute("data-prompt");
         if (await trust.isVisible()) await trust.click();
         else {
           await secret.fill(PASSPHRASE);
           await dialog.getByRole("button", { name: "Send", exact: true }).click();
         }
-        // An answered question leaves the page; the next one, of either host, is a new element.
-        await expect.poll(() => asked?.evaluate((element) => element.isConnected)).toBe(false);
+        // An answered question leaves the dialog; the next one, of either host, is another.
+        await expect
+          .poll(async () => ((await question.count()) ? await question.getAttribute("data-prompt") : null))
+          .not.toBe(asked);
       }
       await expect(ended).toBeVisible();
     };
@@ -726,7 +729,7 @@ test.describe("with other computers", () => {
     await expect(dialog).toHaveCount(0);
     await about.getByRole("button", { name: "Update everything…" }).click();
     await answerUntil("Update 2 computers?");
-    expect((await dialog.locator("details li").allTextContents()).join("\n")).toMatch(
+    expect((await leftOut(dialog)).join("\n")).toMatch(
       /^beta: Cannot check for updates: GitHub answered 403\.$/,
     );
     await expect(dialog.getByRole("list", { name: "What this does" })).not.toContainText("npm");
@@ -791,7 +794,7 @@ test.describe("with other computers", () => {
     await about.getByRole("button", { name: "Update everything…" }).click();
     const dialog = app.page.getByRole("dialog");
     await expect(dialog).toContainText("Update 1 computer?", { timeout: 60_000 });
-    expect((await dialog.locator("details li").allTextContents()).join("\n")).toMatch(
+    expect((await leftOut(dialog)).join("\n")).toMatch(
       /^Other computers: .*environments\.json is broken/,
     );
     await dialog.getByRole("button", { name: "Update", exact: true }).click();
@@ -1195,6 +1198,16 @@ async function checkFromAbout(page: Page, expected: string) {
   await about.getByRole("button", { name: "Check for updates" }).click();
   await expect(about.getByTestId("update-status")).toHaveText(expected);
   await closeSettings(page);
+}
+
+/** What the "Update everything" dialog leaves out and why. It lists that once opened, as a user reads it. */
+async function leftOut(dialog: Locator) {
+  const summary = dialog.getByRole("button", { name: /^Skipped: \d+$/ });
+  if (!(await summary.count())) return [];
+  if ((await summary.getAttribute("aria-expanded")) !== "true") await summary.click();
+  const reasons = dialog.getByRole("list", { name: "Skipped" }).getByRole("listitem");
+  await expect(reasons.first()).toBeVisible();
+  return reasons.allTextContents();
 }
 
 async function closeSettings(page: Page) {

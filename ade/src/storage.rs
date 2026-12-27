@@ -72,12 +72,22 @@ fn write(file: &Path, values: &BTreeMap<String, String>) {
     }
 }
 
+/// The value kept in `root` as the app starts, for what has to be known before anything of gpui runs.
+pub fn peek(root: &Path, key: &str) -> Option<String> {
+    ade_core::store::read_json::<BTreeMap<String, String>>(&root.join(FILE)).ok()??.remove(key)
+}
+
 pub fn storage(cx: &App) -> Entity<Storage> {
     cx.global::<Shared>().0.clone()
 }
 
 pub fn get(key: &str, cx: &App) -> Option<String> {
     cx.global::<Shared>().0.read(cx).values.get(key).cloned()
+}
+
+#[cfg(feature = "driver")]
+pub fn all(cx: &App) -> BTreeMap<String, String> {
+    cx.global::<Shared>().0.read(cx).values.clone()
 }
 
 /// The value as JSON of `T`; None for none, or one another build wrote in a way this one cannot read.

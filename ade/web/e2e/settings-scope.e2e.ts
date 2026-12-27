@@ -4,11 +4,11 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import type { ClientAccessView } from "../src/client-access-bindings";
 import type { InvitationTicket, LinkedHostsView_Serialize } from "../src/linked-hosts-bindings";
 import { expect, invoke, newHome, seedIndex, test } from "./app";
+import AxeBuilder from "./gpui/axe";
 
 const call = <T>(app: Page, command: string, args: Record<string, unknown> = {}) =>
   invoke(app, command, args) as Promise<T>;

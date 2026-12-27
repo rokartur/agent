@@ -8,8 +8,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, ContentMask, CursorStyle, Element, ElementId, Font, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, ShapedLine, SharedString, Size, Style, StyledText, TextAlign, TextRun, TextStyleRefinement, WhiteSpace, Window, fill, outline, point, px, size,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, CursorStyle, Element, ElementId, Font, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectedPart, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ShapedLine, SharedString, Size, Style, StyledText, TextAlign, TextRun, TextStyleRefinement, WhiteSpace, Window, fill,
+    outline, point, px, size,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -66,6 +66,18 @@ pub trait Rows {
     fn addon(&self, _row: usize, _side: usize, _hovered: bool, _cx: &App) -> Option<AnyElement> {
         None
     }
+    /// Asked only while the end to end tests look at the window.
+    fn named(&self, _row: usize, _side: usize, _window: &Window, _cx: &App) -> Option<Named> {
+        None
+    }
+}
+
+/// What the end to end tests know a row by, with what is marked in its text.
+#[derive(Default)]
+pub struct Named {
+    pub data: Vec<(&'static str, String)>,
+    pub focused: bool,
+    pub highlights: Vec<(&'static str, Range<usize>)>,
 }
 
 /// What the pointer does over the rows: it goes down in the gutter, or passes over a row while it is down.
@@ -411,66 +423,113 @@ impl Element for CodeLines {
             for side in 0..metrics.sides {
                 let look = rows.look(row, side, window, cx);
                 let own = Bounds::new(point(bounds.left() + laid.side() * side as f32, row_top), size(laid.side(), height));
-                let signs = look
-                    .gutter
-                    .into_iter()
-                    .map(|sign| {
-                        let line = shape(sign.text, sign.color, &[], &metrics, window);
-                        let x = match sign.at {
-                            SignAt::Left(x) => x,
-                            SignAt::Right(x) => x - line.width,
-                        };
-                        (line, point(x, row_top))
-                    })
-                    .collect();
-                let mut parts = Vec::new();
+                let text = rows.text(row, side);
+                let named = text.filter(|_| window.is_inspected()).and_then(|_| rows.named(row, side, window, cx));
                 let mut lit = own;
-                if let Some(text) = rows.text(row, side) {
-                    selectable::separate(if side == 0 { "\n" } else { "\t" });
-                    let raw: SharedString = text.to_owned().into();
-                    let shown = untabbed(text);
-                    // Colors come for the text with its tabs.
-                    let moved = |ranges: Vec<(Range<usize>, Hsla)>| match text.contains('\t') {
-                        true => ranges.into_iter().map(|(range, color)| (untabbed(&text[..range.start.min(text.len())]).len()..untabbed(&text[..range.end.min(text.len())]).len(), color)).collect(),
-                        false => ranges,
-                    };
-                    let (colors, marks, finds) = (moved(look.colors), moved(look.marks), moved(look.finds));
-                    let mut kept = state.borrow_mut();
-                    let widths = kept.widths.as_mut().expect("lay made it");
-                    let ends = if metrics.wrap { wrap(&shown, laid.room(side), widths, &metrics, window) } else { vec![shown.len()] };
-                    drop(kept);
-                    lit.size.height = metrics.line * ends.len() as f32;
+                let mut draw = |window: &mut Window, cx: &mut App| {
+                    let signs = look
+                        .gutter
+                        .into_iter()
+                        .map(|sign| {
+                            let line = shape(sign.text, sign.color, &[], &metrics, window);
+                            let x = match sign.at {
+                                SignAt::Left(x) => x,
+                                SignAt::Right(x) => x - line.width,
+                            };
+                            (line, point(x, row_top))
+                        })
+                        .collect::<Vec<_>>();
+                    let mut parts = Vec::new();
                     let left = own.left() + metrics.gutter + metrics.before;
-                    let mut start = 0;
-                    for (index, end) in ends.iter().enumerate() {
-                        let y = row_top + metrics.line * index as f32;
-                        let range = std::mem::replace(&mut start, *end)..*end;
-                        if y + metrics.line < mask.top() || y > mask.bottom() {
-                            continue;
+                    if let Some(text) = text {
+                        selectable::separate(if side == 0 { "\n" } else { "\t" });
+                        let raw: SharedString = text.to_owned().into();
+                        let shown = untabbed(text);
+                        // Colors come for the text with its tabs.
+                        let untab = |range: &Range<usize>| untabbed(&text[..range.start.min(text.len())]).len()..untabbed(&text[..range.end.min(text.len())]).len();
+                        let moved = |ranges: Vec<(Range<usize>, Hsla)>| match text.contains('\t') {
+                            true => ranges.into_iter().map(|(range, color)| (untab(&range), color)).collect(),
+                            false => ranges,
+                        };
+                        let (colors, marks, finds) = (moved(look.colors), moved(look.marks), moved(look.finds));
+                        let mut kept = state.borrow_mut();
+                        let widths = kept.widths.as_mut().expect("lay made it");
+                        let ends = if metrics.wrap { wrap(&shown, laid.room(side), widths, &metrics, window) } else { vec![shown.len()] };
+                        drop(kept);
+                        lit.size.height = metrics.line * ends.len() as f32;
+                        let line_top = |index: usize| row_top + metrics.line * index as f32;
+                        if let Some(named) = &named {
+                            let place = |range: Range<usize>| {
+                                let index = ends.iter().position(|end| range.start < *end).unwrap_or(0);
+                                let start = if index == 0 { 0 } else { ends[index - 1] };
+                                let width = |part: &str| shape(part.to_owned().into(), Hsla::default(), &[], &metrics, window).width;
+                                let (before, own) = (width(&shown[start..range.start]), width(&shown[range.start..range.end.min(ends[index])]));
+                                Bounds::new(point(left + before, line_top(index)), size(own, metrics.line))
+                            };
+                            let highlights: Vec<_> = named.highlights.iter().map(|(name, range)| (*name, text[range.clone()].to_owned(), place(untab(range)))).collect();
+                            let mut data = vec![("slot", String::from("code-line-content"))];
+                            data.extend((!colors.is_empty()).then(|| ("colored", String::new())));
+                            let content = Bounds::from_corners(point(left, own.top()), lit.bottom_right());
+                            window.inspects_part(InspectedPart { data, bounds: content, ..Default::default() }, |window| {
+                                window.inspects_part(InspectedPart { text: Some(text.to_owned()), bounds: content, ..Default::default() }, |_| {});
+                                for (name, said, bounds) in highlights {
+                                    window.inspects_part(InspectedPart { data: vec![("highlight", name.into()), ("said", said)], bounds, ..Default::default() }, |_| {});
+                                }
+                            });
                         }
-                        let instead = if shown.len() == raw.len() { Instead::Same } else { Instead::Tabs(raw.clone()) };
-                        let whole = ends.len() == 1;
-                        parts.push(part(&shown, range, left, y, look.color, &colors, [&marks, &finds], if whole { instead } else { Instead::Same }, &metrics, window, cx));
+                        let mut lines = |window: &mut Window| {
+                            let mut start = 0;
+                            for (index, end) in ends.iter().enumerate() {
+                                let y = line_top(index);
+                                let range = std::mem::replace(&mut start, *end)..*end;
+                                if y + metrics.line < mask.top() || y > mask.bottom() {
+                                    continue;
+                                }
+                                let instead = if shown.len() == raw.len() { Instead::Same } else { Instead::Tabs(raw.clone()) };
+                                let whole = ends.len() == 1;
+                                parts.push(part(&shown, range, left, y, look.color, &colors, [&marks, &finds], if whole { instead } else { Instead::Same }, &metrics, window, cx));
+                            }
+                        };
+                        // With names the line is told as it is written, not as its parts are drawn.
+                        if named.is_some() { window.inspects_nothing(lines) } else { lines(window) }
                     }
-                }
-                if let Some((.., spot)) = self.spot.as_ref().filter(|(at, on, _)| (*at, *on) == (row, side)) {
-                    let place = Bounds::from_corners(point(own.left() + metrics.gutter + metrics.before, own.top()), point(own.right() - metrics.after, own.bottom()));
-                    let shown = Bounds::new(point(mask.left(), place.top()), size(mask.size.width, place.size.height)).intersect(&place);
-                    spot.set(place.intersects(&mask).then_some(shown));
-                }
-                let mut addon = None;
-                if rows.text(row, side).is_some() {
-                    let left = gutter_left(own.left());
-                    if pressed {
-                        gutters.push(window.insert_hitbox(Bounds::new(point(left, own.top()), size(metrics.gutter, height)), HitboxBehavior::Normal));
+                    if let Some((.., spot)) = self.spot.as_ref().filter(|(at, on, _)| (*at, *on) == (row, side)) {
+                        let place = Bounds::from_corners(point(left, own.top()), point(own.right() - metrics.after, own.bottom()));
+                        let shown = Bounds::new(point(mask.left(), place.top()), size(mask.size.width, place.size.height)).intersect(&place);
+                        spot.set(place.intersects(&mask).then_some(shown));
                     }
-                    let hovered = own.contains(&mouse) && mask.contains(&mouse);
-                    addon = rows.addon(row, side, hovered, cx);
-                    if let Some(addon) = &mut addon {
-                        addon.prepaint_as_root(point(left, row_top), size(AvailableSpace::Definite(metrics.gutter), AvailableSpace::Definite(metrics.line)), window, cx);
+                    let mut addon = None;
+                    if text.is_some() {
+                        let left = gutter_left(own.left());
+                        let place = Bounds::new(point(left, own.top()), size(metrics.gutter, height));
+                        if pressed {
+                            gutters.push(window.insert_hitbox(place, HitboxBehavior::Normal));
+                        }
+                        let hovered = own.contains(&mouse) && mask.contains(&mouse);
+                        addon = rows.addon(row, side, hovered, cx);
+                        let mut over = |window: &mut Window| {
+                            if let Some(addon) = &mut addon {
+                                addon.prepaint_as_root(place.origin, size(AvailableSpace::Definite(metrics.gutter), AvailableSpace::Definite(metrics.line)), window, cx);
+                            }
+                        };
+                        if named.is_some() {
+                            window.inspects_part(InspectedPart { data: vec![("slot", "code-line-gutter".into())], bounds: place, ..Default::default() }, |window| {
+                                for (line, at) in &signs {
+                                    let bounds = Bounds::new(point(left + at.x, at.y), size(line.width, metrics.line));
+                                    window.inspects_part(InspectedPart { text: Some(line.text.to_string()), bounds, ..Default::default() }, |_| {});
+                                }
+                                over(window);
+                            });
+                        } else {
+                            over(window);
+                        }
                     }
-                }
-                sides.push(Side { row, side, bounds: own, lit, back: look.back, chosen: look.chosen, bar: look.bar, ring: look.ring, signs, addon, parts });
+                    Side { row, side, bounds: own, lit, back: look.back, chosen: look.chosen, bar: look.bar, ring: look.ring, signs, addon, parts }
+                };
+                sides.push(match &named {
+                    Some(named) => window.inspects_part(InspectedPart { data: named.data.clone(), text: None, bounds: own, focused: named.focused }, |window| draw(window, cx)),
+                    None => draw(window, cx),
+                });
             }
         }
         unseen(seen.end..range.end, state);

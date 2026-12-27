@@ -7,6 +7,10 @@ export type Raw = {
   box: [number, number, number, number];
   clip: [number, number, number, number];
   id?: string;
+  /** Where it is scrolled to, and how far it can be: left, top, most left, most top. */
+  scroll?: [number, number, number, number];
+  /** What the element was given with `.data(name, value)`. */
+  data?: Record<string, string>;
   text?: string;
   role?: string;
   label?: string;
@@ -36,7 +40,10 @@ export type Raw = {
   of?: number;
 };
 
-export type Shown = { size: [number, number]; title: string; active: boolean; nodes: Raw[] };
+/** What the page had on its root element: the marks and the variables of the appearance the window is painted with. */
+export type Look = { attributes: Record<string, string>; variables: Record<string, string> };
+
+export type Shown = { size: [number, number]; title: string; active: boolean; scale: number; theme?: "light" | "dark"; look?: Look; nodes: Raw[] };
 
 type Waiting = { resolve: (value: unknown) => void; reject: (error: Error) => void };
 
@@ -77,7 +84,12 @@ export class App {
         const trying = connect(port, "127.0.0.1", () => resolve(trying));
         trying.once("error", () => resolve(null));
       });
-      if (socket) return new App(socket);
+      if (socket) {
+        const app = new App(socket);
+        while (!(await app.request<string[]>("windows")).length && alive() && Date.now() < until)
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        return app;
+      }
       if (!alive()) throw new Error("the app ended before its window opened");
       if (Date.now() > until) throw new Error(`the app did not listen on port ${port}`);
       await new Promise((resolve) => setTimeout(resolve, 100));

@@ -1,5 +1,5 @@
 import type { Locator } from "@playwright/test";
-import { expect, newHome, seedIndex, test, type Launch } from "./app";
+import { expect, newHome, seedIndex, seedSession, test, type Launch } from "./app";
 
 test.skip(process.platform !== "darwin", "Two-finger history navigation is macOS only");
 
@@ -14,6 +14,18 @@ async function open(launch: Launch) {
       updated: 3 - index,
       command: [process.env.ADE_APP!, "--fake-agent"],
     })),
+  );
+  const wide = ["```ts", `const wide = "${"scrollable ".repeat(60)}";`, "```", "", `|${" column with a long name |".repeat(16)}`];
+  const events = [
+    { type: "user", text: "Show something wide", attachments: [] },
+    { type: "turn_start" },
+    { type: "agent_text", text: [...wide, `|${" - |".repeat(16)}`, `|${" value |".repeat(16)}`].join("\n") },
+    { type: "turn_end", stop_reason: "end_turn", tokens: null },
+  ];
+  seedSession(
+    home,
+    "c",
+    events.map((event, seq) => ({ seq, at: 1_000 * seq, event })),
   );
   const { page } = await launch(home, { SHELL: "/bin/sh" }, { inheritEnv: false });
   const chat = page.getByTestId("chat");
@@ -43,10 +55,7 @@ test("NAV-08: a swipe releases once and leaves the forward history intact", asyn
   await wheel(chat, 0);
   await page.waitForTimeout(260);
   await expect(chat).toHaveAttribute("data-thread", "b");
-  // Away from the sidebar, whose card about the thread under the pointer may lie over the middle of the chat.
-  const box = (await chat.boundingBox())!;
-  await chat.hover({ position: { x: box.width - 40, y: box.height / 2 } });
-  await page.mouse.wheel(190, 0);
+  await wheel(chat, 190);
   await expect(chat).toHaveAttribute("data-thread", "c");
 });
 
@@ -74,31 +83,18 @@ test("NAV-08: vertical, reversed, short and modified wheel streams stay in the t
   await expect(chat).toHaveAttribute("data-thread", "b");
 });
 
-test("NAV-08: nested scroll containers, shadow roots and a live terminal keep horizontal scrolling", async ({
+test("NAV-08: a wide table, code and a live terminal keep horizontal scrolling", async ({
   launch,
 }) => {
   const { page, chat } = await open(launch);
-  for (const tag of ["table", "pre"] as const) {
-    await page.evaluate((tag) => {
-      const host = document.createElement("section");
-      host.id = "swipe-test-host";
-      document.body.append(host);
-      const parent = tag === "pre" ? host.attachShadow({ mode: "open" }) : host;
-      const frame = document.createElement("div");
-      frame.style.cssText = "position:fixed;top:200px;left:300px;width:160px;overflow-x:auto;z-index:9999";
-      frame.innerHTML =
-        tag === "table"
-          ? "<table style='width:640px'><tbody><tr><td>Scrollable</td></tr></tbody></table>"
-          : "<pre style='width:640px'>Scrollable</pre>";
-      parent.append(frame);
-    }, tag);
-    const child = page.locator("#swipe-test-host " + tag);
-    await wheel(child, -190);
+  // Code scrolls sideways once its lines do not wrap.
+  await chat.getByRole("button", { name: "Wrap lines" }).click();
+  for (const wide of [chat.getByRole("table"), chat.getByText("const wide", { exact: false }).first()]) {
+    await wheel(wide, -190);
     await wheel(chat, -190);
     await wheel(chat, 0);
     await page.waitForTimeout(240);
     await expect(chat).toHaveAttribute("data-thread", "c");
-    await page.locator("#swipe-test-host").evaluate((el) => el.remove());
   }
   await page.keyboard.press("ControlOrMeta+j");
   const shell = page.locator("[data-terminal]:visible .xterm-screen");

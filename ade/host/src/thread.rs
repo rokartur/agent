@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::Value;
 use crate::shell::{AppHandle, State};
 
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 pub struct Transcript {
     pub previous_session: Option<String>,
     pub records: Vec<Record>,
@@ -168,8 +168,8 @@ fn set_fresh_draft(meta: &mut store::SessionMeta, fresh: bool) {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DraftFresh {
-    previous: bool,
-    value: bool,
+    pub previous: bool,
+    pub value: bool,
 }
 
 pub fn save_draft(

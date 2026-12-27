@@ -49,6 +49,7 @@ pub struct Item {
     danger: bool,
     disabled: bool,
     checked: Option<bool>,
+    value: Option<SharedString>,
     stays: bool,
     select: Option<Select>,
     style: StyleRefinement,
@@ -65,6 +66,7 @@ impl Item {
             danger: false,
             disabled: false,
             checked: None,
+            value: None,
             stays: false,
             select: None,
             style: StyleRefinement::default(),
@@ -101,6 +103,12 @@ impl Item {
     /// A choice that is on or off, or one of a group.
     pub fn checked(mut self, checked: bool) -> Item {
         self.checked = Some(checked);
+        self
+    }
+
+    /// What it stands for where a menu chooses a value: the end to end tests find it by that.
+    pub fn value(mut self, value: impl Into<SharedString>) -> Item {
+        self.value = Some(value.into());
         self
     }
 
@@ -448,7 +456,9 @@ impl Tree {
         let this = tree.read(cx);
         let depth = this.active;
         let Some(level) = this.levels.get(depth) else { return true };
-        let (current, count, context) = (level.row, level.rows.len(), this.dress == Dress::Context);
+        // A screen reader may have given a row the keyboard itself.
+        let current = level.focus.iter().position(|focus| focus.is_focused(window)).or(level.row);
+        let (count, context) = (level.rows.len(), this.dress == Dress::Context);
         let now = cx.background_executor().now();
         let step = |by: isize| {
             // A context menu passes over the rows that are off.
@@ -597,6 +607,7 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
     let mut surface = text(popup(cx), 400, 14., 20.)
         .id(("menu", depth))
         .role(Role::Menu)
+        .key_context("Menu")
         .flex()
         .flex_col()
         .min_w(width)
@@ -678,7 +689,8 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
         })
         .aria_label(item.name.clone())
         .when_some(item.checked, |row, checked| row.aria_toggled(if checked { Toggled::True } else { Toggled::False }))
-        .when(submenu.is_some(), |row| row.aria_expanded(open))
+        .when(submenu.is_some(), |row| row.aria_expanded(open).data("aria-haspopup", "menu"))
+        .when_some(item.value, |row, value| row.data("value", value))
         .track_focus(&focus)
         .relative()
         .flex()
@@ -753,7 +765,7 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
             })),
         }
     });
-    Anchored { child: row.into_any_element(), popup, opens: Opens::Never, at, floating }.into_any_element()
+    Anchored { child: row.into_any_element(), popup, opens: Opens::Never, at, floating, over: None }.into_any_element()
 }
 
 /// The keys of a row. A menu's stand apart by the web's `tracking-wider`, which the engine has no property for.
@@ -889,6 +901,44 @@ impl RenderOnce for Menu {
             shift,
             build: Some(Box::new(move |anchor, window, cx| panel(&tree, 0, &content, anchor, opacity, window, cx))),
         });
-        Anchored { child, popup: state, opens, at, floating }
+        Anchored { child, popup: state, opens, at, floating, over: None }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{point, size};
+
+    use super::*;
+
+    #[test]
+    fn typing_finds_a_row_and_the_same_letter_steps() {
+        let names: Vec<SharedString> = ["Rename", "Żółty", "Delete", "Duplicate", "Review notes"].map(Into::into).into();
+        let start = Instant::now();
+        let mut typing = Typing::default();
+        assert_eq!(typing.find("r", &names, None, start), Some(0));
+        assert_eq!(typing.find("e", &names, Some(0), start), Some(0));
+        assert_eq!(typing.find("v", &names, Some(0), start), Some(4));
+        assert_eq!(typing.find("i", &names, Some(4), start), Some(4));
+        // A pause starts another word.
+        let later = start + Duration::from_secs(1);
+        assert!(!typing.active(later));
+        assert_eq!(typing.find(" ", &names, Some(4), later), None);
+        assert_eq!(typing.find("d", &names, Some(4), later), Some(2));
+        assert_eq!(typing.find("d", &names, Some(2), later), Some(3));
+        assert_eq!(typing.find("d", &names, Some(3), later), Some(2));
+        assert_eq!(typing.find("z", &names, Some(2), later + Duration::from_secs(1)), Some(1));
+    }
+
+    #[test]
+    fn the_pointer_may_cross_rows_on_its_way_to_the_submenu() {
+        let at = |x: f32, y: f32| point(px(x), px(y));
+        let submenu = Bounds::new(at(200., 100.), size(px(180.), px(120.)));
+        let safe = || Safe { from: at(100., 110.), last: at(100., 110.) };
+        assert!(safe().holds(at(150., 140.), submenu));
+        assert!(!safe().holds(at(110., 190.), submenu), "it goes down the menu");
+        let mut turned = safe();
+        assert!(turned.holds(at(160., 130.), submenu));
+        assert!(!turned.holds(at(140., 130.), submenu), "it turned back");
     }
 }

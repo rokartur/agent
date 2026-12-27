@@ -118,15 +118,20 @@ pub fn install(settings: ade_core::store::Language, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// What the language row shows as chosen: "system" or a locale code.
+pub fn chosen(cx: &App) -> String {
+    cx.try_global::<Language>().map_or_else(|| DEFAULT.into(), |language| language.chosen.clone())
+}
+
 /// The system's languages, most preferred first.
 #[cfg(target_os = "macos")]
-fn system_languages() -> Vec<String> {
+pub fn system_languages() -> Vec<String> {
     objc2_foundation::NSLocale::preferredLanguages().iter().map(|tag| tag.to_string()).collect()
 }
 
 /// shortcut: off macOS the first language alone, from the environment; ask Windows for its list once it matters.
 #[cfg(not(target_os = "macos"))]
-fn system_languages() -> Vec<String> {
+pub fn system_languages() -> Vec<String> {
     let named = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()));
     named.map(|tag| tag.split('.').next().unwrap_or_default().to_string()).into_iter().collect()
 }
@@ -167,12 +172,64 @@ fn interpolate(message: &str, values: &[(&str, &dyn std::fmt::Display)]) -> Stri
     text + rest
 }
 
+/// A whole number with its digits in groups, as the language writes one.
+pub fn count(number: u64, cx: &App) -> String {
+    grouped(number, cx.try_global::<Language>().map_or(DEFAULT, |language| &language.formats))
+}
+
+fn grouped(number: u64, tag: &str) -> String {
+    let (language, region) = tag.split_once('-').unwrap_or((tag, ""));
+    let mark = match language {
+        "de" if region == "CH" || region == "LI" => "’",
+        "es" if ["MX", "US", "PR", "GT", "HN", "NI", "PA", "PE", "SV", "DO"].contains(&region) => ",",
+        "de" | "es" => ".",
+        "pt" if region != "PT" => ".",
+        "fr" => "\u{202f}",
+        "pl" | "ru" | "sv" | "pt" => "\u{a0}",
+        _ => ",",
+    };
+    // Four digits stay together where the language only parts longer numbers.
+    let together = (language == "pl" || (language == "es" && mark == ".") || (language == "pt" && region == "PT")) && number < 10_000;
+    let digits = number.to_string();
+    let mut text = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && !together && (digits.len() - at) % 3 == 0 {
+            text.push_str(mark);
+        }
+        text.push(digit);
+    }
+    text
+}
+
 /// A time of day, `at` in milliseconds since 1970, in the chosen clock and language.
 pub fn time_of_day(at: u64, seconds: bool, cx: &App) -> String {
     let format = prefs::get(cx).timestamp_format;
     let tag = cx.try_global::<Language>().map_or(DEFAULT.to_string(), |language| language.formats.clone());
     let Ok(at) = jiff::Timestamp::from_millisecond(at as i64) else { return String::new() };
     clock(at.to_zoned(jiff::tz::TimeZone::system()).time(), seconds, format, &tag)
+}
+
+/// A day as `template` asks for it, in the language's own order: `EEE` is `Thu`, `MMMd` is `Dec 28` or `28 gru`.
+#[cfg(target_os = "macos")]
+pub fn date(at: &jiff::Zoned, template: &str, cx: &App) -> String {
+    use objc2_foundation::{NSDate, NSDateFormatter, NSLocale, NSString, NSTimeZone};
+    let tag = cx.try_global::<Language>().map_or(DEFAULT, |language| &language.formats);
+    let formatter = NSDateFormatter::new();
+    formatter.setLocale(Some(&NSLocale::localeWithLocaleIdentifier(&NSString::from_str(tag))));
+    formatter.setTimeZone(Some(&NSTimeZone::timeZoneForSecondsFromGMT(at.offset().seconds() as isize)));
+    formatter.setLocalizedDateFormatFromTemplate(&NSString::from_str(template));
+    formatter.stringFromDate(&NSDate::dateWithTimeIntervalSince1970(at.timestamp().as_millisecond() as f64 / 1000.)).to_string()
+}
+
+/// shortcut: English off macOS; ask the system for its formats once one of those builds ships.
+#[cfg(not(target_os = "macos"))]
+pub fn date(at: &jiff::Zoned, template: &str, _: &App) -> String {
+    let format = match template {
+        "EEE" => "%a",
+        "MMMd" => "%b %-d",
+        _ => "%b %-d, %Y",
+    };
+    at.strftime(format).to_string()
 }
 
 fn clock(time: jiff::civil::Time, seconds: bool, format: TimestampFormat, tag: &str) -> String {
@@ -202,6 +259,31 @@ fn clock(time: jiff::civil::Time, seconds: bool, format: TimestampFormat, tag: &
     }
 }
 
+/// A day in figures, as the chosen language writes it.
+pub fn day(date: jiff::civil::Date, cx: &App) -> String {
+    let tag = cx.try_global::<Language>().map_or(DEFAULT.to_string(), |language| language.formats.clone());
+    figures(date, &tag)
+}
+
+fn figures(date: jiff::civil::Date, tag: &str) -> String {
+    let (year, month, day) = (date.year(), date.month(), date.day());
+    match tag {
+        "en-US" | "en" => format!("{month}/{day}/{year}"),
+        "en-CA" => format!("{year}-{month:02}-{day:02}"),
+        _ => match tag.split('-').next().unwrap_or_default() {
+            "en" | "fr" | "pt" => format!("{day:02}/{month:02}/{year}"),
+            "es" => format!("{day}/{month}/{year}"),
+            "de" => format!("{day}.{month}.{year}"),
+            "pl" => format!("{day}.{month:02}.{year}"),
+            "ru" => format!("{day:02}.{month:02}.{year}"),
+            "sv" => format!("{year}-{month:02}-{day:02}"),
+            "ko" => format!("{year}. {month}. {day}."),
+            "ja" | "zh" => format!("{year}/{month}/{day}"),
+            _ => format!("{month}/{day}/{year}"),
+        },
+    }
+}
+
 /// Speaks the message catalog's language to the host's own texts, such as the application menu.
 pub fn tell_host(cx: &App) {
     let app = crate::host::app(cx);
@@ -219,6 +301,22 @@ mod tests {
     use jiff::civil::time;
 
     use super::*;
+
+    #[test]
+    fn a_day_reads_as_the_language_writes_it() {
+        let of = |tag| figures(jiff::civil::date(2026, 3, 7), tag);
+        assert_eq!([of("en-US"), of("en-GB"), of("pl"), of("de-DE"), of("ja")], ["3/7/2026", "07/03/2026", "7.03.2026", "7.3.2026", "2026/3/7"]);
+    }
+
+    #[test]
+    fn a_whole_number_is_grouped_as_the_language_groups_it() {
+        for (tag, thousand, many) in
+            [("en-US", "1,234", "1,234,567"), ("de", "1.234", "1.234.567"), ("pl-PL", "1234", "1\u{a0}234\u{a0}567"), ("fr", "1\u{202f}234", "1\u{202f}234\u{202f}567"), ("ja", "1,234", "1,234,567")]
+        {
+            assert_eq!((grouped(1234, tag).as_str(), grouped(1_234_567, tag).as_str(), grouped(12, tag).as_str()), (thousand, many, "12"), "{tag}");
+        }
+        assert_eq!(grouped(12_345, "pl"), "12\u{a0}345");
+    }
 
     #[test]
     fn a_device_choice_wins_over_the_settings_and_the_system_is_asked_only_when_chosen() {

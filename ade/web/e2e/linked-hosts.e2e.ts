@@ -7,10 +7,10 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import type { ClientAccessView } from "../src/client-access-bindings";
 import type { InvitationTicket, LinkResult, LinkedHostsView_Serialize } from "../src/linked-hosts-bindings";
+import AxeBuilder from "./gpui/axe";
 import { expect, invoke, newHome, readIndex, seedIndex, seedSession, test } from "./app";
 import { expectPrivate } from "./private-file";
 
@@ -97,7 +97,7 @@ test("off until the owner turns it on; a computer links to another with a code m
   await inviting.getByRole("radio", { name: /^Auto Start sessions/ }).check();
   await inviting.getByRole("button", { name: "Create code" }).click();
   const codeDialog = b.page.getByRole("dialog", { name: "Pairing code for Laptop" });
-  const code = (await codeDialog.locator("code").first().innerText()).trim();
+  const code = (await codeDialog.locator(".pairing-code").innerText()).trim();
   expect(code).toMatch(/^[0-9A-Z-]{12,16}$/);
   await expect(codeDialog).toContainText(local);
   await expect(shared.getByRole("list", { name: "Linked to this computer" })).toContainText("Waiting");
@@ -180,7 +180,7 @@ test("off until the owner turns it on; a computer links to another with a code m
   await find.fill("");
   await part.getByRole("button", { name: "Fit the map to view" }).click();
   await map.scrollIntoViewIfNeeded();
-  const background = () => map.evaluate((node) => [node.style.backgroundSize, node.style.backgroundPosition]);
+  const background = () => map.getAttribute("data-place");
   const fit = await background();
   await part.getByRole("button", { name: "Zoom in" }).click();
   await expect.poll(background).not.toEqual(fit);

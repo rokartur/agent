@@ -13,11 +13,12 @@ export async function makeDatabase(sql: string) {
   }
 }
 
-export function previewDatabase() {
+/** `image` is the address in a cell that reads like markup. */
+export function previewDatabase(image = "https://example.invalid/never-fetch") {
   return makeDatabase(`CREATE TABLE orders (id INTEGER, note TEXT, photo BLOB, missing TEXT, doubled INTEGER GENERATED ALWAYS AS (id * 2) VIRTUAL);
     WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<53)
       INSERT INTO orders (id,note,photo) SELECT i,'Example '||i,zeroblob(i) FROM n;
-    UPDATE orders SET note='<img src="https://example.invalid/never-fetch">' WHERE id=2;
+    UPDATE orders SET note='<img src="${image}">' WHERE id=2;
     CREATE TABLE stock (size INTEGER, left INTEGER, available INTEGER GENERATED ALWAYS AS (size-left) STORED);
     INSERT INTO stock (size,left) VALUES (10,3);`);
 }

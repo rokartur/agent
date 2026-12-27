@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dialog, input, openSource, submit } from "./serve-command-fixture";
+import { FIELD_LINE, copies, selected, wheelLines } from "./reading";
 import { expect, test } from "./serve-fixture";
 
 for (const auto of [true, false]) {
@@ -13,21 +14,15 @@ for (const auto of [true, false]) {
     );
     const { page } = await openSource(shared);
     const field = input(page);
-    await page.evaluate(() => {
-      Object.defineProperty(navigator.clipboard, "writeText", {
-        configurable: true,
-        value: async (text: string) => {
-          document.documentElement.dataset.lastCopied = text;
-        },
-      });
-    });
-    const copied = () => page.evaluate(() => document.documentElement.dataset.lastCopied ?? "");
-    const selection = () =>
-      field.evaluate((node: HTMLTextAreaElement) => node.value.slice(node.selectionStart, node.selectionEnd));
+    const copied = await copies(page);
+    const selection = async () => {
+      const [from, to] = await selected(field);
+      return (await field.inputValue()).slice(from, to);
+    };
     const text = "Orchard\nPear crates\nPlum";
     await field.fill(text);
     await field.click({ position: { x: 1, y: 8 } });
-    await expect.poll(() => field.evaluate((node: HTMLTextAreaElement) => node.selectionStart)).toBe(0);
+    await expect.poll(async () => (await selected(field))[0]).toBe(0);
     expect(await copied()).toBe("");
     const box = (await field.boundingBox())!;
     await page.mouse.move(box.x + 1, box.y + 8);
@@ -38,9 +33,8 @@ for (const auto of [true, false]) {
     await expect.poll(copied).toBe(auto ? text : "");
     await field.fill("Read the entire draft.\n".repeat(80));
     const scroll = () => field.evaluate((node) => node.scrollTop);
-    const line = await field.evaluate((node) => {
+    await field.evaluate((node) => {
       node.scrollTop = 0;
-      return parseFloat(getComputedStyle(node).lineHeight);
     });
     await field.hover();
     await page.mouse.wheel(0, 144);
@@ -48,8 +42,8 @@ for (const auto of [true, false]) {
     await field.evaluate((node) => {
       node.scrollTop = 0;
     });
-    await field.dispatchEvent("wheel", { deltaY: 1, deltaMode: 1, bubbles: true, cancelable: true });
-    await expect.poll(async () => Math.abs((await scroll()) - line * 5)).toBeLessThanOrEqual(1);
+    await wheelLines(field, 1);
+    await expect.poll(async () => Math.abs((await scroll()) - FIELD_LINE * 5)).toBeLessThanOrEqual(1);
     expect(shared.model.requests).toHaveLength(1);
   });
 }
@@ -160,32 +154,18 @@ test("/git shows a file that is clicked while the list is being read again", asy
   git("add", "--", "ledger.txt");
   git("commit", "-qm", "Original");
   writeFileSync(join(cwd, "ledger.txt"), "Original\nNew line\n");
-  const { page } = await openSource(shared);
+  const { page, relay } = await openSource(shared, { relayWindow: true });
   await submit(page, "/git ");
   const panel = dialog(page, "/git");
   const row = panel.getByRole("treeitem", { name: /ledger\.txt/ });
   await expect(row).toBeVisible();
-  // The CLI refuses a second panel command until the first is answered, so none may be sent before that.
-  await page.evaluate(() => {
-    const real = window.fetch;
-    const seen = document.body.dataset;
-    window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (!String(input instanceof Request ? input.url : input).endsWith("/session_action")) return real(input, init);
-      const body = typeof init?.body === "string" ? init.body : new TextDecoder().decode(init?.body as ArrayBuffer);
-      const { text } = JSON.parse(body) as { text: string };
-      if (text.startsWith("/git diff ")) seen.testDiff ??= seen.testListing ?? "waited";
-      if (text !== "/git") return real(input, init);
-      seen.testListing = "sent too early";
-      const answer = await real(input, init);
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      delete seen.testListing;
-      return answer;
-    }) as typeof fetch;
-  });
-  const body = page.locator("body");
-  await expect(body).toHaveAttribute("data-test-listing", "sent too early", { timeout: 10_000 });
+  // The CLI refuses a second panel command until the first is answered, so none may be sent before that: here the answer
+  // of the next reading of the list is held back.
+  await relay!.hold();
+  await relay!.held();
   await row.click();
+  await expect(panel.getByRole("region", { name: /^Diff for / })).toHaveCount(0);
+  await relay!.release();
   await expect(panel.getByRole("region", { name: /^Diff for / })).toContainText("+New line");
-  await expect(body).toHaveAttribute("data-test-diff", "waited");
   await expect(panel.getByRole("alert")).toHaveCount(0);
 });

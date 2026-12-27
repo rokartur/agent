@@ -8,7 +8,7 @@ use super::run::{Cli, Program, WRITE};
 use super::settings::{ForgeSettings, secret};
 
 /// What the issues page asks a tracker for. `account` is a Linear workspace's name; `site` a Jira site.
-#[derive(Clone, Debug, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Deserialize, specta::Type)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ForgeTrackerRequest {
     /// The open issues of the teams bound to `project`, or of every team when none is bound.

@@ -1,6 +1,5 @@
 // A window of the native app as elements with roles, names and texts, and the queries of a page over them.
 import type { Raw, Shown } from "./app";
-import { NAMES } from "./names";
 
 /** Roles whose accessible name comes from what is written in them when they have no label. */
 const NAMED_BY_CONTENT = new Set(
@@ -36,6 +35,8 @@ const ARIA: Record<string, string> = {
   Unknown: "generic",
 };
 
+const FIELDS = new Set(["textbox", "combobox", "searchbox", "spinbutton"]);
+
 const plain = (text: string) => text.replace(/[\s\u200b]+/g, " ").trim();
 
 export type Match = string | RegExp;
@@ -45,6 +46,10 @@ export function matches(text: string, wanted: Match, exact = false) {
   const [given, asked] = [plain(text), plain(wanted)];
   return exact ? given === asked : given.toLowerCase().includes(asked.toLowerCase());
 }
+
+/** Whether `node` or something it stands in is so. */
+const upward = (node: Node | null, is: (node: Node) => boolean): boolean =>
+  !!node && (is(node) || upward(node.parent, is));
 
 export class Node {
   readonly children: Node[] = [];
@@ -64,6 +69,8 @@ export class Node {
   /** The texts in it, joined as the page's `textContent` was, and with spaces between separate ones. */
   get texts(): string[] {
     if (this.raw.text !== undefined) return [this.raw.text];
+    // An editor draws its lines itself: its text is its value, as the page's was its content.
+    if (this.raw.role === "MultilineTextInput") return [this.raw.value ?? ""];
     return this.children.flatMap((child) => child.texts);
   }
 
@@ -118,34 +125,60 @@ export class Node {
 
   /** As the page's: an element is visible with a size, also where it is scrolled away. */
   get visible(): boolean {
-    for (let node: Node | null = this; node; node = node.parent) if (node.raw.hidden) return false;
-    return this.raw.box[2] > 0 && this.raw.box[3] > 0;
+    return !upward(this, (node) => !!node.raw.hidden) && this.raw.box[2] > 0 && this.raw.box[3] > 0;
   }
 
   get disabled(): boolean {
-    for (let node: Node | null = this; node; node = node.parent) if (node.raw.disabled) return true;
-    return false;
+    return upward(this, (node) => !!node.raw.disabled);
   }
 
   get checked() {
     return this.raw.toggled ?? (this.raw.selected === undefined ? undefined : String(this.raw.selected));
   }
 
+  /** The box around a text field that says what the kit's own field has no way to: `.data("field", "")`. */
+  private get fieldBox(): Raw | undefined {
+    if (!FIELDS.has(this.role)) return undefined;
+    for (let node = this.parent; node; node = node.parent) if (node.raw.data?.field !== undefined) return node.raw;
+    return undefined;
+  }
+
+  get description() {
+    const box = this.fieldBox;
+    return this.raw.description ?? (box?.description || box?.data?.description);
+  }
+
+  /** What a field holds: the value of a choice, which is not what it shows, or its text. */
+  get value(): string {
+    return this.raw.data?.value ?? this.raw.value ?? "";
+  }
+
   /** The attributes the page's elements had for what the accessibility node says. */
   attribute(name: string): string | null {
     const { raw } = this;
     const text = (value: unknown) => (value === undefined ? null : String(value));
+    const given = raw.data?.[name.replace(/^data-/, "")];
+    if (given !== undefined) return given;
+    if (this.index < 0) return this.shown.look?.attributes[name] ?? (name === "data-theme" ? (this.shown.theme ?? null) : null);
+    const box = this.fieldBox?.data;
+    if (name.startsWith("aria-") && box && box[name] !== undefined) return box[name];
     switch (name) {
       case "id":
       case "data-testid":
         return text(raw.id);
       case "role":
         return this.role || null;
+      case "aria-multiline":
+        return raw.role === "MultilineTextInput" ? "true" : null;
+      case "type":
+        return raw.role === "PasswordInput" ? "password" : null;
+      case "contenteditable":
+        return this.role === "textbox" && !raw.readonly ? "true" : null;
       case "aria-label":
       case "title":
         return text(raw.label);
       case "aria-description":
-        return text(raw.description);
+        return text(this.description);
       case "aria-expanded":
         return text(raw.expanded);
       case "aria-selected":
@@ -183,8 +216,12 @@ export class Node {
         return text(raw.orientation);
       case "aria-keyshortcuts":
         return text(raw.shortcut);
+      case "type":
+        return raw.role === "PasswordInput" ? "password" : null;
       case "placeholder":
         return text(raw.placeholder);
+      case "type":
+        return raw.role === "PasswordInput" ? "password" : this.role === "textbox" ? "text" : null;
       case "readonly":
       case "aria-readonly":
         return text(raw.readonly);
@@ -204,7 +241,11 @@ export class Node {
 }
 
 export function read(shown: Shown): Node {
-  const root = new Node({ parent: null, box: [0, 0, ...shown.size], clip: [0, 0, ...shown.size], role: "Document" }, -1, shown);
+  const root = new Node(
+    { parent: null, box: [0, 0, ...shown.size], clip: [0, 0, ...shown.size], role: "Document" },
+    -1,
+    shown,
+  );
   const nodes = shown.nodes.map((raw, index) => new Node(raw, index, shown));
   for (const node of nodes) {
     node.parent = node.raw.parent === null ? root : nodes[node.raw.parent];
@@ -213,11 +254,14 @@ export function read(shown: Shown): Node {
   return root;
 }
 
-// Selectors: as much of CSS as the tests use of the page, over ids, roles and ARIA attributes. The app has no classes
-// and no tags: a class or a `data-` attribute is an element's id here, by the same name or by `names.ts`.
+// Selectors: as much of CSS as the tests use of the page, over ids, roles and ARIA attributes. The app has no tags: a
+// tag stands for roles, or for what `.data("tag", "summary")` says. Its classes and `data-` attributes are what an element was given with `.data("class", "sb-title")` or `.data("thread", id)`.
 
 type Simple = (node: Node) => boolean;
 type Step = { combinator: " " | ">" | "+" | "~"; test: Simple };
+
+// No role is only theirs: the app names them, `.data("tag", "summary")`, as it can any other element.
+const NAMED = ["summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe"];
 
 const TAGS: Record<string, string[]> = {
   a: ["link"],
@@ -225,6 +269,7 @@ const TAGS: Record<string, string[]> = {
   aside: ["complementary"],
   button: ["button", "switch", "checkbox", "radio", "tab", "menuitem", "combobox", "option"],
   dialog: ["dialog", "alertdialog"],
+  figure: ["figure"],
   footer: ["contentinfo"],
   form: ["form"],
   header: ["banner"],
@@ -234,6 +279,7 @@ const TAGS: Record<string, string[]> = {
   main: ["main"],
   nav: ["navigation"],
   ol: ["list"],
+  option: ["option"],
   output: ["status"],
   section: ["region"],
   select: ["combobox"],
@@ -245,16 +291,15 @@ const TAGS: Record<string, string[]> = {
   ul: ["list"],
 };
 
-const named = (node: Node, name: string) => {
-  const id = node.raw.id;
-  if (id === undefined) return false;
-  const known = NAMES[name];
-  return known === undefined ? id === name : typeof known === "string" ? id === known : known.test(id);
-};
+/** A class the element was given, or its id: the app's ids carry the page's class names where they stand for one thing. */
+const classed = (node: Node, name: string) => node.raw.id === name || !!node.raw.data?.class?.split(" ").includes(name);
 
 export class Unsupported extends Error {}
 
 function compound(text: string): Simple {
+  // The app has no input for files: what opens the system's chooser stands for it, as `.data("chooser", "")` says.
+  if (/^input\[type=["']?file["']?\]$/.test(text))
+    return (node) => node.raw.data?.chooser !== undefined && node.raw.text === undefined;
   const tests: Simple[] = [];
   let rest = text;
   const take = (pattern: RegExp) => {
@@ -267,22 +312,29 @@ function compound(text: string): Simple {
     if (take(/^\*/)) continue;
     if ((found = take(/^[a-z][a-z0-9]*/i))) {
       const tag = found[0].toLowerCase();
-      if (/^h[1-6]$/.test(tag)) tests.push((node) => node.role === "heading" && (node.raw.level ?? Number(tag[1])) === Number(tag[1]));
-      else if (["div", "span", "p", "small", "strong", "em", "pre", "code", "label", "body", "kbd", "time", "b", "i"].includes(tag)) continue;
+      if (/^h[1-6]$/.test(tag))
+        tests.push((node) => node.role === "heading" && (node.raw.level ?? Number(tag[1])) === Number(tag[1]));
+      else if (
+        ["div", "span", "p", "small", "strong", "em", "pre", "code", "label", "body", "kbd", "b", "i"].includes(
+          tag,
+        )
+      )
+        continue;
+      // A drawing has no role: it says what it is with `.data("tag", "svg")`.
+      else if (tag === "svg") tests.push((node) => node.raw.data?.tag === tag);
       else {
-        const roles = TAGS[tag];
+        const roles = TAGS[tag] ?? (NAMED.includes(tag) ? [] : null);
         if (!roles) throw new Unsupported(`the app has no <${tag}> (${text})`);
-        tests.push((node) => roles.includes(node.role));
+        tests.push((node) => (node.raw.data?.tag ? node.raw.data.tag === tag : roles.includes(node.role)));
       }
     } else if ((found = take(/^[.#]((?:\\.|[\w-])+)/))) {
+      const hash = found[0][0] === "#";
       const name = found[1].replace(/\\(.)/g, "$1");
-      tests.push((node) => named(node, name));
+      tests.push(hash ? (node) => node.raw.id === name : (node) => classed(node, name));
     } else if ((found = take(/^\[([\w-]+)(?:([~^$*|]?=)(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([^\]\s]+))\s*(i)?)?\]/))) {
       const [, name, operator, double, single, bare] = found;
       const wanted = (double ?? single ?? bare ?? "").replace(/\\(.)/g, "$1");
-      const own = !name.startsWith("data-") || name === "data-testid";
       tests.push((node) => {
-        if (!own) return operator === undefined ? named(node, name) : named(node, `${name}=${wanted}`);
         const value = node.attribute(name);
         if (value === null) return false;
         if (operator === undefined) return true;
@@ -290,7 +342,7 @@ function compound(text: string): Simple {
         if (operator === "$=") return value.endsWith(wanted);
         if (operator === "*=") return value.includes(wanted);
         if (operator === "~=") return value.split(/\s+/).includes(wanted);
-        return value === wanted || (name === "data-testid" && named(node, wanted));
+        return value === wanted;
       });
     } else if ((found = take(/^:(not|has|is|where|has-text|text|text-is)\(/))) {
       let depth = 1;
@@ -318,7 +370,8 @@ function compound(text: string): Simple {
       const place = (node: Node) => node.parent?.children.indexOf(node) ?? -1;
       if (kind === "visible") tests.push((node) => node.visible);
       else if (kind === "focus" || kind === "focus-visible") tests.push((node) => !!node.raw.focused);
-      else if (kind === "focus-within") tests.push((node) => !!node.raw.focused || [...node.within()].some((inner) => inner.raw.focused));
+      else if (kind === "focus-within")
+        tests.push((node) => !!node.raw.focused || [...node.within()].some((inner) => inner.raw.focused));
       else if (kind === "disabled") tests.push((node) => node.disabled);
       else if (kind === "enabled") tests.push((node) => !node.disabled);
       else if (kind === "checked") tests.push((node) => node.checked === "true");
@@ -366,6 +419,7 @@ function steps(selector: string): Step[] {
 
 export function select(scope: Node, selector: string): Node[] {
   const text = selector.startsWith("css=") ? selector.slice(4) : selector;
+  if (text === "html" || text === "body") return [scope];
   if (text === "..") return scope.parent ? [scope.parent] : [];
   if (/^(xpath=|\/\/|\.\.)/.test(text)) throw new Unsupported(`the app has no XPath (${selector})`);
   const all = [...scope.within()];
@@ -403,7 +457,8 @@ function ownText(node: Node, wanted: Match, exact: boolean): boolean {
   return has(node) && !node.children.some(has);
 }
 
-export const byText = (scope: Node, wanted: Match, exact = false) => [...scope.within()].filter((node) => ownText(node, wanted, exact));
+export const byText = (scope: Node, wanted: Match, exact = false) =>
+  [...scope.within()].filter((node) => ownText(node, wanted, exact));
 
 export type RoleOptions = {
   name?: Match;
@@ -418,7 +473,8 @@ export type RoleOptions = {
 };
 
 export function byRole(scope: Node, role: string, options: RoleOptions = {}) {
-  const state = (wanted: boolean | undefined, value: unknown) => wanted === undefined || String(value ?? false) === String(wanted);
+  const state = (wanted: boolean | undefined, value: unknown) =>
+    wanted === undefined || String(value ?? false) === String(wanted);
   return [...scope.within()].filter(
     (node) =>
       node.role === role &&
@@ -439,7 +495,18 @@ export function outline(node: Node, depth = 0): string {
   const line =
     raw.text !== undefined
       ? JSON.stringify(raw.text)
-      : [node.role || "-", raw.id && `#${raw.id}`, node.raw.label && JSON.stringify(node.raw.label), raw.value && `= ${JSON.stringify(raw.value)}`, raw.focused && "(focused)", node.raw.disabled && "(disabled)"]
+      : [
+          node.role || "-",
+          raw.id && `#${raw.id}`,
+          raw.data &&
+            Object.entries(raw.data)
+              .map(([name, value]) => `[${name}=${value}]`)
+              .join(""),
+          node.raw.label && JSON.stringify(node.raw.label),
+          raw.value && `= ${JSON.stringify(raw.value)}`,
+          raw.focused && "(focused)",
+          node.raw.disabled && "(disabled)",
+        ]
           .filter(Boolean)
           .join(" ");
   return `${"  ".repeat(depth)}${line}\n${node.children.map((child) => outline(child, depth + 1)).join("")}`;

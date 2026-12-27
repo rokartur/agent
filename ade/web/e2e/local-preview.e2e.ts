@@ -2,7 +2,9 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, seedIndex, test, type Launch } from "./app";
+import { EDITOR } from "./editor";
 import { silentWave } from "./document-fixture";
+import { bait, inPreview, painted, previews } from "./native";
 import { paintedTheme } from "./theme";
 
 async function open(launch: Launch, prepare: (cwd: string) => void) {
@@ -89,49 +91,44 @@ test("a multi-million-line preview reaches its last row and finds text beyond th
 test("local HTML is an opaque document without active controls, navigation, external loads or application IPC", async ({
   launch,
 }) => {
-  const { app, files, item } = await open(launch, (cwd) =>
+  const outside = await bait();
+  const { app, files, item, back } = await open(launch, (cwd) =>
     writeFileSync(
       join(cwd, "page.html"),
-      '<!doctype html><html><head><title>Fixture</title></head><body><h1>Document</h1><a href="https://example.invalid/path">A link</a>' +
+      `<!doctype html><html><head><title>Fixture</title></head><body><h1>Document</h1><a href="${outside.url}/path">A link</a>` +
         '<script src="./page.js"></script><link rel="stylesheet" href="./page.css"><img src="./page.png">' +
-        '<script>document.body.innerText="Changed";</script><form action="https://example.invalid/post"><input></form>' +
-        '<img src="https://example.invalid/image"><iframe src="https://example.invalid/frame"></iframe></body></html>',
+        `<script>document.body.innerText="Changed";</script><form action="${outside.url}/post"><input></form>` +
+        `<img src="${outside.url}/image"><iframe src="${outside.url}/frame"></iframe></body></html>`,
     ),
   );
-  const loads: string[] = [];
-  await app.page.route("https://example.invalid/**", (route) => {
-    loads.push(route.request().url());
-    return route.abort();
-  });
   await item("page.html").click();
-  const frame = files.locator('iframe[title="page.html"]');
-  await expect(frame).toHaveAttribute("sandbox", "");
-  await expect(frame).toHaveAttribute("referrerpolicy", "no-referrer");
-  await expect(frame.contentFrame().getByRole("heading", { name: "Document" })).toBeVisible();
-  await expect(frame.contentFrame().locator("script,form,input,iframe,object,base,[href],[src]")).toHaveCount(0);
-  await expect(frame.contentFrame().getByText("A link")).toBeVisible();
-  expect(
-    await frame
-      .contentFrame()
-      .locator("body")
-      .evaluate(() => [window.origin, "__TAURI_INTERNALS__" in window]),
-  ).toEqual(["null", false]);
-  expect(loads).toEqual([]);
+  const frame = files.getByRole("document", { name: "page.html" });
+  await expect(frame).toBeVisible();
+  const page = () =>
+    inPreview<unknown>(
+      app.page,
+      "page.html",
+      `({
+        heading: document.querySelector("h1").getClientRects().length,
+        link: [...document.querySelectorAll("a")].filter((node) => node.getClientRects().length).map((node) => node.innerText),
+        active: document.querySelectorAll("script,form,input,iframe,object,base,[href],[src]").length,
+        origin: window.origin,
+        app: "__TAURI_INTERNALS__" in window,
+      })`,
+    );
+  const inert = { heading: 1, link: ["A link"], active: 0, origin: "null", app: false };
+  await expect.poll(page).toEqual(inert);
+  expect(outside.fetched).toEqual([]);
   await files.getByRole("button", { name: "Open file in preview browser" }).click();
-  const documentTab = app.page.getByTestId("document");
-  const opened = documentTab.locator('iframe[title="page.html"]');
-  await expect(opened).toHaveAttribute("sandbox", "");
-  await expect(opened.contentFrame().getByRole("heading", { name: "Document" })).toBeVisible();
-  await expect(opened.contentFrame().locator("script,form,input,iframe,object,base,[href],[src]")).toHaveCount(0);
-  expect(
-    await opened
-      .contentFrame()
-      .locator("body")
-      .evaluate(() => [window.origin, "__TAURI_INTERNALS__" in window]),
-  ).toEqual(["null", false]);
+  const opened = app.page.getByTestId("document").getByRole("document", { name: "page.html" });
+  await expect(opened).toBeVisible();
+  // The newest of the two views of the file.
+  await expect.poll(page).toEqual(inert);
   await app.page.locator('[data-tab="files"]').click();
   await expect(frame).toBeVisible();
-  expect(loads).toEqual([]);
+  expect(outside.fetched).toEqual([]);
+  await back();
+  await expect(frame).toHaveCount(0);
   expect(await app.quit()).toBe(0);
 });
 
@@ -176,17 +173,21 @@ test("empty folders remain visible, and shift ranges drag all selected files in 
   await item("docs").click();
   await expect(item("empty")).toBeVisible();
   await item("empty").click();
-  await expect(files.locator(".cm-content")).toHaveCount(0);
+  await expect(files.locator(EDITOR)).toHaveCount(0);
   await item("sample1.txt").click({ modifiers: ["ControlOrMeta"] });
   await item("sample10.txt").click({ modifiers: ["Shift"] });
   await expect(files.getByRole("treeitem", { selected: true })).toHaveCount(3);
-  await item("sample2.txt").focus();
+  // The tree has the keyboard, at the row last clicked: the one over it is the next in order.
+  const current = files.locator("[data-current]");
+  await expect(current).toHaveAccessibleName("sample10.txt");
+  await app.page.keyboard.press("ArrowUp");
+  await expect(current).toHaveAccessibleName("sample2.txt");
   await app.page.keyboard.press("ControlOrMeta+Space");
   await expect(files.getByRole("treeitem", { selected: true })).toHaveCount(2);
   await app.page.keyboard.press("ControlOrMeta+Space");
   await files.locator('[data-item-path="sample2.txt"]').dragTo(composer);
   await expect(composer).toHaveValue("@sample1.txt @sample2.txt @sample10.txt ");
-  await item("sample1.txt").focus();
+  await files.getByRole("tree").focus();
   await app.page.keyboard.press("Escape");
   await expect(files.getByRole("treeitem", { selected: true })).toHaveCount(0);
   expect(await app.quit()).toBe(0);
@@ -200,16 +201,14 @@ test("Mermaid can switch between source and diagram, expand and recover after an
   await item("paths.mmd").click();
   const diagram = files.getByRole("button", { name: "Expand diagram" });
   await expect(diagram.getByRole("img", { name: "Mermaid diagram" })).toBeVisible();
-  await expect
-    .poll(() => diagram.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth))
-    .toBeGreaterThan(100);
+  await expect.poll(async () => (await diagram.locator("img").boundingBox())?.width).toBeGreaterThan(100);
   await diagram.click();
   const detail = app.page.getByRole("dialog", { name: "Mermaid diagram" });
   await expect(detail.getByRole("img")).toBeVisible();
   await app.page.keyboard.press("Escape");
   await expect(detail).toHaveCount(0);
   await files.getByRole("button", { name: "Show Mermaid source" }).click();
-  await expect(files.locator(".cm-content")).toContainText("A[Inbox]");
+  await expect(files.locator(EDITOR)).toContainText("A[Inbox]");
   await files.getByRole("button", { name: "Show rendered diagram" }).click();
   await expect(diagram).toBeVisible();
   writeFileSync(join(cwd, "paths.mmd"), "%%{init: {}}%%\n" + graph);
@@ -224,53 +223,55 @@ test("a repaired sound file loads, stays paused and keeps its position on unrela
   await item("audio.wav").click();
   await expect(files.getByRole("alert")).toContainText("This audio format cannot be played");
   writeFileSync(join(cwd, "audio.wav"), silentWave());
-  const audio = files.locator("audio[controls]");
-  await expect(audio).toBeVisible();
-  await expect.poll(() => audio.evaluate((node: HTMLAudioElement) => node.duration)).toBe(1);
+  await expect.poll(() => previews(app.page)).toEqual(["audio.wav"]);
+  const audio = <T>(script: string) =>
+    inPreview<T>(
+      app.page,
+      "audio.wav",
+      `(() => { const node = document.querySelector("audio[controls]"); ${script} })()`,
+    );
+  await expect.poll(() => audio("return node.getClientRects().length")).toBe(1);
+  await expect.poll(() => audio("return node.duration")).toBe(1);
   const reveal = files.getByRole("button", { name: "Show file explorer" });
   if (await reveal.isVisible()) await reveal.click();
-  const original = await audio.evaluate((node: HTMLAudioElement) => {
-    node.currentTime = 0.5;
-    return node.currentSrc;
-  });
-  expect(original).toMatch(/^blob:/);
+  // A mark on the element: the one that plays later is still this one.
+  const original = await audio<string>("node.currentTime = 0.5; node.dataset.mark = 'first'; return node.currentSrc");
+  // The file's own bytes, by an address only this view answers.
+  expect(original).toMatch(/^(adepreview:|http:\/\/adepreview\.localhost)/);
   writeFileSync(join(cwd, "unrelated.txt"), "another document");
   await expect(item("unrelated.txt")).toBeVisible();
   await expect
-    .poll(() => audio.evaluate((node: HTMLAudioElement) => [node.currentSrc, node.currentTime, node.paused]))
-    .toEqual([original, 0.5, true]);
+    .poll(() => audio("return [node.currentSrc, node.currentTime, node.paused, node.dataset.mark]"))
+    .toEqual([original, 0.5, true, "first"]);
   await back();
-  await expect(audio).toHaveCount(0);
+  await expect.poll(() => previews(app.page)).toEqual([]);
   expect(await app.quit()).toBe(0);
 });
 
-test("replacing a damaged font displays the five sample sizes and releases the face on return", async ({ launch }) => {
-  const { app, files, cwd, item, back } = await open(launch, (cwd) => writeFileSync(join(cwd, "sample.ttf"), "Broken"));
-  const count = () =>
-    app.page.evaluate(() => Array.from(document.fonts).filter((face) => face.family.startsWith("ade-preview-")).length);
+test("replacing a damaged font displays the five sample sizes", async ({ launch }) => {
+  const { app, files, cwd, item } = await open(launch, (cwd) => writeFileSync(join(cwd, "sample.ttf"), "Broken"));
   await item("sample.ttf").click();
   await expect(files.getByRole("alert")).toContainText("This font cannot be read");
-  expect(await count()).toBe(0);
   copyFileSync(
     join(import.meta.dirname, "../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
     join(cwd, "sample.ttf"),
   );
   const heading = files.getByRole("heading", { name: "Font preview" });
   await expect(heading).toBeVisible();
-  await expect(heading).toHaveCSS("font-size", "40px");
-  await expect(files.getByText(/ABCDEFGHIJKLMNOPQRSTUVWXYZ/)).toHaveCSS("font-size", "24px");
-  const sample = files.getByText("The quick brown fox jumps over the lazy dog.", { exact: true });
-  await expect(sample).toHaveCount(5);
-  expect(await sample.evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).fontSize))).toEqual([
-    "12px",
-    "16px",
-    "24px",
-    "40px",
-    "64px",
-  ]);
-  expect(await count()).toBe(1);
-  await back();
-  await expect.poll(count).toBe(0);
+  // Each part says its size, and stands as high as so many of its lines, 1.4 times as high as the letters.
+  const alphabet = files.locator("[data-size]").filter({ hasText: "ABCDEFGHIJKLMNOPQRSTUVWXYZ" });
+  await expect(alphabet).toHaveAttribute("data-size", "24");
+  const samples = files.locator("[data-size]").filter({ hasText: "The quick brown fox jumps over the lazy dog." });
+  await expect(samples).toHaveCount(5);
+  const sizes = [];
+  for (const part of [alphabet, ...(await samples.all())]) {
+    const size = Number(await part.getAttribute("data-size"));
+    const lines = (await part.boundingBox())!.height / (size * 1.4);
+    expect(lines).toBeGreaterThan(0.9);
+    expect(lines).toBeCloseTo(Math.round(lines), 1);
+    sizes.push(size);
+  }
+  expect(sizes).toEqual([24, 12, 16, 24, 40, 64]);
   expect(await app.quit()).toBe(0);
 });
 
@@ -344,7 +345,7 @@ test("notebook preview renders Markdown and stored output, never rich active con
   await expect(cell).toContainText("print(6 * 7)");
   await expect(cell).toContainText("Result: 42");
   await expect(cell).toContainText("A plain result");
-  await expect(cell.locator("form, iframe, script")).toHaveCount(0);
+  expect(await previews(app.page)).toEqual([]);
   await expect(cell).not.toContainText("Interactive version");
   expect(await app.quit()).toBe(0);
 });
@@ -372,15 +373,16 @@ if (process.env.ADE_TEST_FFMPEG) {
       ]);
     });
     await item("example.webm").click();
-    const video = files.locator("video[controls]");
-    await expect(video).toBeVisible();
-    await expect
-      .poll(() =>
-        video.evaluate((node: HTMLVideoElement) => [node.videoWidth, node.videoHeight, node.paused, node.autoplay]),
-      )
-      .toEqual([32, 18, true, false]);
+    const video = () =>
+      inPreview(
+        app.page,
+        "example.webm",
+        '(() => { const node = document.querySelector("video[controls]"); return node && [node.videoWidth, node.videoHeight, node.paused, node.autoplay]; })()',
+      );
+    await expect.poll(() => previews(app.page)).toEqual(["example.webm"]);
+    await expect.poll(video).toEqual([32, 18, true, false]);
     await back();
-    await expect(video).toHaveCount(0);
+    await expect.poll(() => previews(app.page)).toEqual([]);
     expect(await app.quit()).toBe(0);
   });
 }
@@ -393,7 +395,7 @@ test("a binary preview reports deletion and recovers after replacement across pa
   await item("large.bin").click();
   const bytes = files.getByRole("document", { name: "Bytes of large.bin" });
   await expect(bytes).toContainText("Initial data");
-  expect(await bytes.locator('[style*="height: 18px"]').count()).toBeLessThan(200);
+  expect(await bytes.locator("[data-row]").count()).toBeLessThan(200);
   await bytes.evaluate((node) => node.scrollTo({ top: node.scrollHeight }));
   await expect(bytes).toContainText("Last chunk");
   const path = join(cwd, "large.bin");
@@ -456,24 +458,24 @@ test("the explorer stays readable in both system themes after a live switch", as
   await expect(row).toBeVisible();
   for (const scheme of ["light", "dark", "light"] as const) {
     await paintedTheme(app.page, scheme);
-    const contrast = () =>
-      row.evaluate((node) => {
-        const explorer = node.closest("[data-file-explorer]")!;
-        const canvas = document.createElement("canvas");
-        canvas.width = canvas.height = 1;
-        const context = canvas.getContext("2d")!;
-        const luminance = (value: string) => {
-          context.fillStyle = value;
-          context.fillRect(0, 0, 1, 1);
-          const [r, g, b] = Array.from(context.getImageData(0, 0, 1, 1).data, (x) => x / 255).map((x) =>
-            x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4,
-          );
-          return r! * 0.2126 + g! * 0.7152 + b! * 0.0722;
-        };
-        const background = luminance(getComputedStyle(explorer).backgroundColor);
-        const foreground = luminance(getComputedStyle(node).color);
-        return (Math.max(background, foreground) + 0.05) / (Math.min(background, foreground) + 0.05);
-      });
+    const contrast = async () => {
+      const [box, at] = [(await row.boundingBox())!, await painted(app.page)];
+      const luminance = (color: readonly number[]) => {
+        const [r, g, b] = color
+          .map((value) => value / 255)
+          .map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
+        return r! * 0.2126 + g! * 0.7152 + b! * 0.0722;
+      };
+      const background = luminance(at(box.x + box.width - 60, box.y + 3));
+      // The letters: what stands out most from the empty end of the row.
+      let most = 1;
+      for (let x = box.x + 24; x < box.x + 90; x += 0.5)
+        for (let y = box.y + 6; y < box.y + box.height - 6; y += 0.5) {
+          const letter = luminance(at(x, y));
+          most = Math.max(most, (Math.max(background, letter) + 0.05) / (Math.min(background, letter) + 0.05));
+        }
+      return most;
+    };
     await expect.poll(contrast, { message: scheme }).toBeGreaterThanOrEqual(4.5);
   }
   expect(await app.quit()).toBe(0);
@@ -491,7 +493,7 @@ test("file search, refresh, folder controls and the resizable explorer work with
   const search = files.getByRole("searchbox", { name: "Search repo files" });
   await expect(refresh).toBeVisible();
   await expect(search).toHaveAttribute("placeholder", "Search files");
-  await expect(item("notes.md")).toHaveCSS("height", "24px");
+  expect((await item("notes.md").boundingBox())!.height).toBe(24);
   await files.getByRole("button", { name: "Expand all folders" }).click();
   await expect(item("guide.md")).toBeVisible();
   await files.getByRole("button", { name: "Collapse all folders" }).click();
@@ -505,12 +507,12 @@ test("file search, refresh, folder controls and the resizable explorer work with
   await item("notes.md").click();
   const splitter = files.getByRole("separator", { name: "Resize file explorer" });
   await expect(splitter).toBeVisible();
-  const editor = files.locator(".cm-content");
+  const editor = files.locator(EDITOR);
   await expect(editor).toContainText("# Notes");
-  const original = await editor.elementHandle();
-  await expect(editor).toHaveClass(/cm-lineWrapping/);
+  const original = await files.getByTestId("file").getAttribute("data-editor");
+  await expect(files.getByTestId("file")).toHaveAttribute("data-wrap", "true");
   await files.getByRole("button", { name: "Disable word wrap" }).click();
-  await expect(editor).not.toHaveClass(/cm-lineWrapping/);
+  await expect(files.getByTestId("file")).toHaveAttribute("data-wrap", "false");
   await item("notes.md").click({ button: "right" });
   for (const name of ["Open in new tab", "Open preview", "Copy path", "Copy mention", "Add to chat"])
     await expect(app.page.getByRole("menuitem", { name, exact: true })).toBeVisible();
@@ -524,13 +526,13 @@ test("file search, refresh, folder controls and the resizable explorer work with
   await expect(item("other.txt")).toBeVisible();
   await files.getByRole("button", { name: "Hide file explorer" }).click();
   await expect(splitter).toHaveCount(0);
-  expect(await original!.evaluate((node) => node.isConnected)).toBe(true);
+  expect(await files.getByTestId("file").getAttribute("data-editor")).toBe(original);
   await back();
   await item("notes.md").click();
   await expect(files.getByRole("button", { name: "Show file explorer" })).toBeVisible();
-  await expect(editor).not.toHaveClass(/cm-lineWrapping/);
+  await expect(files.getByTestId("file")).toHaveAttribute("data-wrap", "false");
   await files.getByRole("button", { name: "Enable word wrap" }).click();
-  await expect(editor).toHaveClass(/cm-lineWrapping/);
+  await expect(files.getByTestId("file")).toHaveAttribute("data-wrap", "true");
   await files.getByRole("button", { name: "Show file explorer" }).click();
   await expect(splitter).toBeVisible();
   expect(await app.quit()).toBe(0);
@@ -559,17 +561,17 @@ test("the tree shows Git status and breadcrumbs, Markdown search and source, and
   await expect(files).toContainText("2 of 2");
   await field.press("Escape");
   await files.getByRole("button", { name: "Show markdown source" }).click();
-  const source = files.locator(".cm-content");
+  const source = files.locator(EDITOR);
   await expect(source).toContainText("Another **needle**.");
   await source.press("ControlOrMeta+f");
-  const search = files.locator('.cm-search input[name="search"]');
-  // CodeMirror commits its query on keyup or change.
+  const panel = files.locator("#search-panel");
+  const search = panel.getByRole("textbox");
   await search.pressSequentially("needle");
-  await expect(source.locator(".cm-searchMatch")).toHaveCount(2);
+  await expect(panel).toContainText("1/2");
   await search.press("Enter");
-  await expect(source.locator(".cm-searchMatch-selected")).toHaveText("Needle");
+  await expect(panel).toContainText("2/2");
   await search.press("Enter");
-  await expect(source.locator(".cm-searchMatch-selected")).toHaveText("needle");
+  await expect(panel).toContainText("1/2");
   await search.press("Escape");
   await files.getByRole("button", { name: "Back to the files" }).click();
   await item("table.tsv").click();
@@ -578,20 +580,27 @@ test("the tree shows Git status and breadcrumbs, Markdown search and source, and
   expect(await app.quit()).toBe(0);
 });
 
-test("OTF and WOFF previews use the selected font and release it on return", async ({ launch }) => {
+test("OTF and WOFF previews use the selected font", async ({ launch }) => {
   const { app, files, item, back } = await open(launch, (cwd) => {
     const katex = join(import.meta.dirname, "../node_modules/katex");
     copyFileSync(join(katex, "src/fonts/lib/Extra.otf"), join(cwd, "sample.otf"));
     copyFileSync(join(katex, "dist/fonts/KaTeX_Main-Regular.woff"), join(cwd, "sample.woff"));
   });
-  const count = () =>
-    app.page.evaluate(() => Array.from(document.fonts).filter((face) => face.family.startsWith("ade-preview-")).length);
+  const inks = [];
   for (const name of ["sample.otf", "sample.woff"]) {
     await item(name).click();
-    await expect(files.getByRole("heading", { name: "Font preview" })).toBeVisible();
-    await expect.poll(count).toBe(1);
+    const heading = files.getByRole("heading", { name: "Font preview" });
+    await expect(heading).toBeVisible();
+    // Each file sets the same line in letters of its own, which leave ink of their own.
+    const [color, box] = [await painted(app.page), (await heading.boundingBox())!];
+    let ink = 0;
+    for (let y = box.y; y < box.y + box.height; y++)
+      for (let x = box.x; x < box.x + box.width; x++) ink += Math.abs(color(x, y)[0]! - color(box.x, box.y)[0]!);
+    inks.push(ink);
     await back();
-    await expect.poll(count).toBe(0);
+    await expect(heading).toHaveCount(0);
   }
+  expect(Math.min(...inks)).toBeGreaterThan(1000);
+  expect(inks[0]).not.toBe(inks[1]);
   expect(await app.quit()).toBe(0);
 });

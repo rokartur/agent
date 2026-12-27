@@ -1,12 +1,14 @@
 // What reads replies aloud beside the system's voices (VOX-10, plans/ade-t3-evidence/read-aloud-engines-w2.md): Grok
 // TTS, OpenRouter and ElevenLabs, answered by a server of the test as each one's API documents, and the local models.
 // And the word that is marked meanwhile (VOX-11, plans/ade-t3-evidence/word-timing-w2.md).
-// The app plays what it gets, into an output of the test that keeps time and makes no sound.
+// The app plays what it gets, without a sound in a build for the tests.
 import { existsSync, mkdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, invoke, seedSession, test } from "./app";
+import type { Page as Native } from "./gpui/page";
 import { removeFakeTools } from "./media-fixtures";
+import { wordIn } from "./reading";
 import {
   choose,
   closeServers,
@@ -45,68 +47,29 @@ const ENGINE = join("engine-t3-2026.11.30", "libs", library ?? "libaudiocpp.so.0
 
 type Played = { rate: number; seconds: number; level: number };
 
-/** Sends the page's sounds to an output without a device and notes each that plays: how long it is and how loud its
- * samples are. A computer of a CI has no sound device, or one whose output opens after minutes. */
-const listen = (page: Page) =>
-  page.evaluate(() => {
-    const played: Played[] = [];
-    const output = new AudioContext({ sinkId: { type: "none" } } as AudioContextOptions);
-    const connected = new WeakSet<HTMLMediaElement>();
-    Object.assign(window, { __played: played, __output: output });
-    // The page may not fetch a blob, so each is kept as it is made.
-    const made = new Map<string, Blob>();
-    const create = URL.createObjectURL.bind(URL);
-    URL.createObjectURL = (blob: Blob) => {
-      const url = create(blob);
-      made.set(url, blob);
-      return url;
-    };
-    const play = HTMLMediaElement.prototype.play;
-    HTMLMediaElement.prototype.play = async function (this: HTMLMediaElement) {
-      if (!connected.has(this)) output.createMediaElementSource(this).connect(output.destination);
-      connected.add(this);
-      const wav = await made.get(this.src)!.arrayBuffer();
-      const sound = new Int16Array(wav, 44, Math.floor((wav.byteLength - 44) / 2));
-      const seconds = sound.length / new DataView(wav).getUint32(24, true);
-      const level = Math.sqrt(sound.reduce((sum, sample) => sum + (sample / 32768) ** 2, 0) / sound.length);
-      played.push({ rate: this.playbackRate, seconds, level });
-      return play.call(this);
-    };
-  });
-/** How long a sound may take to its end: the output without a device keeps time of its own, on a busy Mac ten times
- * slower than the clock. */
+/** What the app played, unheard: how long each sound is and how loud its samples are. */
+const sounds = (page: Page, fields: { hangs?: boolean } = {}) =>
+  (page as unknown as Native).request<{ played: Played[]; words: Marked[]; spoken: Spoken[] }>("sounds", fields);
+type Spoken = { voice?: string; volume: number; ended: number; words: string[] };
+/** How long a sound may take to its end, on a busy Mac. */
 const PLAYED = { timeout: 60_000 };
-const played = (page: Page) => page.evaluate(() => (window as unknown as { __played: Played[] }).__played);
+const played = async (page: Page) => (await sounds(page)).played;
 
-/** Stops the output of `listen`, as a sound device that hangs does, or lets it go on. */
-const hang = (page: Page, still: boolean) =>
-  page.evaluate((still) => {
-    const { __output: output } = window as unknown as { __output: AudioContext };
-    return still ? output.suspend() : output.resume();
-  }, still);
+/** Has the output hang, as a sound device that hangs does, or lets it go on. */
+const hang = (page: Page, hangs: boolean) => sounds(page, { hangs });
 
 const prefs = (page: Page) =>
   page.evaluate(() => JSON.parse(localStorage.getItem("agent.media.prefs.v1") ?? "{}") as Record<string, unknown>);
 
-/** Notes each word the bar shows, and how far the sound was then. */
-const follow = (page: Page) =>
-  page.evaluate(() => {
-    const words: Marked[] = [];
-    Object.assign(window, { __marked: words });
-    const playing: { sound?: HTMLMediaElement } = {};
-    const play = HTMLMediaElement.prototype.play;
-    HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
-      playing.sound = this;
-      return play.call(this);
-    };
-    new MutationObserver(() => {
-      const word = document.querySelector('[role="toolbar"][aria-label="Read aloud"] span.truncate')?.textContent;
-      if (word && playing.sound && word !== words.at(-1)?.word) words.push({ word, at: playing.sound.currentTime });
-    }).observe(document.body, { subtree: true, childList: true, characterData: true });
-  });
 type Marked = { word: string; at: number };
-const marked = (page: Page) =>
-  page.evaluate(() => (window as unknown as { __marked: Marked[] }).__marked.splice(0) as Marked[]);
+/** The words the bar showed since the last look, and how far the sound was then. */
+const marked = async (page: Page) => {
+  const { words } = await sounds(page);
+  const from = looked.get(page) ?? 0;
+  looked.set(page, words.length);
+  return words.slice(from);
+};
+const looked = new WeakMap<Page, number>();
 
 /** A reply with words the timing can find and words it cannot: numbers, Japanese and Russian. */
 const MIXED = "The build passes now. 設定 was read from 25 files, and then привет ends the line.";
@@ -199,7 +162,6 @@ test("a cloud voice reads replies once it has a key, and without one the setting
   });
   const spoken = () => cloud.asked.filter(({ method }) => method === "POST");
   const { page, quit } = await launch(home, { ADE_VOICE_CLOUD: cloud.at, PATH: toolPath(tools.dir) });
-  await listen(page);
   const settings = await openVoicePage(page);
   const section = settings.getByRole("region", { name: "Read aloud", exact: true });
   const bar = barOf(page);
@@ -364,7 +326,6 @@ test("a sound output that hangs ends the reading with the reason, and the reply 
     "/xai/v1/tts/voices": [200, { voices: [{ voice_id: "eve", name: "Eve" }] }],
   });
   const { page, quit } = await launch(home, { ADE_VOICE_CLOUD: cloud.at, PATH: toolPath(tools.dir) });
-  await listen(page);
   const settings = await openVoicePage(page);
   await choose(page, "Read with", "Grok TTS");
   const own = settings.locator('[data-read-aloud="xai"]');
@@ -401,8 +362,6 @@ test("the word timing is fetched and deleted in the settings, and one that does 
   if (!win) tools.tool("curl", "echo 'curl: (6) Could not resolve host' >&2\nexit 6");
   const model = join(home, ".agents", "models", "voices", "word-timing.gguf");
   const { page, quit } = await launch(home, { ADE_VOICE_CLOUD: cloud.at, PATH: toolPath(tools.dir) });
-  await listen(page);
-  await follow(page);
   const settings = await openVoicePage(page);
   const section = settings.getByRole("region", { name: "Read aloud", exact: true });
   const timing = section.getByRole("list", { name: "Word timing" });
@@ -474,7 +433,6 @@ if (voices)
       PATH: toolPath(tools.dir),
       ADE_FAKE_PICKED_VOICE_MODEL: join(voices, "kokoro.gguf"),
     });
-    await listen(page);
     const settings = await openVoicePage(page);
     const section = settings.getByRole("region", { name: "Read aloud", exact: true });
     const rows = section.getByRole("list", { name: "Local voices" }).getByRole("listitem");
@@ -543,8 +501,6 @@ if (voices)
       PATH: toolPath(tools.dir),
       ADE_FAKE_PICKED_VOICE_MODEL: join(voices, "kokoro.gguf"),
     });
-    await listen(page);
-    await follow(page);
     const settings = await openVoicePage(page);
     const section = settings.getByRole("region", { name: "Read aloud", exact: true });
     await choose(page, "Read with", "Local voice");
@@ -590,21 +546,8 @@ if (voices)
     // In the second sound, before the word that is clicked; one short word alone may pass between two looks.
     await expect(bar.locator("span.truncate")).toHaveText(/^(設定|was|read|from|25)$/, { timeout: 20_000 });
     await marked(page);
-    const place = await page.evaluate(() => {
-      const chat = document.querySelector('[data-testid="chat"] [data-row="text"]')!;
-      const walk = document.createTreeWalker(chat, NodeFilter.SHOW_TEXT);
-      for (let node = walk.nextNode(); node; node = walk.nextNode()) {
-        const at = (node as Text).data.indexOf("files");
-        if (at < 0) continue;
-        const range = document.createRange();
-        range.setStart(node, at);
-        range.setEnd(node, at + 5);
-        const { x, y, width, height } = range.getBoundingClientRect();
-        return { x: x + width / 2, y: y + height / 2 };
-      }
-      return null;
-    });
-    await page.mouse.click(place!.x, place!.y);
+    const place = await wordIn(page.getByTestId("chat").locator('[data-row="text"] p'), "files");
+    await page.mouse.click(place.x, place.y);
     await expect(bar).toHaveCount(0, { timeout: 60_000 });
     const [first] = (await marked(page)).filter(({ word }) => word === "files");
     expect(Math.abs(first!.at - found.find(({ word }) => word === "files")!.at)).toBeLessThan(0.12);
@@ -624,22 +567,6 @@ if (voices && process.platform !== "linux")
   test("a real voice of the system, silent, reads a reply and tells its words", async ({ launch }) => {
     const home = readingHome();
     const { page, quit } = await launch(home);
-    type Heard = { voice?: string; volume: number; ended: number; words: string[] };
-    await page.evaluate(() => {
-      const heard: Heard[] = [];
-      Object.assign(window, { __heard: heard });
-      const speak = window.speechSynthesis.speak.bind(window.speechSynthesis);
-      window.speechSynthesis.speak = (utterance) => {
-        utterance.volume = 0;
-        const one: Heard = { voice: utterance.voice?.name, volume: utterance.volume, ended: 0, words: [] };
-        heard.push(one);
-        utterance.addEventListener("boundary", ({ name, charIndex, charLength }) => {
-          if (name === "word") one.words.push(utterance.text.slice(charIndex, charIndex + charLength));
-        });
-        utterance.addEventListener("end", () => one.ended++);
-        speak(utterance);
-      };
-    });
     const settings = await openVoicePage(page);
     await settings.getByRole("combobox", { name: "System voice", exact: true }).click();
     const english = page.getByRole("option", { name: /\(en[-_]US\)/ }).first();
@@ -649,7 +576,7 @@ if (voices && process.platform !== "linux")
     await readReply(page);
     await expect(saidBy(barOf(page))).toHaveText("Reading aloud", { timeout: 20_000 });
     await expect(barOf(page)).toHaveCount(0, { timeout: 60_000 });
-    const heard = await page.evaluate(() => (window as unknown as { __heard: Heard[] }).__heard);
+    const heard = (await sounds(page)).spoken;
     console.log(JSON.stringify(heard));
     expect(heard.length).toBeGreaterThan(0);
     for (const one of heard) expect(one).toMatchObject({ voice: name, volume: 0, ended: 1 });

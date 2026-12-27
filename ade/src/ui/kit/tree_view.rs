@@ -192,6 +192,11 @@ impl TreeView {
         self.rows.iter().map(|row| row.node.id.clone()).filter(|id| self.picked.contains(id)).collect()
     }
 
+    /// The node the keyboard is at: whose menu a key opens.
+    pub fn current(&self) -> Option<Node> {
+        self.rows.get(self.row()).map(|row| row.node.clone())
+    }
+
     fn lay(&mut self, cx: &mut Context<TreeView>) {
         let mut rows = Vec::new();
         flatten(&self.nodes, &self.open, 1, None, &mut rows);
@@ -328,6 +333,8 @@ impl TreeView {
             .aria_position_in_set(place.0)
             .aria_size_of_set(place.1)
             .aria_selected(picked)
+            // The tree has the keyboard for its rows: this is the one the keys are at.
+            .when(self.focus.is_focused(window) && self.row() == index, |row| row.data("current", ""))
             .when(folder, |row| row.aria_expanded(open))
             .relative()
             .flex()

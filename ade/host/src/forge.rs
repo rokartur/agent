@@ -42,19 +42,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use crate::shell::State;
 
-#[cfg(test)]
-pub use confirm::ForgeConfirm;
-pub use confirm::ForgeOutcome;
-pub use git::{ForgeGitAction, ForgeGitStatus};
-pub use host::{ForgeHostsView, ForgeRepo, Provider};
+pub use confirm::{ForgeConfirm, ForgeOutcome};
+pub use git::{ForgeGitAction, ForgeGitFile, ForgeGitStatus};
+pub use host::{ForgeAccount, ForgeHostStatus, ForgeHostsView, ForgeRepo, Provider};
 pub use pr::{ForgeCiAction, ForgeEvent, ForgeIssueInput, ForgeIssueTemplate, ForgeLineComment, ForgeQuery};
 use run::{Cli, Program};
-pub use settings::ForgeSettings;
-pub use stack::{ForgeStackAction, ForgeStackOutcome};
+pub use settings::{ForgeHostSetting, ForgeJira, ForgeLinear, ForgeSettings, ForgeView, WritingStyle};
+pub use stack::{ForgeStackAction, ForgeStackLayer, ForgeStackOutcome};
 pub use tracker::ForgeTrackerRequest;
-#[cfg(test)]
-pub use watch::ForgeWatchEvent;
-pub use watch::{ForgeWatchState, resume};
+pub use watch::{ForgeWatchEvent, ForgeWatchState, resume};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
@@ -64,7 +60,7 @@ pub enum ForgeKind {
 }
 
 /// The folder a command works in: a session's, or a project the user added. No other path is taken.
-#[derive(Clone, Debug, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ForgeScope {
     Session(String),
@@ -72,7 +68,7 @@ pub enum ForgeScope {
 }
 
 /// A row of the list, with what it shows worked out here.
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, specta::Type)]
 pub struct ForgeRow {
     pub number: u64,
     pub title: String,
@@ -102,7 +98,7 @@ pub struct ForgeRow {
     pub assignees: Vec<String>,
 }
 
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, specta::Type)]
 pub struct ForgeCheck {
     pub name: String,
     /// `passed`, `failed` or `running`.
@@ -113,7 +109,7 @@ pub struct ForgeCheck {
     pub actions: bool,
 }
 
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, specta::Type)]
 pub struct ForgePart {
     pub kind: String,
     pub files: u32,
@@ -122,7 +118,7 @@ pub struct ForgePart {
 }
 
 /// A pull request or issue as `gh` gave it, and what the page works out from it.
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, specta::Type)]
 pub struct ForgeItem {
     pub item: Value,
     /// A pull request's unified diff.
@@ -156,7 +152,7 @@ pub struct ForgeItem {
 }
 
 /// A write the page asks the host for, on the pull request or issue shown.
-#[derive(Debug, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Deserialize, specta::Type)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ForgeAction {
     /// `method` is `squash`, `merge` or `rebase`; with `auto`, once the requirements pass. `head` is the commit the
@@ -265,7 +261,7 @@ pub enum ForgeAction {
 }
 
 /// Commit or pull request text a side turn wrote.
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, specta::Type)]
 pub struct ForgeDraft {
     pub title: String,
     pub body: String,
@@ -279,7 +275,7 @@ pub enum ForgeWriteKind {
 }
 
 /// A pull request or issue a session links to, with what is known of it now.
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, specta::Type)]
 pub struct ForgeLink {
     /// `pr` or `issue`.
     pub kind: String,
@@ -302,7 +298,7 @@ pub struct ForgeLink {
 }
 
 /// A linked pull request as the thread details card shows it.
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, specta::Type)]
 pub struct ForgeLinkPull {
     pub draft: bool,
     pub conflicting: bool,

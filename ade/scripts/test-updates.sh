@@ -6,16 +6,16 @@
 #           check: ADE_UPDATES_PYTHON names a Python 3.9 or later for it, python3 by default.
 #   signer  sign-update_test.py: the signer and package.sh, compared byte for byte with OpenSSL 3 or later,
 #           ADE_UPDATES_OPENSSL (Homebrew's, then the one on PATH, by default).
-#   web     the unit tests of the pill and About, and oxlint and oxfmt over the update's web files.
+#   app     the app's tests of the pill, About and "Update everything", and oxlint and oxfmt over the end to end file.
 #   e2e     e2e/updates.e2e.ts on the built app. It runs a copy of the app in a run folder of its own, with a home and
 #           a feed folder per test, so the built app comes out as it went in; this step checks that.
 #
 # Usage: ade/scripts/test-updates.sh [<built app: Agent.app or the executable>] [test filters]
-#   ADE_UPDATES_STEPS picks the steps, "rust signer web e2e" by default; only e2e needs the built app.
-#   ADE_E2E_PORT moves the DevTools ports (29630 by default; the suite takes it up to +63).
+#   ADE_UPDATES_STEPS picks the steps, "rust signer app e2e" by default; only e2e needs the built app.
+#   ADE_E2E_PORT moves the ports the tests drive the app on (29630 by default; the suite takes it up to +63).
 set -euo pipefail
 ade=$(cd "$(dirname "$0")/.." && pwd -P)
-steps=" ${ADE_UPDATES_STEPS:-rust signer web e2e} "
+steps=" ${ADE_UPDATES_STEPS:-rust signer app e2e} "
 built=${1:-}
 [ $# -eq 0 ] || shift
 case $steps in
@@ -48,11 +48,10 @@ if wants signer; then
   (ADE_UPDATES_OPENSSL=$openssl "$python" -I "$ade/scripts/sign-update_test.py" 2>&1 | tee "$run/signer.log" | tail -4) || failed=1
 fi
 
-if wants web; then
-  step "web: pill and About"
-  (cd "$ade/web" && bunx vitest run src/update-model.test.ts src/update-pill.test.tsx 2>&1 | tee "$run/web.log" | tail -6) || failed=1
-  web_files=(src/update-ipc.ts src/update-model.ts src/update-model.test.ts src/update-pill.tsx src/update-pill.test.tsx src/update-settings.tsx e2e/updates.e2e.ts)
-  (cd "$ade/web" && bunx oxlint "${web_files[@]}" && bunx oxfmt --check "${web_files[@]}") > "$run/web-lint.log" 2>&1 || failed=1
+if wants app; then
+  step "app: pill, About and Update everything"
+  (cd "$ade" && CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2} cargo test -p ade --locked -- desktop::updates:: sidebar::pill:: 2>&1 | tee "$run/app.log" | grep -E '^test |test result') || failed=1
+  (cd "$ade/web" && bunx oxlint e2e/updates.e2e.ts && bunx oxfmt --check e2e/updates.e2e.ts) > "$run/web-lint.log" 2>&1 || failed=1
   tail -4 "$run/web-lint.log"
 fi
 

@@ -13,7 +13,9 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
   value, as a CSS `transition` does (`gpui-fast/src/fast/transitions.rs`, `src/elements/div.rs`);
 - text cut with an ellipsis keeps at least its first character, as `text-overflow` does
   (`gpui-fast/src/text_system/line_wrapper.rs`);
-- `Window::inspect` records what a frame drew, for the end to end tests (`gpui-fast/src/window/inspected.rs`,
+- `App::cover_text` paints over parts of every line of text, for Broadcast mode
+  (`gpui-fast/src/text_system/covered.rs`, `line.rs`);
+- `Window::inspect` records what a frame drew, and `.data(name, value)` names an element there, for the end to end tests (`gpui-fast/src/window/inspected.rs`,
   `src/element.rs`, `src/elements/div.rs`, `src/fast/text.rs`).
 
 For a new version: copy the crates again, carry these over, and run `LOOK=pieces ade/web/look/run.sh both type_scale`.

@@ -63,7 +63,7 @@ use crate::shell::{AppHandle, State};
 pub use askpass::helper as askpass_helper;
 use config::{AUTO, Device, HostSettings, LOCAL};
 pub use config::{Facts, Route};
-pub use jobs::{JobEvent, JobSummary};
+pub use jobs::{JobEvent, JobSummary, JobUpdate};
 pub use place::Considered;
 pub use ssh::SshHost;
 pub use tailscale::{Backend, Device as TailnetDevice};

@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { workspaceViewport } from "./app";
+import { caretTo, selected } from "./reading";
 import { capture, checkPrivatePanel, dialog, input, openSource, original, submit } from "./serve-command-fixture";
 import { expect, test, transcriptOf, type Shared } from "./serve-fixture";
 
@@ -218,8 +219,8 @@ test("KEY-05, KEY-09, KEY-15: multiline and Unicode edits stay in the draft and 
   const before = server.history();
   const draft = "abcd\nefgh\nijkl";
   await field.fill(draft);
-  await field.evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(7, 7));
-  const caret = () => field.evaluate((element: HTMLTextAreaElement) => element.selectionStart);
+  await caretTo(field, 7);
+  const caret = () => selected(field).then(([from]) => from);
   await field.press("ArrowUp");
   await expect.poll(caret).toBeLessThan(5);
   await field.press("ArrowDown");
@@ -235,7 +236,7 @@ test("KEY-05, KEY-09, KEY-15: multiline and Unicode edits stay in the draft and 
   await expect(field).toHaveValue("żab");
   await field.press("ControlOrMeta+z");
   await expect(field).toHaveValue("ż🍐ab");
-  await field.evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(1, 1));
+  await caretTo(field, 1);
   await field.press("Delete");
   await expect(field).toHaveValue("żab");
   await field.press("ArrowRight");

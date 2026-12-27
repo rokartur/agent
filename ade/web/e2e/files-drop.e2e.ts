@@ -2,19 +2,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator } from "@playwright/test";
 import { expect, invoke, newHome, seedIndex, test } from "./app";
-import { systemDrop } from "./system-drop";
+import { systemDrag, systemDrop } from "./system-drop";
 
 const middle = async (target: Locator) => {
   const box = (await target.boundingBox())!;
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 };
-
-const drag = (target: Locator, type: "dragover" | "dragleave" | "drop") =>
-  target.evaluate((element, type) => {
-    const dataTransfer = new DataTransfer();
-    dataTransfer.items.add(new File(["x"], "x.txt"));
-    element.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
-  }, type);
 
 test("FILE-01: files dropped from the system land in the folder under the pointer and replace nothing", async ({
   launch,
@@ -38,15 +31,16 @@ test("FILE-01: files dropped from the system land in the folder under the pointe
   const docs = row("docs");
   await expect(docs).toHaveAttribute("aria-expanded", "false");
 
-  await drag(docs, "dragover");
+  const over = async (target: Locator) => systemDrag(app, await middle(target), [join(outside, "fresh.txt")]);
+  await over(docs);
   await expect(docs.locator("[data-drop-target]")).toHaveCount(1);
   await expect(docs).toHaveAttribute("aria-expanded", "true");
   // A file's row stands for the folder it is in.
-  await drag(row("taken.txt"), "dragover");
+  await over(row("taken.txt"));
   await expect(docs.locator("[data-drop-target]")).toHaveCount(1);
-  await drag(row("readme.txt"), "dragover");
+  await over(row("readme.txt"));
   await expect(pane).toHaveAttribute("data-drop-target", "true");
-  await drag(pane, "dragleave");
+  await systemDrag(app, { x: 0, y: 0 }, []);
   await expect(files.locator("[data-drop-target]")).toHaveCount(0);
   await expect(pane).not.toHaveAttribute("data-drop-target");
   await docs.click();

@@ -1,4 +1,4 @@
-//! The trust of an update on Windows and Linux (ADR 0007, carried to the folder of the CEF build): the unpacked `ADE`
+//! The trust of an update on Windows and Linux (ADR 0007): the unpacked `ADE`
 //! folder holds `update-manifest`, a list of every other file with its SHA-256 and size, and `update-manifest.sig`,
 //! the 64-byte Ed25519 signature of the manifest by the release key. Agent holds the public half. A folder passes only
 //! when the signature verifies, the manifest names this platform and a newer version, every listed file is there with
@@ -31,7 +31,7 @@ use super::version::is_newer;
 pub const MANIFEST: &str = "update-manifest";
 pub const SIGNATURE: &str = "update-manifest.sig";
 const HEADER: &str = "agent-update-manifest 1";
-/// More files than a CEF build has by far: a bound on what a manifest may make Agent hash.
+/// More files than a package has by far: a bound on what a manifest may make Agent hash.
 const MAX_FILES: usize = 10_000;
 
 /// The public half, base64, of the Ed25519 key in the release job's `ADE_WINDOWS_SIGNING_KEY` secret (ADR 0007).
