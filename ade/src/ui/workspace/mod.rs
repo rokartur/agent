@@ -135,6 +135,7 @@ pub struct Workspace {
     swipe: swipe::Swipe,
     /// The folders whose first scripts were offered.
     offered: HashSet<String>,
+    _clones: Entity<projects::toasts::Clones>,
     _changes: Vec<Subscription>,
 }
 
@@ -267,6 +268,7 @@ impl Workspace {
             renaming: None,
             swipe: swipe::Swipe::default(),
             offered: HashSet::new(),
+            _clones: cx.new(|cx| projects::toasts::Clones::new(window, cx)),
             _changes: changes,
         }
     }

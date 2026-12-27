@@ -47,6 +47,9 @@ percent-encoding = "2"
 url = "2"
 # Quick open: macOS stores file names decomposed.
 icu_normalizer = "2"
+# Folder names: Finder stores them decomposed, and Tab must not cut one inside a character (ui/projects/sources.rs).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico"] }
+unicode-segmentation = "1"
 # The kit derives an action with data through its schema.
 schemars = "1"
 jiff = "0.2"
