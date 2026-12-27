@@ -92,7 +92,7 @@ test("a download cut short or a release signed by another key is removed, and th
   launch,
 }) => {
   test.skip(!PACKAGE, NO_PACKAGE);
-  const home = newHome();
+  const home = unwarned(newHome());
   const feed = folder("feed");
   const before = fingerprint();
   const app = await launch(home, { ADE_UPDATE_FEED_DIR: feed });
@@ -579,6 +579,7 @@ test.describe("with other computers", () => {
     const [alpha, beta] = hosts as [(typeof hosts)[0], (typeof hosts)[0]];
     const [old, newest] = [installedCli(here), nextCli()];
     const npm = oldGemini(here.home, here.bin);
+    unwarned(here.home);
     const app = await launch(here.home, {
       PATH: here.path,
       SSH_AUTH_SOCK: "",
@@ -677,6 +678,7 @@ test.describe("with other computers", () => {
     // beta's agent cannot say what is newer: its server refuses to list the releases.
     releases.refused.add("beta");
     const { here, hosts } = await startHosts(["alpha", "beta"], releases, PASSPHRASE);
+    unwarned(here.home);
     const [alpha, beta] = hosts as [(typeof hosts)[0], (typeof hosts)[0]];
     const [old, newest] = [installedCli(alpha), nextCli()];
     const feed = folder("no-app-release");
@@ -1178,6 +1180,18 @@ function seedData(home: string) {
 async function expectData(page: Page, home: string, settings: Record<string, unknown>) {
   await expect(page.locator('[data-session="kept"]')).toBeVisible();
   expect(JSON.parse(readFileSync(join(home, ".agents", "settings.json"), "utf8"))).toMatchObject(settings);
+}
+
+/**
+ * A home whose window has put this computer's warnings away. The sidebar's footer has no room for one beside the pill: on
+ * a machine that builds at the same time, which is overloaded, it would push the pill under the sidebar's edge.
+ */
+function unwarned(home: string) {
+  const app = join(home, ".agents", "app");
+  mkdirSync(app, { recursive: true });
+  const hidden = ["memory", "disk", "cpu", "io"].map((kind) => ({ host: "local", kind, since: null, until: 9e12 }));
+  writeFileSync(join(app, "window.json"), JSON.stringify({ "ade.host-pressure.hide.v1": JSON.stringify(hidden) }));
+  return home;
 }
 
 async function openAbout(page: Page) {
