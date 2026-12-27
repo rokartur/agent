@@ -443,6 +443,7 @@ impl Attachment {
             .role(Role::Slider)
             .aria_label(format!("Position in {}", self.name))
             .aria_numeric_value(player.position.round())
+            .aria_value(format!("{} of {}", format_duration(player.position), format_duration(player.duration)))
             .aria_min_numeric_value(0.)
             .aria_max_numeric_value(player.duration.round())
             .aria_disabled(!loaded)

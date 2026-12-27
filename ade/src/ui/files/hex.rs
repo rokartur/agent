@@ -72,12 +72,10 @@ impl Render for HexView {
         let count = size.div_ceil(16).min(MOST);
         let cut = if count * 16 < size { format!(" · showing the first {}", format_bytes(count * 16)) } else { String::new() };
         let (bytes, base, this) = (self.bytes.clone(), self.pages.start * PAGE, cx.weak_entity());
-        let build = move |view: &View, window: &mut Window, _: &mut gpui_kit::App| {
-            let seen = view.rows.clone();
+        let build = move |view: &View, _: &mut Window, cx: &mut gpui_kit::App| {
+            let (seen, this) = (view.rows.clone(), this.clone());
             // A view may not change while it draws.
-            window.on_next_frame(move |_, cx| {
-                let _ = this.update(cx, |view, cx| view.want(seen, cx));
-            });
+            cx.defer(move |cx| drop(this.update(cx, |view, cx| view.want(seen, cx))));
             let line = |row: usize| {
                 let bytes = bytes.as_ref()?;
                 let row = (row as u64 * 16).checked_sub(base)? as usize / 16;

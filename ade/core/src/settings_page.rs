@@ -108,7 +108,12 @@ pub fn text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
         Value::Array(items) => items.iter().map(text).collect::<Vec<_>>().join(", "),
-        Value::Object(variables) => variables.iter().map(|(key, value)| format!("{key}={}", text(value))).collect::<Vec<_>>().join(", "),
+        Value::Object(variables) => {
+            // By name, however the file has them.
+            let mut variables: Vec<_> = variables.iter().collect();
+            variables.sort_by_key(|(key, _)| *key);
+            variables.into_iter().map(|(key, value)| format!("{key}={}", text(value))).collect::<Vec<_>>().join(", ")
+        }
         Value::Null => String::new(),
         other => other.to_string(),
     }

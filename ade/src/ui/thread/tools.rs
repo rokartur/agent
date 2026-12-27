@@ -112,7 +112,7 @@ fn summary(calls: &[Rc<Call>]) -> String {
 
 /// `Code`: output and commands, wrapped as they are.
 pub fn code(words: impl Into<SharedString>, cx: &App) -> Div {
-    text(div(), 400, 12., 16.).min_w_0().overflow_hidden().rounded(radius::MD).bg(look(cx).surface_muted).p(px(8.)).font_family(mono_family(cx)).child(plain(words))
+    text(div(), 400, 12., 16.).data("tag", "pre").min_w_0().overflow_hidden().rounded(radius::MD).bg(look(cx).surface_muted).p(px(8.)).font_family(mono_family(cx)).child(plain(words))
 }
 
 type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;

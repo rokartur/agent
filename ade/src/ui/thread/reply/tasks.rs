@@ -191,7 +191,7 @@ impl Tasks {
             .border_color(look.border)
             .p(px(12.))
             .child(text(div(), 500, 12., 16.).text_color(look.text_secondary).child(card.label))
-            .child(mono(cx).mt(px(4.)).child(selectable(("summary", at), plain(card.summary.clone()))))
+            .child(mono(cx).data("tag", "pre").mt(px(4.)).child(selectable(("summary", at), plain(card.summary.clone()))))
             .child(div().mt(px(8.)).flex().flex_wrap().gap(px(8.)).children(view).children(stop))
             .children(ring);
         div().id(("item", at)).data("index", at).role(Role::ListItem).pb(px(8.)).child(content).into_any_element()

@@ -321,7 +321,7 @@ type Simple = (node: Node) => boolean;
 type Step = { combinator: " " | ">" | "+" | "~"; test: Simple };
 
 // No role is only theirs: the app names them, `.data("tag", "summary")`, as it can any other element.
-const NAMED = ["summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe"];
+const NAMED = ["mark", "summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe"];
 
 const TAGS: Record<string, string[]> = {
   a: ["link"],
@@ -503,6 +503,11 @@ export function select(scope: Node, selector: string): Node[] {
         for (const candidate of reached) if (test(candidate)) next.add(candidate);
       }
       from = next;
+    }
+    // A <pre> has no role either. Where the app says which it draws, `.data("tag", "pre")`, only those are meant.
+    if (/(^|[\s>+~])pre$/.test(one.trim())) {
+      const said = [...from].filter((node) => node.raw.data?.tag === "pre");
+      if (said.length) from = new Set(said);
     }
     for (const node of from) if (node !== scope) found.add(node);
   }
