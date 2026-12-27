@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectedPart, InspectorElementId, LayoutId, LineLayout, Pixels, ShapedLine, SharedString, Style, TextAlign, TextStyle, WhiteSpace, Window, point,
-    px, size,
+    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectedPart, InspectorElementId, LayoutId, LineLayout, Pixels, ShapedLine, SharedString, Style, TextAlign, TextStyle,
+    WhiteSpace, Window, point, px, size,
 };
 
 pub struct Label {
