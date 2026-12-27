@@ -36,7 +36,7 @@ const FORBIDDEN: [&str; 11] = ["action", "autoplay", "background", "download", "
 
 fn harmless(attribute: &Attribute) -> bool {
     let name = attribute.name.local.to_ascii_lowercase();
-    if name == "src" {
+    if &*name == "src" {
         let value = attribute.value.to_ascii_lowercase();
         return ["data:image/", "data:video/", "data:audio/"].iter().any(|start| value.starts_with(start));
     }
