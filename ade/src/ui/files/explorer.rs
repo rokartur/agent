@@ -1,10 +1,8 @@
-//! The file tree's model: its nodes from the listing's paths, the mentions a dragged row carries, the crumbs over a
-//! file and the git status a folder rolls up from its files (`file-explorer.ts`).
+//! What the file tree knows beside its rows: the mentions a dragged one carries, the crumbs over a file, the git status a
+//! folder rolls up from its files, and the order of names (`file-explorer.ts`).
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap, HashSet};
-
-use gpui_kit::SharedString;
+use std::collections::HashMap;
 
 /// `@path` for a row of the tree, a folder's trailing `/` dropped; None for the root.
 pub fn mention(path: &str) -> Option<String> {
@@ -95,84 +93,6 @@ pub fn filter(paths: &[String], query: &str) -> Vec<String> {
         .collect()
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Node {
-    /// The path; a folder's ends in `/`.
-    pub id: SharedString,
-    pub label: SharedString,
-    /// None for a file.
-    pub children: Option<Vec<Node>>,
-}
-
-#[derive(Default)]
-struct Folder<'a> {
-    folders: BTreeMap<&'a str, Folder<'a>>,
-    files: Vec<&'a str>,
-}
-
-/// `paths` as nested nodes, folders first, each level by name.
-pub fn tree(paths: &[String]) -> Vec<Node> {
-    let mut root = Folder::default();
-    for path in paths {
-        let (folders, file) = path.rsplit_once('/').map_or((None, path.as_str()), |(folders, file)| (Some(folders), file));
-        let mut folder = &mut root;
-        for part in folders.into_iter().flat_map(|folders| folders.split('/')) {
-            folder = folder.folders.entry(part).or_default();
-        }
-        if !file.is_empty() {
-            folder.files.push(file);
-        }
-    }
-    nodes(root, "")
-}
-
-fn nodes(folder: Folder, prefix: &str) -> Vec<Node> {
-    let mut folders: Vec<_> = folder.folders.into_iter().collect();
-    folders.sort_by(|a, b| natural(a.0, b.0));
-    let mut files = folder.files;
-    files.sort_by(|a, b| natural(a, b));
-    let folders = folders.into_iter().map(|(name, inner)| {
-        let id = format!("{prefix}{name}/");
-        let children = nodes(inner, &id);
-        Node { id: id.into(), label: name.to_string().into(), children: Some(children) }
-    });
-    folders.chain(files.into_iter().map(|name| Node { id: format!("{prefix}{name}").into(), label: name.to_string().into(), children: None })).collect()
-}
-
-/// A row the tree shows: its node and how deep it lies, 1 for the top.
-pub struct Row<'a> {
-    pub node: &'a Node,
-    pub depth: usize,
-}
-
-/// The rows in the order they show; shift, the arrows and a drag work on these, never on a hidden one.
-pub fn rows<'a>(nodes: &'a [Node], expanded: &HashSet<SharedString>) -> Vec<Row<'a>> {
-    fn visit<'a>(nodes: &'a [Node], depth: usize, expanded: &HashSet<SharedString>, rows: &mut Vec<Row<'a>>) {
-        for node in nodes {
-            rows.push(Row { node, depth });
-            if let Some(children) = node.children.as_ref().filter(|_| expanded.contains(&node.id)) {
-                visit(children, depth + 1, expanded, rows);
-            }
-        }
-    }
-    let mut rows = Vec::new();
-    visit(nodes, 1, expanded, &mut rows);
-    rows
-}
-
-/// The ids of every folder in `nodes`.
-pub fn folders(nodes: &[Node]) -> Vec<SharedString> {
-    nodes.iter().filter_map(|node| Some((node, node.children.as_ref()?))).flat_map(|(node, children)| std::iter::once(node.id.clone()).chain(folders(children))).collect()
-}
-
-/// What a click with shift selects.
-pub fn range(order: &[SharedString], anchor: Option<&str>, id: &str) -> Vec<String> {
-    let place = |id: &str| order.iter().position(|row| row == id);
-    let Some(to) = place(id) else { return Vec::new() };
-    let Some(from) = anchor.and_then(place) else { return vec![id.into()] };
-    order[from.min(to)..=from.max(to)].iter().map(ToString::to_string).collect()
-}
-
 /// The order of `Intl.Collator("en-US", { numeric: true, sensitivity: "base" })` for the names files have: punctuation,
 /// numbers by their value, then letters without their case and accents.
 pub fn natural(a: &str, b: &str) -> Ordering {
@@ -251,16 +171,6 @@ mod tests {
         let selection = paths(&["a.rs", "b.rs"]);
         assert_eq!(dragged("b.rs", &selection), "@a.rs @b.rs");
         assert_eq!(dragged("c.rs", &selection), "@c.rs");
-    }
-
-    #[test]
-    fn ranges_include_only_visible_rows_in_their_order_also_backwards() {
-        let nodes = tree(&paths(&["docs/a.md", "src/a.rs", "z", "a"]));
-        let order: Vec<SharedString> = rows(&nodes, &HashSet::from(["docs/".into()])).iter().map(|row| row.node.id.clone()).collect();
-        assert_eq!(order, ["docs/", "docs/a.md", "src/", "a", "z"]);
-        assert_eq!(range(&order, Some("a"), "docs/a.md"), ["docs/a.md", "src/", "a"]);
-        assert_eq!(range(&order, Some("src/a.rs"), "a"), ["a"]);
-        assert!(range(&order, Some("a"), "src/a.rs").is_empty());
     }
 
     #[test]

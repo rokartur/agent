@@ -190,6 +190,11 @@ impl TreeView {
         self.rows.iter().map(|row| row.node.id.clone()).filter(|id| self.picked.contains(id)).collect()
     }
 
+    /// The node the keyboard is at: whose menu a key opens.
+    pub fn current(&self) -> Option<Node> {
+        self.rows.get(self.row()).map(|row| row.node.clone())
+    }
+
     fn lay(&mut self, cx: &mut Context<TreeView>) {
         let mut rows = Vec::new();
         flatten(&self.nodes, &self.open, 1, None, &mut rows);
