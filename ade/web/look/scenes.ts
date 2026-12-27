@@ -107,7 +107,8 @@ const clicked = (seed: Scene["seed"], names: string[], ...after: string[]): Scen
   gpui: [...names.flatMap((name) => [`click label:"${name}"`, "wait 400"]), ...after],
   web: async (page) => {
     for (const name of names) {
-      await page.getByRole("button", { name, exact: true }).first().click();
+      // The row under the list is hidden from a reader while the pointer is elsewhere.
+      await page.getByRole("button", { name, exact: true, includeHidden: true }).first().evaluate((button: HTMLButtonElement) => button.click());
       await page.waitForTimeout(400);
     }
     await at(...after).web!(page);
@@ -126,20 +127,25 @@ const bar =
     ];
     mkdirSync(long, { recursive: true });
     const [hour, day] = [60, 60 * 24];
+    // Their ages show, so they are counted from now.
+    const thread = (cwd: string, id: string, title: string, minutes: number, more: object = {}) => ({
+      ...session(cwd, id, title, 0, more),
+      updated: Date.now() - minutes * 60_000,
+    });
     seedIndex(home, [
-      session(app, "t1", "Fix the answer", 1),
-      session(app, "t2", "Add a second page to the settings, with a very long title that does not fit", hour),
-      session(app, "unread", "Read me first", 2 * hour, { unread: true, seen: 1 }),
-      session(app, "failed", "Run the migration", 3 * hour, { failed: true }),
-      session(app, "child", "Look for the callers", 4 * hour, { parent: "t2" }),
-      session(app, "drafted", "Plan the release", 5 * hour, { draft: "Then write the notes" }),
-      session(app, "draft", "", 6 * hour, { draft: "A prompt that was never sent, long enough to be cut at the edge" }),
-      session(site, "pinned", "Site colors", 26 * hour, { section: "pinned" }),
-      session(site, "g1", "Write the page", 27 * hour, { sidebar: { group: "g" } }),
-      session(site, "g2", "Check the page", 28 * hour, { sidebar: { group: "g" } }),
-      session(site, "slept", "Wait for the review", 2 * day, { sidebar: { snoozedUntil: "9999-12-31T23:59:59.000Z" } }),
-      session(site, "settled", "Deploy", 9 * day, { section: "settled", sidebar: { settledAt: "2026-12-20T10:00:00.000Z" } }),
-      session(long, "long", "Name things", 3 * day),
+      thread(app, "t1", "Fix the answer", 0.1),
+      thread(app, "t2", "Add a second page to the settings, with a very long title that does not fit", hour),
+      thread(app, "unread", "Read me first", 2 * hour, { unread: true, seen: 1 }),
+      thread(app, "failed", "Run the migration", 3 * hour, { failed: true }),
+      thread(app, "child", "Look for the callers", 4 * hour, { parent: "t2" }),
+      thread(app, "drafted", "Plan the release", 5 * hour, { draft: "Then write the notes" }),
+      thread(app, "draft", "", 6 * hour, { draft: "A prompt that was never sent, long enough to be cut at the edge" }),
+      thread(site, "pinned", "Site colors", 26 * hour, { section: "pinned" }),
+      thread(site, "g1", "Write the page", 27 * hour, { sidebar: { group: "g" } }),
+      thread(site, "g2", "Check the page", 28 * hour, { sidebar: { group: "g" } }),
+      thread(site, "slept", "Wait for the review", 2 * day, { sidebar: { snoozedUntil: "9999-12-31T23:59:59.000Z" } }),
+      thread(site, "settled", "Deploy", 9 * day, { section: "settled", sidebar: { settledAt: new Date(Date.now() - 7 * day * 60_000 - 60_000).toISOString() } }),
+      thread(long, "long", "Name things", 3 * day),
       ...more,
     ]);
     seedPrefs(home, {
@@ -163,7 +169,7 @@ export const SCENES: Record<string, Scene> = {
   bar: { ...at(), seed: bar() },
   bar_attention: clicked(bar(), ["Sort by attention"]),
   bar_scope: clicked(bar(), ["Project scope"]),
-  bar_bell: clicked(bar(), ["Notifications, 2 waiting"]),
+  bar_bell: clicked(bar(), ["Notifications, 1 waiting"]),
   bar_group: clicked(bar(), ["Sort by attention", "Group actions for Launch"]),
   bar_boring: { ...at(), seed: bar({ boringSidebarEnabled: true, boringSidebarMultilineRows: true, sidebarThreadGroupTint: true }) },
   bar_spaces: {
