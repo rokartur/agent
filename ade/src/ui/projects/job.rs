@@ -145,6 +145,7 @@ impl Render for JobPanel {
             .id("job")
             .role(Role::Region)
             .aria_label("Worktree creation")
+            .data("aria-busy", running == JobStatus::Running)
             .flex()
             .flex_col()
             .gap(px(8.))

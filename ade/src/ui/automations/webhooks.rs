@@ -21,7 +21,7 @@ use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::tooltip::tip;
 use crate::ui::kit::{focus_ring, focus_visible};
-use crate::ui::projects::raw::{alert, footer, mono, note, small, small_button};
+use crate::ui::projects::raw::{alert, footer, heading, mono, note, small, small_button};
 
 fn show<V: Render>(title: String, about: &'static str, width: f32, view: gpui_kit::Entity<V>, window: &mut Window, cx: &mut App) -> Handle {
     let title: SharedString = title.into();
@@ -180,7 +180,7 @@ impl Deliveries {
             .child(div().flex_1().min_w_0().truncate().child(detail))
             .child(tip(when, format_when(delivery.at).into()))
             .children(ring);
-        let title = |title: &'static str| text(div(), 600, 11., 16.).mt(px(6.)).text_color(secondary).child(title);
+        let title = |title: &'static str| heading(4, title, text(div(), 600, 11., 16.).mt(px(6.)).text_color(secondary));
         let content = is_open.then(|| {
             let mut content = div().flex().flex_col().gap(px(4.)).px(px(12.)).pb(px(12.));
             if !delivery.query.is_empty() {

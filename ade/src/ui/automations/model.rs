@@ -476,6 +476,11 @@ pub fn format_when(at: u64) -> String {
     format!("{} {month} {}, {}", at.day(), at.year(), at.strftime("%H:%M"))
 }
 
+/// The same time for a program, as the page's `dateTime` had it.
+pub fn iso(at: u64) -> String {
+    Timestamp::from_millisecond(at as i64).unwrap_or_default().to_string()
+}
+
 /// How far `at` is from `now`: "in 5 min", "2 h ago", "now". Past a week it is the date.
 pub fn relative_time(at: u64, now: u64) -> String {
     let distance = at.abs_diff(now);

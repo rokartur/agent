@@ -968,13 +968,13 @@ fn words(title: impl Into<SharedString>, description: Option<SharedString>, stac
 /// The two lines over the list: what is made, or what is cloned.
 fn summary(label: Option<&'static str>, glyph: &str, title: impl Into<SharedString>, description: impl Into<SharedString>, cx: &App) -> Div {
     let muted = look(cx).text_muted;
-    div().flex_none().px(px(8.)).pt(px(8.)).children(label.map(|label| group_label(label, cx))).child(
+    div().data("class", "ap-summary").flex_none().px(px(8.)).pt(px(8.)).children(label.map(|label| group_label(label, cx))).child(
         line().child(div().flex_none().text_color(muted).child(icon(glyph, 16.))).child(words(title, Some(description.into()), true, cx)),
     )
 }
 
 fn group_label(label: &'static str, cx: &App) -> Div {
-    text(div(), 500, 12., 16.).flex().flex_none().items_center().h(px(GROUP_LABEL)).px(px(8.)).text_color(look(cx).text_muted).child(label)
+    text(div(), 500, 12., 16.).data("class", "ap-group-label").flex().flex_none().items_center().h(px(GROUP_LABEL)).px(px(8.)).text_color(look(cx).text_muted).child(label)
 }
 
 impl Palette {
@@ -1073,6 +1073,7 @@ impl Palette {
             .appearance(false)
             .bordered(false)
             .focus_bordered(false)
+            .role(Role::EditableComboBox)
             .aria_label(self.placeholder())
             .h(px(36.))
             .py(px(8.))
@@ -1135,6 +1136,7 @@ impl Palette {
         let wsl = wsl.map(|root| action("wsl", "Open WSL folder".into()).on_click(cx.listener(move |palette, _, window, cx| palette.pick(Some(root.clone()), window, cx))));
         let chooser = action("chooser", format!("Open in {}", file_manager(if platform.is_empty() { std::env::consts::OS } else { &platform }))).on_click(cx.listener(|palette, _, window, cx| palette.pick(None, window, cx)));
         text(div(), 500, 14., 20.)
+            .data("class", "ap-footer")
             .flex()
             .flex_none()
             .items_center()

@@ -11,7 +11,7 @@ use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, Fo
 
 use super::icon::IconPicker;
 use super::inventory::Inventory;
-use super::raw::{Details, Text, alert, check, mono, note, row, small, small_button, status};
+use super::raw::{Details, Text, alert, check, heading, mono, note, row, small, small_button, status};
 use crate::host;
 use crate::look::{look, text};
 use crate::query::{self, Held};
@@ -165,7 +165,7 @@ impl ProjectsPage {
             .enumerate()
             .map(|(index, held)| {
                 let projects = held.data(cx).cloned();
-                let heading = (index == 1 && projects.as_ref().is_some_and(|projects| !projects.is_empty())).then(|| note("Archived projects", cx).px(px(8.)).pt(px(12.)));
+                let heading = (index == 1 && projects.as_ref().is_some_and(|projects| !projects.is_empty())).then(|| note(heading(2, "Archived projects", div()), cx).px(px(8.)).pt(px(12.)));
                 let error = held.error(cx).cloned().map(|error| div().id(("unread", index)).role(gpui_kit::Role::Alert).child(error));
                 let rows: Vec<_> = projects
                     .iter()
@@ -174,6 +174,7 @@ impl ProjectsPage {
                     .map(|(at, project)| {
                         let path = project.path.clone();
                         row((if index == 0 { "project" } else { "archived" }, at), project.name.clone(), chosen.as_ref() == Some(&path), false, window, cx)
+                            .aria_toggled((chosen.as_ref() == Some(&path)).into())
                             .flex_col()
                             .child(div().truncate().child(project.name.clone()))
                             .child(text(div(), 400, 12., 16.).truncate().text_color(secondary).child(project.path.clone()))
@@ -183,7 +184,8 @@ impl ProjectsPage {
                 div().flex().flex_col().gap(px(2.)).children(heading).children(error).children(rows)
             })
             .collect();
-        ScrollArea::plain("project-list", ScrollbarAxis::Vertical).name("Project list").w(px(224.)).flex_none().child(div().flex().flex_col().gap(px(2.)).children(lists))
+        let list = ScrollArea::plain("project-list", ScrollbarAxis::Vertical).size_full().child(div().flex().flex_col().gap(px(2.)).children(lists));
+        div().id("project-navigation").role(gpui_kit::Role::Navigation).aria_label("Project list").w(px(224.)).flex_none().child(list)
     }
 
     fn form(&self, chosen: &Chosen, form: &Form, cx: &mut Context<ProjectsPage>) -> impl IntoElement + use<> {
@@ -247,7 +249,7 @@ impl Render for ProjectsPage {
             .flex()
             .items_end()
             .gap(px(8.))
-            .child(text(div(), 500, 18., 28.).flex_1().child("Projects"))
+            .child(heading(1, "Projects", text(div(), 500, 18., 28.).flex_1()))
             .child(div().w(px(384.)).child(Input::new(&self.folder.state, "Folder").labelled()))
             .child(add)
             .child(done);

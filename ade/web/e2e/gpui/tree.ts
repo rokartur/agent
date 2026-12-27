@@ -231,7 +231,7 @@ type Simple = (node: Node) => boolean;
 type Step = { combinator: " " | ">" | "+" | "~"; test: Simple };
 
 // No role is only theirs: the app names them, `.data("tag", "summary")`, as it can any other element.
-const NAMED = ["summary", "details", "dl", "dt", "dd"];
+const NAMED = ["summary", "details", "dl", "dt", "dd", "time"];
 
 const TAGS: Record<string, string[]> = {
   a: ["link"],
@@ -280,7 +280,7 @@ function compound(text: string): Simple {
       if (/^h[1-6]$/.test(tag))
         tests.push((node) => node.role === "heading" && (node.raw.level ?? Number(tag[1])) === Number(tag[1]));
       else if (
-        ["div", "span", "p", "small", "strong", "em", "pre", "code", "label", "body", "kbd", "time", "b", "i"].includes(
+        ["div", "span", "p", "small", "strong", "em", "pre", "code", "label", "body", "kbd", "b", "i"].includes(
           tag,
         )
       )

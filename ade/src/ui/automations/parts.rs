@@ -22,7 +22,7 @@ use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::tooltip::tip;
 use crate::ui::nav::{Go, go};
-use crate::ui::projects::raw::{footer, small_button};
+use crate::ui::projects::raw::{footer, heading, small_button};
 
 /// What every key of these pages starts with.
 pub const KEY: &str = "automations";
@@ -108,7 +108,7 @@ pub fn section(id: impl Into<ElementId>, name: impl Into<SharedString>) -> State
 /// The title of a section, what it is about, and its buttons.
 pub fn head(title: Option<&str>, about: impl Into<SharedString>, buttons: Vec<Button>, cx: &App) -> Div {
     let secondary = look(cx).text_secondary;
-    let title = title.map(|title| text(div(), 600, 16., 24.).child(title.to_string()));
+    let title = title.map(|title| heading(2, title.to_string(), text(div(), 600, 16., 24.)));
     let words = div().flex_1().min_w_0().children(title).child(text(div(), 400, 12., 16.).max_w(px(704.)).text_color(secondary).child(about.into()));
     div().flex().flex_wrap().items_start().gap_x(px(16.)).gap_y(px(8.)).child(words).children(buttons)
 }
@@ -132,8 +132,8 @@ pub fn row_main(words: Div, controls: Option<AnyElement>) -> Div {
 }
 
 /// `h3` of a row.
-pub fn row_title(title: impl Into<SharedString>) -> Div {
-    text(div(), 500, 14., 20.).child(title.into())
+pub fn row_title(title: impl Into<SharedString>) -> Stateful<Div> {
+    heading(3, title, text(div(), 500, 14., 20.))
 }
 
 /// `.automations-quiet`, and the paragraphs of a row.

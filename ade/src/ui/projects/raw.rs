@@ -102,9 +102,12 @@ pub fn select(
         .trigger(move |trigger| {
             // The focus must be tracked by the button itself: the menu opens from it with the keyboard.
             base::Button::new(button)
+                .role(gpui_kit::Role::ComboBox)
                 .track_focus(&trigger.focus)
                 .disabled(disabled)
-                .accessibility_label(format!("{name}: {shown}"))
+                .accessibility_label(name)
+                .aria_value(shown.clone())
+                .data("value", &value)
                 .flex()
                 .items_center()
                 .gap(px(2.))
@@ -115,7 +118,7 @@ pub fn select(
         .content(move |items, _, _| {
             items.items(options.iter().map(|(option, label)| {
                 let (option, change) = (option.clone(), change.clone());
-                Item::new(label.clone()).checked(option == value).on_select(move |window, cx| change(&option, window, cx))
+                Item::new(label.clone()).value(option.clone()).checked(option == value).on_select(move |window, cx| change(&option, window, cx))
             }))
         })
 }
@@ -158,6 +161,7 @@ impl RenderOnce for Details {
             .track_focus(&focus)
             .accessibility_label(self.summary.clone())
             .aria_expanded(shown)
+            .data("tag", "summary")
             .relative()
             .flex()
             .w_full()
@@ -229,6 +233,12 @@ pub fn status(id: impl Into<ElementId>, message: impl Into<SharedString>) -> Sta
 }
 
 
+/// `<h1>` to `<h6>`: a title a screen reader can go to.
+pub fn heading(level: usize, title: impl Into<SharedString>, element: Div) -> Stateful<Div> {
+    let title: SharedString = title.into();
+    element.id(title.clone()).role(gpui_kit::Role::Heading).aria_level(level).aria_label(title.clone()).child(title)
+}
+
 /// A small button, `size="sm"`.
 pub fn small_button(id: impl Into<ElementId>, label: impl Into<SharedString>, variant: Variant) -> Button {
     Button::new(id).size_of(Size::Sm).variant(variant).label(label)
@@ -239,7 +249,8 @@ pub fn footer() -> Div {
     div().flex().justify_end().gap(px(8.))
 }
 
-/// A line of a list one can choose, as the web's lists of refs, worktrees and actions draw it.
+/// A line of a list one can choose, as the web's lists of refs, worktrees and actions draw it. A caller whose lines are
+/// choices also says so to a screen reader, with [`option`] or `aria_toggled`.
 pub fn row(id: impl Into<ElementId>, name: impl Into<SharedString>, chosen: bool, disabled: bool, window: &mut Window, cx: &mut App) -> base::Button {
     let id = id.into();
     let focus = focus_of(&id, window, cx);
@@ -248,7 +259,6 @@ pub fn row(id: impl Into<ElementId>, name: impl Into<SharedString>, chosen: bool
     text(base::Button::new(id), 400, 14., 20.)
         .track_focus(&focus)
         .disabled(disabled)
-        .selected(chosen)
         .accessibility_label(name)
         .relative()
         .flex()
@@ -260,6 +270,17 @@ pub fn row(id: impl Into<ElementId>, name: impl Into<SharedString>, chosen: bool
         .when(disabled, |row| row.opacity(0.5))
         .when(!disabled, |row| row.cursor_pointer().hover(move |style| style.bg(muted)))
         .children(ring)
+}
+
+/// A [`row`] of a [`listbox`].
+pub fn option(line: base::Button, chosen: bool) -> base::Button {
+    line.role(gpui_kit::Role::ListBoxOption).aria_selected(chosen)
+}
+
+/// `<ul role="listbox">` of [`option`]s, that scrolls past 288 px.
+pub fn listbox(id: &'static str, name: &'static str, rows: impl IntoIterator<Item = impl IntoElement>) -> ScrollArea {
+    let list = div().id("options").role(gpui_kit::Role::ListBox).aria_label(name).flex().flex_col().gap(px(2.)).children(rows);
+    ScrollArea::plain(id, ScrollbarAxis::Vertical).max_h(px(288.)).child(list)
 }
 
 /// One line of text being written, whose view hears of each edit.

@@ -20,7 +20,7 @@ use crate::ui::kit::dialog::{Dialog, Handle, Header, Initial, body};
 use crate::ui::kit::overlay::Reason;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::{focus_ring, focus_visible};
-use crate::ui::projects::raw::{alert, mono, note, small, small_button};
+use crate::ui::projects::raw::{alert, heading, mono, note, small, small_button};
 
 /// How often a list with a live run is read again.
 const EVERY: Duration = Duration::from_millis(1_200);
@@ -451,7 +451,7 @@ impl SessionWorkflows {
         let agent = step.agent.as_deref().unwrap_or_default();
         let view = view_agent(&self.snapshot, agent).map(|command| self.does("view", "View", Variant::Ghost, command, cx).name(format!("View agent {}", step.label)));
         let stop = stop_agent(&self.snapshot, run, agent).map(|command| self.does("stop", "Stop", Variant::Ghost, command, cx).name(format!("Stop agent {}", step.label)).tooltip("Stop agent (X)"));
-        let line = text(div(), 400, 12., 16.).id(("step", at)).flex().flex_wrap().items_center().gap(px(4.)).rounded(radius::MD).bg(muted).px(px(8.)).py(px(4.));
+        let line = text(div(), 400, 12., 16.).id(("step", at)).role(Role::Group).data("step", at).flex().flex_wrap().items_center().gap(px(4.)).rounded(radius::MD).bg(muted).px(px(8.)).py(px(4.));
         let words = div().mr_auto().min_w_0().child(step.label.clone()).child(div().text_color(secondary).child(step.summary.clone()));
         self.placed(line, place, step.label.clone(), window, cx).child(words).children(view).children(stop).into_any_element()
     }
@@ -464,7 +464,7 @@ impl SessionWorkflows {
         let corners = if matches!(place, Place::Run(_)) { radius::LG } else { radius::MD };
         let ring = focus_visible(focus, window).then(|| focus_ring(corners, 0., 0., cx));
         let brought = (self.arrived && self.at.as_ref() == Some(&place)).then(|| reveal(&self.scroll));
-        element.relative().role(Role::Group).aria_label(name).track_focus(focus).children(brought).children(ring)
+        element.relative().aria_label(name).track_focus(focus).children(brought).children(ring)
     }
 
     fn run(&self, at: usize, run: &SessionWorkflow, window: &mut Window, cx: &mut Context<SessionWorkflows>) -> AnyElement {
@@ -481,7 +481,7 @@ impl SessionWorkflows {
                 .disabled(self.is_off())
                 .on_click(cx.listener(move |panel, _, window, cx| panel.save(&id, window, cx)))
         });
-        let title = div().flex().items_baseline().gap(px(4.)).child(text(div(), 500, 14., 20.).child(run.name.clone())).child(mono(note(run.id.clone(), cx), cx));
+        let title = div().flex().items_baseline().gap(px(4.)).child(heading(3, run.name.clone(), text(div(), 500, 14., 20.))).child(mono(note(run.id.clone(), cx), cx));
         let head = div()
             .flex()
             .flex_wrap()
@@ -528,9 +528,9 @@ impl SessionWorkflows {
                     .justify_between()
                     .gap(px(4.))
                     .pt(px(4.))
-                    .child(div().font_weight(gpui_kit::FontWeight::MEDIUM).child(shown.title.clone()))
+                    .child(heading(4, shown.title.clone(), div().font_weight(gpui_kit::FontWeight::MEDIUM)))
                     .child(div().text_color(secondary).child(shown.summary.clone()));
-                let place = div().id(("phase", phase)).flex().flex_col().gap(px(4.));
+                let place = div().id(("phase", phase)).role(Role::Group).data("phase", phase).flex().flex_col().gap(px(4.));
                 self.placed(place, Place::Phase(run.id.clone(), phase), shown.title.clone(), window, cx).child(head).children(steps).into_any_element()
             })
             .collect();
@@ -538,7 +538,7 @@ impl SessionWorkflows {
         let relaunch = run.resume_from_run_id.as_ref().map(|from| {
             text(div(), 400, 12., 16.).child(crate::ui::projects::raw::sentence("Relaunch with resumeFromRunId ", from, " to reuse finished agents.", cx))
         });
-        let frame = div().id(("run", at)).flex().flex_col().gap(px(8.)).rounded(radius::LG).border_1().border_color(border).p(px(12.));
+        let frame = div().id(("run", at)).role(Role::Region).data("run", &run.id).flex().flex_col().gap(px(8.)).rounded(radius::LG).border_1().border_color(border).p(px(12.));
         self.placed(frame, Place::Run(run.id.clone()), format!("{} {}", run.name, run.id), window, cx)
             .child(head)
             .children(asks)

@@ -41,15 +41,15 @@ fn picture(address: &str) -> Option<Arc<Image>> {
 /// A project's icon in 16 px: its glyph, picture or emoji, else its first letters (`ProjectMark`).
 // shortcut: the monogram has no color of its own here; the sidebar's `ProjectMark` takes its place once that area is in.
 pub fn mark(label: &str, icon_of: Option<&str>, window: &mut Window, cx: &mut App) -> AnyElement {
-    let tile = div().flex().flex_none().items_center().justify_center().size(px(16.)).overflow_hidden().rounded(px(4.));
+    let tile = div().data("class", "sb-mark").flex().flex_none().items_center().justify_center().size(px(16.)).overflow_hidden().rounded(px(4.));
     if let Some(name) = icon_of.and_then(|icon| icon.strip_prefix("iconly:")).and_then(|name| GLYPHS.iter().find(|glyph| **glyph == name)) {
-        return tile.bg(look(cx).surface_muted).child(icon(name, 16.)).into_any_element();
+        return tile.data("glyph", name).bg(look(cx).surface_muted).child(icon(name, 16.)).into_any_element();
     }
     match icon_of {
         Some(address) if address.starts_with("data:") => {
             let of = address.to_string();
             let picture = window.use_keyed_state(SharedString::from(of.clone()), cx, |_, _| picture(&of)).read(cx).clone();
-            tile.children(picture.map(|picture| img(picture).size_full().object_fit(ObjectFit::Contain))).into_any_element()
+            tile.children(picture.map(|picture| img(picture).id("picture").role(gpui_kit::Role::Image).data("src", address).size_full().object_fit(ObjectFit::Contain))).into_any_element()
         }
         Some(address) if ["/", "https:", "http:"].iter().any(|start| address.starts_with(start)) => tile.child(img(SharedString::from(address.to_string())).size_full().object_fit(ObjectFit::Contain)).into_any_element(),
         Some(emoji) => text(tile, 500, 13., 13.).child(emoji.to_string()).into_any_element(),
@@ -172,6 +172,7 @@ impl IconPicker {
             .map(|name| {
                 let is = chosen.as_deref().and_then(|icon| icon.strip_prefix("iconly:")) == Some(*name);
                 row(*name, format!("Use {name} icon"), is, false, window, cx)
+                    .aria_toggled(is.into())
                     .disabled(off)
                     .w_auto()
                     .p(px(8.))
@@ -181,7 +182,7 @@ impl IconPicker {
             .collect();
         let symbol = self.emoji.value(cx).trim().to_string();
         let use_emoji = Button::new("use-emoji").variant(Variant::Secondary).label("Use emoji").disabled(off || !is_emoji(&symbol)).on_click(cx.listener(move |picker, _, _, cx| picker.save(Choice::Icon(symbol.clone()), cx)));
-        let file = Button::new("icon-file").variant(Variant::Secondary).label("Choose file").disabled(off).on_click(cx.listener(|picker, _, _, cx| picker.choose_file(cx)));
+        let file = Button::new("icon-file").variant(Variant::Secondary).label("Choose file").data("tag", "input").data("type", "file").disabled(off).on_click(cx.listener(|picker, _, _, cx| picker.choose_file(cx)));
         let monogram = Button::new("icon-monogram").variant(Variant::Ghost).label("Use monogram").disabled(off || chosen.is_none()).on_click(cx.listener(|picker, _, _, cx| picker.save(Choice::Monogram, cx)));
         div()
             .mt(px(8.))
@@ -201,7 +202,7 @@ impl Render for IconPicker {
         let chosen = icons(&self.views, cx).get(&self.project).and_then(Value::as_str).map(String::from);
         let mark = mark(&self.label, chosen.as_deref(), window, cx);
         let this = cx.entity();
-        small(div()).child(Details::new("project-icon", "Project icon", move |window, cx| this.update(cx, |picker, cx| picker.choices(window, cx))).leading(mark))
+        small(div()).data("testid", "project-icon-picker").child(Details::new("project-icon", "Project icon", move |window, cx| this.update(cx, |picker, cx| picker.choices(window, cx))).leading(mark))
     }
 }
 

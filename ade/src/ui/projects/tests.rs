@@ -15,7 +15,7 @@ use tempfile::TempDir;
 use super::settings::ProjectSettings;
 use super::{Intent, ProjectsPage, add, picker};
 use crate::query;
-use crate::ui::automations::tests::{act, open, until};
+use crate::ui::automations::tests::{act, fill, open, until};
 use crate::ui::data;
 use crate::ui::kit::dialog::any_open;
 
@@ -104,9 +104,8 @@ async fn an_action_is_written_only_after_its_review(cx: &mut TestAppContext) {
     // Without a name there is no review.
     act(window, cx, |window, cx| {
         assert!(window.try_find("confirm").is_none());
-        window.input("Test", cx);
-        window.press("tab", cx);
-        window.input("bun test", cx);
+        fill("Name", "Test", window, cx);
+        fill("Command", "bun test", window, cx);
         window.click("on-create", cx);
     });
     act(window, cx, |window, cx| {
@@ -142,7 +141,7 @@ async fn a_project_is_added_and_archived_on_its_page(cx: &mut TestAppContext) {
         window.input(&project, cx);
     });
     act(window, cx, |window, cx| window.click("add-project", cx));
-    until(window, cx, |window, _| window.try_find(("project", 0_usize)).is_some_and(|row| row.selected() == Some(true)) && window.try_find("archive").is_some());
+    until(window, cx, |window, _| window.try_find(("project", 0_usize)).is_some_and(|row| row.checked() == Some(true)) && window.try_find("archive").is_some());
     act(window, cx, |window, cx| window.click("archive", cx));
     until(window, cx, |window, _| window.try_find(("archived", 0_usize)).is_some());
     let store = app.state::<Mutex<Store>>();

@@ -34,7 +34,7 @@ use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::tooltip::tip;
 use crate::ui::kit::{focus_ring, focus_visible};
 use crate::ui::nav::{Go, go, shown};
-use crate::ui::projects::raw::{Details, Text, mono, note, small, small_button, status};
+use crate::ui::projects::raw::{Details, Text, heading, mono, note, small, small_button, status};
 use crate::ui::tabs::TabContent;
 
 /// From this width the list and the run stand side by side.
@@ -414,7 +414,7 @@ impl WorkflowsPage {
         let (label, tone) = workflow_status(run);
         let border = look(cx).border;
         let question = open_question(run).cloned();
-        let title = div().flex().flex_wrap().items_center().gap(px(8.)).child(text(div(), 600, 15., 22.).flex_1().min_w_0().truncate().child(run.title.clone())).child(Badge::new("detail-status", label).tone(tone).small());
+        let title = div().flex().flex_wrap().items_center().gap(px(8.)).child(heading(2, run.title.clone(), text(div(), 600, 15., 22.).flex_1().min_w_0().truncate())).child(Badge::new("detail-status", label).tone(tone).small());
         let linked = run.session.as_ref().map(|_| {
             let toggle = small_button("linked", if self.linked { "Hide linked session" } else { "Show linked session" }, Variant::Ghost).on_click(cx.listener(|page, _, _, cx| {
                 page.linked = !page.linked;
@@ -441,6 +441,7 @@ impl WorkflowsPage {
         });
         div()
             .id("run-detail")
+            .data("run-detail", &run.id)
             .role(Role::Region)
             .aria_label(run.title.clone())
             .flex()
@@ -602,7 +603,7 @@ fn facts(run: &Run, cx: &App) -> Div {
         let widest = names.iter().map(|name| div().h_0().overflow_hidden().child(*name));
         let value = div().id(("fact", at)).child(value);
         let value = if name == "Project" { tip(value, run.project.clone().into()) } else { value };
-        div().flex().gap(px(12.)).child(div().flex_none().text_color(secondary).child(name).children(widest)).child(div().flex_1().min_w_0().child(value))
+        div().flex().gap(px(12.)).child(div().flex_none().text_color(secondary).child(name).children(widest)).child(div().data("tag", "dd").flex_1().min_w_0().child(value))
     });
     text(div(), 400, 12., 18.).flex().flex_col().gap(px(2.)).children(lines)
 }
@@ -693,7 +694,7 @@ impl Render for WorkflowsPage {
         let words = div()
             .flex_1()
             .min_w_0()
-            .child(text(div(), 500, 16., 24.).truncate().child("Workflows"))
+            .child(heading(1, "Workflows", text(div(), 500, 16., 24.).truncate()))
             .child(note("Saved scripts that run several agents in order, each run in a session of its own", cx).truncate());
         let column = div()
             .flex()

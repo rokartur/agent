@@ -10,7 +10,7 @@ use ade_host::ipc::SessionReply;
 use ade_host::shell::AppHandle;
 use gpui_kit::base::Root;
 use gpui_kit::prelude::*;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, App, Entity, TestAppContext, Window, px, size};
 use serde_json::json;
 
@@ -68,6 +68,13 @@ pub fn act(window: AnyWindowHandle, cx: &mut TestAppContext, act: impl FnOnce(&m
     cx.run_until_parked();
 }
 
+/// Clicks into the field of that name and types.
+pub fn fill(name: &str, text: &str, window: &mut Window, cx: &mut App) {
+    let at = window.find_by_label(name).bounds().center();
+    window.drag(at, at, cx);
+    window.input(text, cx);
+}
+
 #[gpui_kit::test]
 async fn a_task_is_written_in_its_form_and_paused_in_its_row(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
@@ -81,9 +88,8 @@ async fn a_task_is_written_in_its_form_and_paused_in_its_row(cx: &mut TestAppCon
     act(window, cx, |window, cx| window.click("save", cx));
     act(window, cx, |window, cx| {
         assert!(any_open(window, cx));
-        window.input("Morning check", cx);
-        window.press("tab", cx);
-        window.input("Check CI", cx);
+        fill("Name", "Morning check", window, cx);
+        fill("Prompt", "Check CI", window, cx);
         window.click(("day", 1_usize), cx);
     });
     // What was typed reaches the form once the window is done with the keys.

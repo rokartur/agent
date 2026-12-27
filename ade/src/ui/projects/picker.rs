@@ -7,10 +7,10 @@ use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::scroll::ScrollbarAxis;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, KeyDownEvent, SharedString, Subscription, Toggled, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, KeyDownEvent, SharedString, Subscription, Window, div, px, relative};
 
 use super::Intent;
-use super::raw::{Text, alert, check, footer, mono, note, pre, row, small, small_button, status};
+use super::raw::{Text, alert, check, footer, listbox, mono, note, option, pre, row, small, small_button, status};
 use super::script_form::visible_script;
 use super::worktrees::{
     Choice, Remembered, available_modes, cycle_mode, filter_refs, initial_choice, locked_reason, missing, mode_label, relative_time, remember, remembered, reuse_previous, script_to_approve, short_hash,
@@ -276,7 +276,7 @@ impl Picker {
                 .id(("mode", at))
                 .role(gpui_kit::Role::RadioButton)
                 .aria_label(mode_label(mode))
-                .aria_toggled(if chosen { Toggled::True } else { Toggled::False })
+                .aria_toggled(chosen.into())
                 .child(button)
                 .test_support()
         });
@@ -318,7 +318,7 @@ impl Picker {
                     .enumerate()
                     .map(|(at, reference)| {
                         let (picker, name) = (picker.clone(), reference.name.clone());
-                        row(("ref", at), reference.name.clone(), *chosen == *reference.name, false, window, cx)
+                        option(row(("ref", at), reference.name.clone(), *chosen == *reference.name, false, window, cx), *chosen == *reference.name)
                             .items_center()
                             .justify_between()
                             .gap(px(12.))
@@ -331,7 +331,7 @@ impl Picker {
                 let list = if rows.is_empty() {
                     small(div()).p(px(8.)).text_color(look(cx).text_secondary).child(format!("No branch or tag matches “{query}”.")).into_any_element()
                 } else {
-                    ScrollArea::plain("refs", ScrollbarAxis::Vertical).name("Base ref").max_h(px(288.)).child(div().flex().flex_col().gap(px(2.)).children(rows)).into_any_element()
+                    listbox("refs", "Base ref", rows).into_any_element()
                 };
                 div().flex().flex_col().w(px(320.)).gap(px(8.)).child(Input::new(&filter, "Filter branches and tags")).child(list)
             });
@@ -394,7 +394,8 @@ impl Picker {
                     .gap(px(12.))
                     .child(mono(div().min_w_0().truncate(), cx).child(name.clone()))
                     .child(note(relative_time(worktree.modified, now), cx).flex_none());
-                let line = row(("worktree", at), name, worktree.path == selected, inert || worktree.in_use || worktree.prunable, window, cx)
+                let chosen = worktree.path == selected;
+                let line = option(row(("worktree", at), name, chosen, inert || worktree.in_use || worktree.prunable, window, cx), chosen)
                     .flex_col()
                     .gap(px(2.))
                     .child(line)
@@ -403,7 +404,7 @@ impl Picker {
                 crate::ui::kit::tooltip::tip(line, worktree.path.clone().into())
             })
             .collect();
-        ScrollArea::plain("worktrees", ScrollbarAxis::Vertical).name("Existing worktrees").max_h(px(288.)).child(div().flex().flex_col().gap(px(2.)).children(rows)).into_any_element()
+        listbox("worktrees", "Existing worktrees", rows).into_any_element()
     }
 }
 
@@ -561,7 +562,7 @@ fn plan_summary(plan: &Plan, cx: &App) -> impl IntoElement + use<> {
     let rows = rows.into_iter().map(move |(name, value)| {
         let color = if name == "Problems" { danger } else { secondary };
         let name = div().relative().flex_none().child(div().invisible().child(widest)).child(div().absolute().inset_0().text_color(color).child(name));
-        div().flex().gap(px(12.)).child(name).child(div().flex_1().min_w_0().child(value))
+        div().flex().gap(px(12.)).child(name).child(div().data("tag", "dd").flex_1().min_w_0().child(value))
     });
     small(div()).id("plan").role(gpui_kit::Role::Group).aria_label("What will be created").flex().flex_col().gap(px(4.)).children(rows)
 }

@@ -13,7 +13,7 @@ use gpui_kit::{AnyElement, App, Context, Div, Entity, FontWeight, HighlightStyle
 
 use super::icon::IconPicker;
 use super::inventory::{approvals, approvals_view};
-use super::raw::{Area, Text, alert, footer, mono, note, pre, row, sentence, small, small_button, status};
+use super::raw::{Area, Text, alert, footer, heading, mono, note, pre, row, sentence, small, small_button, status};
 use super::script_form::{Edit, Field, Form, ICONS, Problem, approval_note, basic_reason, diff_mark, needs_fresh_review, review_button, sort_effects, source_note};
 use super::worktrees::tail;
 use crate::host;
@@ -372,6 +372,7 @@ impl Editor {
                     .map(|(id, label)| {
                         let this = this.clone();
                         text(row(*id, *label, *id == chosen, false, window, cx), 400, 12., 16.)
+                            .aria_toggled((*id == chosen).into())
                             .justify_center()
                             .py(px(8.))
                             .border_1()
@@ -620,7 +621,7 @@ impl ProjectSettings {
 }
 
 fn section(title: &'static str) -> Div {
-    div().flex().flex_col().gap(px(8.)).child(small(div()).font_weight(FontWeight::MEDIUM).child(title))
+    div().flex().flex_col().gap(px(8.)).child(heading(2, title, small(div()).font_weight(FontWeight::MEDIUM)))
 }
 
 impl Render for ProjectSettings {
