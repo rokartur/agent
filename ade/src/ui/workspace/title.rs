@@ -205,6 +205,7 @@ impl Workspace {
             .flex()
             .min_w_0()
             .items_center()
+            .justify_start()
             .gap(px(6.))
             .line_height(px(14.))
             .cursor_pointer()
