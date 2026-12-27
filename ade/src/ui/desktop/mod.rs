@@ -2,7 +2,7 @@
 //! (`desktop-*.ts*`, `window-snapshot*.tsx`, `snapshot-*.ts`, `update-*.ts*`, system notifications).
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Empty, Window};
+use gpui_kit::{App, Context, Empty, Window};
 
 use super::keys::Command;
 
@@ -26,3 +26,6 @@ impl Render for Desktop {
         Empty
     }
 }
+
+/// Updates the app, the agents' programs and the other computers in one go (`UpdateEverything`).
+pub fn update_everything(_: &mut Window, _: &mut App) {}

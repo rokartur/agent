@@ -36,13 +36,7 @@ test("one click picks a model with its effort, and the picked models lead the Fa
   seedIndex(home, [{ id: "home", title: "Welcome", command: ["absent"], cwd: home, updated: 1 }]);
   const app = await launch(home);
   const { page } = app;
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Emulation.setDeviceMetricsOverride", {
-    width: 2200,
-    height: 840,
-    deviceScaleFactor: 2,
-    mobile: false,
-  });
+  await page.setViewportSize({ width: 2200, height: 840 });
   const picks = () => readFileSync(join(home, "picks.log"), "utf8").trim().split("\n");
   await invoke(page, "provider_change", { change: { type: "add_custom", name: "Pair", command } });
   const id = (await invoke(page, "start_session", { command, cwd: home })) as string;
@@ -130,13 +124,7 @@ test("a scope saved as a space narrows the sidebar in one click and survives a r
     .toEqual([{ name: "Work", projects: [project("alpha")] }]);
 
   await thread("alpha").click();
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Emulation.setDeviceMetricsOverride", {
-    width: 2200,
-    height: 840,
-    deviceScaleFactor: 2,
-    mobile: false,
-  });
+  await page.setViewportSize({ width: 2200, height: 840 });
   const card = page.getByRole("region", { name: "Thread details", exact: true });
   const usage = card.getByRole("region", { name: "Usage limits" });
   const pace = card.getByRole("region", { name: "Speed and cache" });

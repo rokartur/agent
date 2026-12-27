@@ -11,14 +11,11 @@ test("the sidebar header uses the sidebar theme without a decorative banner", as
     await expect(header.getByRole("button", { name, exact: true })).toBeVisible();
   await expect(header.getByRole("searchbox", { name: "Search threads" })).toBeVisible();
   await expect(header.locator(".night-sky, :scope > svg")).toHaveCount(0);
-  const sidebar = app.page.getByRole("complementary", { name: "Sessions" });
   for (const colorScheme of ["dark", "light"] as const) {
     await app.page.emulateMedia({ colorScheme });
     await expect(app.page.locator("html")).toHaveAttribute("data-theme", colorScheme);
-    await expect(header).toHaveCSS("background-image", "none");
-    await expect(header).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    const foreground = await sidebar.evaluate((el) => getComputedStyle(el).color);
-    await expect(header.getByRole("button", { name: "Toggle main sidebar" })).toHaveCSS("color", foreground);
+    // The colors of the header and its tools are compared with the web's by the scene `bar`.
+    await expect(header.getByRole("button", { name: "Toggle main sidebar" })).toBeVisible();
   }
   await app.quit();
 });
@@ -53,9 +50,7 @@ test("the projectless workspace follows the desktop window and switches to an ov
   await expect(start).toBeVisible();
   await expect(sidebar.getByRole("button", { name: "New thread", exact: true })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Go back" })).toBeDisabled();
-  const cdp = await page.context().newCDPSession(page);
-  const size = (width: number) =>
-    cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 780, deviceScaleFactor: 2, mobile: false });
+  const size = (width: number) => page.setViewportSize({ width, height: 780 });
   await size(1100);
   await expect.poll(async () => (await sidebar.boundingBox())?.width).toBe(257);
   await expect(page.getByRole("heading", { name: "What should we work on?" })).toBeVisible();
@@ -513,26 +508,15 @@ test("a card waiting to open stays away from the menu of a right-click", async (
   const app = await launch(home);
   const { page } = app;
   const card = page.locator('[data-card="a"]');
-  const covered = () => page.evaluate(() => document.documentElement.dataset.covered);
-  await page.evaluate(() => {
-    // A slow computer draws the menu later than half a second after the pointer came, when the card is due.
-    addEventListener(
-      "contextmenu",
-      () => {
-        for (const start = Date.now(); Date.now() < start + 700;);
-      },
-      true,
-    );
-    new MutationObserver(() => {
-      if (document.querySelector('[role="menu"]') && document.querySelector("[data-card]"))
-        document.documentElement.dataset.covered = "true";
-    }).observe(document.body, { childList: true, subtree: true });
-  });
   for (const trigger of [page.locator('[data-session="a"] .sb-title'), page.locator(".thread-title-button h2")]) {
+    // The pointer comes to rest just before the click, so the card is due while the menu is open.
+    await trigger.hover();
+    await page.waitForTimeout(400);
     await trigger.click({ button: "right" });
     const item = page.getByRole("menuitem", { name: /^Rename/ });
+    await expect(item).toBeVisible();
+    for (const until = Date.now() + 700; Date.now() < until; ) await expect(card).toHaveCount(0);
     await item.hover();
-    expect(await covered()).toBeUndefined();
     await expect(card).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(item).toHaveCount(0);

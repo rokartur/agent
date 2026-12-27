@@ -2071,10 +2071,10 @@ pub struct SessionReply {
 /// What `/resume` adds to a row of `agent connect --sessions`.
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
 pub struct SavedSession {
-    session: String,
-    branch: String,
+    pub session: String,
+    pub branch: String,
     /// The newest messages as role and first line, only in a preview.
-    messages: Vec<(String, String)>,
+    pub messages: Vec<(String, String)>,
 }
 
 impl SessionReply {

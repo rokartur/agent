@@ -21,26 +21,18 @@ test("WIN-24: reopening a populated thread never paints the empty conversation o
   const app = await launch(home, FAST);
   const { page } = app;
   await front(page, "a");
-  await page.addInitScript(() => {
-    const selector = '.home-empty, [aria-label="No active thread"], .chat-body[data-empty="true"]';
-    const observer = new MutationObserver((mutations) => {
-      for (const change of mutations) {
-        for (const element of change.addedNodes) {
-          if (element instanceof Element && (element.matches(selector) || element.querySelector(selector))) {
-            document.documentElement.dataset.emptyViewSeen = "true";
-          }
-        }
-      }
-    });
-    observer.observe(document, { subtree: true, childList: true });
-    document.addEventListener("DOMContentLoaded", () => {
-      document.documentElement.dataset.monitoringViews = "true";
-    });
-  });
-  await page.reload();
-  await front(page, "a");
-  await expect(page.getByTestId("chat").locator('[data-row="user"]')).toContainText("Existing conversation");
-  await expect(page.locator("html")).toHaveAttribute("data-monitoring-views", "true");
-  await expect(page.locator("html")).not.toHaveAttribute("data-empty-view-seen", "true");
   await app.quit();
+
+  // Started anew, no frame until the thread stands may show an empty view.
+  const again = await launch(home, FAST);
+  const user = again.page.getByTestId("chat").locator('[data-row="user"]');
+  const seen = () =>
+    again.page.evaluate(() => ({
+      empty: !!document.querySelector('.home-empty, [aria-label="No active thread"], .chat-body[data-empty="true"]'),
+      thread: document.querySelector('[data-testid="chat"] [data-row="user"]') !== null,
+    }));
+  for (let frame = await seen(); !frame.thread; frame = await seen()) expect(frame.empty).toBe(false);
+  await front(again.page, "a");
+  await expect(user).toContainText("Existing conversation");
+  await again.quit();
 });

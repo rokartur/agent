@@ -21,3 +21,7 @@ pub fn show_page(_closed: impl Fn(&mut Window, &mut App) + 'static, _: &mut Wind
 
 /// Asks for the name and command of an agent of the user's own (`AddProvider`), and adds it to the providers.
 pub fn add_custom(_: &mut Window, _: &mut App) {}
+/// Whether the last check of the agents' own programs found a newer release that is not installed. Asks nothing.
+pub fn update_known(_: &App) -> bool {
+    false
+}

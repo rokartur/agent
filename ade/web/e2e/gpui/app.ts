@@ -40,7 +40,7 @@ export type Raw = {
   of?: number;
 };
 
-export type Shown = { size: [number, number]; title: string; active: boolean; nodes: Raw[] };
+export type Shown = { size: [number, number]; title: string; active: boolean; theme?: "light" | "dark"; nodes: Raw[] };
 
 type Waiting = { resolve: (value: unknown) => void; reject: (error: Error) => void };
 
