@@ -40,9 +40,7 @@ pub struct Cleanup {
 impl Cleanup {
     pub fn new(window: &mut Window, cx: &mut Context<Cleanup>) -> Cleanup {
         let prefs = prefs::get(cx);
-        let mut field = |value: String, most: usize| {
-            cx.new(|cx| InputState::new(window, cx).default_value(value).validate(move |text, _| text.encode_utf16().count() <= most))
-        };
+        let mut field = |value: String, most: usize| cx.new(|cx| InputState::new(window, cx).default_value(value).validate(move |text, _| text.encode_utf16().count() <= most));
         let prompt = field(prefs.cleanup_prompt.unwrap_or_else(|| DEFAULT_CLEANUP.into()), 2048);
         let word = field(prefs.correction_word.unwrap_or_default(), 64);
         let generator = query::query(
@@ -161,10 +159,6 @@ impl Render for Cleanup {
                 let model = if value == "off" { String::new() } else { value.to_string() };
                 prefs::change(|prefs| prefs.cleanup_model = Some(model), cx);
             }))
-            .when(!model.is_empty(), |section| {
-                section
-                    .child(Input::new(&self.prompt, tr("Cleanup instructions", cx)).labelled())
-                    .child(Input::new(&self.word, tr("Correction word", cx)).labelled())
-            })
+            .when(!model.is_empty(), |section| section.child(Input::new(&self.prompt, tr("Cleanup instructions", cx)).labelled()).child(Input::new(&self.word, tr("Correction word", cx)).labelled()))
     }
 }

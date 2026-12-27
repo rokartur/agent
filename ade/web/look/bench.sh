@@ -25,8 +25,9 @@ if [[ "$1" = wait ]]; then
     sleep 5
   done
   echo "the trunk's app and tests at ${built:0:8} hold $(git rev-parse --short HEAD)"
+  # The unit tests end some minutes after the app is built; these are the last ones that ended.
+  echo "unit tests of $(cut -c1-8 /tmp/ade-gpui-train/tested), their output in /tmp/ade-gpui-train/tests.log:"
   grep -aE "^ +(FAIL|SIGABRT|TIMEOUT)|Summary" /tmp/ade-gpui-train/tests.log | sort -u
-  echo "their output: /tmp/ade-gpui-train/tests.log"
   exit
 fi
 
@@ -39,7 +40,7 @@ case "$1" in
     fi
     state=$(git rev-parse HEAD) ;;
   check) level=1 run=$check ;;
-  test) level=2 run="cargo nextest run -p ade --features driver --no-fail-fast ${2:-}" ;;
+  test) level=2 run="set -o pipefail; cargo nextest run -p ade --features driver --no-fail-fast ${2:-} 2>&1 | cat" ;;
   *) level=2 run=$1 ;;
 esac
 if [[ $level != 0 ]]; then
@@ -110,6 +111,9 @@ for try in 1 2 3; do
   done <<< "$others"
   if [[ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$base^{tree}")" ]] || studio "$check"; then
     landed=$(git rev-parse HEAD)
+    if [[ "$(git rev-parse "$trunk")" != "$base" ]]; then
+      git merge -q --no-edit "$trunk" > /dev/null && landed=$(git rev-parse HEAD)
+    fi
     git branch -f "$trunk" "$landed"
     report
     echo "landed on $trunk as ${landed:0:8}"

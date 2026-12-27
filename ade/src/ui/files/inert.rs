@@ -10,26 +10,8 @@ use markup5ever_rcdom::{Handle, NodeData, RcDom, SerializableHandle};
 /// Before every byte of the file, also of one with a malformed head.
 const POLICY: &str = "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:";
 /// Goes with all that is in it.
-const GONE: [&str; 18] = [
-    "animate",
-    "base",
-    "embed",
-    "foreignobject",
-    "frame",
-    "iframe",
-    "input",
-    "link",
-    "meta",
-    "noembed",
-    "noframes",
-    "noscript",
-    "plaintext",
-    "script",
-    "set",
-    "template",
-    "use",
-    "xmp",
-];
+const GONE: [&str; 18] =
+    ["animate", "base", "embed", "foreignobject", "frame", "iframe", "input", "link", "meta", "noembed", "noframes", "noscript", "plaintext", "script", "set", "template", "use", "xmp"];
 /// Gives its place to what is in it.
 const OPENED: [&str; 7] = ["button", "form", "frameset", "object", "portal", "select", "textarea"];
 const FORBIDDEN: [&str; 11] = ["action", "autoplay", "background", "download", "formaction", "href", "ping", "poster", "srcdoc", "srcset", "target"];

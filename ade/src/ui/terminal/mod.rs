@@ -497,8 +497,12 @@ impl Terminal {
         let vt = &self.program.read(cx).vt;
         let (x, y) = self.grid.place.get().cell_at(at);
         let cell = Cell::Viewport(Coordinate { x, y: y.into() });
-        if vt.selection().ok().flatten().is_some_and(|selection| selection.contains(cell).unwrap_or(false)) {
-            return;
+        if let Some(selection) = vt.selection().ok().flatten() {
+            // Everything selected is everywhere, the empty rows under the output too.
+            let everything = || vt.select_all().ok().flatten().and_then(|all| search::ends(vt, &all)) == search::ends(vt, &selection);
+            if selection.contains(cell).unwrap_or(false) || everything() {
+                return;
+            }
         }
         if let Ok(word) = vt.grid_ref(cell)
             && let Ok(word) = vt.select_word(word).with_boundary_codepoints(&mouse::WORD_ENDS).finish()

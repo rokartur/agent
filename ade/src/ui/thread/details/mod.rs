@@ -17,6 +17,7 @@ use gpui_kit::{AnyElement, AnyView, App, Bounds, Context, Div, DragMoveEvent, En
 
 use super::conversation::{Conversation, conversation};
 use super::ground::{Wish, ground};
+use crate::look::elements::{self, Hook};
 use crate::look::{fade, look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::diff::ThreadChanges;
@@ -572,7 +573,7 @@ impl Render for Details {
             let measured = at.clone();
             let button = row("choose", "Choose what to show", cx).child(icon("settings-2", 16.).text_color(muted)).child("Choose what to show").on_click(move |_, window, cx| {
                 let (bounds, items) = (at.get(), items.clone());
-                context_menu::open(point(bounds.left(), bounds.bottom()), move |menu, _, cx| choices(&items, menu, cx), window, cx);
+                context_menu::open_named(point(bounds.left(), bounds.bottom()), Some("Show in thread details".into()), move |menu, _, cx| choices(&items, menu, cx), window, cx);
             });
             div().relative().px(px(8.)).pt(px(8.)).pb(px(10.)).child(div().relative().child(canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| {}).absolute().inset_0()).child(button))
         });
@@ -611,7 +612,8 @@ impl Render for Details {
                 }
             }))
             .child(content);
-        let card = context_menu::context_menu(card, move |items, _, cx| choices(&menu, items, cx));
+        let card = elements::hook(card, Hook::Details, cx);
+        let card = context_menu::named_context_menu(card, Some("Show in thread details".into()), move |items, _, cx| choices(&menu, items, cx));
         let top = if inline { 12. } else { 8. };
         div()
             .absolute()

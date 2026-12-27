@@ -21,6 +21,11 @@ struct Form {
 
 /// The composer of session `s`, whose stored draft is `draft`.
 fn open<'a>(draft: &str, cx: &'a mut TestAppContext) -> (Form, &'a mut VisualTestContext) {
+    open_with(draft, None, cx)
+}
+
+/// With a `file`, its name and bytes, the session is a private one and the file is in its draft.
+fn open_with<'a>(draft: &str, file: Option<(&str, &[u8])>, cx: &'a mut TestAppContext) -> (Form, &'a mut VisualTestContext) {
     let home = tempfile::tempdir().unwrap();
     // Each test has a process of its own under nextest, and the host reads some files below the home.
     unsafe { std::env::set_var("HOME", home.path()) };
@@ -28,7 +33,9 @@ fn open<'a>(draft: &str, cx: &'a mut TestAppContext) -> (Form, &'a mut VisualTes
     std::fs::create_dir_all(&root).unwrap();
     let mut store = Store::open(&root).unwrap();
     let folder = home.path().to_string_lossy().into_owned();
-    store.save_session(SessionMeta { id: "s".into(), title: "S".into(), cwd: folder.clone(), project: folder, updated: 1, draft: draft.into(), ..SessionMeta::default() }).unwrap();
+    store
+        .save_session(SessionMeta { id: "s".into(), title: "S".into(), cwd: folder.clone(), project: folder, updated: 1, draft: draft.into(), private: file.is_some(), ..SessionMeta::default() })
+        .unwrap();
     let app = crate::host::tests::host(cx, |app| {
         app.manage(ade_host::sidebar::Missing(Default::default()));
         app.manage(ade_host::linked_hosts::LinkedHosts::open(&root, &store.policy));
@@ -45,7 +52,13 @@ fn open<'a>(draft: &str, cx: &'a mut TestAppContext) -> (Form, &'a mut VisualTes
         app.manage(ade_host::devices::Devices::default());
         app.manage(ade_host::client_access::ClientAccess::open(&root));
         app.manage(ade_host::speech::Speech::default());
+        app.manage(ade_host::diagnostics::init(app, &root, false));
     });
+    if let Some((name, bytes)) = file {
+        let parcel = ade_host::shell::Upload::new(bytes.to_vec()).with("name", name).with("agent-session", "s");
+        let path = ade_host::ipc::save_attachment(app.state(), app.state(), app.state(), &parcel).unwrap();
+        ade_host::thread::save_draft(app.clone(), "s".into(), draft.into(), Some(vec![path]), None, None, None).unwrap();
+    }
     cx.executor().allow_parking();
     cx.update(kit::install);
     cx.update(crate::live::install);
@@ -120,6 +133,40 @@ fn a_message_waits_for_its_files(cx: &mut TestAppContext) {
     form.until(cx, "the upload", |form, cx| form.composer.read_with(cx, |composer, cx| composer.files.read(cx).blocked(cx).is_none()));
     let path = form.composer.read_with(cx, |composer, cx| composer.files.read(cx).paths().remove(0));
     assert_eq!(std::fs::read(path).unwrap(), [1, 2, 255]);
+}
+
+#[gpui_kit::test]
+fn a_private_drafts_picture_comes_back_from_the_hosts_memory(cx: &mut TestAppContext) {
+    let mut picture = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(3, 2).write_to(&mut picture, image::ImageFormat::Png).unwrap();
+    let picture = picture.into_inner();
+    let (form, cx) = open_with("Look", Some(("pears.png", picture.as_slice())), cx);
+    let file = |form: &Form, cx: &mut VisualTestContext| form.composer.read_with(cx, |composer, cx| composer.files.read(cx).list[0].clone());
+    form.until(cx, "the picture", |form, cx| matches!(&file(form, cx).source, Source::Bytes(bytes) if **bytes == *picture));
+    let file = file(&form, cx);
+    assert_eq!((file.sized.name.as_str(), file.sized.size), ("pears.png", picture.len() as u64));
+    assert!(file.path().unwrap().starts_with("memory://"));
+    assert!(cx.update(|_, cx| super::super::file_card::picture(&file.sized, &file.source, cx)).is_some());
+}
+
+#[gpui_kit::test]
+fn the_thread_shown_again_has_what_was_typed_last(cx: &mut TestAppContext) {
+    let (form, cx) = open("Sort", cx);
+    cx.simulate_input(" the pears");
+    let again = cx.update(|window, cx| cx.new(|cx| Composer::new("s".into(), false, window, cx)));
+    assert_eq!(again.read_with(cx, |composer, cx| composer.field.read(cx).value(cx).to_string()), "Sort the pears");
+    drop(form);
+}
+
+#[gpui_kit::test]
+fn a_key_pasted_among_words_leaves_the_words(cx: &mut TestAppContext) {
+    let (form, cx) = open("", cx);
+    // Built at run time, so no scanner takes the source for a leaked key.
+    let key = format!("sk-{}", "aB3dE6GH9jK2mN5pQ8sT".repeat(2));
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(format!("Use this\n{key}")));
+    cx.dispatch_action(gpui_kit::component::input::Paste);
+    assert_eq!(form.value(cx), "Use this");
+    assert!(cx.update(|window, cx| dialog::any_open(window, cx)));
 }
 
 #[gpui_kit::test]

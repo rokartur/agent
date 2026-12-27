@@ -115,7 +115,10 @@ function macCenter(home: string): Center {
   const [own, other] = ["com.rokartur.agent", "com.rokartur.t3e2e"];
   const { copy, remove } = copyMacBundle(other, "Agent notification test", (bundle) => {
     const program = join(bundle, "Contents", "MacOS", basename(process.env.ADE_APP!));
-    writeFileSync(program, Buffer.from(readFileSync(program).toString("latin1").replaceAll(own, other), "latin1"));
+    // In place: a debug build is longer than a string can be.
+    const bytes = readFileSync(program);
+    for (let at = bytes.indexOf(own); at >= 0; at = bytes.indexOf(own, at + own.length)) bytes.write(other, at, "latin1");
+    writeFileSync(program, bytes);
   });
   // The center takes notifications of an app that LaunchServices knows.
   system(LSREGISTER, ["-f", copy]);

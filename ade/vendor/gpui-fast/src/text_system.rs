@@ -623,6 +623,11 @@ impl TextSystem {
             .rasterize_glyph(params, raster_bounds)
     }
 
+    /// Agent's addition: see [`PlatformTextSystem::set_thickens_glyphs`]. The windows need a refresh after it.
+    pub fn set_thickens_glyphs(&self, thickens: bool) {
+        self.platform_text_system.set_thickens_glyphs(thickens);
+    }
+
     /// Returns the dilation level to use for a glyph painted in the given color.
     pub(crate) fn glyph_dilation_for_color(&self, color: Hsla) -> u8 {
         self.platform_text_system.glyph_dilation_for_color(color)

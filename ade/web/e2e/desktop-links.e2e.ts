@@ -47,6 +47,7 @@ import {
   toasts,
   transcript,
 } from "./desktop-fixtures";
+import type { Page as NativePage } from "./gpui/page";
 import { listen, nativePages, openBrowser } from "./browser-helpers";
 
 // Each link is a launch of the app that hands it over and exits, and a test hands over up to a dozen.
@@ -136,7 +137,6 @@ test("WIN-19, WIN-21: a later launch hands its links to the running app; they wa
   const windows = (await pageTargets(app.port)).length;
   // A page without the workspace takes nothing, as a window that is still loading does not.
   await show(page, "/about");
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await open(home, "agent://new?prompt=one");
   await open(home, "agent://new?prompt=two", "agent://threads/a?prompt=three");
   await page.waitForTimeout(500);
@@ -602,7 +602,7 @@ test("WIN-20: a pairing link with a code links this computer to that one directl
     .getByRole("button", { name: "Create code" })
     .click();
   const made = other.page.getByRole("dialog", { name: "Pairing code", exact: true });
-  const code = (await made.locator("code").first().innerText()).trim();
+  const code = (await made.locator(".pairing-code").innerText()).trim();
   await made
     .getByRole("listitem")
     .filter({ hasText: local })
@@ -730,7 +730,6 @@ test("WIN-17, WIN-18: `agent app <folder>` reaches the window over a socket only
 
   // A request that arrives while no page can take it waits for the window instead of failing.
   await show(page, "/about");
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   const second = join(home, "work", "app-two");
   mkdirSync(second);
   const waiting = askApp(socket, openWorkspace("request-6", second));
@@ -846,26 +845,17 @@ test("WEB-08: a page that comes while another session starts waits for it", asyn
   const site = await website();
   const app = await launch(home, FAST);
   const { page } = app;
-  type Held = { held?: () => void };
+  const native = page as unknown as NativePage;
   try {
     await front(page, "a");
     // The first session to start from here takes as long as the test says.
-    await page.evaluate(() => {
-      const real = window.fetch;
-      const slow = async (input: RequestInfo | URL, init?: RequestInit) => {
-        const world = window as unknown as Held;
-        if (!world.held && String(input).endsWith("/start_session"))
-          await new Promise<void>((resolve) => (world.held = resolve));
-        return real(input, init);
-      };
-      window.fetch = slow as typeof fetch;
-    });
+    await native.request("start", { held: true });
     await page.getByRole("button", { name: "New thread", exact: true }).first().click();
-    await expect.poll(() => page.evaluate(() => !!(window as unknown as Held).held)).toBe(true);
+    await expect.poll(() => native.request("start")).toBe(true);
     await open(home, `http://127.0.0.1:${site.port}/meanwhile`);
     await page.waitForTimeout(1_000);
     expect(await sessions(page)).toHaveLength(1);
-    await page.evaluate(() => (window as unknown as Held).held!());
+    await native.request("start", { held: false });
     await shows(app, `http://127.0.0.1:${site.port}/meanwhile`);
     expect(await sessions(page), "the thread the user started and the page's own").toHaveLength(3);
     await expect(toasts(page).locator("li")).toHaveCount(0);

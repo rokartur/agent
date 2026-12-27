@@ -22,6 +22,7 @@ use super::model::{cause_label, checkpoint, choice_for_digit, folder_name, forma
 use super::parts::{self, Fails, KEY, act, clock, confirm, definitions, empty_note, failure_alert, group, head, now, quiet, row, row_main, row_title, section, told};
 use super::webhooks::code_block;
 use crate::i18n::tr_with;
+use crate::look::elements::Asks;
 use crate::look::{Look, look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::data;
@@ -361,6 +362,7 @@ impl WorkflowsPage {
             .id("question")
             .role(Role::Group)
             .aria_label("Question")
+            .child(Asks)
             .flex()
             .flex_col()
             .gap(px(10.))

@@ -29,7 +29,7 @@ use crate::ui::kit::overlay::Align;
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::kit::tooltip::{Tooltip, tip};
-use crate::ui::kit::{focus_ring, focus_visible};
+use crate::ui::kit::{focus_ring, focus_visible, known_by};
 use crate::ui::settings::layout::anchor;
 
 /// A row's key and condition as the editor has them.
@@ -248,6 +248,12 @@ fn section(id: impl Into<ElementId>, title: SharedString, description: Option<Sh
 }
 
 /// The space at both sides of a row and a head, more from 40 rem of the window on.
+/// Whether a row of a page of this width has its controls beside its texts: by what its padding and the line around its
+/// group leave of it.
+fn is_wide(page: Pixels, window: &Window) -> bool {
+    page - inset(window) * 2. - px(2.) >= WIDE
+}
+
 fn inset(window: &Window) -> Pixels {
     if window.viewport_size().width >= px(640.) { px(16.) } else { px(12.) }
 }
@@ -277,7 +283,7 @@ fn title(text_: impl Into<SharedString>) -> Div {
 impl KeysPage {
     /// `.settings-row`: its texts, and its controls beside them, or under them in a narrow column.
     fn layout(&self, id: impl Into<ElementId>, texts: Div, controls: Div, window: &Window) -> Stateful<Div> {
-        let wide = self.width >= WIDE;
+        let wide = is_wide(self.width, window);
         div()
             .id(id)
             .px(inset(window))
@@ -407,7 +413,7 @@ impl KeysPage {
         };
         let key = text(base::Button::new((ElementId::from(id.clone()), "key")), 400, 14., 20.)
             .track_focus(&focus)
-            .data("keybinding-capture", "")
+            .child(known_by([("keybinding-capture", String::new())]))
             .accessibility_label(label)
             .disabled(off)
             .relative()
@@ -675,9 +681,9 @@ impl Render for KeysPage {
 
         let page = cx.weak_entity();
         let measure = canvas(
-            move |bounds, _, cx| {
+            move |bounds, window, cx| {
                 let _ = page.update(cx, |page, cx| {
-                    if (page.width >= WIDE) != (bounds.size.width >= WIDE) {
+                    if is_wide(page.width, window) != is_wide(bounds.size.width, window) {
                         cx.notify();
                     }
                     page.width = bounds.size.width;

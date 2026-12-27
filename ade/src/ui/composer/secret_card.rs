@@ -166,8 +166,12 @@ impl SecretCard {
         });
         let mut field = input::Input::new(&line.state).appearance(false).bordered(false).focus_bordered(false).disabled(self.busy).aria_label(name);
         field.style().refine(&text(gpui_kit::StyleRefinement::default(), 400, 14., 20.).h_auto().px(px(10.)).py(px(6.)).font(look.mono.clone()));
+        // The end to end tests read it here: a hidden field tells nobody what it holds.
+        let value = if window.is_inspected() { line.state.read(cx).value() } else { SharedString::default() };
         div().id(("field", at)).flex().flex_col().min_w_0().gap(px(4.)).children(label).child(
             div()
+                .data("field", "")
+                .data("value", value)
                 .relative()
                 .flex()
                 .items_center()
@@ -219,15 +223,8 @@ impl Render for SecretCard {
         let (secondary, accent, danger) = (look.text_secondary, look.accent, look.danger);
         let link = (!self.request.url.is_empty()).then(|| {
             let (session, url) = (self.session.clone(), self.request.url.clone());
-            let link = div()
-                .id("link")
-                .self_start()
-                .role(Role::Link)
-                .text_color(accent)
-                .underline()
-                .cursor_pointer()
-                .child(tr_with("Open {host}", &[("host", &host_of(&url))], cx))
-                .on_click(move |_, window, cx| {
+            let link = div().id("link").self_start().role(Role::Link).text_color(accent).underline().cursor_pointer().child(tr_with("Open {host}", &[("host", &host_of(&url))], cx)).on_click(
+                move |_, window, cx| {
                     let (session, url) = (session.clone(), url.clone());
                     let opened = host::call(move |app| async move { ade_host::thread::open_link(app.state(), session, url).await }, cx);
                     window
@@ -237,7 +234,8 @@ impl Render for SecretCard {
                             }
                         })
                         .detach();
-                });
+                },
+            );
             crate::ui::kit::tooltip::tip(link, self.request.url.clone().into())
         });
         let error = (!self.error.is_empty()).then(|| text(div(), 400, 12., 16.).id("error").role(Role::Alert).text_color(danger).child(self.error.clone()));
@@ -252,7 +250,9 @@ impl Render for SecretCard {
             .justify_end()
             .gap(px(6.))
             .children(other)
-            .child(Button::new("decline").size_of(Size::Sm).variant(Variant::Ghost).disabled(self.busy).label(tr("Decline", cx)).on_click(cx.listener(|this, _, window, cx| this.send(false, window, cx))))
+            .child(
+                Button::new("decline").size_of(Size::Sm).variant(Variant::Ghost).disabled(self.busy).label(tr("Decline", cx)).on_click(cx.listener(|this, _, window, cx| this.send(false, window, cx))),
+            )
             .child(
                 Button::new("save")
                     .size_of(Size::Sm)

@@ -7,7 +7,10 @@ use gpui_kit::base::input::{Rope, RopeExt as _};
 use gpui_kit::base::{self, CheckboxState};
 use gpui_kit::component::input::{self as kit, EditorState, InputState, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _, Hsla, Keystroke, Role, SharedString, Subscription, Window, div, linear_color_stop, linear_gradient, px, rgb, rgba, transparent_black};
+use gpui_kit::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _, Hsla, Keystroke, Role, SharedString, Subscription, Window, div, linear_color_stop, linear_gradient, px, rgb, rgba,
+    transparent_black,
+};
 use regex::{Regex, RegexBuilder};
 
 use super::{editor, editor_keys};
@@ -494,15 +497,7 @@ struct Ink {
 fn ink(dark: bool) -> Ink {
     let of = |color: u32| Hsla::from(rgb(color));
     if dark {
-        Ink {
-            ground: of(0x333338),
-            edge: None,
-            text: of(0xffffff),
-            field: transparent_black(),
-            field_edge: of(0x555555),
-            button: [of(0x393939), of(0x111111)],
-            pressed: [of(0x111111), of(0x333333)],
-        }
+        Ink { ground: of(0x333338), edge: None, text: of(0xffffff), field: transparent_black(), field_edge: of(0x555555), button: [of(0x393939), of(0x111111)], pressed: [of(0x111111), of(0x333333)] }
     } else {
         Ink {
             ground: of(0xf5f5f5),
@@ -546,7 +541,8 @@ fn field(id: &'static str, state: &Entity<InputState>, label: &'static str, size
         .bordered(false)
         .focus_bordered(false)
         .aria_label(label)
-        .h(px(high - 2.))
+        // The kit gives a height of ours only to fields of many lines.
+        .h_auto()
         .py_0()
         .px(px(size / 2.))
         .text_size(px(size))
@@ -554,7 +550,7 @@ fn field(id: &'static str, state: &Entity<InputState>, label: &'static str, size
         .text_color(ink.text);
     // The app gives round corners to whatever shows the keyboard's ring.
     let corner = if focused { 6. } else { 0. };
-    let frame = div().id(id).size_full().border_1().border_color(ink.field_edge).rounded(px(corner)).bg(ink.field).child(inside);
+    let frame = div().id(id).size_full().flex().items_center().border_1().border_color(ink.field_edge).rounded(px(corner)).bg(ink.field).child(inside);
     div().relative().flex_none().w(px(wide)).h(px(high)).child(frame).when(focused, |frame| frame.child(focus_ring(px(corner), 0., 1., cx)))
 }
 
@@ -642,6 +638,10 @@ impl Finder {
 impl Render for Finder {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Finder>) -> impl IntoElement {
         let dark = look(cx).dark;
+        if self.seen.as_ref().is_some_and(|seen| seen.dark != dark) {
+            // The marks have the colors of the theme.
+            cx.defer_in(window, |finder, _, cx| finder.mark(cx));
+        }
         let ink = ink(dark);
         let said = (!self.said.is_empty()).then(|| div().id("said").role(Role::Status).aria_label(self.said.clone()).absolute().size_0());
         let asking = self.asking.then(|| self.asking(&ink, window, cx));

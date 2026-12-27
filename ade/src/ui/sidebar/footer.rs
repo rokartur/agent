@@ -186,6 +186,7 @@ impl Sidebar {
         let actions = self.session_actions(window, cx);
         div()
             .id("sidebar-tools")
+            .data("tag", "footer")
             .data("class", "sidebar-tools")
             .track_focus(&self.footer.focus)
             .flex()
@@ -256,6 +257,7 @@ impl Sidebar {
         let tone = failure.as_ref().map(|_| danger).or(awake.held.then_some(warning));
         let (enabled, locked) = (awake.enabled, awake.locked);
         let button = base::Button::new("keep-awake")
+            .data("held", awake.held)
             .track_focus(&focus)
             .accessibility_label(tr("Keep awake while agents work", cx))
             .aria_toggled(if enabled { Toggled::True } else { Toggled::False })

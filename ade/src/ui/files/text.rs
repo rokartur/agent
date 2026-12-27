@@ -466,7 +466,16 @@ impl TextView {
                         .text_color(secondary)
                         .font_features(tabular())
                         .child((index + 1).to_string());
-                    div().id(("row", index)).role(Role::Row).aria_row_index(index + 2).relative().size_full().when(index % 2 == 1, |row| row.bg(stripe)).children(cells(view, index + 1, &values, false)).child(number).into_any_element()
+                    div()
+                        .id(("row", index))
+                        .role(Role::Row)
+                        .aria_row_index(index + 2)
+                        .relative()
+                        .size_full()
+                        .when(index % 2 == 1, |row| row.bg(stripe))
+                        .children(cells(view, index + 1, &values, false))
+                        .child(number)
+                        .into_any_element()
                 })
                 .collect()
         };
@@ -479,10 +488,21 @@ impl TextView {
             columns: None,
         };
         let list = rows("rows", body, ROW, build).wide(total).header(header).copied(unseen);
-        text(ScrollArea::plain("table", ScrollbarAxis::Both).role(Role::Grid).name(self.file.path().to_string()).cells(count_of_rows, count_of_columns).focusable().track_focus(&self.file.focus).track_scroll(&self.scroll), 400, 12., 16.)
-            .flex_1()
-            .child(selectable("words", list))
-            .into_any_element()
+        text(
+            ScrollArea::plain("table", ScrollbarAxis::Both)
+                .role(Role::Grid)
+                .name(self.file.path().to_string())
+                .cells(count_of_rows, count_of_columns)
+                .focusable()
+                .track_focus(&self.file.focus)
+                .track_scroll(&self.scroll),
+            400,
+            12.,
+            16.,
+        )
+        .flex_1()
+        .child(selectable("words", list))
+        .into_any_element()
     }
 }
 

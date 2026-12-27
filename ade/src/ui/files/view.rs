@@ -10,7 +10,9 @@ use std::time::Duration;
 use ade_host::file_preview::{PreviewStat, preview_read};
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, AsyncApp, ClickEvent, Context, Div, Entity, FocusHandle, Focusable as _, KeyDownEvent, Role, SharedString, Stateful, Subscription, Task, Window, base, div, px};
+use gpui_kit::{
+    AnyElement, AnyView, App, AsyncApp, ClickEvent, Context, Div, Entity, FocusHandle, Focusable as _, KeyDownEvent, Role, SharedString, Stateful, Subscription, Task, Window, base, div, px,
+};
 
 use super::{binary, find};
 use crate::i18n::tr;
@@ -337,7 +339,8 @@ impl Render for Find {
             return div().into_any_element();
         }
         let count = SharedString::from(find::count(&self.query, self.count, self.active));
-        let field = kit::Input::new(&self.input).appearance(false).bordered(false).focus_bordered(false).aria_label(tr(self.label, cx)).h_auto().py_0().px(px(8.)).text_size(px(13.)).line_height(px(19.5));
+        let field =
+            kit::Input::new(&self.input).appearance(false).bordered(false).focus_bordered(false).aria_label(tr(self.label, cx)).h_auto().py_0().px(px(8.)).text_size(px(13.)).line_height(px(19.5));
         let (previous, next, close) = (Tool::new("previous", "chevron-up", "Previous match", cx), Tool::new("next", "chevron-down", "Next match", cx), Tool::new("close", "close", "Close find", cx));
         let look = look(cx);
         div()
@@ -416,23 +419,25 @@ pub fn mark(find: &Entity<Find>, texts: &Texts, scroll: &gpui_kit::ScrollHandle,
 /// `strip` puts the field first; a view with lines of its own over it puts it where it belongs.
 pub fn frame(name: &'static str, find: &Entity<Find>, strip: bool, cx: &App) -> Stateful<Div> {
     let keys = find.clone();
-    div()
-        .id(name)
-        .key_context("Preview")
-        .relative()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h_0()
-        .min_w_0()
-        .capture_key_down(move |event, window, cx| Find::key(&keys, event, window, cx))
-        .children(if strip { Find::strip(find, cx) } else { None })
+    div().id(name).key_context("Preview").relative().flex().flex_col().flex_1().min_h_0().min_w_0().capture_key_down(move |event, window, cx| Find::key(&keys, event, window, cx)).children(if strip {
+        Find::strip(find, cx)
+    } else {
+        None
+    })
 }
 
 /// A small line over a preview: the size of a binary file, what is left out.
 pub fn strip(line: impl Into<SharedString>, muted: bool, cx: &App) -> Div {
     let look = look(cx);
-    text(div(), 400, 12., 16.).flex_none().border_b_1().border_color(look.border_subtle).px(px(12.)).py(px(6.)).text_color(look.text_secondary).when(muted, |line| line.bg(look.surface_muted)).child(line.into())
+    text(div(), 400, 12., 16.)
+        .flex_none()
+        .border_b_1()
+        .border_color(look.border_subtle)
+        .px(px(12.))
+        .py(px(6.))
+        .text_color(look.text_secondary)
+        .when(muted, |line| line.bg(look.surface_muted))
+        .child(line.into())
 }
 
 /// The hover of a plain row or link: the muted surface, at once.

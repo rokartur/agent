@@ -14,14 +14,13 @@ use std::rc::Rc;
 
 use gpui_kit::base::{self, Root, RootPlugin};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window, canvas, div, px, transparent_black,
-};
+use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window, canvas, div, px, transparent_black};
 
 pub use super::markdown::prose;
 pub use super::overlay::Initial;
 use super::overlay::{CONTEXT, Close, Kind, Layer, Motion, Reason, give_back, listen, returning};
 use super::{focus_ring, focus_visible};
+use crate::look::elements::Asks;
 use crate::look::{duration, fade, floating, look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::popup;
@@ -39,6 +38,7 @@ pub struct Dialog {
     names: Option<Named>,
     widths: Option<Rc<dyn Fn(&App) -> Pixels>>,
     initial: Initial,
+    own: Option<FocusHandle>,
     returns: Option<FocusHandle>,
     asked: Option<Asked>,
     closed: Option<Closed>,
@@ -54,11 +54,22 @@ impl Dialog {
             names: None,
             widths: None,
             initial: Initial::default(),
+            own: None,
             returns: None,
             asked: None,
             closed: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// A dialog whose content `view` builds, drawn again whenever the view changes: the engine redraws for what a frame
+    /// read, and an update alone is no read.
+    pub fn of<V: 'static, E: IntoElement>(view: &Entity<V>, content: impl Fn(&mut V, &Handle, &mut Window, &mut Context<V>) -> E + 'static) -> Dialog {
+        let view = view.clone();
+        Dialog::new(move |dialog, window, cx| {
+            let _ = view.read(cx);
+            view.update(cx, |view, cx| content(view, dialog, window, cx).into_any_element())
+        })
     }
 
     /// A decision to make: a press beside it does not close it, `AlertDialog`.
@@ -90,6 +101,14 @@ impl Dialog {
         self
     }
 
+    /// The dialog itself has the keyboard, as `focus`, when it opens and while no control in it has. Its content hears the
+    /// keys then, Escape too: `Handle::escape`.
+    pub fn holds_focus(mut self, focus: &FocusHandle) -> Dialog {
+        self.own = Some(focus.clone());
+        self.initial = Initial::This(focus.clone());
+        self
+    }
+
     /// Has the focus once it closes, instead of what had it before.
     pub fn return_focus(mut self, focus: &FocusHandle) -> Dialog {
         self.returns = Some(focus.clone());
@@ -111,7 +130,7 @@ impl Dialog {
     pub fn open(self, window: &mut Window, cx: &mut App) -> Handle {
         let host = Root::read(window, cx).plugin::<Dialogs>().expect("kit::install ran before the window opened");
         let returns = self.returns.clone().or_else(|| returning(window, cx));
-        let (weak, focus) = (host.downgrade(), cx.focus_handle());
+        let (weak, focus) = (host.downgrade(), self.own.clone().unwrap_or_else(|| cx.focus_handle()));
         let id = host.update(cx, |host, _| {
             host.last += 1;
             host.last
@@ -193,6 +212,11 @@ impl Handle {
         self.host.upgrade().is_some_and(|host| host.read(cx).stack.iter().any(|shown| shown.id == self.id && shown.layer.is_some()))
     }
 
+    /// What Escape does in it: it asks and closes.
+    pub fn escape(&self, window: &mut Window, cx: &mut App) {
+        self.ask(Reason::Escape, window, cx);
+    }
+
     fn ask(&self, reason: Reason, window: &mut Window, cx: &mut App) {
         let dialog = self.host.upgrade().and_then(|host| host.read(cx).stack.iter().find(|shown| shown.id == self.id).map(|shown| shown.dialog.clone()));
         let Some(dialog) = dialog.filter(|dialog| !(dialog.alert && reason == Reason::Outside)) else { return };
@@ -258,7 +282,7 @@ impl Render for Dialogs {
         if !gone.is_empty() {
             cx.defer(move |cx| host.update(cx, |host, _| host.stack.retain(|shown| !gone.contains(&shown.id))));
         }
-        div().children(drawn)
+        div().children(drawn).children(top.map(|_| Asks))
     }
 }
 
@@ -268,11 +292,12 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
     let look = look(cx);
     let viewport = window.viewport_size();
     let (escape, beside) = (handle.clone(), handle.clone());
+    let name = shown.dialog.names.as_ref().map(|names| names(cx)).or_else(|| shown.name.clone().or(shown.title.clone()));
     let mut panel = text(popup(cx), 400, 14., 20.)
         .id("dialog")
-        .when(shown.dialog.alert, |panel| panel.role(Role::AlertDialog))
+        .when(shown.dialog.alert, |panel| panel.role(Role::AlertDialog).when_some(name.clone(), |panel, name| panel.aria_label(name)))
         .key_context(CONTEXT)
-        .track_focus(&shown.panel)
+        .when(shown.dialog.own.is_none(), |panel| panel.track_focus(&shown.panel))
         .on_action(move |_: &Close, window, cx| escape.ask(Reason::Escape, window, cx))
         .occlude()
         .relative()
@@ -285,7 +310,7 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
         .rounded(radius::SURFACE)
         .border_1()
         .border_color(look.border)
-        .bg(look.surface_raised)
+        .map(|panel| crate::look::glass(panel, cx))
         .shadow(floating())
         .opacity(opacity);
     let ground = fade(look.background, 0.46);
@@ -311,11 +336,21 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
         },
     );
     let mut layer = base::Dialog::new(cx).stacked_layer(shown.id, index, top).focus_handle(shown.focus.clone()).close_on_escape(false).close_on_backdrop_press(false);
-    if let Some(name) = shown.dialog.names.as_ref().map(|names| names(cx)).or_else(|| shown.name.clone().or(shown.title.clone())) {
+    if let Some(name) = name {
         layer = layer.accessibility_label(name);
     }
     layer
-        .backdrop(div().id("backdrop").when(!shown.layer.is_some(), |backdrop| backdrop.data("closing", "")).absolute().inset_0().occlude().bg(ground).opacity(dim).on_click(move |_, window, cx| beside.ask(Reason::Outside, window, cx)))
+        .backdrop(
+            div()
+                .id("backdrop")
+                .when(!shown.layer.is_some(), |backdrop| backdrop.data("closing", ""))
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(ground)
+                .opacity(dim)
+                .on_click(move |_, window, cx| beside.ask(Reason::Outside, window, cx)),
+        )
         .popup(panel.child(Inside { content: shown.dialog.content.clone(), handle }))
         .child(marks.absolute().size_0())
 }
@@ -380,11 +415,7 @@ impl RenderOnce for Header {
             .border_color(look.border)
             .p(px(16.))
             .child(
-                div()
-                    .min_w_0()
-                    .children(self.title.map(title))
-                    .children(self.description.map(|line| div().mt(px(4.)).child(prose(line, 14., 20., look.text_muted).pretty())))
-                    .children(self.children),
+                div().min_w_0().children(self.title.map(title)).children(self.description.map(|line| div().mt(px(4.)).child(prose(line, 14., 20., look.text_muted).pretty()))).children(self.children),
             )
             .child(Dismiss(self.dialog))
     }

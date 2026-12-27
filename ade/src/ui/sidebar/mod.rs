@@ -3,7 +3,7 @@
 //! and keys ask; the other files draw.
 
 mod actions;
-mod card;
+pub mod card;
 mod dialogs;
 mod facts;
 mod filters;
@@ -56,6 +56,7 @@ use super::keys::Command;
 use super::kit::segmented_control::SegmentedControl;
 use super::nav::{self, Page, Shown};
 use super::{data, navigation};
+use crate::look::elements::{self, Hook};
 use crate::look::look;
 use crate::query::{self, Held};
 use crate::{i18n, storage};
@@ -665,7 +666,7 @@ impl Render for Sidebar {
         let switches = self.switches(window, cx);
         let foot = self.foot(window, cx);
         let start_error = (!self.start_error.is_empty()).then(|| filters::message("start-error", self.start_error.clone(), cx));
-        div()
+        let list_of_sessions = div()
             .id("sidebar")
             .role(Role::Complementary)
             .aria_label(i18n::tr("Sessions", cx))
@@ -686,7 +687,8 @@ impl Render for Sidebar {
             .child(list)
             .children(switches)
             .child(foot)
-            .children(start_error)
+            .children(start_error);
+        elements::hook(list_of_sessions, Hook::Sidebar, cx)
     }
 }
 

@@ -19,9 +19,10 @@ use crate::ui::kit::tooltip::tip;
 
 const FADE: Duration = Duration::from_millis(150);
 
-/// The margin beside the chat column in a view this wide.
-fn gutter(view: Pixels) -> Pixels {
-    ((view - LANE) / 2.).max(px(if view < px(640.) { 12. } else { 48. }))
+/// The margin beside the chat column in a view this wide; a window of 640 px or more leaves the column 48 px of it.
+fn gutter(view: Pixels, window: Pixels) -> Pixels {
+    let pad = px(if window < px(640.) { 12. } else { 48. });
+    ((view - LANE.min(view - pad * 2.)) / 2.).max(px(0.))
 }
 
 /// The strip that takes the pointer: 32 px in from the edge and up to 40 wide, in a narrow margin 8 at the edge.
@@ -42,7 +43,7 @@ pub fn rail(this: &Transcript, window: &mut Window, cx: &mut Context<Transcript>
         return None;
     }
     let (count, last) = (rows.len(), starts.len() - 1);
-    let gutter = gutter(view.size.width);
+    let gutter = gutter(view.size.width, window.viewport_size().width);
     let (left, width) = strip(gutter);
     let reach = width >= px(14.);
     let frame = window.viewport_size().height;
@@ -148,9 +149,9 @@ mod tests {
 
     #[test]
     fn a_rail_stands_in_the_margin_and_never_in_the_text() {
-        assert_eq!(strip(gutter(px(1200.))), (px(32.), px(40.)));
-        assert_eq!(strip(gutter(px(700.))), (px(32.), px(16.)));
-        assert_eq!(strip(gutter(px(500.))), (px(0.), px(8.)));
+        assert_eq!(strip(gutter(px(1200.), px(1600.))), (px(32.), px(40.)));
+        assert_eq!(strip(gutter(px(360.), px(1100.))), (px(32.), px(16.)));
+        assert_eq!(strip(gutter(px(500.), px(500.))), (px(0.), px(8.)));
     }
 
     #[test]

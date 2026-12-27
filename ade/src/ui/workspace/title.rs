@@ -73,7 +73,16 @@ impl Workspace {
             });
             div().flex().flex_col().flex_1().h_full().min_w_0().child(self.title_bar(window, cx)).children(environments::notice(window, cx)).children(problem).child(self.panes_view(window, cx))
         });
-        let content = div().data("class", "window-content").relative().flex().flex_1().h_full().min_w_0().children(column).children(if sheet { None } else { dock.take() });
+        let mode = if !self.is_open(Region::Right) {
+            "closed"
+        } else if maximized {
+            "maximized"
+        } else if sheet {
+            "sheet"
+        } else {
+            "inline"
+        };
+        let content = div().data("class", "window-content").data("panel-mode", mode).relative().flex().flex_1().h_full().min_w_0().children(column).children(if sheet { None } else { dock.take() });
         let page = self.page.as_ref().map(|open| {
             let left = if matches!(open.page, Page::Settings(_) | Page::Bots(_)) { self.beside(window) } else { 0. };
             div().absolute().top(TITLE_HEIGHT).right_0().bottom_0().left(px(left)).occlude().flex().bg(back).child(open.view.clone().cached(StyleRefinement::default().size_full()))
@@ -270,6 +279,8 @@ impl Workspace {
         let button = gpui_kit::base::Button::new("thread-title")
             .track_focus(&focus)
             .accessibility_label(crate::i18n::tr_with("Thread actions for {title}", &[("title", &name)], cx))
+            .a11y_synthetic_children(|node| node.parent_node().set_has_popup(gpui_kit::accesskit::HasPopup::Menu))
+            .child(crate::ui::kit::known_by([("aria-haspopup", "menu".to_string())]))
             .group("thread-title")
             .relative()
             .flex()
@@ -454,7 +465,7 @@ impl Workspace {
             .bg(look_.surface_raised)
             .p(px(12.))
             .shadow(raised())
-            .child(div().flex_1().child(said.clone()));
+            .child(div().flex_1().min_w_0().child(said.clone()));
         let quits = matches!(issue, Issue::Quit(_));
         let retry = Button::new("retry").size_of(Size::Sm).variant(Variant::Secondary).child(tr("Retry", cx)).on_click(cx.listener(move |workspace, _, window, cx| match &issue {
             Issue::Quit(_) => workspace.quit.update(cx, |quit, cx| quit.leave(cx)),

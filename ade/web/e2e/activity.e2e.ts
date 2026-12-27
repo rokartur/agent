@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { paintedTheme } from "./theme";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./gpui/axe";
 import type { Locator, Page } from "@playwright/test";
 import { appendFileSync, mkdirSync, statSync, truncateSync } from "node:fs";
 import { join } from "node:path";
@@ -400,7 +400,8 @@ test("Activity preserves its accessible controls with reduced motion at each ref
         await expect(article).toContainText("All 12 keyboard tests passed.");
         await expect
           .poll(() => article.evaluate((element) => element.getBoundingClientRect().x))
-          .toBeCloseTo(width * 0.42, 1);
+          // The native window places on whole pixels, where the page also stood between two.
+          .toBeCloseTo(width * 0.42, 0);
       }
       const accessibility = async (reducedMotion: "no-preference" | "reduce") => {
         await app.page.emulateMedia({ colorScheme, reducedMotion });

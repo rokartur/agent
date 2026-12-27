@@ -1068,7 +1068,9 @@ pub struct App {
     /// Whether the app was created by [`Application::new_inaccessible`]. No
     /// accesskit APIs will be called when this flag is set.
     pub(crate) accessibility_force_disabled: bool,
-    pending_updates: usize,
+    pub(crate) pending_updates: usize,
+    /// Agent's change: see `render_guard.rs`.
+    pub(crate) render_failure: crate::render_guard::RenderFailure,
     quit_mode: QuitMode,
     quitting: bool,
 
@@ -1121,6 +1123,7 @@ impl App {
                 mode: GpuiMode::Production,
                 actions: Rc::new(ActionRegistry::default()),
                 pending_updates: 0,
+                render_failure: Default::default(),
                 active_drag: None,
                 platform_owned_drag: None,
                 background_executor,
@@ -1348,6 +1351,11 @@ impl App {
         }));
 
         app
+    }
+
+    /// Agent's addition: how many entities are alive, for the tests that look for leaks.
+    pub fn entity_count(&self) -> usize {
+        self.entities.ref_counts.read().counts.len()
     }
 
     #[doc(hidden)]

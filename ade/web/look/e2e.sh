@@ -3,7 +3,8 @@
 # branch's landed commits (bench.sh), then runs the end to end tests of the checkout against it on the Studio. Example:
 #   ade/web/look/e2e.sh "/sidebar.e2e -g 'renames a thread'"
 # The end of the log is printed; all of it stays in look/.out/e2e.log. ADE_KEEP=1 keeps the app of the
-# last run and takes only the tests as they are now.
+# last run and takes only the tests as they are now. ADE_PACKAGE=1 runs the app from a bundle (scripts/package.sh), which
+# the tests of system links, notifications and updates change copies of, with the helper that presses the system's menus.
 set -uo pipefail
 top=$(cd "$(dirname "$0")/../../.." && pwd -P)
 cd "$top"
@@ -16,9 +17,18 @@ if [[ -z "${ADE_KEEP:-}" ]]; then
   ade/web/look/bench.sh wait
   ssh studio "rm -rf $runs; cp -cR offload.noindex/ade-gpui-runs/trunk-$(cat /tmp/ade-gpui-train/built) $runs" 2> /dev/null
 fi
-rsync -a --delete --exclude node_modules --exclude look/.out ade/web/ "studio:$runs/ade/web/" 2> /dev/null
+rsync -a --delete --exclude node_modules --exclude look/.out --exclude /dist ade/web/ "studio:$runs/ade/web/" 2> /dev/null
 # One range of ports for each checkout: 62 of them from here.
 port=$((20000 + $(cksum <<< "$top" | cut -d' ' -f1) % 140 * 64))
+# Six suites at once: under more, the tests' own waits run out.
+slot=
+until [[ -n "$slot" ]]; do
+  for n in 1 2 3 4 5 6; do
+    if shlock -f "/tmp/ade-gpui-e2e-slot-$n" -p $$; then slot=/tmp/ade-gpui-e2e-slot-$n; break; fi
+  done
+  [[ -n "$slot" ]] || sleep 1
+done
+trap 'rm -f "$slot"' EXIT
 ssh studio bash -s > "$log" 2>&1 << REMOTE
 $path
 cd ~/$runs/ade/web || exit 1
@@ -26,6 +36,12 @@ cd ~/$runs/ade/web || exit 1
 behind=\$PWD/../target/.e2e-behind.dylib
 [[ \$behind -nt ../scripts/e2e-behind.m ]] || clang -dynamiclib -fobjc-arc -framework AppKit ../scripts/e2e-behind.m -o "\$behind"
 export ADE_AGENT_CLI=\$PWD/../../cli/target/debug/agent ADE_APP=\$PWD/../target/debug/ade ADE_E2E_PORT=$port ADE_TEST_BEHIND=\$behind
+if [[ -n "${ADE_PACKAGE:-}" ]]; then
+  [[ -f dist/mobile.html ]] || bun run build > /dev/null || exit 1
+  export ADE_APP=\$(cd .. && pwd)/dist/Agent.app/Contents/MacOS/ade-tauri ADE_TEST_NATIVE_MENU=\$PWD/../target/.desktop-native
+  [[ \$ADE_APP -nt ../target/debug/ade ]] || (cd .. && ADE_PROFILE=debug scripts/package.sh) || exit 1
+  [[ \$ADE_TEST_NATIVE_MENU -nt e2e/desktop-native.swift ]] || swiftc e2e/desktop-native.swift -o "\$ADE_TEST_NATIVE_MENU" || exit 1
+fi
 bunx playwright test --reporter=list --output=../target/e2e-results $1
 REMOTE
 status=$?

@@ -319,7 +319,7 @@ impl Start {
                 });
             });
         let named = |none: &str| if offer.name.is_empty() { none.to_string() } else { offer.name.clone() };
-        card(id("card"), named("Export"), cx)
+        card(id("card"), named("Export"), cx).role(Role::Region)
             .child(heading(named("An unnamed bot")))
             .when(!offer.role.is_empty(), |card| card.child(SharedString::from(offer.role.clone())))
             .child(quiet(format!("{} memories · {} skills · {} routines · {}", offer.memories, offer.skills, offer.routines, offer.formats.join(", ")), cx))
@@ -335,7 +335,7 @@ impl Render for Start {
         let Some(view) = self.ctx.view(cx) else { return div().into_any_element() };
         let imports = (self.into.is_empty() && !view.imports.is_empty()).then(|| self.so_far(&view, window, cx));
         let asking = self.asking;
-        let export = card("export", "Export", cx)
+        let export = card("export", "Export", cx).role(Role::Region)
             .child(heading("1. Get an export"))
             .child("Ask Grok Bot for its own export and save the ZIP. The copy its app keeps on this computer often holds only the last messages, so an import of it can say “incomplete”.")
             .child(
@@ -484,7 +484,7 @@ impl One {
             let bold = HighlightStyle { font_weight: Some(FontWeight(700.)), ..HighlightStyle::default() };
             div().child(StyledText::new(format!("{LEAD} {}", analysis.next_step)).with_highlights([(0..LEAD.len(), bold)]))
         });
-        card("progress", "Progress", cx)
+        card("progress", "Progress", cx).role(Role::Region)
             .child(line().child(heading(phase(analysis.phase))).child(spacer()).when(!done, |line| line.child(pause)))
             .when(!done, |card| {
                 card.child(progress("messages-read".into(), "Messages read", read, all, cx))
@@ -639,7 +639,7 @@ impl One {
             for each in &plan.routines {
                 rows.push(self.routine(each, window, cx));
             }
-            let simulated = card("routines", "Routines and when they would run", cx)
+            let simulated = card("routines", "Routines and when they would run", cx).role(Role::Region)
                 .child(heading("Routines and when they would run"))
                 .child(quiet("A simulation: nothing is sent and nothing starts.", cx))
                 .child(stacked().children(rows));
@@ -665,7 +665,7 @@ impl One {
                 });
             },
         );
-        let last = card("import-now", "Import", cx)
+        let last = card("import-now", "Import", cx).role(Role::Group)
             .child(Checkbox::new("enable", enable).label("Switch its routines on at once").description("Off by default, so a routine does not run twice while Grok Bot still has it.").on_change(
                 cx.processor(|one: &mut One, on: bool, _, cx| {
                     one.enable = on;
@@ -688,7 +688,7 @@ impl One {
                 head = head.child(button(id(label), label, Variant::Ghost).on_click(cx.listener(move |one, _, _, cx| one.choose(&own, on, cx))));
             }
         }
-        card(id("card"), name, cx).child(head).child(stacked().children(list.into_iter().map(|item| self.diff(item, cx)).collect::<Vec<_>>())).into_any_element()
+        card(id("card"), name, cx).role(Role::Region).child(head).child(stacked().children(list.into_iter().map(|item| self.diff(item, cx)).collect::<Vec<_>>())).into_any_element()
     }
 
     /// One thing the import would change: what is there now, and what comes.
@@ -718,6 +718,8 @@ impl One {
             }))
         });
         diffed(cx)
+            .id(id("row"))
+            .role(Role::ListItem)
             .child(div().flex().items_center().gap(px(8.)).child(title).child(Badge::new(id("change"), label).small().tone(tone)))
             .when(!same && !item.old.is_empty(), |diff| diff.child(pre(id("old"), &item.old, Some(danger), cx)))
             .when(!same && !item.new.is_empty(), |diff| diff.child(pre(id("new"), &item.new, Some(success), cx)))
@@ -751,6 +753,8 @@ impl One {
             }
         };
         diffed(cx)
+            .id(id("row"))
+            .role(Role::ListItem)
             .child(div().flex().items_center().gap(px(8.)).child(div().flex_1().child(SharedString::from(routine.name.clone()))).child(Badge::new(id("status"), label).small().tone(tone)))
             .child(quiet(schedule(routine), cx))
             .children(routine.why.iter().map(|line| quiet(SharedString::from(line.clone()), cx)))
@@ -778,7 +782,7 @@ impl One {
                 acts.run("run", "Undone. Its routines are gone; the history, your sessions and your own edits stay.", move |app| bots_import_undo(app, id), cx, |view, cx| take(view, cx));
             });
         }));
-        Some(card("undo", "Undo", cx).child(said).when(!applied.undone, |card| card.child(foot)).into_any_element())
+        Some(card("undo", "Undo", cx).role(Role::Region).child(said).when(!applied.undone, |card| card.child(foot)).into_any_element())
     }
 }
 

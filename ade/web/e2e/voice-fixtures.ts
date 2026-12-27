@@ -225,7 +225,8 @@ export async function openVoicePage(page: Page) {
 
 export async function choose(page: Page, name: string, option: string | RegExp) {
   await page.getByRole("combobox", { name, exact: true }).click();
-  await page.getByRole("option", { name: option }).click();
+  // Lists that are closed name their options too, and "Characters" has "Ara" in it.
+  await page.getByRole("option", { name: option, exact: true }).click();
 }
 
 export const leave = (settings: Locator) => settings.getByRole("button", { name: "Done", exact: true }).click();

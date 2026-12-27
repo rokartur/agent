@@ -429,6 +429,7 @@ mod tests {
 
     /// SHA-256 of the five bytes `hello`.
     const HELLO: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+    #[cfg(unix)]
     const TEST_MODEL: Known = Known { name: "test", bytes: 5, sha256: HELLO, speed: 5, accuracy: 1 };
 
     fn home() -> tempfile::TempDir {

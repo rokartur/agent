@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt as _, Context, DispatchPhase, Pixels, Point, ScrollDelta, ScrollEvent, TouchPhase, Window, canvas, div, px};
+use gpui_kit::{Animation, AnimationExt as _, Context, DispatchPhase, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, TouchPhase, Window, canvas, div, point, px};
 
 use super::Workspace;
 use crate::look::look;
@@ -36,6 +36,10 @@ pub struct Swipe {
     from: Point<Pixels>,
     /// What lies under the pointer took the event for its own scrolling.
     taken: bool,
+    /// How far up or down the event that went on level went.
+    strayed: f32,
+    /// The swipe followed the event before the panes got it.
+    heard: bool,
     /// The sign goes away from here.
     leaving: Option<(bool, f32, Point<Pixels>, usize)>,
     count: usize,
@@ -110,16 +114,43 @@ impl Workspace {
                             if std::mem::replace(&mut workspace.swipe.taken, true) && event.touch_phase == TouchPhase::Moved && workspace.swipe.phase == Phase::Pending {
                                 workspace.swipe.ignore();
                             }
+                            workspace.straighten(event, window, cx);
                         }
                         DispatchPhase::Bubble => {
                             workspace.swipe.taken = false;
-                            workspace.swiped(event, window, cx);
+                            if !workspace.swipe.heard {
+                                workspace.swiped(event, window, cx);
+                            }
                         }
                     });
                 });
             },
         );
         listen.absolute().size_0()
+    }
+
+    /// Fingers never move quite level, and every pane that scrolls up and down would take what they stray. So, as the system
+    /// does, an event that goes more sideways than up or down goes on level: only what scrolls sideways takes it then. What a
+    /// steeper one scrolls says nothing about the swipe, which follows it at once.
+    fn straighten(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.swipe.heard = false;
+        let ScrollDelta::Pixels(delta) = event.delta else { return };
+        let open = matches!(self.swipe.phase, Phase::Pending | Phase::Tracking);
+        let undecided = event.touch_phase == TouchPhase::Started || event.touch_phase == TouchPhase::Moved && open;
+        if !undecided || delta.y == px(0.) || event.modifiers.control || event.modifiers.shift {
+            return;
+        }
+        self.swipe.taken = false;
+        if delta.x.abs() <= delta.y.abs() {
+            self.swipe.heard = true;
+            return self.swiped(event, window, cx);
+        }
+        self.swipe.strayed = f32::from(delta.y);
+        let level = ScrollEvent { delta: ScrollDelta::Pixels(point(delta.x, px(0.))), ..event.clone() };
+        cx.stop_propagation();
+        window.defer(cx, move |window, cx| {
+            window.dispatch_event(PlatformInput::Scroll(level), cx);
+        });
     }
 
     fn swiped(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -129,7 +160,8 @@ impl Workspace {
         }
         let was = (self.swipe.phase, self.swipe.distance);
         let (visits, list) = (self.visits.clone(), self.list.clone());
-        let go = self.swipe.follow(f32::from(delta.x), f32::from(delta.y), event.touch_phase, event.position, |back| visits.can_step(if back { -1 } else { 1 }, &list));
+        let dy = f32::from(delta.y) + std::mem::take(&mut self.swipe.strayed);
+        let go = self.swipe.follow(f32::from(delta.x), dy, event.touch_phase, event.position, |back| visits.can_step(if back { -1 } else { 1 }, &list));
         if go {
             self.step_history(if self.swipe.back { -1 } else { 1 }, window, cx);
         }

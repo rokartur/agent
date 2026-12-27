@@ -208,7 +208,7 @@ pub fn project_mark(label: &str, own: Option<&str>, scratch: bool, cx: &App) -> 
     let monogram = identity::monogram(label);
     let letters = monogram.chars().map(|letter| {
         let letter = letter.to_string();
-        let again = div().absolute().top_0().left(px(0.34)).right(px(-0.34)).flex().justify_center().child(letter.clone());
+        let again = div().data("again", "").absolute().top_0().left(px(0.34)).right(px(-0.34)).flex().justify_center().child(letter.clone());
         div().relative().flex().flex_none().justify_center().w(px(6.)).child(letter).child(again)
     });
     let letters = div().flex().items_center().font_family(mono_family(cx)).font_weight(FontWeight::BOLD).text_size(px(8.25)).line_height(px(11.)).children(letters);

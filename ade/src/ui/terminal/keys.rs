@@ -147,6 +147,15 @@ impl Keys {
             };
             bytes = if mods.alt { vec![27, plain] } else { vec![plain] };
         }
+        // The encoder has no bytes for the three it could not tell from Tab, Enter and Escape; a shell knows them as those.
+        if bytes.is_empty() && action != key::Action::Release && mods == (Modifiers { control: true, ..Modifiers::default() }) {
+            match unshifted {
+                'i' => bytes.push(9),
+                'm' => bytes.push(13),
+                '[' => bytes.push(27),
+                _ => {}
+            }
+        }
         (text, bytes)
     }
 }
@@ -253,12 +262,16 @@ mod tests {
         assert_eq!(typed(&mut keys, &vt, "a", Some("a")), Typed::Compose);
         assert_eq!(typed(&mut keys, &vt, "alt-e", Some("")), Typed::Compose);
         assert_eq!(typed(&mut keys, &vt, "ctrl-c", None), Typed::Send(vec![3]));
+        for (stroke, byte) in [("ctrl-i", 9), ("ctrl-m", 13), ("ctrl-[", 27), ("ctrl-h", 8)] {
+            assert_eq!(typed(&mut keys, &vt, stroke, None), Typed::Send(vec![byte]), "{stroke}");
+        }
         assert_eq!(typed(&mut keys, &vt, "up", None), Typed::Send(b"\x1b[A".into()));
         assert_eq!(typed(&mut keys, &vt, "shift-tab", None), Typed::Send(b"\x1b[Z".into()));
         assert_eq!(typed(&mut keys, &vt, "shift-enter", None), Typed::Send(b"\r".into()));
         assert_eq!(typed(&mut keys, &vt, "alt-enter", None), Typed::Send(b"\x1b\r".into()));
         vt.vt_write(b"\x1b[?1h\x1b[>1u");
         assert_eq!(typed(&mut keys, &vt, "shift-enter", None), Typed::Send(b"\x1b[13;2u".into()));
+        assert_eq!(typed(&mut keys, &vt, "ctrl-i", None), Typed::Send(b"\x1b[105;5u".into()));
     }
 
     #[test]

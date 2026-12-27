@@ -15,6 +15,7 @@ pub mod diff;
 pub mod dock;
 pub mod drafts;
 pub mod environments;
+pub mod failure;
 pub mod files;
 pub mod forge;
 pub mod icons;

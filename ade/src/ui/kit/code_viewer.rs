@@ -17,6 +17,7 @@ use super::button::{Button, Size, Variant};
 use super::code_lines::{Metrics, RowLook, Rows, Sign, SignAt, code_lines};
 use super::typeset::spaced;
 use crate::highlight::{self, Highlighted};
+use crate::look::elements::{self, Hook};
 use crate::look::{fade, look, radius, text};
 use crate::ui::icons::icon;
 
@@ -305,8 +306,15 @@ impl RenderOnce for CodeViewer {
         let (size, line, pad, edge) = if self.transcript { (px(13.), px(17.875), px(12.8), px(14.4)) } else { (px(14.), px(24.), px(12.), px(16.)) };
         let (size, line) = match () {
             () if chosen == 13. && look(cx).choice.mono.is_empty() => (size, line),
-            () => (px(chosen), if self.transcript { px(chosen * 1.375) } else { line }),
+            () => {
+                let chosen = px(look(cx).choice.fixed(chosen));
+                (chosen, if self.transcript { chosen * 1.375 } else { line })
+            }
         };
+        let own = if self.transcript { elements::words(Hook::Code, cx) } else { Default::default() };
+        let size = own.font_size.map_or(size, |size| size.to_pixels(px(16.)));
+        let line = own.line_height.map_or(line, |line| line.to_pixels(size.into(), px(16.)));
+        let font = own.font_family.map_or(font.clone(), |family| gpui_kit::Font { family, fallbacks: own.font_fallbacks, ..font });
         let system = window.text_system();
         let advance = system.advance(system.resolve_font(&font), size, '0').map_or(px(8.), |advance| advance.width);
         let start = px(16.) + if self.transcript { edge } else { px(0.) };
@@ -442,7 +450,7 @@ impl RenderOnce for CodeViewer {
             )
         });
         let border = if self.transcript { if dark { transparent_black() } else { rgb(0xebebed).into() } } else { look.border };
-        text(div(), 400, 14., 20.)
+        let block = text(div(), 400, 14., 20.)
             .id(self.id)
             .relative()
             .flex()
@@ -455,7 +463,8 @@ impl RenderOnce for CodeViewer {
             .bg(back)
             .child(header)
             .child(region)
-            .children(expand)
+            .children(expand);
+        if self.transcript { elements::hook(block, Hook::Code, cx) } else { block }
     }
 }
 
@@ -477,7 +486,7 @@ impl Buttons {
 
     fn wrap(&self, on: bool, cx: &App) -> Button {
         let (state, look) = (self.state.clone(), look(cx));
-        let button = self.button("wrap").name("Wrap lines").tooltip(if on { "Don’t wrap lines" } else { "Wrap lines" }).icon("wrap-text", self.glyph());
+        let button = self.button("wrap").name("Wrap lines").pressed(on).tooltip(if on { "Don’t wrap lines" } else { "Wrap lines" }).icon("wrap-text", self.glyph());
         button.when(on, |button| button.bg(look.surface_pressed).text_color(look.foreground)).on_click(move |_, _, cx| {
             state.update(cx, |state, cx| {
                 state.wrap = !state.wrap;
