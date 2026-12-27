@@ -1379,12 +1379,12 @@ test("WIN-58: a thread popup has independent details and review panes, and its o
       await expect(panel.getByTestId("overview")).toContainText("First");
       await popup.getByRole("button", { name: "Toggle right panel" }).click();
       await popup.getByRole("button", { name: "Toggle terminal" }).click();
-      await expect(popup.locator("[data-terminal] textarea")).toBeFocused();
+      await expect(popup.locator("[data-terminal] .xterm-helper-textarea")).toBeFocused();
       if (process.platform !== "win32") pid = await record(popup, "popup-shell.pid");
       await popup.keyboard.press("ControlOrMeta+j");
       await expect(popup.locator("[data-terminal]")).toBeHidden();
       await popup.keyboard.press("ControlOrMeta+j");
-      await expect(popup.locator("[data-terminal] textarea")).toBeFocused();
+      await expect(popup.locator("[data-terminal] .xterm-helper-textarea")).toBeFocused();
       if (pid) expect(await record(popup, "restored-shell.pid")).toBe(pid);
       await expect(page.locator("[data-terminal]")).toHaveCount(0);
       await popup.getByRole("button", { name: "Return to main window", exact: true }).click();
