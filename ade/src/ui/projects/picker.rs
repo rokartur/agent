@@ -5,6 +5,7 @@ use ade_core::workspace::plan::{BranchPreview, ExistingWorktree, Mode, Options, 
 use ade_host::window::SessionInfo;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::scroll::ScrollbarAxis;
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, KeyDownEvent, SharedString, Subscription, Toggled, Window, div, px, relative};
 
@@ -277,6 +278,7 @@ impl Picker {
                 .aria_label(mode_label(mode))
                 .aria_toggled(if chosen { Toggled::True } else { Toggled::False })
                 .child(button)
+                .test_support()
         });
         let modes = div().id("modes").role(gpui_kit::Role::RadioGroup).aria_label("Where the session works").flex().items_center().gap(px(4.)).children(modes);
         let base = (choice.mode == Mode::New && locked.is_none()).then(|| self.base(options, choice, inert, cx));

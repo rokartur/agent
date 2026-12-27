@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use ade_host::ipc::{SessionAction, SessionReply, SessionWorkflow, SessionWorkflowStep};
 use gpui_kit::component::scroll::ScrollbarAxis;
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, Focusable, KeyDownEvent, KeystrokeEvent, Role, ScrollHandle, SharedString, Subscription, Task, Window, div, px, relative,
@@ -456,7 +457,9 @@ impl SessionWorkflows {
     }
 
     /// What every place of the list has: the focus, its ring, and the way into view.
-    fn placed(&self, element: gpui_kit::Stateful<gpui_kit::Div>, place: Place, name: impl Into<SharedString>, window: &Window, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
+    fn placed(&self, element: gpui_kit::Stateful<gpui_kit::Div>, place: Place, name: String, window: &Window, cx: &App) -> impl IntoElement + ParentElement + use<> {
+        // The focus is seen in a test only when it is given after this.
+        let element = element.test_support();
         let Some(focus) = self.places.get(&place) else { return element };
         let corners = if matches!(place, Place::Run(_)) { radius::LG } else { radius::MD };
         let ring = focus_visible(focus, window).then(|| focus_ring(corners, 0., 0., cx));

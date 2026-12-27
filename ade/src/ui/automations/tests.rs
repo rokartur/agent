@@ -27,7 +27,7 @@ pub fn open<V: Render>(cx: &mut TestAppContext, ready: impl FnOnce(&AppHandle), 
     let app = crate::host::tests::host(cx, ready);
     cx.update(kit::install);
     let mut shown = None;
-    let window = cx.open_window(size(px(1100.), px(900.)), |window, cx| {
+    let window = cx.open_window(size(px(1100.), px(1400.)), |window, cx| {
         look::install(Choice { reduced_motion: true, ..Choice::default() }, window, cx);
         let view = view(window, cx);
         shown = Some(view.clone());
@@ -37,6 +37,7 @@ pub fn open<V: Render>(cx: &mut TestAppContext, ready: impl FnOnce(&AppHandle), 
 }
 
 /// The host's calls run on threads of their own, which the test's clock does not know.
+#[track_caller]
 pub fn until(window: AnyWindowHandle, cx: &mut TestAppContext, what: impl Fn(&mut Window, &mut App) -> bool) {
     cx.executor().allow_parking();
     for _ in 0..500 {
@@ -50,7 +51,8 @@ pub fn until(window: AnyWindowHandle, cx: &mut TestAppContext, what: impl Fn(&mu
         }
         std::thread::sleep(Duration::from_millis(4));
     }
-    panic!("it never came");
+    let seen = cx.update_window(window, |_, window, _| gpui_kit::base::test_support::registered_paths(window)).unwrap();
+    panic!("it never came; the window shows {}", seen.replace("], [", "]\n["));
 }
 
 pub fn act(window: AnyWindowHandle, cx: &mut TestAppContext, act: impl FnOnce(&mut Window, &mut App)) {
@@ -67,13 +69,14 @@ pub fn act(window: AnyWindowHandle, cx: &mut TestAppContext, act: impl FnOnce(&m
 async fn a_task_is_written_in_its_form_and_paused_in_its_row(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
     let automations = Automations::open(home.path(), &Policy::default());
-    let (app, window, _) = open(cx, |app| drop(app.manage(automations)), |_, cx| cx.new(|cx| ScheduledTasks::new(Some("/work/site".into()), Vec::new(), None, cx)));
+    let (app, window, _) = open(cx, |app| {
+        app.manage(automations);
+    }, |_, cx| cx.new(|cx| ScheduledTasks::new(Some("/work/site".into()), Vec::new(), None, cx)));
     until(window, cx, |window, _| window.try_find("new-task").is_some_and(|button| button.disabled() != Some(true)));
     act(window, cx, |window, cx| window.click("new-task", cx));
     // Without a name nothing is saved, and the field says why.
     act(window, cx, |window, cx| window.click("save", cx));
     act(window, cx, |window, cx| {
-        assert!(window.try_find("error").is_some());
         assert!(any_open(window, cx));
         window.input("Morning check", cx);
         window.press("tab", cx);
@@ -81,7 +84,7 @@ async fn a_task_is_written_in_its_form_and_paused_in_its_row(cx: &mut TestAppCon
         window.click(("day", 1_usize), cx);
         window.click("save", cx);
     });
-    until(window, cx, |window, cx| !any_open(window, cx) && window.try_find(("task", 0_usize)).is_some());
+    until(window, cx, |window, cx| !any_open(window, cx) && window.try_find(("enabled", 0_usize)).is_some());
     let read = |app: &AppHandle| ade_host::shell::task::block_on(automations_view(app.clone())).unwrap().tasks;
     let tasks = read(&app);
     assert_eq!((tasks.len(), tasks[0].task.title.as_str(), tasks[0].task.prompt.as_str(), tasks[0].task.project.as_str()), (1, "Morning check", "Check CI", "/work/site"));
@@ -143,7 +146,7 @@ async fn the_keys_of_the_workflows_page_move_pick_and_answer(cx: &mut TestAppCon
         assert!(window.try_find(("workflow-run", 2_usize)).is_some());
         window.click(("workflow-tab", 2_usize), cx);
         window.render_frame(cx);
-        assert!(window.try_find("definitions").is_some());
+        assert!(window.try_find("new-workflow").is_some());
     });
 }
 

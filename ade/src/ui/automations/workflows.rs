@@ -12,6 +12,7 @@ use ade_host::ipc::Sessions;
 use gpui_kit::base;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::scroll::ScrollbarAxis;
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, FocusHandle, Focusable, KeyDownEvent, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, px};
 use serde_json::Value;
@@ -345,6 +346,7 @@ impl WorkflowsPage {
             .child(words)
             .child(Badge::new(("run-status", at), label).tone(tone).small())
             .children(reveal)
+            .test_support()
             .into_any_element()
     }
 

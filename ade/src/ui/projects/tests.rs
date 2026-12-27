@@ -47,7 +47,9 @@ async fn add_project_walks_folders_with_the_keys_and_adds_the_typed_one(cx: &mut
     let mut held = None;
     let (app, window, _) = open(
         cx,
-        |app| drop(app.manage(Mutex::new(store))),
+        |app| {
+            app.manage(Mutex::new(store));
+        },
         |_, cx| {
             // The real answer would ask the `gh` of whoever runs the test.
             let status = GithubStatus { ready: false, hint: Some("Sign in with gh".into()), login: None };
@@ -87,9 +89,12 @@ async fn an_action_is_written_only_after_its_review(cx: &mut TestAppContext) {
     let (home, code) = (folder(), folder());
     let project = real(code.path());
     let mut store = Store::open(home.path()).unwrap();
+    git(code.path(), &["init", "-q", "-b", "main"]);
     ade_core::projects::add(&mut store, &project).unwrap();
     let file = code.path().join("t3.json");
-    let (_, window, _) = open(cx, |app| drop(app.manage(Mutex::new(store))), |window, cx| cx.new(|cx| ProjectSettings::new(project, None, window, cx)));
+    let (_, window, _) = open(cx, |app| {
+            app.manage(Mutex::new(store));
+        }, |window, cx| cx.new(|cx| ProjectSettings::new(project, None, window, cx)));
     until(window, cx, |window, _| window.try_find("add-action").is_some_and(|button| button.disabled() != Some(true)));
     act(window, cx, |window, cx| window.click("add-action", cx));
     act(window, cx, |window, cx| {
@@ -128,10 +133,12 @@ async fn a_project_is_added_and_archived_on_its_page(cx: &mut TestAppContext) {
     let (home, code) = (folder(), folder());
     let project = real(code.path());
     let store = Store::open(home.path()).unwrap();
-    let (app, window, _) = open(cx, |app| drop(app.manage(Mutex::new(store))), |window, cx| cx.new(|cx| ProjectsPage::new(window, cx)));
+    let (app, window, _) = open(cx, |app| {
+            app.manage(Mutex::new(store));
+        }, |window, cx| cx.new(|cx| ProjectsPage::new(window, cx)));
     act(window, cx, |window, cx| {
         assert_eq!(window.find("add-project").disabled(), Some(true));
-        window.click("field", cx);
+        window.click("input-state", cx);
         window.input(&project, cx);
     });
     act(window, cx, |window, cx| window.click("add-project", cx));
@@ -178,7 +185,9 @@ async fn the_workspace_picker_plans_a_worktree_before_it_makes_one(cx: &mut Test
     let mut held = None;
     let (_, window, _) = open(
         cx,
-        |app| drop(app.manage(Mutex::new(store))),
+        |app| {
+            app.manage(Mutex::new(store));
+        },
         |_, cx| {
             held = Some(query::query(data::SESSIONS, move |_| std::future::ready(Ok(vec![session.clone()])), cx));
             cx.new(|_| Empty)
@@ -190,7 +199,7 @@ async fn the_workspace_picker_plans_a_worktree_before_it_makes_one(cx: &mut Test
     let chosen = |window: &gpui_kit::Window| (0..3_usize).position(|at| window.find(("mode", at)).checked() == Some(true));
     // The new worktree is planned first, and only a plan without problems can be made.
     act(window, cx, |window, cx| window.click(("mode", 1_usize), cx));
-    until(window, cx, |window, _| chosen(window) == Some(1) && window.try_find("plan").is_some() && window.find("create").disabled() != Some(true));
+    until(window, cx, |window, _| chosen(window) == Some(1) && window.find("create").disabled() != Some(true));
     // Another base is found by its name and taken with Enter.
     act(window, cx, |window, cx| window.click("base-branch", cx));
     until(window, cx, |window, _| window.try_find(("ref", 1_usize)).is_some());

@@ -11,6 +11,7 @@ use gpui_kit::base;
 use gpui_kit::component::input as kit;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::scroll::ScrollbarAxis;
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, Focusable as _, Keystroke, MouseButton, Role, ScrollHandle, SharedString, Stateful, Subscription, Window, div, point, px};
 
@@ -977,7 +978,7 @@ fn group_label(label: &'static str, cx: &App) -> Div {
 }
 
 impl Palette {
-    fn row(&self, index: usize, row: &Row, highlighted: bool, checking_github: bool, cx: &mut Context<Palette>) -> Stateful<Div> {
+    fn row(&self, index: usize, row: &Row, highlighted: bool, checking_github: bool, cx: &mut Context<Palette>) -> impl IntoElement + use<> {
         let look = look(cx);
         let (muted, over) = (look.text_muted, fade(look.foreground, 0.09));
         let key = row.key();
@@ -1022,6 +1023,7 @@ impl Palette {
             .children((*row == Row::Existing).then(|| div().flex_none().text_color(muted).child(icon("chevron-right", 16.))))
             .children(setup)
             .children(loading.then(|| div().flex_none().child(spinner(px(16.), muted))))
+            .test_support()
     }
 
     /// The rows in view and some around them: a folder may hold thousands.
