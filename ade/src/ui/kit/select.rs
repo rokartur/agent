@@ -364,7 +364,7 @@ fn control(
     let ring = focus_visible(focus, window);
     let look = look(cx);
     let (strong, muted, back, pressed) = (look.border_strong, look.text_muted, look.surface_muted, look.surface_pressed);
-    let corners = style.corner_radii.top_left.map_or(radius::CONTROL, |corner| corner.to_pixels(window.rem_size()));
+    let corners = style.corner_radii.top_left.map_or(radius::CONTROL.into(), |corner| corner.to_pixels(window.rem_size()));
     let border = match (ring, open) {
         (_, true) => strong,
         (true, _) => look.ring,
