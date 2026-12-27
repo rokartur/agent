@@ -20,6 +20,7 @@ use crate::prefs::Streaming;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::data;
+use crate::ui::diagnostics::feedback::RequestCard;
 use crate::ui::kit::markdown::Markdown;
 use crate::ui::kit::menu::{Item, Items, Menu};
 use crate::ui::kit::overlay::Align;
@@ -165,7 +166,7 @@ impl Transcript {
         let wide = matches!(row.body, Body::Html { app: None, .. });
         let body = self.draw_body(ix, at, &row, window, cx);
         let side = if window.viewport_size().width >= px(640.) { 48. } else { 12. };
-        let feedback = self.draw_feedback(ix, window, cx);
+        let feedback = self.draw_feedback(ix);
         div()
             .id(("row", row.id as u64))
             .data("index", ix)
@@ -266,9 +267,11 @@ impl Transcript {
         action(label, label, glyph, cx, cx.listener(move |this, _, _, cx| this.copy(id, label, text.clone(), cx)))
     }
 
-    /// The reports the agent filed in a turn stand under its last row. Their cards belong to the diagnostics area.
-    fn draw_feedback(&mut self, _ix: usize, _: &mut Window, _: &mut Context<Transcript>) -> Option<AnyElement> {
-        None
+    /// The reports the agent filed in a turn stand under its last row.
+    fn draw_feedback(&self, ix: usize) -> Option<impl IntoElement + use<>> {
+        let filed = self.filed.get(&ix)?;
+        let cards = filed.iter().map(|request| RequestCard { request: request.clone(), thread: self.session.clone() });
+        Some(div().id("feedback").data("thread-feedback", "").flex().flex_col().gap(px(8.)).mx_auto().w_full().min_w_0().max_w(LANE).pb(px(8.)).children(cards))
     }
 
     fn draw_body(&mut self, ix: usize, at: usize, row: &Rc<Row>, window: &mut Window, cx: &mut Context<Transcript>) -> AnyElement {

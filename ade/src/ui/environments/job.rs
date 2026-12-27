@@ -92,7 +92,7 @@ fn ask(plan: Plan, action: Entity<HostAction>, window: &mut Window, cx: &mut App
     let content = move |dialog: &Handle, _: &mut Window, _: &mut App| {
         let steps = plan.effects.iter().enumerate().map(|(index, effect)| {
             let number = div().flex_none().w(px(20.)).text_right().child(format!("{}.\u{a0}", index + 1));
-            div().flex().child(number).child(div().flex_1().min_w_0().child(effect.clone()))
+            div().id(index).role(Role::ListItem).flex().child(number).child(div().flex_1().min_w_0().child(effect.clone()))
         });
         let (cancel, run, action, plan_run) = (dialog.clone(), dialog.clone(), action.clone(), plan.clone());
         let (variant, label) = if plan.danger { (Variant::Danger, "Stop accepting") } else { (Variant::Primary, "Continue") };

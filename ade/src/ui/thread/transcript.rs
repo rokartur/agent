@@ -27,6 +27,8 @@ use crate::ui::kit::scroll_area::{Kind, Scrollbars};
 use crate::ui::nav::DiffRequest;
 use crate::ui::voice::read_aloud::{self, Reader};
 use crate::query::Held;
+use crate::ui::diagnostics::feedback;
+use ade_host::diagnostics::feedback::FeedbackRequest;
 use ade_host::window::SessionInfo;
 
 /// From the end, within which the list keeps following new output.
@@ -199,6 +201,9 @@ pub struct Transcript {
     pub(super) frames: super::frames::Frames,
     visible: bool,
     tick: Option<Task<()>>,
+    /// The reports the agent filed, and those under each shown row.
+    feedback: Held<Vec<FeedbackRequest>>,
+    pub(super) filed: BTreeMap<usize, Vec<FeedbackRequest>>,
     _heard: Vec<Subscription>,
 }
 
@@ -219,7 +224,11 @@ impl Transcript {
                 });
             });
         });
+        let session: SharedString = conversation.read(cx).id.clone().into();
+        let (reports, [answered, _]) = feedback::follow(&session, cx);
         let heard = vec![
+            answered,
+            cx.observe(&*reports, |this, _, cx| this.file(cx)),
             cx.subscribe(&conversation, |this, _, event, cx| {
                 if matches!(event, Changed::Read) {
                     this.texts.clear();
@@ -239,7 +248,6 @@ impl Transcript {
                 }
             }),
         ];
-        let session = conversation.read(cx).id.clone().into();
         let mut this = Transcript {
             conversation,
             session,
@@ -287,6 +295,8 @@ impl Transcript {
             frames: Default::default(),
             visible: true,
             tick: None,
+            feedback: reports,
+            filed: BTreeMap::new(),
             _heard: heard,
         };
         this.sync(cx);
@@ -363,6 +373,7 @@ impl Transcript {
             rows.iter().skip((at + 1).max(self.running)).any(work)
         });
         self.splice(shown);
+        self.file(cx);
         let rows = &self.shown.rows;
 
         if !self.opened && !rows.is_empty() {
@@ -423,6 +434,27 @@ impl Transcript {
             self.list.remeasure_items(ix..ix + 1);
         }
         self.shown = shown;
+    }
+
+    /// Puts each report under the last shown row of its turn.
+    fn file(&mut self, cx: &mut Context<Transcript>) {
+        let mut filed = BTreeMap::new();
+        if let Some(reports) = self.feedback.data(cx).filter(|reports| !reports.is_empty()) {
+            let turns: Vec<u64> = reports.iter().map(|report| report.turn).collect();
+            let (mut places, end) = shown::feedback_places(self.conversation.read(cx).rows(), &self.shown, &turns);
+            if let Some(last) = self.shown.rows.len().checked_sub(1).filter(|_| !end.is_empty()) {
+                places.entry(last).or_default().extend(end);
+            }
+            filed = places.into_iter().map(|(ix, cards)| (ix, cards.into_iter().map(|card| reports[card].clone()).collect())).collect();
+        }
+        let before = std::mem::replace(&mut self.filed, filed);
+        if before == self.filed {
+            return;
+        }
+        for ix in before.keys().chain(self.filed.keys()).filter(|ix| **ix < self.shown.rows.len()) {
+            self.list.remeasure_items(*ix..*ix + 1);
+        }
+        cx.notify();
     }
 
     fn remeasure_end(&self) {
