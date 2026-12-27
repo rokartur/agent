@@ -149,6 +149,18 @@ fn a_private_drafts_picture_comes_back_from_the_hosts_memory(cx: &mut TestAppCon
     assert!(cx.update(|_, cx| super::super::file_card::picture(&file.sized, &file.source, cx)).is_some());
 }
 
+struct Measured {
+    picture: gpui_kit::ImageSource,
+    width: Option<i32>,
+}
+
+impl Render for Measured {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.width = super::super::file_card::natural_width(&self.picture, window, cx);
+        div()
+    }
+}
+
 #[gpui_kit::test]
 fn an_avif_beside_the_message_shows_its_picture(cx: &mut TestAppContext) {
     let avif = include_bytes!("../../../tests/fixtures/fields.avif");
@@ -157,9 +169,10 @@ fn an_avif_beside_the_message_shows_its_picture(cx: &mut TestAppContext) {
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fields.avif");
     for source in [Source::Bytes(avif[..].into()), Source::Disk(file.into()), Source::Draft(file.into())] {
         let picture = cx.update(|_, cx| super::super::file_card::picture(&sized, &source, cx)).unwrap();
-        cx.update(|window, cx| super::super::file_card::natural_width(&picture, window, cx));
+        // A picture is asked for while a view is drawn, and that view is drawn again once the picture is there.
+        let measured = cx.update(|window, cx| window.replace_root(cx, |_, _| Measured { picture, width: None }));
         cx.run_until_parked();
-        assert_eq!(cx.update(|window, cx| super::super::file_card::natural_width(&picture, window, cx)), Some(64));
+        assert_eq!(measured.read_with(cx, |measured, _| measured.width), Some(64));
     }
 }
 
