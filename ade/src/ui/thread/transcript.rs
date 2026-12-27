@@ -1113,3 +1113,7 @@ impl Render for Transcript {
             .children(bar)
     }
 }
+
+#[cfg(test)]
+#[path = "transcript_tests.rs"]
+mod tests;
