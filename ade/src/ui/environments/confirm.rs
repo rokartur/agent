@@ -113,7 +113,7 @@ impl Confirm {
             })
         });
         let legend = text(div(), 500, 14., 20.).child(choices.legend.clone());
-        div().id("choices").role(Role::Group).aria_label(choices.legend.clone()).flex().flex_col().gap(px(8.)).child(legend).children(offered.collect::<Vec<_>>())
+        div().id("choices").role(Role::Group).aria_label(choices.legend.clone()).flex().flex_col().child(legend).child(div().flex().flex_col().gap(px(8.)).children(offered.collect::<Vec<_>>()))
     }
 }
 

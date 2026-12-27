@@ -13,7 +13,7 @@ use super::add::{add, describe, icon_of};
 use super::data::{environments, launch, refresh, show};
 use super::job::HostAction;
 use super::model::{AUTO, LOCAL, Status, WEIGHTS, ago, now_ms, host_status, local_status, weight_summary};
-use super::parts::{Section, environment_icon, framed, note, plain, problem, sm, small, status, truncated, xs};
+use super::parts::{Section, beside, environment_icon, framed, note, plain, problem, short_note, sm, small, status, truncated, xs};
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
@@ -204,7 +204,7 @@ impl EnvironmentsSettings {
             .child(head)
             .child(note(state.detail, cx))
             .when(!local.login.is_empty(), |about| about.child(note(format!("Tailscale: {} · {}", local.login, local.addresses.join(", ")), cx)))
-            .when(!local.service_log.is_empty() && installed, |about| about.child(note(format!("Log: {}", local.service_log), cx).truncate()))
+            .when(!local.service_log.is_empty() && installed, |about| about.child(short_note(format!("Log: {}", local.service_log), cx)))
             .child(buttons);
         let hint = "Off by default: until you turn it on, this computer opens no network port and accepts no session from another computer.";
         Section::new("local", "This computer", hint).child(
@@ -233,7 +233,7 @@ impl EnvironmentsSettings {
             .items_center()
             .gap(px(6.))
             .child(text(truncated(host.label.clone()), 500, 14., 20.))
-            .children(host.name.as_ref().filter(|name| **name != host.label).map(|name| note(name.clone(), cx).truncate()))
+            .children(host.name.as_ref().filter(|name| **name != host.label).map(|name| short_note(name.clone(), cx)))
             .child(Badge::new("status", state.label).tone(state.tone).small())
             .when(host.is_default, |row| row.child(Badge::new("default", "Default").tone(Tone::Info).small()))
             .when(host.discovered, |row| row.child(Badge::new("found", "Found on tailnet").small()));
@@ -254,7 +254,7 @@ impl EnvironmentsSettings {
             .gap(px(8.))
             .p(px(8.))
             .child(environment_icon(&host.icon, icon_of(host.kind), 16.))
-            .child(div().flex_1().min_w_0().child(title).when(!state.detail.is_empty(), |about| about.child(note(state.detail, cx).truncate())))
+            .child(div().flex_1().min_w_0().child(title).when(!state.detail.is_empty(), |about| about.child(short_note(state.detail, cx))))
             .children(start)
             .child(manage);
         framed(cx)
@@ -406,7 +406,7 @@ impl EnvironmentsSettings {
                     .rounded(radius::MD)
                     .px(px(8.))
                     .py(px(4.))
-                    .child(div().flex_1().min_w_0().flex().items_baseline().child(truncated(device.name.clone())).child(note(about, cx).ml(px(8.)).flex_none()))
+                    .child(div().flex_1().min_w_0().flex().child(truncated(device.name.clone())).child(beside(note(about, cx)).ml(px(8.))))
                     .child(badge)
             });
             div().id("devices").role(Role::List).aria_label("Devices").flex().flex_col().gap(px(2.)).children(rows).into_any_element()
@@ -443,7 +443,7 @@ impl EnvironmentsSettings {
                 sm().flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().flex_1().min_w_0().child(truncated(label.to_string())).when(often_offline, |name| name.child(note(often, cx).truncate())))
+                    .child(div().flex_1().min_w_0().child(truncated(label.to_string())).when(often_offline, |name| name.child(short_note(often, cx))))
                     .child(select)
                     .into_any_element()
             })

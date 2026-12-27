@@ -15,7 +15,7 @@ use super::settings::{reread, view};
 use crate::host;
 use crate::look::{look, mono_family, radius, text};
 use crate::query::{self, Held};
-use crate::ui::environments::parts::{footer, kept_focus, problem, sm, small, status, wide, words, xs};
+use crate::ui::environments::parts::{footer, kept_focus, paragraph, problem, sm, small, status, wide, words, xs};
 use crate::ui::kit::badge::Badge;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::checkbox::Checkbox;
@@ -244,7 +244,7 @@ impl Pairing {
                 })
         });
         let fixed = "Permissions are fixed when the device pairs. To change them later, revoke the device and pair it again.";
-        div().flex().flex_col().gap(px(8.)).child(top).children(scopes.collect::<Vec<_>>()).child(sm().text_color(secondary).child(fixed))
+        div().flex().flex_col().gap(px(8.)).child(top).children(scopes.collect::<Vec<_>>()).child(sm().text_color(secondary).child(paragraph(fixed)))
     }
 
     fn reach(&self, view: &ClientAccessView, window: &mut Window, cx: &mut Context<Pairing>) -> Div {
@@ -281,10 +281,9 @@ impl Pairing {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
             .child(heading("Reach this machine via"))
             .child(base::RadioGroup::new("addresses").aria_label("Reach this machine via").flex().flex_col().gap(px(4.)).children(rows))
-            .when(count == 1, |part| part.child(sm().text_color(look.text_secondary).child(alone)))
+            .when(count == 1, |part| part.child(sm().mt(px(8.)).text_color(look.text_secondary).child(paragraph(alone))))
     }
 
     fn copies(&self, what: Copied, label: &'static str, words: String, cx: &mut Context<Pairing>) -> Div {
@@ -323,7 +322,7 @@ impl Pairing {
         let part = || div().flex().flex_col().gap(px(4.));
         let scopes: Vec<_> = ticket.scopes.iter().map(|scope| scope.name().to_string()).collect();
         form()
-            .child(sm().text_color(look.text_secondary).child(how))
+            .child(sm().text_color(look.text_secondary).child(paragraph(how)))
             .child(square)
             .child(part().child(heading("Pairing link")).child(link).child(self.copies(Copied::Link, "Copy link", ticket.link.clone(), cx)))
             .child(part().child(heading("Pairing code")).child(code).child(self.copies(Copied::Code, "Copy code only", ticket.code.clone(), cx)))

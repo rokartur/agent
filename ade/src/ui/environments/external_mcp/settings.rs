@@ -204,11 +204,10 @@ impl ExternalMcpSettings {
                         .role(Role::ListItem)
                         .flex()
                         .flex_wrap()
-                        .items_baseline()
                         .gap_x(px(8.))
                         .child(name)
-                        .child(xs().text_color(secondary).font_family(mono_family(cx)).child(tool.name.clone()))
-                        .when(!kept.is_empty(), |row| row.child(note(kept, cx)))
+                        .child(xs().mt(px(3.)).text_color(secondary).font_family(mono_family(cx)).child(tool.name.clone()))
+                        .when(!kept.is_empty(), |row| row.child(note(kept, cx).mt(px(2.5))))
                 });
                 let tools: Vec<_> = tools.collect();
                 stack(4.).child(heading(format!("With {title}"))).child(stack(2.).id(("tools", index)).role(Role::List).aria_label(format!("Tools with {title}")).children(tools))

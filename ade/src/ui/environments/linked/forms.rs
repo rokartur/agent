@@ -16,7 +16,7 @@ use crate::host;
 use crate::i18n::tr;
 use crate::look::{look, mono_family, radius, text};
 use crate::query::{self, Held};
-use crate::ui::environments::parts::{code, footer, kept_focus, note, plain, problem, radio_dot, sm, small, status, wide, xs};
+use crate::ui::environments::parts::{code, footer, kept_focus, note, plain, problem, radio_dot, sm, small, span, status, wide, xs};
 use crate::ui::kit::badge::{Badge, Tone};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::checkbox::Checkbox;
@@ -41,7 +41,7 @@ fn access_picker(id: &'static str, legend: impl Into<SharedString>, value: Acces
     let options = Access::ALL.into_iter().enumerate().map(|(index, access)| {
         let (chosen, change) = (value == access, change.clone());
         let focus = kept_focus((id, index), window, cx);
-        let muted = look.surface_muted;
+        let (muted, secondary) = (look.surface_muted, look.text_secondary);
         base::Radio::new(("access", index))
             .checked(chosen)
             .disabled(busy)
@@ -60,16 +60,15 @@ fn access_picker(id: &'static str, legend: impl Into<SharedString>, value: Acces
             .px(px(12.))
             .py(px(6.))
             .child(radio_dot(chosen, &focus, window, cx))
-            .child(div().flex().flex_col().min_w_0().child(text(div(), 500, 14., 20.).child(access.title())).child(note(access.description(), cx)))
+            .child(div().flex().flex_col().min_w_0().child(text(div(), 500, 14., 20.).child(access.title())).child(xs().text_color(secondary).child(span(access.description()))))
     });
     let options: Vec<_> = options.collect();
     div()
         .flex()
         .flex_col()
-        .gap(px(8.))
         .child(text(div(), 500, 14., 20.).child(legend.clone()))
         .child(base::RadioGroup::new(id).aria_label(legend).flex().flex_col().gap(px(4.)).children(options))
-        .child(note(ACCESS_NOTE, cx))
+        .child(note(ACCESS_NOTE, cx).mt(px(8.)))
 }
 
 /// Pull request sharing: Off, Read PRs, Read and act.
