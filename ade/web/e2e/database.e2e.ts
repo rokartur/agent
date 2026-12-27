@@ -4,9 +4,7 @@ import { expect, test, newHome, seedIndex } from "./app";
 import { previewDatabase } from "./database-fixture";
 import { bait } from "./native";
 
-test("SQLite data is paged read-only, and invalid input and oversized files are refused", async ({
-  launch,
-}) => {
+test("SQLite data is paged read-only, and invalid input and oversized files are refused", async ({ launch }) => {
   const home = newHome();
   const cwd = join(home, "example");
   mkdirSync(cwd);

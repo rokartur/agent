@@ -29,14 +29,32 @@ async function folder(home: string) {
   mkdirSync(join(cwd, "src"), { recursive: true });
   const write = (name: string, value: string | Uint8Array) => writeFileSync(join(cwd, name), value);
   write("README.md", RICH);
-  write("src/main.ts", "export const answer = 41;\n\n// A line that is long enough to go on under the edge of a narrow panel, or to wrap there.\nexport function main() {\n  return answer;\n}\n");
-  write("bytes.bin", Uint8Array.from({ length: 700 }, (_, at) => (at * 7) % 256));
+  write(
+    "src/main.ts",
+    "export const answer = 41;\n\n// A line that is long enough to go on under the edge of a narrow panel, or to wrap there.\nexport function main() {\n  return answer;\n}\n",
+  );
+  write(
+    "bytes.bin",
+    Uint8Array.from({ length: 700 }, (_, at) => (at * 7) % 256),
+  );
   write("chart.mmd", "flowchart LR\n  A[Read] --> B{Known?}\n  B -->|yes| C[Show]\n  B -->|no| D[Ask]\n");
   write("mark.svg", MARK);
   write("notes.ipynb", JSON.stringify(NOTEBOOK));
   write("paper.pdf", sample(3));
-  write("table.csv", ["id,name,note", ...Array.from({ length: 200 }, (_, at) => `${at + 1},Name ${at + 1},"said ""hi"" ${at + 1}"`)].join("\n"));
-  write("big.log", Array.from({ length: 120_000 }, (_, at) => `${String(at).padStart(7, "0")} INFO ${at % 1000 === 0 ? "needle " : ""}${"x".repeat(30)}`).join("\n") + "\n");
+  write(
+    "table.csv",
+    [
+      "id,name,note",
+      ...Array.from({ length: 200 }, (_, at) => `${at + 1},Name ${at + 1},"said ""hi"" ${at + 1}"`),
+    ].join("\n"),
+  );
+  write(
+    "big.log",
+    Array.from(
+      { length: 120_000 },
+      (_, at) => `${String(at).padStart(7, "0")} INFO ${at % 1000 === 0 ? "needle " : ""}${"x".repeat(30)}`,
+    ).join("\n") + "\n",
+  );
   write("letter.docx", await makeDocument(letter));
   write("sheet.xlsx", await makeDocument(workbook(60)));
   write("talk.pptx", await makeDocument(slides));
@@ -47,11 +65,15 @@ async function folder(home: string) {
     join(cwd, "shop.db"),
     "CREATE TABLE orders (id INTEGER PRIMARY KEY, note TEXT, photo BLOB); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 53) INSERT INTO orders SELECT i, 'Example ' || i, zeroblob(i) FROM n; CREATE TABLE stock (item INTEGER, amount INTEGER);",
   ]);
-  const git = (...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=T", "-c", "user.email=t@t.t", ...args], { stdio: "ignore" });
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", cwd, "-c", "user.name=T", "-c", "user.email=t@t.t", ...args], { stdio: "ignore" });
   git("init", "-b", "main");
   git("add", ".");
   git("commit", "-m", "Start");
-  write("src/main.ts", "export const answer = 42;\n\n// A line that is long enough to go on under the edge of a narrow panel, or to wrap there.\nexport function main() {\n  return answer;\n}\n");
+  write(
+    "src/main.ts",
+    "export const answer = 42;\n\n// A line that is long enough to go on under the edge of a narrow panel, or to wrap there.\nexport function main() {\n  return answer;\n}\n",
+  );
   write("src/new.ts", "export {};\n");
   seedIndex(home, [session(cwd, "t1", "Every kind of file", 1)]);
 }
@@ -60,10 +82,14 @@ async function folder(home: string) {
 const files = (...presses: string[]): Scene => ({
   seed: folder,
   size: [1400, 900],
-  gpui: ["click label:Files", "wait 800", ...presses.flatMap((press) => {
-    const [role, name] = press.includes(":") ? press.split(":") : ["treeitem", press];
-    return [`click role:${role} label:"${name}"`, "wait 900"];
-  })],
+  gpui: [
+    "click label:Files",
+    "wait 800",
+    ...presses.flatMap((press) => {
+      const [role, name] = press.includes(":") ? press.split(":") : ["treeitem", press];
+      return [`click role:${role} label:"${name}"`, "wait 900"];
+    }),
+  ],
   web: async (page) => {
     await page.locator('[data-tab="files"]').click();
     await page.waitForTimeout(800);

@@ -182,10 +182,9 @@ test("an EPUB uses its spine and local narration without fetching external resou
     "Book/contents.opf": epub["Book/contents.opf"]
       .replace('id="first"', 'id="first" media-overlay="speech"')
       .replace("</manifest>", '<item id="speech" href="speech.smil"/></manifest>'),
-    "Book/chapters/first.xhtml": epub["Book/chapters/first.xhtml"].replace("<p>", '<p id="one">').replace(
-      "https://example.invalid",
-      outside.url,
-    ),
+    "Book/chapters/first.xhtml": epub["Book/chapters/first.xhtml"]
+      .replace("<p>", '<p id="one">')
+      .replace("https://example.invalid", outside.url),
     "Book/speech.smil":
       '<smil><body><par><text src="chapters/first.xhtml#one"/><audio src="media/voice.wav" clipBegin="0" clipEnd="0.9s"/></par></body></smil>',
     "Book/media/voice.wav": silentWave(),

@@ -27,7 +27,8 @@ export async function drawn(page: Page, text: string) {
 }
 
 /** Two fingers on the trackpad at a point: 0.25 is a quarter larger. */
-export const pinch = (page: Page, x: number, y: number, by: number) => native(page).request("pinch", { at: [x, y, by] });
+export const pinch = (page: Page, x: number, y: number, by: number) =>
+  native(page).request("pinch", { at: [x, y, by] });
 
 /** The colors the window draws: red, green and blue at a point of it. */
 export async function painted(page: Page) {
@@ -52,7 +53,7 @@ export async function painted(page: Page) {
 function decode(file: Buffer) {
   let [width, height, channels] = [0, 0, 0];
   const parts: Buffer[] = [];
-  for (let at = 8; at < file.length; ) {
+  for (let at = 8; at < file.length;) {
     const length = file.readUInt32BE(at);
     const kind = file.toString("latin1", at + 4, at + 8);
     const data = file.subarray(at + 8, at + 8 + length);

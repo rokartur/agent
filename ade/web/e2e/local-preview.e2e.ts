@@ -221,7 +221,11 @@ test("a repaired sound file loads, stays paused and keeps its position on unrela
   writeFileSync(join(cwd, "audio.wav"), silentWave());
   await expect.poll(() => previews(app.page)).toEqual(["audio.wav"]);
   const audio = <T>(script: string) =>
-    inPreview<T>(app.page, "audio.wav", `(() => { const node = document.querySelector("audio[controls]"); ${script} })()`);
+    inPreview<T>(
+      app.page,
+      "audio.wav",
+      `(() => { const node = document.querySelector("audio[controls]"); ${script} })()`,
+    );
   await expect.poll(() => audio("return node.getClientRects().length")).toBe(1);
   await expect.poll(() => audio("return node.duration")).toBe(1);
   const reveal = files.getByRole("button", { name: "Show file explorer" });

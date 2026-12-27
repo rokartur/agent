@@ -49,7 +49,11 @@ test("a local PDF renders, finds distant pages, zooms and returns without loadin
   await expect(files.getByRole("button", { name: "Previous page" })).toBeDisabled();
   await files.getByRole("button", { name: "Next page" }).click();
   await expect(files).toContainText("2 / 80 pages");
-  const width = () => pdf.getByRole("img", { name: "Page 2", exact: true }).boundingBox().then((box) => box!.width);
+  const width = () =>
+    pdf
+      .getByRole("img", { name: "Page 2", exact: true })
+      .boundingBox()
+      .then((box) => box!.width);
   const fit = await width();
   await files.getByRole("button", { name: "Zoom in" }).click();
   await expect.poll(width).toBeGreaterThan(fit);
@@ -91,9 +95,7 @@ test("a local PDF renders, finds distant pages, zooms and returns without loadin
 });
 
 test("pinching a PDF keeps the same point on the page and leaves the application zoom alone", async ({ launch }) => {
-  const { app, files, external } = await setup(launch, (path, address) =>
-    writeFileSync(path, sample(80, address)),
-  );
+  const { app, files, external } = await setup(launch, (path, address) => writeFileSync(path, sample(80, address)));
   const viewport = files.getByRole("region", { name: "paper.pdf" });
   const page = viewport.getByRole("img", { name: "Page 1", exact: true });
   const control = files.getByRole("button", { name: "Zoom in" });
