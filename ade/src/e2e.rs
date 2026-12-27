@@ -7,12 +7,13 @@ mod commands;
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ade_host::shell::task;
 use gpui_kit::driver::Session;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, App, ClipboardItem, Global, Keystroke, Modifiers, Window};
+use gpui_kit::{AnyWindowHandle, App, ClipboardItem, Global, Keystroke, Modifiers, ModifiersChangedEvent, PlatformInput, Window};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -23,6 +24,9 @@ use crate::host;
 const PORT: &str = "ADE_E2E_LISTEN";
 
 type Answer = std::sync::mpsc::Sender<Value>;
+
+/// Whether a test holds a key that is no modifier: the system does not know of it.
+pub static HOLDING: AtomicBool = AtomicBool::new(false);
 
 /// The pointer and the clicks of each window.
 #[derive(Default)]
@@ -100,6 +104,19 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
                 window.render_frame(cx);
                 Value::Null
             }));
+        }
+        Some("modifiers") => {
+            let held = |name: &str| request["held"].as_array().is_some_and(|held| held.iter().any(|one| one == name));
+            let modifiers = Modifiers { control: held("ctrl"), alt: held("alt"), shift: held("shift"), platform: held("cmd") || held("win"), function: false };
+            reply(in_window(&label, cx, |window, cx| {
+                let capslock = window.capslock();
+                window.dispatch_event(PlatformInput::ModifiersChanged(ModifiersChangedEvent { modifiers, capslock }), cx);
+                Value::Null
+            }));
+        }
+        Some("holding") => {
+            HOLDING.store(request["key"] == true, Ordering::Relaxed);
+            reply(Ok(Value::Null));
         }
         Some("focus") => {
             let node = request["node"].as_u64().unwrap_or(u64::MAX) as usize;

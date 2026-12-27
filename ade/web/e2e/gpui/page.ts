@@ -40,6 +40,13 @@ const KEYS: Record<string, string> = {
   " ": "space",
   esc: "escape",
   return: "enter",
+  comma: ",",
+  period: ".",
+  slash: "/",
+  equal: "=",
+  minus: "-",
+  numpadadd: "+",
+  numpadsubtract: "-",
 };
 const MODIFIERS: Record<string, string> = {
   control: "ctrl",
@@ -74,7 +81,16 @@ export class Keyboard {
 
   constructor(private readonly page: Page) {}
 
+  /** The modifiers that are down now, as the app hears of each change. */
+  private modifiers() {
+    return this.page.request("modifiers", { held: this.mods });
+  }
+
   async press(key: string, options: { delay?: number } = {}) {
+    if (MODIFIERS[key.toLowerCase()]) {
+      await this.down(key);
+      return this.up(key);
+    }
     const stroke = keystroke(key);
     const held = [...this.held].filter((modifier) => !stroke.split("-").slice(0, -1).includes(modifier));
     await this.page.input(`key ${[...held, stroke].join("-")}`);
@@ -94,12 +110,20 @@ export class Keyboard {
 
   async down(key: string) {
     const modifier = MODIFIERS[key.toLowerCase()];
-    if (modifier) this.held.add(modifier);
-    else await this.press(key);
+    if (modifier) {
+      this.held.add(modifier);
+      await this.modifiers();
+      return;
+    }
+    await this.page.request("holding", { key: true });
+    await this.press(key);
   }
 
   async up(key: string) {
-    this.held.delete(MODIFIERS[key.toLowerCase()]);
+    const modifier = MODIFIERS[key.toLowerCase()];
+    if (!modifier) return void (await this.page.request("holding", { key: false }));
+    this.held.delete(modifier);
+    await this.modifiers();
   }
 
   get mods() {
