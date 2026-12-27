@@ -343,6 +343,7 @@ impl Transcript {
         let rows = conversation.rows();
         let preferences = prefs::get(cx);
         let turn = rows.last().filter(|row| row.open_footer().is_some()).map(|row| row.id);
+        let at_last_prompt = preferences.open_at_last_prompt;
         self.streaming = self.streaming.follow(turn, preferences.response_streaming_mode);
         self.folded = if self.tool_calls == ToolCalls::Zen {
             HashSet::new()
@@ -378,7 +379,7 @@ impl Transcript {
 
         if !self.opened && !rows.is_empty() {
             self.opened = true;
-            if preferences.open_at_last_prompt
+            if at_last_prompt
                 && let Some(at) = shown::opening_row(rows)
             {
                 self.list.scroll_to(ListOffset { item_ix: at, offset_in_item: px(0.) });
@@ -400,7 +401,7 @@ impl Transcript {
             {
                 self.behind = false;
                 // A replay opens the thread anew: at its end, or at its last prompt.
-                if prompt >= replayed || preferences.open_at_last_prompt {
+                if prompt >= replayed || at_last_prompt {
                     self.hold(prompt);
                 } else {
                     self.anchor = None;
