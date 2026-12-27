@@ -140,14 +140,17 @@ pub(crate) fn round_half_toward_zero_f64(value: f64) -> f64 {
 #[inline]
 pub(crate) fn round_to_device_pixel(logical: f32, scale_factor: f32) -> f32 {
     // Agent's change: from the layout's own unit, so a half stays one whatever sums led to it.
-    round_half_toward_zero(layout_unit(logical, scale_factor))
+    round_half_toward_zero((logical * scale_factor * 64.).round() / 64.)
 }
 
-/// Agent's change: a length keeps its fraction of a device pixel, to 1/64 as Blink's do. Upstream rounds every length
+/// Agent's change: a length keeps its fraction of a device pixel, cut to 1/64 as Blink's do. Upstream rounds every length
 /// before layout, so rows of boxes drifted from the browser's.
 #[inline]
 pub(crate) fn layout_unit(logical: f32, scale_factor: f32) -> f32 {
-    (logical * scale_factor * 64.).round() / 64.
+    let units = logical * scale_factor * 64.;
+    // What only the arithmetic left under a whole unit is that unit.
+    let near = units.round();
+    if (units - near).abs() < 0.02 { near / 64. } else { units.trunc() / 64. }
 }
 
 #[inline]
