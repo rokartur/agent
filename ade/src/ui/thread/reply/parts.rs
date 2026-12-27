@@ -197,6 +197,7 @@ pub fn pane(id: &'static str, wide: bool, focus: &FocusHandle, handle: &ScrollHa
     let (focused, scrolled) = (focus.clone(), handle.clone());
     let area = div()
         .id(id)
+        .data("tag", "pre")
         .track_focus(&focus.clone().tab_stop(true))
         .min_h_0()
         .flex_shrink(1.)

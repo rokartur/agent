@@ -130,13 +130,8 @@ impl Picker {
         self.prefix.state.update(cx, |state, cx| state.set_placeholder(options.branch_prefix.clone(), window, cx));
         self.choice = Some(choice);
         self.replan(cx);
-        if self.intent == Intent::Base {
-            // The dialog takes the focus first, then the list of branches in it.
-            cx.on_next_frame(window, |picker, _, cx| {
-                picker.choosing_base = true;
-                cx.notify();
-            });
-        }
+        // The list of branches is painted after the dialog it opens in, so it takes the focus last.
+        self.choosing_base = self.intent == Intent::Base;
     }
 
     fn change(&mut self, edit: impl FnOnce(&mut Choice), cx: &mut Context<Picker>) {

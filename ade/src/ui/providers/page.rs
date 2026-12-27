@@ -735,6 +735,7 @@ impl Providers {
             );
         let id = entry.id.clone();
         let pick = gpui_kit::base::Button::new(("provider", at))
+            .data("provider", entry.id.clone())
             .track_focus(&focus.clone().tab_stop(selected))
             .accessibility_label(entry.name.clone())
             .relative()
@@ -756,7 +757,6 @@ impl Providers {
         });
         div()
             .id(("provider row", at))
-            .data("provider", entry.id.clone())
             .role(Role::ListItem)
             .aria_selected(selected)
             .flex()
