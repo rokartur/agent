@@ -2,6 +2,7 @@
 mod font_face_info;
 mod font_fallbacks;
 mod font_features;
+mod covered;
 mod line;
 mod line_layout;
 mod line_wrapper;
@@ -9,6 +10,7 @@ mod line_wrapper;
 pub use font_face_info::*;
 pub use font_fallbacks::*;
 pub use font_features::*;
+pub use covered::FindCovered;
 pub use line::*;
 pub use line_layout::*;
 pub use line_wrapper::*;

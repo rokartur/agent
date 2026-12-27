@@ -12,6 +12,7 @@ mod i18n;
 mod live;
 mod look;
 mod pages;
+mod broadcast;
 mod prefs;
 mod query;
 mod recovery;

@@ -14,7 +14,14 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect as playwrightExpect, test as base, type Page } from "@playwright/test";
-import { connectApp, endpointFrom, reservePort, ownedBrowser, pageTargets, PortCollision } from "./app-cdp";
+import {
+  connectApp,
+  endpointFrom,
+  reservePort,
+  ownedBrowser,
+  pageTargets as cdpTargets,
+  PortCollision,
+} from "./app-cdp";
 import { App as NativeApp } from "./gpui/app";
 import { expect as nativeExpect } from "./gpui/expect";
 import { Page as NativePage } from "./gpui/page";
@@ -114,6 +121,9 @@ export const test = base.extend<{ launch: Launch }, { app: Page; home: string }>
 
 /** What each window showed as its app quit. A test quits its app on the way out, before Playwright counts it as failed. */
 const lastLooks = new WeakMap<Page, string>();
+
+/** The running native apps by the port each answers on. */
+const natives = new Map<number, NativePage>();
 
 async function look(page: Page, patience = 5_000) {
   if (page.isClosed()) return "The window had closed.";
@@ -303,6 +313,8 @@ async function launchNative(
     },
   );
   const page = new NativePage(app) as unknown as Page;
+  natives.set(port, page as unknown as NativePage);
+  child.once("exit", () => natives.delete(port));
   return {
     page,
     browser: { close: async () => app.close() } as unknown as Awaited<ReturnType<typeof connectApp>>["browser"],
@@ -534,7 +546,17 @@ function crc32(bytes: Buffer) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-export { pageTargets };
+export async function pageTargets(port: number): Promise<{ id: string; type: string; url: string }[]> {
+  const app = natives.get(port);
+  if (!app) return cdpTargets(port);
+  const windows = await app.windows();
+  return Promise.all(
+    windows.map(async (page) => {
+      const tab = [...(await page.tree()).within()].find((node) => node.raw.data?.["pop-out"])?.raw.data?.["pop-out"];
+      return { id: page.label, type: "page", url: tab ? `#/pop-out?${new URLSearchParams({ tab }).toString()}` : "#/" };
+    }),
+  );
+}
 
 /** CEF lists a new target before it navigates from about:blank. Wait for the requested tab and window count together. */
 export async function poppedTab(
@@ -560,6 +582,12 @@ export async function poppedTab(
 
 /** Playwright sees only the CEF windows that existed at connection time. Attach a second observer to the popup. */
 export async function withPopup(port: number, id: string, run: (page: Page) => Promise<void>, close = true) {
+  const app = natives.get(port);
+  if (app) {
+    await run(app.window(id) as unknown as Page);
+    if (close) await closeTarget(port, id);
+    return;
+  }
   const second = await chromium.connectOverCDP(ownedBrowser(port).endpoint);
   try {
     // The observer hears of a window's address after the browser does.
@@ -581,17 +609,23 @@ export async function withPopup(port: number, id: string, run: (page: Page) => P
 
 /** Closes a window the way its close button does. */
 export async function closeTarget(port: number, id: string) {
+  const app = natives.get(port);
+  if (app) return app.window(id).press();
   await ownedBrowser(port).session.send("Target.closeTarget", { targetId: id });
 }
 
 /** The pieces of text Broadcast mode paints over in a window. */
-export const maskedText = (page: Page) =>
-  page.evaluate(() => {
-    const ranges = (CSS as unknown as { highlights: Map<string, Iterable<AbstractRange>> }).highlights.get("broadcast");
-    return [...(ranges ?? [])].map((range) =>
-      (range.startContainer.nodeValue ?? "").slice(range.startOffset, range.endOffset),
-    );
-  });
+export const maskedText = (page: Page): Promise<string[]> =>
+  page instanceof NativePage
+    ? page.request<string[]>("covered")
+    : page.evaluate(() => {
+        const ranges = (CSS as unknown as { highlights: Map<string, Iterable<AbstractRange>> }).highlights.get(
+          "broadcast",
+        );
+        return [...(ranges ?? [])].map((range) =>
+          (range.startContainer.nodeValue ?? "").slice(range.startOffset, range.endOffset),
+        );
+      });
 
 /** Simulate a change from the Labs panel in another window of this disposable profile. */
 export async function enableThreadWindows(page: Page, enabled = true) {

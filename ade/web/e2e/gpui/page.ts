@@ -663,7 +663,16 @@ export class Page extends Queries {
     return this;
   }
 
-  /** The other windows of the app. */
+  window(label: string) {
+    return new Page(this.app, label);
+  }
+
+  /** What the window's close button does. */
+  async press() {
+    await this.request("close");
+  }
+
+  /** The windows of the app, the main one first. */
   async windows() {
     return (await this.app.request<string[]>("windows")).map((label) => new Page(this.app, label));
   }
