@@ -4,8 +4,8 @@ mod identity;
 mod layout;
 mod menus;
 mod model;
-mod prefs;
-mod snooze;
+pub mod prefs;
+pub mod snooze;
 
 use std::rc::Rc;
 

@@ -118,6 +118,11 @@ pub fn install(settings: ade_core::store::Language, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// What the language row shows as chosen: "system" or a locale code.
+pub fn chosen(cx: &App) -> String {
+    cx.try_global::<Language>().map_or_else(|| DEFAULT.into(), |language| language.chosen.clone())
+}
+
 /// The system's languages, most preferred first.
 #[cfg(target_os = "macos")]
 fn system_languages() -> Vec<String> {

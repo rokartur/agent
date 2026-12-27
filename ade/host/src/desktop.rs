@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use crate::shell::{AppHandle, Edit, Request, State, Window, WindowAct};
 
 use crate::os::{self, Opened};
-use cli_command::CliCommandState;
+pub use cli_command::CliCommandState;
 use control::{ControlReply, ControlRequest};
 use frontend::{Candidate, Frontend, FrontendState, Selection};
 use menu::{Action, Platform};

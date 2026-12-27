@@ -11,15 +11,18 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::motion::{Transition, transition};
 use gpui_kit::base::{self, ElementExt as _, Placement};
+use gpui_kit::component::input::{InputEvent, MoveDown, MoveUp};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Div, ElementId, FocusHandle, Global, Pixels, Role, ScrollHandle, SharedString, Stateful, Transformation, Window, WindowId, div, percentage, px,
+    AnyElement, App, Bounds, Div, ElementId, Entity, FocusHandle, Global, Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Transformation, Window, WindowId, div, percentage, px,
 };
 
 use super::policy;
 use crate::i18n::tr;
 use crate::look::{fade, look, mix_srgb, radius, shadow, text};
+use crate::query::{self, Held};
 use crate::ui::icons::icon;
+use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::kit::{focus_ring, focus_visible, motion, part};
@@ -342,6 +345,7 @@ pub struct Row {
     reset: Option<Reset>,
     inheritance: Option<AnyElement>,
     quiet: bool,
+    beside: bool,
     control: Option<AnyElement>,
     children: Vec<AnyElement>,
 }
@@ -350,7 +354,7 @@ impl Row {
     /// A row nothing links to.
     pub fn new(title: impl Into<SharedString>) -> Row {
         let title = title.into();
-        Row { id: title.clone(), linked: false, title, description: None, status: None, managed: false, reset: None, inheritance: None, quiet: false, control: None, children: Vec::new() }
+        Row { id: title.clone(), linked: false, title, description: None, status: None, managed: false, reset: None, inheritance: None, quiet: false, beside: false, control: None, children: Vec::new() }
     }
 
     /// The name a link and the search have for it.
@@ -388,6 +392,12 @@ impl Row {
         self
     }
 
+    /// Keeps the control beside the text on a narrow page too, as the sidebar's rows do.
+    pub fn beside(mut self) -> Row {
+        self.beside = true;
+        self
+    }
+
     pub fn control(mut self, control: impl IntoElement) -> Row {
         self.control = Some(control.into_any_element());
         self
@@ -407,7 +417,8 @@ pub fn described(line: impl IntoElement, cx: &App) -> Div {
 
 impl RenderOnce for Row {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let frame = Frame::of(window, cx);
+        let mut frame = Frame::of(window, cx);
+        frame.beside |= self.beside;
         let muted = look(cx).text_muted;
         let focus = window.use_keyed_state(ElementId::Name(format!("{} focus", self.id).into()), cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let hover: SharedString = format!("settings row {}", self.id).into();
@@ -466,11 +477,140 @@ pub fn press(id: impl Into<ElementId>, name: impl Into<SharedString>, corners: P
 /// A 20 px icon button with its name as a tooltip.
 pub fn micro(id: impl Into<ElementId>, glyph: &str, label: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> base::Button {
     let label = label.into();
-    let button = press(id, label.clone(), radius::SM, 1., window, cx);
+    let button = glyph_button(id, glyph, 12., label.clone(), window, cx);
+    Tooltip::text(label).on(button)
+}
+
+/// A 20 px button with a glyph of `size` on it.
+pub fn glyph_button(id: impl Into<ElementId>, glyph: &str, size: f32, label: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> base::Button {
+    let button = press(id, label, radius::SM, 1., window, cx);
     let look = look(cx);
     let (over, strong) = (look.surface_muted, look.foreground);
-    let button = button.size(px(20.)).flex_none().text_color(look.text_muted).hover(move |style| style.bg(over).text_color(strong)).child(icon(glyph, 12.));
-    Tooltip::text(label).on(button)
+    button.size(px(20.)).flex_none().text_color(look.text_muted).hover(move |style| style.bg(over).text_color(strong)).child(icon(glyph, size))
+}
+
+/// Small words that do something, with an icon before them.
+pub fn text_button(id: impl Into<ElementId>, glyph: &str, label: impl Into<SharedString>, disabled: bool, window: &mut Window, cx: &mut App) -> base::Button {
+    let label = label.into();
+    let button = press(id, label.clone(), radius::SM, 1., window, cx);
+    let (muted, strong) = (look(cx).text_muted, look(cx).foreground);
+    let button = text(button, 500, 12., 16.).gap(px(4.)).text_color(muted).disabled(disabled).child(icon(glyph, 14.)).child(label);
+    if disabled { button.opacity(0.5) } else { button.hover(move |style| style.text_color(strong)) }
+}
+
+/// The padding of a block that stands in a group as a row does.
+pub fn block(window: &Window, cx: &mut App) -> Div {
+    let frame = Frame::of(window, cx);
+    div().flex().flex_col().min_w_0().px(px(frame.inset)).py(px(12.))
+}
+
+/// A change on its way: its controls wait, and what went wrong stays until the next one.
+#[derive(Default)]
+pub struct Work {
+    pub busy: bool,
+    pub error: SharedString,
+}
+
+impl Work {
+    pub fn of(id: &'static str, window: &mut Window, cx: &mut App) -> Entity<Work> {
+        window.use_keyed_state(id, cx, |_, _| Work::default())
+    }
+
+    /// Waits for `change`, unless another one is on its way; `done` gets what it answered.
+    pub fn run<T: 'static>(work: &Entity<Work>, change: impl FnOnce(&mut App) -> Task<Result<T, String>>, done: impl FnOnce(T, &mut App) + 'static, cx: &mut App) {
+        if work.read(cx).busy {
+            return;
+        }
+        work.update(cx, |work, cx| {
+            *work = Work { busy: true, error: SharedString::default() };
+            cx.notify();
+        });
+        let (work, change) = (work.clone(), change(cx));
+        cx.spawn(async move |cx| {
+            let answer = change.await;
+            cx.update(|cx| {
+                let error = match answer {
+                    Ok(answer) => {
+                        done(answer, cx);
+                        String::new()
+                    }
+                    Err(error) => error,
+                };
+                work.update(cx, |work, cx| {
+                    *work = Work { busy: false, error: error.into() };
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
+    pub fn problem(&self, cx: &App) -> Option<AnyElement> {
+        (!self.error.is_empty()).then(|| problem(self.error.clone(), cx).into_any_element())
+    }
+}
+
+/// Draws the page again whenever the answer changes, for as long as the caller is drawn.
+pub fn follow<T: 'static>(held: &Held<T>, window: &mut Window, cx: &mut App) {
+    let query = held.clone();
+    window.use_keyed_state(("follows", held.entity_id()), cx, move |_, cx| {
+        let changes = query::watch(&query, cx);
+        (query, changes)
+    });
+}
+
+/// A number field as the web's: a value outside `range` is not taken, and leaving the field shows what is kept.
+pub fn number_field(id: &'static str, name: SharedString, value: i64, range: std::ops::RangeInclusive<i64>, change: impl Fn(i64, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
+    struct Number {
+        input: Entity<InputState>,
+        value: i64,
+        range: std::ops::RangeInclusive<i64>,
+        change: Rc<dyn Fn(i64, &mut Window, &mut App)>,
+        _typed: Subscription,
+    }
+    let change: Rc<dyn Fn(i64, &mut Window, &mut App)> = Rc::new(change);
+    let kept = window.use_keyed_state(id, cx, |window, cx| {
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(value.to_string()));
+        let typed = cx.subscribe_in(&input, window, |this: &mut Number, input, event: &InputEvent, window, cx| match event {
+            InputEvent::Change => {
+                let typed = input.read(cx).value().trim().parse::<f64>().ok().map(|typed| typed.round() as i64);
+                if let Some(typed) = typed.filter(|typed| this.range.contains(typed) && *typed != this.value) {
+                    this.value = typed;
+                    let change = this.change.clone();
+                    window.defer(cx, move |window, cx| change(typed, window, cx));
+                }
+            }
+            InputEvent::Blur => {
+                let value = this.value.to_string();
+                input.update(cx, |input, cx| input.set_value(value, window, cx));
+            }
+            _ => {}
+        });
+        Number { input, value, range: range.clone(), change: change.clone(), _typed: typed }
+    });
+    let input = kept.read(cx).input.clone();
+    if kept.read(cx).value != value {
+        input.update(cx, |input, cx| input.set_value(value.to_string(), window, cx));
+    }
+    kept.update(cx, |kept, _| (kept.value, kept.range, kept.change) = (value, range, change));
+    let step = move |by: i64| {
+        let kept = kept.clone();
+        move |window: &mut Window, cx: &mut App| {
+            let (next, change) = (kept.read(cx).value + by, kept.read(cx).change.clone());
+            if kept.read(cx).range.contains(&next) {
+                change(next, window, cx);
+            }
+        }
+    };
+    let (up, down) = (step(1), step(-1));
+    let border = look(cx).border;
+    div()
+        .w(px(80.))
+        .flex_none()
+        .on_action(move |_: &MoveUp, window, cx| up(window, cx))
+        .on_action(move |_: &MoveDown, window, cx| down(window, cx))
+        .child(Input::new(&input, name).w_full().px(px(8.)).rounded(radius::LG).border_color(border).bg(gpui_kit::transparent_black()))
+        .into_any_element()
 }
 
 /// Words underlined like a link, that do something here.
@@ -535,6 +675,41 @@ pub fn advanced(targets: &[SharedString], rows: impl FnOnce(&mut Window, &mut Ap
     let line = hairline(cx);
     let rows = if shown { rows(window, cx) } else { Vec::new() };
     div().child(button).when(shown, |fold| fold.child(div().border_t_1().border_color(line).child(ruled(rows, cx)))).into_any_element()
+}
+
+/// A text field that keeps what `take` accepts, when it is left or Enter is pressed; anything else goes back.
+pub fn text_field(id: &'static str, name: SharedString, value: SharedString, width: f32, take: impl Fn(&str, &mut Window, &mut App) -> bool + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
+    struct Typed {
+        input: Entity<InputState>,
+        value: SharedString,
+        take: Rc<dyn Fn(&str, &mut Window, &mut App) -> bool>,
+        _typed: Subscription,
+    }
+    let take: Rc<dyn Fn(&str, &mut Window, &mut App) -> bool> = Rc::new(take);
+    let kept = window.use_keyed_state(id, cx, |window, cx| {
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(value.clone()));
+        let typed = cx.subscribe_in(&input, window, |this: &mut Typed, input, event: &InputEvent, window, cx| {
+            if !matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                return;
+            }
+            let (typed, value, take, input) = (input.read(cx).value(), this.value.clone(), this.take.clone(), input.clone());
+            if typed != value {
+                window.defer(cx, move |window, cx| {
+                    if !take(&typed, window, cx) {
+                        input.update(cx, |input, cx| input.set_value(value, window, cx));
+                    }
+                });
+            }
+        });
+        Typed { input, value: value.clone(), take: take.clone(), _typed: typed }
+    });
+    let input = kept.read(cx).input.clone();
+    if kept.read(cx).value != value {
+        input.update(cx, |input, cx| input.set_value(value.clone(), window, cx));
+    }
+    kept.update(cx, |kept, _| (kept.value, kept.take) = (value, take));
+    let border = look(cx).border;
+    div().w(px(width)).flex_none().child(Input::new(&input, name).w_full().px(px(8.)).rounded(radius::LG).border_color(border).bg(gpui_kit::transparent_black())).into_any_element()
 }
 
 /// A section another area draws whole.
