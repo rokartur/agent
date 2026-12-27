@@ -1230,6 +1230,7 @@ impl Thread {
         let project = crate::ui::kit::tooltip::tip(project, info.folder.clone().into());
         div()
             .id("welcome")
+            .data("class", "welcome")
             .flex()
             .flex_col()
             .items_center()
@@ -1619,7 +1620,7 @@ impl Render for Thread {
         }
         let backdrop = blank.then(|| backdrop::behind(column, inset, window, cx)).flatten();
         let ends = (tall - px(340.)).clamp(px(0.), px(100.));
-        let body = div().data("empty", blank).relative().size_full().pr(inset).flex().flex_col().when(blank, |body| body.justify_center().pb(ends)).children(backdrop).children(top).child(transcript).children(under);
+        let body = div().data("class", "chat-body").data("empty", blank).relative().size_full().pr(inset).flex().flex_col().when(blank, |body| body.justify_center().pb(ends)).children(backdrop).children(top).child(transcript).children(under);
         ground.child(self.measure(cx)).child(elements::hook(body, Hook::Chat, cx)).children(self.composer.as_ref().map(|_| crate::ui::composer::parts::drop_zone(&self.id, cx)))
     }
 }
