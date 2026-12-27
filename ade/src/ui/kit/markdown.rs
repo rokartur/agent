@@ -17,18 +17,19 @@ use std::sync::Arc;
 use base64::Engine as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, FontWeight, GlobalElementId, Hsla, Image, ImageFormat, ImageSource, InspectorElementId, LayoutId, Pixels, SharedString, Style, Window, canvas, div, img, px, relative, size,
+    AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, FontWeight, GlobalElementId, Hsla, Image, ImageFormat, ImageSource, InspectorElementId, LayoutId, Pixels, SharedString, Style,
+    Window, canvas, div, img, px, relative, size,
 };
 
-pub use flow::{OnLink, Target};
 use flow::{Chip, Content, Part, Side, Type, flow};
+pub use flow::{OnLink, Target};
 use math::Formula;
-use parse::{Align, AlertKind, Block, Kind, Notes};
+use parse::{AlertKind, Align, Block, Kind, Notes};
 use segment::{Segment, segments};
 
 use super::code_viewer::{CodeViewer, transcript_mono};
-use super::typeset::{Even, above_and_below, baseline, snapped};
 use super::selectable::{self, selectable};
+use super::typeset::{Even, above_and_below, baseline, snapped};
 use crate::look::{duration, fade, look, radius, resting, text};
 use crate::ui::icons::icon;
 
@@ -321,7 +322,11 @@ impl Draw {
             Node::Heading { .. } if self.dress == Dress::Transcript && !at.first => 9.6,
             Node::Paragraph(_) if self.dress == Dress::Transcript && at.item && !at.tight => 10.4,
             Node::List(_) if at.item => {
-                if self.dress == Dress::Transcript { 10.4 } else { 6. }
+                if self.dress == Dress::Transcript {
+                    10.4
+                } else {
+                    6.
+                }
             }
             _ => 0.,
         }
@@ -434,7 +439,15 @@ impl Draw {
                             on_link(&target, event, window, cx);
                         }
                     });
-                div().id("anchor-place").flex_none().ml(px(8.)).mb(px((size * line - 16.) / 2.)).opacity(0.).group_hover("heading", |place| place.opacity(1.)).transition_colors(duration::STANDARD).child(anchor)
+                div()
+                    .id("anchor-place")
+                    .flex_none()
+                    .ml(px(8.))
+                    .mb(px((size * line - 16.) / 2.))
+                    .opacity(0.)
+                    .group_hover("heading", |place| place.opacity(1.))
+                    .transition_colors(duration::STANDARD)
+                    .child(anchor)
             }))
             .into_any_element()
     }
@@ -444,12 +457,24 @@ impl Draw {
         let tasks = !list.ordered && list.items.iter().any(|(checked, _)| checked.is_some());
         let inside = At { item: true, bullets: at.bullets + usize::from(!list.ordered), numbers: at.numbers + usize::from(list.ordered), first: false, tight: list.tight, left: at.left };
         // The kit takes a task list's marks and indent away; the transcript's own rules bring them back.
-        let indent = if answer { px(20.) } else if tasks { px(0.) } else { face.size * 1.3 };
+        let indent = if answer {
+            px(20.)
+        } else if tasks {
+            px(0.)
+        } else {
+            face.size * 1.3
+        };
         let inside = At { left: at.left + indent, ..inside };
         let color = if answer { face.color } else { look(cx).text_muted };
         let mut column = div().flex().flex_col().min_w_0().pl(indent);
         for (index, (checked, children)) in list.items.iter().enumerate() {
-            let over = if index == 0 { 0. } else if answer { 4. } else { 6. };
+            let over = if index == 0 {
+                0.
+            } else if answer {
+                4.
+            } else {
+                6.
+            };
             let first = children.first().map_or(0., |child| self.above(child, inside));
             let lead = if answer { first.max(over) } else { first + over };
             let mut item = div().relative().min_w_0().flex().flex_col().when(lead > 0., |item| item.pt(px(lead)));
@@ -627,7 +652,13 @@ impl Draw {
                 }
             })
             .child(match source {
-                Some(source) => img(source).max_h(px(384.)).max_w_full().object_fit(gpui_kit::ObjectFit::Contain).with_fallback(failure).with_loading(|| div().h(px(128.)).w(px(192.)).into_any_element()).into_any_element(),
+                Some(source) => img(source)
+                    .max_h(px(384.))
+                    .max_w_full()
+                    .object_fit(gpui_kit::ObjectFit::Contain)
+                    .with_fallback(failure)
+                    .with_loading(|| div().h(px(128.)).w(px(192.)).into_any_element())
+                    .into_any_element(),
                 None => failure(),
             });
         let caption = caption.map(|caption| flow(self.id(), Content::plain(&caption), Type { size: px(12.), line: px(16.), color: muted, ..self.body.clone() }, "\n"));
@@ -776,7 +807,17 @@ impl RenderOnce for Markdown {
                 line: px(22.75),
                 strong: 700.,
                 color: fade(look.foreground, 0.9),
-                chip: Chip { scale: 0.85, pad: 0.35, border: 1., radius: px(4.), back: fade(look.foreground, 0.1), color: Some(look.foreground), font: transcript_mono(), whole: true, ..plain.chip.clone() },
+                chip: Chip {
+                    scale: 0.85,
+                    pad: 0.35,
+                    border: 1.,
+                    radius: px(4.),
+                    back: fade(look.foreground, 0.1),
+                    color: Some(look.foreground),
+                    font: transcript_mono(),
+                    whole: true,
+                    ..plain.chip.clone()
+                },
                 anywhere: true,
                 ..plain
             },
@@ -841,7 +882,15 @@ impl Element for Lazy {
         (block.request_layout(window, cx), Some(block))
     }
 
-    fn prepaint(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, block: &mut Option<AnyElement>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        block: &mut Option<AnyElement>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
         let mut near = window.content_mask().bounds;
         near.origin.y -= NEAR;
         near.size.height += NEAR * 2.;

@@ -12,7 +12,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Role, ScrollStrategy, SharedString, Stateful, UniformListScrollHandle, Window, div, px, uniform_list};
+use gpui_kit::{
+    App, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Role, ScrollStrategy, SharedString, Stateful, UniformListScrollHandle, Window, div, px, uniform_list,
+};
 
 use super::file_glyph::file_glyph;
 use super::scroll_area::{Kind, Scrollbars};

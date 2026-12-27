@@ -19,12 +19,17 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, ListAlignment, ListOffset, ListState, Pixels, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, px};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, ListAlignment, ListOffset, ListState, Pixels, ScrollHandle, SharedString, Subscription, Task,
+    WeakEntity, Window, px,
+};
 
 use super::code_lines::{Press, Spot};
 use crate::highlight::Highlighted;
 use block::Block;
-pub use model::{Author, Column, DiffComment, DiffFile, File, Hunk, Lines, Match, Row, RowKind, Side, Status, Target, View, find, is_test_file, occurrences, parse_git_patch, parse_patch, plural, relocate};
+pub use model::{
+    Author, Column, DiffComment, DiffFile, File, Hunk, Lines, Match, Row, RowKind, Side, Status, Target, View, find, is_test_file, occurrences, parse_git_patch, parse_patch, plural, relocate,
+};
 use model::{Edge, Gap, files, gaps, target};
 
 /// Files with more changed lines than this wait for "Load diff".
@@ -111,7 +116,10 @@ pub enum Event {
     /// The file at the top of the list.
     File(SharedString),
     /// These changes were decided, or put back.
-    Decided { changes: Vec<SharedString>, decision: Option<Decision> },
+    Decided {
+        changes: Vec<SharedString>,
+        decision: Option<Decision>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -289,7 +297,11 @@ pub struct DiffReview {
 enum Goal {
     File(SharedString),
     Hunk(SharedString),
-    Line { block: SharedString, row: usize, center: bool },
+    Line {
+        block: SharedString,
+        row: usize,
+        center: bool,
+    },
     /// The change stays this far under the list's top.
     Keep(SharedString, Pixels),
 }
@@ -526,10 +538,13 @@ impl DiffReview {
         let file = self.files[at].clone();
         let id: SharedString = format!("{}:{name}", file.id).into();
         let (split, this) = (self.layout == View::Split, self.this.clone());
-        self.blocks.entry(id.clone()).or_insert_with(|| {
-            let rows = file.unchanged(gap, from, count);
-            Rc::new(Block::of_gap(this, id, file, at, rows, split))
-        }).clone()
+        self.blocks
+            .entry(id.clone())
+            .or_insert_with(|| {
+                let rows = file.unchanged(gap, from, count);
+                Rc::new(Block::of_gap(this, id, file, at, rows, split))
+            })
+            .clone()
     }
 
     fn build(&mut self) -> Vec<Item> {
@@ -715,7 +730,13 @@ impl DiffReview {
                 if !seen {
                     self.list.scroll_to(ListOffset { item_ix, offset_in_item: into });
                     let below = place.is_some_and(|place| place > view.top());
-                    let room = if center { (view.size.height - draw::LINE) / 2. } else if below { view.size.height - draw::LINE } else { px(80.) };
+                    let room = if center {
+                        (view.size.height - draw::LINE) / 2.
+                    } else if below {
+                        view.size.height - draw::LINE
+                    } else {
+                        px(80.)
+                    };
                     self.list.scroll_by(-room);
                 }
             }

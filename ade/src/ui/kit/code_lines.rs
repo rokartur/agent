@@ -8,14 +8,14 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, ContentMask, CursorStyle, Element, ElementId, Font, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ShapedLine, SharedString, Size, Style, StyledText, TextAlign, TextRun, TextStyleRefinement, WhiteSpace, Window, fill,
-    outline, point, px, size,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, CursorStyle, Element, ElementId, Font, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Pixels, Point, ShapedLine, SharedString, Size, Style, StyledText, TextAlign, TextRun, TextStyleRefinement, WhiteSpace, Window, fill, outline, point, px, size,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::look::look;
-use crate::ui::kit::typeset::{above_and_below, baseline, breaks, snapped};
 use crate::ui::kit::selectable::{self, Ends, Instead, Place, TAB, untabbed};
+use crate::ui::kit::typeset::{above_and_below, baseline, breaks, snapped};
 
 /// How one side of a row looks.
 #[derive(Default)]
@@ -494,7 +494,7 @@ impl Element for CodeLines {
             if side.side + 1 < metrics.sides {
                 window.paint_quad(fill(Bounds::new(point(bounds.right() - px(1.), bounds.top()), size(px(1.), bounds.size.height)), metrics.rule));
             }
-            let clip = (metrics.sides > 1).then(|| ContentMask { bounds });
+            let clip = (metrics.sides > 1).then_some(ContentMask { bounds });
             window.with_content_mask(clip, |window| {
                 for part in &mut side.parts {
                     for (bounds, color, radius) in &part.marks {
@@ -558,7 +558,9 @@ impl CodeLines {
         let (places_down, gutters, down) = (places.clone(), gutters.clone(), press.clone());
         // Before the text's own handler, which would start to select it.
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if phase.capture() && event.button == MouseButton::Left && gutters.iter().any(|gutter| gutter.is_hovered(window))
+            if phase.capture()
+                && event.button == MouseButton::Left
+                && gutters.iter().any(|gutter| gutter.is_hovered(window))
                 && let Some((row, side)) = at(&places_down, event.position)
             {
                 down(Press::Down { shift: event.modifiers.shift }, row, side, window, cx);
@@ -744,10 +746,12 @@ mod tests {
             });
             cx.run_until_parked();
             rows.0.set(0);
-            window.update(cx, |_, window, cx| {
-                cx.notify();
-                window.refresh();
-            }).unwrap();
+            window
+                .update(cx, |_, window, cx| {
+                    cx.notify();
+                    window.refresh();
+                })
+                .unwrap();
             cx.run_until_parked();
             let asked = rows.0.get();
             assert!((25..=60).contains(&asked), "{asked} rows for a window 25 rows high");

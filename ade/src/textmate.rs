@@ -26,7 +26,8 @@ static THEMES: LazyLock<[Theme; 2]> = LazyLock::new(|| [Theme::new(&INDEX.0["the
 /// Parsed grammars stay for the app's life: every grammar that embeds one shares it.
 static GRAMMARS: Mutex<Option<HashMap<&'static str, &'static Value>>> = Mutex::new(None);
 
-static ENGINES: Mutex<Option<HashMap<&'static str, Arc<Mutex<Engine>>>>> = Mutex::new(None);
+type Engines = HashMap<&'static str, Arc<Mutex<Engine>>>;
+static ENGINES: Mutex<Option<Engines>> = Mutex::new(None);
 
 fn unpack(bytes: &[u8]) -> Value {
     let mut json = String::new();
@@ -274,13 +275,16 @@ struct Expression {
 struct Repository {
     own: &'static Value,
     base: &'static Value,
-    local: Option<Arc<(&'static Value, Option<Arc<Self>>)>>,
+    local: Option<Arc<Nested>>,
 }
+
+/// The rules, and where they stand.
+type Nested = (&'static Value, Repository);
 
 impl Repository {
     fn get(&self, name: &str) -> Option<&'static Value> {
         match &self.local {
-            Some(local) => local.0.get(name).or_else(|| local.1.as_ref()?.get(name)),
+            Some(local) => local.0.get(name).or_else(|| local.1.get(name)),
             None => self.own.get("repository")?.get(name),
         }
     }
@@ -425,7 +429,7 @@ impl Engine {
             }
         } else {
             let nested = match desc.get("repository") {
-                Some(rules) if !is_grammar => Repository { local: Some(Arc::new((rules, Some(Arc::new(repository.clone()))))), ..repository.clone() },
+                Some(rules) if !is_grammar => Repository { local: Some(Arc::new((rules, repository.clone()))), ..repository.clone() },
                 _ => repository.clone(),
             };
             let (patterns, missing) = match (desc.get("patterns"), desc.get("include")) {

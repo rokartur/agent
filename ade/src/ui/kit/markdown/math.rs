@@ -13,8 +13,8 @@ use katex_native::{FONTS, Item, Layout, PathCommand};
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
 use crate::look::{look, radius};
-use crate::ui::kit::typeset::{above_and_below, baseline, snapped};
 use crate::ui::kit::selectable;
+use crate::ui::kit::typeset::{above_and_below, baseline, snapped};
 
 /// Marks a code span that holds TeX: the parser keeps a code span's text as it is.
 const MATH: char = '\u{E000}';
@@ -224,13 +224,12 @@ pub fn display(id: impl Into<gpui_kit::ElementId>, formula: &Formula, text: Pixe
     let (up, down) = formula.extent(text, window);
     let (own, color, width) = (formula.clone(), look.foreground, formula.width(text));
     let selection = look.selection;
-    let line = div().h(up + down).w(width).flex_none().mx_auto().child(
-        canvas(
-            move |bounds, _, _| (own, bounds),
-            move |_, (formula, bounds), window, cx| formula.paint(bounds.origin + point(px(0.), up), text, color, window, cx),
-        )
-        .size_full(),
-    );
+    let line = div()
+        .h(up + down)
+        .w(width)
+        .flex_none()
+        .mx_auto()
+        .child(canvas(move |bounds, _, _| (own, bounds), move |_, (formula, bounds), window, cx| formula.paint(bounds.origin + point(px(0.), up), text, color, window, cx)).size_full());
     let line = selectable::whole(formula.copied(), "\n\n", selection, line);
     // The web sets it as a paragraph with KaTeX's margin of one em over and under it.
     frame.id(id).overflow_x_scroll().py(px(8.) + text * 0.9).flex().child(line).role(gpui_kit::Role::Math).aria_label(formula.tex.clone()).into_any_element()
