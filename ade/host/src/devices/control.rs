@@ -1,5 +1,5 @@
 //! Drives one device: starting and stopping it, its screen, and touches, keys and buttons. Every command is typed:
-//! the page sends a gesture, and this module turns it into a fixed program call with checked numbers and ids.
+//! the window sends a gesture, and this module turns it into a fixed program call with checked numbers and ids.
 //!
 //! Android takes input through `adb shell input`. iOS Simulators have no input command of their own: taps and typing
 //! go through AXe (`axe`) or Facebook's idb (`idb`) when the host has one, and the screen is view only without.

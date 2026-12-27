@@ -109,11 +109,11 @@ pub trait Backend: Send + Sync + 'static {
     fn note(&self, key: &Key, kind: ade_core::wake::Kind, text: String) -> Result<(), String>;
     /// Starts a wake. Returns at once; the ticket tells how it went, once the turn ended or the session refused.
     fn wake(&self, key: &Key, text: String, ticket: Ticket);
-    /// Tells the page something changed. Informational only: no code listens to it to wake anyone.
+    /// Tells the window something changed. Informational only: no code listens to it to wake anyone.
     fn emit(&self, event: ForgeWatchEvent);
 }
 
-/// What the page can show of a watch that runs, shared with the registry.
+/// What the window can show of a watch that runs, shared with the registry.
 pub struct Shown {
     pub status: String,
     /// It ended and only has its last word to say.
@@ -275,7 +275,7 @@ impl Life {
                     self.refusals += 1;
                     self.send_at = now + self.timing.backoff(self.refusals);
                     if let (Some(ended), true) = (&self.ended, self.refusals >= GIVE_UP) {
-                        // The watch is over and the session cannot be told: the page says so, and the watch goes.
+                        // The watch is over and the session cannot be told: the window says so, and the watch goes.
                         self.said = format!("{ended} The session could not be told: {}", tidy(&error, 160));
                         self.queue.clear();
                         self.unsent = None;
@@ -289,7 +289,7 @@ impl Life {
         self.show();
     }
 
-    /// Takes what a read found: the session's part goes in the queue, the page hears all of it, and an end is noted.
+    /// Takes what a read found: the session's part goes in the queue, the window hears all of it, and an end is noted.
     fn take(&mut self, change: Step, backend: &dyn Backend) {
         let Step { told, noted, ended } = change;
         let reasons: Vec<String> = told.iter().chain(noted.iter()).map(|reason| reason.text.clone()).collect();
@@ -316,7 +316,7 @@ impl Life {
         if !ended.is_empty() {
             self.ended = Some(ended.clone());
         }
-        // The page reads the watches again when it hears the event, and finds what the event speaks of.
+        // The window reads the watches again when it hears the event, and finds what the event speaks of.
         self.show();
         backend.emit(ForgeWatchEvent { session: self.key.session.clone(), number: self.key.number, reasons, woke, ended });
     }
@@ -364,7 +364,7 @@ impl Life {
         }
     }
 
-    /// The user's choice no longer stands: the watch ends without a word to the session, and the page hears why.
+    /// The user's choice no longer stands: the watch ends without a word to the session, and the window hears why.
     fn revoke(&mut self, why: String, backend: &dyn Backend) -> Next {
         self.said = why.clone();
         backend.emit(ForgeWatchEvent { session: self.key.session.clone(), number: self.key.number, reasons: Vec::new(), woke: false, ended: why });

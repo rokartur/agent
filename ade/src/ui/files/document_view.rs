@@ -537,7 +537,7 @@ impl DocumentView {
                             .truncate()
                             .line_height(px(28.))
                             .child(words(value.replace('\n', " "), if column == first { "" } else { "\t" }));
-                        if value.is_empty() { cell.into_any_element() } else { crate::ui::kit::tooltip::tip(cell, SharedString::from(value)).into_any_element() }
+                        if value.is_empty() { cell.into_any_element() } else { crate::ui::kit::tooltip::title(cell, SharedString::from(value)).into_any_element() }
                     });
                     div()
                         .id(("row", index))
@@ -597,7 +597,7 @@ fn in_view(scroll: &ScrollHandle) -> impl IntoElement + use<> {
 
 /// A button of the rows over a document, 28 px wide.
 pub fn tool(id: &'static str, glyph: &'static str, label: SharedString, disabled: bool) -> Button {
-    Button::new(id).size_of(Size::Sm).variant(Variant::Ghost).size(px(28.)).min_h(px(28.)).flex_none().rounded(radius::LG).p_0().name(label.clone()).tooltip(label).disabled(disabled).icon(glyph, 14.)
+    Button::new(id).size_of(Size::Sm).variant(Variant::Ghost).size(px(28.)).min_h(px(28.)).flex_none().rounded(radius::LG).p_0().name(label.clone()).title(label).disabled(disabled).icon(glyph, 14.)
 }
 
 impl Preview for DocumentView {

@@ -9,7 +9,7 @@ use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
-use crate::ui::kit::tooltip::tip;
+use crate::ui::kit::tooltip::title;
 
 pub struct Download {
     session: String,
@@ -64,7 +64,7 @@ impl Download {
             .when(!saving, |button| button.hover(move |style| style.bg(over)))
             .on_click(move |_, _, cx| this.update(cx, |download, cx| download.save(path.clone(), cx)))
             .child(icon("arrow-down", 14.));
-        tip(button, label).into_any_element()
+        title(button, label).into_any_element()
     }
 }
 

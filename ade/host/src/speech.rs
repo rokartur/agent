@@ -11,7 +11,7 @@
 //! (speech/keys.rs, speech/sign_in.rs). Only a choice made in Settings does that, never the app's own choice of an
 //! engine, and a place that fails is an error that names it.
 //!
-//! The page starts a recording with `dictation_start` and gets its events on a channel, in order, ending with
+//! The window starts a recording with `dictation_start` and gets its events on a channel, in order, ending with
 //! `Stopped`. One recording runs at a time: a new start ends the one before it without a result.
 //!
 //! The settings page's Voice panel is the CLI's `/voice settings`: `voice_settings_set` writes the language and a
@@ -19,7 +19,7 @@
 //! remove the models (speech/models.rs). A model the CLI cannot run is kept in this app's own settings, so `/voice` goes
 //! on with the Whisper model it has.
 //!
-//! A reply is read aloud by the system's voices in the page, or here (speech/reading.rs): by a local voice
+//! A reply is read aloud by the system's voices in the window, or here (speech/reading.rs): by a local voice
 //! (speech/voices.rs, speech/speaker.rs) or by a cloud provider with the same keys.
 
 mod away;
@@ -126,7 +126,7 @@ pub enum DictationEvent {
         name: String,
         seconds: f32,
     },
-    /// `code` is one the page has a label for: `microphone-blocked`, `microphone-missing`, `microphone-failed`,
+    /// `code` is one the window has a label for: `microphone-blocked`, `microphone-missing`, `microphone-failed`,
     /// `speech-blocked`, `unavailable`, `start-failed`, `no-speech`, `transcription-failed`, `interrupted`; `cloud-failed` and
     /// `environment-failed` when the place the recording was for did not take it.
     Error {
@@ -174,7 +174,7 @@ pub struct VoiceStatus {
     pub models: Vec<models::VoiceModel>,
 }
 
-/// Why a recording did not start or did not end well: a code the page has a label for, and a sentence for the user.
+/// Why a recording did not start or did not end well: a code the window has a label for, and a sentence for the user.
 #[derive(Clone, Debug, PartialEq)]
 struct Failure {
     code: &'static str,
@@ -193,7 +193,7 @@ impl std::fmt::Display for Failure {
     }
 }
 
-/// Where a recording's events go: the page's channel in the app, a list in a test.
+/// Where a recording's events go: the window's channel in the app, a list in a test.
 #[derive(Clone)]
 struct Events(Arc<dyn Fn(DictationEvent) + Send + Sync>);
 
@@ -211,7 +211,7 @@ impl Events {
     }
 }
 
-/// What the page asks of a running recording.
+/// What the window asks of a running recording.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Control {
     /// End it and deliver its text or audio.
@@ -229,7 +229,7 @@ fn asked(control: &mpsc::Receiver<Control>, wait: Duration) -> Option<Control> {
     }
 }
 
-/// The WAV of the last audio recording, until the page takes it.
+/// The WAV of the last audio recording, until the window takes it.
 type Clip = Arc<Mutex<Option<Vec<u8>>>>;
 
 /// The running recording. Dropping it cancels it.
@@ -243,7 +243,7 @@ impl Drop for Active {
     }
 }
 
-/// What this device has for voice input, read when the page asks. Tests build their own.
+/// What this device has for voice input, read when the window asks. Tests build their own.
 #[derive(Clone, Debug, Default)]
 struct Setup {
     /// The words of `ADE_FAKE_DICTATION`. With them no microphone is opened and no other engine is looked at.
@@ -460,7 +460,7 @@ fn refused(engine: &VoiceEngine) -> bool {
     engine.reason.as_deref() == Some(SPEECH_DENIED)
 }
 
-/// Whether the page offers voice input: also after a refusal, so that pressing the button says what to allow.
+/// Whether the window offers voice input: also after a refusal, so that pressing the button says what to allow.
 fn offered(engines: &[VoiceEngine]) -> bool {
     engines.iter().any(|engine| engine.available || refused(engine))
 }
@@ -534,6 +534,7 @@ fn choose(setup: &Setup, options: &DictationOptions) -> Result<Engine, Failure> 
     })
 }
 
+#[derive(Default)]
 pub struct Speech {
     available: Mutex<Option<(bool, Instant)>>,
     active: Mutex<Option<Active>>,
@@ -568,20 +569,6 @@ impl Reach {
 }
 
 impl Speech {
-    pub fn new() -> Speech {
-        Speech {
-            available: Mutex::new(None),
-            active: Mutex::new(None),
-            clip: Clip::default(),
-            downloads: models::Downloads::default(),
-            models: whisper::runtime::Cache::default(),
-            listed: Arc::default(),
-            sign_ins: sign_in::SignIns::default(),
-            lending: Mutex::new(()),
-            reading: reading::Reading::default(),
-        }
-    }
-
     fn available_with(&self, now: Instant, probe: impl FnOnce() -> bool) -> bool {
         let mut cached = self.available.lock().unwrap();
         if let Some((available, read_at)) = *cached
@@ -1069,7 +1056,7 @@ mod tests {
 
     #[test]
     fn availability_is_asked_once_per_two_seconds() {
-        let speech = Speech::new();
+        let speech = Speech::default();
         let start = Instant::now();
         let calls = std::cell::Cell::new(0);
         let probe = || {
@@ -1354,7 +1341,7 @@ mod tests {
                 }),
             };
             let (events, seen) = recorded();
-            let speech = Speech::new();
+            let speech = Speech::default();
             speech.start(&setup, &DictationOptions { engine: Some("environment:a".into()), ..options(DictationMode::Transcribe) }, &reach, events).unwrap();
             assert_eq!(seen.recv_timeout(Duration::from_secs(20)).unwrap(), DictationEvent::Started { engine: "environment:a".into() });
             std::thread::sleep(Duration::from_millis(300));
@@ -1387,7 +1374,7 @@ mod tests {
 
     #[test]
     fn a_fake_recording_reports_words_then_the_text() {
-        let speech = Speech::new();
+        let speech = Speech::default();
         let (events, seen) = recorded();
         speech.start(&fake("fix the parser"), &options(DictationMode::Transcribe), &nowhere(), events).unwrap();
         wait_for(&seen, |event| matches!(event, DictationEvent::Partial { .. }));
@@ -1397,7 +1384,7 @@ mod tests {
 
     #[test]
     fn a_fake_recording_starts_with_started_a_level_and_all_but_the_last_word() {
-        let speech = Speech::new();
+        let speech = Speech::default();
         let (events, seen) = recorded();
         speech.start(&fake("fix the parser"), &options(DictationMode::Transcribe), &nowhere(), events).unwrap();
         let first: Vec<_> = (0..3).map(|_| seen.recv_timeout(Duration::from_secs(20)).unwrap()).collect();
@@ -1407,7 +1394,7 @@ mod tests {
 
     #[test]
     fn a_cancelled_recording_ends_without_a_result() {
-        let speech = Speech::new();
+        let speech = Speech::default();
         let (events, seen) = recorded();
         speech.start(&fake("fix the parser"), &options(DictationMode::Transcribe), &nowhere(), events).unwrap();
         wait_for(&seen, |event| matches!(event, DictationEvent::Partial { .. }));
@@ -1419,7 +1406,7 @@ mod tests {
 
     #[test]
     fn a_new_start_ends_the_recording_before_it() {
-        let speech = Speech::new();
+        let speech = Speech::default();
         let (first_events, first) = recorded();
         speech.start(&fake("one"), &options(DictationMode::Transcribe), &nowhere(), first_events).unwrap();
         wait_for(&first, |event| matches!(event, DictationEvent::Partial { .. }));
@@ -1433,7 +1420,7 @@ mod tests {
 
     #[test]
     fn a_fake_audio_recording_is_a_wav_the_page_takes_once() {
-        let speech = Speech::new();
+        let speech = Speech::default();
         let (events, seen) = recorded();
         speech.start(&fake("spoken words"), &options(DictationMode::Audio), &nowhere(), events).unwrap();
         wait_for(&seen, |event| matches!(event, DictationEvent::Started { .. }));
@@ -1450,7 +1437,7 @@ mod tests {
 
     #[test]
     fn the_fake_reaches_the_errors_the_page_shows() {
-        let speech = Speech::new();
+        let speech = Speech::default();
         let (events, seen) = recorded();
         speech.start(&fake(FAKE_SILENCE), &options(DictationMode::Transcribe), &nowhere(), events).unwrap();
         wait_for(&seen, |event| matches!(event, DictationEvent::Started { .. }));

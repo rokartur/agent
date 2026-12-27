@@ -150,3 +150,23 @@ fn escape_goes_to_the_program_of_a_sign_in_and_done_says_it_succeeded(cx: &mut T
     assert_eq!(closed.get(), Some(true));
     cx.update(|cx| assert!(program::find(&id.borrow(), cx).is_none()));
 }
+
+#[gpui_kit::test]
+fn output_that_cannot_be_read_back_is_said_and_the_shell_runs_on(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (handle, root) = window(cx);
+    let kept = root.path().join("terminal-tabs");
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(kept.join("s1-lost.log"), "before").unwrap();
+    std::fs::set_permissions(kept.join("s1-lost.log"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        let run = Prepared { cwd: "/".into(), command: script("echo ready; read line"), stop_on_settle: None, started: None };
+        prepare("s1-lost".into(), run, cx);
+        let start = Start { cwd: Some("/".into()), agent: None, keeps: true };
+        let shown = cx.new(|cx| Terminal::of("s1-lost".into(), start, None, None, window, cx));
+        shown.update(cx, |terminal, cx| terminal.show(true, window, cx));
+        dialog::Dialog::new(move |_, _, _| div().h(px(300.)).child(shown.clone())).open(window, cx);
+    })
+    .unwrap();
+    until(handle, cx, "the warning shows and the program runs", |window, cx| text_of("s1-lost", cx).contains("ready") && ui::kit::toast_stack::shows("toast-1", window, cx));
+}

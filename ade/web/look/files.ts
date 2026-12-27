@@ -78,7 +78,10 @@ async function folder(home: string) {
   seedIndex(home, [session(cwd, "t1", "Every kind of file", 1)]);
 }
 
-/** The tab after these presses: a row of the tree by its name, any other control as `role:name`. */
+/**
+ * The tab after these presses: a row of the tree by its name, any other control as `role:name`. `at:x,y` is a click there,
+ * `word:x,y` two, `keys:` a stroke and `type:` a text.
+ */
 const files = (...presses: string[]): Scene => ({
   seed: folder,
   size: [1400, 900],
@@ -89,16 +92,35 @@ const files = (...presses: string[]): Scene => ({
     await page.waitForTimeout(800);
     for (const press of presses) {
       const [role, name] = press.includes(":") ? press.split(":") : ["treeitem", press];
-      const found = page.getByRole(role as "button", { name });
-      await found.first().click();
+      if (role === "at") await page.mouse.click(...(name.split(",").map(Number) as [number, number]));
+      else if (role === "word") await page.mouse.dblclick(...(name.split(",").map(Number) as [number, number]));
+      else if (role === "keys") await page.keyboard.press(name);
+      else if (role === "type") await page.keyboard.type(name);
+      else await page.getByRole(role as "button", { name }).first().click();
       await page.waitForTimeout(900);
     }
   },
 });
 
+/** The caret at the start of the open file. */
+const CARET = ["at:900,150", "keys:ControlOrMeta+ArrowUp"];
+
 export const FILES: Record<string, Scene> = {
   files_tree: files("src"),
   files_editor: files("src", "main.ts"),
+  files_search: files("src", "main.ts", ...CARET, "keys:ControlOrMeta+f", "type:answer", "keys:Enter", "keys:Enter"),
+  files_line: files("src", "main.ts", ...CARET, "keys:ControlOrMeta+Alt+g"),
+  files_same: files("src", "main.ts", "word:1030,111"),
+  files_searches: files(
+    "src",
+    "main.ts",
+    "button:Hide file explorer",
+    ...CARET,
+    "keys:ControlOrMeta+f",
+    "type:RETURN",
+    "checkbox:match case",
+    "checkbox:by word",
+  ),
   files_markdown: files("README.md", "button:Show rendered Markdown"),
   files_table: files("table.csv"),
   files_log: files("big.log"),

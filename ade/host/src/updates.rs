@@ -3,9 +3,9 @@
 //! version stays aside until the new one starts, and comes back by itself when the new one does not (`install.rs`).
 //! From the same place the user updates the Agent CLI that `agent serve` runs (`cli.rs`).
 //!
-//! The steps run on threads of their own; each change of the state goes to the page as the `update-state` event, the
+//! The steps run on threads of their own; each change of the state goes to the window as the `update-state` event, the
 //! CLI update's as `update-cli`. Every command also returns the state, so a page that missed an event catches up. Each
-//! change counts the state's `revision` up, and the page keeps the highest it has seen: a command's answer that
+//! change counts the state's `revision` up, and the window keeps the highest it has seen: a command's answer that
 //! arrives after a newer event cannot take the newer state back.
 //!
 //! Every program a step runs is the system's own, by its absolute path, with nothing of the user's environment that
@@ -247,7 +247,7 @@ impl Updater {
         self.0.state.lock().unwrap().clone()
     }
 
-    /// Changes the state one revision on and tells the page. The notices may cross on their way; the revision orders them.
+    /// Changes the state one revision on and tells the window. The notices may cross on their way; the revision orders them.
     fn set(&self, change: impl FnOnce(&UpdateState) -> UpdateState) -> UpdateState {
         let next = {
             let mut state = self.0.state.lock().unwrap();
@@ -527,7 +527,7 @@ pub fn update_state(updater: State<'_, Updater>) -> UpdateState {
     updater.state()
 }
 
-/// The page calls this once it is on screen: the version runs, so an install's backup can go. Off the main thread,
+/// The window calls this once it is on screen: the version runs, so an install's backup can go. Off the main thread,
 /// since that removes a whole app.
 pub async fn update_confirm_launch(updater: State<'_, Updater>) -> Result<UpdateState, String> {
     let updater = updater.inner().clone();
@@ -572,7 +572,7 @@ pub async fn update_install(app: AppHandle, updater: State<'_, Updater>) -> Resu
     let running = updater.inner().clone();
     blocking(move || running.install()).await?;
     let state = updater.state();
-    // Lets the reply reach the page before the window goes.
+    // Lets the reply reach the window before it goes.
     let exiting = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(300));

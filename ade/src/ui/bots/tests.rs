@@ -110,10 +110,14 @@ impl Desk {
         cx.run_until_parked();
     }
 
-    fn shows(&self, id: impl Into<SharedString>, cx: &mut VisualTestContext) -> bool {
-        let id: SharedString = id.into();
+    /// Whether the frame drew an element of that id. `try_find` knows only what the kit registers.
+    fn shows(&self, id: &str, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, _| window.inspect(true));
         self.draw(cx);
-        cx.update(|window, _| window.try_find(id).is_some())
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.inspected().iter().any(|drawn| drawn.id.as_deref() == Some(id))
+        })
     }
 
     fn view(&self, cx: &mut VisualTestContext) -> Rc<View> {

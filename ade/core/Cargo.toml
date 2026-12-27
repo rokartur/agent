@@ -7,7 +7,7 @@ publish = false
 [features]
 # The fixtures the window's tests build on: a fake gh, a scratch repo with worktrees, a blocking executor.
 test-support = []
-# The TypeScript types of the event model, for the Tauri app's IPC contract.
+# The TypeScript types of the event model, for the phone page (ade/web).
 specta = ["dep:specta"]
 
 [dependencies]

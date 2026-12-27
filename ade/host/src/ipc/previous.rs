@@ -108,7 +108,7 @@ fn projection(previous: Value, earlier: &SessionMeta) -> Result<PreviousHistory,
 }
 
 /// Only ask the *current* connection about its own saved predecessor. Never run
-/// another process or accept a path, a source id or a history cutoff from the page.
+/// another process or accept a path, a source id or a history cutoff from the window.
 pub async fn previous_history(app: AppHandle, id: String) -> Result<PreviousHistory, String> {
     let store = app.state::<Mutex<Store>>();
     let (meta, launch, live) = prepare(&app, &id)?;

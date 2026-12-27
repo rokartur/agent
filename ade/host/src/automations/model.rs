@@ -1,5 +1,5 @@
-//! What the automations keep and show: scheduled tasks, their runs, webhook deliveries and the settings. The page
-//! reads these as JSON; `automations-ipc.ts` names the same fields.
+//! What the automations keep and show: scheduled tasks, their runs, webhook deliveries and the settings. The window
+//! reads these, and the phone page gets them as JSON; its `automations-ipc.ts` names the same fields.
 
 use serde::{Deserialize, Serialize};
 
@@ -183,7 +183,7 @@ pub struct Task {
     pub run_count: u64,
 }
 
-/// What the page sends to make or change a task.
+/// What the window sends to make or change a task.
 #[derive(Clone, Debug, Deserialize, specta::Type)]
 pub struct TaskDraft {
     /// None makes a task.

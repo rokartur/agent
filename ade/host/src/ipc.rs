@@ -1,5 +1,6 @@
-//! The one seam between ade-core and the web: plain commands, and each session's records as one Channel message per
-//! frame to every window. The TypeScript side of every type here is generated into `ade/web/src/bindings.ts`.
+//! The one seam between ade-core and the window: plain functions, and each session's records as one Channel message
+//! per frame to every window. The phone page speaks the same types: their TypeScript side is generated into
+//! `ade/web/src/bindings.ts`.
 
 mod antigravity;
 pub(crate) mod app_approval;
@@ -46,7 +47,7 @@ use state::SessionState;
 use crate::shell::Channel;
 use crate::shell::{AppHandle, State, Window};
 
-/// One frame at 120 Hz: a burst of records reaches the page at most this often (mechanic 1 in `plans/ade.md`).
+/// One frame at 120 Hz: a burst of records reaches the window at most this often (mechanic 1 in `plans/ade.md`).
 const FRAME: Duration = Duration::from_millis(8);
 
 #[derive(Clone, Debug, Serialize, specta::Type)]
@@ -1898,7 +1899,7 @@ impl PluginPanel {
 }
 
 /// A single-use capability, scoped to the adapter that opened the document.
-/// There is deliberately no command to write to a path supplied by the page.
+/// There is deliberately no command to write to a path supplied by the window.
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
 pub struct MemoryDocument {
     pub ticket: u64,
@@ -2176,7 +2177,7 @@ pub async fn session_handoff(app: AppHandle, id: String, text: String, handoff: 
     control(&app, &id, transfer::command(&text, handoff)?).await
 }
 
-/// Use a closed set of operations. The page cannot override protocol ids, limits, or session routing.
+/// Use a closed set of operations. The window cannot override protocol ids, limits, or session routing.
 pub async fn session_action(app: AppHandle, id: String, action: SessionAction, text: String) -> Result<SessionReply, String> {
     let method = match action {
         SessionAction::Command if text.trim_start().starts_with('/') => "command",

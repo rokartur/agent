@@ -63,7 +63,7 @@ pub fn copy(records: Vec<Record>, turns: u32) -> Copied {
     Copied { records: events.into_iter().enumerate().map(|(seq, (at, event))| Record { seq: seq as u64, at, event }).collect(), turns }
 }
 
-/// The page chose a reply in rows that may be older than the log. `expected` is the last prompt it means to keep.
+/// The window chose a reply in rows that may be older than the log. `expected` is the last prompt it means to keep.
 pub fn check_position(copied: &Copied, turns: u32, expected: Option<&str>) -> Result<(), String> {
     let Some(expected) = expected else { return Ok(()) };
     let last = copied.records.iter().rev().find_map(|record| match &record.event {
@@ -326,7 +326,7 @@ pub(crate) mod tests {
         assert_eq!(check_position(&copied, 1, Some("first")), Ok(()));
         assert_eq!(check_position(&copied, 1, None), Ok(()));
         assert_eq!(check_position(&copied, 1, Some("second")), Err(CHANGED.into()));
-        // The page counted a prompt the log no longer has.
+        // The window counted a prompt the log no longer has.
         assert_eq!(check_position(&copy(two_turns(), 3), 3, Some("second")), Err(CHANGED.into()));
         assert_eq!(check_position(&copy(Vec::new(), 1), 1, Some("first")), Err(CHANGED.into()));
     }

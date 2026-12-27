@@ -1,6 +1,6 @@
 //! The editors "Open in" knows, as T3 Code's `packages/contracts/src/editor.ts` lists them, how each is found on
 //! this computer (`packages/shared/src/editor.ts`) and the arguments it gets (`apps/server/src/process/
-//! externalLauncher.ts`). Only std: the page never names a program, it names one of these ids, and the
+//! externalLauncher.ts`). Only std: the window never names a program, it names one of these ids, and the
 //! command and its arguments are built here. Finding and building are pure, so the tests use a fake disk.
 
 use std::path::{Path, PathBuf};
