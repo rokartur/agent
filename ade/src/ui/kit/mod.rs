@@ -8,6 +8,7 @@ pub mod alert;
 pub mod badge;
 pub mod button;
 pub mod checkbox;
+mod code_lines;
 pub mod code_viewer;
 pub mod combobox;
 pub mod command_palette;
@@ -31,6 +32,7 @@ pub mod scroll_area;
 pub mod search_field;
 pub mod segmented_control;
 pub mod select;
+pub mod selectable;
 pub mod skeleton;
 #[cfg(test)]
 mod small_controls_tests;
@@ -44,6 +46,7 @@ pub mod textarea;
 pub mod toast_stack;
 pub mod tooltip;
 pub mod tree_view;
+mod typeset;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, ElementId, FocusHandle, FontFeatureTag, FontFeatures, Pixels, Window, div, px};

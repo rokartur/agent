@@ -37,6 +37,11 @@ async-lock = "3"
 # Code's colors: Shiki's TextMate grammars, whose expressions are written for Oniguruma (src/textmate.rs).
 onig = { version = "6.5.3", default-features = false }
 flate2 = "1"
+# Formulas set by KaTeX's rules, with its fonts (MIT, the fonts OFL).
+katex-native = "0.1.1"
+# Where a line of text may end, as the engine reads it.
+icu_segmenter = "2.4"
+unicode-segmentation = "1"
 notify = "9"
 # The kit's own strings use it, so one set_locale switches both.
 rust-i18n = "4.2.4"

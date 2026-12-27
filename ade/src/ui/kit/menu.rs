@@ -158,7 +158,8 @@ impl Items {
         self
     }
 
-    /// A row that opens another menu beside it.
+    /// A row that opens another menu beside it. With `on_select` a click chooses the row itself, and the pointer resting on
+    /// it or the right arrow opens the other menu.
     pub fn submenu(mut self, item: Item, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static) -> Items {
         self.rows.push(Row::Submenu(item, Rc::new(content)));
         self
@@ -431,7 +432,7 @@ impl Tree {
 
     fn choose(tree: &Entity<Tree>, depth: usize, row: usize, window: &mut Window, cx: &mut App) {
         let Some(does) = tree.read(cx).levels.get(depth).and_then(|level| level.rows.get(row)).cloned().filter(|does| !does.disabled) else { return };
-        if does.submenu {
+        if does.submenu && does.select.is_none() {
             tree.update(cx, |tree, cx| tree.open_submenu(depth, row, Start::None, cx));
             return;
         }
@@ -536,7 +537,8 @@ impl Tree {
     }
 
     fn press(tree: &Entity<Tree>, depth: usize, row: Option<usize>, submenu: Option<usize>, window: &mut Window, cx: &mut App) {
-        if let Some(row) = submenu {
+        let chooses = |row: usize| tree.read(cx).levels.get(depth).and_then(|level| level.rows.get(row)).is_some_and(|does| does.select.is_some());
+        if let Some(row) = submenu.filter(|row| !chooses(*row)) {
             tree.update(cx, |tree, cx| tree.open_submenu(depth, row, Start::First, cx));
         } else if let Some(row) = row {
             Tree::choose(tree, depth, row, window, cx);
