@@ -7,7 +7,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyElement, AnyWindowHandle, App, Context, ElementId, Entity, ScrollDelta, SharedString, TestAppContext, Window, div, point, px, size};
 
+use super::button::Button;
 use super::checkbox::Checkbox;
+use super::dropdown_menu::dropdown_menu;
+use super::menu;
 use super::radio_cards::{Card, RadioCards};
 use super::scroll_area::ScrollArea;
 use super::segmented_control::SegmentedControl;
@@ -174,6 +177,36 @@ fn a_tooltip_waits_and_the_next_one_does_not(cx: &mut TestAppContext) {
     assert_eq!(seen(cx), ["First"]);
     hover("b", cx);
     assert_eq!(seen(cx), ["Second"]);
+}
+
+#[gpui_kit::test]
+fn a_tooltip_stays_away_when_a_menu_gives_the_focus_back(cx: &mut TestAppContext) {
+    let (window, _) = open(cx, |_, _, _| {
+        let menu = dropdown_menu("menu")
+            .trigger(|trigger| Button::new("options").label("Options").tooltip("View options").track_focus(&trigger.focus))
+            .content(|items, _, _| items.item(menu::Item::new("Wrap lines")));
+        div().flex().gap(px(60.)).p(px(100.)).child(menu).child(Button::new("next").label("Next").tooltip("Next change")).into_any_element()
+    });
+    let mut after = |key: &str| {
+        cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            cx.executor().advance_clock(Duration::from_millis(300));
+            cx.run_until_parked();
+            seen = cx
+                .update_window(window, |_, window, cx| {
+                    window.render_frame(cx);
+                    window.find_all("tooltip popup").iter().filter_map(|popup| popup.label().map(str::to_owned)).collect::<Vec<_>>()
+                })
+                .unwrap();
+        }
+        seen
+    };
+    assert_eq!(after("tab"), ["View options"]);
+    after("enter");
+    assert_eq!(after("escape"), Vec::<String>::new());
+    assert_eq!(after("tab"), ["Next change"]);
+    assert_eq!(after("shift-tab"), ["View options"]);
 }
 
 #[gpui_kit::test]
