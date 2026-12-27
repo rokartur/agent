@@ -1591,7 +1591,7 @@ impl Composer {
         let facts = self.facts.clone();
         let branch = facts.info.as_ref().is_some_and(|info| info.branch.is_some());
         // Under a started thread the row stays only where the appearance keeps it.
-        let row = facts.state.blank || crate::ui::appearance::appearance(cx).shown.persist_composer_context_strip;
+        let row = facts.state.blank || cx.try_global::<crate::ui::appearance::Appearance>().is_none_or(|appearance| appearance.shown.persist_composer_context_strip);
         let workspace = facts.info.as_ref().filter(|_| row && (facts.state.blank || branch)).map(|info| crate::ui::projects::workspace_controls(info, window, cx));
         let permissions = (row && facts.state.missing_agent).then(|| {
             let foreground = fade(look(cx).foreground, 0.7);
