@@ -24,6 +24,7 @@ use crate::ui::kit::menu::{Item, Items};
 use crate::ui::kit::focus_ring;
 use crate::ui::kit::overlay::Initial;
 use crate::ui::kit::toast_stack::{self, Toast};
+use crate::ui::tabs::Ask;
 use crate::ui::{browser, data};
 
 /// What is named: the thread in the title bar, or the device's tab.
@@ -91,7 +92,7 @@ impl Workspace {
             });
         }
         if matches!(tab, Tab::Browser { .. }) {
-            row("Duplicate", false, |workspace, tab, _, cx| workspace.duplicate(tab, cx));
+            row("Duplicate", false, |workspace, tab, window, cx| workspace.duplicate(tab, window, cx));
             let muted = self.browser_view(&key, cx).muted;
             row(if muted { "Unmute tab" } else { "Mute tab" }, false, |workspace, tab, window, cx| {
                 let key = tab_key(tab);
@@ -159,14 +160,18 @@ impl Workspace {
     }
 
     /// The same page once more beside it, in the same profile.
-    fn duplicate(&mut self, tab: &Tab, cx: &mut Context<Self>) {
+    fn duplicate(&mut self, tab: &Tab, window: &mut Window, cx: &mut Context<Self>) {
         let source = self.browser_view(&tab_key(tab), cx);
         let Tab::Browser { profile, .. } = tab else { return };
         let fresh = browser_tab(profile.clone());
         let key = tab_key(&fresh);
-        self.browsers.insert(key.clone(), selection::BrowserView { muted: source.muted, location: source.location, ..Default::default() });
         self.selection = None;
         self.edit(|panes| panes.insert_beside(&tab_key(tab), fresh), cx);
+        // Silent before its page is there to play.
+        self.ask(&key, Ask::Mute(source.muted), window, cx);
+        if let Some(url) = source.location {
+            self.ask(&key, Ask::Browse { url, remember: false }, window, cx);
+        }
         self.focus_tab(&key, cx);
     }
 
