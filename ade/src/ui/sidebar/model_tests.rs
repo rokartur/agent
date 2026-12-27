@@ -311,7 +311,22 @@ fn the_inbox_lists_drafts_pinned_needs_you_working_and_idle_then_the_folded_shel
     let items = built(&rows, asked(&prefs));
     assert_eq!(
         keys(&items),
-        ["row:d", "divider:drafts", "boundary:pinned", "row:p", "boundary:needs-you", "row:n", "row:u", "shelf:working", "row:w", "boundary:active", "row:a", "spacer", "shelf:snoozed", "shelf:settled"]
+        [
+            "row:d",
+            "divider:drafts",
+            "boundary:pinned",
+            "row:p",
+            "boundary:needs-you",
+            "row:n",
+            "row:u",
+            "shelf:working",
+            "row:w",
+            "boundary:active",
+            "row:a",
+            "spacer",
+            "shelf:snoozed",
+            "shelf:settled"
+        ]
     );
     let shelves: Vec<_> = items.iter().filter_map(|item| if let Item::Shelf { is, count, expanded } = item { Some((*is, *count, *expanded)) } else { None }).collect();
     assert_eq!(shelves, [(Shelf::Working, 1, true), (Shelf::Snoozed, 1, false), (Shelf::Settled, 1, false)]);

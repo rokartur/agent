@@ -109,14 +109,18 @@ const at = (...gpui: string[]): Scene => ({
   },
 });
 
+/** A place in the sidebar's footer without a button: the switches over it show only while it is pointed at. */
+const FOOT = [252, 776] as const;
+
 /** The sidebar over `seed` after these buttons are clicked by name, and `after` them the same pointer steps in both. */
 const clicked = (seed: Scene["seed"], names: string[], ...after: string[]): Scene => ({
   seed,
-  gpui: [...names.flatMap((name) => [`click label:"${name}"`, "wait 400"]), ...after],
+  gpui: [...names.flatMap((name) => [`move ${FOOT.join(" ")}`, "wait 300", `click label:"${name}"`, "wait 400"]), ...after],
   web: async (page) => {
     for (const name of names) {
-      // The row under the list is hidden from a reader while the pointer is elsewhere.
-      await page.getByRole("button", { name, exact: true, includeHidden: true }).first().evaluate((button: HTMLButtonElement) => button.click());
+      await page.mouse.move(...FOOT);
+      await page.waitForTimeout(300);
+      await page.getByRole("button", { name, exact: true }).first().click();
       await page.waitForTimeout(400);
     }
     await at(...after).web!(page);
