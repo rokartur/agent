@@ -73,6 +73,7 @@ pub struct Select {
     label: SharedString,
     label_shown: bool,
     description: Option<SharedString>,
+    described_by: Option<SharedString>,
     placeholder: Option<SharedString>,
     value: SharedString,
     options: Vec<Choice>,
@@ -91,6 +92,7 @@ impl Select {
             label: label.into(),
             label_shown: false,
             description: None,
+            described_by: None,
             placeholder: None,
             value: value.into(),
             options: Vec::new(),
@@ -122,6 +124,12 @@ impl Select {
     /// A line under it that explains it.
     pub fn description(mut self, text: impl Into<SharedString>) -> Select {
         self.description = Some(text.into());
+        self
+    }
+
+    /// What a line elsewhere says of it, for a screen reader: `aria-describedby`.
+    pub fn described_by(mut self, text: impl Into<SharedString>) -> Select {
+        self.described_by = Some(text.into());
         self
     }
 
@@ -356,7 +364,7 @@ impl RenderOnce for Select {
         });
         let this = popup.read(cx);
         let (open, focus, at) = (this.is_open(), this.trigger.clone(), this.at.clone());
-        let control = control(&self.id, self.label.clone(), &self.value, chosen, self.placeholder, self.shown, self.disabled, self.native, open, &focus, &own, &state, window, cx);
+        let control = control(&self.id, self.label.clone(), &self.value, chosen, self.placeholder, self.shown, self.disabled, self.native, self.description.clone().or(self.described_by), open, &focus, &own, &state, window, cx);
         let floating = MOTION.sample(&self.id, open, window, cx).map(|(opacity, shift)| {
             let (state, popup, options, style) = (state.clone(), popup.clone(), self.options, self.list);
             Floating {
@@ -391,6 +399,7 @@ fn control(
     shown: Option<AnyElement>,
     disabled: bool,
     native: bool,
+    says: Option<SharedString>,
     open: bool,
     focus: &gpui_kit::FocusHandle,
     style: &StyleRefinement,
@@ -420,7 +429,9 @@ fn control(
         .role(Role::ComboBox)
         .aria_label(label)
         .aria_expanded(open)
+        .aria_disabled(disabled)
         .aria_value(line.clone())
+        .when_some(says, |control, says| control.aria_description(says))
         .data("value", value)
         .track_focus(&focus.clone().tab_stop(!disabled))
         .relative()
@@ -455,18 +466,22 @@ fn control(
         })
         .map(|control| if native { control.child(arrow(cx)) } else { control.child(div().flex_none().text_color(muted).child(turned)) })
         .when(ring, |control| control.child(focus_ring(corners, 1., 1., cx)))
-        .when(cfg!(debug_assertions) && !open, |control| control.child(told(state)))
+        .when(cfg!(debug_assertions) && !open, |control| control.child(told(state, native)))
         .test_support()
         .into_any_element()
 }
 
-/// Tells the end to end tests what a closed control would offer, as a page's `select` has its options.
-fn told(state: &Entity<State>) -> impl IntoElement {
+/// Tells the end to end tests what a closed control would offer, as a page's `select` has its options. The web's own list
+/// had none before it opened, so only a `native` one counts as having them.
+fn told(state: &Entity<State>, native: bool) -> impl IntoElement {
     let state = state.downgrade();
     let tell = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
         let Some(state) = state.upgrade().filter(|_| window.is_inspected()) else { return };
         for row in state.read(cx).rows.iter() {
-            let data = vec![("tag", "option".into()), ("value", row.value.to_string()), ("label", row.label.to_string())];
+            let mut data = vec![("tag", "option".into()), ("value", row.value.to_string()), ("label", row.label.to_string())];
+            if !native {
+                data.push(("closed", String::new()));
+            }
             window.inspects_part(InspectedPart { data, bounds, ..Default::default() }, |_| {});
         }
     };

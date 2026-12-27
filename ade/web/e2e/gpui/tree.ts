@@ -547,9 +547,12 @@ export function byRole(scope: Node, role: string, options: RoleOptions = {}) {
       state(options.disabled, node.disabled) &&
       (options.level === undefined || node.raw.level === options.level),
   );
-  // While a list is open, everything beside it is hidden from a reader, the choices of closed selects too.
-  const listed = role === "option" ? found.filter((node) => node.raw.role) : [];
-  return listed.length ? listed : found;
+  if (role !== "option") return found;
+  // While a list is open, everything beside it is hidden from a reader, the choices of closed selects too. A list of the
+  // app's own, not a `select`, has no choices before it opens, but tells them to who asks the control itself.
+  const listed = found.filter((node) => node.raw.role);
+  if (listed.length || scope.role === "combobox") return listed.length ? listed : found;
+  return found.filter((node) => node.raw.data?.closed === undefined);
 }
 
 /** What the window shows, for a failure's report. */
