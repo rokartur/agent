@@ -137,7 +137,8 @@ test("a blank scratch session is not listed as a conversation until it has conte
   const origin = await page.getByTestId("chat").getAttribute("data-thread");
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Do not lose this draft");
   await sidebar.getByRole("button", { name: "New thread", exact: true }).click();
-  await expect(sidebar.getByText("New session", { exact: true })).toHaveCount(1);
+  // The draft shows its text; that it is a new session only its name says.
+  await expect(sidebar.getByRole("button", { name: /^New session\b/ })).toHaveCount(1);
   await page.getByRole("button", { name: "Go back" }).click();
   await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", origin!);
   await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("Do not lose this draft");

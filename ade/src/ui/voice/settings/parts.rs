@@ -11,6 +11,7 @@ use crate::i18n::tr;
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::markdown::prose;
 use crate::ui::kit::select::{self, Select};
 use crate::ui::kit::tabular;
 use crate::ui::kit::tooltip::tip;
@@ -22,12 +23,12 @@ pub fn line(words: impl Into<SharedString>) -> Div {
 
 /// A line of the second rank.
 pub fn quiet(words: impl Into<SharedString>, cx: &App) -> Div {
-    line(words).text_color(look(cx).text_secondary)
+    text(div(), 400, 14., 20.).child(prose(words, 14., 20., look(cx).text_secondary).pretty())
 }
 
 /// A note in small letters.
 pub fn small(words: impl Into<SharedString>, cx: &App) -> Div {
-    text(div(), 400, 12., 16.).text_color(look(cx).text_secondary).child(words.into())
+    text(div(), 400, 12., 16.).child(prose(words, 12., 16., look(cx).text_secondary).pretty())
 }
 
 /// What went wrong; a screen reader says it at once.

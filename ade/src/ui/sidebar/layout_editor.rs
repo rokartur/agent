@@ -2,7 +2,7 @@
 
 use ade_host::sidebar::views::ViewsState;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Render, Role, SharedString, Subscription, Window, base, div, px};
+use gpui_kit::{App, Bounds, Context, Div, PathBuilder, Pixels, Render, Role, SharedString, Subscription, Window, base, canvas, div, point, px};
 
 use super::layout::{self, LINES, Layout, item, known};
 use super::prefs::{Prefs, key, set_all};
@@ -10,7 +10,6 @@ use crate::i18n::tr;
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::data;
-use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::checkbox::Checkbox;
 use crate::ui::kit::select::{Choice, Select};
@@ -42,6 +41,24 @@ fn forms(id: &str) -> &'static [(&'static str, &'static str)] {
         "branch" | "environment" => &[("wide", "Wide"), ("compact", "Compact")],
         _ => &[],
     }
+}
+
+/// The triangle a page's `<summary>` has before its words, in the first line of 24 px.
+fn marker(open: bool, cx: &App) -> impl IntoElement + use<> {
+    let color = look(cx).foreground;
+    let corners = if open { [(0., 8.), (10.5, 8.), (5.25, 17.25)] } else { [(0., 7.25), (9.25, 12.5), (0., 17.75)] };
+    let draw = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        let [first, second, third] = corners.map(|(x, y)| bounds.origin + point(px(x), px(y)));
+        let mut path = PathBuilder::fill();
+        path.move_to(first);
+        path.line_to(second);
+        path.line_to(third);
+        path.close();
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    };
+    canvas(|_, _, _| (), draw).flex_none().w(px(14.)).h(px(24.))
 }
 
 pub struct LayoutEditor {
@@ -87,7 +104,7 @@ impl LayoutEditor {
 
     fn select(&self, id: String, name: SharedString, value: &str, options: Vec<Choice>, make: impl Fn(&str) -> Layout + 'static, cx: &Context<Self>) -> Select {
         let editor = cx.weak_entity();
-        Select::new(SharedString::from(id), name, value.to_string()).options(options).disabled(self.busy).w_auto().gap(px(4.)).px(px(8.)).on_change(move |value, _, cx| {
+        Select::new(SharedString::from(id), name, value.to_string()).options(options).disabled(self.busy).native().on_change(move |value, _, cx| {
             let next = make(value).stored();
             let _ = editor.update(cx, |editor, cx| editor.save(next, cx));
         })
@@ -129,7 +146,7 @@ impl LayoutEditor {
         div().flex().items_center().gap(px(4.)).py(px(4.)).child(div().flex_1().child(label.clone())).children(style).child(place).child(up).child(down).children(remove)
     }
 
-    fn fields(&self, layout: &Layout, cx: &Context<Self>) -> Div {
+    fn fields(&self, layout: &Layout, cx: &Context<Self>) -> impl IntoElement + use<> {
         let muted = look(cx).text_secondary;
         let lines = (0..LINES.len()).map(|line| {
             let items = (0..layout.lines[line].len()).filter(|at| known(&layout.lines[line][*at])).map(|at| self.item(layout, line, at, cx));
@@ -149,7 +166,7 @@ impl LayoutEditor {
             .disabled(self.busy)
             .label(tr("Reset row layout", cx))
             .on_click(cx.listener(|editor, _, _, cx| editor.save(serde_json::json!({}), cx)));
-        div().flex().flex_col().gap(px(8.)).py(px(8.)).children(lines).child(keep).child(add).child(reset)
+        div().id("fields").data("tag", "fieldset").aria_disabled(self.busy).flex().flex_col().gap(px(8.)).py(px(8.)).children(lines).child(keep).child(add).child(reset)
     }
 }
 
@@ -160,21 +177,23 @@ impl Render for LayoutEditor {
         let focus = window.use_keyed_state("row-layout", cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let ring = focus_visible(&focus, window).then(|| focus_ring(radius::SM, 0., 0., cx));
         let summary = base::Button::new("row-layout")
+            .data("tag", "summary")
             .track_focus(&focus)
             .accessibility_label(tr("Thread row layout", cx))
             .aria_expanded(self.open)
             .relative()
             .flex()
             .items_center()
-            .gap(px(4.))
+            .justify_start()
+            .w_full()
             .on_click(cx.listener(|editor, _, _, cx| {
                 editor.open = !editor.open;
                 cx.notify();
             }))
-            .child(icon(if self.open { "chevron-down" } else { "chevron-right" }, 12.))
+            .child(marker(self.open, cx))
             .child(tr("Thread row layout", cx))
             .children(ring);
         let error = self.error.clone().map(|error| div().id("row-layout-error").role(Role::Alert).child(error));
-        text(div(), 400, 14., 20.).text_color(look(cx).foreground).child(summary).when(self.open, |editor| editor.child(self.fields(&layout, cx))).children(error)
+        text(div(), 400, 16., 24.).id("sidebar-row-layout").data("tag", "details").text_color(look(cx).foreground).child(summary).when(self.open, |editor| editor.child(self.fields(&layout, cx))).children(error)
     }
 }

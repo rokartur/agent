@@ -25,8 +25,9 @@ if [[ "$1" = wait ]]; then
     sleep 5
   done
   echo "the trunk's app and tests at ${built:0:8} hold $(git rev-parse --short HEAD)"
+  # The unit tests end some minutes after the app is built; these are the last ones that ended.
+  echo "unit tests of $(cut -c1-8 /tmp/ade-gpui-train/tested), their output in /tmp/ade-gpui-train/tests.log:"
   grep -aE "^ +(FAIL|SIGABRT|TIMEOUT)|Summary" /tmp/ade-gpui-train/tests.log | sort -u
-  echo "their output: /tmp/ade-gpui-train/tests.log"
   exit
 fi
 

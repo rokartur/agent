@@ -54,9 +54,9 @@ use gpui_kit::{AnyWindowHandle, App, Entity, Global, Keystroke, KeystrokeEvent, 
 
 use self::dispatch::{Decision, Focus, Keyboard, Undo, backs_out};
 pub use self::press::Press;
-use self::rules::{Context, KeyState};
 #[cfg(feature = "driver")]
 pub use self::press::sent;
+use self::rules::{Context, KeyState};
 pub use self::rules::{Spec, Stroke};
 use super::kit::toast_stack::{self, Toast};
 use super::kit::{dialog, overlay};
@@ -256,6 +256,12 @@ pub fn take(cx: &mut App) {
         cx.defer(|cx| cx.global_mut::<Keys>().taken = false);
     }
     cx.stop_propagation();
+}
+
+/// Whether an input method still has the key. The engine says so of any key without a character; Enter and Tab may come
+/// without one and are whole.
+pub fn composing(stroke: &Keystroke) -> bool {
+    !matches!(stroke.key.as_str(), "enter" | "tab") && stroke.is_ime_in_progress()
 }
 
 /// Whether the key press being dispatched is a command's or another view's already.

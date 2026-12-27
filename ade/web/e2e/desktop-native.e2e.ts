@@ -25,10 +25,13 @@ test("WIN-03 native macOS window actions target only the test app", async ({ lau
     expect(key("Force Reload")).toBe("shift+cmd+r");
     if ((await desktopState(app.page)).devtools) {
       expect(key("Toggle Developer Tools")).toBe("alt+cmd+i");
+      // The engine's inspector stands in the window itself, beside what it inspects.
+      const width = async () => (await app.page.locator("main#workspace").boundingBox())!.width;
+      const whole = await width();
       ax("key", "34", "cmd", "alt");
-      await expect.poll(windows).toHaveLength(2);
+      await expect.poll(width).toBeLessThan(whole - 100);
       ax("press", "View", "Toggle Developer Tools");
-      await expect.poll(windows).toHaveLength(1);
+      await expect.poll(width).toBe(whole);
     }
     const original = size();
     ax("press", "Window", "Zoom");
@@ -58,7 +61,11 @@ test("a key the menu bar shows runs its command once, and none when the file edi
   mkdirSync(join(home, ".agents", "app"), { recursive: true });
   writeFileSync(
     join(home, ".agents", "app", "keybindings.json"),
-    JSON.stringify({ "desktop::ZoomIn": "secondary-shift-u", "desktop::ZoomOut": "secondary-d" }),
+    JSON.stringify([
+      { key: "mod+shift+u", command: "desktop::ZoomIn" },
+      // A rule that fits everywhere is asked before the editor, which then never sees the key.
+      { key: "mod+d", command: "desktop::ZoomOut", when: "!editorFocus" },
+    ]),
   );
   writeFileSync(join(home, "words.txt"), "one two\none\n");
   const app = await launch(home, FAST);
@@ -87,6 +94,7 @@ test("a key the menu bar shows runs its command once, and none when the file edi
     await page.keyboard.press("Enter");
     const files = page.getByTestId("files");
     await files.locator(".cm-line").first().getByText("one").dblclick();
+    await expect(files.locator(".cm-selectionBackground")).toHaveCount(1);
     ax("key", D, "cmd");
     await expect(files.locator(".cm-selectionBackground")).toHaveCount(2);
     await settled(0.5);

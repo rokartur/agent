@@ -291,10 +291,11 @@ fn stopped_prompt(session: &str, Stopped { resend, failed }: Stopped, state: &En
     let refused = !failed.is_empty();
     let lines = if refused { vec![failed] } else { confirm_lines(&resend) };
     let actions = (!refused && !resend.actions.is_empty()).then(|| {
-        let listed = listed_actions(&resend.actions).into_iter().map(|action| div().flex().gap(px(6.)).child("•").child(div().min_w_0().truncate().child(action)));
+        let bullet = || div().flex_none().mt(px(6.5)).size(px(5.)).rounded_full().bg(look(cx).text_secondary);
+        let listed = listed_actions(&resend.actions).into_iter().enumerate();
+        let listed = listed.map(|(at, action)| div().id(at).role(Role::ListItem).flex().gap(px(7.)).child(bullet()).child(div().min_w_0().truncate().child(action))).collect::<Vec<_>>();
         div().id("actions").role(Role::List).aria_label("What its turn did").mt(px(4.)).pl(px(4.)).children(listed)
     });
-    let words = div().child(div().truncate().child(format!("“{}”", prompt_line(&resend)))).children(lines.into_iter().map(|line| div().mt(px(4.)).child(line))).children(actions);
     let send = (!refused).then(|| {
         let (session, resend, state) = (session.to_string(), resend.clone(), state.clone());
         small("send", "Send it again", Variant::Primary).on_click(move |_, _, cx| {
@@ -306,7 +307,8 @@ fn stopped_prompt(session: &str, Stopped { resend, failed }: Stopped, state: &En
         })
     });
     let said = if copied.read(cx).now { "Copied" } else { "Copy prompt" };
-    let copy = small("copy", said, Variant::Secondary).on_click(move |_, _, cx| copied.update(cx, |copied, cx| copied.copy(resend.text.clone(), std::time::Duration::from_secs(86_400), cx)));
+    let prompt = resend.text.clone();
+    let copy = small("copy", said, Variant::Secondary).on_click(move |_, _, cx| copied.update(cx, |copied, cx| copied.copy(prompt.clone(), std::time::Duration::from_secs(86_400), cx)));
     let shut = state.clone();
     let close = small("close", if refused { "Close" } else { "Don't send" }, Variant::Ghost).on_click(move |_, _, cx| {
         shut.update(cx, |state, cx| {
@@ -314,12 +316,15 @@ fn stopped_prompt(session: &str, Stopped { resend, failed }: Stopped, state: &En
             cx.notify();
         })
     });
+    let buttons = div().flex().flex_wrap().gap(px(8.)).mt(px(8.)).children(send).child(copy).child(close);
+    let words = div()
+        .child(div().truncate().child(format!("“{}”", prompt_line(&resend))))
+        .children(lines.into_iter().map(|line| div().mt(px(4.)).child(line)))
+        .children(actions)
+        .child(buttons);
     Alert::new("Stopped prompt", if refused { Tone::Danger } else { Tone::Warning })
         .name("Stopped prompt")
         .title(if refused { "The stopped prompt was not sent again" } else { "Send the stopped prompt again?" })
         .description(words)
-        .children(send)
-        .child(copy)
-        .child(close)
         .into_any_element()
 }

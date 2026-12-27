@@ -15,6 +15,7 @@ use super::nature::Row;
 use super::parts::{Desk, GROUPS, NextGroup, PreviousGroup, Rows, bind_groups, copy, inner, mono, pane, scroll, status};
 use super::{Page, nature};
 use crate::look::{look, radius, text};
+use crate::ui::keys::{self, composing};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::focus_ring;
 use crate::ui::kit::input::Input;
@@ -500,8 +501,15 @@ impl Settings {
     }
 
     fn take_action(&mut self, key: &str, window: &mut Window, cx: &mut Context<Settings>) {
-        if self.take_key(key, false, false, None, window, cx) {
+        if self.take_key(key, false, keys::held(cx), None, window, cx) {
             cx.stop_propagation();
+        }
+    }
+
+    /// ⌘← and ^A are the field's own way to its start, which its action does not tell from Home.
+    fn take_edge(&mut self, key: &str, window: &mut Window, cx: &mut Context<Settings>) {
+        if !window.modifiers().modified() {
+            self.take_action(key, window, cx);
         }
     }
 
@@ -583,14 +591,14 @@ impl Settings {
                         .gap(px(4.))
                         .rounded(radius::MD)
                         .child(button("period", period, cx, |this, window, cx| this.report((this.period + 1) % 3, this.models, window, cx)))
-                        .child(button("overview", "Overview", cx, |this, window, cx| this.report(this.period, false, window, cx)))
-                        .child(button("by-model", "Models", cx, |this, window, cx| this.report(this.period, true, window, cx)))
+                        .child(button("overview", "Overview", cx, |this, window, cx| this.report(this.period, false, window, cx)).pressed(!self.models))
+                        .child(button("by-model", "Models", cx, |this, window, cx| this.report(this.period, true, window, cx)).pressed(self.models))
                         .children(ring),
                 )
             }
             _ => None,
         };
-        let words = pane("summary", true, &self.summary.0, &self.summary.1, window, cx, mono(cx).data("tag", "pre").whitespace_nowrap().child(selectable("summary-text", plain(self.page.text.clone())))).max_h(window.viewport_size().height * 0.48);
+        let words = pane("summary", true, &self.summary.0, &self.summary.1, window, cx, mono(cx).whitespace_nowrap().child(selectable("summary-text", plain(self.page.text.clone())))).max_h(window.viewport_size().height * 0.48);
         div().flex().flex_col().min_h_0().gap(px(8.)).children(choices).child(words).child(button("copy", "Copy · Ctrl+S", cx, |this, _, cx| this.copy(cx)))
     }
 }
@@ -624,7 +632,7 @@ impl Page for Settings {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Settings>) -> bool {
         let (stroke, held) = (&event.keystroke, event.is_held);
-        if stroke.modifiers.platform || stroke.modifiers.alt || stroke.is_ime_in_progress() || stroke.key == "escape" {
+        if stroke.modifiers.platform || stroke.modifiers.alt || composing(stroke) || stroke.key == "escape" {
             return false;
         }
         if stroke.modifiers.control {
@@ -654,6 +662,7 @@ impl Render for Settings {
         let (busy, high) = (self.busy(cx), window.viewport_size().height);
         let column = div()
             .id("settings")
+            .data("aria-busy", busy)
             .track_focus(&self.body)
             .key_context(GROUPS)
             .flex()
@@ -676,6 +685,8 @@ impl Render for Settings {
             .capture_action(cx.listener(|this, _: &field::MoveRight, window, cx| this.take_action("right", window, cx)))
             .capture_action(cx.listener(|this, _: &field::MovePageUp, window, cx| this.take_action("pageup", window, cx)))
             .capture_action(cx.listener(|this, _: &field::MovePageDown, window, cx| this.take_action("pagedown", window, cx)))
+            .capture_action(cx.listener(|this, _: &field::MoveHome, window, cx| this.take_edge("home", window, cx)))
+            .capture_action(cx.listener(|this, _: &field::MoveEnd, window, cx| this.take_edge("end", window, cx)))
             .capture_action(cx.listener(|this, _: &field::Enter, window, cx| this.take_action("enter", window, cx)));
         let column = match self.naming.clone() {
             Some(owner) => column.child(self.naming(&owner, busy, cx)),

@@ -313,7 +313,7 @@ impl Detail {
     pub fn removable(&self, label: &'static str, none: &'static str, names: Vec<String>, remove: Option<fn(String) -> ForgeAction>, window: &mut Window, cx: &mut Context<Detail>) -> AnyElement {
         let busy = self.busy(cx);
         let look = look(cx).tokens.clone();
-        let mut row = xs(div()).flex().flex_wrap().items_center().gap(px(4.)).text_color(look.text_secondary).child(format!("{label}: {}", if names.is_empty() { none } else { "" }));
+        let mut row = xs(div()).flex().flex_wrap().items_center().gap(px(4.)).text_color(look.text_secondary).child(if names.is_empty() { format!("{label}: {none}") } else { format!("{label}:") });
         for name in names {
             let of = name.clone();
             let cross = remove.map(|remove| {

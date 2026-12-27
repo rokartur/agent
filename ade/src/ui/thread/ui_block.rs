@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, FontWeight, Hsla, PathBuilder, Pixels, Role, SharedString, Window, canvas, div, point, px, relative};
+use gpui_kit::{AnyElement, App, Div, FontWeight, Hsla, PathBuilder, Pixels, Role, SharedString, Window, canvas, div, point, px, relative, rgb};
 use serde_json::{Map, Value};
 
 use super::prose::plain;
@@ -255,12 +255,13 @@ fn strong(words: SharedString) -> Div {
 }
 
 pub fn draw(node: &Node, window: &mut Window, cx: &mut App) -> AnyElement {
-    div().data("ui-block", "").min_w_0().font_features(tabular()).child(draw_node(node, window, cx)).into_any_element()
+    let color = fade(look(cx).foreground, 0.9);
+    text(div(), 400, 14., 22.75).text_color(color).data("ui-block", "").min_w_0().font_features(tabular()).child(draw_node(node, window, cx)).into_any_element()
 }
 
 fn draw_node(node: &Node, window: &mut Window, cx: &mut App) -> AnyElement {
     let look = look(cx);
-    let (secondary, danger, success, sky, track) = (look.text_secondary, look.danger, look.success, look.tone_sky, look.control_track);
+    let (secondary, danger, success, sky) = (look.text_secondary, look.danger, look.success, look.tone_sky);
     let part = match &node.part {
         Part::Column(children) => {
             let children: Vec<_> = children.iter().enumerate().map(|(at, child)| div().id(("node", at)).min_w_0().child(draw_node(child, window, cx))).collect();
@@ -284,11 +285,10 @@ fn draw_node(node: &Node, window: &mut Window, cx: &mut App) -> AnyElement {
                 .aria_max_numeric_value(1.)
                 .min_w_0()
                 .flex_1()
-                .h(px(6.))
-                .rounded_full()
-                .overflow_hidden()
-                .bg(track)
-                .child(div().h_full().rounded_full().bg(sky).w(relative(*fraction as f32)));
+                // The browser's own bar of a `<progress>`, in both themes.
+                .h(px(14.))
+                .bg(rgb(0x808080))
+                .child(div().h_full().bg(rgb(0x008000)).w(relative(*fraction as f32)));
             let share = format!("{}%", (fraction * 100. + 0.5).floor());
             div().flex().items_center().gap(px(8.)).child(plain(node.label.clone())).child(bar).child(plain(share)).into_any_element()
         }
@@ -427,7 +427,7 @@ fn draw_plot(chart: &Chart, window: &mut Window, cx: &mut App) -> AnyElement {
                     }
                 },
             );
-            marks.push(div().data("class", "polyline").absolute().inset_0().child(line.size_full()).into_any_element());
+            marks.push(div().data("tag", "polyline").absolute().inset_0().child(line.size_full()).into_any_element());
         }
         for (row, (label, values)) in chart.rows.iter().enumerate() {
             let value = values[series];
@@ -436,7 +436,7 @@ fn draw_plot(chart: &Chart, window: &mut Window, cx: &mut App) -> AnyElement {
                 mark.left(px(center(row) + 77.)).top(px(across(value) + 11.)).size(px(6.)).rounded_full()
             } else {
                 let [left, top, width, height] = chart.bar(row, series, value);
-                mark.data("class", "rect").left(px(left + 80.)).top(px(top + 14.)).w(px(width)).h(px(height))
+                mark.data("tag", "rect").left(px(left + 80.)).top(px(top + 14.)).w(px(width)).h(px(height))
             };
             marks.push(tip(mark, format!("{label} · {name}: {}", digits(value)).into()).into_any_element());
         }

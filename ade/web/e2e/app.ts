@@ -319,8 +319,17 @@ async function launchNative(
       throw error;
     },
   );
-  const page = new NativePage(app) as unknown as Page;
+  const native = new NativePage(app);
+  // The page's root was there before a test began. The window's panes come with the first list of sessions; a window that
+  // opens on something else has none.
+  for (const until = Date.now() + 2_000; Date.now() < until; await new Promise((resolve) => setTimeout(resolve, 50))) {
+    const { nodes } = await app.request<{ nodes: { data?: Record<string, string> }[] }>("tree", { window: "main" }).catch(() => ({ nodes: [] }));
+    if (nodes.some(({ data }) => data?.["tab-content"] !== undefined)) break;
+  }
+  const page = native as unknown as Page;
   natives.set(port, page as unknown as NativePage);
+  // A key pressed before the window has its first content goes nowhere.
+  await page.locator("main").first().waitFor({ timeout: 5_000 }).catch(() => {});
   child.once("exit", () => natives.delete(port));
   return {
     page,
@@ -343,7 +352,8 @@ async function launchNative(
 }
 
 async function launchOnPort(home: string, port: number, env: Record<string, string>, options?: LaunchOptions) {
-  if (NATIVE) return launchNative(NATIVE, home, port, env, options);
+  // Read here, not once: a test may start a copy of the app, or a script that starts it.
+  if (NATIVE) return launchNative(process.env.ADE_APP!, home, port, env, options);
   const exe = process.env.ADE_APP;
   if (!exe) throw new Error("ADE_APP names the built app's executable");
   const isolated = sandboxEnv(home, env, options);

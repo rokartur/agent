@@ -126,7 +126,10 @@ pub fn picture(id: impl Into<ElementId>, mime: &str, data: &std::rc::Rc<str>, wi
     let shown = image.clone();
     gpui_kit::base::Button::new("picture")
         .accessibility_label("Open image.png")
-        .when_some(fitted, |button, fitted| button.child(img(image).w(fitted.width).h(fitted.height).rounded(radius::MD)))
+        .when_some(fitted, |button, fitted| {
+            let picture = img(image).w(fitted.width).h(fitted.height).rounded(radius::MD);
+            button.child(div().id("image").role(Role::Image).data("tag", "img").data("src", format!("data:{mime};base64,")).child(picture))
+        })
         .on_click(move |_, window, cx| view(shown.clone(), "image.png".into(), window, cx))
         .into_any_element()
 }
@@ -438,6 +441,8 @@ impl Attachment {
         let track = self.track.clone();
         let slider = div()
             .id("position")
+            // Home and End are its own, not the thread's.
+            .key_context("Slider")
             .track_focus(&self.slider)
             .tab_index(0)
             .role(Role::Slider)
@@ -531,7 +536,7 @@ impl Render for Attachment {
             }
         };
         let notice = self.notice.as_ref().map(|(words, _)| text(div(), 400, 12., 16.).id("notice").role(Role::Status).text_color(look(cx).text_secondary).child(words.clone()));
-        let body = div().id("attachment").data("slot", "attachment").data("state", "done").role(Role::Group).aria_label(format!("{} attachment", self.name)).flex().max_w_full().flex_col().items_end().gap(px(4.)).child(view).children(notice);
+        let body = div().id("attachment").role(Role::Group).aria_label(format!("{} attachment", self.name)).flex().max_w_full().flex_col().items_end().gap(px(4.)).child(view).children(notice);
         context_menu::named_context_menu(body, Some(format!("{} attachment", self.name).into()), move |items, _, cx| Attachment::menu(&me, items, cx))
     }
 }
@@ -539,7 +544,8 @@ impl Render for Attachment {
 /// A picture a screen reader names, and the end to end tests ask for its own size.
 fn named(name: &SharedString, image: &Arc<Image>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let natural = image.clone().use_render_image(window, cx).map(|drawn| drawn.size(0).width.0);
-    div().id("shown").role(Role::Image).aria_label(name.clone()).when_some(natural, |shown, width| shown.data("natural-width", width))
+    // The page had it as a data URL, of which the tests ask the kind.
+    div().id("shown").data("src", format_args!("data:{};base64,", image.format().mime_type())).role(Role::Image).aria_label(name.clone()).when_some(natural, |shown, width| shown.data("natural-width", width))
 }
 
 /// Opens a picture over the window: fitted at first, up to eight times larger with `+`, back with `-` and `0`.

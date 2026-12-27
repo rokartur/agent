@@ -591,7 +591,7 @@ fn dressed(
     let drag = FileDrag { path: node.id.clone(), tree: tree.clone() };
     let label = node.label.clone();
     row.data("item-path", &node.id)
-        .when(drop, |row| row.bg(mix(colors.accent, 0.12, colors.background)).data("drop-target", true).child(div().absolute().inset_0().rounded(radius::MD).border_2().border_color(colors.accent)))
+        .when(drop, |row| row.bg(mix(colors.accent, 0.12, colors.background)).child(div().data("drop-target", true).absolute().inset_0().rounded(radius::MD).border_2().border_color(colors.accent)))
         .on_prepaint(move |bounds, _, _| {
             places.borrow_mut().rows.insert(id.clone(), bounds);
         })
@@ -694,7 +694,10 @@ impl Render for Explorer {
                     over.set(event.bounds.contains(&event.event.position).then(SharedString::default));
                     let (over, settled) = (over.clone(), settled.clone());
                     cx.defer(move |cx| {
-                        let _ = settled.update(cx, |view, cx| view.hover(over.take(), cx));
+                        // Two moves may come before this runs, so the answer stays for the second.
+                        let folder = over.take();
+                        over.set(folder.clone());
+                        let _ = settled.update(cx, |view, cx| view.hover(folder, cx));
                     });
                 })
                 .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {

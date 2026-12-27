@@ -204,7 +204,9 @@ impl RenderOnce for FileCard {
             .text_color(look.foreground)
             .transition_colors(duration::FAST)
             .when_some(self.open, |card, (name, open)| {
-                card.track_focus(&focus.tab_stop(true)).role(Role::Button).aria_label(name).cursor_pointer().hover(move |style| style.bg(over)).on_click(move |_, window, cx| open(&(), window, cx))
+                // The card's own buttons stand beside this one, not in it.
+                let whole = div().id("open").absolute().inset_0().track_focus(&focus.tab_stop(true)).role(Role::Button).aria_label(name).cursor_pointer();
+                card.hover(move |style| style.bg(over)).child(whole.on_click(move |_, window, cx| open(&(), window, cx)))
             })
             .child(media)
             .child(content)

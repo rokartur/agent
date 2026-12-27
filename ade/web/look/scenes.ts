@@ -200,7 +200,7 @@ const usagePage = (view: string, size: Scene["size"] = [1100, 1500], ...steps: S
 });
 
 /** A place in the sidebar's footer without a button: the switches over it show only while it is pointed at. */
-const FOOT = [252, 776] as const;
+const FOOT = [24, 776] as const;
 
 /** The sidebar over `seed` after these buttons are clicked by name, and `after` them the same pointer steps in both. */
 const clicked = (seed: Scene["seed"], names: string[], ...after: string[]): Scene => ({
@@ -372,7 +372,7 @@ export const SCENES: Record<string, Scene> = {
   bar_snooze: { ...at("click 120 287 right", "wait 400", "key down down right", "wait 400"), seed: bar() },
   bar_custom: { ...at("click 120 287 right", "wait 400", "key down down right up enter", "wait 600"), seed: bar() },
   bar_delete: { ...at("click 120 287 right", "wait 400", "key up enter", "wait 600"), seed: bar() },
-  bar_undo: { ...at("click 120 374 right", "wait 400", "key down down down enter", "wait 600"), seed: bar(), area: BAR },
+  bar_undo: { ...at("click 120 374 right", "wait 400", "key down down enter", "wait 600"), seed: bar(), area: BAR },
   bar_card: { ...at("click 120 374", "wait 600", "key up", "wait 300", "key down", "wait 1200"), seed: bar() },
   bar_rename: { ...at("click 120 374", "wait 600", "key f2", "wait 400"), seed: bar(), area: BAR },
   bar_picked: { ...at("click 120 287 mods=cmd", "click 120 407 mods=shift", "wait 400"), seed: bar(), area: BAR },
@@ -380,6 +380,8 @@ export const SCENES: Record<string, Scene> = {
   bar_nothing: { ...at("click 166 26", "wait 400", "type nothing like it", "wait 800"), seed: bar(), area: BAR },
   bar_filters: { ...clicked(bar(), ["Filters"]), area: BAR },
   bar_archived: { ...clicked(bar(), ["Show archived"]), area: BAR },
+  bar_narrow: { ...clicked(bar(), ["Toggle main sidebar"]), size: [640, 700] },
+  bar_cli: command("ade::OpenCliSession"),
   bar_import: clicked(bar(), ["Import Claude Code or Codex history"], "wait 1500"),
   ...FILES,
   settings_general: settingsPage("General"),
@@ -432,13 +434,19 @@ export const SCENES: Record<string, Scene> = {
   usage_prices: usagePage("1", [1100, 900], presses("Set a price")),
   usage_narrow: usagePage("1", [420, 1500]),
   settings_diagnostics: settingsPage("Diagnostics"),
-  settings_diagnostics_details: settingsPage("Diagnostics", [1100, 2400], presses("View diagnostics")),
+  settings_diagnostics_details: settingsPage("Diagnostics", [1100, 1650], presses("View diagnostics")),
+  settings_diagnostics_more: settingsPage("Diagnostics", [1100, 1650], presses("View diagnostics"), scrolls(1500)),
+  settings_diagnostics_end: settingsPage("Diagnostics", [1100, 1650], presses("View diagnostics"), scrolls(9000)),
   settings_providers: settingsPage("Providers"),
+  settings_providers_more: settingsPage("Providers", [1100, 1650], scrolls(1300)),
+  settings_providers_end: settingsPage("Providers", [1100, 1650], scrolls(9000)),
   settings_providers_narrow: settingsPage("Providers", [640, 1400]),
   settings_secrets: { ...settingsPage("Secrets"), env: { AGENT_FEATURE_FLAGS: "secret_providers" } },
-  settings_tools: { ...settingsPage("Tools", [1100, 2600]), seed: tools },
-  settings_tools_narrow: { ...settingsPage("Tools", [640, 2600]), seed: tools },
-  settings_tools_server: { ...settingsPage("Tools", [1100, 900], presses("Add server")), seed: tools },
+  settings_tools: { ...settingsPage("Tools", [1100, 1650]), seed: tools },
+  settings_tools_more: { ...settingsPage("Tools", [1100, 1650], scrolls(1500)), seed: tools },
+  settings_tools_end: { ...settingsPage("Tools", [1100, 1650], scrolls(9000)), seed: tools },
+  settings_tools_narrow: { ...settingsPage("Tools", [640, 1650]), seed: tools },
+  settings_tools_server: { ...settingsPage("Tools", [1100, 900], scrolls(1500), presses("Add server")), seed: tools },
   projects: command("ade::ShowProjects"),
   projects_worktrees: command("ade::ShowProjects", {
     web: async (page) => {

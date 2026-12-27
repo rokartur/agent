@@ -7,7 +7,9 @@ use std::time::Duration;
 use ade_host::ipc::{SessionAction, session_action};
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, Context, Entity, Keystroke, MouseButton, Pixels, Role, ScrollHandle, SharedString, Task, Window, div, px};
+use gpui_kit::{
+    App, Bounds, Context, Entity, FocusHandle, Keystroke, MouseButton, Pixels, Role, ScrollStrategy, SharedString, Task, UniformListScrollHandle, WeakEntity, Window, div, px, uniform_list,
+};
 
 use super::actions::share_of_window;
 use super::field::Field;
@@ -16,7 +18,12 @@ use crate::host;
 use crate::i18n::tr;
 use crate::look::{look, radius, text};
 use crate::ui::kit::popover::{Align, Initial, Popover, Side};
-use crate::ui::kit::scroll_area::ScrollArea;
+use crate::ui::kit::scroll_area::{Kind, Scrollbars};
+
+/// The list and its rows, as the message field names them.
+pub const FOLDERS: &str = "folders";
+pub const FOLDER: &str = "folder";
+const ROW: f32 = 32.;
 
 pub struct WorkspacePaths {
     session: String,
@@ -30,7 +37,9 @@ pub struct WorkspacePaths {
     found: Result<Vec<SharedString>, SharedString>,
     dismissed: Option<String>,
     picked: usize,
-    scroll: ScrollHandle,
+    scroll: UniformListScrollHandle,
+    /// The list's own place among the Tab stops: the focus goes on to the field, which steers the list.
+    entry: FocusHandle,
     asking: Option<Task<()>>,
     _heard: gpui_kit::Subscription,
 }
@@ -52,7 +61,8 @@ impl WorkspacePaths {
             found: Ok(Vec::new()),
             dismissed: None,
             picked: 0,
-            scroll: ScrollHandle::new(),
+            scroll: UniformListScrollHandle::new(),
+            entry: cx.focus_handle(),
             asking: None,
             _heard: heard,
         }
@@ -74,7 +84,7 @@ impl WorkspacePaths {
         if !wanted {
             if !self.query.is_empty() || self.asking.is_some() {
                 (self.query, self.found, self.asking) = (String::new(), Ok(Vec::new()), None);
-                cx.notify();
+                self.tell(cx);
             }
             return;
         }
@@ -82,7 +92,7 @@ impl WorkspacePaths {
             return;
         }
         (self.query, self.found) = (text.to_string(), Ok(Vec::new()));
-        cx.notify();
+        self.tell(cx);
         let (session, query) = (self.session.clone(), text.to_string());
         self.asking = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(100)).await;
@@ -95,9 +105,17 @@ impl WorkspacePaths {
                 this.found = reply.map(|reply| reply.choices.into_iter().filter(|row| fits(&row.command, &row.label)).map(|row| row.label.into()).collect()).map_err(SharedString::from);
                 this.picked = 0;
                 this.asking = None;
-                cx.notify();
+                this.scroll.scroll_to_item(0, ScrollStrategy::Nearest);
+                this.tell(cx);
             });
         }));
+    }
+
+    /// Draws the list again and tells the field about it.
+    fn tell(&mut self, cx: &mut Context<Self>) {
+        let row = (!self.rows().is_empty()).then_some(self.picked);
+        self.field.update(cx, |field, cx| field.lists(row, cx));
+        cx.notify();
     }
 
     fn rows(&self) -> &[SharedString] {
@@ -131,8 +149,8 @@ impl WorkspacePaths {
             "escape" => self.dismiss(cx),
             "down" | "up" => {
                 self.picked = (self.picked + if stroke.key == "down" { 1 } else { count - 1 }) % count;
-                self.scroll.scroll_to_item(self.picked);
-                cx.notify();
+                self.scroll.scroll_to_item(self.picked, ScrollStrategy::Nearest);
+                self.tell(cx);
             }
             _ => return false,
         }
@@ -144,45 +162,33 @@ impl Render for WorkspacePaths {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let error = self.found.as_ref().err().cloned();
         if self.rows().is_empty() && error.is_none() {
-            return div().into_any_element();
+            // It takes no place in the composer's column, and so no gap.
+            return div().absolute().into_any_element();
         }
-        let (rows, picked, scroll) = (self.rows().to_vec(), self.picked, self.scroll.clone());
+        if self.entry.is_focused(window) {
+            let field = self.field.clone();
+            window.defer(cx, move |window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
+        }
+        let (rows, picked, scroll, entry) = (Rc::new(self.rows().to_vec()), self.picked, self.scroll.clone(), self.entry.clone().tab_stop(true));
         let most = share_of_window(0.4, 224., window);
         let this = cx.weak_entity();
         let draw = move |_: &Entity<_>, _: &mut Window, cx: &mut App| {
-            let look = look(cx);
             if let Some(error) = &error {
-                return text(div(), 400, 12., 16.).id("folders-error").role(Role::Alert).p(px(8.)).text_color(look.danger).child(error.clone()).into_any_element();
+                return text(div(), 400, 12., 16.).id("folders-error").role(Role::Alert).p(px(8.)).text_color(look(cx).danger).child(error.clone()).into_any_element();
             }
-            let over = look.surface_muted;
-            let list = rows.iter().enumerate().map(|(at, row)| {
-                let (hover, take) = (this.clone(), this.clone());
-                div()
-                    .id(at)
-                    .role(Role::ListBoxOption)
-                    .aria_selected(at == picked)
-                    .h(px(32.))
-                    .flex_none()
-                    .px(px(8.))
-                    .rounded(radius::LG)
-                    .line_height(px(32.))
-                    .cursor_pointer()
-                    .truncate()
-                    .when(at == picked, |row| row.bg(over))
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_mouse_move(move |_, _, cx| {
-                        let _ = hover.update(cx, |this, cx| {
-                            if this.picked != at {
-                                this.picked = at;
-                                cx.notify();
-                            }
-                        });
-                    })
-                    .on_click(move |_, window, cx| drop(take.update(cx, |this, cx| this.accept(at, window, cx))))
-                    .child(row.clone())
-            });
-            let list = div().id("folders").role(Role::ListBox).flex().flex_col().children(list);
-            ScrollArea::plain("folders-scroll", ScrollbarAxis::Vertical).name(tr("Workspace directories", cx)).track_scroll(&scroll).max_h(most - px(8.)).child(list).into_any_element()
+            let count = rows.len();
+            let (rows, this) = (rows.clone(), this.clone());
+            let list = uniform_list("rows", count, move |range, _, cx| range.map(|at| row(&this, rows[at].clone(), at, count, at == picked, cx)).collect::<Vec<_>>());
+            let bars = scroll.0.borrow().base_handle.clone();
+            div()
+                .id(FOLDERS)
+                .role(Role::ListBox)
+                .aria_label(tr("Workspace directories", cx))
+                .track_focus(&entry)
+                .relative()
+                .child(list.track_scroll(&scroll).h(px(count as f32 * ROW).min(most - px(8.))))
+                .child(Scrollbars::new("folders-bars", &bars, ScrollbarAxis::Vertical, Kind::System))
+                .into_any_element()
         };
         Popover::new("workspace-paths")
             .open(true)
@@ -204,6 +210,35 @@ impl Render for WorkspacePaths {
             .content(draw)
             .into_any_element()
     }
+}
+
+fn row(this: &WeakEntity<WorkspacePaths>, name: SharedString, at: usize, count: usize, picked: bool, cx: &App) -> impl IntoElement + use<> {
+    let (hover, take, over) = (this.clone(), this.clone(), look(cx).surface_muted);
+    div()
+        .id((FOLDER, at))
+        .role(Role::ListBoxOption)
+        .aria_selected(picked)
+        .aria_position_in_set(at + 1)
+        .aria_size_of_set(count)
+        .h(px(ROW))
+        .w_full()
+        .px(px(8.))
+        .rounded(radius::LG)
+        .line_height(px(ROW))
+        .cursor_pointer()
+        .truncate()
+        .when(picked, |row| row.bg(over))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .on_mouse_move(move |_, _, cx| {
+            let _ = hover.update(cx, |this, cx| {
+                if this.picked != at {
+                    this.picked = at;
+                    this.tell(cx);
+                }
+            });
+        })
+        .on_click(move |_, window, cx| drop(take.update(cx, |this, cx| this.accept(at, window, cx))))
+        .child(name)
 }
 
 #[cfg(test)]

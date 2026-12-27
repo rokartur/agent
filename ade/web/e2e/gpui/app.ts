@@ -39,6 +39,7 @@ export type Raw = {
   level?: number;
   place?: number;
   of?: number;
+  rows?: number;
 };
 
 /** What the page had on its root element: the marks and the variables of the appearance the window is painted with. */
@@ -99,6 +100,11 @@ export class App {
 
   get ended() {
     return this.closed;
+  }
+
+  /** Whether an answer of the app is still to come. */
+  get busy() {
+    return this.waiting.size > 0;
   }
 
   request<T>(op: string, fields: Record<string, unknown> = {}): Promise<T> {

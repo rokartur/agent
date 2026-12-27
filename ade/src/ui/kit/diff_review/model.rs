@@ -676,13 +676,22 @@ pub struct Match {
     pub range: Range<usize>,
 }
 
-/// The bytes of `text` where `needle` stands, whichever case its letters have.
+/// The bytes of `text` where `needle` stands, whichever case its letters have. The find field takes no tabs, so those
+/// between the letters do not count.
 pub fn occurrences(text: &str, needle: &str) -> Ranges {
-    let fold = |text: &str| text.to_ascii_lowercase();
+    let fold = |text: &str| text.replace('\t', "").to_ascii_lowercase();
+    let needle = fold(needle);
     if needle.is_empty() {
         return Ranges::new();
     }
-    fold(text).match_indices(&fold(needle)).map(|(at, found)| at..at + found.len()).collect()
+    let bare = fold(text);
+    let found = bare.match_indices(&needle).map(|(at, found)| at..at + found.len());
+    if bare.len() == text.len() {
+        return found.collect();
+    }
+    // Where each byte that is left stands in the whole text.
+    let places: Vec<usize> = text.bytes().enumerate().filter(|(_, byte)| *byte != b'\t').map(|(at, _)| at).collect();
+    found.map(|range| places[range.start]..places[range.end - 1] + 1).collect()
 }
 
 pub fn find(files: &[Rc<File>], query: &str) -> Vec<Match> {

@@ -191,7 +191,7 @@ impl IconPicker {
             .gap(px(8.))
             .child(div().flex().flex_wrap().gap(px(4.)).children(glyphs))
             .child(div().flex().items_end().gap(px(8.)).child(Input::new(&self.emoji.state, "Emoji").labelled().disabled(off)).child(use_emoji))
-            .child(div().flex().flex_wrap().gap(px(8.)).child(div().data("tag", "input").data("type", "file").child(file)).child(monogram))
+            .child(div().flex().flex_wrap().gap(px(8.)).child(div().data("chooser", "").child(file)).child(monogram))
             .children(self.error.clone().map(|error| alert("icon-failed", error, cx)))
             .into_any_element()
     }

@@ -19,6 +19,8 @@ export async function dragOver(page: Page, place: Locator) {
   const { x, y, width, height } = (await place.boundingBox())!;
   const half = Math.min(8, height / 2);
   await page.mouse.move(x + 0.5, y + half);
+  // A hand rests on the text before it presses: the row under the pointer is drawn by then.
+  await new Promise((done) => setTimeout(done, 50));
   await page.mouse.down();
   await page.mouse.move(x + width / 2, y + height / 2, { steps: 3 });
   await page.mouse.move(x + width + 1, y + height - half, { steps: 3 });
@@ -83,7 +85,7 @@ export async function caretTo(field: Locator, at: number) {
 export async function paste(field: Locator, text: string) {
   const page = field.page();
   await (page as unknown as Native).clipboard(text);
-  await page.keyboard.press("ControlOrMeta+V");
+  await page.keyboard.press("ControlOrMeta+v");
 }
 
 /** The color `place` is drawn in: of what it paints often, the one that differs most from the ground at its corner. */

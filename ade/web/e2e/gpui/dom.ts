@@ -1,7 +1,7 @@
 // What a script of the tests can ask a page, answered from the native app's window: `page.evaluate` runs the script here,
 // over stand-ins for `document`, its elements and `localStorage`. What the app cannot tell throws `Unsupported`.
 import type { Page } from "./page";
-import { type Node, select, Unsupported } from "./tree";
+import { type Node, outline, select, Unsupported } from "./tree";
 
 type Doing = () => Promise<unknown>;
 
@@ -87,7 +87,7 @@ export class Element {
     return this.node.text;
   }
   get innerText() {
-    return this.node.spaced;
+    return this.node.inner;
   }
   get value() {
     return this.node.raw.value ?? "";
@@ -146,6 +146,11 @@ export class Element {
     });
   }
 
+  /** All it says, for a test that looks for what must not be there. */
+  get outerHTML() {
+    return outline(this.node);
+  }
+
   getAttribute(name: string) {
     return this.node.attribute(name);
   }
@@ -177,7 +182,8 @@ export class Element {
 
   getBoundingClientRect() {
     const [x, y, width, height] = this.node.raw.box;
-    return { x, y, width, height, left: x, top: y, right: x + width, bottom: y + height };
+    const box = { x, y, width, height, left: x, top: y, right: x + width, bottom: y + height };
+    return Object.defineProperty(box, "toJSON", { value: () => ({ ...box }) }) as typeof box & { toJSON(): typeof box };
   }
   getClientRects() {
     return this.node.visible ? [this.getBoundingClientRect()] : [];
@@ -195,16 +201,16 @@ export class Element {
     return this.offsetHeight;
   }
   get scrollWidth() {
-    return Math.round(this.node.raw.box[2] + (this.node.raw.scroll?.[2] ?? 0));
+    return Math.round(this.node.raw.box[2] + (this.node.scroll?.[2] ?? 0));
   }
   get scrollHeight() {
-    return Math.round(this.node.raw.box[3] + (this.node.raw.scroll?.[3] ?? 0));
+    return Math.round(this.node.raw.box[3] + (this.node.scroll?.[3] ?? 0));
   }
   get scrollLeft() {
-    return this.node.raw.scroll?.[0] ?? 0;
+    return (this.node.scroll?.[0] ?? 0) + 0;
   }
   get scrollTop() {
-    return this.node.raw.scroll?.[1] ?? 0;
+    return (this.node.scroll?.[1] ?? 0) + 0;
   }
   set scrollLeft(left: number) {
     this.scrollTo({ left });
@@ -317,7 +323,9 @@ export async function run(
     querySelectorAll: (selector: string) => look.element(look.root).querySelectorAll(selector),
     getElementById: (id: string) => look.element(look.root).querySelector(`#${id}`),
     elementFromPoint(x: number, y: number) {
-      const over = [...look.root.within()].filter(
+      // A box that has no role, no words and no name is a layer the app lays out with: it takes no press.
+      const told = ({ raw }: Node) => raw.role !== undefined || raw.text !== undefined || raw.data !== undefined;
+      const over = [...look.root.within()].filter(told).filter(
         ({ visibleBox: box }) => box && x >= box[0] && x < box[0] + box[2] && y >= box[1] && y < box[1] + box[3],
       );
       return over.length ? look.element(over.at(-1)!) : null;

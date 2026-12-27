@@ -4,8 +4,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use ade_core::event::Record;
-use ade_core::turn::Turn;
+use ade_core::event::{Event, Record};
 use ade_host::ipc::{self, Update};
 use ade_host::shell::Channel;
 use ade_host::thread::{self, Transcript};
@@ -18,7 +17,6 @@ pub struct Live {
     /// None until the host has read it.
     pub transcript: Option<Transcript>,
     pub error: Option<SharedString>,
-    pub turn: Turn,
     /// Records that came while the transcript was being read.
     early: Vec<Record>,
 }
@@ -95,7 +93,7 @@ pub fn session(id: &str, cx: &mut App) -> Entity<Live> {
         return live;
     }
     // Entered before it is read, so that no record falls between the two.
-    let live = cx.new(|_| Live { id: id.into(), transcript: None, error: None, turn: Turn::default(), early: Vec::new() });
+    let live = cx.new(|_| Live { id: id.into(), transcript: None, error: None, early: Vec::new() });
     cx.global_mut::<Shared>().sessions.insert(id.into(), live.downgrade());
     live.update(cx, |live, cx| live.read(cx));
     live
@@ -103,8 +101,7 @@ pub fn session(id: &str, cx: &mut App) -> Entity<Live> {
 
 /// A transcript nothing comes after, as an archived session's.
 pub fn stored(id: &str, transcript: Transcript, cx: &mut App) -> Entity<Live> {
-    let turn = Turn::of(&transcript.records);
-    cx.new(|_| Live { id: id.into(), transcript: Some(transcript), error: None, turn, early: Vec::new() })
+    cx.new(|_| Live { id: id.into(), transcript: Some(transcript), error: None, early: Vec::new() })
 }
 
 #[cfg(test)]
@@ -113,6 +110,16 @@ impl Live {
     pub fn grow(&mut self, records: Vec<Record>, cx: &mut Context<Live>) {
         self.append(records, cx);
     }
+}
+
+/// Whether a turn runs after `records`: one whose agent is gone has no end in them, so only the host and a new turn say that
+/// one does.
+fn runs(before: bool, records: &[Record]) -> bool {
+    records.iter().fold(before, |runs, record| match record.event {
+        Event::TurnStart => true,
+        Event::TurnEnd { .. } | Event::Replay => false,
+        _ => runs,
+    })
 }
 
 impl Live {
@@ -145,8 +152,9 @@ impl Live {
                 match transcript {
                     Ok(mut transcript) => {
                         let last = transcript.records.last().map(|record| record.seq);
+                        let read = transcript.records.len();
                         transcript.records.extend(live.early.drain(..).filter(|record| Some(record.seq) > last));
-                        live.turn = Turn::of(&transcript.records);
+                        transcript.working = runs(transcript.working, &transcript.records[read..]);
                         (live.transcript, live.error) = (Some(transcript), None);
                     }
                     Err(error) => live.error = Some(error.into()),
@@ -167,9 +175,8 @@ impl Live {
         if range.is_empty() {
             return;
         }
-        self.turn.apply(&transcript.records[range.clone()], true);
         // For a view that folds these records only now.
-        transcript.working = self.turn.open;
+        transcript.working = runs(transcript.working, &transcript.records[range.clone()]);
         cx.emit(LiveEvent::Appended(range));
         cx.notify();
     }

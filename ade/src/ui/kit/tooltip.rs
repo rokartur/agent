@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::base::{ElementExt as _, Placement, Positioner, TOP_PRIORITY, TestSupportExt as _, spring};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, DefiniteLength, FocusHandle, Global, Length, MouseButton, Pixels, Point, Role, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window, deferred, div,
-    point, px,
+    AnyElement, App, Bounds, DefiniteLength, FocusHandle, Global, HoverListenerMode, Length, MouseButton, Pixels, Point, Role, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window,
+    deferred, div, point, px,
 };
 
 use super::label::{self, Label};
@@ -32,7 +32,7 @@ pub fn tip<E: StatefulInteractiveElement + ParentElement + Styled>(element: E, t
 /// The `title` of an element on the web: the pointer goes through its text to what is under it, and only the pointer brings
 /// it, never the focus.
 pub fn title<E: StatefulInteractiveElement + ParentElement + Styled>(element: E, text: SharedString) -> E {
-    Tooltip::text(text).through().on(element)
+    Tooltip::text(text.clone()).through().on(element.data("title", text))
 }
 
 type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -256,6 +256,7 @@ impl RenderOnce for Tooltip {
         }
         let (bounds, off) = (state.read(cx).bounds, state.read(cx).off);
         let (side, anywhere, through) = (self.side, self.anywhere, self.through);
+        let title = if let Content::Text(words) = &self.content { Some(words.clone()) } else { None };
         let popup = (opacity > 0.).then(|| {
             let words = if let Content::Text(words) = &self.content { Some(words.clone()) } else { None };
             let content = match self.content {
@@ -329,8 +330,12 @@ impl RenderOnce for Tooltip {
         let border = self.border;
         div()
             .id("tooltip")
+            // The end to end tests read it as the title of what it is on.
+            .when_some(title, |tooltip, title| tooltip.data("title", title))
             .absolute()
             .inset(-border)
+            // A key leaves the pointer where it is: one that closes a menu brings it back to the control under it.
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .on_hover(move |is, _, cx| {
                 over.update(cx, |state, cx| {
                     state.over = *is;

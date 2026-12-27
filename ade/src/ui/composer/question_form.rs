@@ -8,16 +8,18 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::base::ElementExt as _;
+use gpui_kit::component::input::{self, InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardEntry, Context, Div, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, Keystroke, PathPromptOptions, Role, ScrollHandle, SharedString, Subscription, Task,
-    Toggled, WeakEntity, Window, WindowId, div, px, relative,
+    AnyElement, App, Bounds, ClipboardEntry, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Keystroke, PathPromptOptions, Pixels, Point, Role, ScrollHandle, SharedString, Subscription,
+    Task, Toggled, WeakEntity, Window, WindowId, div, px, relative,
 };
 use serde_json::Value;
 
 use super::answers::{self, Answers};
 use super::attachments::{Sized, Source};
+use super::field::hint_in;
 use super::question::{Asked, Draft, Kind, Question, answer_failure, ask, cancel, decline, reply};
 use super::question_files;
 use super::{file_card, pill};
@@ -30,7 +32,7 @@ use crate::ui::kit::input::Input;
 use crate::ui::kit::markdown::Markdown;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::textarea::Textarea;
-use crate::ui::kit::{dialog, focus_ring, focus_visible, overlay, tabular};
+use crate::ui::kit::{dialog, focus_ring, focus_visible, label, overlay, tabular};
 
 /// How long a single choice shows as picked before the form moves on, as in T3 Code.
 const ADVANCE: Duration = Duration::from_millis(200);
@@ -135,11 +137,19 @@ pub struct QuestionForm {
     heading: FocusHandle,
     options: Vec<FocusHandle>,
     field: Option<(usize, Field, Subscription)>,
+    /// What the empty answer box says, and the width its rows were broken for.
+    hint: &'static str,
+    hinted: Pixels,
+    /// How wide the answer box is.
+    width: Pixels,
     scroll: ScrollHandle,
     next: Option<Next>,
     advancing: Option<Task<()>>,
     /// What the file button says when the agent takes none.
     explains: bool,
+    attach: FocusHandle,
+    /// Where the form is, for what is dropped on it.
+    place: Bounds<Pixels>,
     _heard: [Subscription; 2],
 }
 
@@ -199,10 +209,15 @@ impl QuestionForm {
             heading: cx.focus_handle(),
             options: Vec::new(),
             field: None,
+            hint: "",
+            hinted: px(0.),
+            width: px(0.),
             scroll: ScrollHandle::new(),
             next: None,
             advancing: None,
             explains: false,
+            attach: cx.focus_handle(),
+            place: Bounds::default(),
             _heard: [intercepts, watches],
         };
         form.follow(window, cx);
@@ -294,6 +309,7 @@ impl QuestionForm {
                 Kind::Multi => "Type your own answer to add it to the checked options",
                 _ => "Type your own answer, or leave this blank to use the selected option",
             };
+            (self.hint, self.hinted) = (hint, px(0.));
             let state = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 6).placeholder(hint).default_value(text));
             let heard = cx.subscribe_in(&state, window, |this, state, event, _, cx| {
                 if let InputEvent::Change = event {
@@ -534,7 +550,8 @@ impl QuestionForm {
         } else if stroke.modifiers.platform || stroke.modifiers.control || stroke.modifiers.alt {
             None
         } else {
-            stroke.key.parse::<usize>().ok()
+            // An input method that composes has the key.
+            stroke.key.parse::<usize>().ok().filter(|_| !keys::composing(stroke))
         };
         let Some(digit) = digit.filter(|digit| (1..=self.digits(cx)).contains(digit)) else { return false };
         // A held key picks once.
@@ -718,9 +735,13 @@ impl QuestionForm {
         .detach();
     }
 
-    fn drop_files(&mut self, dropped: &ExternalPaths, cx: &mut Context<Self>) {
-        let files = files_at(dropped.paths().to_vec());
-        self.add(files, cx);
+    /// Whether files dropped at `at` are the answer's, which then takes them.
+    pub fn drop_files(&mut self, dropped: &[PathBuf], at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        let ours = self.custom(cx) && self.place.contains(&at);
+        if ours {
+            self.add(files_at(dropped.to_vec()), cx);
+        }
+        ours
     }
 }
 
@@ -882,8 +903,17 @@ impl QuestionForm {
     }
 
     /// The field for typed text: the answer box, or a line for a value with a format.
-    fn answer_field(&self, question: &Question) -> Option<AnyElement> {
+    fn answer_field(&mut self, question: &Question, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (index, field, _) = self.field.as_ref()?;
+        if let Field::Text(state) = field
+            && self.width != self.hinted
+        {
+            let style = label::styled(window, look(cx).composer.clone(), 400, 14., look(cx).foreground);
+            // The web's padding on both sides of the words.
+            let hint = hint_in(self.hint, self.width - px(24.), &style, window);
+            state.update(cx, |state, cx| state.set_placeholder(hint, window, cx));
+            self.hinted = self.width;
+        }
         let error = self.errors.get(index).cloned();
         let label: SharedString = if question.typed.as_ref() == Some(&question.id) { question.header.clone().into() } else { "Your own answer".into() };
         let clear = gpui_kit::transparent_black();
@@ -891,8 +921,24 @@ impl QuestionForm {
         let area = match field {
             Field::Text(state) => {
                 let size = 14.;
-                let area = text(Textarea::new(state, label).border_0().bg(clear).rounded(px(0.)), 400, size, 22.75).p(px(4.)).min_h(px(54.)).max_h(px(160.)).disabled(self.busy()).error(error);
-                div().p(px(8.)).child(area)
+                // With the engine's own 10 px beside the text and 8 over it, the web's 12 on every side. It breaks its lines
+                // 10 px before the end of its room.
+                let area = text(Textarea::new(state, label).border_0().bg(clear).rounded(px(0.)), 400, size, 22.75).px(px(2.)).py(px(0.));
+                let area = area.min_h(px(62.)).max_h(px(168.)).disabled(self.busy()).error(error);
+                let this = cx.entity().downgrade();
+                let pastes = cx.listener(|this, _: &input::Paste, _, cx| {
+                    if this.paste(cx) {
+                        cx.stop_propagation();
+                    }
+                });
+                div().capture_action(pastes).py(px(4.)).overflow_hidden().child(div().mr(px(-10.)).child(area)).on_prepaint(move |bounds, window, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        if this.width != bounds.size.width {
+                            this.width = bounds.size.width;
+                            cx.defer_in(window, |_, _, cx| cx.notify());
+                        }
+                    });
+                })
             }
             Field::Line(state) if question.secret => div().pb(px(4.)).child(line(Input::new(state, label)).description("Hidden as you type and never saved in the conversation.")),
             Field::Line(state) => div().pb(px(4.)).child(line(Input::new(state, label))),
@@ -929,8 +975,11 @@ impl QuestionForm {
             .mr_auto()
             .when(custom, |row| {
                 let name = "Attach files to answer";
-                let button = small("attach", name, "paperclip", 16.).tooltip(if takes_files { name } else { question_files::UNAVAILABLE });
-                row.child(button.data("chooser", "").on_click(cx.listener(move |this, _, _, cx| {
+                let button = small("attach", name, "paperclip", 16.).track_focus(&self.attach).tooltip(if takes_files { name } else { question_files::UNAVAILABLE });
+                // It keeps the focus and says why it does nothing, so it is not the kit's disabled button.
+                let button = if takes_files { button.data("chooser", "") } else { button.data("aria-disabled", "true") };
+                let explains = !takes_files && (self.explains || self.attach.is_focused(window));
+                row.child(button.on_click(cx.listener(move |this, _, _, cx| {
                     if takes_files {
                         this.pick_files(cx)
                     } else {
@@ -938,7 +987,7 @@ impl QuestionForm {
                     }
                     cx.notify();
                 })))
-                .when(self.explains && !takes_files, |row| row.child(text(div(), 400, 12., 16.).max_w(px(256.)).text_color(look.text_secondary).child(question_files::UNAVAILABLE)))
+                .when(explains, |row| row.child(text(div(), 400, 12., 16.).max_w(px(256.)).text_color(look.text_secondary).child(question_files::UNAVAILABLE)))
             })
             .child(Button::new("decline").size_of(Size::Sm).variant(Variant::Ghost).label("Decline").disabled(busy).on_click(cx.listener(|this, _, _, cx| this.finish(decline(), NOT_DECLINED, cx))))
             .child(small("dismiss", "Dismiss question without answering", "close", 14.).on_click(cx.listener(|this, _, _, cx| this.finish(cancel(), NOT_DISMISSED, cx))))
@@ -1076,7 +1125,7 @@ impl Render for QuestionForm {
             answer.extend(self.files(cx));
         }
         if let Some(question) = typed {
-            answer.extend(self.answer_field(question));
+            answer.extend(self.answer_field(question, window, cx));
         }
         if let Some(question) = question.as_ref().filter(|question| !self.draft(question, cx).aside.is_empty()) {
             let (restored, busy, tokens) = (question.clone(), self.busy(), look(cx));
@@ -1134,8 +1183,9 @@ impl Render for QuestionForm {
         let shown = if reviewing { "review".to_string() } else { self.question(cx).map(|question| question.id.clone()).unwrap_or_default() };
         let place = many.then(|| {
             let words = if reviewing { "Review your answers".into() } else { format!("Question {} of {}", self.answers.read(cx).index + 1, self.asked.questions.len()) };
-            div().id("place").role(Role::Status).absolute().size(px(1.)).overflow_hidden().opacity(0.).child(words)
+            div().id("place").role(Role::Status).data("aria-live", "polite").absolute().size(px(1.)).overflow_hidden().opacity(0.).child(words)
         });
+        let this = cx.weak_entity();
         div()
             .id("question-form")
             .data("question-form", "")
@@ -1148,8 +1198,8 @@ impl Render for QuestionForm {
             .flex_none()
             .w(relative(1.))
             .text_color(look(cx).foreground)
-            .when(custom, |form| form.on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| this.drop_files(dropped, cx))))
             .relative()
+            .on_prepaint(move |bounds, _, cx| drop(this.update(cx, |this, _| this.place = bounds)))
             .children(place)
             .child(div().flex().flex_col().when(boxed, |card| card.mb(px(8.))).child(card))
             .children(entry)

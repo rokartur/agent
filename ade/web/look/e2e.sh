@@ -33,13 +33,17 @@ ssh studio bash -s > "$log" 2>&1 << REMOTE
 $path
 cd ~/$runs/ade/web || exit 1
 [[ -d node_modules/@playwright ]] || bun install --frozen-lockfile --silent
+# The page of phones and browsers, which a packaged app has in its Resources.
+page=~/offload.noindex/ade-gpui-runs/web-$(git rev-parse HEAD:ade/web/src)
+if [[ ! -f \$page/mobile.html ]]; then bunx vite build --logLevel warn --outDir \$page.\$\$ && mv \$page.\$\$ \$page; fi
+mkdir -p ../target/Resources && ln -sfn \$page ../target/Resources/web
 behind=\$PWD/../target/.e2e-behind.dylib
 [[ \$behind -nt ../scripts/e2e-behind.m ]] || clang -dynamiclib -fobjc-arc -framework AppKit ../scripts/e2e-behind.m -o "\$behind"
 export ADE_AGENT_CLI=\$PWD/../../cli/target/debug/agent ADE_APP=\$PWD/../target/debug/ade ADE_E2E_PORT=$port ADE_TEST_BEHIND=\$behind
 if [[ -n "${ADE_PACKAGE:-}" ]]; then
   [[ -f dist/mobile.html ]] || bun run build > /dev/null || exit 1
-  export ADE_APP=\$(cd .. && pwd)/dist/Agent.app/Contents/MacOS/ade-tauri ADE_TEST_NATIVE_MENU=\$PWD/../target/.desktop-native
-  [[ \$ADE_APP -nt ../target/debug/ade ]] || (cd .. && ADE_PROFILE=debug scripts/package.sh) || exit 1
+  export ADE_APP=\$(cd .. && pwd)/dist/Agent.app/Contents/MacOS/ade-tauri ADE_TEST_NATIVE_MENU=\$PWD/../target/.desktop-native ADE_PROFILE=debug
+  [[ \$ADE_APP -nt ../target/debug/ade ]] || (cd .. && scripts/package.sh) || exit 1
   [[ \$ADE_TEST_NATIVE_MENU -nt e2e/desktop-native.swift ]] || swiftc e2e/desktop-native.swift -o "\$ADE_TEST_NATIVE_MENU" || exit 1
 fi
 bunx playwright test --reporter=list --output=../target/e2e-results $1

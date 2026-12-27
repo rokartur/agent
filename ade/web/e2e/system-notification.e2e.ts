@@ -110,12 +110,15 @@ function windowsCenter(): Center {
 function macCenter(home: string): Center {
   const library = join(home, "notification-click.dylib");
   const source = join(import.meta.dirname, "notification-click.m");
-  system("xcrun", ["clang", "-dynamiclib", "-fobjc-arc", "-framework", "AppKit", "-o", library, source]);
+  system("xcrun", ["clang", "-dynamiclib", "-fobjc-arc", "-framework", "AppKit", "-framework", "UserNotifications", "-o", library, source]);
   // The app posts under the identifier compiled into it, so the copy carries another of the same length there too.
   const [own, other] = ["com.rokartur.agent", "com.rokartur.t3e2e"];
   const { copy, remove } = copyMacBundle(other, "Agent notification test", (bundle) => {
     const program = join(bundle, "Contents", "MacOS", basename(process.env.ADE_APP!));
-    writeFileSync(program, Buffer.from(readFileSync(program).toString("latin1").replaceAll(own, other), "latin1"));
+    // In place: a debug build is longer than a string can be.
+    const bytes = readFileSync(program);
+    for (let at = bytes.indexOf(own); at >= 0; at = bytes.indexOf(own, at + own.length)) bytes.write(other, at, "latin1");
+    writeFileSync(program, bytes);
   });
   // The center takes notifications of an app that LaunchServices knows.
   system(LSREGISTER, ["-f", copy]);

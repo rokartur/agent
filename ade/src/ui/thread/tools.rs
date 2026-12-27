@@ -225,6 +225,7 @@ impl Transcript {
         let color = if calls.iter().any(|call| call.failed()) { danger } else { secondary };
         let now = super::times::now();
         let head = disclosure("calls", open, Some(kind_icon(&last.kind)), summary(&calls), running, color, cx.listener(move |this, _, _, cx| this.toggle(id, None, cx)));
+        let head = if calls.iter().any(|call| call.failed()) { head.data("class", "text-danger") } else { head };
         let mut column = div().flex().flex_col().gap(px(4.)).child(head);
         let inline = self.inline_diffs(cx);
         for (ix, call) in calls.iter().enumerate() {
@@ -328,7 +329,7 @@ impl Transcript {
         } else {
             "Command failed"
         };
-        let state = text(div(), 400, 12., 16.).text_color(if call.failed() { look.danger } else { look.text_secondary }).child(plain(words));
+        let state = text(div(), 400, 12., 16.).text_color(if call.failed() { look.danger } else { look.text_secondary }).child(plain(words).pretty());
         div().id(("shell", ix)).data("shell-result", &call.status).child(state).child(self.draw_call(row, 1000 + ix, call, window, cx)).into_any_element()
     }
 }

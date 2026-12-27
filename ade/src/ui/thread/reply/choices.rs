@@ -17,6 +17,7 @@ use super::parts::{Desk, Rows, alert, choice, copy, inner, mono, opens, pane, pl
 use super::tasks::Tasks;
 use super::{Page, Panel, WIDTH};
 use crate::look::look;
+use crate::ui::keys::{self, composing};
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::overlay::Reason;
 use crate::ui::kit::search_field::SearchField;
@@ -131,7 +132,7 @@ impl Choices {
         self.tasks = match self.tasks.take() {
             _ if !self.nature.tasks => None,
             Some(tasks) => {
-                tasks.update(cx, |tasks, cx| tasks.renew(reply.clone(), window, cx));
+                tasks.update(cx, |tasks, cx| tasks.renew(reply.clone(), cx));
                 Some(tasks)
             }
             None => Some(cx.new(|cx| Tasks::new(self.desk.clone(), reply.clone(), self.panel.scope.clone(), window, cx))),
@@ -163,7 +164,9 @@ impl Choices {
             return;
         }
         let command = &self.panel.command;
-        if self.nature.shell {
+        if let Some(tasks) = &self.tasks {
+            tasks.update(cx, |tasks, cx| tasks.settle(window, cx));
+        } else if self.nature.shell {
             self.words.1.scroll_to_bottom();
             self.words.0.focus(window, cx);
         } else if self.nature.diff {
@@ -215,7 +218,7 @@ impl Choices {
     fn take_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Choices>) -> bool {
         let (stroke, held) = (&event.keystroke, event.is_held);
         let key = stroke.key.as_str();
-        if stroke.is_ime_in_progress() {
+        if composing(stroke) {
             return false;
         }
         let only_shift = !stroke.modifiers.control && !stroke.modifiers.alt && !stroke.modifiers.platform;
@@ -558,7 +561,7 @@ impl Render for Choices {
         let shows = !reply.text.is_empty() && !copied && !nature.tasks && !(nature.models && reply.choices.is_empty());
         let words = shows.then(|| {
             let words = if nature.diff || nature.shell { plain(reply.text.clone()) } else { linked("links", reply.text.clone(), &opens(&self.desk.session)) };
-            pane("reply", false, &self.words.0, &self.words.1, window, cx, mono(cx).data("tag", "pre").child(selectable("reply-text", words))).min_h(px(32.))
+            pane("reply", false, &self.words.0, &self.words.1, window, cx, mono(cx).child(selectable("reply-text", words))).min_h(px(32.))
         });
         let search = (!special && (nature.skills || self.all.len() > 8)).then(|| SearchField::new(&self.query, "Filter choices"));
         let import = nature.importing.then(|| {
@@ -591,12 +594,12 @@ impl Render for Choices {
             .gap(px(12.))
             .max_h(window.viewport_size().height * 0.72)
             .capture_action(cx.listener(|this, _: &field::MoveDown, window, cx| {
-                if this.search_key("down", false, window, cx) {
+                if this.search_key("down", keys::held(cx), window, cx) {
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &field::Enter, window, cx| {
-                if this.search_key("enter", false, window, cx) {
+                if this.search_key("enter", keys::held(cx), window, cx) {
                     cx.stop_propagation();
                 }
             }))

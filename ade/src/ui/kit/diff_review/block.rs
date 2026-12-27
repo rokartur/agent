@@ -14,7 +14,7 @@ use super::{Decision, DiffReview};
 use crate::highlight;
 use crate::look::{duration, fade, look, text};
 use crate::ui::icons::icon;
-use crate::ui::kit::code_lines::{Bar, Named, RowLook, Rows, Sign, SignAt};
+use crate::ui::kit::code_lines::{Bar, Named, Ring, RowLook, Rows, Sign, SignAt};
 use crate::ui::kit::{focus_visible, tabular};
 
 pub struct Block {
@@ -227,16 +227,19 @@ impl Rows for Block {
         let marks = tint.map(|tint| strong(self.words(index), tint, 0.25).collect()).unwrap_or_default();
         let mut finds = Vec::new();
         if shown.whitespace {
-            finds.extend(strong(blanks(&row.text).collect(), look.danger, 0.25));
+            // Chromium paints no mark over a tab, so the web shows those of the other blanks alone.
+            let spaces = |range: Range<usize>| row.text[range.clone()].char_indices().filter(|(_, char)| *char == ' ').map(move |(at, _)| range.start + at..range.start + at + 1).collect::<Ranges>();
+            finds.extend(strong(blanks(&row.text).flat_map(spaces).collect(), look.danger, 0.25));
         }
         // An unchanged line is found on the new side.
         let own = usize::from(self.split() && row.new.is_some()) == side;
         let current = self.current(at, own, review);
         finds.extend(occurrences(&row.text, &shown.needle).into_iter().map(|range| {
             let here = current.is_some_and(|found| found.range == range);
-            (range, fade(look.warning, if here { 0.6 } else { 0.25 }))
+            // The web marks the current one twice, 60 % over the 25 % of every other.
+            (range, fade(look.warning, if here { 0.7 } else { 0.25 }))
         }));
-        let ring = if focused { Some((None, look.focus_outline)) } else { current.map(|_| (None, look.foreground)) };
+        let ring = if focused { Some(Ring::Whole(look.focus_outline)) } else { current.map(|_| Ring::UnderGutter(look.foreground)) };
         let line = self.colored(index, review, cx);
         RowLook {
             back: tint.map(|tint| fade(tint, 0.1)),

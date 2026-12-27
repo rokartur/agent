@@ -8,7 +8,7 @@ use std::time::Duration;
 use ade_host::shell::AppHandle;
 use ade_host::updates::{self, Status, Step, UpdateState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Context, Div, FontWeight, Role, SharedString, Subscription, Task, Transformation, Window, base, div, percentage, px, relative};
+use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Context, Div, Entity, FontWeight, Render, Role, SharedString, Subscription, Task, Transformation, Window, base, div, percentage, px, relative};
 use serde_json::Value;
 
 use super::Sidebar;
@@ -307,7 +307,6 @@ impl Sidebar {
                 tooltip::tip(button, title)
             })
             .content(move |_, window, cx| panel.update(cx, |sidebar, cx| sidebar.update_panel(&view, window, cx)))
-            .name(tr("Agent update", cx))
             .open(pill.open)
             .on_change(move |open, _, cx| {
                 let _ = this.update(cx, |sidebar, cx| {
@@ -365,7 +364,11 @@ impl Sidebar {
         };
         let failure = pill.failure.clone().map(|says| line(says.clone()).text_color(danger).id("failure").role(Role::Alert).aria_label(says));
         let notes = pill.state.as_ref().filter(|state| !state.release_notes.is_empty()).map(|state| release_notes(state, window, cx));
-        div()
+        div().child(
+            div()
+            .id("update-panel")
+            .role(Role::Region)
+            .aria_label(tr("Agent update", cx))
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -376,7 +379,33 @@ impl Sidebar {
             .children(failure)
             .children(progress)
             .children(notes)
-            .child(buttons)
+            .child(buttons),
+        )
+    }
+}
+
+/// The pill in one state over what its popover shows, for the piece that is held against the web's.
+pub struct Shown(Entity<Sidebar>);
+
+impl Shown {
+    pub fn new(state: UpdateState, countdown: Option<u32>, window: &mut Window, cx: &mut Context<Shown>) -> Shown {
+        let sidebar = cx.new(|cx| Sidebar::new(window, cx));
+        sidebar.update(cx, |sidebar, _| {
+            // The newest there can be: what the app itself knows of an update stays out.
+            sidebar.footer.pill.state = Some(UpdateState { revision: u64::MAX, ..state });
+            sidebar.footer.pill.countdown = countdown;
+        });
+        Shown(sidebar)
+    }
+}
+
+impl Render for Shown {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Shown>) -> impl IntoElement {
+        self.0.update(cx, |sidebar, cx| {
+            let view = sidebar.footer.pill.state.as_ref().and_then(|state| view(state, None));
+            let panel = view.map(|view| text(sidebar.update_panel(&view, window, cx), 400, 14., 20.));
+            div().flex().flex_col().items_start().gap(px(8.)).children(sidebar.update_pill(cx)).children(panel)
+        })
     }
 }
 

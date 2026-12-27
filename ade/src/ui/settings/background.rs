@@ -146,6 +146,8 @@ fn at_once(act: impl FnOnce(ade_host::shell::AppHandle) -> Answer + Send + 'stat
 pub(super) fn rows(_: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let title = tr("Background activity", cx);
     let held = state(window, cx);
+    // The login item is a file, which may be gone or back since the page was last open.
+    window.use_keyed_state("opened", cx, |_, cx| cx.defer(|cx| query::invalidate(STATE, cx)));
     // The turns that run and the hold change without an event.
     again("refresh", Duration::from_secs(5), |cx| query::invalidate(STATE, cx), window, cx);
     let schedule = schedule(window, cx);

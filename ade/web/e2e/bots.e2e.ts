@@ -1226,15 +1226,13 @@ test("a session of a bot without a project opens from the bot alone, and the bot
   const row = panelOf(page).locator('[data-bot="docs"]');
   const svg = row.locator("svg");
   /** How many different frames the figure showed in a second. */
-  const frames = () =>
-    svg.evaluate(async (figure) => {
-      const seen = new Set<string>();
-      for (const end = performance.now() + 1000; performance.now() < end;) {
-        seen.add(figure.getAttribute("transform")!);
-        await new Promise(requestAnimationFrame);
-      }
-      return seen.size;
-    });
+  const frames = async () => {
+    const seen = new Set<string | null>();
+    for (const end = performance.now() + 1000; performance.now() < end;) seen.add(await svg.getAttribute("transform"));
+    return seen.size;
+  };
+  // The tests start the app without motion.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await expect(svg).toHaveAttribute("data-does", "idle");
 
   await invoke(page, "bots_change", {
@@ -1268,7 +1266,7 @@ test("bots go on once the window is closed, a second launch brings it back, and 
 }) => {
   test.skip(!seesWindows, "asks macOS, or Windows in CI, for the windows on the screen");
   const { home, env } = botsHome({ bots: [{ id: "one", name: "Clerk" }] });
-  const { page, process: app, quit } = await launch(home, env);
+  const { page, process: app, quit } = await launch(home, env, { bundled: true });
   await showBots(page);
   const shown = () => windowsOf(app.pid!);
   await expect.poll(shown).toBe(1);

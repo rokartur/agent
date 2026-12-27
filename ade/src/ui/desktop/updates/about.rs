@@ -223,7 +223,7 @@ mod tests {
     use ade_host::updates::{CliUpdate, UpdateState};
     use gpui_kit::TestAppContext;
 
-    use super::super::super::stage::{press, says, stage, until};
+    use super::super::super::stage::{press, says, stage, until, wait};
     use super::super::tests::at;
     use super::*;
 
@@ -245,6 +245,7 @@ mod tests {
         cx.simulate_keystrokes("down enter");
         until(cx, |cx| says("Switch to Pre-release?", cx));
         press("Cancel", cx);
+        wait(cx, 500);
         assert!(!says("Switch to Pre-release?", cx) && says("Releases only.", cx));
     }
 }

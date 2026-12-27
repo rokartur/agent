@@ -36,6 +36,8 @@ use crate::ui::kit::tooltip::tip;
 
 /// The width of the chat's wide pages, `max-w-[68rem]`.
 const WIDE: Pixels = px(1088.);
+/// How high an HTML answer stands in the thread.
+const ROOM: Pixels = px(360.);
 /// How long an app has to prove that its page is the served one.
 const HANDSHAKE: Duration = Duration::from_secs(5);
 /// How long an app may take to wrap up when it closes.
@@ -53,6 +55,8 @@ pub struct Frames {
     /// The pages drawn since the last `settle`.
     drawn: Vec<gpui_kit::EntityId>,
     hidden: bool,
+    /// Something of the window lies over the thread.
+    pub(super) covered: bool,
 }
 
 impl Frames {
@@ -80,6 +84,9 @@ impl Frames {
 impl Transcript {
     /// An HTML answer; `mini` is the shown index of the row it goes back to from the corner.
     pub(super) fn draw_visual(&mut self, id: i64, html: &Rc<str>, mini: Option<usize>, _: &mut Window, cx: &mut Context<Transcript>) -> AnyElement {
+        if self.frames.covered {
+            return div().when(mini.is_none(), |place| place.w_full().h(ROOM)).into_any_element();
+        }
         let key = (id, mini.is_some());
         let (session, me) = (self.session.clone(), cx.weak_entity());
         let local = self.can.local_images;
@@ -107,7 +114,9 @@ impl Transcript {
             }
         };
         frame.update(cx, |frame, cx| frame.told(app, cx));
-        self.frames.drawn.push(frame.entity_id());
+        if !self.frames.covered {
+            self.frames.drawn.push(frame.entity_id());
+        }
         frame.into_any_element()
     }
 }
@@ -169,9 +178,9 @@ impl Visual {
         let Some(Ok(images)) = &self.images else { return None };
         if self.page.is_none() {
             let document = inert::framed(&inert::document(&self.html, Some(dark), images));
-            // Only the page itself and the frame in it load; a link has nowhere to go.
+            // Only the page itself and the frame in it load; a link has nowhere to go. No script runs: see `framed`.
             let loads = |url: String| url.starts_with("about:") || url.starts_with("data:text/html");
-            self.page = Some(page(self.name().into(), wry::WebViewBuilder::new().with_html(document).with_javascript_disabled().with_navigation_handler(loads), window, cx));
+            self.page = Some(page(self.name().into(), wry::WebViewBuilder::new().with_html(document).with_navigation_handler(loads), window, cx));
         }
         self.page.clone()
     }
@@ -194,6 +203,7 @@ impl Visual {
         let (shown, closed) = (me.clone(), me);
         let area = window.viewport_size();
         let handle = Dialog::new(move |handle, window, cx| {
+            let _ = shown.read(cx);
             let body = shown.update(cx, |this, cx| this.body(window, cx));
             div().flex().flex_col().size_full().child(Header::new(handle).title("HTML preview")).child(body)
         })
@@ -229,7 +239,7 @@ impl Render for Visual {
                 ChatWidth::Wide => "wide",
                 ChatWidth::Full => "full",
             };
-            let face = face.data("visual-reply", shown).w_full().h(px(360.)).when_some(width, |face, width| face.max_w(width));
+            let face = face.data("visual-reply", shown).w_full().h(ROOM).when_some(width, |face, width| face.max_w(width));
             return div().w_full().flex().justify_center().child(face.child(bar.child(expand)).children(body)).into_any_element();
         };
         let (transcript, row) = (self.transcript.clone(), self.row);

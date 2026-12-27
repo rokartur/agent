@@ -64,6 +64,16 @@ impl Dialog {
         }
     }
 
+    /// A dialog whose content `view` builds, drawn again whenever the view changes: the engine redraws for what a frame
+    /// read, and an update alone is no read.
+    pub fn of<V: 'static, E: IntoElement>(view: &Entity<V>, content: impl Fn(&mut V, &Handle, &mut Window, &mut Context<V>) -> E + 'static) -> Dialog {
+        let view = view.clone();
+        Dialog::new(move |dialog, window, cx| {
+            let _ = view.read(cx);
+            view.update(cx, |view, cx| content(view, dialog, window, cx).into_any_element())
+        })
+    }
+
     /// A decision to make: a press beside it does not close it, `AlertDialog`.
     pub fn alert(mut self) -> Dialog {
         self.alert = true;
@@ -131,6 +141,10 @@ impl Dialog {
         let closes = handle.clone();
         let close = Box::new(move |reason, window: &mut Window, cx: &mut App| closes.ask(reason, window, cx));
         let layer = Layer::open(Kind::Dialog, &focus, returns, close, window, cx);
+        // What is typed before its first frame belongs to its field already.
+        if let Initial::This(field) = &self.initial {
+            field.focus(window, cx);
+        }
         host.update(cx, |host, cx| {
             let initial = Some(self.initial.clone());
             let name = self.name.clone();
@@ -310,10 +324,9 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
     if let Some(widths) = &shown.dialog.widths {
         panel = panel.w(widths(cx));
     }
-    // The first frame that shows it knows where it stands and what in it can have the focus.
+    // The first frame that shows it knows where it stands and what in it can have the focus. It stands before the content:
+    // the press that opens a list in the dialog must reach the dialog first, or it would close the list again.
     let (host, id, scroll) = (host.clone(), shown.id, shown.scroll.clone());
-    // The ring of a dialog that has the keyboard itself. The panel clips what is in it, so it is painted beside it.
-    let ring = shown.dialog.own.as_ref().is_some_and(|own| focus_visible(own, window)).then(|| (look.focus_outline, if look.choice.high_contrast { 3. } else { 2. }));
     let marks = canvas(
         |_, _, _| {},
         move |_, (), window, cx| {
@@ -323,17 +336,22 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
                 Some((shown.initial.take(), shown.panel.clone()))
             });
             let Some((initial, panel)) = initial else { return };
-            if let Some((color, width)) = ring {
-                let out = 1. + width;
-                let corners = Pixels::from(radius::SURFACE) + px(out);
-                window.paint_quad(quad(scroll.bounds().dilate(px(out)), corners, transparent_black(), px(width), color, BorderStyle::default()));
-            }
             listen(window);
             if let Some(initial) = initial {
                 window.defer(cx, move |window, cx| initial.take(&panel, window, cx));
             }
         },
     );
+    // The ring of a dialog that has the keyboard itself. The panel clips what is in it, so it is painted beside it.
+    let ring = shown.dialog.own.as_ref().filter(|own| shown.layer.is_some() && focus_visible(own, window)).map(|_| {
+        let (scroll, color, width) = (shown.scroll.clone(), look.focus_outline, if look.choice.high_contrast { 3. } else { 2. });
+        let ring = move |window: &mut Window| {
+            let out = 1. + width;
+            let corners = Pixels::from(radius::SURFACE) + px(out);
+            window.paint_quad(quad(scroll.bounds().dilate(px(out)), corners, transparent_black(), px(width), color, BorderStyle::default()));
+        };
+        canvas(|_, _, _| {}, move |_, (), window, _| ring(window)).absolute().size_0()
+    });
     let mut layer = base::Dialog::new(cx).stacked_layer(shown.id, index, top).focus_handle(shown.focus.clone()).close_on_escape(false).close_on_backdrop_press(false);
     if let Some(name) = name {
         layer = layer.accessibility_label(name);
@@ -347,11 +365,12 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
                 .inset_0()
                 .occlude()
                 .bg(ground)
+                .backdrop_blur(px(7.), 1.)
                 .opacity(dim)
                 .on_click(move |_, window, cx| beside.ask(Reason::Outside, window, cx)),
         )
-        .popup(panel.child(Inside { content: shown.dialog.content.clone(), handle }))
-        .child(marks.absolute().size_0())
+        .popup(panel.child(marks.absolute().size_0()).child(Inside { content: shown.dialog.content.clone(), handle }))
+        .children(ring)
 }
 
 /// Builds the content outside the host's own update, so the content may ask its handle.
@@ -443,7 +462,7 @@ impl RenderOnce for Dismiss {
         // The margin stands it in the middle of the title's first line.
         base::Button::new("dismiss")
             .track_focus(&focus)
-            .accessibility_label(crate::i18n::tr("Close", cx))
+            .accessibility_label("Close dialog")
             .relative()
             .flex()
             .flex_none()

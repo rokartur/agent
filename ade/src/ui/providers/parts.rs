@@ -6,10 +6,12 @@ use std::rc::Rc;
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Entity, FocusHandle, Keystroke, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, ElementId, Entity, FocusHandle, FontWeight, Keystroke, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, px};
 use serde::de::DeserializeOwned;
 
 use crate::look::{fade, look, mono_family, radius, text};
+use crate::ui::environments::parts::{FOLD, triangle};
+use crate::ui::keys::composing;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::scroll_area::ScrollArea;
@@ -136,8 +138,9 @@ pub fn line(children: impl IntoIterator<Item = AnyElement>) -> Div {
 }
 
 /// A list of `count` rows of `height` px each, up to `most` px high, which draws those in view and five beside them.
+/// The rows of a `ListBox` are its options.
 pub fn long_list(
-    id: &'static str, count: usize, height: f32, most: f32, row: impl Fn(usize, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App,
+    id: &'static str, role: Role, count: usize, height: f32, most: f32, row: impl Fn(usize, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App,
 ) -> ScrollArea {
     let handle = window.use_keyed_state(ElementId::Name(format!("{id} place").into()), cx, |_, _| ScrollHandle::new()).read(cx).clone();
     let (total, view) = (count as f32 * height, (count as f32 * height).min(most));
@@ -145,9 +148,12 @@ pub fn long_list(
     let first = ((top / height) as usize).saturating_sub(5);
     let last = count.min(((top + view) / height).ceil() as usize + 5);
     let rows: Vec<_> = (first..last)
-        .map(|at| div().id(at).role(Role::ListItem).absolute().left_0().right_0().top(px(at as f32 * height)).h(px(height)).child(row(at, window, cx)))
+        .map(|at| {
+            let place = div().id(at).when(role == Role::List, |place| place.role(Role::ListItem));
+            place.absolute().left_0().right_0().top(px(at as f32 * height)).h(px(height)).child(row(at, window, cx))
+        })
         .collect();
-    ScrollArea::plain(id, ScrollbarAxis::Vertical).track_scroll(&handle).h(px(view)).child(div().relative().flex_none().h(px(total)).children(rows))
+    ScrollArea::plain(id, ScrollbarAxis::Vertical).track_scroll(&handle).h(px(view)).child(div().id("list").role(role).relative().flex_none().h(px(total)).children(rows))
 }
 
 /// Brings the row `at` of the [`long_list`] of these sizes into view whenever it is another one than before.
@@ -169,13 +175,13 @@ pub fn summary(id: &'static str, words: impl Into<SharedString>, window: &mut Wi
     let open = window.use_keyed_state(id, cx, |_, _| false);
     let shown = *open.read(cx);
     let button = press(ElementId::Name(format!("{id} summary").into()), words.clone(), radius::SM, 1., window, cx);
-    let button = text(button, 500, 14., 20.).min_w_0().gap(px(4.)).aria_expanded(shown).child(if shown { "▾" } else { "▸" }).child(div().min_w_0().child(words)).on_click(move |_, _, cx| {
+    let button = button.text_size(px(14.)).line_height(px(20.)).min_w_0().data("tag", "summary").pl(px(FOLD)).aria_expanded(shown).child(triangle(shown)).child(div().min_w_0().child(words)).on_click(move |_, _, cx| {
         open.update(cx, |open, cx| {
             *open = !*open;
             cx.notify();
         })
     });
-    (div().flex().child(button), shown)
+    (div().font_weight(FontWeight::MEDIUM).flex().child(button), shown)
 }
 
 /// `value` as the view's own state, drawn again when it changes.
@@ -353,7 +359,7 @@ pub fn keys(root: &FocusHandle, pressed: impl Fn(&Keystroke, &mut Window, &mut A
         let this = cx.weak_entity();
         let heard = cx.intercept_keystrokes(move |event, window, cx| {
             let Some(pressed) = this.read_with(cx, |keys: &Keys, _| keys.pressed.clone()).ok() else { return };
-            if !event.keystroke.is_ime_in_progress() && root.contains_focused(window, cx) && pressed(&event.keystroke, window, cx) {
+            if !composing(&event.keystroke) && root.contains_focused(window, cx) && pressed(&event.keystroke, window, cx) {
                 cx.stop_propagation();
             }
         });

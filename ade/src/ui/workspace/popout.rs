@@ -161,9 +161,13 @@ impl PopOut {
         keys::skip(window, others, cx);
         // Nobody else is told of a window that is gone.
         cx.on_release(|pop, cx| {
-            let tab = pop.tab.clone();
-            drafts::flush(cx).detach();
-            let _ = pop.main.update(cx, |workspace, cx| workspace.returned(tab, cx));
+            let (tab, main, saved) = (pop.tab.clone(), pop.main.clone(), drafts::flush(cx));
+            // The view that takes the tab over reads the draft again: it has to be the last one.
+            cx.spawn(async move |cx| {
+                let _ = saved.await;
+                let _ = main.update(cx, |workspace, cx| workspace.returned(tab, cx));
+            })
+            .detach();
         })
         .detach();
         let view = (!matches!(tab, Tab::Browser { .. })).then(|| tabs::open(&tab, session.as_deref(), window, cx)).flatten();

@@ -24,11 +24,12 @@ use crate::i18n::{tr, tr_with};
 use crate::look::{look, text};
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::label::Label;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::providers::maintenance;
 use crate::ui::settings::Place;
-use crate::ui::settings::layout::{Frame, Group, Row, Section, inert, ruled};
+use crate::ui::settings::layout::{Combo, Frame, Group, Row, Section, inert, ruled};
 use crate::ui::settings::policy;
 
 const FEEDBACK: &str = "diagnostics/feedback-settings";
@@ -126,7 +127,7 @@ impl DiagnosticsSettings {
         };
         let choices = FEEDBACK_MODES.map(|(_, name)| Choice::new(name, tr(name, cx)));
         let chosen = FEEDBACK_MODES.iter().find(|(mode, _)| *mode == settings.mode).map_or("", |(_, name)| *name);
-        let select = Select::new("feedback-mode", title.clone(), chosen).options(choices).on_change(choose);
+        let select = Combo(Select::new("feedback-mode", title.clone(), chosen).options(choices).on_change(choose));
         let control = if settings.locked {
             inert("feedback-locked", tr("The machine's policy sets this, so it cannot be changed here.", cx), title, select, window, cx).into_any_element()
         } else {
@@ -135,7 +136,7 @@ impl DiagnosticsSettings {
         let off = settings.off_because.as_ref().filter(|_| settings.mode != FeedbackMode::Off);
         let off = off.map(|reason| div().text_color(warning).child(policy::linked("feedback-off", tr_with("Off on this machine: {reason}.", &[("reason", reason)], cx), cx)));
         let error = (!self.failure.is_empty()).then(|| failed(self.failure.clone()));
-        let path = div().child(tr_with("Saved reports: {path}", &[("path", &settings.reports_path)], cx));
+        let path = Label::new(tr_with("Saved reports: {path}", &[("path", &settings.reports_path)], cx)).anywhere(true);
         let row = row.description(tr(feedback_mode_description(settings.mode), cx)).managed(settings.locked).status(Some(div().children(error).children(off).child(path)));
         Some(row.control(control).into_any_element())
     }
@@ -202,7 +203,8 @@ impl DiagnosticsSettings {
 /// `label` beside `value`, a line of a list of facts.
 fn fact(label: &str, value: String, command: bool, window: &Window, cx: &mut App) -> AnyElement {
     let frame = Frame::of(window, cx);
-    let value: Div = if command { mono(text(div(), 400, 12., 20.), cx).child(value) } else { div().child(value) };
+    // A path has no place to break a line at.
+    let value: Div = if command { mono(text(div(), 400, 12., 20.), cx).child(value) } else { div().child(Label::new(value).anywhere(true)) };
     let label = div().w(px(96.)).flex_none().text_color(look(cx).text_muted).child(tr(label, cx));
     text(div(), 400, 14., 20.).flex().gap(px(12.)).px(px(frame.inset)).py(px(10.)).child(label).child(value.min_w_0().flex_1()).into_any_element()
 }
@@ -220,7 +222,7 @@ impl Render for DiagnosticsSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<DiagnosticsSettings>) -> impl IntoElement {
         let feedback = self.feedback(window, cx);
         let place = self.place.clone();
-        let view = Button::new("view-diagnostics").size_of(Size::Sm).variant(Variant::Secondary).label(tr("View diagnostics", cx)).on_click(move |_, window, cx| place.open("diagnostics-details", window, cx));
+        let view = Button::new("open diagnostics").size_of(Size::Sm).variant(Variant::Secondary).label(tr("View diagnostics", cx)).on_click(move |_, window, cx| place.open("diagnostics-details", window, cx));
         let details = Row::new(tr("Diagnostics", cx)).id("view-diagnostics").description(tr("Inspect processes, resource use, and logs on this machine.", cx)).control(view);
         let start = Button::new("start-triage").size_of(Size::Sm).variant(Variant::Primary).label(tr("Triage", cx)).loading(self.starting).on_click(cx.listener(|page, _, window, cx| page.triage(window, cx)));
         let words = tr("Starts a session that reads Agent's log and works out what went wrong. You describe the problem and pick the agent first: nothing is sent before you do.", cx);

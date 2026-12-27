@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, FocusHandle, SharedString, Subscription, Task, Window, div, px};
 
 use super::layout::problem;
 use crate::i18n::tr;
@@ -14,6 +14,15 @@ use crate::ui::kit::dialog::{Dialog, Header, body};
 use crate::ui::kit::input::{Input, InputState};
 
 type Submit = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
+/// The focus starts at `focus`, once: a form that comes into a dialog takes it in its first frame.
+pub fn starts_at(focus: &FocusHandle, window: &mut Window, cx: &mut App) {
+    let started = window.use_keyed_state("started", cx, |_, _| false);
+    if !*started.read(cx) {
+        started.update(cx, |started, _| *started = true);
+        focus.focus(window, cx);
+    }
+}
 
 /// What is typed in a field that a button saves.
 pub struct Draft {
@@ -51,6 +60,13 @@ impl Draft {
         let input = draft.read(cx).input.clone();
         input.update(cx, |input, cx| input.set_value("", window, cx));
         draft.update(cx, |_, cx| cx.notify());
+    }
+
+    /// Empties the field once `sent` is kept, unless something else was typed since.
+    pub fn sent(draft: &Entity<Draft>, sent: &str, window: &mut Window, cx: &mut App) {
+        if Draft::text(draft, cx).trim() == sent.trim() {
+            Draft::clear(draft, window, cx);
+        }
     }
 
     /// What Enter in the field does; nothing while there is nothing to save.

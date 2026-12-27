@@ -433,7 +433,8 @@ impl Render for CommitBar {
         let edge = if self.message.focus_handle(cx).is_focused(window) { fade(look.foreground, 0.4) } else { look.border };
         let field = xs(Textarea::new(&self.message, "Commit message")).w_full().h(px(self.tall.max(48.))).min_h(px(48.)).rounded(px(0.)).border_color(edge).bg(look.background).px(px(0.)).py(px(0.));
         let empty = self.message.read(cx).value().is_empty();
-        let message = div().relative().child(field).when(empty, |field| field.child(ghost(hint, cx).left(px(11.)).right(px(11.)).top(px(7.)))).child(self.grip(cx));
+        // The engine counts the blank a line ends with, so the words get as much more room as it takes.
+        let message = div().relative().overflow_hidden().child(field).when(empty, |field| field.child(ghost(hint, cx).left(px(11.)).right(px(7.5)).top(px(7.)))).child(self.grip(cx));
         let wide = window.viewport_size().width >= px(640.);
         let row = div()
             .flex()

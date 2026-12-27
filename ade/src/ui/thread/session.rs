@@ -13,6 +13,7 @@ use ade_host::project_sources::CloneSnapshot;
 use ade_host::sidebar::views::sidebar_views_recover_folder;
 use ade_host::thread::{self as host_thread, RewindScope};
 use ade_host::window::SessionInfo;
+use gpui_kit::component::input::{MovePageDown, MovePageUp};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, InspectedPart, KeyDownEvent, Pixels, Render, Role, SharedString, Size as Area, Subscription, Task, Window, canvas, div, px, relative};
 
@@ -210,6 +211,8 @@ pub struct Thread {
     /// The offer to go on elsewhere, and other computers that ask to be let in: they hear the host all the time.
     proposal: Entity<MoveProposal>,
     requests: Entity<LinkRequests>,
+    /// What the plugins of the session's agent say, for as long as the thread is attached.
+    plugins: Entity<super::plugins::Plugins>,
     handoff: Option<(bool, Entity<Handoff>)>,
     clones: Held<Vec<CloneSnapshot>>,
     offline_folded: bool,
@@ -260,7 +263,13 @@ impl Thread {
                 }
             }),
             cx.observe_in(&sessions, window, |this, _, window, cx| this.follow(window, cx)),
-            cx.observe(&shown, |_, _, cx| cx.notify()),
+            cx.observe(&shown, |this, shown, cx| {
+                let shown = shown.read(cx);
+                // A sheet lies over the chat only: another thread may stand in it.
+                let covered = shown.covered && (shown.page.is_some() || shown.session.as_ref() == Some(&this.id));
+                this.transcript.update(cx, |transcript, cx| transcript.cover(covered, cx));
+                cx.notify();
+            }),
             cx.subscribe_in(&transcript, window, |this, _, act, window, cx| this.act(act.clone(), window, cx)),
             cx.subscribe_in(&ground, window, |this, _, told: &Told, window, cx| this.told(told.clone(), window, cx)),
             cx.observe_window_activation(window, |this, window, cx| {
@@ -273,8 +282,10 @@ impl Thread {
         let view = ipc::new_id();
         let turn = Turn::of(&conversation.read(cx).shown);
         let ended = conversation.read(cx).shown.ended;
+        let plugins = super::plugins::Plugins::of(&session, cx);
         let mut thread = Thread {
             id: session,
+            plugins,
             lane,
             view,
             info: None,
@@ -559,6 +570,8 @@ impl Thread {
             panel: self.panel(cx),
         };
         self.ground.update(cx, |ground, cx| ground.set(state, cx));
+        let fed = facts.served && self.left.is_none() && !blocked && !self.private() && self.info.as_ref().is_some_and(|info| info.remote_host.is_none());
+        self.plugins.update(cx, |plugins, cx| plugins.feed(fed, cx));
         self.now.update(cx, |now, cx| now.set_connected(connected, cx));
         let reasons = self.reasons(cx);
         let free = |reason: fn(&BranchOptions) -> &String| reasons.as_ref().is_none_or(|reasons| reason(reasons).is_empty());
@@ -897,7 +910,7 @@ impl Thread {
     fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Thread>) {
         match act {
             Act::Link { url, modified } => self.open(&url, modified, window, cx),
-            Act::Browser(url) => nav::go(Go::Browser { url: Some(url), remember: true }, window, cx),
+            Act::Browser(url) => nav::go(Go::Browser { url: Some(url), remember: false }, window, cx),
             Act::Outside(url) => self.open_outside(url, cx),
             Act::Watch(call) => linked::watch(LinkedCall { environment: call.environment, session: call.session }, window, cx),
             Act::Edit(text) => self.wish(Wish::Edit(text), cx),
@@ -1032,6 +1045,15 @@ impl Thread {
 
     // Keys.
 
+    /// The message field would move its caret by a page and keep the key.
+    fn turn_page(&mut self, forward: bool, window: &Window, cx: &mut Context<Thread>) {
+        let in_field = self.ground.read(cx).field.as_ref().is_some_and(|field| field.is_focused(window));
+        if in_field && self.can_compose(cx) && self.served() {
+            cx.stop_propagation();
+            self.transcript.update(cx, |transcript, cx| transcript.scroll_page(forward, cx));
+        }
+    }
+
     /// The keys of the message field that move the transcript, once the field and its menus had them.
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Thread>) {
         self.hint = None;
@@ -1048,10 +1070,6 @@ impl Thread {
                 if !event.is_held {
                     transcript.update(cx, |transcript, cx| transcript.toggle_details(cx));
                 }
-            }
-            "pageup" | "pagedown" if !keys.modified() => {
-                cx.stop_propagation();
-                transcript.update(cx, |transcript, cx| transcript.scroll_page(key.key == "pagedown", cx));
             }
             "down" if keys.alt && !keys.control && !keys.shift && !keys.platform => {
                 cx.stop_propagation();
@@ -1238,7 +1256,7 @@ impl Thread {
             .mx_auto()
             .mb(px(18.))
             .w(width)
-            .child(text(div(), 400, 30., 36.).id("question").role(Role::Heading).w_full().text_center().child("What should we work on?"))
+            .child(text(div(), 400, 30., 36.).id("question").role(Role::Heading).aria_level(1).w_full().text_center().child(crate::ui::kit::label::Label::new("What should we work on?").tracking(-0.025).balance()))
             .child(project)
             .into_any_element()
     }
@@ -1256,8 +1274,8 @@ impl Thread {
                 this.log_open = Some(!open);
                 cx.notify();
             }));
-            let lines = open.then(|| text(div(), 400, 12., 16.).my(px(4.)).font_family(crate::look::mono_family(cx)).child(readable("setup-lines", facts.log.join("\n"))));
-            div().child(head).children(lines)
+            let lines = open.then(|| text(div(), 400, 12., 16.).id("setup-text").data("tag", "pre").my(px(4.)).font_family(crate::look::mono_family(cx)).child(readable("setup-lines", facts.log.join("\n"))));
+            div().id("setup-details").data("tag", "details").child(head).children(lines)
         });
         let skip = (blocked && !self.missing() && setup != "missing").then(|| small("skip-setup", "Continue without setup", Variant::Secondary).on_click(cx.listener(|this, _, window, cx| this.resume_setup(window, cx))));
         let section = text(div(), 400, 14., 20.)
@@ -1542,6 +1560,9 @@ impl Render for Thread {
         let inset = if self.lane { px(0.) } else { px(self.window.read(cx).inset) };
         let name = if self.lane { format!("lane-{}", self.id) } else { "chat".into() };
         let ground = div().id(if self.lane { "lane" } else { "chat" }).data("testid", name).data("thread", &self.id).relative().size_full().track_focus(&self.focus).on_key_down(cx.listener(Self::key));
+        let ground = ground
+            .capture_action(cx.listener(|this, _: &MovePageUp, window, cx| this.turn_page(false, window, cx)))
+            .capture_action(cx.listener(|this, _: &MovePageDown, window, cx| this.turn_page(true, window, cx)));
         if let Some(interface) = self.interface(window, cx) {
             return ground.pr(inset).child(interface);
         }
@@ -1554,6 +1575,11 @@ impl Render for Thread {
         let served = self.served();
 
         let mut top: Vec<AnyElement> = self.head.iter().map(|head| slot(head.clone().into_any_element()).into_any_element()).collect();
+        if !self.lane {
+            // The page's heading, for a screen reader alone.
+            let title = session.as_ref().map(|session| session.title.clone()).filter(|title| !title.is_empty()).unwrap_or_else(|| "Agent".into());
+            top.push(div().id("name").role(Role::Heading).aria_level(1).aria_label(title).absolute().size(px(1.)).into_any_element());
+        }
         top.push(live_region("said", self.said.ended * 8 + self.said.status as usize, self.said.text.into()).into_any_element());
         top.push(live_region("turn-detail", self.spoken.0, self.spoken.1.clone()).into_any_element());
         top.extend(self.setup(window, cx));
@@ -1614,7 +1640,8 @@ impl Render for Thread {
                 under.extend(self.idle.iter().map(|idle| slot(idle.clone().into_any_element()).into_any_element()));
             }
             under.extend(self.composer.iter().map(|composer| {
-                let field = div().mx_auto().flex().flex_none().flex_col().w(column).max_h(relative(0.65)).when(!blank, |field| field.pt(px(8.)).pb(px(24.)));
+                let most = if composer.read(cx).asks() { 0.85 } else { 0.65 };
+                let field = div().mx_auto().flex().flex_none().flex_col().w(column).max_h(relative(most)).when(!blank, |field| field.pt(px(8.)).pb(px(24.)));
                 field.child(composer.clone()).into_any_element()
             }));
         }

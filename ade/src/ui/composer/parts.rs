@@ -37,10 +37,15 @@ pub enum Add {
 
 /// The round plus with the menu of everything that can go into a message.
 pub fn add_menu(pictures: &[Attachment], mentions: Vec<(SharedString, String)>, audio: bool, disabled: bool, field: &FocusHandle, act: Rc<dyn Fn(Add, &mut Window, &mut App)>, cx: &App) -> AnyElement {
-    let foreground = fade(look(cx).foreground, 0.8);
+    let look = look(cx);
+    let foreground = fade(look.foreground, 0.8);
+    // The pointer that opened the menu rests on the button, whose ground stays under the menu.
+    let ground = if look.dark { fade(look.surface_muted, 0.5) } else { look.surface_muted };
     let name = tr("Add files and more", cx);
     let tip = name.clone();
     let picture = !pictures.is_empty();
+    // The message field has rows of its own, unlike those of the kit's other menus.
+    let (corner, clip, line) = (gpui_kit::Pixels::from(radius::PANEL) - px(6.), look.text_secondary, look.border);
     Menu::new("add")
         .side(Side::Top)
         .align(Align::Start)
@@ -60,15 +65,19 @@ pub fn add_menu(pictures: &[Attachment], mentions: Vec<(SharedString, String)>, 
                 .p_0()
                 .rounded(px(9.))
                 .text_color(foreground)
+                .when(trigger.open, |button| button.bg(ground))
                 .icon("plus", 16.)
         })
         .content(move |items, _, cx| {
             let item = |label: SharedString, what: Add| {
                 let act = act.clone();
-                Item::new(label).on_select(move |window, cx| act(what.clone(), window, cx))
+                Item::new(label).gap(px(10.)).pr(px(10.)).rounded(corner).on_select(move |window, cx| act(what.clone(), window, cx))
             };
             let phones = ade_host::features::phones();
-            let mut items = items.item(item(tr("Add photos and files", cx), Add::Files).icon("paperclip")).separator().item(item(tr("Folder…", cx), Add::Folder));
+            let mut items = items
+                .item(item(tr("Add photos and files", cx), Add::Files).leading(icon("paperclip", 16.).text_color(clip)))
+                .other(div().flex_none().mx(px(-4.)).my(px(4.)).h(px(1.)).bg(line))
+                .item(item(tr("Folder…", cx), Add::Folder));
             // Only macOS gives the pictures of other windows.
             let mac = cfg!(target_os = "macos");
             if mac {
@@ -83,7 +92,7 @@ pub fn add_menu(pictures: &[Attachment], mentions: Vec<(SharedString, String)>, 
             if audio {
                 items = items.item(item(tr("Record audio", cx), Add::Audio));
             }
-            items = items.item(item(tr("Annotate an image", cx), Add::Annotate).disabled(!picture));
+            items = items.item(item(tr("Annotate an image", cx), Add::Annotate).disabled(!picture).opacity(if picture { 1. } else { 0.45 }));
             items.items(mentions.iter().map(|(file, mention)| item(tr_with("Mention {file}", &[("file", file)], cx), Add::Mention(mention.clone()))))
         })
         .into_any_element()
@@ -192,6 +201,7 @@ pub fn todos(entries: &[PlanEntry], open: bool, toggle: Act, window: &Window, cx
     let over = look.surface_muted;
     let summary = div()
         .id("todos")
+        .data("tag", "summary")
         .role(Role::Button)
         .tab_index(0)
         .aria_expanded(open)
@@ -226,7 +236,7 @@ pub fn todos(entries: &[PlanEntry], open: bool, toggle: Act, window: &Window, cx
         });
         div().id("todo-list").max_h(share_of_window(0.2, 144., window)).overflow_y_scroll().px(px(8.)).children(rows)
     });
-    Some(text(div(), 400, 13., 20.).mx(px(12.)).mb(px(4.)).text_color(look.text_secondary).child(summary).children(list).into_any_element())
+    Some(text(div(), 400, 13., 20.).id("tasks").data("slot", "composer-todos").mx(px(12.)).mb(px(4.)).text_color(look.text_secondary).child(summary).children(list).into_any_element())
 }
 
 /// The composer at rest in a narrow view: one row that shows the draft and opens the composer (`CollapsedComposer`).
@@ -320,12 +330,12 @@ pub fn drop_zone(session: &str, cx: &App) -> AnyElement {
 }
 
 /// The height of the tray: its padding, a row of 24 and the line under it.
-const TRAY: f32 = 23. + 24. + 5. + 1.;
+pub const TRAY: f32 = 23. + 24. + 5. + 1.;
 
 /// The surface of the tray, drawn before the form that covers its top. Over the form it would show through it.
-pub fn tray_ground(cx: &App) -> Div {
+pub fn tray_ground(height: f32, cx: &App) -> Div {
     let look = look(cx);
-    div().absolute().bottom_0().left_0().right_0().h(px(TRAY)).border_1().border_t_0().border_color(look.composer_outline).rounded_b(px(16.)).bg(crate::look::mix_srgb(
+    div().absolute().bottom_0().left_0().right_0().h(px(height)).border_1().border_t_0().border_color(look.composer_outline).rounded_b(px(16.)).bg(crate::look::mix_srgb(
         look.background,
         0.95,
         look.foreground,
@@ -333,8 +343,8 @@ pub fn tray_ground(cx: &App) -> Div {
 }
 
 /// The row under the field: it reaches under the field's rounded corners.
-pub fn tray() -> Div {
-    div().flex().flex_none().items_center().gap(px(8.)).min_w_0().mt(px(-26.)).h(px(TRAY)).pt(px(23.)).pr(px(9.)).pb(px(6.)).pl(px(8.))
+pub fn tray(height: f32) -> Div {
+    div().flex().flex_none().items_center().gap(px(8.)).min_w_0().mt(px(-26.)).h(px(height)).pt(px(23.)).pr(px(9.)).pb(px(6.)).pl(px(8.))
 }
 
 /// Draws `element` over everything of the window.

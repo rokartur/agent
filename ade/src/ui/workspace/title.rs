@@ -19,7 +19,7 @@ use crate::ui::dock::layout::Region;
 use crate::ui::dock::view::Drag;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
-use crate::ui::kit::{focus_ring, focus_visible, tooltip};
+use crate::ui::kit::{context_menu, focus_ring, focus_visible, tooltip};
 use crate::ui::nav::Page;
 use crate::ui::navigation::{self, SIDEBAR_WIDTH, is_scratch};
 use crate::ui::{bots, environments, thread};
@@ -73,7 +73,16 @@ impl Workspace {
             });
             div().flex().flex_col().flex_1().h_full().min_w_0().child(self.title_bar(window, cx)).children(environments::notice(window, cx)).children(problem).child(self.panes_view(window, cx))
         });
-        let content = div().data("class", "window-content").relative().flex().flex_1().h_full().min_w_0().children(column).children(if sheet { None } else { dock.take() });
+        let mode = if !self.is_open(Region::Right) {
+            "closed"
+        } else if maximized {
+            "maximized"
+        } else if sheet {
+            "sheet"
+        } else {
+            "inline"
+        };
+        let content = div().data("class", "window-content").data("panel-mode", mode).relative().flex().flex_1().h_full().min_w_0().children(column).children(if sheet { None } else { dock.take() });
         let page = self.page.as_ref().map(|open| {
             let left = if matches!(open.page, Page::Settings(_) | Page::Bots(_)) { self.beside(window) } else { 0. };
             div().absolute().top(TITLE_HEIGHT).right_0().bottom_0().left(px(left)).occlude().flex().bg(back).child(open.view.clone().cached(StyleRefinement::default().size_full()))
@@ -81,17 +90,18 @@ impl Workspace {
         let drawer = (compact && shown).then(|| {
             div()
                 .id("drawer")
+                .track_focus(&self.drawer_focus)
                 .role(gpui_kit::Role::Dialog)
                 .aria_label(tr("Threads", cx))
                 .absolute()
                 .inset_0()
                 .occlude()
                 .bg(gpui_kit::black().opacity(0.32))
-                .on_mouse_down(MouseButton::Left, cx.listener(|workspace, _, _, cx| workspace.close_drawer(cx)))
-                .on_key_down(cx.listener(|workspace, event: &gpui_kit::KeyDownEvent, _, cx| {
+                .on_mouse_down(MouseButton::Left, cx.listener(|workspace, _, window, cx| workspace.close_drawer(window, cx)))
+                .on_key_down(cx.listener(|workspace, event: &gpui_kit::KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
                         cx.stop_propagation();
-                        workspace.close_drawer(cx);
+                        workspace.close_drawer(window, cx);
                     }
                 }))
                 .child(sidebar(div().w(window.viewport_size().width - px(12.))).id("drawer-panel").occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
@@ -113,8 +123,11 @@ impl Workspace {
             .children(self.drag_view(cx))
     }
 
-    fn close_drawer(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.drawer = false;
+        if let Some(before) = self.before_drawer.take() {
+            before.focus(window, cx);
+        }
         cx.notify();
     }
 
@@ -284,8 +297,16 @@ impl Workspace {
             .cursor_pointer()
             .on_click(cx.listener(move |workspace, event: &ClickEvent, window, cx| {
                 if event.click_count() >= 2 {
-                    let plain = !window.modifiers().modified();
-                    return if plain { workspace.rename(&id, window, cx) };
+                    if !window.modifiers().modified() {
+                        // The first click opened the thread's menu, or is about to: it opens once the view is free. As
+                        // it closes it gives the keyboard back, unless the field has it by then.
+                        let (this, id) = (cx.weak_entity(), id.clone());
+                        window.defer(cx, move |window, cx| {
+                            let _ = this.update(cx, |workspace, cx| workspace.rename(&id, window, cx));
+                            context_menu::close(window, cx);
+                        });
+                    }
+                    return;
                 }
                 let bounds = *at.read(cx);
                 workspace.thread_menu(&id, point(bounds.left(), bounds.bottom() + px(4.)), true, window, cx);
@@ -429,7 +450,7 @@ impl Workspace {
             .child(glyph("message-square-dashed").text_color(muted))
             .child(tr("Start without a project", cx))
             .on_click(cx.listener(|workspace, _, window, cx| workspace.start_in(String::new(), None, window, cx)));
-        let title = text(div().text_color(look_.window_heading), 600, 30., 36.).child(tr("What should we work on?", cx));
+        let title = text(div().text_color(look_.window_heading), 600, 30., 36.).id("home-title").role(gpui_kit::Role::Heading).child(tr("What should we work on?", cx));
         let line = text(div().mt(px(4.)).text_color(muted), 400, 14., 20.).child(tr("Add a project, or start without one.", cx));
         page.children(behind).child(div().id("home").data("testid", "chat").relative().role(gpui_kit::Role::Region).aria_label(tr("Home", cx)).flex().flex_col().items_center().child(title).child(line).child(div().flex().mt(px(24.)).gap(px(8.)).child(add).child(start))).into_any_element()
     }

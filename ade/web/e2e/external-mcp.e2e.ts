@@ -1718,6 +1718,8 @@ test("OPS-12: feedback stays local until reviewed, with optional scrubbed conver
     expect(result.value).toMatchObject({ status: "awaiting_approval" });
     const card = page.locator("[data-feedback-request]");
     await expect(card).toContainText("Orchard response");
+    // The app draws what a closed outline holds once it is open.
+    await card.locator("summary").click();
     await expect(card).not.toContainText(fakeKey);
     await expect(card).not.toContainText("Orchard request");
     await card.getByRole("switch", { name: "Include the conversation" }).click();

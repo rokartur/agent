@@ -121,12 +121,11 @@ impl Sidebar {
         let info = look(cx).info;
         let dot = self.hides_computers().then(|| div().absolute().top(px(4.)).right(px(4.)).size(px(6.)).rounded_full().bg(info));
         let (this, panel) = (cx.weak_entity(), cx.entity());
-        let name = label.clone();
         let search = self.scope.query.focus_handle(cx);
         Popover::new("scope")
             .trigger(move |trigger| Trigger { label, open: trigger.open, focus: trigger.focus, marks, dot })
             .content(move |_, window, cx| panel.update(cx, |sidebar, cx| sidebar.scope_panel(window, cx).into_any_element()))
-            .name(name)
+            .name(tr("Projects", cx))
             .initial_focus(Initial::This(search))
             .open(self.scope.open)
             .on_change(move |open, window, cx| {
@@ -139,7 +138,8 @@ impl Sidebar {
         self.scope.open = open;
         if open {
             self.scope.query.update(cx, |field, cx| field.set_value("", window, cx));
-            self.scope.unfolded = None;
+            // They stay as they opened: the last box checked does not fold the list under the pointer.
+            self.scope.unfolded = Some(self.hides_computers());
             // The first of the scope, or All projects.
             let first = self.facts.prefs.project_scope.first();
             let at = first.map(|first| self.facts.projects.iter().position(|project| project.path == *first).map_or(0, |at| at + 2));

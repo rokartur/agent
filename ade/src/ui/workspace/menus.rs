@@ -19,11 +19,12 @@ use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::context_menu::context_menu;
 use crate::ui::kit::dialog::{self, Dialog, Header};
 use crate::ui::kit::dropdown_menu::{self, dropdown_menu};
+use crate::ui::kit::focus_ring;
 use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::menu::{Item, Items};
-use crate::ui::kit::focus_ring;
 use crate::ui::kit::overlay::Initial;
 use crate::ui::kit::toast_stack::{self, Toast};
+use crate::ui::tabs::Ask;
 use crate::ui::{browser, data};
 
 /// What is named: the thread in the title bar, or the device's tab.
@@ -91,11 +92,11 @@ impl Workspace {
             });
         }
         if matches!(tab, Tab::Browser { .. }) {
-            row("Duplicate", false, |workspace, tab, _, cx| workspace.duplicate(tab, cx));
-            let muted = selection::browser_view(&self.browsers, &key).muted;
+            row("Duplicate", false, |workspace, tab, window, cx| workspace.duplicate(tab, window, cx));
+            let muted = self.browser_view(&key, cx).muted;
             row(if muted { "Unmute tab" } else { "Mute tab" }, false, |workspace, tab, window, cx| {
                 let key = tab_key(tab);
-                let muted = selection::browser_view(&workspace.browsers, &key).muted;
+                let muted = workspace.browser_view(&key, cx).muted;
                 workspace.mute(&key, !muted, window, cx);
             });
         }
@@ -106,12 +107,7 @@ impl Workspace {
             row("Pop out", false, |workspace, tab, window, cx| workspace.detach(tab.clone(), window, cx));
         }
         let many = selection::selected(group, self.selection.as_ref()).contains(tab);
-        for (action, label) in [
-            (Close::One, if many { "Close selected tabs" } else { "Close" }),
-            (Close::Others, "Close others"),
-            (Close::Right, "Close to the right"),
-            (Close::All, "Close all"),
-        ] {
+        for (action, label) in [(Close::One, if many { "Close selected tabs" } else { "Close" }), (Close::Others, "Close others"), (Close::Right, "Close to the right"), (Close::All, "Close all")] {
             let targets = selection::targets(group, tab, self.selection.as_ref(), action);
             if action == Close::One && targets.is_empty() {
                 continue;
@@ -146,15 +142,31 @@ impl Workspace {
         context_menu(tab, menu).into_any_element()
     }
 
+    /// Where a browser tab is and whether it is muted: as it says itself while it is open.
+    fn browser_view(&self, key: &str, cx: &App) -> selection::BrowserView {
+        let view = selection::browser_view(&self.browsers, key);
+        match self.tabs.get(key).and_then(|open| open.status.as_ref()) {
+            Some(status) => {
+                let status = status.read(cx);
+                selection::BrowserView { location: status.location.clone(), muted: status.muted, ..view }
+            }
+            None => view,
+        }
+    }
+
     /// The same page once more beside it, in the same profile.
-    fn duplicate(&mut self, tab: &Tab, cx: &mut Context<Self>) {
-        let source = selection::browser_view(&self.browsers, &tab_key(tab));
+    fn duplicate(&mut self, tab: &Tab, window: &mut Window, cx: &mut Context<Self>) {
+        let source = self.browser_view(&tab_key(tab), cx);
         let Tab::Browser { profile, .. } = tab else { return };
         let fresh = browser_tab(profile.clone());
         let key = tab_key(&fresh);
-        self.browsers.insert(key.clone(), selection::BrowserView { muted: source.muted, location: source.location, ..Default::default() });
         self.selection = None;
         self.edit(|panes| panes.insert_beside(&tab_key(tab), fresh), cx);
+        // Silent before its page is there to play.
+        self.ask(&key, Ask::Mute(source.muted), window, cx);
+        if let Some(url) = source.location {
+            self.ask(&key, Ask::Browse { url, remember: false }, window, cx);
+        }
         self.focus_tab(&key, cx);
     }
 
@@ -211,33 +223,31 @@ impl Workspace {
         let Some(Tab::Lane { session }) = shown else { return None };
         let this = cx.weak_entity();
         let of = session.clone();
-        let menu = dropdown_menu(SharedString::from(format!("lane-menu-{session}")))
-            .trigger(|trigger| PanelPlus { label: "New tab", trigger })
-            .content(move |items, _, cx| {
-                let rows: [(&str, Act); 4] = [
-                    ("New session", |workspace, tab, window, cx| {
-                        if let Tab::Lane { session } = tab
-                            && let Some(project) = workspace.session(session).map(|session| super::project_of(Some(session)))
-                        {
-                            workspace.new_session(data::Start::In { project, command: None }, Some(session.clone()), window, cx);
-                        }
-                    }),
-                    ("New terminal", |workspace, tab, _, cx| {
-                        if let Tab::Lane { session } = tab {
-                            workspace.new_terminal(Some(session.clone()), Region::Bottom, cx);
-                        }
-                    }),
-                    ("Files", |workspace, _, window, cx| workspace.run(&"ade::ShowFiles".into(), window, cx)),
-                    ("Browser", |workspace, _, window, cx| workspace.run(&"ade::OpenBrowser".into(), window, cx)),
-                ];
-                let rows = rows.map(|(label, act)| {
-                    let (this, tab) = (this.clone(), lane(&of));
-                    Item::new(tr(label, cx)).on_select(move |window, cx| {
-                        let _ = this.update(cx, |workspace, cx| act(workspace, &tab, window, cx));
-                    })
-                });
-                items.items(rows)
+        let menu = dropdown_menu(SharedString::from(format!("lane-menu-{session}"))).trigger(|trigger| PanelPlus { label: "New tab", trigger }).content(move |items, _, cx| {
+            let rows: [(&str, Act); 4] = [
+                ("New session", |workspace, tab, window, cx| {
+                    if let Tab::Lane { session } = tab
+                        && let Some(project) = workspace.session(session).map(|session| super::project_of(Some(session)))
+                    {
+                        workspace.new_session(data::Start::In { project, command: None }, Some(session.clone()), window, cx);
+                    }
+                }),
+                ("New terminal", |workspace, tab, _, cx| {
+                    if let Tab::Lane { session } = tab {
+                        workspace.new_terminal(Some(session.clone()), Region::Bottom, cx);
+                    }
+                }),
+                ("Files", |workspace, _, window, cx| workspace.run(&"ade::ShowFiles".into(), window, cx)),
+                ("Browser", |workspace, _, window, cx| workspace.run(&"ade::OpenBrowser".into(), window, cx)),
+            ];
+            let rows = rows.map(|(label, act)| {
+                let (this, tab) = (this.clone(), lane(&of));
+                Item::new(tr(label, cx)).on_select(move |window, cx| {
+                    let _ = this.update(cx, |workspace, cx| act(workspace, &tab, window, cx));
+                })
             });
+            items.items(rows)
+        });
         Some(menu.into_any_element())
     }
 

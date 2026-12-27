@@ -136,7 +136,7 @@ impl BotForm {
         let saved = ctx.view(cx).and_then(|view| view.bots.iter().find(|bot| Some(&bot.id) == id.as_ref()).cloned());
         let bot = saved.clone().unwrap_or_else(|| Bot { project: project.unwrap_or_default(), avatar: any_avatar(), ..super::new_bot() });
         query::refresh_on("device-state", "devices", cx);
-        let agents = query::query("agents-on-path", |app| async move { agents_on_path(app.state()).await }, cx);
+        let agents = query::fresh("agents-on-path", |app| async move { agents_on_path(app.state()).await }, cx);
         let (projects, devices) = (data::projects(cx), query::query("devices", ade_host::devices::device_state, cx));
         let mut _changes = vec![query::watch(&agents, cx), query::watch(&projects, cx), query::watch(&devices, cx)];
 
@@ -210,7 +210,7 @@ impl BotForm {
             self.shared = None;
         } else if self.shared.as_ref().is_none_or(|(of, ..)| *of != project) {
             let of = project.clone();
-            let held = query::query(format!("shared-bots/{project}"), move |app| bots_shared(app, of.clone()), cx);
+            let held = query::fresh(format!("shared-bots/{project}"), move |app| bots_shared(app, of.clone()), cx);
             let watched = query::watch(&held, cx);
             self.shared = Some((project, held, watched));
         }
@@ -456,7 +456,7 @@ impl BotForm {
                 continue;
             }
             if option.is_none() && (offered.is_some() || failed.is_some()) {
-                parts.push(Input::new(&self.typed[at], label).labelled().description("As the agent names it. Empty for the agent's own choice.").into_any_element());
+                parts.push(Input::new(&self.typed[at], label).labelled().muted(look(cx).text_secondary).description("As the agent names it. Empty for the agent's own choice.").into_any_element());
                 continue;
             }
             let own = option.and_then(|option| option.choices.iter().find(|choice| choice.value == option.current)).map(|choice| choice.name.clone()).filter(|own| !own.is_empty());
@@ -528,7 +528,7 @@ impl BotForm {
             let list = div().id("bots-groups").role(Role::ListBox).aria_label("Groups").w(px(240.)).p(px(4.)).rounded(radius::LG).border_1().border_color(border).bg(raised).occlude().children(names);
             div().absolute().top(px(60.)).left_0().child(gpui_kit::deferred(list).with_priority(1))
         });
-        let field = Input::new(&self.group, "Group").labelled().description("Its heading in the panel. Without one it stands right under the captains.");
+        let field = Input::new(&self.group, "Group").labelled().muted(look.text_secondary).description("Its heading in the panel. Without one it stands right under the captains.");
         div().relative().child(field).children(list).into_any_element()
     }
 
@@ -612,8 +612,8 @@ impl BotForm {
             .child(agent)
             .child(quiet("A bot needs an agent that speaks ACP on this computer.", cx))
             .children(pickers)
-            .child(Input::new(&self.account, "Agent account").labelled().description("The account its sessions sign in with. A clone starts without it."))
-            .child(Input::new(&self.skills, "Skills").labelled().description("Names, separated by commas, it should use when they fit."))
+            .child(Input::new(&self.account, "Agent account").labelled().muted(look(cx).text_secondary).description("The account its sessions sign in with. A clone starts without it."))
+            .child(Input::new(&self.skills, "Skills").labelled().muted(look(cx).text_secondary).description("Names, separated by commas, it should use when they fit."))
             .into_any_element()
     }
 
@@ -662,9 +662,9 @@ impl BotForm {
                 )
             })
             .child(quiet(format!("{warns} Each look uses tokens."), cx))
-            .child(Input::new(&self.at_once, "Jobs at once").labelled().description("More wait in the queue."))
-            .child(Input::new(&self.daily_tokens, "Tokens in 24 hours").labelled().description("Once its jobs used them, the next one waits. A scheduled run is reported as failed."))
-            .child(Input::new(&self.daily_cost, "Dollars in 24 hours").labelled().description("Counts what the agent prices its requests at. One that names no price is not held back by it."))
+            .child(Input::new(&self.at_once, "Jobs at once").labelled().muted(look(cx).text_secondary).description("More wait in the queue."))
+            .child(Input::new(&self.daily_tokens, "Tokens in 24 hours").labelled().muted(look(cx).text_secondary).description("Once its jobs used them, the next one waits. A scheduled run is reported as failed."))
+            .child(Input::new(&self.daily_cost, "Dollars in 24 hours").labelled().muted(look(cx).text_secondary).description("Counts what the agent prices its requests at. One that names no price is not held back by it."))
             .child(notify)
             .into_any_element()
     }
@@ -788,10 +788,9 @@ impl Render for BotForm {
         let starts = if self.saved.is_none() { self.starts(window, cx) } else { Vec::new() };
         let place = self.place(&view, window, cx);
         let back = self.saved.as_ref().map(|saved| saved.id.clone());
-        let this = cx.weak_entity();
-        let more = details("more-options", "More options", 20., window, cx, move |_, cx| {
-            let parts = this.update(cx, |form, cx| [form.agent(cx), form.work(cx), form.access(cx), form.computer(cx)]);
-            div().flex().flex_col().gap(px(20.)).children(parts.into_iter().flatten()).into_any_element()
+        let options = is_unfolded("more-options", window, cx).then(|| [self.agent(cx), self.work(cx), self.access(cx), self.computer(cx)]);
+        let more = details("more-options", "More options", 20., window, cx, move |_, _| {
+            div().flex().flex_col().gap(px(20.)).children(options.into_iter().flatten()).into_any_element()
         });
         let pair = div()
             .flex()
@@ -808,7 +807,7 @@ impl Render for BotForm {
             .gap(px(20.))
             .pb(px(32.))
             .child(fieldset("Profile").child(figure).child(pair))
-            .child(fieldset("Job").children(starts).child(Textarea::new(&self.instructions, "Instructions").labelled().description("Sent with the first prompt of every session, with its memory.")))
+            .child(fieldset("Job").children(starts).child(Textarea::new(&self.instructions, "Instructions").labelled().muted(look(cx).text_secondary).description("Sent with the first prompt of every session, with its memory.")))
             .child(place)
             .child(more)
             .child(

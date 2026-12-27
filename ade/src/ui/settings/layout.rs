@@ -5,6 +5,7 @@
 //! AdvancedSettings.tsx at 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
 //! Copyright (c) 2026 T3 Tools Inc. MIT license in ade/web/public/licenses/t3-code-MIT.txt.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -14,7 +15,8 @@ use gpui_kit::base::{self, ElementExt as _, Placement};
 use gpui_kit::component::input::{InputEvent, MoveDown, MoveUp};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Div, ElementId, Entity, FocusHandle, Global, Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Transformation, Window, WindowId, div, percentage, px,
+    AnyElement, App, Bounds, Div, Element, ElementId, Entity, FocusHandle, Global, GlobalElementId, InspectorElementId, LayoutId, Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Transformation,
+    Window, WindowId, div, percentage, px,
 };
 
 use super::policy;
@@ -56,15 +58,61 @@ impl Frame {
         let whole = f32::from(window.viewport_size().width);
         let shown = nav::shown(window, cx).read(cx);
         let sidebar = if shown.sidebar && !shown.compact { shown.sidebar_width + 1. } else { 0. };
-        Frame::new(whole, whole - sidebar)
+        let less = LESS.get();
+        Frame::new(whole, whole - sidebar, less)
     }
 
-    pub fn new(window: f32, page: f32) -> Frame {
+    /// `less` is how much narrower than the column the rows are.
+    pub fn new(window: f32, page: f32, less: f32) -> Frame {
         let narrow = page < NARROW;
         let (inset, gutter) = if window >= 640. { (16., 24.) } else { (12., 20.) };
         let main = page - if narrow { RAIL } else { NAVIGATION };
-        let row = main.min(COLUMN) - 2. * gutter - 2. - 2. * inset;
+        let row = main.min(COLUMN) - 2. * gutter - 2. - 2. * inset - less;
         Frame { page, narrow, inset, gutter, beside: row >= 512. }
+    }
+}
+
+thread_local! {
+    /// How much narrower than the column the rows laid out now are. No global of the app: a view would follow that.
+    static LESS: Cell<f32> = const { Cell::new(0.) };
+}
+
+/// What `child` holds measures itself for a place `less` px narrower than the column.
+pub fn narrower(less: f32, child: impl IntoElement) -> Narrower {
+    Narrower { less, child: child.into_any_element() }
+}
+
+pub struct Narrower {
+    less: f32,
+    child: AnyElement,
+}
+
+impl Element for Narrower {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+        // Components render as their layout is asked for.
+        let before = LESS.replace(self.less);
+        let layout = self.child.request_layout(window, cx);
+        LESS.set(before);
+        (layout, ())
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
+        self.child.paint(window, cx);
     }
 }
 
@@ -75,6 +123,8 @@ pub fn hairline(cx: &App) -> gpui_kit::Hsla {
 
 struct Anchor {
     bounds: Bounds<Pixels>,
+    /// Of a section its title is brought to the middle, as it may be taller than the view.
+    section: bool,
     /// What the scrollers around it leave of the window.
     seen: Bounds<Pixels>,
     focus: FocusHandle,
@@ -153,7 +203,11 @@ pub(super) fn find(id: &str, since: Instant, last: bool, window: &Window, cx: &m
         let view = scroll.bounds();
         anchor.seen.left() >= view.left() - px(1.) && anchor.seen.right() <= view.right() + px(1.) && anchor.seen.top() >= view.top() - px(1.) && anchor.seen.bottom() <= view.bottom() + px(1.)
     });
-    Some(Found { scroll: scroll.cloned(), bounds: anchor.bounds, focus: anchor.focus.clone() })
+    let mut bounds = anchor.bounds;
+    if anchor.section {
+        bounds.size.height = bounds.size.height.min(px(28.));
+    }
+    Some(Found { scroll: scroll.cloned(), bounds, focus: anchor.focus.clone() })
 }
 
 /// The row the focus is in, for the way back to it.
@@ -171,12 +225,16 @@ pub(super) fn pulse(id: SharedString, window: &Window, cx: &mut App) {
     page(window, cx).pulse = Some((id, now));
 }
 
+/// The outline of a row that was asked for, or an empty box once it has lit: the row is marked until the focus leaves it.
 fn pulsing(id: &SharedString, focus: &FocusHandle, window: &mut Window, cx: &mut App) -> Option<Div> {
     let since = page(window, cx).pulse.as_ref().filter(|(of, _)| of == id).map(|(_, since)| *since)?;
     let elapsed = cx.background_executor().now().saturating_duration_since(since);
-    if elapsed >= PULSE * 2 || !focus.contains_focused(window, cx) {
+    if !focus.is_focused(window) {
         page(window, cx).pulse = None;
         return None;
+    }
+    if elapsed >= PULSE * 2 {
+        return Some(div());
     }
     window.request_animation_frame();
     let turn = (elapsed.as_secs_f32() / PULSE.as_secs_f32()).fract();
@@ -188,16 +246,23 @@ fn pulsing(id: &SharedString, focus: &FocusHandle, window: &mut Window, cx: &mut
 pub fn anchor(element: Div, id: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let id = id.into();
     let focus = window.use_keyed_state(ElementId::Name(format!("{id} focus").into()), cx, |_, cx| cx.focus_handle()).read(cx).clone();
-    anchored(element, id, &focus, true, window, cx)
+    anchored(element, id, &focus, false, true, window, cx)
 }
 
-fn anchored(element: Div, id: SharedString, focus: &FocusHandle, lights: bool, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+/// The same for a section, whose title comes to the middle of the page.
+pub fn section_anchor(element: Div, id: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let id = id.into();
+    let focus = window.use_keyed_state(ElementId::Name(format!("{id} focus").into()), cx, |_, cx| cx.focus_handle()).read(cx).clone();
+    anchored(element, id, &focus, true, true, window, cx)
+}
+
+fn anchored(element: Div, id: SharedString, focus: &FocusHandle, section: bool, lights: bool, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let light = if lights { pulsing(&id, focus, window, cx) } else { None };
     let (name, handle) = (id.clone(), focus.clone());
     let lit = light.is_some();
     element.id(ElementId::Name(id)).when(lit, |element| element.data("class", "settings-search-target-pulse")).relative().track_focus(focus).children(light).on_prepaint(move |bounds, window, cx| {
         let (seen, drawn) = (window.content_mask().bounds, cx.background_executor().now());
-        page(window, cx).anchors.insert(name, Anchor { bounds, seen, focus: handle, drawn });
+        page(window, cx).anchors.insert(name, Anchor { bounds, section, seen, focus: handle, drawn });
     })
 }
 
@@ -317,7 +382,7 @@ impl RenderOnce for Section {
         });
         let body = div().flex().flex_col().gap(px(10.)).children(head).children(self.children);
         match self.id {
-            Some(id) => anchored(body, id, &focus, false, window, cx),
+            Some(id) => anchored(body, id, &focus, true, false, window, cx),
             None => body.id(ElementId::Name(name)),
         }
         .role(if self.region { Role::Region } else { Role::Group })
@@ -442,9 +507,9 @@ impl Row {
         self
     }
 
-    /// The status as a screen reader hears it with the row.
-    pub fn says(mut self, status: impl Into<SharedString>) -> Row {
-        self.says = Some(status.into());
+    /// The status as a screen reader hears it with the row, where its control cannot say it.
+    pub fn says(mut self, status: Option<SharedString>) -> Row {
+        self.says = status;
         self
     }
 
@@ -539,11 +604,11 @@ impl RenderOnce for Row {
         let main = div().flex().map(|main| if frame.beside { main.items_center().gap(px(32.)) } else { main.flex_col().gap(px(12.)) }).child(words).children(control);
         let more = self.roomy || !self.children.is_empty();
         let row = div().group(hover).px(px(frame.inset)).pt(px(12.)).pb(px(if more { 4. } else { 12. })).child(main).when(more, |row| row.child(div().pt(px(12.)).pb(px(8.)).children(self.children)));
-        let row = if self.linked { anchored(row, self.id, &focus, true, window, cx) } else { row.id(ElementId::Name(self.id)).track_focus(&focus) };
+        let row = if self.linked { anchored(row, self.id, &focus, false, true, window, cx) } else { row.id(ElementId::Name(self.id)).track_focus(&focus) };
         let row = row.data("slot", "settings-row").role(Role::Group);
         // The control has the title for its name: a group of the same name would only say it twice.
         match self.says {
-            Some(says) => row.data("field", "").aria_description(says),
+            Some(says) => row.aria_description(says),
             None => row,
         }
     }
@@ -767,7 +832,8 @@ pub fn advanced(targets: &[SharedString], rows: impl FnOnce(&mut Window, &mut Ap
     let (muted, strong) = (look(cx).text_muted, look(cx).foreground);
     let button = text(button, 500, 12., 16.)
         .w_full()
-        .min_h(px(40.))
+        // With the line over it, which a border in the web's 40 px was.
+        .min_h(px(39.))
         .justify_start()
         .gap(px(6.))
         .px(px(12.))
