@@ -19,12 +19,12 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, Keystroke, MouseMoveEvent, Pixels, Point, Role, ScrollHandle, SharedString, StyleRefinement, Task, Toggled, WeakEntity,
-    Window, div, px,
+    AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, Keystroke, MouseMoveEvent, Pixels, Point, Role, ScrollHandle, SharedString, StyleRefinement, Task, Toggled, WeakEntity, Window,
+    div, px,
 };
 
-use super::overlay::{Anchored, Change, Floating, Initial, Kind, Motion, Opens, Place, Popup, Start, dragged};
 pub use super::overlay::{Align, Side, Trigger};
+use super::overlay::{Anchored, Change, Floating, Initial, Kind, Motion, Opens, Place, Popup, Start, dragged};
 use crate::look::{duration, fade, floating, look, mix, radius, raised, text};
 use crate::ui::icons::icon;
 use crate::ui::popup;
@@ -328,17 +328,7 @@ const REST: Duration = Duration::from_millis(100);
 
 impl Tree {
     pub fn new(popup: &Entity<Popup>, dress: Dress) -> Tree {
-        Tree {
-            popup: popup.downgrade(),
-            dress,
-            session: 0,
-            levels: Vec::new(),
-            active: 0,
-            typing: Typing::default(),
-            waits: None,
-            safe: None,
-            pointer: Point::default(),
-        }
+        Tree { popup: popup.downgrade(), dress, session: 0, levels: Vec::new(), active: 0, typing: Typing::default(), waits: None, safe: None, pointer: Point::default() }
     }
 
     /// Starts over when the menu opened again since the last frame.
@@ -389,7 +379,9 @@ impl Tree {
     fn open_submenu(&mut self, depth: usize, row: usize, start: Start, cx: &mut Context<Tree>) {
         let Some(level) = self.levels.get_mut(depth) else { return };
         if level.open == Some(row) {
-            if start != Start::None && let Some(submenu) = self.levels.get_mut(depth + 1) {
+            if start != Start::None
+                && let Some(submenu) = self.levels.get_mut(depth + 1)
+            {
                 submenu.start = start;
             }
         } else {
@@ -447,7 +439,9 @@ impl Tree {
         if let Some(select) = does.select {
             select(window, cx);
         }
-        if !does.stays && let Some(popup) = tree.read(cx).popup.upgrade() {
+        if !does.stays
+            && let Some(popup) = tree.read(cx).popup.upgrade()
+        {
             Popup::close(&popup, window, cx);
         }
     }
@@ -583,14 +577,9 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
     let Items { rows, style } = content(Items::new(), window, cx);
     let dress = tree.read(cx).dress;
     let learned = rows.iter().enumerate().filter_map(|(child, row)| match row {
-        Row::Item(item) | Row::Submenu(item, _) => Some(Does {
-            name: item.name.clone(),
-            disabled: item.disabled,
-            submenu: matches!(row, Row::Submenu(..)),
-            stays: item.stays,
-            select: item.select.clone(),
-            child,
-        }),
+        Row::Item(item) | Row::Submenu(item, _) => {
+            Some(Does { name: item.name.clone(), disabled: item.disabled, submenu: matches!(row, Row::Submenu(..)), stays: item.stays, select: item.select.clone(), child })
+        }
         _ => None,
     });
     let learned = learned.collect();
