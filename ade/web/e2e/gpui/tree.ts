@@ -129,7 +129,7 @@ export class Node {
   }
 
   get disabled(): boolean {
-    return upward(this, (node) => !!node.raw.disabled);
+    return this.fieldBox?.data?.["aria-disabled"] === "true" || upward(this, (node) => !!node.raw.disabled);
   }
 
   get checked() {

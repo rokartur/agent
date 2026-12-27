@@ -273,18 +273,28 @@ pub fn template(platform: Platform, shown: &Shown) -> Vec<Top> {
     menus
 }
 
-/// The template as lines, one per row: `View › Zoom In [CmdOrCtrl+=]`.
-pub fn outline(menus: &[Top]) -> Vec<String> {
-    fn rows(path: &str, items: &[Item], lines: &mut Vec<String>) {
+/// The template as lines, one per row: `View › Zoom In`.
+pub fn texts(menus: &[Top]) -> Vec<String> {
+    lines(menus, false)
+}
+
+/// The same with the keys, `View › Zoom In [CmdOrCtrl+=]`.
+#[cfg(test)]
+fn outline(menus: &[Top]) -> Vec<String> {
+    lines(menus, true)
+}
+
+fn lines(menus: &[Top], keys: bool) -> Vec<String> {
+    fn rows(path: &str, items: &[Item], keys: bool, lines: &mut Vec<String>) {
         for item in items {
             match item {
                 Item::Separator => lines.push(format!("{path} › ---")),
                 Item::Native { text, .. } => lines.push(format!("{path} › {text}")),
-                Item::Action { text, accelerator: Some(accelerator), .. } => lines.push(format!("{path} › {text} [{accelerator}]")),
-                Item::Action { text, accelerator: None, .. } => lines.push(format!("{path} › {text}")),
+                Item::Action { text, accelerator: Some(accelerator), .. } if keys => lines.push(format!("{path} › {text} [{accelerator}]")),
+                Item::Action { text, .. } => lines.push(format!("{path} › {text}")),
                 Item::Submenu { text, items } => {
                     lines.push(format!("{path} › {text}"));
-                    rows(&format!("{path} › {text}"), items, lines);
+                    rows(&format!("{path} › {text}"), items, keys, lines);
                 }
             }
         }
@@ -292,7 +302,7 @@ pub fn outline(menus: &[Top]) -> Vec<String> {
     let mut lines = Vec::new();
     for menu in menus {
         lines.push(menu.text.clone());
-        rows(&menu.text, &menu.items, &mut lines);
+        rows(&menu.text, &menu.items, keys, &mut lines);
     }
     lines
 }

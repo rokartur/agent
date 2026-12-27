@@ -537,7 +537,7 @@ pub async fn desktop_state(app: AppHandle, webview: Window) -> Result<DesktopSta
             zoom,
             development: false,
             primary_paste: desktop.primary_paste.enabled(),
-            menu: menu::outline(&application_menu(webview.app_handle())),
+            menu: menu::texts(&application_menu(webview.app_handle())),
             menu_popups: desktop.menu_popups.load(Ordering::Relaxed),
             text_pastes: desktop.text_pastes.load(Ordering::Relaxed),
             tab_text_pastes: desktop.tab_text_pastes.load(Ordering::Relaxed),

@@ -763,7 +763,8 @@ impl Render for Field {
             .appearance(false)
             .bordered(false)
             .disabled(self.around.disabled)
-            .aria_label(tr("Message", cx))
+            // In English in every language, as the web's field had it.
+            .aria_label("Message")
             .h_auto()
             .p(PAD)
             .on_paste(move |item, window, cx| field.update(cx, |field, cx| field.pasted(item, window, cx)).unwrap_or(false));
