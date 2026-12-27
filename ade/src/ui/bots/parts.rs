@@ -301,7 +301,7 @@ pub fn link(id: impl Into<ElementId>, words: impl Into<SharedString>, window: &m
 }
 
 /// A thing of the bots' own to press: with the keyboard's focus and its ring, and pressed by Enter and Space.
-pub fn pressable(id: impl Into<ElementId>, name: impl Into<SharedString>, corners: gpui_kit::Pixels, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+pub fn pressable(id: impl Into<ElementId>, name: impl Into<SharedString>, corners: impl Into<gpui_kit::Pixels>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let id = id.into();
     let focus: FocusHandle = window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle().tab_stop(true)).read(cx).clone();
     let ring = focus_visible(&focus, window).then(|| focus_ring(corners, 0., 1., cx));

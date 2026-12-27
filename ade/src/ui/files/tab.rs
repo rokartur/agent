@@ -363,7 +363,9 @@ impl Files {
             self.wanted = file;
             return;
         }
-        let had_keyboard = self.focus_handle(cx).contains_focused(window, cx) || self.opened.as_ref().is_some_and(|opened| opened.focus.contains_focused(window, cx));
+        // A tab in view takes a keyboard that nothing has, too.
+        let free = self.visible && window.focused(cx).is_none();
+        let had_keyboard = free || self.focus_handle(cx).contains_focused(window, cx) || self.opened.as_ref().is_some_and(|opened| opened.focus.contains_focused(window, cx));
         let same = file.as_ref().is_some_and(|file| self.shown_file().is_some_and(|shown| shown.path == file.path));
         match file {
             None => self.clear(cx),
@@ -947,7 +949,8 @@ impl Render for Files {
             (Some(place), Some(opened)) => self.here(opened, place, window, cx),
             (Some(place), None) => place.explorer.clone().into_any_element(),
         };
-        div().id("files").data("testid", "files").size_full().min_h_0().when(self.place.is_none(), |frame| frame.track_focus(&self.focus)).child(content)
+        let name = if matches!(self.tab, Tab::File { .. }) { "file" } else { "files" };
+        div().id("files").data("testid", name).size_full().min_h_0().when(self.place.is_none(), |frame| frame.track_focus(&self.focus)).child(content)
     }
 }
 

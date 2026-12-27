@@ -187,8 +187,13 @@ async fn streams(board: &Entity<Board>, cx: &mut AsyncWindowContext) -> Result<V
     let (frames, turns) = cx
         .update(|window, cx| {
             board.update(cx, |board, cx| {
-                let conversations: Vec<_> = ids.iter().map(|id| thread::conversation(id, cx)).collect();
-                board.threads = conversations.into_iter().map(|conversation| cx.new(|cx| Transcript::new(conversation, window, cx))).collect();
+                board.threads = ids
+                    .iter()
+                    .map(|id| {
+                        let conversation = thread::conversation(id, cx);
+                        cx.new(|cx| Transcript::new(conversation, window, cx))
+                    })
+                    .collect();
                 cx.notify();
             });
             mark("stream_start");

@@ -67,7 +67,7 @@ fn draw(source: &str, colors: &Colors) -> Option<String> {
         }
     });
     let engine = merman::MermaidEngine::new().with_site_config(merman::SourcePresentationConfig::from_value(theme));
-    let mut request = merman::SvgRequest::default();
+    let mut request = merman::SvgRequest::default().with_prefer_shoal_layout(false);
     request.pipeline = Some(merman::svg::SvgPipeline::resvg_safe());
     let drawn = merman::Renderer::new().with_presentation_engine(engine).render(merman::RenderRequest::svg(source, merman::OperationControl::new(), request)).inspect_err(|error| eprintln!("a Mermaid diagram was not drawn: {error}")).ok()?;
     match drawn {

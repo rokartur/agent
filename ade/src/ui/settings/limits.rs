@@ -8,9 +8,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Global, SharedString, Window, div, px};
 use serde_json::Value;
 
-use super::device::select;
+use super::device::combo;
 use super::forms::{Confirm, Draft, Line, confirm, line};
-use super::layout::{Group as Rows, Row, Section, follow};
+use super::layout::{Combo, Group as Rows, Row, Section, follow};
 use super::policy;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, text};
@@ -174,7 +174,7 @@ fn choice(name: SharedString, description: SharedString, value: String, values: 
     let values: Rc<Vec<(String, SharedString)>> = Rc::new(values);
     let now = values.iter().position(|(known, _)| *known == value).unwrap_or(usize::MAX);
     let options = values.iter().enumerate().map(|(at, (_, label))| (at, label.clone())).collect();
-    let control = select(name.clone(), now, options, disabled, move |at, cx| choose(&values[at].0, cx));
+    let control = combo(name.clone(), now, options, disabled, move |at, cx| choose(&values[at].0, cx));
     Row::new(name).description(description).control(control).into_any_element()
 }
 
@@ -215,7 +215,7 @@ fn prune(limits: &Limits, cx: &mut App) -> AnyElement {
     let now = PERIODS.iter().position(|period| *period == limits.text("prune_sessions")).unwrap_or(0);
     let options = PERIODS.iter().enumerate().map(|(at, period)| Choice::new(at.to_string(), tr(period, cx)));
     let name = tr("Delete inactive sessions after", cx);
-    let control = Select::new("select", name.clone(), now.to_string()).options(options).disabled(limits.disabled).min_w(px(160.)).on_change(|at, window, cx| {
+    let control = Select::new("select", name.clone(), now.to_string()).options(options).disabled(limits.disabled).on_change(|at, window, cx| {
         let period = at.parse().ok().and_then(|at: usize| PERIODS.get(at)).copied().unwrap_or("never");
         let write = move |cx: &mut App| save_limit(Group::PruneSessions, "", Some(period.into()), cx);
         if period == "never" {
@@ -225,7 +225,7 @@ fn prune(limits: &Limits, cx: &mut App) -> AnyElement {
         let ask = Confirm { title: tr("Enable automatic deletion?", cx), description: tr_with(words, &[("period", &period)], cx), button: tr("Enable deletion", cx), danger: true };
         confirm(ask, move |_, cx| write(cx), window, cx);
     });
-    Row::new(name).description(tr("The CLI deletes old saved sessions at startup. Open sessions are kept.", cx)).control(control).into_any_element()
+    Row::new(name).description(tr("The CLI deletes old saved sessions at startup. Open sessions are kept.", cx)).control(Combo(control)).into_any_element()
 }
 
 fn accounts(limits: &Limits, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {

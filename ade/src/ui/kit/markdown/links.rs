@@ -23,9 +23,8 @@ pub fn kind(href: &str) -> Kind {
     if compact.starts_with('#') {
         return Kind::Anchor;
     }
-    let scheme = compact.split_once(':').filter(|(scheme, _)| {
-        scheme.starts_with(|char: char| char.is_ascii_alphabetic()) && scheme.chars().all(|char| char.is_ascii_alphanumeric() || "+.-".contains(char))
-    });
+    let scheme =
+        compact.split_once(':').filter(|(scheme, _)| scheme.starts_with(|char: char| char.is_ascii_alphabetic()) && scheme.chars().all(|char| char.is_ascii_alphanumeric() || "+.-".contains(char)));
     match scheme {
         // A drive letter is a Windows path, not a scheme.
         Some((drive, rest)) if drive.len() == 1 && rest.starts_with(['/', '\\']) => Kind::File,

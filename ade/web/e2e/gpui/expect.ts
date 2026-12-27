@@ -66,8 +66,8 @@ const ELEMENT: Record<string, Matcher> = {
   toBeDisabled: single((node) => ({ pass: node.disabled, got: node.disabled ? "disabled" : "enabled" })),
   toBeEnabled: single((node) => ({ pass: !node.disabled, got: node.disabled ? "disabled" : "enabled" })),
   toBeEditable: single((node) => ({
-    pass: !node.disabled && !node.raw.readonly,
-    got: node.raw.readonly ? "read only" : "editable",
+    pass: !node.disabled && !node.readonly,
+    got: node.readonly ? "read only" : "editable",
   })),
   toBeEmpty: single((node) => ({ pass: !(node.raw.value ?? node.text), got: node.raw.value ?? node.text })),
 };

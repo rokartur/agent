@@ -10,7 +10,7 @@ use ade_core::store::{SessionMeta, Store};
 use ade_host::files::Watches;
 use gpui_kit::base::Root;
 use gpui_kit::prelude::*;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
 use serde_json::Value;
 
 use super::Files;
@@ -38,6 +38,7 @@ fn stage(cx: &mut TestAppContext, fill: impl FnOnce(&Path)) -> (Stage, &mut Visu
         store.save_session(SessionMeta { id: "one".into(), cwd: cwd.clone(), ..SessionMeta::default() }).unwrap();
         app.manage(Mutex::new(store));
         app.manage(Watches::default());
+        app.manage(ade_host::file_preview::Editors::default());
     });
     let went = Rc::<RefCell<Vec<Go>>>::default();
     let shown = cx.new(|_| Shown { session: Some("one".into()), ..Shown::default() });
@@ -123,7 +124,9 @@ fn press(name: &str, cx: &mut VisualTestContext) {
         let tree = tree(cx);
         let focused = tree["gpui_focus"].as_str().and_then(|key| tree["nodes"][key]["aria"]["label"].as_str());
         if focused == Some(name) {
-            return cx.simulate_keystrokes("enter");
+            // A button is pressed when the key goes up.
+            cx.simulate_keystrokes("enter");
+            return cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse("enter").unwrap() });
         }
         passed.push(format!("{focused:?}"));
         cx.update(|window, cx| window.focus_next(cx));
@@ -250,7 +253,7 @@ fn every_kind_opens_in_its_view(cx: &mut TestAppContext) {
         write("a.bin", b"\0\x01\x02words");
         write("a.csv", b"name\npear\n");
     });
-    for (file, sign) in [("shop.db", "Example 1"), ("a.zip", "note.txt"), ("a.ipynb", "1 + 1"), ("a.bin", "words"), ("a.csv", "pear")] {
+    for (file, sign) in [("shop.db", "Example 1"), ("a.zip", "Open inside"), ("a.ipynb", "1 + 1"), ("a.bin", "words"), ("a.csv", "pear")] {
         stage.open(file, None, cx);
         wait_for(sign, cx);
     }

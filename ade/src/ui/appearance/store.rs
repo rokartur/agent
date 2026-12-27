@@ -7,7 +7,8 @@ use ade_host::themes::{PublishedTheme, Selection};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::model::{self, Loaded, STORAGE_KEY, Scheme, Settings, Status};
+use super::css;
+use super::model::{self, Env, Loaded, STORAGE_KEY, Scheme, Settings, Status};
 use super::themes::{self, DEFAULT_THEME, LIMIT_NAME, LIMIT_THEMES, Mode, Palette, Theme, fresh_identity, is_color, is_name, is_token};
 
 const HISTORY: usize = 50;
@@ -151,6 +152,12 @@ impl Store {
             theme.builtin = false;
         }
         Some(theme)
+    }
+
+    /// The CSS of the theme shown for `mode`, or nothing while custom CSS is not allowed.
+    pub fn css(&self, mode: Mode) -> &str {
+        let shown = self.shown();
+        self.find(shown.theme(mode)).and_then(|theme| theme.css.as_deref()).filter(|_| shown.allow_custom_css).unwrap_or_default()
     }
 
     fn own(&self, id: &str) -> Option<&Theme> {
@@ -384,6 +391,24 @@ impl Store {
         self.commit(Snapshot { settings, themes }).map(|()| id)
     }
 
+    /// Saves `css`, cleaned, as the CSS of the user's own theme `id`; how much of it was left out.
+    pub fn save_css(&mut self, id: &str, css: &str) -> Outcome<usize> {
+        if self.own(id).is_none() {
+            return Err("Only the CSS of your own theme can be changed; duplicate this one first.".into());
+        }
+        let cleaned = css::sanitize(css);
+        self.alter(id, |theme| theme.css = Some(cleaned.css).filter(|css| !css.is_empty())).map(|()| cleaned.removed.len())
+    }
+
+    /// The way back from CSS that makes the interface hard to use: custom CSS off, the default theme for the mode in use.
+    pub fn rescue(&mut self, env: Env) -> Outcome {
+        let mode = model::resolve(&self.committed.settings, env).mode;
+        self.update(|settings| {
+            settings.allow_custom_css = false;
+            settings.set_theme(mode, DEFAULT_THEME);
+        })
+    }
+
     // ---- the themes published for this computer ----
 
     /// Takes the themes folder as it is now, and a theme or a mode set since.
@@ -465,6 +490,26 @@ mod tests {
 
     fn clear(store: &mut Store) {
         store.preview(None::<fn(&mut Settings)>);
+    }
+
+    #[test]
+    fn css_is_saved_clean_and_the_way_back_turns_it_off() {
+        let mut store = make();
+        store.add(night()).unwrap();
+        assert!(store.save_css("ocean", ":root{}").is_err());
+        assert_eq!(store.save_css("night", "@import 'x'; :root{--accent:red}"), Ok(1));
+        let css = ":root {\n  --accent: red;\n}\n";
+        assert_eq!(store.find("night").unwrap().css.as_deref(), Some(css));
+        store.update(|settings| settings.dark_theme = "night".into()).unwrap();
+        assert_eq!(store.css(Mode::Dark), "");
+        store.update(|settings| settings.allow_custom_css = true).unwrap();
+        assert_eq!((store.css(Mode::Dark), store.css(Mode::Light)), (css, ""));
+        store.rescue(Env { dark: true, ..Env::default() }).unwrap();
+        let settings = store.settings();
+        assert_eq!((settings.dark_theme.as_str(), settings.allow_custom_css, store.css(Mode::Dark)), ("agent", false, ""));
+        assert_eq!(store.find("night").unwrap().css.as_deref(), Some(css));
+        store.save_css("night", "").unwrap();
+        assert_eq!(store.find("night").unwrap().css, None);
     }
 
     #[test]

@@ -260,6 +260,59 @@ pub fn overrides(read: impl Fn(&str) -> Option<Rgba>, own_accent: bool) -> BTree
     out
 }
 
+/// Grounds a theme's CSS alone can set, with body text on them: a row that is pressed or chosen, a control.
+const MORE_GROUNDS: [&str; 7] = ["--surface-pressed", "--surface-thumb", "--control-surface", "--accent-subtle", "--control-on-subtle", "--details-surface", "--selection"];
+/// And the inks: what says how something went, and code.
+const MORE_INKS: [&str; 17] = [
+    "--success",
+    "--warning",
+    "--info",
+    "--window-heading",
+    "--tone-teal",
+    "--tone-sky",
+    "--tone-orchid",
+    "--tone-violet",
+    "--tone-rose",
+    "--tone-amber",
+    "--tone-green",
+    "--syntax-string",
+    "--syntax-number",
+    "--syntax-keyword",
+    "--syntax-type",
+    "--syntax-function",
+    "--syntax-property",
+];
+/// What a control that is on is filled with, and the mark on it.
+const FILLS: [&str; 2] = ["--control-on", "--control-fill"];
+const MARK: &str = "--control-glyph";
+
+/// What to write over the variables of a theme's CSS that no palette has, `set` of them, once `overrides` is written:
+/// a ground body text cannot be read on becomes the window's, and an ink that cannot be read moves until it can.
+pub fn stray_overrides(read: impl Fn(&str) -> Option<Rgba>, set: impl Fn(&str) -> bool) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let grounds = Grounds(GROUNDS.into_iter().filter_map(|token| Some((token, read(token)?))).collect());
+    let (Some(_), Some(body)) = (grounds.get(WINDOW), read(BODY)) else { return out };
+    let on = grounds.painted();
+    let painted = |color: Rgba| on.iter().map(|Ground(colors)| Ground::new(colors.iter().map(|(under, _)| over(color, *under)))).collect::<Vec<_>>();
+    for token in MORE_GROUNDS.into_iter().filter(|token| set(token)) {
+        if read(token).is_some_and(|color| least(body, &painted(color)) < LEGIBLE) {
+            out.insert(token.into(), AS_WINDOW.into());
+        }
+    }
+    for token in MORE_INKS.into_iter().filter(|token| set(token)) {
+        if let Some(fixed) = read(token).and_then(|ink| readable(ink, &on, LEGIBLE)) {
+            out.insert(token.into(), fixed);
+        }
+    }
+    if FILLS.into_iter().chain([MARK]).any(&set) {
+        let fills: Vec<Ground> = FILLS.into_iter().filter_map(&read).flat_map(painted).collect();
+        if read(MARK).is_some_and(|mark| least(mark, &fills) < LEGIBLE) {
+            out.insert(MARK.into(), hex(pole_for(&fills)));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

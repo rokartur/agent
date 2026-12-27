@@ -55,7 +55,7 @@ fn drawing(source: &str, colors: &Colors) -> Result<String, String> {
         }
     });
     let engine = merman::MermaidEngine::new().with_site_config(merman::SourcePresentationConfig::from_value(theme));
-    let mut request = merman::SvgRequest::default();
+    let mut request = merman::SvgRequest::default().with_prefer_shoal_layout(false);
     request.pipeline = Some(merman::svg::SvgPipeline::resvg_safe());
     match merman::Renderer::new().with_presentation_engine(engine).render(merman::RenderRequest::svg(source.trim(), merman::OperationControl::new(), request)) {
         Ok(merman::RenderOutput::Svg(Some(drawing))) => Ok(drawing.svg().to_string()),

@@ -54,6 +54,20 @@ pub fn open<V: Render>(cx: &mut TestAppContext, view: impl FnOnce(&mut Window, &
     (Home { asked, _folder: home }, shown.expect("the window drew its view"), cx)
 }
 
+/// Draws the window until `what` is so. The host's calls run on threads of their own, which the test's clock does not know.
+pub fn until(cx: &mut VisualTestContext, says: &str, what: impl Fn(&mut VisualTestContext) -> bool) {
+    cx.executor().allow_parking();
+    for _ in 0..500 {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.render_frame(cx));
+        if what(cx) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(4));
+    }
+    panic!("it never came: {says}");
+}
+
 /// A window with nothing in it, for what opens over one.
 pub struct Empty;
 

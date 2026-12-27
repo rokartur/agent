@@ -70,8 +70,12 @@ impl CommentVoice {
         let project = chat.map(|chat| chat.project).filter(|project| !project.is_empty() && !navigation::is_scratch(project));
         let (field, own) = (self.field.downgrade(), window.window_handle());
         let text = move |words: String, cx: &mut App| {
-            let Some(field) = field.upgrade() else { return };
-            let _ = own.update(cx, |_, window, cx| insert(&field, &words, window, cx));
+            let field = field.clone();
+            // The words may come while the window is being drawn.
+            cx.defer(move |cx| {
+                let Some(field) = field.upgrade() else { return };
+                let _ = own.update(cx, |_, window, cx| insert(&field, &words, window, cx));
+            });
         };
         self.voice.update(cx, |voice, cx| {
             voice.dismiss(cx);

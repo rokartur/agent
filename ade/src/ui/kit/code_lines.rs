@@ -8,14 +8,15 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, ContentMask, CursorStyle, Element, ElementId, Font, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectedPart, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ShapedLine, SharedString, Size, Style, StyledText, TextAlign, TextRun, TextStyleRefinement, WhiteSpace, Window, fill,
-    outline, point, px, size,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, CursorStyle, Element, ElementId, Font, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectedPart, InspectorElementId, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ShapedLine, SharedString, Size, Style, StyledText, TextAlign, TextRun, TextStyleRefinement, WhiteSpace, Window, fill, outline, point,
+    px, size,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::look::look;
-use crate::ui::kit::typeset::{above_and_below, baseline, breaks, snapped};
 use crate::ui::kit::selectable::{self, Ends, Instead, Place, TAB, untabbed};
+use crate::ui::kit::typeset::{above_and_below, baseline, breaks, snapped};
 
 /// How one side of a row looks.
 #[derive(Default)]
@@ -80,10 +81,12 @@ pub struct Named {
     pub highlights: Vec<(&'static str, Range<usize>)>,
 }
 
-/// What the pointer does over the rows: it goes down in the gutter, or passes over a row while it is down.
+/// What the pointer does over the rows: it goes down in the gutter or on the text, or passes over a row while it is
+/// down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
     Down { shift: bool },
+    Text,
     Over,
 }
 
@@ -426,7 +429,7 @@ impl Element for CodeLines {
                 let text = rows.text(row, side);
                 let named = text.filter(|_| window.is_inspected()).and_then(|_| rows.named(row, side, window, cx));
                 let mut lit = own;
-                let mut draw = |window: &mut Window, cx: &mut App| {
+                let draw = |window: &mut Window, cx: &mut App| {
                     let signs = look
                         .gutter
                         .into_iter()
@@ -553,7 +556,7 @@ impl Element for CodeLines {
             if side.side + 1 < metrics.sides {
                 window.paint_quad(fill(Bounds::new(point(bounds.right() - px(1.), bounds.top()), size(px(1.), bounds.size.height)), metrics.rule));
             }
-            let clip = (metrics.sides > 1).then(|| ContentMask { bounds });
+            let clip = (metrics.sides > 1).then_some(ContentMask { bounds });
             window.with_content_mask(clip, |window| {
                 for part in &mut side.parts {
                     for (bounds, color, radius) in &part.marks {
@@ -614,15 +617,25 @@ impl CodeLines {
         }
         let places: Rc<[(Bounds<Pixels>, usize, usize)]> = seen.sides.iter().map(|side| (side.bounds, side.row, side.side)).collect();
         let at = move |places: &[(Bounds<Pixels>, usize, usize)], position: Point<Pixels>| places.iter().find(|(bounds, ..)| bounds.contains(&position)).map(|(_, row, side)| (*row, *side));
-        let (places_down, gutters, down) = (places.clone(), gutters.clone(), press.clone());
+        let (places_down, gutters, gutters_text, down) = (places.clone(), gutters.clone(), gutters.clone(), press.clone());
         // Before the text's own handler, which would start to select it.
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if phase.capture() && event.button == MouseButton::Left && gutters.iter().any(|gutter| gutter.is_hovered(window))
+            if phase.capture()
+                && event.button == MouseButton::Left
+                && gutters.iter().any(|gutter| gutter.is_hovered(window))
                 && let Some((row, side)) = at(&places_down, event.position)
             {
                 down(Press::Down { shift: event.modifiers.shift }, row, side, window, cx);
                 window.prevent_default();
                 cx.stop_propagation();
+            }
+        });
+        let (places_text, text, on, gutters) = (places.clone(), own.clone(), press.clone(), gutters_text);
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+            if phase.bubble() && event.button == MouseButton::Left && text.is_hovered(window) && !gutters.iter().any(|gutter| gutter.is_hovered(window))
+                && let Some((row, side)) = at(&places_text, event.position)
+            {
+                on(Press::Text, row, side, window, cx);
             }
         });
         let own = own.clone();
@@ -803,10 +816,12 @@ mod tests {
             });
             cx.run_until_parked();
             rows.0.set(0);
-            window.update(cx, |_, window, cx| {
-                cx.notify();
-                window.refresh();
-            }).unwrap();
+            window
+                .update(cx, |_, window, cx| {
+                    cx.notify();
+                    window.refresh();
+                })
+                .unwrap();
             cx.run_until_parked();
             let asked = rows.0.get();
             assert!((25..=60).contains(&asked), "{asked} rows for a window 25 rows high");

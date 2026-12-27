@@ -28,7 +28,7 @@ pub(super) fn rows(place: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyE
     let updates = others::update_settings(place, window, cx);
     let command = cli_row(window, cx);
     let welcome = others::welcome_page(place, window, cx);
-    let welcome = block(window, cx).child(welcome);
+    let welcome = block().child(welcome);
     let welcome = anchor(welcome, "welcome-page", window, cx).into_any_element();
     let app = Section::new(tr("App", cx)).id("about").child(updates).child(Group::new().children(command).child(welcome));
     let to = place.clone();

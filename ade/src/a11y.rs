@@ -9,13 +9,14 @@ pub fn follow_reduced_motion(cx: &mut App) {
         return cx.set_reduce_motion(true);
     }
     cx.set_reduce_motion(system_reduces_motion());
-    #[cfg(any(target_os = "macos", windows))]
     {
         let (changed, changes) = async_channel::unbounded();
         #[cfg(target_os = "macos")]
         observe_display_options(changed);
         #[cfg(windows)]
-        crate::windows::observe_animation_setting(changed);
+        ade_core::windows::observe_animation_setting(changed);
+        #[cfg(target_os = "linux")]
+        cx.background_spawn(portal::observe(changed)).detach();
         cx.spawn(async move |cx| {
             while changes.recv().await.is_ok() {
                 cx.update(|cx| {
@@ -39,19 +40,64 @@ pub fn more_contrast() -> bool {
     objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast()
 }
 
-/// shortcut: macOS only; read Windows' contrast themes and GNOME's setting once someone asks for them.
-#[cfg(not(target_os = "macos"))]
+/// A contrast theme is on.
+#[cfg(windows)]
 pub fn more_contrast() -> bool {
-    false
+    use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    use windows::Win32::UI::WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
+    let mut theme = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
+    // SAFETY: Windows fills the structure, which says its size.
+    let read = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, theme.cbSize, Some((&raw mut theme).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
+    read.is_ok() && theme.dwFlags.contains(HCF_HIGHCONTRASTON)
 }
 
 #[cfg(windows)]
-use crate::windows::reduces_motion as system_reduces_motion;
+use ade_core::windows::reduces_motion as system_reduces_motion;
 
-/// shortcut: macOS and Windows only; read GNOME's animation setting once ADE ships on Linux.
-#[cfg(not(any(target_os = "macos", windows)))]
-fn system_reduces_motion() -> bool {
-    false
+#[cfg(target_os = "linux")]
+use portal::reduces_motion as system_reduces_motion;
+/// The desktop asks for more contrast.
+#[cfg(target_os = "linux")]
+pub use portal::more_contrast;
+
+/// The desktop's settings, which its portal tells later than the first window needs them: a change follows then.
+#[cfg(target_os = "linux")]
+mod portal {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use ashpd::desktop::settings::{Contrast, ReducedMotion, Settings};
+
+    static MOTION: AtomicBool = AtomicBool::new(false);
+    static CONTRAST: AtomicBool = AtomicBool::new(false);
+
+    pub fn reduces_motion() -> bool {
+        MOTION.load(Ordering::Relaxed)
+    }
+
+    pub fn more_contrast() -> bool {
+        CONTRAST.load(Ordering::Relaxed)
+    }
+
+    pub async fn observe(changed: async_channel::Sender<()>) {
+        use futures_lite::StreamExt as _;
+        let Ok(settings) = Settings::new().await else { return };
+        let mut changes = settings.receive_setting_changed().await.ok();
+        loop {
+            // An older portal does not know the first; GNOME's own setting is behind it.
+            let motion = match settings.reduced_motion().await {
+                Ok(motion) => motion == ReducedMotion::ReducedMotion,
+                Err(_) => settings.read::<bool>("org.gnome.desktop.interface", "enable-animations").await.is_ok_and(|animates| !animates),
+            };
+            let contrast = settings.contrast().await.is_ok_and(|contrast| contrast == Contrast::High);
+            if (MOTION.swap(motion, Ordering::Relaxed), CONTRAST.swap(contrast, Ordering::Relaxed)) != (motion, contrast) {
+                let _ = changed.try_send(());
+            }
+            let Some(changes) = &mut changes else { return };
+            if changes.next().await.is_none() {
+                return;
+            }
+        }
+    }
 }
 
 /// Sends `()` on each change of the accessibility display options, reduced motion among them.

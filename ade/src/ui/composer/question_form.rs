@@ -740,7 +740,7 @@ pub fn clipboard_files(cx: &App) -> Vec<(Sized, Source)> {
 
 /// The files and pictures of what is pasted.
 pub fn files_in(item: &gpui_kit::ClipboardItem) -> Vec<(Sized, Source)> {
-    let mut files = Vec::new();
+    let mut files = files_at(crate::clipboard::files());
     for entry in item.entries() {
         match entry {
             ClipboardEntry::Image(image) => {

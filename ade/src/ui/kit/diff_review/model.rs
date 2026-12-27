@@ -830,7 +830,11 @@ impl Target {
 /// A file's place in the tree of folders; a folder that holds only a folder is one with it.
 #[derive(Debug, PartialEq)]
 pub enum Node {
-    Folder { path: String, name: String, children: Vec<Node> },
+    Folder {
+        path: String,
+        name: String,
+        children: Vec<Node>,
+    },
     /// By its place among the files.
     File(usize),
 }
@@ -967,7 +971,8 @@ mod tests {
 
     #[test]
     fn a_comment_is_stored_as_the_web_stored_it() {
-        let stored = r#"{"path":"a.rs","side":"new","startSide":"new","lines":{"start":2,"end":3},"excerpt":"+b\n+c","id":"comment-x-1","text":"Why?","createdAt":1700000000000,"author":{"name":"You"}}"#;
+        let stored =
+            r#"{"path":"a.rs","side":"new","startSide":"new","lines":{"start":2,"end":3},"excerpt":"+b\n+c","id":"comment-x-1","text":"Why?","createdAt":1700000000000,"author":{"name":"You"}}"#;
         let comment: DiffComment = serde_json::from_str(stored).expect("the web's own shape");
         assert_eq!(serde_json::to_value(&comment).expect("plain data"), serde_json::from_str::<serde_json::Value>(stored).expect("it is JSON"));
     }

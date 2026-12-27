@@ -28,7 +28,7 @@ pub struct Tool {
 
 impl Tool {
     pub fn new(label: &'static str, icon: &'static str) -> Tool {
-        Tool { label, title: None, icon, glyph: 16., side: 28., corners: radius::MD, pressed: false, click: None }
+        Tool { label, title: None, icon, glyph: 16., side: 28., corners: radius::MD.into(), pressed: false, click: None }
     }
 
     /// What the pointer reads, when it is not the label.
@@ -45,7 +45,7 @@ impl Tool {
 
     /// With the rounder corners of the sidebar's tools.
     pub fn round(mut self) -> Tool {
-        self.corners = radius::LG;
+        self.corners = radius::LG.into();
         self
     }
 
