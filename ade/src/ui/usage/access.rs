@@ -133,6 +133,7 @@ impl Access {
         let title = "Show agent usage?";
         div()
             .id("usage-access")
+            .data("aria-labelledby", "usage-access-title")
             .role(Role::Region)
             .aria_label(title)
             .mx_auto()

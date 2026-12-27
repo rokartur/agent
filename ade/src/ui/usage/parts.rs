@@ -210,13 +210,14 @@ impl RenderOnce for Table {
         let sideways = gpui_kit::base::ScrollbarAxis::Horizontal;
         let down = gpui_kit::base::ScrollbarAxis::Vertical;
         let body = div().flex().flex_col().children(rows);
+        let table = div().id("table").role(Role::Table).aria_label(self.name.clone()).flex().flex_col();
         match self.highest {
             Some(highest) => {
                 // Two areas, so that the head stays while the rows go down under it.
                 let rows = ScrollArea::plain((self.id, 1usize), down).name(self.name.clone()).focusable().max_h(px(highest - 33.)).w(px(whole)).child(body);
-                ScrollArea::plain(self.id, sideways).child(div().flex().flex_col().w(px(whole)).child(head).child(rows)).into_any_element()
+                ScrollArea::plain(self.id, sideways).child(table.w(px(whole)).child(head).child(rows)).into_any_element()
             }
-            None => ScrollArea::plain(self.id, sideways).name(self.name).focusable().child(div().flex().flex_col().child(head).child(body)).into_any_element(),
+            None => ScrollArea::plain(self.id, sideways).name(self.name).focusable().child(table.child(head).child(body)).into_any_element(),
         }
     }
 }
