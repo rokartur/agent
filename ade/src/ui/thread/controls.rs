@@ -117,10 +117,15 @@ pub fn disclosure(id: impl Into<ElementId>, open: bool, glyph: Option<&str>, lab
         .gap(px(6.))
         .text_color(color)
         .cursor_default()
-        .child(chevron(open))
-        .children(glyph.map(|glyph| icon(glyph, 16.)))
+        .child(drawn(chevron(open)))
+        .children(glyph.map(|glyph| drawn(icon(glyph, 16.))))
         .child(shown)
         .on_click(click)
+}
+
+/// An icon the end to end tests can count, which the tree of names leaves out.
+fn drawn(icon: impl IntoElement) -> Div {
+    div().data("tag", "svg").flex_none().child(icon)
 }
 
 /// It turns over 150 ms, as Tailwind's `transition-transform`.

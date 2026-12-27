@@ -51,6 +51,28 @@ export function heard(place: Locator) {
   };
 }
 
+const selection = (field: Locator) => field.page().locator("[data-selection]").filter({ has: field }).last();
+
+/** Where the selection in the message field starts and ends, counted as a page counts letters. */
+export async function selected(field: Locator) {
+  return ((await selection(field).getAttribute("data-selection")) ?? "").split(" ").map(Number);
+}
+
+/** Puts the caret of the message field after `at` letters, by its keys. */
+export async function caretTo(field: Locator, at: number) {
+  const before = [...(await field.inputValue()).slice(0, at)].length;
+  await field.press(process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home");
+  for (let i = 0; i < before; i++) await field.press("ArrowRight");
+  expect(await selected(field)).toEqual([at, at]);
+}
+
+/** Pastes `text` with the keys of a paste, as the system's clipboard has it. */
+export async function paste(field: Locator, text: string) {
+  const page = field.page();
+  await (page as unknown as Native).clipboard(text);
+  await page.keyboard.press("ControlOrMeta+V");
+}
+
 /** The hues, in twelfths of the circle, `place` is written in beside its greys. */
 export async function hues(place: Locator) {
   const drawn = await picture(place.page());
