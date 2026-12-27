@@ -1,0 +1,57 @@
+//! The controls, ported from @rokartur/ui 6.2.0, which the web interface was built with: each module is the component of
+//! the same name there, with its variants, sizes and states. How they behave (focus, keys, what a screen reader hears)
+//! comes from the kit's unstyled primitives, `gpui_kit::base`; how they look is here, in the web's own numbers.
+//!
+//! `cargo run --features driver` with `ADE_PIECE=<name>` shows one alone; `ui::pieces` has their pages.
+
+pub mod alert;
+pub mod badge;
+pub mod button;
+pub mod checkbox;
+pub mod code_viewer;
+pub mod combobox;
+pub mod command_palette;
+pub mod context_menu;
+pub mod dialog;
+pub mod dropdown_menu;
+pub mod empty_state;
+pub mod hover_card;
+pub mod input;
+pub mod kbd;
+pub mod markdown;
+pub mod menu;
+pub mod popover;
+pub mod radio_cards;
+pub mod scroll_area;
+pub mod search_field;
+pub mod segmented_control;
+pub mod select;
+pub mod skeleton;
+pub mod split_bar;
+pub mod streaming;
+pub mod switch;
+pub mod tabs;
+pub mod text_shimmer;
+pub mod textarea;
+pub mod toast_stack;
+pub mod tooltip;
+pub mod tree_view;
+
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Div, FocusHandle, Pixels, Window, div, px};
+
+use crate::look::look;
+
+/// The ring of the control with the keyboard's focus, a CSS `outline` of 2 px `offset` px off its edge: a child of the
+/// control, which has corners of `radius` and a border of `border`. The control must be `relative` and not clip.
+pub fn focus_ring(radius: Pixels, border: f32, offset: f32, cx: &App) -> Div {
+    let look = look(cx);
+    let width = if look.choice.high_contrast { 3. } else { 2. };
+    let out = offset + width;
+    div().absolute().inset(px(-out - border)).rounded(radius + px(out)).border(px(width)).border_color(look.focus_outline)
+}
+
+/// `:focus-visible`: it has the focus, and the keyboard was used last.
+pub fn focus_visible(handle: &FocusHandle, window: &Window) -> bool {
+    handle.is_focused(window) && window.last_input_was_keyboard()
+}

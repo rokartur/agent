@@ -25,7 +25,10 @@ use crate::ui::workspace::Workspace;
 
 fn main() {
     #[cfg(target_os = "macos")]
-    ade_core::terminal::prepare_pty();
+    {
+        ade_core::terminal::prepare_pty();
+        antialias();
+    }
     let args: Vec<String> = std::env::args().collect();
     if let Some(code) = ade_host::command(&args) {
         exit(code);
@@ -77,6 +80,20 @@ fn main() {
     drop(bench_home);
 }
 
+/// `-webkit-font-smoothing: antialiased`: glyphs keep their weight instead of being thickened. For this run alone.
+#[cfg(target_os = "macos")]
+fn antialias() {
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::{NSArgumentDomain, NSMutableDictionary, NSNumber, NSString, NSUserDefaults, ns_string};
+    let defaults = NSUserDefaults::standardUserDefaults();
+    // SAFETY: the domain's name is a constant of Foundation, and a number is a property list value.
+    unsafe {
+        let domain: objc2::rc::Retained<NSMutableDictionary<NSString, AnyObject>> = NSMutableDictionary::dictionaryWithDictionary(&defaults.volatileDomainForName(NSArgumentDomain));
+        domain.insert(ns_string!("AppleFontSmoothing"), &*NSNumber::new_i32(0));
+        defaults.setVolatileDomain_forName(&domain, NSArgumentDomain);
+    }
+}
+
 fn start(host: &shell::AppHandle, root: &std::path::Path, store: Store, args: &[String], bench: bool, cx: &mut App) -> Result<(), String> {
     let language = store.settings(None).language;
     ade_host::start(host, root, store, args, bench)?;
@@ -99,6 +116,15 @@ pub fn window_options() -> WindowOptions {
 }
 
 fn open_main(cx: &mut App) {
+    #[cfg(feature = "driver")]
+    if let Ok(name) = std::env::var("ADE_PIECE") {
+        gpui_kit::open_window(window_options(), cx, |window, cx| {
+            look::install(look::Choice::default(), window, cx);
+            cx.new(|_| ui::pieces::Piece::new(name))
+        })
+        .detach_and_log_err(cx);
+        return;
+    }
     gpui_kit::open_window(window_options(), cx, |window, cx| {
         look::install(look::Choice::default(), window, cx);
         host::opened("main", window, cx);

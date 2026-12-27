@@ -1,5 +1,6 @@
 [workspace]
 members = [".", "core", "host"]
+exclude = ["vendor"]
 # Plain cargo commands in ade/ (the gate, CI) cover every crate's tests.
 default-members = [".", "core", "host"]
 
@@ -57,7 +58,7 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSApplication", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSWindow", "NSWorkspace"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSString", "NSURL"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSString", "NSURL", "NSUserDefaults", "NSValue"] }
 # Design mode's screenshot of the picked element, from the page itself.
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKSnapshotConfiguration"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter"] }
@@ -85,6 +86,9 @@ gpui-base = { git = "https://github.com/rokartur/gpui-kit", rev = "263028c3af690
 gpui-component = { git = "https://github.com/rokartur/gpui-kit", rev = "263028c3af6903e4bbbef33f21b81803584c3218" }
 gpui-component-macros = { git = "https://github.com/rokartur/gpui-kit", rev = "263028c3af6903e4bbbef33f21b81803584c3218" }
 gpui-webview = { git = "https://github.com/rokartur/gpui-kit", rev = "263028c3af6903e4bbbef33f21b81803584c3218" }
+# gpui-fast 0.1.24 with Agent's changes, each marked so in the code: vendor/README.md.
+gpui-fast = { path = "vendor/gpui-fast" }
+gpui-fast-apple = { path = "vendor/gpui-fast-apple" }
 
 [profile.release]
 opt-level = "s"

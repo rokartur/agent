@@ -175,6 +175,8 @@ pub struct Look {
     /// The system asks for less motion, or the setting does.
     pub reduced_motion: bool,
     pub sans: Font,
+    /// The text of what opens over the window: menus, dialogs, tooltips. The web gives those its own Inter.
+    pub popup: Font,
     pub mono: Font,
     pub composer: Font,
     pub terminal: Font,
@@ -298,6 +300,7 @@ fn paint(choice: Choice, system_dark: bool, accent: String, cx: &mut App) {
         system_accent: color::hsla(color::parse(&accent, &|_| None).unwrap_or_default()),
         reduced_motion: choice.reduced_motion || cx.reduce_motion(),
         sans: font(&choice.sans, SANS),
+        popup: font(&choice.sans, &["Inter", "Segoe UI"]),
         mono: font(&choice.mono, MONO),
         composer: font(if choice.composer.is_empty() { &choice.sans } else { &choice.composer }, SANS),
         terminal: font(if choice.terminal.is_empty() { &choice.mono } else { &choice.terminal }, MONO),
