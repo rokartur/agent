@@ -5,11 +5,11 @@ import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import type { Page } from "@playwright/test";
 import { seedIndex, seedSession } from "../e2e/app";
-import { threadScenes } from "./scenes-thread";
-import { seedPrefs } from "../e2e/sidebar-helpers";
+import { tools, usage } from "./reports-home";
 import { REVIEW } from "./review-scenes";
 import { FILES } from "./files";
-import { tools, usage } from "./reports-home";
+import { seedPrefs } from "../e2e/sidebar-helpers";
+import { threadScenes } from "./scenes-thread";
 
 export type Scene = {
   seed: (home: string) => void | Promise<void>;
@@ -133,78 +133,69 @@ const command = (id: string, after: Pick<Scene, "web" | "gpui" | "size"> = {}): 
   gpui: ["key ctrl-alt-p", "wait 1000", ...(after.gpui ?? [])],
 });
 
-/** The first run with `fakes` in place of the agents' programs, and nothing else of them on PATH. */
-const firstRun = (fakes: Record<string, string>, ...gpui: string[]): Scene => ({
-  ...at(...gpui),
-  seed: (home) => {
-    const bin = join(home, "fake-bin");
-    mkdirSync(bin);
-    for (const [name, body] of Object.entries(fakes)) {
-      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
-      chmodSync(join(bin, name), 0o755);
-    }
-    const app = join(home, "code", "app");
-    mkdirSync(app, { recursive: true });
-    execFileSync("git", ["init", "-q", app]);
-    execFileSync("git", ["-C", app, "remote", "add", "origin", "https://github.com/example/app.git"]);
-    const notes = join(home, "notes");
-    mkdirSync(notes);
-    for (const cwd of [app, notes]) {
-      const dir = join(home, ".claude", "projects", cwd.replace(/[^A-Za-z0-9]/g, "-"));
-      mkdirSync(dir, { recursive: true });
-      const [sessionId, timestamp] = ["0f1e2d3c-0000-4000-8000-000000000001", new Date(Date.now() - 90 * 60_000).toISOString()];
-      const message = { role: "user", content: "A prompt" };
-      writeFileSync(join(dir, `${sessionId}.jsonl`), JSON.stringify({ type: "user", sessionId, cwd, timestamp, message }) + "\n");
+const press = (role: "button" | "menuitem", name: string) => ({
+  web: async (page: Page) => {
+    await page.getByRole(role, { name, exact: true }).first().click();
+    await page.waitForTimeout(800);
+  },
+  gpui: [`click "label:${name}"`, "wait 800"],
+});
+
+const PHONES = { env: { AGENT_FEATURE_FLAGS: "phones" } };
+
+type Step = { web: (page: Page) => Promise<void>; gpui: string[] };
+
+/** A page of the settings, tall enough to show most of it, and what is done on it. */
+const settingsPage = (section: string, size: Scene["size"] = [1100, 1400], ...steps: Step[]): Scene => ({
+  seed: work,
+  size,
+  web: async (page) => {
+    await page.keyboard.press("Meta+Comma");
+    await page
+      .getByRole("navigation", { name: "Settings pages" })
+      .getByRole("button", { name: section, exact: true })
+      .click();
+    await page.waitForTimeout(800);
+    for (const step of steps) {
+      await step.web(page);
+      await page.waitForTimeout(500);
     }
   },
-  env: (home) => ({
-    ADE_ONBOARDING: "on",
-    PATH: [join(home, "fake-bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter),
-  }),
+  gpui: ["key cmd-,", "wait 800", `click role:button label:"${section}" nth=0`, "wait 800", ...steps.flatMap((step) => [...step.gpui, "wait 500"])],
 });
-const CLAUDE = {
-  claude: `case "$1 $2" in
-"--version "*) echo "2.1.0 (Claude Code)" ;;
-"auth status") echo '{"loggedIn": true, "authMethod": "claude.ai"}' ;;
-*) exit 2 ;;
-esac`,
-  "claude-agent-acp": `echo "claude-agent-acp 0.5.0"`,
-};
-/** A command on a tailnet of the scene: `tailscale` is a script of its home, so no real computer is asked or shown. */
-const tailnet = (id: string): Scene => {
-  const scene = command(id);
-  return {
-    ...scene,
-    seed: (home) => {
-      void scene.seed(home);
-      const node = (name: string, Online: boolean, at: number) => ({
-        ID: `n${at}`,
-        HostName: name,
-        DNSName: `${name}.example.ts.net.`,
-        OS: "macOS",
-        UserID: 7,
-        TailscaleIPs: ["127.0.0.1"],
-        Online,
-      });
-      const status = {
-        Version: "1.80.0",
-        BackendState: "Running",
-        Self: node("laptop", true, 0),
-        MagicDNSSuffix: "example.ts.net",
-        User: { 7: { ID: 7, LoginName: "me@example.com" } },
-        Peer: { "nodekey:1": node("mini", false, 1), "nodekey:2": node("orchard", true, 2) },
-      };
-      const bin = join(home, "fake-bin");
-      mkdirSync(bin);
-      writeFileSync(join(home, "status.json"), JSON.stringify(status));
-      writeFileSync(join(bin, "tailscale"), `#!/bin/sh\nexec cat '${join(home, "status.json")}'\n`);
-      chmodSync(join(bin, "tailscale"), 0o755);
-      // No computer listens on this port.
-      writeFileSync(join(home, ".agents", "settings.json"), JSON.stringify({ environments: ["mini"], tailnet_port: 9 }));
-    },
-    env: (home) => ({ PATH: [join(home, "fake-bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter) }),
-  };
-};
+
+/** Presses the button `name`. */
+const presses = (name: string): Step => ({
+  web: (page) => page.getByRole("button", { name, exact: true }).first().click(),
+  gpui: [`click role:button label:"${name}" nth=0`],
+});
+
+/** Turns the wheel over the page. */
+const scrolls = (by: number): Step => ({
+  web: async (page) => {
+    await page.mouse.move(700, 500);
+    await page.mouse.wheel(0, by);
+  },
+  gpui: ["move 700 500", `scroll 700 500 0 ${-by}`],
+});
+
+/** The page of the usage at one of its views, `1` cost, `2` tokens and `3` limits, and what is done on it. */
+const usagePage = (view: string, size: Scene["size"] = [1100, 1500], ...steps: Step[]): Scene => ({
+  seed: usage(view !== ""),
+  size,
+  web: async (page) => {
+    await page.keyboard.press("Meta+u");
+    await page.waitForTimeout(1200);
+    if (view) await page.keyboard.press(view);
+    await page.waitForTimeout(800);
+    for (const step of steps) {
+      await step.web(page);
+      await page.waitForTimeout(500);
+    }
+  },
+  gpui: ["key cmd-u", "wait 1200", ...(view ? [`key ${view}`] : []), "wait 800", ...steps.flatMap((step) => [...step.gpui, "wait 500"])],
+});
+
 /** The sidebar over `seed` after these buttons are clicked by name, and `after` them the same pointer steps in both. */
 const clicked = (seed: Scene["seed"], names: string[], ...after: string[]): Scene => ({
   seed,
@@ -259,113 +250,83 @@ const bar =
       ...prefs,
     });
   };
-/** The command `id` on the same home, called with a key that keybindings.json gives it, then what `after` does. */
-const command = (id: string, after: Pick<Scene, "web" | "gpui" | "size"> = {}): Scene => ({
-  size: after.size,
-    mkdirSync(join(home, ".agents", "app"), { recursive: true });
-    writeFileSync(join(home, ".agents", "app", "keybindings.json"), JSON.stringify({ [id]: "ctrl-alt-p" }));
-  },
-    await page.keyboard.press("Control+Alt+KeyP");
-    await page.waitForTimeout(1_000);
-    await after.web?.(page);
-  },
-  gpui: ["key ctrl-alt-p", "wait 1000", ...(after.gpui ?? [])],
 
-const press = (role: "button" | "menuitem", name: string) => ({
-  web: async (page: Page) => {
-    await page.getByRole(role, { name, exact: true }).first().click();
-    await page.waitForTimeout(800);
-  },
-  gpui: [`click "label:${name}"`, "wait 800"],
-
-const PHONES = { env: { AGENT_FEATURE_FLAGS: "phones" } };
-
-type Step = { web: (page: Page) => Promise<void>; gpui: string[] };
-
-/** A page of the settings, tall enough to show most of it, and what is done on it. */
-const settingsPage = (section: string, size: Scene["size"] = [1100, 1400], ...steps: Step[]): Scene => ({
-  seed: work,
-  size,
-    await page.keyboard.press("Meta+Comma");
-    await page
-      .getByRole("navigation", { name: "Settings pages" })
-      .getByRole("button", { name: section, exact: true })
-      .click();
-    await page.waitForTimeout(800);
-    for (const step of steps) {
-      await step.web(page);
-      await page.waitForTimeout(500);
+/** The first run with `fakes` in place of the agents' programs, and nothing else of them on PATH. */
+const firstRun = (fakes: Record<string, string>, ...gpui: string[]): Scene => ({
+  ...at(...gpui),
+  seed: (home) => {
+    const bin = join(home, "fake-bin");
+    mkdirSync(bin);
+    for (const [name, body] of Object.entries(fakes)) {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(bin, name), 0o755);
+    }
+    const app = join(home, "code", "app");
+    mkdirSync(app, { recursive: true });
+    execFileSync("git", ["init", "-q", app]);
+    execFileSync("git", ["-C", app, "remote", "add", "origin", "https://github.com/example/app.git"]);
+    const notes = join(home, "notes");
+    mkdirSync(notes);
+    for (const cwd of [app, notes]) {
+      const dir = join(home, ".claude", "projects", cwd.replace(/[^A-Za-z0-9]/g, "-"));
+      mkdirSync(dir, { recursive: true });
+      const [sessionId, timestamp] = ["0f1e2d3c-0000-4000-8000-000000000001", new Date(Date.now() - 90 * 60_000).toISOString()];
+      const message = { role: "user", content: "A prompt" };
+      writeFileSync(join(dir, `${sessionId}.jsonl`), JSON.stringify({ type: "user", sessionId, cwd, timestamp, message }) + "\n");
     }
   },
-  gpui: ["key cmd-,", "wait 800", `click role:button label:"${section}" nth=0`, "wait 800", ...steps.flatMap((step) => [...step.gpui, "wait 500"])],
-
-/** Presses the button `name`. */
-const presses = (name: string): Step => ({
-  web: (page) => page.getByRole("button", { name, exact: true }).first().click(),
-  gpui: [`click role:button label:"${name}" nth=0`],
-
-/** Turns the wheel over the page. */
-const scrolls = (by: number): Step => ({
-    await page.mouse.move(700, 500);
-    await page.mouse.wheel(0, by);
-  },
-  gpui: ["move 700 500", `scroll 700 500 0 ${-by}`],
-
-/** The page of the usage at one of its views, `1` cost, `2` tokens and `3` limits, and what is done on it. */
-const usagePage = (view: string, size: Scene["size"] = [1100, 1500], ...steps: Step[]): Scene => ({
-  seed: usage(view !== ""),
-  size,
-  web: async (page) => {
-    await page.keyboard.press("Meta+u");
-    await page.waitForTimeout(1200);
-    if (view) await page.keyboard.press(view);
-    await page.waitForTimeout(800);
-    for (const step of steps) {
-      await step.web(page);
-      await page.waitForTimeout(500);
-    }
-  },
-  gpui: ["key cmd-u", "wait 1200", ...(view ? [`key ${view}`] : []), "wait 800", ...steps.flatMap((step) => [...step.gpui, "wait 500"])],
+  env: (home) => ({
+    ADE_ONBOARDING: "on",
+    PATH: [join(home, "fake-bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter),
+  }),
 });
 
+const CLAUDE = {
+  claude: `case "$1 $2" in
+"--version "*) echo "2.1.0 (Claude Code)" ;;
+"auth status") echo '{"loggedIn": true, "authMethod": "claude.ai"}' ;;
+*) exit 2 ;;
+esac`,
+  "claude-agent-acp": `echo "claude-agent-acp 0.5.0"`,
+};
+
+/** A command on a tailnet of the scene: `tailscale` is a script of its home, so no real computer is asked or shown. */
+const tailnet = (id: string): Scene => {
+  const scene = command(id);
+  return {
+    ...scene,
+    seed: (home) => {
+      void scene.seed(home);
+      const node = (name: string, Online: boolean, at: number) => ({
+        ID: `n${at}`,
+        HostName: name,
+        DNSName: `${name}.example.ts.net.`,
+        OS: "macOS",
+        UserID: 7,
+        TailscaleIPs: ["127.0.0.1"],
+        Online,
+      });
+      const status = {
+        Version: "1.80.0",
+        BackendState: "Running",
+        Self: node("laptop", true, 0),
+        MagicDNSSuffix: "example.ts.net",
+        User: { 7: { ID: 7, LoginName: "me@example.com" } },
+        Peer: { "nodekey:1": node("mini", false, 1), "nodekey:2": node("orchard", true, 2) },
+      };
+      const bin = join(home, "fake-bin");
+      mkdirSync(bin);
+      writeFileSync(join(home, "status.json"), JSON.stringify(status));
+      writeFileSync(join(bin, "tailscale"), `#!/bin/sh\nexec cat '${join(home, "status.json")}'\n`);
+      chmodSync(join(bin, "tailscale"), 0o755);
+      // No computer listens on this port.
+      writeFileSync(join(home, ".agents", "settings.json"), JSON.stringify({ environments: ["mini"], tailnet_port: 9 }));
+    },
+    env: (home) => ({ PATH: [join(home, "fake-bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter) }),
+  };
+};
+
 export const SCENES: Record<string, Scene> = {
-  usage_access: usagePage(""),
-  usage_cost: usagePage("1"),
-  usage_tokens: usagePage("2"),
-  usage_limits: usagePage("3"),
-  usage_day: usagePage("1", [1100, 1500], presses("Day")),
-  usage_session: usagePage("1", [1100, 1500], presses("Session")),
-  usage_prices: usagePage("1", [1100, 900], presses("Set a price")),
-  usage_narrow: usagePage("1", [420, 1500]),
-  settings_diagnostics: settingsPage("Diagnostics"),
-  settings_diagnostics_details: settingsPage("Diagnostics", [1100, 2400], presses("View diagnostics")),
-  settings_providers: settingsPage("Providers"),
-  settings_providers_narrow: settingsPage("Providers", [640, 1400]),
-  settings_secrets: settingsPage("Secrets"),
-  settings_tools: { ...settingsPage("Tools", [1100, 2600]), seed: tools },
-  settings_tools_narrow: { ...settingsPage("Tools", [640, 2600]), seed: tools },
-  settings_tools_server: { ...settingsPage("Tools", [1100, 900], presses("Add server")), seed: tools },
-  settings_general: settingsPage("General"),
-  settings_appearance: settingsPage("Appearance"),
-  settings_appearance_more: settingsPage("Appearance", [1100, 1400], scrolls(1100)),
-  settings_appearance_end: settingsPage("Appearance", [1100, 1400], scrolls(9000)),
-  settings_appearance_import: settingsPage("Appearance", [1100, 900], presses("Import theme…")),
-  settings_appearance_editor: settingsPage("Appearance", [1100, 1400], presses("Customize…")),
-  settings_appearance_narrow: settingsPage("Appearance", [640, 1400]),
-  settings_chat: settingsPage("Chat"),
-  settings_notifications: settingsPage("Notifications"),
-  settings_keybindings: settingsPage("Keybindings"),
-  settings_snapshots: settingsPage("SnapShots"),
-  settings_mcp: settingsPage("MCP servers"),
-  settings_archive: settingsPage("Archive"),
-  settings_threads: settingsPage("Threads"),
-  settings_projects: settingsPage("Projects"),
-  settings_wake: settingsPage("Wake"),
-  settings_worktree: settingsPage("Worktree"),
-  settings_environment: settingsPage("Environment"),
-  settings_labs: settingsPage("Labs"),
-  settings_background: settingsPage("Background activity"),
-  settings_about: settingsPage("About"),
   empty: { seed: () => {} },
   thread: { seed: work },
   // The window's own parts: what the areas draw in it is in their scenes.
@@ -375,33 +336,11 @@ export const SCENES: Record<string, Scene> = {
   title: at("click 440 26 count=2"),
   narrow: { ...at(), size: [640, 700] },
   sheet: { ...at(), size: [900, 700] },
-  projects: command("ade::ShowProjects"),
-  projects_worktrees: command("ade::ShowProjects", {
-    web: async (page) => {
-      await page.getByText("Worktrees and script approvals").click();
-      await page.waitForTimeout(1_000);
-    },
-    gpui: ['click "label:Worktrees and script approvals"', "wait 1000"],
-  }),
-  add_project: command("ade::AddProject"),
-  add_project_folder: command("ade::AddProject", {
-    web: async (page) => {
-      await page.keyboard.type("~/");
-      await page.waitForTimeout(1_000);
-    },
-    gpui: ["type ~/", "wait 1000"],
-  }),
-  workflows_page: command("ade::OpenWorkflows"),
-  workspace_picker: command("ade::ChooseWorkspace"),
-
   ...threadScenes(),
   // The first run: nothing installed, then one agent ready.
   welcome: firstRun({}),
   welcome_narrow: { ...firstRun({}), size: [560, 700] },
   welcome_ready: firstRun(CLAUDE),
-  welcome_review: firstRun(CLAUDE, "wait 1500", "click 843 542", "wait 1500"),
-  environment_picker: tailnet("ade::EnvironmentPicker"),
-  handoff: tailnet("ade::Handoff"),
   bar: { ...at(), seed: bar() },
   bar_attention: clicked(bar(), ["Sort by attention"]),
   bar_scope: clicked(bar(), ["Project scope"]),
@@ -430,8 +369,26 @@ export const SCENES: Record<string, Scene> = {
   bar_filters: clicked(bar(), ["Filters"]),
   bar_archived: clicked(bar(), ["Show archived"]),
   bar_import: clicked(bar(), ["Import Claude Code or Codex history"], "wait 1500"),
-  ...REVIEW,
   ...FILES,
+  settings_general: settingsPage("General"),
+  settings_appearance: settingsPage("Appearance"),
+  settings_appearance_more: settingsPage("Appearance", [1100, 1400], scrolls(1100)),
+  settings_appearance_end: settingsPage("Appearance", [1100, 1400], scrolls(9000)),
+  settings_appearance_import: settingsPage("Appearance", [1100, 900], presses("Import theme…")),
+  settings_appearance_narrow: settingsPage("Appearance", [640, 1400]),
+  settings_chat: settingsPage("Chat"),
+  settings_notifications: settingsPage("Notifications"),
+  settings_keybindings: settingsPage("Keybindings"),
+  settings_snapshots: settingsPage("SnapShots"),
+  settings_mcp: settingsPage("MCP servers"),
+  settings_archive: settingsPage("Archive"),
+  settings_threads: settingsPage("Threads"),
+  settings_wake: settingsPage("Wake"),
+  settings_worktree: settingsPage("Worktree"),
+  settings_environment: settingsPage("Environment"),
+  settings_labs: settingsPage("Labs"),
+  settings_background: settingsPage("Background activity"),
+  settings_about: settingsPage("About"),
   browser: command("ade::OpenBrowser"),
   browser_menu: command("ade::OpenBrowser", press("button", "More browser actions")),
   terminal: command("terminal::ToggleTerminal"),
@@ -451,4 +408,45 @@ export const SCENES: Record<string, Scene> = {
   }),
   settings_browser: settingsPage("Browser"),
   settings_devices: { ...settingsPage("Devices"), ...PHONES },
+  ...REVIEW,
+  settings_appearance_editor: settingsPage("Appearance", [1100, 1400], presses("Customize…")),
+  settings_projects: settingsPage("Projects"),
+  usage_access: usagePage(""),
+  usage_cost: usagePage("1"),
+  usage_tokens: usagePage("2"),
+  usage_limits: usagePage("3"),
+  usage_day: usagePage("1", [1100, 1500], presses("Day")),
+  usage_session: usagePage("1", [1100, 1500], presses("Session")),
+  usage_prices: usagePage("1", [1100, 900], presses("Set a price")),
+  usage_narrow: usagePage("1", [420, 1500]),
+  settings_diagnostics: settingsPage("Diagnostics"),
+  settings_diagnostics_details: settingsPage("Diagnostics", [1100, 2400], presses("View diagnostics")),
+  settings_providers: settingsPage("Providers"),
+  settings_providers_narrow: settingsPage("Providers", [640, 1400]),
+  settings_secrets: settingsPage("Secrets"),
+  settings_tools: { ...settingsPage("Tools", [1100, 2600]), seed: tools },
+  settings_tools_narrow: { ...settingsPage("Tools", [640, 2600]), seed: tools },
+  settings_tools_server: { ...settingsPage("Tools", [1100, 900], presses("Add server")), seed: tools },
+  projects: command("ade::ShowProjects"),
+  projects_worktrees: command("ade::ShowProjects", {
+    web: async (page) => {
+      await page.getByText("Worktrees and script approvals").click();
+      await page.waitForTimeout(1_000);
+    },
+    gpui: ['click "label:Worktrees and script approvals"', "wait 1000"],
+  }),
+  add_project: command("ade::AddProject"),
+  add_project_folder: command("ade::AddProject", {
+    web: async (page) => {
+      await page.keyboard.type("~/");
+      await page.waitForTimeout(1_000);
+    },
+    gpui: ["type ~/", "wait 1000"],
+  }),
+  workflows_page: command("ade::OpenWorkflows"),
+  workspace_picker: command("ade::ChooseWorkspace"),
+
+  welcome_review: firstRun(CLAUDE, "wait 1500", "click 843 542", "wait 1500"),
+  environment_picker: tailnet("ade::EnvironmentPicker"),
+  handoff: tailnet("ade::Handoff"),
 };
