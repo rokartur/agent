@@ -6,7 +6,10 @@ use std::rc::Rc;
 
 use gpui_kit::base::{self, ScrollbarAxis, spring};
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Div, ElementId, Hsla, KeyDownEvent, MouseButton, MouseUpEvent, Pixels, Role, SharedString, Stateful, Toggled, Window, canvas, div, list, point, px, size};
+use gpui_kit::{
+    Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Div, ElementId, Hsla, KeyDownEvent, MouseButton, MouseUpEvent, Pixels, Role, SharedString, Stateful,
+    Toggled, Window, canvas, div, list, point, px, size,
+};
 
 use super::block::{Block, gutter};
 use super::model::{Node, tree};
@@ -15,8 +18,8 @@ use crate::look::{fade, floating, look, mix, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant, spinner};
 use crate::ui::kit::code_lines::{Metrics, code_lines};
-use crate::ui::kit::input::{Field, inner_style};
 use crate::ui::kit::dropdown_menu::dropdown_menu;
+use crate::ui::kit::input::{Field, inner_style};
 use crate::ui::kit::menu;
 use crate::ui::kit::popover::{Align, Initial, Popover};
 use crate::ui::kit::scroll_area::{Kind, ScrollArea, Scrollbars};
@@ -184,7 +187,9 @@ impl DiffReview {
         let status = if file.streaming {
             Some(text(div(), 400, 12., 16.).flex_none().child(TextShimmer::new("editing", "Editing")).into_any_element())
         } else {
-            self.progress_text(&file).filter(|_| width >= px(384.)).map(|label| small(cx).flex().flex_none().items_center().gap(px(4.)).children(self.progress_icon(progress, cx)).child(label).into_any_element())
+            self.progress_text(&file)
+                .filter(|_| width >= px(384.))
+                .map(|label| small(cx).flex().flex_none().items_center().gap(px(4.)).children(self.progress_icon(progress, cx)).child(label).into_any_element())
         };
         let toggle = {
             let file = file.clone();
@@ -366,7 +371,15 @@ impl DiffReview {
             let (id, word) = (hunk.id.clone(), if shown { "Hide" } else { "Show" });
             let show = Self::click(cx, move |this, _, cx| this.set_open(&id, !shown, cx));
             return actions
-                .child(Button::new("show").variant(Variant::Ghost).size_of(Size::Sm).label(word).name(format!("{word} {}", hunk.range().to_lowercase())).icon(if shown { "chevron-up" } else { "chevron-down" }, 16.).on_click(show))
+                .child(
+                    Button::new("show")
+                        .variant(Variant::Ghost)
+                        .size_of(Size::Sm)
+                        .label(word)
+                        .name(format!("{word} {}", hunk.range().to_lowercase()))
+                        .icon(if shown { "chevron-up" } else { "chevron-down" }, 16.)
+                        .on_click(show),
+                )
                 .child(Button::new("undo").variant(Variant::Ghost).size_of(Size::Sm).icon("undo-2", 16.).label("Undo").on_click(act(None)))
                 .into_any_element();
         }
@@ -375,7 +388,12 @@ impl DiffReview {
         let button = |id: &'static str, variant, glyph, label: &'static str| Button::new(id).variant(variant).size_of(Size::Sm).icon(glyph, 16.).label(label);
         actions
             .child(keyed("reject", labels.reject, Some("x"), button("reject-hunk", Variant::Ghost, "close", labels.reject).disabled(file.streaming).on_click(act(Some(Decision::Rejected)))))
-            .child(keyed("accept", accept, (!file.stale).then_some("y"), button("accept-hunk", Variant::Secondary, "check", labels.accept).disabled(file.streaming || file.stale).on_click(act(Some(Decision::Accepted)))))
+            .child(keyed(
+                "accept",
+                accept,
+                (!file.stale).then_some("y"),
+                button("accept-hunk", Variant::Secondary, "check", labels.accept).disabled(file.streaming || file.stale).on_click(act(Some(Decision::Accepted))),
+            ))
             .into_any_element()
     }
 
@@ -427,7 +445,14 @@ impl DiffReview {
                 area.into_any_element()
             }
         };
-        let mut whole = div().id(place).when(block.hunk.is_some(), |whole| whole.data("slot", "diff-review-hunk")).w_full().bg(ground).text_color(look.foreground).when(decided, |whole| whole.opacity(0.6)).child(inside);
+        let mut whole = div()
+            .id(place)
+            .when(block.hunk.is_some(), |whole| whole.data("slot", "diff-review-hunk"))
+            .w_full()
+            .bg(ground)
+            .text_color(look.foreground)
+            .when(decided, |whole| whole.opacity(0.6))
+            .child(inside);
         if let Some(hunk) = block.hunk.map(|hunk| block.file.hunks[hunk].id.clone()) {
             whole = whole.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.choose(&hunk, cx)));
         }
@@ -519,7 +544,13 @@ impl DiffReview {
         let said = div()
             .min_w_0()
             .flex_1()
-            .child(text(div(), 400, 12., 16.).flex().gap(px(6.)).child(div().font_weight(gpui_kit::FontWeight::MEDIUM).child(name)).children(when.map(|when| div().text_color(look.text_muted).child(when))))
+            .child(
+                text(div(), 400, 12., 16.)
+                    .flex()
+                    .gap(px(6.))
+                    .child(div().font_weight(gpui_kit::FontWeight::MEDIUM).child(name))
+                    .children(when.map(|when| div().text_color(look.text_muted).child(when))),
+            )
             .child(div().mt(px(2.)).child(comment.text.clone()));
         let actions = (!comment.read_only).then(|| {
             let start: String = comment.text.chars().take(40).collect();
@@ -654,7 +685,13 @@ impl DiffReview {
                     let id = file.id.clone();
                     let name = file.path.rsplit('/').next().unwrap_or(&file.path).to_owned();
                     let state = if file.streaming { Some(spinner(px(14.), look.foreground).into_any_element()) } else { self.progress_icon(progress, cx).map(IntoElement::into_any_element) };
-                    let title = mono(cx).min_w_0().flex_1().truncate().when(done, |title| title.text_color(look.text_muted)).when(progress == Progress::Done(Decision::Rejected), |title| title.line_through()).child(name);
+                    let title = mono(cx)
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .when(done, |title| title.text_color(look.text_muted))
+                        .when(progress == Progress::Done(Decision::Rejected), |title| title.line_through())
+                        .child(name);
                     let row = row(format!("file:{id}").into(), file.path.clone(), 26., (active == Some(&id)).then_some(hover))
                         .child(self.file_icon(file, cx))
                         .child(title)
