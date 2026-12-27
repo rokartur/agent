@@ -15,39 +15,41 @@ use ade_host::thread::{self as host_thread, RewindScope};
 use ade_host::window::SessionInfo;
 use gpui_kit::component::input::{MovePageDown, MovePageUp};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, InspectedPart, KeyDownEvent, Pixels, Render, Role, SharedString, Size as Area, Subscription, Task, Window, canvas, div, px, relative};
+use gpui_kit::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, InspectedPart, KeyDownEvent, Pixels, Render, Role, SharedString, Size as Area, Subscription, Task, Window, canvas, div, px, relative,
+};
 
 use super::clone::Clone as Unfinished;
 use super::conversation::{Changed, Conversation, conversation};
 use super::ground::{Ground, Preparing, Said as Told, State, Wish, ground};
 use super::links::{self, LinkKind, link_kind};
 use super::now::{Idle, Now};
+use super::prose::readable;
 use super::rewind::{self, Progress, Target};
 use super::shown::ForkRequest;
 use super::side::{self, Place, SideAsk};
 use super::side_head::SideHead;
 use super::speech::{self, Said, Status as Turn};
-use super::prose::readable;
 use super::transcript::{Act, Can, LANE, Transcript};
 use super::{clone, earlier};
 use crate::live::LiveEvent;
 use crate::look::elements::{self, Hook};
 use crate::look::{ChatWidth, fade, look, radius, text};
 use crate::query::{self, Held};
+use crate::ui::appearance::backdrop;
 use crate::ui::composer::Composer;
 use crate::ui::composer::pill::{self, Pill};
+use crate::ui::diagnostics::{model::is_triage_prompt, triage};
+use crate::ui::environments::linked::{self, LinkRequests, LinkedCall};
+use crate::ui::environments::{Handoff, MoveProposal};
 use crate::ui::files::link::{Target as FileTarget, file_link};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{self, Dialog, Handle, Header};
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::nav::{self, Go, OpenFile, Page, Shown};
 use crate::ui::navigation::is_scratch;
-use crate::ui::tabs::{self, Ask, Status, TabContent};
-use crate::ui::appearance::backdrop;
-use crate::ui::diagnostics::{model::is_triage_prompt, triage};
-use crate::ui::environments::linked::{self, LinkRequests, LinkedCall};
-use crate::ui::environments::{Handoff, MoveProposal};
 use crate::ui::projects::{job, toasts};
+use crate::ui::tabs::{self, Ask, Status, TabContent};
 use crate::ui::terminal::{AgentView, Terminal};
 use crate::ui::{bots, data, drafts, files, providers};
 use crate::{host, i18n, prefs};
@@ -658,7 +660,9 @@ impl Thread {
         cx.spawn_in(window, async move |this, cx| {
             let left = async {
                 saved.await?;
-                cx.update(|_, cx| host::call(move |app| async move { ipc::close_session(caller, app.state(), app.state(), id, Some(view), Some(stop)).await }, cx)).map_err(|error| error.to_string())?.await
+                cx.update(|_, cx| host::call(move |app| async move { ipc::close_session(caller, app.state(), app.state(), id, Some(view), Some(stop)).await }, cx))
+                    .map_err(|error| error.to_string())?
+                    .await
             }
             .await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -1246,9 +1250,7 @@ impl Thread {
     /// "What should we work on?" over the project's name.
     fn welcome(&self, width: Pixels, window: &mut Window, cx: &mut Context<Thread>) -> AnyElement {
         let draft = self.facts.as_ref().map(|facts| facts.draft.clone()).unwrap_or_default();
-        if self.info.as_ref().is_some_and(|info| is_scratch(&info.project))
-            && is_triage_prompt(&draft)
-        {
+        if self.info.as_ref().is_some_and(|info| is_scratch(&info.project)) && is_triage_prompt(&draft) {
             return triage::hero(window, cx);
         }
         let Some(info) = &self.info else { return div().into_any_element() };
@@ -1272,7 +1274,15 @@ impl Thread {
             .mx_auto()
             .mb(px(18.))
             .w(width)
-            .child(text(div(), 400, 30., 36.).id("question").role(Role::Heading).aria_level(1).w_full().text_center().child(crate::ui::kit::label::Label::new("What should we work on?").tracking(-0.025).balance()))
+            .child(
+                text(div(), 400, 30., 36.)
+                    .id("question")
+                    .role(Role::Heading)
+                    .aria_level(1)
+                    .w_full()
+                    .text_center()
+                    .child(crate::ui::kit::label::Label::new("What should we work on?").tracking(-0.025).balance()),
+            )
             .child(project)
             .into_any_element()
     }
@@ -1286,14 +1296,24 @@ impl Thread {
         let open = self.log_open.unwrap_or(blocked);
         let log = (!facts.log.is_empty()).then(|| {
             let label = if blocked { "Worktree setup failed" } else { "Setup log" };
-            let head = super::controls::disclosure("setup-log", open, None, label, false, look(cx).foreground, cx.listener(move |this, _, _, cx| {
-                this.log_open = Some(!open);
-                cx.notify();
-            }));
-            let lines = open.then(|| text(div(), 400, 12., 16.).id("setup-text").data("tag", "pre").my(px(4.)).font_family(crate::look::mono_family(cx)).child(readable("setup-lines", facts.log.join("\n"))));
+            let head = super::controls::disclosure(
+                "setup-log",
+                open,
+                None,
+                label,
+                false,
+                look(cx).foreground,
+                cx.listener(move |this, _, _, cx| {
+                    this.log_open = Some(!open);
+                    cx.notify();
+                }),
+            );
+            let lines =
+                open.then(|| text(div(), 400, 12., 16.).id("setup-text").data("tag", "pre").my(px(4.)).font_family(crate::look::mono_family(cx)).child(readable("setup-lines", facts.log.join("\n"))));
             div().id("setup-details").data("tag", "details").child(head).children(lines)
         });
-        let skip = (blocked && !self.missing() && setup != "missing").then(|| small("skip-setup", "Continue without setup", Variant::Secondary).on_click(cx.listener(|this, _, window, cx| this.resume_setup(window, cx))));
+        let skip = (blocked && !self.missing() && setup != "missing")
+            .then(|| small("skip-setup", "Continue without setup", Variant::Secondary).on_click(cx.listener(|this, _, window, cx| this.resume_setup(window, cx))));
         let section = text(div(), 400, 14., 20.)
             .id("setup")
             .role(Role::Region)
@@ -1327,7 +1347,8 @@ impl Thread {
             alerts.push(line("problem").child(self.problem.clone()).into_any_element());
         }
         if self.hint.is_some() && !self.conversation.read(cx).working() {
-            alerts.push(text(div(), 400, 12., 16.).id("rewind-hint").flex_none().role(Role::Status).text_center().text_color(look.text_secondary).child("Press Esc again to rewind").into_any_element());
+            alerts
+                .push(text(div(), 400, 12., 16.).id("rewind-hint").flex_none().role(Role::Status).text_center().text_color(look.text_secondary).child("Press Esc again to rewind").into_any_element());
         }
         if !self.notice.is_empty() {
             let dismiss = small("dismiss", "Dismiss", Variant::Ghost).on_click(cx.listener(|this, _, _, cx| {
@@ -1427,7 +1448,8 @@ impl Thread {
                 .gap(px(8.))
                 .child(Button::new("cancel").variant(Variant::Secondary).label("Cancel").on_click(move |_, window, cx| cancel.close(window, cx)))
                 .child(Button::new("discard").variant(Variant::Primary).label("Discard clone").on_click(discard));
-            let header = Header::new(handle).title("Discard unfinished clone?").description("This removes the incomplete checkout. The project, folder and draft will stay. Queued messages will pause.");
+            let header =
+                Header::new(handle).title("Discard unfinished clone?").description("This removes the incomplete checkout. The project, folder and draft will stay. Queued messages will pause.");
             div().child(header).child(dialog::body().child(div().mb(px(12.)).child(path)).child(buttons))
         })
         .open(window, cx);
@@ -1436,7 +1458,9 @@ impl Thread {
     fn clone_banner(&self, clone: Unfinished, cx: &mut Context<Thread>) -> AnyElement {
         let act = if clone.cancels { "Cancel clone" } else { "Retry clone" };
         let (first, second) = (clone.clone(), clone.clone());
-        let discard = (!clone.cancels).then(|| small("discard-clone", "Discard clone", Variant::Secondary).disabled(self.changing_clone).on_click(cx.listener(move |this, _, window, cx| this.ask_discard(first.clone(), window, cx))));
+        let discard = (!clone.cancels).then(|| {
+            small("discard-clone", "Discard clone", Variant::Secondary).disabled(self.changing_clone).on_click(cx.listener(move |this, _, window, cx| this.ask_discard(first.clone(), window, cx)))
+        });
         text(div(), 400, 14., 20.)
             .id("clone")
             .role(Role::Region)
@@ -1449,7 +1473,15 @@ impl Thread {
             .items_center()
             .gap(px(12.))
             .p(px(12.))
-            .child(div().id("clone-says").role(if clone.failed { Role::Alert } else { Role::Status }).flex_1().min_w_0().child(text(div(), 700, 14., 20.).child(clone.title.clone())).child(clone.description.clone()))
+            .child(
+                div()
+                    .id("clone-says")
+                    .role(if clone.failed { Role::Alert } else { Role::Status })
+                    .flex_1()
+                    .min_w_0()
+                    .child(text(div(), 700, 14., 20.).child(clone.title.clone()))
+                    .child(clone.description.clone()),
+            )
             .children(discard)
             .child(small("change-clone", act, Variant::Secondary).disabled(self.changing_clone).on_click(cx.listener(move |this, _, window, cx| this.change_clone(&second, false, window, cx))))
             .into_any_element()
@@ -1579,7 +1611,8 @@ impl Render for Thread {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Thread>) -> impl IntoElement {
         let inset = if self.lane { px(0.) } else { px(self.window.read(cx).inset) };
         let name = if self.lane { format!("lane-{}", self.id) } else { "chat".into() };
-        let ground = div().id(if self.lane { "lane" } else { "chat" }).data("testid", name).data("thread", &self.id).relative().size_full().track_focus(&self.focus).on_key_down(cx.listener(Self::key));
+        let ground =
+            div().id(if self.lane { "lane" } else { "chat" }).data("testid", name).data("thread", &self.id).relative().size_full().track_focus(&self.focus).on_key_down(cx.listener(Self::key));
         let ground = ground
             .capture_action(cx.listener(|this, _: &MovePageUp, window, cx| this.turn_page(false, window, cx)))
             .capture_action(cx.listener(|this, _: &MovePageDown, window, cx| this.turn_page(true, window, cx)));
@@ -1667,7 +1700,19 @@ impl Render for Thread {
         }
         let backdrop = blank.then(|| backdrop::behind(column, inset, window, cx)).flatten();
         let ends = (tall - px(340.)).clamp(px(0.), px(100.));
-        let body = div().data("class", "chat-body").data("empty", blank).relative().size_full().pr(inset).flex().flex_col().when(blank, |body| body.justify_center().pb(ends)).children(backdrop).children(top).child(transcript).children(under);
+        let body = div()
+            .data("class", "chat-body")
+            .data("empty", blank)
+            .relative()
+            .size_full()
+            .pr(inset)
+            .flex()
+            .flex_col()
+            .when(blank, |body| body.justify_center().pb(ends))
+            .children(backdrop)
+            .children(top)
+            .child(transcript)
+            .children(under);
         ground.child(self.measure(cx)).child(elements::hook(body, Hook::Chat, cx)).children(self.composer.as_ref().map(|_| crate::ui::composer::parts::drop_zone(&self.id, cx)))
     }
 }
@@ -1717,7 +1762,13 @@ impl Render for Overview {
 /// The chat while no thread is in front of it, though there are some (`NoActiveThreadState`).
 pub fn none_active(_: &mut App) -> AnyElement {
     let state = crate::ui::kit::empty_state::EmptyState::new("none-active", "Pick a thread to continue").description("Select an existing thread or create a new one to get started.");
-    div().size_full().flex().items_center().justify_center().child(div().id("no-thread").data("testid", "chat").role(Role::Region).aria_label("No active thread").w_full().max_w(px(512.)).px(px(32.)).py(px(48.)).child(state)).into_any_element()
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(div().id("no-thread").data("testid", "chat").role(Role::Region).aria_label("No active thread").w_full().max_w(px(512.)).px(px(32.)).py(px(48.)).child(state))
+        .into_any_element()
 }
 
 #[cfg(test)]

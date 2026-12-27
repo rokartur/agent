@@ -186,7 +186,17 @@ impl Subagents {
             .min_w_0()
             .cursor_pointer()
             .child(triangle(open, foreground))
-            .child(div().min_w_0().flex_1().flex().flex_wrap().items_baseline().gap(px(8.)).child(div().min_w_0().child(agent.title.clone())).child(text(div(), 400, 12., 16.).text_color(muted).child(said)))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .flex_wrap()
+                    .items_baseline()
+                    .gap(px(8.))
+                    .child(div().min_w_0().child(agent.title.clone()))
+                    .child(text(div(), 400, 12., 16.).text_color(muted).child(said)),
+            )
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.open.remove(&call) {
                     this.open.insert(call.clone());

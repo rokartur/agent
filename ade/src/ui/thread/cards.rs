@@ -45,7 +45,9 @@ fn page_card(page: Page, cx: &mut Context<Transcript>) -> AnyElement {
     if let Some(saved) = &page.saved {
         buttons.push(button("saved", "Open the saved copy", Variant::Ghost).on_click(browser(saved.clone())));
     }
-    let waiting = page.waiting.then(|| small().id("waiting").role(Role::Status).flex().flex_none().items_center().gap(px(4.)).text_color(secondary).child(spinner(px(14.), secondary)).child("Waiting for the page to answer"));
+    let waiting = page.waiting.then(|| {
+        small().id("waiting").role(Role::Status).flex().flex_none().items_center().gap(px(4.)).text_color(secondary).child(spinner(px(14.), secondary)).child("Waiting for the page to answer")
+    });
     let head = div()
         .flex()
         .items_center()
@@ -71,7 +73,14 @@ fn page_card(page: Page, cx: &mut Context<Transcript>) -> AnyElement {
 
 fn session_card(started: LinkedSession, cx: &mut Context<Transcript>) -> AnyElement {
     let secondary = look(cx).text_secondary;
-    let words = div().flex().min_w_0().flex_1().overflow_hidden().whitespace_nowrap().child("Started a session on\u{a0}").child(text(div(), 500, 14., 20.).min_w_0().truncate().child(started.environment.clone()));
+    let words = div()
+        .flex()
+        .min_w_0()
+        .flex_1()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .child("Started a session on\u{a0}")
+        .child(text(div(), 500, 14., 20.).min_w_0().truncate().child(started.environment.clone()));
     let name = format!("Linked session: {}", started.environment);
     let watch = cx.listener(move |_: &mut Transcript, _: &gpui_kit::ClickEvent, _, cx| cx.emit(Act::Watch(started.clone())));
     frame(name, cx)

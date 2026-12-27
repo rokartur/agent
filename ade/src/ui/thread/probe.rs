@@ -88,7 +88,17 @@ pub fn click(name: &str, x: f64, y: f64, cx: &mut App) -> Option<()> {
     window.makeFirstResponder(Some(&view));
     let place = view.convertPoint_toView(NSPoint::new(x, y), None);
     let event = |kind, count, pressure| {
-        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(kind, place, NSEventModifierFlags::empty(), 0., window.windowNumber(), None, 0, count, pressure)
+        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind,
+            place,
+            NSEventModifierFlags::empty(),
+            0.,
+            window.windowNumber(),
+            None,
+            0,
+            count,
+            pressure,
+        )
     };
     view.mouseMoved(&*event(NSEventType::MouseMoved, 0, 0.)?);
     view.mouseDown(&*event(NSEventType::LeftMouseDown, 1, 1.)?);

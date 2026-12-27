@@ -154,7 +154,11 @@ impl Choices {
         let shown: Vec<Row> = self.all.iter().filter(ticked).filter(found).cloned().collect();
         let same = shown.iter().map(|row| &row.command).eq(self.shown.iter().map(|row| &row.command));
         self.shown = Rc::new(shown);
-        if same { self.rows.redraw() } else { self.rows.reset(self.shown.len(), cx) }
+        if same {
+            self.rows.redraw()
+        } else {
+            self.rows.reset(self.shown.len(), cx)
+        }
         cx.notify();
     }
 
@@ -295,7 +299,11 @@ impl Choices {
             return true;
         }
         let modifiers = event.keystroke.modifiers;
-        if !modifiers.alt && !modifiers.control && !modifiers.platform && ["enter", "y"].contains(&key) { self.desk.run(trust, window, cx) } else { self.distrust(window, cx) }
+        if !modifiers.alt && !modifiers.control && !modifiers.platform && ["enter", "y"].contains(&key) {
+            self.desk.run(trust, window, cx)
+        } else {
+            self.distrust(window, cx)
+        }
         true
     }
 
@@ -579,11 +587,17 @@ impl Render for Choices {
         });
         let list = (!special && !nature.importing && !self.all.is_empty()).then(|| self.list("choices", "Choices", pending, window, cx));
         let text = reply.copy.clone().unwrap_or_else(|| reply.text.clone());
-        let copies = small("copy", Variant::Secondary, if self.copied { "Copied" } else { "Copy" }, pending, cx.listener(move |this, _, _, cx| {
-            copy(text.clone(), cx);
-            this.copied = true;
-            cx.notify();
-        }));
+        let copies = small(
+            "copy",
+            Variant::Secondary,
+            if self.copied { "Copied" } else { "Copy" },
+            pending,
+            cx.listener(move |this, _, _, cx| {
+                copy(text.clone(), cx);
+                this.copied = true;
+                cx.notify();
+            }),
+        );
         let done = small("done", Variant::Primary, "Done", false, cx.listener(|this, _, window, cx| this.desk.close(window, cx)));
         div()
             .id("reply-controls")

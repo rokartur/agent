@@ -251,7 +251,14 @@ impl Render for Models {
         });
         let focus = self.query.focus_handle(cx);
         let input = field::Input::new(&self.query).appearance(false).bordered(false).focus_bordered(false).role(Role::EditableComboBox).aria_label("Filter models").h_auto().p_0();
-        let input = text(div(), 400, 14., 20.).relative().rounded(radius::MD).border_1().border_color(border).p(px(8.)).child(input).when(focus.is_focused(window), |input| input.child(focus_ring(radius::MD, 0., 1., cx)));
+        let input = text(div(), 400, 14., 20.)
+            .relative()
+            .rounded(radius::MD)
+            .border_1()
+            .border_color(border)
+            .p(px(8.))
+            .child(input)
+            .when(focus.is_focused(window), |input| input.child(focus_ring(radius::MD, 0., 1., cx)));
         let count = self.found(cx).len();
         let none = (count == 0).then(|| {
             if self.asking {
@@ -265,7 +272,8 @@ impl Render for Models {
         let draw = cx.processor(|this: &mut Models, at: usize, _, cx| this.draw(at, cx));
         let list = self.rows.draw("models", "Models", 40., window.viewport_size().height * 0.36, inner(WIDTH, window), draw).role(Role::ListBox).children(none);
         let alt = if cfg!(target_os = "macos") { "Option" } else { "Alt" };
-        let help = if self.saving { "Saving…".to_string() } else { format!("Tab pins or unpins for {alt}+Shift+P. Shift+Tab changes the provider. ← and → change effort. Enter selects. Esc cancels.") };
+        let help =
+            if self.saving { "Saving…".to_string() } else { format!("Tab pins or unpins for {alt}+Shift+P. Shift+Tab changes the provider. ← and → change effort. Enter selects. Esc cancels.") };
         div()
             .flex()
             .flex_col()
@@ -337,7 +345,9 @@ mod tests {
     #[test]
     fn an_edited_search_goes_over_all_models() {
         let (models, answer, whole) = (models(), rows(&["c"]), rows(&["c", "a", "b"]));
-        let labels = |first: &str, query: &str, provider: &str| found(first, query, provider, &answer, &whole, &models).iter().map(|row| row.command.trim_start_matches("/model set ").to_string()).collect::<Vec<_>>();
+        let labels = |first: &str, query: &str, provider: &str| {
+            found(first, query, provider, &answer, &whole, &models).iter().map(|row| row.command.trim_start_matches("/model set ").to_string()).collect::<Vec<_>>()
+        };
         assert_eq!(labels("fuzzy", "fuzzy", ""), ["c"]);
         assert_eq!(labels("fuzzy", "MODEL", ""), ["c", "a", "b"]);
         assert_eq!(labels("fuzzy", "model", "alpha"), ["a"]);

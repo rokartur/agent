@@ -233,7 +233,13 @@ mod tests {
 
     #[test]
     fn a_linked_session_comes_from_a_start_on_the_links_server_alone() {
-        let call = |title: &str| Call { title: title.into(), status: "completed".into(), input: json!({"environment": " Studio "}), content: vec![text("note"), text("{\"session\":\"s1\"}")], ..Call::default() };
+        let call = |title: &str| Call {
+            title: title.into(),
+            status: "completed".into(),
+            input: json!({"environment": " Studio "}),
+            content: vec![text("note"), text("{\"session\":\"s1\"}")],
+            ..Call::default()
+        };
         let started = Some(LinkedSession { environment: "Studio".into(), session: "s1".into() });
         for title in ["mcp__ade-links__environment_start {}", "ade-links.environment_start", "environment_start"] {
             assert_eq!(linked_session(&call(title)), started);

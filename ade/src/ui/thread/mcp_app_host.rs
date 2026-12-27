@@ -39,7 +39,10 @@ pub enum Ask {
     Message(String),
     Mode(String),
     Save(Vec<Download>),
-    Tool { name: String, arguments: Value },
+    Tool {
+        name: String,
+        arguments: Value,
+    },
     Read(String),
     /// Replaces what the app tells the agent with the next message; empty text takes it back.
     Context(String),
@@ -137,11 +140,7 @@ fn downloads(contents: &Value) -> Option<Vec<Download>> {
     let read = |entry: &Value| {
         let embedded = entry["type"] == "resource";
         let source = if embedded { &entry["resource"] } else { entry };
-        let contents = if embedded {
-            Contents::Bytes(resource_bytes(source)?)
-        } else {
-            Contents::Uri(entry["uri"].as_str().filter(|_| entry["type"] == "resource_link")?.into())
-        };
+        let contents = if embedded { Contents::Bytes(resource_bytes(source)?) } else { Contents::Uri(entry["uri"].as_str().filter(|_| entry["type"] == "resource_link")?.into()) };
         Some(Download { name: download_name(&source["uri"], &source["name"]), contents })
     };
     contents.as_array().filter(|entries| !entries.is_empty())?.iter().map(read).collect()
@@ -234,7 +233,10 @@ impl Bridge {
             }
             "ui/request-display-mode" => {
                 let current = &context["displayMode"];
-                let offered = |mode: &str| context["availableDisplayModes"].as_array().is_some_and(|modes| modes.iter().any(|offered| offered == mode)) && self.app_modes.as_ref().is_none_or(|modes| modes.iter().any(|known| known == mode));
+                let offered = |mode: &str| {
+                    context["availableDisplayModes"].as_array().is_some_and(|modes| modes.iter().any(|offered| offered == mode))
+                        && self.app_modes.as_ref().is_none_or(|modes| modes.iter().any(|known| known == mode))
+                };
                 // A mode the host lacks, or the app did not declare, keeps the current one, which the answer names.
                 match params["mode"].as_str().filter(|mode| offered(mode) && current != mode) {
                     Some(mode) => self.ask(id, Ask::Mode(mode.into())),
@@ -246,7 +248,9 @@ impl Bridge {
                 None => fail(id, -32602, "ui/download-file needs embedded resources or resource links."),
             },
             // What Agent leaves to the agent's MCP client, which the app would otherwise reach through the host.
-            "tools/call" | "resources/read" | "ui/update-model-context" if !self.connected => fail(id, -32601, &format!("{method} is not available: this agent does not connect apps to their MCP server.")),
+            "tools/call" | "resources/read" | "ui/update-model-context" if !self.connected => {
+                fail(id, -32601, &format!("{method} is not available: this agent does not connect apps to their MCP server."))
+            }
             "tools/call" => {
                 let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
                 match params["name"].as_str().filter(|name| !name.trim().is_empty() && arguments.is_object()) {
@@ -378,7 +382,10 @@ mod tests {
         assert_eq!(answer["result"]["hostInfo"], json!({"name": "ade", "version": "0.1.0"}));
         assert_eq!(answer["result"]["hostContext"], context("dark", "inline"));
         // Without an agent that connects apps it offers no tools, resources or model context, and never permissions.
-        assert_eq!(answer["result"]["hostCapabilities"], json!({"openLinks": {}, "logging": {}, "message": {"text": {}}, "downloadFile": {}, "sandbox": {"csp": {"connectDomains": ["https://api.weather.example"]}}}));
+        assert_eq!(
+            answer["result"]["hostCapabilities"],
+            json!({"openLinks": {}, "logging": {}, "message": {"text": {}}, "downloadFile": {}, "sandbox": {"csp": {"connectDomains": ["https://api.weather.example"]}}})
+        );
         let sent = tell(&mut host, "ui/notifications/initialized", json!({}));
         assert_eq!(sent, [notification("ui/notifications/tool-input", json!({"arguments": {"city": "Kraków"}})), notification("ui/notifications/tool-result", json!({"content": [block("Sunny")]}))]);
         assert_eq!(tell(&mut host, "ui/notifications/initialized", json!({})), []);
@@ -389,7 +396,10 @@ mod tests {
         let mut host = host(false);
         initialize(&mut host, json!({}));
         let sent = host.set_call(json!([]), Some(json!({"content": [block("t"), {"type": "image"}, {"type": "mystery", "text": "x"}], "structuredContent": {"time": "t"}, "_meta": null})));
-        assert_eq!(sent, [notification("ui/notifications/tool-input", json!({"arguments": {}})), notification("ui/notifications/tool-result", json!({"content": [block("t")], "structuredContent": {"time": "t"}}))]);
+        assert_eq!(
+            sent,
+            [notification("ui/notifications/tool-input", json!({"arguments": {}})), notification("ui/notifications/tool-result", json!({"content": [block("t")], "structuredContent": {"time": "t"}}))]
+        );
     }
 
     #[test]
@@ -408,7 +418,9 @@ mod tests {
         let mut send = |id: u64, params: Value| ask(&mut host, id, "ui/message", params);
         assert_eq!(send(1, json!({"role": "user", "content": block("one")})), Out::Do(1.into(), Ask::Message("one".into())));
         assert_eq!(send(2, json!({"role": "user", "content": [block("two"), block("lines")]})), Out::Do(2.into(), Ask::Message("two\nlines".into())));
-        for (id, params) in [(3, json!({"role": "user", "content": [{"type": "image", "data": "x"}]})), (4, json!({"role": "user", "content": block("  ")})), (5, json!({"role": "assistant", "content": block("x")}))] {
+        for (id, params) in
+            [(3, json!({"role": "user", "content": [{"type": "image", "data": "x"}]})), (4, json!({"role": "user", "content": block("  ")})), (5, json!({"role": "assistant", "content": block("x")}))]
+        {
             assert_eq!(code(&send(id, params)), Some(-32602));
         }
         assert_eq!(host.settle(&1.into(), Ok(json!({}))), [respond(&1.into(), json!({}))]);
@@ -495,7 +507,10 @@ mod tests {
         assert_eq!(ask(&mut host, 2, "tools/call", json!({"name": "save"})), Out::Do(2.into(), Ask::Tool { name: "save".into(), arguments: json!({}) }));
         assert_eq!(ask(&mut host, 3, "resources/read", json!({"uri": "ui://demo/data"})), Out::Do(3.into(), Ask::Read("ui://demo/data".into())));
         assert_eq!(host.settle(&2.into(), Err(Refusal::Failed("no such tool".into()))), [fail(&2.into(), -32000, "no such tool")]);
-        assert_eq!(ask(&mut host, 4, "ui/update-model-context", json!({"content": [block("picked 3")], "structuredContent": {"row": 3}})), Out::Do(4.into(), Ask::Context("picked 3\n{\"row\":3}".into())));
+        assert_eq!(
+            ask(&mut host, 4, "ui/update-model-context", json!({"content": [block("picked 3")], "structuredContent": {"row": 3}})),
+            Out::Do(4.into(), Ask::Context("picked 3\n{\"row\":3}".into()))
+        );
         assert_eq!(ask(&mut host, 5, "ui/update-model-context", json!({})), Out::Do(5.into(), Ask::Context(String::new())));
         for (method, params) in [
             ("ui/update-model-context", json!({"content": [{"type": "image", "data": ""}]})),

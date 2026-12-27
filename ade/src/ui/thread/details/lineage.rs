@@ -16,6 +16,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, ElementId, Entity, Render, Role, SharedString, Subscription, Task, Window, div, px};
 
 use super::parts::{Lists, icon_action, row, section, small, stop_action, tip, tip_lines};
+use crate::host;
 use crate::look::{fade, look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::data;
@@ -31,7 +32,6 @@ use crate::ui::thread::conversation::{Changed, Conversation};
 use crate::ui::thread::side::{self, Place, SIDE_CHAT};
 use crate::ui::thread::{side_head, times};
 use crate::ui::usage::parts::brand_of;
-use crate::host;
 
 /// The dot at the corner of a row's mark.
 #[derive(Clone, Copy, PartialEq)]
@@ -73,7 +73,8 @@ impl Line {
             Dot::Idle => fade(look.text_muted, 0.4),
         };
         // The ring stands around the dot, as `ring-1` does.
-        let dot = self.dot.map(|dot| div().absolute().right(px(-5.)).bottom(px(-5.)).size(px(8.)).rounded_full().bg(look.details_surface).p(px(1.)).child(div().size_full().rounded_full().bg(color(dot))));
+        let dot =
+            self.dot.map(|dot| div().absolute().right(px(-5.)).bottom(px(-5.)).size(px(8.)).rounded_full().bg(look.details_surface).p(px(1.)).child(div().size_full().rounded_full().bg(color(dot))));
         let mark = div().relative().flex().flex_none().items_center().justify_center().size(px(16.)).text_color(look.text_muted).child(self.mark).children(dot);
         let title = text(div(), 500, 14., 16.).min_w_0().flex_1().truncate().text_color(fade(look.foreground, 0.85)).child(self.title.clone());
         let (stops, failed) = (self.stop.is_some(), self.failed);
@@ -81,7 +82,12 @@ impl Line {
             let words = small(div(), cx).font_weight(gpui_kit::FontWeight::NORMAL).font_features(tabular()).flex_none().when(failed, |words| words.text_color(look.danger)).child(words);
             words.when(stops, |words| words.group_hover("row", |words| words.opacity(0.)))
         });
-        let button = row("open", self.name.unwrap_or_else(|| self.title.clone()), cx).disabled(self.open.is_none()).when_some(self.branch, |button, branch| button.data("branch", branch)).child(mark).child(title).children(trailing);
+        let button = row("open", self.name.unwrap_or_else(|| self.title.clone()), cx)
+            .disabled(self.open.is_none())
+            .when_some(self.branch, |button, branch| button.data("branch", branch))
+            .child(mark)
+            .child(title)
+            .children(trailing);
         let button = button.when_some(self.open.clone(), |button, open| button.on_click(move |event, window, cx| open(event, window, cx)));
         let line = div().id(self.id).group("row").relative().flex().items_center().h(px(32.)).rounded(radius::LG).role(Role::ListItem).aria_label(self.title.clone());
         // The middle button opens it in the other place, as Cmd or Ctrl with the click does.
@@ -209,7 +215,21 @@ impl Lineage {
             cx.observe(&children, |_, _, cx| cx.notify()),
             cx.subscribe(&conversation, |this, _, _: &Changed, cx| this.fold(cx)),
         ];
-        let mut this = Lineage { session, relations, children, conversation, agents: Vec::new(), provider: String::new(), statuses: None, previous: false, unfolded: HashMap::new(), stopping: None, lists, _tick: None, _heard: heard };
+        let mut this = Lineage {
+            session,
+            relations,
+            children,
+            conversation,
+            agents: Vec::new(),
+            provider: String::new(),
+            statuses: None,
+            previous: false,
+            unfolded: HashMap::new(),
+            stopping: None,
+            lists,
+            _tick: None,
+            _heard: heard,
+        };
         this.ask_statuses(cx);
         this.fold(cx);
         this

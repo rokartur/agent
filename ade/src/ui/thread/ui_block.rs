@@ -48,9 +48,16 @@ enum Part {
     Column(Vec<Node>),
     Row(Vec<Node>),
     Text(SharedString),
-    Stat { value: SharedString, delta: SharedString },
+    Stat {
+        value: SharedString,
+        delta: SharedString,
+    },
     Progress(f64),
-    Spark { bars: SharedString, last: SharedString, all: SharedString },
+    Spark {
+        bars: SharedString,
+        last: SharedString,
+        all: SharedString,
+    },
     /// Each phase with where it starts and how long it is, as shares of the whole, and its two numbers.
     Timeline(Vec<Phase>),
     Chart(Chart),
@@ -179,7 +186,10 @@ fn phases(timeline: &Value) -> Result<Vec<Phase>, Refusal> {
     });
     let rows = rows.collect::<Result<Vec<_>, _>>()?;
     let (low, span) = range(rows.iter().flat_map(|(_, start, end)| [*start, *end]));
-    let phase = |(name, start, end): (String, f64, f64)| Phase { name: name.into(), start: (start - low) / span, share: (end - start) / span, numbers: format!("{} – {}", digits(start), digits(end)).into() };
+    let phase =
+        |(name, start, end): (String, f64, f64)| Phase {
+            name: name.into(), start: (start - low) / span, share: (end - start) / span, numbers: format!("{} – {}", digits(start), digits(end)).into()
+        };
     Ok(rows.into_iter().map(phase).collect())
 }
 
@@ -297,7 +307,18 @@ fn draw_node(node: &Node, window: &mut Window, cx: &mut App) -> AnyElement {
         }
         Part::Spark { bars, last, all } => {
             // What does not fit is cut at its start, as the newest values matter most.
-            let bars = div().id("spark").role(Role::Image).aria_label(all.clone()).min_w_0().flex().justify_end().overflow_hidden().whitespace_nowrap().font_family(mono_family(cx)).text_color(sky).child(div().flex_none().child(plain(bars.clone())));
+            let bars = div()
+                .id("spark")
+                .role(Role::Image)
+                .aria_label(all.clone())
+                .min_w_0()
+                .flex()
+                .justify_end()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .font_family(mono_family(cx))
+                .text_color(sky)
+                .child(div().flex_none().child(plain(bars.clone())));
             div().flex().items_center().gap(px(8.)).child(plain(node.label.clone())).child(bars).child(plain(last.clone())).into_any_element()
         }
         Part::Timeline(phases) => draw_timeline(phases, window, cx),
@@ -463,7 +484,11 @@ fn draw_heatmap(chart: &Chart, window: &mut Window, cx: &App) -> AnyElement {
         })
         .collect();
     let of = |at: usize| div().flex_grow(f32::from(columns[at])).flex_basis(columns[at]).min_w_0().p(px(4.));
-    let head = chart.header.iter().enumerate().map(|(at, name)| of(at).id(("name", at)).role(Role::ColumnHeader).aria_label(name.clone()).text_right().font_weight(FontWeight::BOLD).child(plain(name.clone())));
+    let head = chart
+        .header
+        .iter()
+        .enumerate()
+        .map(|(at, name)| of(at).id(("name", at)).role(Role::ColumnHeader).aria_label(name.clone()).text_right().font_weight(FontWeight::BOLD).child(plain(name.clone())));
     let sky = tone(look(cx), 0);
     let rows = chart.rows.iter().enumerate().map(|(row, (label, values))| {
         let values = values.iter().enumerate().map(|(at, value)| {

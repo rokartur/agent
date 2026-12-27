@@ -244,10 +244,16 @@ impl Render for History {
             .enumerate()
             .map(|(at, (scope, label, _))| {
                 let chosen = *scope == self.search.scope;
-                small(("scope", at), if chosen { Variant::Secondary } else { Variant::Ghost }, *label, pending, cx.listener(move |this, _, window, cx| {
-                    let target = Search { scope: SCOPES[at].0, page: 0, ..this.search.clone() };
-                    this.change(target, false, window, cx);
-                }))
+                small(
+                    ("scope", at),
+                    if chosen { Variant::Secondary } else { Variant::Ghost },
+                    *label,
+                    pending,
+                    cx.listener(move |this, _, window, cx| {
+                        let target = Search { scope: SCOPES[at].0, page: 0, ..this.search.clone() };
+                        this.change(target, false, window, cx);
+                    }),
+                )
             })
             .collect();
         let says = match (&self.reply, &self.failed) {
@@ -264,13 +270,19 @@ impl Render for History {
         let retry = self.failed.as_ref().map(|_| Search::clone(&self.search));
         let retry = retry.map(|target| small("retry", Variant::Secondary, "Retry search", false, cx.listener(move |this, _, window, cx| this.change(target.clone(), false, window, cx))));
         let problem = self.failed.clone().unwrap_or_else(|| self.desk.error(cx));
-        let copies = small("copy", Variant::Secondary, if self.copied { "Copied" } else { "Copy" }, self.reply.is_none() || pending, cx.listener(|this, _, _, cx| {
-            if let Some(reply) = &this.reply {
-                copy(reply.copy.clone().unwrap_or_else(|| reply.text.clone()), cx);
-                this.copied = true;
-                cx.notify();
-            }
-        }));
+        let copies = small(
+            "copy",
+            Variant::Secondary,
+            if self.copied { "Copied" } else { "Copy" },
+            self.reply.is_none() || pending,
+            cx.listener(|this, _, _, cx| {
+                if let Some(reply) = &this.reply {
+                    copy(reply.copy.clone().unwrap_or_else(|| reply.text.clone()), cx);
+                    this.copied = true;
+                    cx.notify();
+                }
+            }),
+        );
         let done = small("done", Variant::Primary, "Done", false, cx.listener(|this, _, window, cx| this.desk.close(window, cx)));
         div()
             .flex()

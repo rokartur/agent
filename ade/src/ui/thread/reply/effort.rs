@@ -113,10 +113,12 @@ impl Render for Effort {
             .flex_col()
             .gap(px(12.))
             .child(group)
-            .child(Checkbox::new("ultracode", self.ultracode).label("Ultracode · Request a workflow on every task in this session").disabled(pending).on_change(cx.processor(|this: &mut Effort, on: bool, _, cx| {
-                this.ultracode = on;
-                cx.notify();
-            })))
+            .child(Checkbox::new("ultracode", self.ultracode).label("Ultracode · Request a workflow on every task in this session").disabled(pending).on_change(cx.processor(
+                |this: &mut Effort, on: bool, _, cx| {
+                    this.ultracode = on;
+                    cx.notify();
+                },
+            )))
             .child(div().text_color(secondary).child("Use arrows or a number to choose a level. Tab toggles Ultracode. Esc cancels."))
             .child(div().flex().gap(px(8.)).children(save).child(session))
     }

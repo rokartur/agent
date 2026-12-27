@@ -40,7 +40,11 @@ fn scan(text: &str, base: usize) -> Vec<MentionRange> {
     let mut from = 0;
     while from < text.len() {
         // The character before a mention may be the one that ended the last token, but no part of it.
-        let start = if from == 0 && token(text).is_some() { Some(0) } else { text[from..].char_indices().find_map(|(at, char)| Some(from + at + char.len_utf8()).filter(|next| opens(char) && token(&text[*next..]).is_some())) };
+        let start = if from == 0 && token(text).is_some() {
+            Some(0)
+        } else {
+            text[from..].char_indices().find_map(|(at, char)| Some(from + at + char.len_utf8()).filter(|next| opens(char) && token(&text[*next..]).is_some()))
+        };
         let Some(start) = start else { break };
         let token = token(&text[start..]).unwrap_or_default();
         let mention = classify(token);
@@ -91,7 +95,9 @@ fn classify(token: &str) -> Option<(MentionKind, usize, String)> {
             return mention(MentionKind::Thread, text, &percent_encoding::percent_decode_str(id).decode_utf8().unwrap_or(id.into()));
         }
     }
-    if let Some(id) = token.strip_prefix("@#") && id.bytes().all(|byte| byte.is_ascii_digit()) {
+    if let Some(id) = token.strip_prefix("@#")
+        && id.bytes().all(|byte| byte.is_ascii_digit())
+    {
         return mention(MentionKind::PullRequest, token, id);
     }
     let text = token.trim_end_matches(['.', '-']);
