@@ -295,7 +295,7 @@ impl Render for History {
                     }))
                     .child(SearchField::new(&self.query, "Filter choices")),
             )
-            .child(text(div(), 400, 12., 16.).id("found").role(Role::Status).min_h(px(16.)).text_color(secondary).child(readable("found-text", says)))
+            .child(text(div(), 400, 12., 16.).id("found").data("tag", "pre").role(Role::Status).min_h(px(16.)).text_color(secondary).child(readable("found-text", says)))
             .child(self.rows.draw("prompts", "Choices", 40., high * 0.41, inner(WIDTH, window), draw))
             .children(alert(problem, cx))
             .child(div().flex().flex_wrap().items_center().gap(px(8.)).children(previous).children(next).children(retry).child(div().flex_1()).child(copies).child(done))

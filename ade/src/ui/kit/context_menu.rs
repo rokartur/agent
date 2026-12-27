@@ -53,6 +53,14 @@ pub fn open_named(at: Point<Pixels>, name: Option<SharedString>, content: impl F
     Popup::ask(&popup, true, window, cx);
 }
 
+/// Closes the one that is open.
+pub fn close(window: &mut Window, cx: &mut App) {
+    if let Some(menus) = Root::read(window, cx).plugin::<ContextMenus>() {
+        let popup = menus.read(cx).popup.clone();
+        Popup::close(&popup, window, cx);
+    }
+}
+
 /// Opens it under a thing, where the keyboard has it.
 pub fn open_under(thing: Bounds<Pixels>, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static, window: &mut Window, cx: &mut App) {
     open(under(thing), content, window, cx);

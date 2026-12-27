@@ -83,7 +83,7 @@ export async function caretTo(field: Locator, at: number) {
 export async function paste(field: Locator, text: string) {
   const page = field.page();
   await (page as unknown as Native).clipboard(text);
-  await page.keyboard.press("ControlOrMeta+V");
+  await page.keyboard.press("ControlOrMeta+v");
 }
 
 /** The color `place` is drawn in: of what it paints often, the one that differs most from the ground at its corner. */

@@ -164,7 +164,7 @@ test("/git shows a file that is clicked while the list is being read again", asy
   await relay!.hold();
   await relay!.held();
   await row.click();
-  await expect(panel.getByRole("region", { name: /^Diff for / })).toHaveCount(0);
+  await expect(panel.getByRole("region", { name: /^Diff for / })).toContainText("Reading diff…");
   await relay!.release();
   await expect(panel.getByRole("region", { name: /^Diff for / })).toContainText("+New line");
   await expect(panel.getByRole("alert")).toHaveCount(0);
