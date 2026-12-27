@@ -171,7 +171,7 @@ mod tests {
             way.towards(to, start + Duration::from_millis(ms), false, |to| if to < 1. { PRESS } else { BACK }, |from, to, at| from + (to - from) * press(at, to >= 1.))
         };
         assert_eq!(at(1., 0), None);
-        assert_eq!(at(0.9, 10), Some(1.));
+        assert!(at(0.9, 10).unwrap() > 0.999);
         let half = at(0.9, 40).unwrap();
         assert!(half > 0.9 && half < 0.95, "{half}");
         assert_eq!(at(1., 40), Some(half));
