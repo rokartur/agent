@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, KeyDownEvent, SharedString, Subscription, Window, div, px, relative};
 
 use super::Intent;
-use super::raw::{Text, alert, check, footer, listbox, mono, note, option, pre, row, small, small_button, status};
+use super::raw::{Text, alert, check, footer, listbox, mono, note, option, paragraph, pre, row, small, small_button, status};
 use super::script_form::visible_script;
 use super::worktrees::{
     Choice, Remembered, available_modes, cycle_mode, filter_refs, initial_choice, locked_reason, missing, mode_label, relative_time, remember, remembered, reuse_previous, script_to_approve, short_hash,
@@ -130,13 +130,8 @@ impl Picker {
         self.prefix.state.update(cx, |state, cx| state.set_placeholder(options.branch_prefix.clone(), window, cx));
         self.choice = Some(choice);
         self.replan(cx);
-        if self.intent == Intent::Base {
-            // The dialog takes the focus first, then the list of branches in it.
-            cx.on_next_frame(window, |picker, _, cx| {
-                picker.choosing_base = true;
-                cx.notify();
-            });
-        }
+        // The list of branches is painted after the dialog it opens in, so it takes the focus last.
+        self.choosing_base = self.intent == Intent::Base;
     }
 
     fn change(&mut self, edit: impl FnOnce(&mut Choice), cx: &mut Context<Picker>) {
@@ -435,7 +430,7 @@ impl Render for Picker {
             }
             inner = inner.children(held.data(cx).map(|plan| plan_summary(plan, cx)));
         }
-        inner = inner.child(note("Your original conversation keeps its draft. The new session starts with a copy of the draft and attachments.", cx));
+        inner = inner.child(paragraph("Your original conversation keeps its draft. The new session starts with a copy of the draft and attachments.", cx));
 
         let cancel = small_button("cancel", "Cancel", Variant::Ghost).disabled(self.busy).on_click(cx.listener(|picker, _, window, cx| {
             if let Some(handle) = picker.handle.clone() {

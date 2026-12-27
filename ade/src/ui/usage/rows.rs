@@ -84,11 +84,7 @@ pub fn reading(limit: &CardLimit, now: i64, show_used: bool) -> Option<Reading> 
     let left = round(100. - state.used);
     let time_left = state.elapsed.map(|elapsed| round((1. - elapsed) * 100.));
     let ahead = state.pace == Some(Pace::Ahead) && left > 0 && time_left.is_some_and(|time| left < time && time < 100);
-    let tone = if left <= 10 {
-        Some(Tone::Error)
-    } else {
-        (left <= 20 || ahead).then_some(Tone::Warning)
-    };
+    let tone = if left <= 10 { Some(Tone::Error) } else { (left <= 20 || ahead).then_some(Tone::Warning) };
     Some(Reading { left, displayed: if show_used { 100 - left } else { left }, time_left, resets_at: state.resets_at, pace: state.pace, ahead, tone })
 }
 

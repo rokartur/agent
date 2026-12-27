@@ -1,4 +1,4 @@
-// The diagnostics commands (ade/tauri/src/diagnostics.rs): what the app measures about itself, where it may export
+// The diagnostics commands (ade/host/src/diagnostics.rs): what the app measures about itself, where it may export
 // that, the reports an agent files about Agent and the triage session. Everything read here comes from this machine,
 // and nothing is sent anywhere but to an address the user typed in themselves.
 import { invoke } from "@tauri-apps/api/core";

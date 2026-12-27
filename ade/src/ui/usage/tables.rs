@@ -133,6 +133,7 @@ pub fn models(models: Rc<Vec<ModelTotals>>, tokens: bool, providers: Rc<Vec<Stri
         let look = look(cx);
         let (foreground, quiet, bar) = (look.foreground, look.text_secondary, color(&model.provider, &providers, cx));
         let button = row_button(("open", at), model.model.clone(), window, cx)
+            .h(px(26.))
             .cursor_pointer()
             .text_color(foreground)
             .on_click(move |_, window, cx| choose(&key, window, cx))
@@ -174,12 +175,12 @@ pub fn sessions(list: Rc<Vec<UsageSessionRow>>, now: i64, open: Choose, window: 
             under += &format!(" · {} subagent{}", row.subagents, if row.subagents == 1 { "" } else { "s" });
         }
         let (foreground, quiet) = (look(cx).foreground, look(cx).text_secondary);
-        let words = div()
-            .child(div().truncate().text_color(foreground).child(row.title.clone()))
-            .child(text(div(), 400, 12., 16.).truncate().text_color(quiet).child(under));
+        let words = div().child(div().truncate().text_color(foreground).child(row.title.clone())).child(text(div(), 400, 12., 16.).truncate().text_color(quiet).child(under));
         let title = if row.id.is_empty() {
             // The session ran in the CLI alone: there is no thread to open.
-            Tooltip::text("This session ran in the CLI and was never opened in Agent. Open it from the Agent CLI list.").on(div().id("closed").role(Role::Button).aria_label(row.title.clone()).aria_disabled(true).min_w_0().child(words)).into_any_element()
+            Tooltip::text("This session ran in the CLI and was never opened in Agent. Open it from the Agent CLI list.")
+                .on(div().id("closed").role(Role::Button).aria_label(row.title.clone()).aria_disabled(true).min_w_0().child(words))
+                .into_any_element()
         } else {
             let (id, open) = (row.id.clone(), open.clone());
             div().flex().child(row_button(("open", at), row.title.clone(), window, cx).cursor_pointer().on_click(move |_, window, cx| open(&id, window, cx)).child(words.min_w_0())).into_any_element()

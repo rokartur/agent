@@ -125,7 +125,17 @@ impl Render for ThreadChanges {
         let over = if look.dark { fade(gpui_kit::white(), 0.08) } else { fade(gpui_kit::black(), 0.035) };
         let open = self.open.clone();
         let side = |sign: &str, count: u32, color| div().text_color(if count > 0 { color } else { look.text_muted }).child(format!("{sign}{}", short(count)));
-        let numbers = div().ml_auto().flex().flex_none().items_baseline().gap(px(8.)).pl(px(8.)).font_family(mono_family(cx)).font_features(tabular()).child(side("+", total.additions, look.success)).child(side("-", total.deletions, look.danger));
+        let numbers = div()
+            .ml_auto()
+            .flex()
+            .flex_none()
+            .items_baseline()
+            .gap(px(8.))
+            .pl(px(8.))
+            .font_family(mono_family(cx))
+            .font_features(tabular())
+            .child(side("+", total.additions, look.success))
+            .child(side("-", total.deletions, look.danger));
         let words = div()
             .flex()
             .min_w_0()

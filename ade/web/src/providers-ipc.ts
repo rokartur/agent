@@ -1,4 +1,4 @@
-// The providers commands of `ade/tauri/src/providers.rs`. Tauri turns a Rust parameter `load_models` into the argument
+// The providers commands of `ade/host/src/providers.rs`. Tauri turns a Rust parameter `load_models` into the argument
 // `loadModels`, so the arguments below are camelCase.
 import { invoke } from "@tauri-apps/api/core";
 import type {

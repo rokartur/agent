@@ -27,18 +27,18 @@ use crate::ui::diagnostics::pressure::{self, Local};
 use crate::ui::icons::icon;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::switch::Switch;
-use crate::ui::kit::{tabular, unseen};
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::kit::tooltip::Tooltip;
+use crate::ui::kit::{tabular, unseen};
 use crate::ui::nav::{self, Go, Page};
 use crate::ui::thread::agents::{Pace, last_pace};
 use crate::ui::thread::controls::plain_button;
 use crate::ui::thread::conversation::{Changed, Conversation};
 use crate::ui::thread::rows::Body;
 use crate::ui::thread::times;
+use crate::ui::usage::plan;
 use crate::ui::usage::quota::ThreadQuota;
 use crate::ui::usage::rows::{self as shared, LimitRows, OpenUsage, Tone, UsageRow, card_limit, machine_bytes, space_percent, usage_rows};
-use crate::ui::usage::plan;
 
 /// Asks `held` again every so often while the view that keeps the task shows.
 fn poll<T: Send + 'static, V: 'static>(held: &Held<T>, every: Duration, cx: &mut Context<V>) -> Task<()> {
@@ -257,7 +257,16 @@ impl Render for Tasks {
             };
             let mark = div().flex().flex_none().h(px(16.)).items_center().text_color(mark).child(icon(glyph, 14.));
             let line = div().id(("step", index)).role(Role::ListItem).aria_label(format!("{label}: {}", entry.content));
-            line.relative().flex().min_w_0().items_start().gap(px(8.)).px(px(10.)).py(px(4.)).child(mark).child(unseen(format!("{label}: "))).child(div().min_w_0().flex_1().text_color(words).child(entry.content.clone()))
+            line.relative()
+                .flex()
+                .min_w_0()
+                .items_start()
+                .gap(px(8.))
+                .px(px(10.))
+                .py(px(4.))
+                .child(mark)
+                .child(unseen(format!("{label}: ")))
+                .child(div().min_w_0().flex_1().text_color(words).child(entry.content.clone()))
         };
         let shown: Vec<_> = if expanded { self.entries.iter().enumerate().map(|(index, entry)| step(index, entry)).collect() } else { now.map(|entry| step(0, entry)).into_iter().collect() };
         let nothing = (!expanded && now.is_none()).then(|| div().px(px(10.)).py(px(4.)).text_color(fade(muted, 0.7)).child("All done"));
@@ -407,12 +416,25 @@ impl Automations {
         };
         let (muted, words) = (look.text_muted, fade(look.foreground, 0.8));
         let line = task_line(view, now);
-        let mark = div().relative().flex().flex_none().size(px(16.)).text_color(muted).child(icon("calendar-clock", 16.)).child(div().absolute().top(px(-4.)).right(px(-4.)).size(px(6.)).rounded_full().bg(dot));
+        let mark = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .size(px(16.))
+            .text_color(muted)
+            .child(icon("calendar-clock", 16.))
+            .child(div().absolute().top(px(-4.)).right(px(-4.)).size(px(6.)).rounded_full().bg(dot));
         let (title, said, error) = (task.title.clone(), line.clone(), task.last_error.clone());
         let more = Tooltip::rich(move |_, cx| {
             let look = crate::look::look(cx);
             let error = error.clone().map(|error| div().text_color(look.danger).child(error));
-            text(div(), 400, 12., 16.).max_w(px(288.)).flex().flex_col().child(div().font_weight(FontWeight::MEDIUM).child(title.clone())).child(div().text_color(look.text_muted).child(said.clone())).children(error)
+            text(div(), 400, 12., 16.)
+                .max_w(px(288.))
+                .flex()
+                .flex_col()
+                .child(div().font_weight(FontWeight::MEDIUM).child(title.clone()))
+                .child(div().text_color(look.text_muted).child(said.clone()))
+                .children(error)
         });
         let names = div()
             .id("names")
@@ -479,7 +501,8 @@ impl Render for Automations {
 /// CPU, memory and disk of this machine, colored by whether work on it stalls.
 fn load_rows(load: &MachineLoad, short: &[PressureKind]) -> Vec<UsageRow> {
     let tone = |kind| short.contains(&kind).then_some(Tone::Warning);
-    let row = |label: &str, percent: i64, value: String, details, tone| UsageRow { icon: None, label: label.into(), percent, value, title: format!("{label}: {percent}% used"), details, tone: Some(tone) };
+    let row =
+        |label: &str, percent: i64, value: String, details, tone| UsageRow { icon: None, label: label.into(), percent, value, title: format!("{label}: {percent}% used"), details, tone: Some(tone) };
     let bytes = |bytes: u64| machine_bytes(bytes as f64);
     let percent = |space: Space| space_percent(shared::Space { used: space.used as f64, total: space.total as f64 });
     let space = |label: &str, space: Space, details, tone| row(label, percent(space), format!("{} / {}", bytes(space.used), bytes(space.total)), details, tone);
@@ -576,7 +599,8 @@ impl Render for Limits {
             self.quota = Some((instance, view));
         }
         let quota = self.quota.as_ref().map(|(_, view)| view.clone());
-        let windows: Vec<_> = limits.limits.iter().flat_map(|limits| &limits.windows).map(|limit| card_limit(&UsageLimitWindow { window: limit.window.clone(), used: limit.used, resets_at: limit.resets_at })).collect();
+        let windows: Vec<_> =
+            limits.limits.iter().flat_map(|limits| &limits.windows).map(|limit| card_limit(&UsageLimitWindow { window: limit.window.clone(), used: limit.used, resets_at: limit.resets_at })).collect();
         let credits = limits.limits.as_ref().map(|limits| limits.credits.clone()).filter(|credits| windows.is_empty() && !credits.is_empty());
         let rows = (!windows.is_empty()).then(|| LimitRows { id: format!("limits of {}", self.session).into(), account: None, limits: windows, open_usage: Some(open_usage()) });
         let muted = look(cx).text_muted;

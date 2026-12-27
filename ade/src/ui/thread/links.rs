@@ -30,7 +30,10 @@ pub fn link_kind(href: &str) -> LinkKind {
     if bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/') {
         return LinkKind::File;
     }
-    let scheme = compact.split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase()).filter(|scheme| scheme.starts_with(|char: char| char.is_ascii_alphabetic()) && scheme.chars().all(|char| char.is_ascii_alphanumeric() || "+.-".contains(char)));
+    let scheme = compact
+        .split_once(':')
+        .map(|(scheme, _)| scheme.to_ascii_lowercase())
+        .filter(|scheme| scheme.starts_with(|char: char| char.is_ascii_alphabetic()) && scheme.chars().all(|char| char.is_ascii_alphanumeric() || "+.-".contains(char)));
     match scheme.as_deref() {
         None if compact.starts_with("//") => LinkKind::Web,
         None | Some("file") => LinkKind::File,
@@ -139,7 +142,17 @@ mod tests {
 
     #[test]
     fn only_a_page_of_the_computer_itself_has_a_port_to_forward() {
-        let ports = ["http://localhost:5173/a", "https://127.0.0.1", "http://[::1]:80?x", "HTTP://LOCALHOST/", "http://localhost.evil.test:1/", "http://me@localhost:3/", "ftp://localhost", "http://localhost:0"].map(loopback_port);
+        let ports = [
+            "http://localhost:5173/a",
+            "https://127.0.0.1",
+            "http://[::1]:80?x",
+            "HTTP://LOCALHOST/",
+            "http://localhost.evil.test:1/",
+            "http://me@localhost:3/",
+            "ftp://localhost",
+            "http://localhost:0",
+        ]
+        .map(loopback_port);
         assert_eq!(ports, [Some(5173), Some(443), Some(80), Some(80), None, None, None, None]);
     }
 

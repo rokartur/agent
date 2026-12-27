@@ -121,7 +121,7 @@ impl Parallel {
         let names = SharedString::from(names.join(", "));
         let state = tr(if self.running { "Running" } else { "Separate worktrees" }, cx);
         let words = div().id("models").role(gpui_kit::Role::Status).flex_1().min_w_0().truncate().child(format!("{state} · {names}"));
-        let row = text(div(), 400, 12., 16.).flex().items_center().gap(px(8.)).px(px(12.)).py(px(4.)).text_color(look(cx).text_secondary);
+        let row = text(div(), 400, 12., 16.).data("parallel-models", "").flex().items_center().gap(px(8.)).px(px(12.)).py(px(4.)).text_color(look(cx).text_secondary);
         let clear = Button::new("clear-models").size_of(Size::Sm).disabled(self.running).label(tr("Clear selection", cx)).on_click(cx.listener(|this, _, _, cx| this.clear(cx)));
         Some(row.child(tip(words, names)).child(clear).into_any_element())
     }

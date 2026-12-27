@@ -300,7 +300,9 @@ impl Diff {
         self.long = !files.is_empty() && (folded || is_long(files) || files.iter().any(|file| is_picture(file)));
         let (long, title) = (self.long, if self.mode == ReviewMode::Changes { "Session changes" } else { "Git diff" });
         let empty = match (self.mode, &self.scope) {
-            (ReviewMode::Changes, DiffScope::Turn { .. }) => ("No agent changes in this scope", "This turn did not edit any tracked or untracked files. Switch to Session changes or /git to inspect the repository."),
+            (ReviewMode::Changes, DiffScope::Turn { .. }) => {
+                ("No agent changes in this scope", "This turn did not edit any tracked or untracked files. Switch to Session changes or /git to inspect the repository.")
+            }
             (ReviewMode::Changes, _) => ("No agent changes in this scope", "No agent-authored edits recorded in this session yet. Switch to /git to inspect uncommitted repository changes."),
             (_, DiffScope::Staged) => ("No staged changes", "Stage files or hunks from Unstaged to prepare your commit."),
             _ => ("No changes", "Working tree matches the selected base."),
@@ -324,13 +326,16 @@ impl Diff {
         // Drawn while the review draws, after this view did.
         let slot = |draw: fn(&mut Diff, &mut Window, &mut Context<Diff>) -> AnyElement| {
             let page = page.clone();
-            Rc::new(move |window: &mut Window, cx: &mut App| page.update(cx, |diff, cx| draw(diff, window, cx)).unwrap_or_else(|_| gpui_kit::Empty.into_any_element())) as Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>
+            Rc::new(move |window: &mut Window, cx: &mut App| page.update(cx, |diff, cx| draw(diff, window, cx)).unwrap_or_else(|_| gpui_kit::Empty.into_any_element()))
+                as Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>
         };
         let (strips, pictures) = (page.clone(), page.clone());
         let strip = move |file: &Rc<File>, change: Option<usize>, open: bool, window: &mut Window, cx: &mut App| {
             strips.update(cx, |diff, cx| diff.strip(file, change, open, window, cx)).unwrap_or_else(|_| gpui_kit::Empty.into_any_element())
         };
-        let picture = move |file: &Rc<File>, _: Option<usize>, _: bool, _: &mut Window, cx: &mut App| pictures.update(cx, |diff, cx| diff.picture(file, cx)).unwrap_or_else(|_| gpui_kit::Empty.into_any_element());
+        let picture = move |file: &Rc<File>, _: Option<usize>, _: bool, _: &mut Window, cx: &mut App| {
+            pictures.update(cx, |diff, cx| diff.picture(file, cx)).unwrap_or_else(|_| gpui_kit::Empty.into_any_element())
+        };
         Slots {
             tools: Some(slot(Diff::tools)),
             filters: Some(slot(Diff::filters)),

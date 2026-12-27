@@ -190,7 +190,7 @@ fn a_tooltip_stays_away_when_a_menu_gives_the_focus_back(cx: &mut TestAppContext
     // An open menu hears its keys through this.
     cx.update(super::install);
     let mut after = |key: &str| {
-        cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+        cx.update_window(window, |_, window, cx| if key == "click" { window.click("options", cx) } else { window.press(key, cx) }).unwrap();
         let mut seen = (Vec::new(), None);
         for _ in 0..3 {
             cx.executor().advance_clock(Duration::from_millis(300));
@@ -211,6 +211,9 @@ fn a_tooltip_stays_away_when_a_menu_gives_the_focus_back(cx: &mut TestAppContext
     assert_eq!(after("escape"), (vec![], Some("options")));
     assert_eq!(after("tab"), (tip("Next change"), Some("next")));
     assert_eq!(after("shift-tab"), (tip("View options"), Some("options")));
+    // A pointer that rests on the control gets it back with the end of the menu, and with it the tooltip.
+    assert_eq!(after("click"), (vec![], None));
+    assert_eq!(after("escape"), (tip("View options"), Some("options")));
 }
 
 #[gpui_kit::test]

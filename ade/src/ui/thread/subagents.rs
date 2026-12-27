@@ -166,7 +166,7 @@ impl Subagents {
         }
     }
 
-    fn agent(&mut self, agent: &Agent, window: &mut Window, cx: &mut Context<Subagents>) -> AnyElement {
+    fn agent(&mut self, agent: &Agent, cx: &mut Context<Subagents>) -> AnyElement {
         let open = self.open.contains(&agent.call);
         let focus = self.summaries.entry(agent.call.clone()).or_insert_with(|| cx.focus_handle()).clone();
         let (foreground, muted, line) = (look(cx).foreground, look(cx).text_secondary, look(cx).border_subtle);
@@ -186,7 +186,17 @@ impl Subagents {
             .min_w_0()
             .cursor_pointer()
             .child(triangle(open, foreground))
-            .child(div().min_w_0().flex_1().flex().flex_wrap().items_baseline().gap(px(8.)).child(div().min_w_0().child(agent.title.clone())).child(text(div(), 400, 12., 16.).text_color(muted).child(said)))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .flex_wrap()
+                    .items_baseline()
+                    .gap(px(8.))
+                    .child(div().min_w_0().child(agent.title.clone()))
+                    .child(text(div(), 400, 12., 16.).text_color(muted).child(said)),
+            )
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.open.remove(&call) {
                     this.open.insert(call.clone());
@@ -215,11 +225,11 @@ impl Subagents {
                     let words = SharedString::from(format!("{phase} · {}", done_of(members.iter().copied())));
                     text(div(), 400, 12., 16.).id("phase-title").role(Role::Heading).aria_level(3).aria_label(words.clone()).text_color(muted).child(words)
                 });
-                let members: Vec<_> = members.into_iter().map(|member| self.agent(member, window, cx)).collect();
+                let members: Vec<_> = members.into_iter().map(|member| self.agent(member, cx)).collect();
                 div().id(("phase", at)).role(Role::Region).aria_label(name).mt(px(8.)).flex().flex_col().gap(px(8.)).children(head).children(members)
             })
             .collect();
-        let children: Vec<_> = agent.children.iter().map(|child| self.agent(child, window, cx)).collect();
+        let children: Vec<_> = agent.children.iter().map(|child| self.agent(child, cx)).collect();
         frame.children(messages).children(result).child(steps).children(phases).children(children).into_any_element()
     }
 
@@ -280,7 +290,7 @@ impl TabContent for Subagents {
 }
 
 impl Render for Subagents {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Subagents>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Subagents>) -> impl IntoElement {
         let ground = text(div(), 400, 14., 20.).id("subagents").track_focus(&self.focus).size_full().text_color(look(cx).foreground);
         if !self.shown {
             return ground;
@@ -294,7 +304,7 @@ impl Render for Subagents {
         }
         let none = self.agents.is_empty().then(|| div().text_color(look(cx).text_secondary).child("No provider subagents in this conversation."));
         let list = std::mem::take(&mut self.agents);
-        let drawn: Vec<_> = list.iter().map(|agent| self.agent(agent, window, cx)).collect();
+        let drawn: Vec<_> = list.iter().map(|agent| self.agent(agent, cx)).collect();
         self.agents = list;
         let body = div().flex().flex_col().gap(px(12.)).p(px(16.)).child(self.children.clone()).children(none).children(drawn);
         ground.child(ScrollArea::plain("subagents-list", gpui_kit::base::ScrollbarAxis::Vertical).name("Subagents").track_scroll(&self.scroll).size_full().child(body))

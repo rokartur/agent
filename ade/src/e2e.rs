@@ -17,8 +17,8 @@ use gpui_kit::driver::Session;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PinchEvent,
-    PlatformInput, TouchPhase, Window, point, px,
+    AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    PinchEvent, PlatformInput, TouchPhase, Window, point, px,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -31,6 +31,9 @@ use crate::{host, look};
 
 /// The port to listen on.
 const PORT: &str = "ADE_E2E_LISTEN";
+
+/// The words that are keys to the engine.
+const KEY_NAMES: [&str; 14] = ["backspace", "delete", "down", "end", "enter", "escape", "home", "left", "pagedown", "pageup", "right", "space", "tab", "up"];
 
 /// What came of the device stream a test started.
 static FRAMES: Mutex<Vec<Value>> = Mutex::new(Vec::new());
@@ -138,10 +141,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             let (app, command, args) = (host::app(cx), request["command"].as_str().unwrap_or_default().to_string(), request["args"].clone());
             if command == "quit" {
                 reply(Ok(Value::Null));
-                // As the page's own command did, it asks nothing, also while a turn runs.
-                if !ade_host::window::working(app.state()) {
-                    return cx.defer(host::quit);
-                }
+                // As the page's own command did, it asks nothing, also while a turn runs or a document is being edited.
                 let saved = crate::ui::drafts::flush(cx);
                 return cx
                     .spawn(async move |_| {
@@ -151,6 +151,10 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
                         ade_host::window::quit(&app);
                     })
                     .detach();
+            }
+            // The window of a store that cannot be read has nothing the commands could work on.
+            if app.try_state::<Mutex<ade_core::store::Store>>().is_none() {
+                return reply(Err(format!("{command} needs a store that can be read")));
             }
             let running = task::spawn(async move { commands::invoke(app, &label, &command, args).await });
             cx.background_spawn(async move { reply(running.await.unwrap_or_else(|error| Err(format!("the command ended early: {error}")))) }).detach();
@@ -178,7 +182,9 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
                 on => in_window(&label, cx, |window, cx| {
                     window.render_frame(cx);
                     let shown = tree(window, cx);
-                    shown["nodes"].as_array().is_some_and(|nodes| nodes.iter().any(|node| node["box"] == on["box"] && node["id"] == on["id"]))
+                    // JavaScript sends 265.0 back as 265, which is another number to serde.
+                    let sides = |of: &Value| of["box"].as_array().map(|sides| sides.iter().map(Value::as_f64).collect::<Vec<_>>());
+                    shown["nodes"].as_array().is_some_and(|nodes| nodes.iter().any(|node| sides(node) == sides(on) && node["id"] == on["id"]))
                 }),
             };
             reply(match there {
@@ -190,15 +196,19 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         Some("insert") => {
             // As a paste or an input method gives it: whole, into the field with the focus.
             let text = request["text"].as_str().unwrap_or_default().to_string();
+            // The engine looks for a binding of the text too, and the word "home" would be the Home key: a word that
+            // names a key goes in as two.
+            let (first, rest) = if KEY_NAMES.contains(&text.as_str()) { text.split_at(1) } else { ("", text.as_str()) };
             reply(in_window(&label, cx, |window, cx| {
-                window.dispatch_keystroke(Keystroke { modifiers: Modifiers::default(), key: "insertion".into(), key_char: Some(text) }, cx);
+                for part in [first, rest].into_iter().filter(|part| !part.is_empty()) {
+                    window.dispatch_keystroke(Keystroke { modifiers: Modifiers::default(), key: "insertion".into(), key_char: Some(part.into()) }, cx);
+                }
                 window.render_frame(cx);
                 Value::Null
             }));
         }
         Some("modifiers") => {
-            let held = |name: &str| request["held"].as_array().is_some_and(|held| held.iter().any(|one| one == name));
-            let modifiers = Modifiers { control: held("ctrl"), alt: held("alt"), shift: held("shift"), platform: held("cmd") || held("win"), function: false };
+            let modifiers = modifiers(&request["held"]);
             // The places of those a test named by one, such as `ShiftLeft`.
             let places: Vec<&str> = request["places"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
             crate::ui::settings::snapshots::held(&places);
@@ -224,6 +234,10 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             }
             reply(Ok(json!(hold.0.load(Ordering::Relaxed) == 2)));
         }
+        Some("raise") => reply(in_window(&label, cx, |window, _| {
+            window.activate_window();
+            Value::Null
+        })),
         Some("focus") => {
             let node = request["node"].as_u64().unwrap_or(u64::MAX) as usize;
             reply(
@@ -273,6 +287,29 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             // The web view answers the button from its own process and may call the app back: not from inside this turn.
             let name = request["name"].as_str().unwrap_or_default().to_string();
             cx.defer(move |cx| reply(probe::click(&name, x, y, cx).map(|()| Value::Null).ok_or_else(|| "no such page".into())));
+        }
+        // A press or its release that says which click in a row it is: the driver tells it by the clock, which a busy
+        // computer runs past.
+        Some("press") => {
+            let (x, y): (f32, f32) = arg(&request, "at").unwrap_or_default();
+            let (down, click_count) = (request["down"] == true, request["count"].as_u64().unwrap_or(1) as usize);
+            let button = match request["button"].as_str() {
+                Some("right") => MouseButton::Right,
+                Some("middle") => MouseButton::Middle,
+                _ => MouseButton::Left,
+            };
+            let modifiers = modifiers(&request["held"]);
+            reply(in_window(&label, cx, |window, cx| {
+                let position = point(px(x / grown(cx)), px(y / grown(cx)));
+                let event = if down {
+                    PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count, first_mouse: false })
+                } else {
+                    PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count })
+                };
+                window.dispatch_event(event, cx);
+                window.render_frame(cx);
+                Value::Null
+            }));
         }
         Some("pinch") => {
             let (x, y, by): (f32, f32, f32) = arg(&request, "at").unwrap_or_default();
@@ -364,14 +401,32 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             FAILS.set(request["view"].as_str().map(|view| (view.to_string(), request["message"].as_str().unwrap_or_default().to_string())));
             reply(Ok(Value::Null));
         }
-        Some("reload") => reply(in_window(&label, cx, |window, cx| {
-            window.replace_root(cx, |window, cx| {
-                let workspace = cx.new(|cx| crate::ui::workspace::Workspace::new(window, cx));
-                gpui_kit::component::Root::new(workspace, window, cx)
+        Some("reload") => {
+            // The old view goes first: what the new one shares with it, like an open thread, is read again as well.
+            let emptied = in_window(&label, cx, |window, cx| {
+                window.replace_root(cx, |window, cx| {
+                    let none = cx.new(|_| gpui_kit::EmptyView);
+                    gpui_kit::component::Root::new(none, window, cx)
+                });
             });
-            cx.defer(|cx| crate::query::invalidate("", cx));
-            Value::Null
-        })),
+            if let Err(error) = emptied {
+                return reply(Err(error));
+            }
+            cx.defer(move |cx| {
+                // The frames of the old view hold what it showed: the one on the screen, and the one before it.
+                for _ in 0..2 {
+                    let _ = in_window(&label, cx, |window, cx| window.render_frame(cx));
+                }
+                cx.defer(move |cx| reply(in_window(&label, cx, |window, cx| {
+                    window.replace_root(cx, |window, cx| {
+                        let workspace = cx.new(|cx| crate::ui::workspace::Workspace::new(window, cx));
+                        gpui_kit::component::Root::new(workspace, window, cx)
+                    });
+                    cx.defer(|cx| crate::query::invalidate("", cx));
+                    Value::Null
+                })));
+            });
+        }
         // As the close button of its title bar.
         Some("stored") => reply(Ok(json!(crate::storage::all(cx)))),
         Some("page") => {
@@ -521,15 +576,27 @@ fn window(label: &str, cx: &App) -> Result<AnyWindowHandle, String> {
 /// One line of the kit's driver, for the window of `label`.
 fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
     let handle = window(label, cx)?;
-    let mut driver = cx.global_mut::<Drivers>().0.remove(label).unwrap_or_default();
+    // As in Playwright, two clicks or presses are never a double click: a driver counts those that come soon after one
+    // another. The button a press holds stays with the driver that pressed it.
+    let alone = line.starts_with("click ");
+    let known = cx.global_mut::<Drivers>().0.remove(label).filter(|_| !line.starts_with("down "));
+    let mut driver = if alone { Session::new() } else { known.unwrap_or_default() };
     driver.add_window(handle);
     let answer = driver.execute(&placed(line, grown(cx)), cx);
-    cx.global_mut::<Drivers>().0.insert(label.into(), driver);
+    if !alone {
+        cx.global_mut::<Drivers>().0.insert(label.into(), driver);
+    }
     let answer: Value = answer.and_then(|answer| serde_json::from_str(&answer).ok()).unwrap_or(Value::Null);
     match answer["error"].as_str() {
         Some(error) => Err(error.into()),
         None => Ok(answer),
     }
+}
+
+/// The modifiers of these names.
+fn modifiers(held: &Value) -> Modifiers {
+    let held = |name: &str| held.as_array().is_some_and(|held| held.iter().any(|one| one == name));
+    Modifiers { control: held("ctrl"), alt: held("alt"), shift: held("shift"), platform: held("cmd") || held("win"), function: false }
 }
 
 /// How many of the pixels the tests count in one of the interface's is. A larger interface filled more of the page's
@@ -634,7 +701,11 @@ fn tree(window: &Window, cx: &App) -> Value {
     let look = cx.try_global::<look::Look>();
     let theme = if look.is_some_and(|look| look.dark) { "dark" } else { "light" };
     let (marks, variables) = look.map(|_| crate::ui::appearance::told(cx)).unwrap_or_default();
-    json!({ "size": [side(size.width), side(size.height)], "title": window.window_title(), "active": window.is_window_active(), "scale": window.scale_factor() / grown, "theme": theme, "look": { "attributes": marks, "variables": variables }, "nodes": nodes })
+    // The app under test is never the active one: its focus is in the window it has over its others.
+    let handle = window.window_handle();
+    let first = || cx.window_stack().is_some_and(|stack| stack.first() == Some(&handle));
+    let active = window.is_window_active() || cx.active_window().is_none() && first();
+    json!({ "size": [side(size.width), side(size.height)], "title": window.window_title(), "active": active, "scale": window.scale_factor() / grown, "theme": theme, "look": { "attributes": marks, "variables": variables }, "nodes": nodes })
 }
 
 /// An argument of a command by the name the page gave it; one left out is `null`.

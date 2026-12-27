@@ -8,11 +8,16 @@ n=$(( $(printf %s "$PWD" | cksum | cut -d' ' -f1) % 300 * 10 + 30000 ))
 mkdir -p $out
 kind=pieces; [[ -z "${SCENES:-}" ]] || kind=scenes
 area=$(git branch --show-current)
-runs=offload.noindex/ade-gpui-runs/${area#t3/ade-gpui-}
+# ADE_RUNS names another folder of the Studio with an app in it, for ADE_KEEP=1.
+runs=${ADE_RUNS:-offload.noindex/ade-gpui-runs/${area#t3/ade-gpui-}}
 # ADE_KEEP=1 keeps the app of the last run.
 if [[ -z "${ADE_KEEP:-}" ]]; then
   ade/web/look/bench.sh wait
-  ssh studio "rm -rf $runs; cp -cR offload.noindex/ade-gpui-runs/trunk-$(cat /tmp/ade-gpui-train/built) $runs" 2> /dev/null
+  ssh studio "rm -rf $runs; cp -cR offload.noindex/ade-gpui-runs/trunk-$(cat /tmp/ade-gpui-train/built) $runs" 2> /dev/null || {
+    # The Studio refuses a session now and then; the tests would run on the app of the last run.
+    echo "the trunk's app was not copied to $runs: run it again"
+    exit 1
+  }
 fi
 rsync -a --delete --exclude node_modules --exclude look/.out ade/web/ "studio:$runs/ade/web/" 2> /dev/null
 ssh studio bash -s > $out/run.log 2>&1 << REMOTE

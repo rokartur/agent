@@ -13,7 +13,7 @@ use gpui_kit::{AnyElement, App, Context, Div, Entity, FontWeight, HighlightStyle
 
 use super::icon::IconPicker;
 use super::inventory::{approvals, approvals_view};
-use super::raw::{Area, Text, alert, footer, heading, list, mono, note, pre, row, sentence, small, small_button, status};
+use super::raw::{Area, Text, alert, footer, heading, list, mono, note, paragraph, pre, row, sentence, small, small_button, status};
 use super::script_form::{Edit, Field, Form, ICONS, Problem, approval_note, basic_reason, diff_mark, needs_fresh_review, review_button, sort_effects, source_note};
 use super::worktrees::tail;
 use crate::host;
@@ -354,7 +354,7 @@ impl Editor {
             ))
             .children(
                 (form.run_on_worktree_create || form.run_on_settle)
-                    .then(|| note("Saving does not run this action and does not approve it. A script that runs by itself waits for you to approve its exact text.", cx)),
+                    .then(|| paragraph("Saving does not run this action and does not approve it. A script that runs by itself waits for you to approve its exact text.", cx)),
             )
             .children(error(Field::Form).map(|message| alert("form-problem", message, cx)))
             .child(footer().child(cancel).child(submit))

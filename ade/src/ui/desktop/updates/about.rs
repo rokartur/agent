@@ -163,23 +163,17 @@ impl Render for About {
             .on_click(cx.listener(move |this, _, _, cx| this.run_cli(!running, cx)));
         let output = cli.map(|cli| cli.output.join("\n")).filter(|output| !output.is_empty()).map(|output| {
             let (family, muted) = (mono_family(cx), look(cx).surface_muted);
-            xs().id("cli-output")
-                .role(Role::Group)
-                .aria_label("agent update output")
-                .max_h(px(160.))
-                .overflow_y_scroll()
-                .rounded(radius::MD)
-                .bg(muted)
-                .p(px(8.))
-                .font_family(family)
-                .child(words("cli-output-words", output, cx))
+            xs().id("cli-output").role(Role::Group).aria_label("agent update output").max_h(px(160.)).overflow_y_scroll().rounded(radius::MD).bg(muted).p(px(8.)).font_family(family).child(words(
+                "cli-output-words",
+                output,
+                cx,
+            ))
         });
 
         let everything = Button::new("everything").variant(Variant::Secondary).size_of(Size::Sm).label(tr("Update everything…", cx)).on_click(|_, _, cx| open_update_everything(cx));
         let every = prose(tr("This app, the Agent CLI, provider CLIs and agent on your other computers.", cx), 14., 20., look(cx).text_secondary).pretty();
-        let error = (!self.error.is_empty()).then(|| {
-            sm().id("error").role(Role::Alert).aria_label(self.error.clone()).text_color(look(cx).danger).child(linked("error-words", self.error.clone(), cx))
-        });
+        let error =
+            (!self.error.is_empty()).then(|| sm().id("error").role(Role::Alert).aria_label(self.error.clone()).text_color(look(cx).danger).child(linked("error-words", self.error.clone(), cx)));
         div()
             .id("about-updates")
             .role(Role::Region)
@@ -235,7 +229,16 @@ mod tests {
         states.update(cx, |states, cx| {
             states.app = Some(UpdateState { available_version: Some("0.1.150".into()), ..at(Status::Available) });
             let line = "Installing agent 0.1.150".to_string();
-            states.cli = Some(CliUpdate { status: CliStatus::Running, program: None, version_before: Some("0.1.149".into()), version_after: None, output: vec![line], exit_code: None, message: None, revision: 1 });
+            states.cli = Some(CliUpdate {
+                status: CliStatus::Running,
+                program: None,
+                version_before: Some("0.1.149".into()),
+                version_after: None,
+                output: vec![line],
+                exit_code: None,
+                message: None,
+                revision: 1,
+            });
             cx.notify();
         });
         for line in ["Agent 0.1.149", "Agent 0.1.150 is available.", "Updating the agent CLI from 0.1.149…", "Installing agent 0.1.150", "Stop", "Releases only."] {

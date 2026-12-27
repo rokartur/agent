@@ -162,7 +162,14 @@ impl Detail {
             detail.viewed_open = !detail.viewed_open;
             cx.notify();
         });
-        let summary = xs(plain("viewed", line.clone(), toggle, window, cx)).aria_expanded(open).flex().items_center().gap(px(4.)).text_color(secondary).child(icon(if open { "chevron-down" } else { "chevron-right" }, 12.)).child(line);
+        let summary = xs(plain("viewed", line.clone(), toggle, window, cx))
+            .aria_expanded(open)
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .text_color(secondary)
+            .child(icon(if open { "chevron-down" } else { "chevron-right" }, 12.))
+            .child(line);
         let changed = list(&shown.item, "changedSinceViewed");
         let rows: Vec<AnyElement> = if open {
             let row = |path: &String| {
@@ -171,7 +178,13 @@ impl Detail {
                     let action = ForgeAction::Viewed { path: of.clone(), viewed };
                     let _ = this.update(cx, |detail, cx| detail.act(action, window, cx));
                 };
-                let label = div().flex().min_w_0().items_center().gap(px(8.)).child(div().min_w_0().truncate().child(path.clone())).when(changed.iter().any(|each| each == path), |label| label.child(xs(div()).text_color(secondary).child("Changed")));
+                let label = div()
+                    .flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().min_w_0().truncate().child(path.clone()))
+                    .when(changed.iter().any(|each| each == path), |label| label.child(xs(div()).text_color(secondary).child("Changed")));
                 (path.clone(), shown.viewed.contains(path), label, mark)
             };
             let rows: Vec<_> = paths.iter().map(row).collect();

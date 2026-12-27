@@ -9,8 +9,8 @@ use std::time::Duration;
 use base64::Engine as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, Div, ElementId, Entity, FocusHandle, Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Point,
-    Role, ScrollHandle, ScrollEvent, SharedString, Size, Stateful, Task, Window, canvas, div, img, point, px, size,
+    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, Div, ElementId, Entity, FocusHandle, Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ObjectFit, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Size, Stateful, Task, Window, canvas, div, img, point, px, size,
 };
 
 use crate::host;
@@ -184,7 +184,7 @@ enum Playing {
     Idle,
     Loading,
     Ready,
-    Playing,
+    Running,
     Paused,
     Error,
 }
@@ -301,7 +301,7 @@ impl Attachment {
     fn toggle(&mut self, window: &mut Window, cx: &mut Context<Attachment>) {
         match self.player.state {
             Playing::Loading => {}
-            Playing::Playing => self.pause(cx),
+            Playing::Running => self.pause(cx),
             Playing::Ready | Playing::Paused => self.play(self.player.position, window, cx),
             Playing::Idle | Playing::Error => self.load(window, cx),
         }
@@ -337,21 +337,25 @@ impl Attachment {
     fn play(&mut self, from: f64, window: &mut Window, cx: &mut Context<Attachment>) {
         let me = cx.weak_entity();
         self.release(window, cx);
-        self.player.claim = Some(sound::claim(window.window_handle().window_id(), move |cx| {
-            let me = me.clone();
-            cx.defer(move |cx| drop(me.update(cx, |this, cx| this.pause(cx))));
-        }, cx));
+        self.player.claim = Some(sound::claim(
+            window.window_handle().window_id(),
+            move |cx| {
+                let me = me.clone();
+                cx.defer(move |cx| drop(me.update(cx, |this, cx| this.pause(cx))));
+            },
+            cx,
+        ));
         let Some(sound) = &mut self.player.sound else { return };
         if !sound.play(from) {
             self.player.state = Playing::Error;
             return cx.notify();
         }
-        (self.player.state, self.player.position) = (Playing::Playing, from);
+        (self.player.state, self.player.position) = (Playing::Running, from);
         self.player.task = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(FRAME).await;
                 let plays = this.update_in(cx, |this, window, cx| {
-                    let Some(sound) = this.player.sound.as_ref().filter(|_| this.player.state == Playing::Playing) else { return false };
+                    let Some(sound) = this.player.sound.as_ref().filter(|_| this.player.state == Playing::Running) else { return false };
                     let plays = sound.is_playing();
                     this.player.position = if plays { sound.position() } else { 0. };
                     if !plays {
@@ -376,7 +380,7 @@ impl Attachment {
     }
 
     fn pause(&mut self, cx: &mut Context<Attachment>) {
-        if let Some(sound) = self.player.sound.as_mut().filter(|_| self.player.state == Playing::Playing) {
+        if let Some(sound) = self.player.sound.as_mut().filter(|_| self.player.state == Playing::Running) {
             sound.pause();
             self.player.position = sound.position();
             self.player.state = Playing::Paused;
@@ -387,7 +391,7 @@ impl Attachment {
     fn seek(&mut self, to: f64, window: &mut Window, cx: &mut Context<Attachment>) {
         let to = to.clamp(0., self.player.duration);
         match self.player.state {
-            Playing::Playing => self.play(to, window, cx),
+            Playing::Running => self.play(to, window, cx),
             Playing::Ready | Playing::Paused => {
                 (self.player.state, self.player.position) = (Playing::Paused, to);
                 cx.notify();
@@ -412,7 +416,7 @@ impl Attachment {
 
     fn draw_player(&self, cx: &mut Context<Attachment>) -> AnyElement {
         let player = &self.player;
-        let (loading, playing, loaded) = (player.state == Playing::Loading, player.state == Playing::Playing, player.duration > 0.);
+        let (loading, playing, loaded) = (player.state == Playing::Loading, player.state == Playing::Running, player.duration > 0.);
         let look = look(cx);
         let (foreground, secondary, surface, raised) = (look.foreground, look.text_secondary, look.surface, look.surface_raised);
         let played = if loaded { player.position / player.duration } else { 0. };
@@ -441,6 +445,8 @@ impl Attachment {
         let track = self.track.clone();
         let slider = div()
             .id("position")
+            // Home and End are its own, not the thread's.
+            .key_context("Slider")
             .track_focus(&self.slider)
             .tab_index(0)
             .role(Role::Slider)
@@ -514,7 +520,9 @@ impl Render for Attachment {
         let me = cx.entity();
         let view = if let Some(image) = self.image(cx) {
             let (shown, name) = (image.clone(), self.name.clone());
-            let thumb = gpui_kit::base::Button::new("thumb").accessibility_label(format!("Open {name}")).child(named(&name, &image, window, cx).child(img(image).size(px(64.)).rounded(radius::LG).object_fit(ObjectFit::Cover)));
+            let thumb = gpui_kit::base::Button::new("thumb")
+                .accessibility_label(format!("Open {name}"))
+                .child(named(&name, &image, window, cx).child(img(image).size(px(64.)).rounded(radius::LG).object_fit(ObjectFit::Cover)));
             thumb.on_click(move |_, window, cx| self::view(shown.clone(), name.clone(), window, cx)).into_any_element()
         } else {
             match kind(&self.name) {
@@ -543,7 +551,12 @@ impl Render for Attachment {
 fn named(name: &SharedString, image: &Arc<Image>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let natural = image.clone().use_render_image(window, cx).map(|drawn| drawn.size(0).width.0);
     // The page had it as a data URL, of which the tests ask the kind.
-    div().id("shown").data("src", format_args!("data:{};base64,", image.format().mime_type())).role(Role::Image).aria_label(name.clone()).when_some(natural, |shown, width| shown.data("natural-width", width))
+    div()
+        .id("shown")
+        .data("src", format_args!("data:{};base64,", image.format().mime_type()))
+        .role(Role::Image)
+        .aria_label(name.clone())
+        .when_some(natural, |shown, width| shown.data("natural-width", width))
 }
 
 /// Opens a picture over the window: fitted at first, up to eight times larger with `+`, back with `-` and `0`.
@@ -765,7 +778,10 @@ mod tests {
 
     #[test]
     fn a_file_is_known_by_its_extension() {
-        assert_eq!(["a.PNG", "x/b.heic", "c.wav", "d.mov", "e.json", "f", ".env", "g.rs"].map(kind), [Kind::Image, Kind::Image, Kind::Audio, Kind::Video, Kind::Text, Kind::File, Kind::File, Kind::File]);
+        assert_eq!(
+            ["a.PNG", "x/b.heic", "c.wav", "d.mov", "e.json", "f", ".env", "g.rs"].map(kind),
+            [Kind::Image, Kind::Image, Kind::Audio, Kind::Video, Kind::Text, Kind::File, Kind::File, Kind::File]
+        );
         assert_eq!(["a.png", "b.heic", "c.svg", "d.webp"].map(decodable), [true, false, false, true]);
     }
 

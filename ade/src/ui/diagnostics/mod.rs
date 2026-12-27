@@ -22,5 +22,5 @@ pub use settings::settings_page;
 
 /// Settings → Diagnostics → Processes and traces. It scrolls by itself.
 pub fn details_page(window: &mut Window, cx: &mut App) -> AnyElement {
-    window.use_keyed_state("diagnostics-details", cx, |window, cx| page::DiagnosticsPage::new(window, cx)).into_any_element()
+    window.use_keyed_state("diagnostics-details", cx, page::DiagnosticsPage::new).into_any_element()
 }

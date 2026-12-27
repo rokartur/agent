@@ -6,7 +6,7 @@ use ade_core::bots::{Bot, BotState};
 use ade_host::bots::{BotChange, View};
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Role, SharedString, Stateful, Subscription, Window, div, px};
+use gpui_kit::{App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, PathBuilder, Role, SharedString, Stateful, Subscription, Window, canvas, div, point, px};
 
 use super::figure::Figure;
 use super::state::{Acts, bots};
@@ -279,10 +279,18 @@ pub fn dot(id: impl Into<ElementId>) -> Stateful<Div> {
     div().id(id).role(Role::Image).aria_label("Unread").flex_none().size(px(8.)).rounded_full().bg(gpui_kit::rgb(0x3d7dea))
 }
 
-/// What a bot wrote, or was told: Markdown, 22rem high at most.
+/// What a bot wrote, or was told: Markdown, 22rem high at most, in an entry of a list.
 pub fn written(id: impl Into<ElementId>, words: &str) -> Option<gpui_kit::AnyElement> {
-    let id = id.into();
-    (!words.trim().is_empty()).then(|| ScrollArea::plain(part(&id, "scroll"), ScrollbarAxis::Vertical).max_h(px(352.)).child(markdown(id, words)).into_any_element())
+    boxed(id.into(), words, Markdown::in_item)
+}
+
+/// The same outside a list.
+pub fn summary(id: impl Into<ElementId>, words: &str) -> Option<gpui_kit::AnyElement> {
+    boxed(id.into(), words, |words| words)
+}
+
+fn boxed(id: ElementId, words: &str, stands: fn(Markdown) -> Markdown) -> Option<gpui_kit::AnyElement> {
+    (!words.trim().is_empty()).then(|| ScrollArea::plain(part(&id, "scroll"), ScrollbarAxis::Vertical).max_h(px(352.)).child(stands(markdown(id, words))).into_any_element())
 }
 
 /// Markdown of a bot, whose links to a session lead there and whose others open in the browser.
@@ -334,23 +342,51 @@ pub fn icon_button(id: impl Into<ElementId>, name: &'static str, sign: &str, win
 /// `<details>`: closed until its summary is pressed.
 pub fn details(id: impl Into<ElementId>, summary: impl Into<SharedString>, gap: f32, window: &mut Window, cx: &mut App, content: impl FnOnce(&mut Window, &mut App) -> gpui_kit::AnyElement) -> Div {
     let (id, summary) = (id.into(), summary.into());
-    let open = window.use_keyed_state(crate::ui::kit::part(&id, "open"), cx, |_, _| false);
+    let open = open_state(&id, window, cx);
     let shown = *open.read(cx);
-    let sign = icon("chevron-right", 12.).when(shown, |sign| sign.rotate(gpui_kit::percentage(0.25)));
     let head = pressable(id, summary.clone(), radius::SM, window, cx)
         .aria_expanded(shown)
         .flex()
         .items_center()
-        .gap(px(4.))
         .on_click(move |_, _, cx| {
             open.update(cx, |open, cx| {
                 *open = !*open;
                 cx.notify();
             });
         })
-        .child(sign)
+        .child(disclosure(shown))
         .child(summary);
     div().flex().flex_col().gap(px(gap)).child(div().flex().child(head)).when(shown, |details| details.child(content(window, cx)))
+}
+
+fn open_state(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<bool> {
+    window.use_keyed_state(part(id, "open"), cx, |_, _| false)
+}
+
+/// Whether the `details` of that id, drawn in the same place, is open.
+pub fn is_unfolded(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> bool {
+    *open_state(&id.into(), window, cx).read(cx)
+}
+
+/// The browser's own triangle of a `summary` at 14 px, in the color of its words.
+fn disclosure(open: bool) -> impl IntoElement {
+    const SIDE: f32 = 9.24;
+    const TIP: f32 = 0.86 * SIDE;
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let at = |x: f32, y: f32| bounds.origin + point(px(x), px(y + 5.38));
+            let corners = if open { [at(0., 0.), at(SIDE, 0.), at(SIDE / 2., TIP)] } else { [at(0., 0.), at(TIP, SIDE / 2.), at(0., SIDE)] };
+            let mut path = PathBuilder::fill();
+            path.add_polygon(&corners, true);
+            if let Ok(path) = path.build() {
+                window.paint_path(path, window.text_style().color);
+            }
+        },
+    )
+    .flex_none()
+    .w(px(12.))
+    .h(px(20.))
 }
 
 /// A field with `value` in it.

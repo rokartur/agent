@@ -1,5 +1,5 @@
 // The commands behind the pull requests and issues page, Git actions, linked items and Settings → Source control &
-// issues (`ade/tauri/src/forge.rs`). Rust runs only its fixed programs, enforces every confirmation and keeps tokens
+// issues (`ade/host/src/forge.rs`). Rust runs only its fixed programs, enforces every confirmation and keeps tokens
 // off the page. The types mirror the Rust ones by hand; contract: plans/ade-t3-evidence/forge.md.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";

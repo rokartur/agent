@@ -113,9 +113,13 @@ impl LinkedList {
                         .on_click(cx.listener(move |list, _, _, cx| list.watch(number, on, cx))),
                 )
             })
-            .child(Button::new(SharedString::from(format!("unlink-{}-{number}", link.kind))).variant(Variant::Ghost).size_of(Size::Sm).label(tr("Unlink", cx)).name(format!("Unlink #{number}")).on_click(move |_, _, cx| {
-                data::set_linked(&session, kind, number, false, cx).detach();
-            }))
+            .child(
+                Button::new(SharedString::from(format!("unlink-{}-{number}", link.kind))).variant(Variant::Ghost).size_of(Size::Sm).label(tr("Unlink", cx)).name(format!("Unlink #{number}")).on_click(
+                    move |_, _, cx| {
+                        data::set_linked(&session, kind, number, false, cx).detach();
+                    },
+                ),
+            )
             .when(!note.is_empty(), |row| row.child(line(format!("note-{number}"), note.clone(), look.text_secondary).role(Role::Status).aria_label(format!("Watch of #{number}: {note}"))))
             .when_some(problem.cloned(), |row, problem| row.child(line(format!("problem-{number}"), problem.clone().into(), look.warning).role(Role::Alert).aria_label(problem)))
             .when(!link.error.is_empty(), |row| row.child(line(format!("error-{number}"), link.error.clone().into(), look.warning)))

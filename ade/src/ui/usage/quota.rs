@@ -126,10 +126,12 @@ fn block(cx: &App) -> Div {
     text(div(), 400, 14., 20.).flex().flex_col().gap(px(8.)).border_t_1().border_color(look(cx).border).py(px(8.))
 }
 
+type Run = Rc<dyn Fn(&mut App) -> Task<Result<(), String>>>;
+
 /// Spends one reset credit after a question. `run` answers what to say then, nothing for a text shown elsewhere.
 struct ResetAction {
     label: String,
-    run: Rc<dyn Fn(&mut App) -> Task<Result<(), String>>>,
+    run: Run,
     asking: bool,
     pending: bool,
     error: Option<String>,
@@ -195,18 +197,10 @@ pub struct Quotas {
 impl Quotas {
     pub fn new(cx: &mut Context<Quotas>) -> Quotas {
         let (sources, hubs) = (sources(cx), hubs(cx));
+        query::reopened(&sources, cx);
+        query::reopened(&hubs, cx);
         let _lists = [cx.observe(&sources, |this: &mut Quotas, _, cx| this.follow(cx)), cx.observe(&hubs, |this: &mut Quotas, _, cx| this.follow(cx))];
-        let mut this = Quotas {
-            sources,
-            reads: BTreeMap::new(),
-            hubs,
-            limits: BTreeMap::new(),
-            messages: BTreeMap::new(),
-            open: HashSet::new(),
-            resets: BTreeMap::new(),
-            watched: Vec::new(),
-            _lists,
-        };
+        let mut this = Quotas { sources, reads: BTreeMap::new(), hubs, limits: BTreeMap::new(), messages: BTreeMap::new(), open: HashSet::new(), resets: BTreeMap::new(), watched: Vec::new(), _lists };
         this.follow(cx);
         this
     }
@@ -413,7 +407,13 @@ fn card(window: &quota::QuotaWindow) -> CardLimit {
         _ => "",
     };
     let resets_at = window.resets_at.as_deref().and_then(moment).map_or(0, |at| (at / 1000).max(0) as u64);
-    CardLimit { id: window.id.clone(), label: window.label.clone(), weekly: window.kind == "weekly", scoped: false, window: UsageLimitWindow { window: length.into(), used: window.used_percent, resets_at } }
+    CardLimit {
+        id: window.id.clone(),
+        label: window.label.clone(),
+        weekly: window.kind == "weekly",
+        scoped: false,
+        window: UsageLimitWindow { window: length.into(), used: window.used_percent, resets_at },
+    }
 }
 
 impl Render for ThreadQuota {
@@ -464,7 +464,15 @@ impl UsageProviders {
         UsageProviders { sources, hubs, source: None, hub: None, changing: false, error: None, changing_hub: false, hub_error: None, _lists }
     }
 
-    fn form(&self, url: String, fixed: bool, placeholder: &'static str, submit: fn(&mut UsageProviders, &mut Window, &mut Context<UsageProviders>), window: &mut Window, cx: &mut Context<Self>) -> SourceForm {
+    fn form(
+        &self,
+        url: String,
+        fixed: bool,
+        placeholder: &'static str,
+        submit: fn(&mut UsageProviders, &mut Window, &mut Context<UsageProviders>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> SourceForm {
         let address = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(url));
         let secret = cx.new(|cx| InputState::new(window, cx).masked(true));
         let mut listen = |field: &Entity<InputState>| {
@@ -927,7 +935,7 @@ impl UsageCredits {
 impl Render for UsageCredits {
     fn render(&mut self, _: &mut Window, cx: &mut Context<UsageCredits>) -> impl IntoElement {
         let Some((allowed, listed)) = self.listed(cx) else { return div().into_any_element() };
-        let codex = allowed.contains(&UsageAgent::Codex).then(|| listed.codex.clone()).unwrap_or_default();
+        let codex = if allowed.contains(&UsageAgent::Codex) { listed.codex.clone() } else { Default::default() };
         let codex: Vec<_> = codex.into_iter().enumerate().map(|(at, name)| div().id(("codex", at)).child(self.plan("codex", name, cx))).collect();
         let claude = (allowed.contains(&UsageAgent::Claude) && listed.claude).then(|| self.claude(listed.configured, cx));
         let title = tr("Plan and reset credits", cx);

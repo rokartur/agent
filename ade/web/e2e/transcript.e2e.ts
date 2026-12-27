@@ -10,7 +10,7 @@ import { memoryClipboard } from "./desktop-fixtures";
 import type { Page as NativePage } from "./gpui/page";
 import { fakeTools, removeFakeTools } from "./media-fixtures";
 import { expect, invoke, newHome, readSession, seedIndex, seedSession, test } from "./app";
-import { dragOver, hues, pageCalled, roundOf, sizeOf, toTop, wordIn } from "./reading";
+import { caretTo, dragOver, hues, pageCalled, roundOf, sizeOf, toEnd, toTop, wordIn } from "./reading";
 
 const session = (cwd: string, id: string, updated: number) => ({
   id,
@@ -101,11 +101,13 @@ test("a reply draws code, a table, details and diagrams; dollars stay text with 
   const line = reply.getByText("const answer = 42;").first();
   await toTop(app.page.getByTestId("chat"));
   await expect.poll(async () => (await hues(line)).size).toBeGreaterThan(1);
-  const height = async () => (await line.boundingBox())!.height;
-  await expect.poll(height).toBeGreaterThan(30);
+  // The native tree has each row of a wrapped line on its own.
+  const further = reply.getByText(/^wide wide/);
+  await expect.poll(() => further.count()).toBeGreaterThan(1);
   await reply.getByRole("button", { name: "Wrap lines" }).click();
   await expect(reply.getByRole("button", { name: "Wrap lines" })).toHaveAttribute("aria-pressed", "false");
-  await expect.poll(height).toBeLessThan(30);
+  await expect(further).toHaveCount(0);
+  await expect(line).toHaveText(CODE);
   await reply.getByRole("button", { name: "Copy code" }).first().click();
   await expect.poll(() => app.page.evaluate(() => navigator.clipboard.readText())).toBe(CODE);
   await expect(reply.getByRole("button", { name: "Copy table" })).toBeAttached();
@@ -521,6 +523,8 @@ test("the first prompt of a new thread stays under the top while its reply strea
   // No records: the prompt is the first the view sees, as in T3 Code's stream and stream-finished references.
   seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent() }]);
   const app = await launch(home, SLOW_REPLY);
+  // The clock counts only where the system does not ask for less motion.
+  await app.page.emulateMedia({ reducedMotion: "no-preference" });
   const chat = app.page.getByTestId("chat");
   const thread = chat.getByRole("log", { name: "Thread" });
   const at = place(thread);
@@ -920,6 +924,8 @@ test("CHAT-45: a change from whole turns to paragraphs takes effect on the next 
   const home = newHome();
   seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent() }]);
   const app = await launch(home, { ADE_FAKE_CHUNKS: "100", ADE_FAKE_RATE: "20" });
+  // The clock counts only where the system does not ask for less motion.
+  await app.page.emulateMedia({ reducedMotion: "no-preference" });
   const chat = app.page.getByTestId("chat");
   const thread = chat.getByRole("log", { name: "Thread" });
   const input = chat.getByRole("textbox", { name: "Message" });
@@ -1060,7 +1066,7 @@ test("UI-01 UI-02 UI-03 render assistant blocks, stack narrow rows and keep inva
       }),
     );
   const size = await sizeOf(page);
-  for (const width of [size.width, 330]) {
+  for (const width of [1640, 330]) {
     await page.setViewportSize({ ...size, width });
     await expect.poll(async () => new Set((await parts()).map(({ y }) => y)).size).toBe(width === 330 ? 2 : 1);
     const [a, b] = await parts();
@@ -1077,6 +1083,8 @@ test("UI-01 UI-02 UI-03 render assistant blocks, stack narrow rows and keep inva
     await expect(plot.locator(shape).first()).toBeVisible();
     await expect(plot.locator("th").nth(1)).toHaveText("Requests");
   }
+  // A block far out of view is not built.
+  await toEnd(chat);
   await expect(chat.getByRole("button", { name: "Copy code", exact: true })).toHaveCount(4);
   for (const error of [
     "unknown node",

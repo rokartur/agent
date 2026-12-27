@@ -214,8 +214,12 @@ export class Mouse {
 
   constructor(private readonly page: Page) {}
 
+  private names(more: string[] = []) {
+    return [...new Set([...this.page.keyboard.mods, ...more.map((one) => MODIFIERS[one.toLowerCase()])])];
+  }
+
   private mods(more: string[] = []) {
-    const mods = [...new Set([...this.page.keyboard.mods, ...more.map((one) => MODIFIERS[one.toLowerCase()])])];
+    const mods = this.names(more);
     return mods.length ? ` mods=${mods.join(",")}` : "";
   }
 
@@ -257,8 +261,13 @@ export class Mouse {
 
   async click(x: number, y: number, options: Click = {}, on?: { id?: unknown; box: unknown }) {
     this.at = { x, y };
-    const count = options.clickCount ? ` count=${options.clickCount}` : "";
-    await this.page.input(`click ${x} ${y} ${options.button ?? "left"}${count}${this.mods(options.modifiers)}`, on);
+    const rest = `${x} ${y} ${options.button ?? "left"}${this.mods(options.modifiers)}`;
+    if ((options.clickCount ?? 1) < 2) return void (await this.page.input(`click ${rest}`, on));
+    // Each press on its own, as Playwright sent them: the app draws what the first click opened before the second comes.
+    await this.page.input(`move ${x} ${y}`, on);
+    const held = this.names(options.modifiers);
+    for (let count = 1; count <= options.clickCount!; count++)
+      for (const down of [true, false]) await this.page.request("press", { at: [x, y], button: options.button, held, count, down });
   }
 
   async dblclick(x: number, y: number) {
@@ -342,7 +351,7 @@ abstract class Queries {
     return this.from(
       (scope) =>
         [...scope.within()].filter(
-          (node) => node.raw.placeholder !== undefined && matches(node.raw.placeholder, text, options.exact),
+          (node) => node.placeholder !== undefined && matches(node.placeholder, text, options.exact),
         ),
       `getByPlaceholder(${String(text)})`,
     );
@@ -787,7 +796,9 @@ export class Locator extends Queries {
       if (init.isComposing && (init.key ?? "").length > 1) return;
       const held = [init.ctrlKey && "ctrl", init.altKey && "alt", init.shiftKey && "shift", init.metaKey && "cmd"];
       const key = [...held.filter(Boolean), keystroke(init.code ?? init.key ?? "")].join("-");
-      return this.owner.request("key", { key, up: type === "keyup", held: !!init.repeat, composing: !!init.isComposing });
+      const typed = init.code && init.key?.length === 1 ? { typed: init.key } : {};
+      const how = { up: type === "keyup", held: !!init.repeat, composing: !!init.isComposing };
+      return this.owner.request("key", { key, ...how, ...typed });
     }
     throw new Unsupported(`${this.what}.dispatchEvent(${type}): the app has no DOM events`);
   }
@@ -973,7 +984,9 @@ export class Page extends Queries {
     await this.locator(selector).waitFor(options);
   }
 
-  async bringToFront() {}
+  async bringToFront() {
+    await this.request("raise");
+  }
 
   /** The main window's view starts anew, from what the app stored. */
   async reload() {

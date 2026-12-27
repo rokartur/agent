@@ -451,7 +451,7 @@ fn main() {
         }
     };
     let result = if options.serve {
-        home().and_then(|home| serve::redirect_output(&home)).and_then(|()| run(options))
+        home().and_then(|home| serve::redirect_output(&home)).and_then(|()| run_to_end(options))
     } else if options.login {
         let login = vec!["/login".to_string()];
         parse_args(login.clone()).and_then(|options| open_session(&options, &login))
@@ -460,7 +460,7 @@ fn main() {
     } else if !(options.acp || options.headless || options.print || options.json) && std::io::stdout().is_terminal() {
         open_session(&options, &args)
     } else {
-        run(options)
+        run_to_end(options)
     };
     #[cfg(unix)]
     tools::shell_snapshot::cleanup();
@@ -468,6 +468,13 @@ fn main() {
         eprintln!("error: {message}");
         std::process::exit(1);
     }
+}
+
+/// `run`, then the token refresh its background model list may still be in.
+fn run_to_end(options: Options) -> Result<(), String> {
+    let result = run(options);
+    api::accounts::finish_refresh(&home()?);
+    result
 }
 
 fn parse_args(args: Vec<String>) -> Result<Options, String> {
@@ -975,6 +982,7 @@ fn run(options: Options) -> Result<(), String> {
 fn reload_server(mut command: std::process::Command) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     tools::shell_snapshot::cleanup();
+    api::accounts::finish_refresh(&home()?);
     Err(format!("Cannot restart the session server: {}", command.exec()))
 }
 
@@ -1000,6 +1008,9 @@ fn clean_up_on_signal() {
     }
     if std::io::stdout().is_terminal() {
         tui::leave(&mut std::io::stdout());
+    }
+    if let Ok(home) = home() {
+        api::accounts::finish_refresh(&home);
     }
 }
 

@@ -94,6 +94,7 @@ test("a key the menu bar shows runs its command once, and none when the file edi
     await page.keyboard.press("Enter");
     const files = page.getByTestId("files");
     await files.locator(".cm-line").first().getByText("one").dblclick();
+    await expect(files.locator(".cm-selectionBackground")).toHaveCount(1);
     ax("key", D, "cmd");
     await expect(files.locator(".cm-selectionBackground")).toHaveCount(2);
     await settled(0.5);

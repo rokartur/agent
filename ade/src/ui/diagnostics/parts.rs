@@ -10,7 +10,10 @@ use std::time::Duration;
 use ade_host::diagnostics::ProcessSignal;
 use gpui_kit::base::{self, Placement, ScrollbarAxis};
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, ClipboardItem, Context, Div, ElementId, Hsla, Role, ScrollHandle, SharedString, Stateful, Task, Transformation, Window, div, percentage, px, relative};
+use gpui_kit::{
+    Animation, AnimationExt as _, AnyElement, App, ClipboardItem, Context, Div, ElementId, Hsla, Role, ScrollHandle, SharedString, Stateful, Task, Transformation, Window, div, percentage, px,
+    relative,
+};
 
 use super::model::{self, RelativeTime, Tone, around_value, next_relative_change, relative_time};
 use crate::i18n::{tr, tr_with};
@@ -315,16 +318,43 @@ impl RenderOnce for Table {
             let column = &self.columns[at];
             let start = if at == 0 { room.inset } else { column.padding.unwrap_or(between) };
             let end = match column.padding {
-                _ if at != last => if at == 0 { 16. } else { between },
-                Some(narrow) => if room.sm { 16. } else { narrow },
+                _ if at != last => {
+                    if at == 0 {
+                        16.
+                    } else {
+                        between
+                    }
+                }
+                Some(narrow) => {
+                    if room.sm {
+                        16.
+                    } else {
+                        narrow
+                    }
+                }
                 None if open => room.inset,
-                None => if room.sm { 20. } else { 12. },
+                None => {
+                    if room.sm {
+                        20.
+                    } else {
+                        12.
+                    }
+                }
             };
             (start, end)
         };
         let cell = |at: usize, top: f32| {
             let (start, end) = padding(at);
-            div().id(at).role(Role::Cell).flex_none().w(relative(self.columns[at].width / 100.)).min_w_0().pl(px(start)).pr(px(end)).py(px(top)).when(self.columns[at].right, |cell| cell.flex().justify_end())
+            div()
+                .id(at)
+                .role(Role::Cell)
+                .flex_none()
+                .w(relative(self.columns[at].width / 100.))
+                .min_w_0()
+                .pl(px(start))
+                .pr(px(end))
+                .py(px(top))
+                .when(self.columns[at].right, |cell| cell.flex().justify_end())
         };
         let line = fade(look.border, if open { 0.6 } else { 0.5 });
         let (head, dim, high) = match self.kind {
@@ -332,7 +362,11 @@ impl RenderOnce for Table {
             Kind::Dense => (small(700), 0.7, 16. + 16. + 1.),
             Kind::Open => (small(700), 0.7, 16. + 20. + 1.),
         };
-        let titles = self.columns.iter().enumerate().map(|(at, column)| cell(at, if open { 10. } else { 8. }).role(Role::ColumnHeader).aria_label(tr(column.title, cx)).whitespace_nowrap().child(caps(tr(column.title, cx))));
+        let titles = self
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(at, column)| cell(at, if open { 10. } else { 8. }).role(Role::ColumnHeader).aria_label(tr(column.title, cx)).whitespace_nowrap().child(caps(tr(column.title, cx))));
         let head = head.id("head").role(Role::Row).flex().w_full().h(px(high)).border_b_1().border_color(fade(look.border, 0.6)).text_color(fade(look.text_muted, dim)).children(titles);
         let count = self.rows.len();
         let (over, hovers) = (self.hover.map(|share| fade(look.surface_muted, share)), self.hover.is_some());
@@ -413,8 +447,10 @@ pub fn expandable(id: impl Into<ElementId>, words: SharedString, lines: usize, e
     div().flex().flex_col().items_start().min_w_0().w_full().text_color(look(cx).text_muted).child(words).children(button).into_any_element()
 }
 
+type Send = Rc<dyn Fn(ProcessSignal, &mut Window, &mut App)>;
+
 /// The two signals a process the app started can be sent.
-pub fn signal_actions(id: impl Into<ElementId>, disabled: bool, send: Rc<dyn Fn(ProcessSignal, &mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn signal_actions(id: impl Into<ElementId>, disabled: bool, send: Send, window: &mut Window, cx: &mut App) -> AnyElement {
     let id = id.into();
     let buttons = [(ProcessSignal::Sigint, "INT", "interrupt"), (ProcessSignal::Sigkill, "KILL", "kill")].map(|(signal, short, name)| {
         let label = tr_with("Send {signal}", &[("signal", &signal.name())], cx);

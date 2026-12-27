@@ -232,7 +232,10 @@ fn controls(kept: &Entity<Maintenance>, options: Options, window: &mut Window, c
     let busy = kept.read(cx).saving || kept.read(cx).running;
     let label = tr("Provider update checks", cx);
     let flip = kept.clone();
-    let switch = Switch::new("provider-checks", options.checks).name(label.clone()).disabled(options.locked || busy).on_change(move |on, _, cx| flip.update(cx, |kept, cx| kept.save(|request| request["checks"] = json!(on), cx)));
+    let switch = Switch::new("provider-checks", options.checks)
+        .name(label.clone())
+        .disabled(options.locked || busy)
+        .on_change(move |on, _, cx| flip.update(cx, |kept, cx| kept.save(|request| request["checks"] = json!(on), cx)));
     let problem = kept.read(cx).problem.clone();
     let problem = (!problem.is_empty()).then(|| div().id("maintenance-problem").role(Role::Alert).aria_label(problem.clone()).child(policy::linked("maintenance-problem-text", problem, cx)));
     let mut lines = vec![line(label, switch).into_any_element(), hint("Turning checks off also stops model catalog refreshes and automatic CLI updates.", cx).into_any_element()];
@@ -329,7 +332,12 @@ fn opened(kept: &Entity<Maintenance>, options: Options, window: &mut Window, cx:
         }
     };
     let check = kept.clone();
-    let check = Button::new("check-updates").variant(Variant::Secondary).size_of(Size::Sm).label(tr("Check for CLI updates", cx)).disabled(disabled || asked.is_some()).on_click(move |_, _, cx| check.update(cx, |kept, cx| kept.run(None, cx)));
+    let check = Button::new("check-updates")
+        .variant(Variant::Secondary)
+        .size_of(Size::Sm)
+        .label(tr("Check for CLI updates", cx))
+        .disabled(disabled || asked.is_some())
+        .on_click(move |_, _, cx| check.update(cx, |kept, cx| kept.run(None, cx)));
     let all = (!available.is_empty()).then(|| Button::new("update-all").size_of(Size::Sm).label(tr("Update all", cx)).disabled(disabled || asked.is_some()).on_click(asks(kept, available)));
     lines.push(div().flex().flex_wrap().gap(px(8.)).child(check).children(all).into_any_element());
     let status = |id: &'static str, words: &str, cx: &App| div().id(id).role(Role::Status).child(tr(words, cx)).into_any_element();
@@ -345,7 +353,13 @@ fn opened(kept: &Entity<Maintenance>, options: Options, window: &mut Window, cx:
         let state = match &row.error {
             Some(error) => div().id(("release-error", at)).role(Role::Alert).child(error.clone()).into_any_element(),
             None if row.updated => div().id(("updated", at)).role(Role::Status).child(tr("Updated", cx)).into_any_element(),
-            None => Button::new(("update", at)).size_of(Size::Sm).variant(Variant::Secondary).label(tr("Update now", cx)).disabled(disabled || asked.is_some()).on_click(asks(kept, vec![row.clone()])).into_any_element(),
+            None => Button::new(("update", at))
+                .size_of(Size::Sm)
+                .variant(Variant::Secondary)
+                .label(tr("Update now", cx))
+                .disabled(disabled || asked.is_some())
+                .on_click(asks(kept, vec![row.clone()]))
+                .into_any_element(),
         };
         lines.push(div().flex().flex_wrap().items_center().gap(px(8.)).child(words).child(state).into_any_element());
     }

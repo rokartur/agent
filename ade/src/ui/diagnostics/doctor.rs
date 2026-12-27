@@ -41,6 +41,7 @@ pub struct Doctor {
 impl Doctor {
     pub fn new(cx: &mut Context<Doctor>) -> Doctor {
         let report = query::query(REPORT, |app: AppHandle| async move { doctor_inspect(app.state()).await }, cx);
+        query::reopened(&report, cx);
         let copied = cx.new(|_| Copied::default());
         let _changes = [query::watch(&report, cx), cx.observe(&copied, |_, _, cx| cx.notify())];
         Doctor { report, outcome: None, repair_error: "".into(), accounts: None, accounts_error: "".into(), accounts_running: false, provider: ALL_PROVIDERS.into(), copied, _changes }
@@ -152,7 +153,7 @@ impl Doctor {
         let row = |at: usize, repair: &Repair, cx: &App| {
             let lines = description_lines(&repair.description).into_iter().map(|line| div().child(line.to_string()));
             let recommended = repair.recommended.then(|| state_badge(("recommended", at), tr("Recommended", cx), Tone::Info));
-            Row::new(("repair", at), repair.title.clone()).badge(recommended).description(div().children(lines))
+            Row::new(("repair", at), repair.title.clone()).badge(recommended).described(div().children(lines))
         };
         let (here, closed) = repair_groups(report);
         let doctor = cx.weak_entity();

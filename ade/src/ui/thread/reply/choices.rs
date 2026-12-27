@@ -17,7 +17,7 @@ use super::parts::{Desk, Rows, alert, choice, copy, inner, mono, opens, pane, pl
 use super::tasks::Tasks;
 use super::{Page, Panel, WIDTH};
 use crate::look::look;
-use crate::ui::keys::composing;
+use crate::ui::keys::{self, composing};
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::overlay::Reason;
 use crate::ui::kit::search_field::SearchField;
@@ -132,7 +132,7 @@ impl Choices {
         self.tasks = match self.tasks.take() {
             _ if !self.nature.tasks => None,
             Some(tasks) => {
-                tasks.update(cx, |tasks, cx| tasks.renew(reply.clone(), window, cx));
+                tasks.update(cx, |tasks, cx| tasks.renew(reply.clone(), cx));
                 Some(tasks)
             }
             None => Some(cx.new(|cx| Tasks::new(self.desk.clone(), reply.clone(), self.panel.scope.clone(), window, cx))),
@@ -154,7 +154,11 @@ impl Choices {
         let shown: Vec<Row> = self.all.iter().filter(ticked).filter(found).cloned().collect();
         let same = shown.iter().map(|row| &row.command).eq(self.shown.iter().map(|row| &row.command));
         self.shown = Rc::new(shown);
-        if same { self.rows.redraw() } else { self.rows.reset(self.shown.len(), cx) }
+        if same {
+            self.rows.redraw()
+        } else {
+            self.rows.reset(self.shown.len(), cx)
+        }
         cx.notify();
     }
 
@@ -164,7 +168,9 @@ impl Choices {
             return;
         }
         let command = &self.panel.command;
-        if self.nature.shell {
+        if let Some(tasks) = &self.tasks {
+            tasks.update(cx, |tasks, cx| tasks.settle(window, cx));
+        } else if self.nature.shell {
             self.words.1.scroll_to_bottom();
             self.words.0.focus(window, cx);
         } else if self.nature.diff {
@@ -293,7 +299,11 @@ impl Choices {
             return true;
         }
         let modifiers = event.keystroke.modifiers;
-        if !modifiers.alt && !modifiers.control && !modifiers.platform && ["enter", "y"].contains(&key) { self.desk.run(trust, window, cx) } else { self.distrust(window, cx) }
+        if !modifiers.alt && !modifiers.control && !modifiers.platform && ["enter", "y"].contains(&key) {
+            self.desk.run(trust, window, cx)
+        } else {
+            self.distrust(window, cx)
+        }
         true
     }
 
@@ -577,11 +587,17 @@ impl Render for Choices {
         });
         let list = (!special && !nature.importing && !self.all.is_empty()).then(|| self.list("choices", "Choices", pending, window, cx));
         let text = reply.copy.clone().unwrap_or_else(|| reply.text.clone());
-        let copies = small("copy", Variant::Secondary, if self.copied { "Copied" } else { "Copy" }, pending, cx.listener(move |this, _, _, cx| {
-            copy(text.clone(), cx);
-            this.copied = true;
-            cx.notify();
-        }));
+        let copies = small(
+            "copy",
+            Variant::Secondary,
+            if self.copied { "Copied" } else { "Copy" },
+            pending,
+            cx.listener(move |this, _, _, cx| {
+                copy(text.clone(), cx);
+                this.copied = true;
+                cx.notify();
+            }),
+        );
         let done = small("done", Variant::Primary, "Done", false, cx.listener(|this, _, window, cx| this.desk.close(window, cx)));
         div()
             .id("reply-controls")
@@ -592,12 +608,12 @@ impl Render for Choices {
             .gap(px(12.))
             .max_h(window.viewport_size().height * 0.72)
             .capture_action(cx.listener(|this, _: &field::MoveDown, window, cx| {
-                if this.search_key("down", false, window, cx) {
+                if this.search_key("down", keys::held(cx), window, cx) {
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &field::Enter, window, cx| {
-                if this.search_key("enter", false, window, cx) {
+                if this.search_key("enter", keys::held(cx), window, cx) {
                     cx.stop_propagation();
                 }
             }))

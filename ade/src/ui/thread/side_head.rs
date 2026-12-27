@@ -128,8 +128,16 @@ impl SideHead {
         self.conversation.read(cx).id.clone()
     }
 
+    /// The lane goes once the store has answered: a side chat nobody wrote in is deleted with it.
     fn close(&self, window: &mut Window, cx: &mut Context<SideHead>) {
-        nav::go(Go::CloseSide { session: self.id(cx), parent: self.parent.clone() }, window, cx);
+        let (session, parent) = (self.id(cx), self.parent.clone());
+        let closed = side::close(session.clone(), cx);
+        window
+            .spawn(cx, async move |cx| {
+                closed.await;
+                let _ = cx.update(|window, cx| nav::go(Go::CloseSide { session, parent }, window, cx));
+            })
+            .detach();
     }
 
     /// Asked again at the click: the answer shown may be from before the side chat's last message.
@@ -165,7 +173,8 @@ impl Render for SideHead {
             _ => None,
         };
         let button = |id: &'static str, label: &'static str, glyph: &str, cx: &App| square(id, i18n::tr(label, cx), glyph, 24., 14., cx);
-        let add = bare_square("add", i18n::tr("Add to chat", cx), "plus", 24., 14., cx).when(reason.is_some(), |add| add.opacity(0.5));
+        let add = bare_square("add", i18n::tr("Add to chat", cx), "plus", 24., 14., cx)
+            .when(reason.is_some(), |add| add.opacity(0.5).data("aria-disabled", "true").a11y_synthetic_children(|node| node.parent_node().set_disabled()));
         let ready = reason.is_none();
         let add = add.on_click(cx.listener(move |this, _, window, cx| {
             if ready {
@@ -194,13 +203,6 @@ impl Render for SideHead {
             .items_start()
             .child(text(div(), 500, 14., 20.).max_w_full().truncate().child(shown))
             .children(context.map(|context| context_link(&context, self.panel, cx)));
-        head.role(Role::Banner)
-            .aria_label(SIDE_CHAT)
-            .child(div().flex_none().text_color(muted).child(icon("message-circle", 14.)))
-            .child(names)
-            .child(add)
-            .children(main)
-            .child(delete)
-            .children(close)
+        head.role(Role::Banner).aria_label(SIDE_CHAT).child(div().flex_none().text_color(muted).child(icon("message-circle", 14.))).child(names).child(add).children(main).child(delete).children(close)
     }
 }

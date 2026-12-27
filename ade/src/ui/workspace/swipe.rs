@@ -9,6 +9,7 @@ use gpui_kit::{Animation, AnimationExt as _, Context, DispatchPhase, Pixels, Pla
 use super::Workspace;
 use crate::look::look;
 use crate::ui::icons::icon;
+use crate::ui::kit::dialog;
 
 /// How far the fingers go before letting go of them goes back.
 const THRESHOLD: f32 = 120.;
@@ -155,7 +156,7 @@ impl Workspace {
 
     fn swiped(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ScrollDelta::Pixels(delta) = event.delta else { return };
-        if event.modifiers.control || event.modifiers.shift {
+        if event.modifiers.control || event.modifiers.shift || dialog::any_open(window, cx) {
             return self.swipe.ignore();
         }
         let was = (self.swipe.phase, self.swipe.distance);

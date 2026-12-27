@@ -1,4 +1,4 @@
-// The tabs agents open in the browser they share with the user: ade/tauri/src/browser/automation.rs drives them, the
+// The tabs agents open in the browser they share with the user: ade/host/src/browser/automation.rs drives them, the
 // window shows them as tabs of its dock or in the floating preview, and records them when an agent asks.
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";

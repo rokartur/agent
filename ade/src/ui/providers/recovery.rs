@@ -49,10 +49,12 @@ pub fn settings(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         });
         Row::new(title).id(id).managed(now.locked).description(tr(words, cx)).control(switch)
     };
-    let snooze = row("snooze-limited-threads", "snoozeLimitedThreads", "Snooze until limits reset", "Move limited threads to Snoozed when the agent reports a reset time.", now.snooze_limited_threads, cx);
+    let snooze =
+        row("snooze-limited-threads", "snoozeLimitedThreads", "Snooze until limits reset", "Move limited threads to Snoozed when the agent reports a reset time.", now.snooze_limited_threads, cx);
     let words = "Retry a failed message only if the previous attempt made no changes. Without a reset time, wait 2, 5 and 15 minutes between attempts, then stop.";
     let resume = row("auto-resume-limited-threads", "autoResumeLimitedThreads", "Resume after usage limits", words, now.auto_resume_limited_threads, cx);
-    let section = Section::new(tr("Usage limits", cx)).description(tr("Applies to local sessions on this device. Scheduled retries end when the app quits.", cx)).child(Group::new().child(snooze).child(resume));
+    let section =
+        Section::new(tr("Usage limits", cx)).description(tr("Applies to local sessions on this device. Scheduled retries end when the app quits.", cx)).child(Group::new().child(snooze).child(resume));
     Some(section.children((!error.is_empty()).then(|| alert(error))).into_any_element())
 }
 
@@ -78,7 +80,14 @@ pub fn due(id: &str, seq: u64, cx: &mut App) -> bool {
 
 fn recovery_of(id: &str, seq: u64, cx: &mut App) -> query::Held<Status> {
     let asked = id.to_string();
-    query::query(format!("{RECOVERY}{id}/{seq}"), move |app| { let asked = asked.clone(); async move { read(session_limit_recovery(app, asked, seq, "status".into()).await?) } }, cx)
+    query::query(
+        format!("{RECOVERY}{id}/{seq}"),
+        move |app| {
+            let asked = asked.clone();
+            async move { read(session_limit_recovery(app, asked, seq, "status".into()).await?) }
+        },
+        cx,
+    )
 }
 
 /// The ways out of the limit that the session `id` met at `seq`; nothing while a turn runs.
@@ -112,7 +121,11 @@ pub fn recovery(id: &str, seq: u64, running: bool, window: &mut Window, cx: &mut
         })
     };
     let free = reason.is_none();
-    let says = if due > 0 { Some(status(format!("Retry {attempt} of 3 scheduled for {}. Keep the app open.", moment(due))).into_any_element()) } else { reason.map(|reason| div().child(reason).into_any_element()) };
+    let says = if due > 0 {
+        Some(status(format!("Retry {attempt} of 3 scheduled for {}. Keep the app open.", moment(due))).into_any_element())
+    } else {
+        reason.map(|reason| div().child(reason).into_any_element())
+    };
     let buttons = div()
         .flex()
         .flex_wrap()

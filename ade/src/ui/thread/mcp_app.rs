@@ -45,7 +45,8 @@ pub struct McpApp {
 /// The origins an app declares in `_meta.ui.csp`, without any that would widen the policy or reach private hosts.
 pub fn read_csp(value: &Value) -> Option<McpAppCsp> {
     let read = |key: &str| value[key].as_array().map(|domains| domains.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default();
-    let csp = McpAppCsp { connect_domains: read("connectDomains"), resource_domains: read("resourceDomains"), frame_domains: read("frameDomains"), base_uri_domains: read("baseUriDomains") }.filtered();
+    let csp =
+        McpAppCsp { connect_domains: read("connectDomains"), resource_domains: read("resourceDomains"), frame_domains: read("frameDomains"), base_uri_domains: read("baseUriDomains") }.filtered();
     (csp != McpAppCsp::default()).then_some(csp)
 }
 
@@ -320,7 +321,10 @@ mod tests {
             "baseUriDomains": [],
         }))
         .unwrap();
-        assert_eq!(csp_json(&csp), json!({"connectDomains": ["https://api.weather.example", "wss://live.weather.example:8443", "https://*.tiles.example.com"], "resourceDomains": ["https://cdn.example.org"]}));
+        assert_eq!(
+            csp_json(&csp),
+            json!({"connectDomains": ["https://api.weather.example", "wss://live.weather.example:8443", "https://*.tiles.example.com"], "resourceDomains": ["https://cdn.example.org"]})
+        );
         assert_eq!(read_csp(&json!({"connectDomains": ["http://localhost"]})), None);
         assert_eq!(read_csp(&Value::Null), None);
         let many: Vec<String> = (0..40).map(|ix| format!("https://h{ix}.example.com")).collect();
@@ -368,7 +372,12 @@ mod tests {
 
     #[test]
     fn a_title_names_the_server_and_the_tool() {
-        for (title, server, tool) in [("mcp__weather__get_forecast", "weather", "get_forecast"), ("mcp__claude_ai_Notion__search {\"q\":1}", "claude_ai_Notion", "search"), ("Forecast", "Forecast", "Forecast"), ("", "app", "app")] {
+        for (title, server, tool) in [
+            ("mcp__weather__get_forecast", "weather", "get_forecast"),
+            ("mcp__claude_ai_Notion__search {\"q\":1}", "claude_ai_Notion", "search"),
+            ("Forecast", "Forecast", "Forecast"),
+            ("", "app", "app"),
+        ] {
             assert_eq!(tool_names(title), (server.to_string(), tool.to_string()));
         }
     }
@@ -376,7 +385,8 @@ mod tests {
     #[test]
     fn a_call_shows_the_app_it_returned_with_its_input_and_result() {
         let output = json!({"content": [{"type": "text", "text": "sunny"}], "structuredContent": {"celsius": 3}, "_meta": null});
-        let apps = apps_of_call(&call(json!({"id": "t1", "title": "mcp__weather__get_forecast", "status": "completed", "input": {"city": "Kraków"}, "content": [block(forecast())], "output": output})));
+        let apps =
+            apps_of_call(&call(json!({"id": "t1", "title": "mcp__weather__get_forecast", "status": "completed", "input": {"city": "Kraków"}, "content": [block(forecast())], "output": output})));
         let expected = McpApp {
             key: "t1:ui://weather/forecast".into(),
             uri: "ui://weather/forecast".into(),
@@ -411,7 +421,11 @@ mod tests {
 
     #[test]
     fn a_running_call_has_no_result_and_text_becomes_a_block() {
-        let shown = |status: &str, output: Value| apps_of_call(&call(json!({"id": "t2", "title": "Forecast", "status": status, "input": {}, "content": [block(forecast()), {"type": "content", "content": {"type": "text", "text": "sunny"}}], "output": output})));
+        let shown = |status: &str, output: Value| {
+            apps_of_call(&call(
+                json!({"id": "t2", "title": "Forecast", "status": status, "input": {}, "content": [block(forecast()), {"type": "content", "content": {"type": "text", "text": "sunny"}}], "output": output}),
+            ))
+        };
         assert_eq!(shown("in_progress", Value::Null)[0].result, None);
         assert_eq!(shown("completed", "sunny".into())[0].result, Some(json!({"content": [{"type": "text", "text": "sunny"}]})));
         assert_eq!(shown("failed", Value::Null)[0].result, Some(json!({"content": [{"type": "text", "text": "sunny"}], "isError": true})));
@@ -433,7 +447,18 @@ mod tests {
 
     #[test]
     fn the_theme_gets_the_standard_names() {
-        let theme = |name: &str| Some(match name { "--background" => "#111", "--foreground" => "#eee", "--font-mono" => "JetBrains Mono", "--accent" => "", _ => return None }.to_string());
+        let theme = |name: &str| {
+            Some(
+                match name {
+                    "--background" => "#111",
+                    "--foreground" => "#eee",
+                    "--font-mono" => "JetBrains Mono",
+                    "--accent" => "",
+                    _ => return None,
+                }
+                .to_string(),
+            )
+        };
         assert_eq!(
             style_variables(theme),
             json!({"--color-background-primary": "#111", "--color-background-inverse": "#eee", "--color-text-primary": "#eee", "--color-text-inverse": "#111", "--font-mono": "JetBrains Mono"}),

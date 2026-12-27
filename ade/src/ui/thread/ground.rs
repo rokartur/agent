@@ -67,15 +67,23 @@ pub enum Said {
     /// `/rewind`: which prompt?
     Rewind,
     /// Leaves the session running, or ends it with `stop`.
-    Leave { stop: bool },
+    Leave {
+        stop: bool,
+    },
     /// What a command answered, for this tab alone.
-    Answer { command: SharedString, text: SharedString },
+    Answer {
+        command: SharedString,
+        text: SharedString,
+    },
     /// Starts the agent again, as after it was installed.
     Retry,
     /// Shows the reply a quote in the draft came from.
     Reveal(i64),
     /// A link or a file named in the draft.
-    Open { url: String, modified: bool },
+    Open {
+        url: String,
+        modified: bool,
+    },
     Notice(SharedString),
     /// Another agent took over: the transcript is read again.
     Reload,

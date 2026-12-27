@@ -2,6 +2,7 @@
 # Builds the trunk of the port whenever it moved, runs all of its unit tests and keeps what bench.sh wait and e2e.sh take:
 # /tmp/ade-gpui-train/{built,tests.log} on this Mac, ~/offload.noindex/ade-gpui-runs/trunk-<commit> on the Studio.
 set -uo pipefail
+. "$(dirname "$0")/alive.sh"
 train=/Users/artur/Developer/agent/.agents/worktrees/ade-gpui-train
 out=/tmp/ade-gpui-train
 mkdir -p "$out"

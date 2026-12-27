@@ -22,7 +22,7 @@ const ALL_LIMITED: [(AllLimited, &str, &str); 3] =
 type Change = std::rc::Rc<dyn Fn(FailoverPolicy, &mut App)>;
 
 /// The agents a session may go to. One picked before stays, so the page shows what a limit really does.
-fn fallbacks<'a>(view: &'a ProvidersView) -> impl Iterator<Item = &'a ProviderEntry> {
+fn fallbacks(view: &ProvidersView) -> impl Iterator<Item = &ProviderEntry> {
     view.providers.iter().filter(|entry| entry.enabled && entry.run != RunPath::Terminal && (entry.offered || entry.id == view.failover.fallback))
 }
 
@@ -45,7 +45,9 @@ pub fn settings(view: &ProvidersView, change: Change, window: &mut Window, cx: &
         said(mode)
     } else {
         let (policy, change) = (policy.clone(), change.clone());
-        SegmentedControl::new("next-account", "Next account", MODES.map(|mode| mode.1), at).on_choose(move |at, _, cx| change(FailoverPolicy { mode: MODES[at].0, ..policy.clone() }, cx)).into_any_element()
+        SegmentedControl::new("next-account", "Next account", MODES.map(|mode| mode.1), at)
+            .on_choose(move |at, _, cx| change(FailoverPolicy { mode: MODES[at].0, ..policy.clone() }, cx))
+            .into_any_element()
     };
     let pick = |id: &'static str, name: &'static str, now: &str, options: Vec<Choice>| Select::new(id, name, now.to_string()).options(options).w_auto().gap(px(4.)).px(px(8.));
     let (_, value, label) = ALL_LIMITED.iter().find(|when| when.0 == policy.when_all_limited).expect("every choice is listed");
@@ -60,10 +62,7 @@ pub fn settings(view: &ProvidersView, change: Change, window: &mut Window, cx: &
             })
             .into_any_element()
     };
-    let mut rows = vec![
-        row("Next account", about, modes),
-        row("When every account is limited", "An account whose limit holds is skipped until its window resets.", when),
-    ];
+    let mut rows = vec![row("Next account", about, modes), row("When every account is limited", "An account whose limit holds is skipped until its window resets.", when)];
     if policy.when_all_limited == AllLimited::Fallback {
         let options: Vec<(SharedString, SharedString)> = fallbacks(view).map(|entry| (entry.id.clone().into(), entry.name.clone().into())).collect();
         let control = if locked {

@@ -945,7 +945,7 @@ test("WEB-08: macOS lists the app among its browsers and hands it a page and an 
     `com.rokartur.agent.links${process.pid}`,
     plist,
   ]);
-  const entitlements = join(import.meta.dirname, "..", "..", "tauri", "entitlements.plist");
+  const entitlements = join(import.meta.dirname, "..", "..", "Agent.entitlements");
   execFileSync("codesign", ["--force", "--sign", "-", "--entitlements", entitlements, bundle], { stdio: "pipe" });
   const register =
     "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";

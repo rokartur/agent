@@ -98,7 +98,11 @@ impl Place {
         let all = drafts(cx);
         let stored = all.update(cx, |drafts, cx| {
             let map = if self.private_to.is_some() { &mut drafts.secret } else { &mut drafts.kept };
-            if draft.is_empty() { map.remove(&self.key()) } else { map.insert(self.key(), draft) };
+            if draft.is_empty() {
+                map.remove(&self.key())
+            } else {
+                map.insert(self.key(), draft)
+            };
             cx.notify();
             self.private_to.is_none().then(|| serde_json::to_string(&drafts.kept).ok()).flatten()
         });

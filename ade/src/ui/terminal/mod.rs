@@ -590,6 +590,8 @@ impl Terminal {
     }
 
     fn scrolled(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Terminal>) {
+        // Fingers over a terminal are its own, sideways too: they do not go back through the threads.
+        cx.stop_propagation();
         let place = self.grid.place.get();
         let (turn, fine) = match event.delta {
             ScrollDelta::Lines(lines) => (lines.y, false),
@@ -616,7 +618,6 @@ impl Terminal {
         } else {
             self.scroll_to(ScrollViewport::Delta(-lines as isize), cx);
         }
-        cx.stop_propagation();
     }
 
     fn link_at(&self, at: Point<Pixels>, cx: &App) -> Option<Hovered> {

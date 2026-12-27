@@ -178,7 +178,14 @@ fn the_turn_row_sits_under_the_reply_while_it_runs_and_heads_the_turn_once_it_en
 
 #[test]
 fn a_sent_message_shows_as_the_agents_words_and_stays_after_the_turn_and_on_a_rejoin() {
-    let mut events = vec![user("go"), start(), call("ls", json!({})), call("s1", json!({"title": "mcp__ade__send_to_user", "input": {"message": "**Halfway** there"}})), update("s1", json!({"status": "completed"})), text("done")];
+    let mut events = vec![
+        user("go"),
+        start(),
+        call("ls", json!({})),
+        call("s1", json!({"title": "mcp__ade__send_to_user", "input": {"message": "**Halfway** there"}})),
+        update("s1", json!({"status": "completed"})),
+        text("done"),
+    ];
     assert_eq!(shown(&fold(&events)), ["user: go", "tools: ls (pending)", "sent: **Halfway** there", "text: done", "footer: running"]);
     events.push(end("end_turn"));
     let stored = LiveThread::stored(&records(&events), None, false).thread.rows;
@@ -266,7 +273,10 @@ fn interactive_resources_keep_the_result_of_their_own_call() {
         call("two", json!({"input": {"filter": 2}, "content": content})),
         update("two", json!({"status": "failed", "content": content, "output": "offline"})),
     ]);
-    let apps: Vec<_> = rows.iter().filter_map(|row| if let Body::Html { app: Some(app), .. } = &row.body { Some((app.key.as_str(), app.input.clone(), app.result.clone().unwrap(), app.html.as_str())) } else { None }).collect();
+    let apps: Vec<_> = rows
+        .iter()
+        .filter_map(|row| if let Body::Html { app: Some(app), .. } = &row.body { Some((app.key.as_str(), app.input.clone(), app.result.clone().unwrap(), app.html.as_str())) } else { None })
+        .collect();
     let block = |text: &str| json!([{"type": "text", "text": text}]);
     assert_eq!(apps[0], ("one:ui://server/chart", json!({"filter": 1}), json!({"content": block("42")}), "<p>Chart</p>"));
     assert_eq!(apps[1], ("two:ui://server/chart", json!({"filter": 2}), json!({"content": block("offline"), "isError": true}), "<p>Chart</p>"));
@@ -280,7 +290,10 @@ fn an_answer_marks_its_permission_with_the_name_of_the_picked_option() {
     let named: Vec<PermissionOption> = serde_json::from_value(options.clone()).unwrap();
     assert_eq!(answer_label(&picked("acceptForSession"), &named), "Allow this command for the session");
     assert_eq!(answer_label(&picked("allow_once"), &named), "allow once");
-    let rows = fold(&[json!({"type": "permission", "request": {"id": 7}, "title": "Run ls", "options": options, "tool": {}}), json!({"type": "answered", "request": {"id": 7}, "answer": picked("acceptForSession")})]);
+    let rows = fold(&[
+        json!({"type": "permission", "request": {"id": 7}, "title": "Run ls", "options": options, "tool": {}}),
+        json!({"type": "answered", "request": {"id": 7}, "answer": picked("acceptForSession")}),
+    ]);
     let Body::Permission(permission) = &rows[0].body else { panic!("a permission") };
     assert_eq!(permission.answer.as_deref(), Some("Allow this command for the session"));
 }
@@ -399,7 +412,11 @@ fn only_successful_visual_calls_recover_flattened_content() {
     let html = "<h1>Test</h1>";
     let render = json!({"title": "mcp__ade-visual__html_render preview", "input": {"html": html}});
     let flat = json!([{"type": "content", "content": {"type": "text", "text": html}}]);
-    for event in [call("pending", render.clone()), call("failed", with(render.clone(), json!({"status": "failed"}))), call("other", json!({"title": "other", "input": {"html": html}, "status": "completed", "content": flat}))] {
+    for event in [
+        call("pending", render.clone()),
+        call("failed", with(render.clone(), json!({"status": "failed"}))),
+        call("other", json!({"title": "other", "input": {"html": html}, "status": "completed", "content": flat})),
+    ] {
         assert!(!kinds(&fold(&[event])).contains(&"html"));
     }
     let rows = fold(&[call("render", render), update("render", json!({"status": "completed", "content": flat}))]);

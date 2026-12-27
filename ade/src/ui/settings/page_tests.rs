@@ -26,7 +26,10 @@ fn section(page: &Entity<SettingsPage>, cx: &mut VisualTestContext) -> String {
 fn settle(cx: &mut VisualTestContext) {
     for _ in 0..4 {
         cx.run_until_parked();
-        cx.update(|window, cx| window.render_frame(cx));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.simulate_next_frame(cx);
+        });
     }
 }
 
@@ -99,4 +102,17 @@ fn the_order_of_projects_is_chosen(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("down enter");
     settle(cx);
     assert_eq!(cx.update(|_, cx| prefs(cx).project_sort), ProjectSort::CreatedAt);
+}
+
+#[gpui_kit::test]
+fn the_page_has_the_keys_as_soon_as_nothing_has_them(cx: &mut TestAppContext) {
+    let (_home, page, cx) = open(None, cx);
+    settle(cx);
+    cx.update(|window, cx| {
+        window.click(SharedString::from("/settings/chat"), cx);
+        window.blur(cx);
+        // Escape may come right after this frame.
+        window.render_frame(cx);
+        assert!(page.read(cx).focus.is_focused(window));
+    });
 }

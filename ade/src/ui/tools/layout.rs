@@ -4,13 +4,15 @@
 //! stronger, as in the web's `tool-settings.css`.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Font, Role, SharedString, StyledText, Task, TextRun, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Role, SharedString, Task, Window, div, px};
 
 use crate::i18n::tr;
 use crate::look::{fade, look, mono_family, radius, text};
 use crate::ui::kit::badge::{Badge, Tone};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{self, Dialog, Header};
+use crate::ui::kit::label::Label;
+use crate::ui::kit::markdown;
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::settings::layout::{Frame, Section};
 
@@ -20,8 +22,8 @@ pub fn section(id: &'static str, title: &str, cx: &App) -> Section {
 }
 
 /// The line under a section's title.
-pub fn about(words: impl IntoElement, cx: &App) -> Div {
-    div().text_color(look(cx).text_secondary).child(words)
+pub fn about(words: impl Into<SharedString>, cx: &App) -> Div {
+    div().text_color(look(cx).text_secondary).child(prose(words))
 }
 
 /// Rows in one frame, a hairline between them.
@@ -68,7 +70,13 @@ impl Row {
         self
     }
 
-    pub fn description(mut self, description: impl IntoElement) -> Row {
+    pub fn description(self, words: impl Into<SharedString>) -> Row {
+        // They may be somebody's own, backticks and all.
+        self.described(Prose { words: words.into(), ticked: false })
+    }
+
+    /// A description that is more than a sentence.
+    pub fn described(mut self, description: impl IntoElement) -> Row {
         self.description = Some(description.into_any_element());
         self
     }
@@ -96,7 +104,9 @@ impl RenderOnce for Row {
         let focus = window.use_keyed_state(crate::ui::kit::part(&self.id, "row"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let look = look(cx);
         let (secondary, lit) = (look.text_secondary, fade(look.foreground, 0.02));
-        let name = div().min_w_0().when(self.code, |name| name.font_family(look.mono.family.clone()).text_size(px(12.))).child(self.title.clone());
+        let name = div().min_w_0().when(self.code, |name| name.font_family(look.mono.family.clone()).text_size(px(12.)));
+        // One long word has to break, which only the engine's text does.
+        let name = if self.title.contains(' ') { name.child(Label::new(self.title.clone()).balance()) } else { name.child(self.title.clone()) };
         let heading = text(div(), 500, 14., 20.).id("title").role(Role::Heading).aria_level(3).aria_label(self.title.clone());
         let title = heading.flex().flex_wrap().min_h(px(20.)).min_w_0().items_center().gap(px(6.)).child(name).children(self.badges);
         let words = div()
@@ -108,7 +118,9 @@ impl RenderOnce for Row {
             .child(title)
             .children(self.description.map(|line| text(div(), 400, 12., 18.).max_w(px(672.)).text_color(secondary).child(line)))
             .children(self.status.map(|line| text(div(), 400, 12., 16.).pt(px(2.)).text_color(secondary).child(line)));
-        let control = self.control.map(|control| div().flex().flex_wrap().min_w_0().items_center().gap(px(8.)).map(|slot| if frame.beside { slot.flex_none().justify_end() } else { slot.w_full() }).child(control));
+        let control = self
+            .control
+            .map(|control| div().flex().flex_wrap().min_w_0().items_center().gap(px(8.)).map(|slot| if frame.beside { slot.flex_none().justify_end() } else { slot.w_full() }).child(control));
         let main = div().flex().map(|main| if frame.beside { main.items_center().gap(px(32.)) } else { main.flex_col().gap(px(12.)) }).child(words).children(control);
         div()
             .id(self.id)
@@ -145,29 +157,24 @@ pub fn code(words: impl Into<SharedString>, cx: &App) -> Div {
     div().min_w_0().font_family(mono_family(cx)).text_size(px(12.)).child(words.into())
 }
 
-/// A sentence whose words between backticks are code.
+/// A `<p>` whose words between backticks are code, in the type of what it stands in.
 #[derive(IntoElement)]
-pub struct Prose(String);
+pub struct Prose {
+    words: SharedString,
+    ticked: bool,
+}
 
-pub fn prose(words: impl Into<String>) -> Prose {
-    Prose(words.into())
+pub fn prose(words: impl Into<SharedString>) -> Prose {
+    Prose { words: words.into(), ticked: true }
 }
 
 impl RenderOnce for Prose {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let style = window.text_style();
-        let mono = look(cx).mono.clone();
-        let parts = self.0.split('`').enumerate().filter(|(_, part)| !part.is_empty());
-        let runs: Vec<TextRun> = parts
-            .map(|(at, part)| {
-                let mut run = style.to_run(part.len());
-                if at % 2 == 1 {
-                    run.font = Font { weight: run.font.weight, ..mono.clone() };
-                }
-                run
-            })
-            .collect();
-        StyledText::new(self.0.replace('`', "")).with_runs(runs)
+        let size = style.font_size.to_pixels(window.rem_size());
+        let line = style.line_height.to_pixels(style.font_size, window.rem_size());
+        let words = markdown::prose(self.words, size.into(), line.into(), style.color).pretty();
+        if self.ticked { words.ticked() } else { words }
     }
 }
 
@@ -188,7 +195,7 @@ pub fn files(files: &[String], cx: &App) -> Div {
     div().flex().flex_col().gap(px(2.)).children(files.iter().map(|file| code(file.clone(), cx)))
 }
 
-type Question = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+pub type Question = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 /// Asks before a change that is hard to take back.
 pub struct Confirm {

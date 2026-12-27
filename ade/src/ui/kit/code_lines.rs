@@ -25,8 +25,7 @@ pub struct RowLook {
     /// Over the ground beside the gutter, as on a row that is chosen.
     pub chosen: Option<Hsla>,
     pub bar: Option<Bar>,
-    /// Over the whole row: a ground and a line inside its edge.
-    pub ring: Option<(Option<Hsla>, Hsla)>,
+    pub ring: Option<Ring>,
     pub color: Hsla,
     /// The colored parts, in order; the rest has `color`.
     pub colors: Vec<(Range<usize>, Hsla)>,
@@ -35,6 +34,14 @@ pub struct RowLook {
     /// The same with square corners, over the marks: what a search found.
     pub finds: Vec<(Range<usize>, Hsla)>,
     pub gutter: Vec<Sign>,
+}
+
+/// A line inside the edge of a row, 2 px wide.
+#[derive(Clone, Copy)]
+pub enum Ring {
+    Whole(Hsla),
+    /// The gutter covers its start, as it covers the text that runs on under it.
+    UnderGutter(Hsla),
 }
 
 /// At the gutter's left edge, 3 px wide.
@@ -130,6 +137,12 @@ impl Widths {
     fn sum(&mut self, text: &str, metrics: &Metrics, window: &Window) -> Pixels {
         if text.is_ascii() { self.ascii * text.len() as f32 } else { text.chars().fold(px(0.), |sum, char| sum + self.of(char, metrics, window)) }
     }
+}
+
+/// How wide a line is that does not wrap.
+pub fn width(text: &str, metrics: &Metrics, window: &Window) -> Pixels {
+    let ascii = shape("0".into(), Hsla::default(), &[], metrics, window).width;
+    Widths { ascii, other: HashMap::new() }.sum(&untabbed(text), metrics, window)
 }
 
 fn shape(text: SharedString, color: Hsla, colors: &[(Range<usize>, Hsla)], metrics: &Metrics, window: &Window) -> ShapedLine {
@@ -340,7 +353,7 @@ pub struct Side {
     back: Option<Hsla>,
     chosen: Option<Hsla>,
     bar: Option<Bar>,
-    ring: Option<(Option<Hsla>, Hsla)>,
+    ring: Option<Ring>,
     signs: Vec<(ShapedLine, Point<Pixels>)>,
     addon: Option<AnyElement>,
     parts: Vec<Part>,
@@ -575,6 +588,10 @@ impl Element for CodeLines {
                 let baseline = part.line.start + baseline(above_and_below(&metrics.font, metrics.size, window), metrics.line, window);
                 window.paint_quad(fill(Bounds::new(point(part.bounds.right() + px(1.), baseline - px(14.)), size(px(6.), px(16.))), color));
             }
+            let ring = |color: Hsla, window: &mut Window| window.paint_quad(outline(bounds, color, Default::default()).border_widths(px(2.)));
+            if let Some(Ring::UnderGutter(color)) = side.ring {
+                ring(color, window);
+            }
             if metrics.gutter > px(0.) {
                 // The gutter stays while the text runs on under it.
                 let left = if metrics.sides == 1 { bounds.left().max(mask.left()) } else { bounds.left() };
@@ -600,11 +617,8 @@ impl Element for CodeLines {
                     addon.paint(window, cx);
                 }
             }
-            if let Some((ground, edge)) = side.ring {
-                if let Some(ground) = ground {
-                    window.paint_quad(fill(bounds, ground));
-                }
-                window.paint_quad(outline(bounds, edge, Default::default()).border_widths(px(2.)));
+            if let Some(Ring::Whole(color)) = side.ring {
+                ring(color, window);
             }
         }
     }
@@ -633,7 +647,10 @@ impl CodeLines {
         });
         let (places_text, text, on, gutters) = (places.clone(), own.clone(), press.clone(), gutters_text);
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if phase.bubble() && event.button == MouseButton::Left && text.is_hovered(window) && !gutters.iter().any(|gutter| gutter.is_hovered(window))
+            if phase.bubble()
+                && event.button == MouseButton::Left
+                && text.is_hovered(window)
+                && !gutters.iter().any(|gutter| gutter.is_hovered(window))
                 && let Some((row, side)) = at(&places_text, event.position)
             {
                 on(Press::Text, row, side, window, cx);

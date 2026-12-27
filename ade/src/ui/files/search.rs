@@ -335,6 +335,8 @@ impl Finder {
             self.search.update(cx, |field, cx| field.set_value(query, window, cx));
         }
         self.shown = true;
+        // The selection of the text shows on while the panel has the keyboard.
+        self.editor.update(cx, |editor, cx| editor.set_selection_focus(Some(self.panel.clone()), cx));
         self.search.update(cx, |field, cx| {
             field.focus(window, cx);
             field.select_all(window, cx);

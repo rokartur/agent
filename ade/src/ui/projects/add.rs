@@ -688,7 +688,7 @@ impl Palette {
         let folder = new_project_folder(&name);
         let creating = host::call({
             let folder = folder.clone();
-            move |app| host_sources::project_create_new(app, name, folder, None)
+            move |app| host_sources::project_create_new(app, name, folder, Some(true))
         }, cx);
         cx.spawn_in(window, async move |this, cx| {
             let created = creating.await;
@@ -963,7 +963,11 @@ fn words(title: impl Into<SharedString>, description: Option<SharedString>, stac
     });
     let title = div().flex_none().max_w_full().truncate().child(title.into());
     let row = div().flex().flex_1().min_w_0();
-    if stacked { row.flex_col().items_start() } else { row.items_baseline().gap(px(6.)) }.child(title).children(description)
+    if stacked {
+        return row.flex_col().items_start().child(title).children(description);
+    }
+    // Both on one baseline: the engine takes a cut line's lower edge for it.
+    row.items_start().gap(px(6.)).child(title).children(description.map(|line| line.mt(px(2.75))))
 }
 
 /// The two lines over the list: what is made, or what is cloned.
@@ -1077,7 +1081,8 @@ impl Palette {
             .role(Role::EditableComboBox)
             .aria_label(self.placeholder())
             .h(px(36.))
-            .py(px(8.))
+            .pt(px(8.5))
+            .pb(px(7.5))
             .pl(px(35.))
             .pr(px(padding));
         let button = submit.map(|submit| {
@@ -1114,7 +1119,8 @@ impl Palette {
                 .child(cap(keys, cx).mr(px(-2.)));
             Tooltip::text(tip).on(button)
         });
-        div().relative().flex().flex_none().items_center().h(px(48.)).px(px(8.)).py(px(6.)).child(div().flex_1().min_w_0().child(input)).child(back).children(button)
+        // The web's hidden title takes a pixel above the row.
+        div().mt(px(1.)).relative().flex().flex_none().items_center().h(px(48.)).px(px(8.)).py(px(6.)).child(div().flex_1().min_w_0().child(input)).child(back).children(button)
     }
 
     fn footer(&self, enter: Option<&'static str>, browsing: bool, narrow: bool, cx: &mut Context<Palette>) -> Div {
@@ -1188,7 +1194,8 @@ fn setup_required(hint: String, cx: &App) -> AnyElement {
         .on_mouse_down(MouseButton::Left, |_, window, cx| {
             window.prevent_default();
             cx.stop_propagation();
-        });
+        })
+        .child("Setup Required");
     Tooltip::text(hint).side(gpui_kit::base::Placement::Left).on(button).into_any_element()
 }
 

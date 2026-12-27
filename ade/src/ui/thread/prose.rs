@@ -8,16 +8,17 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Element, ElementId, GlobalElementId, HighlightStyle, InspectedPart, InspectorElementId, LayoutId, Pixels, Role, SharedString, StyledText, TextLayout, UnderlineStyle, Window, div, fill,
-    px,
+    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Element, ElementId, GlobalElementId, HighlightStyle, InspectedPart, InspectorElementId, LayoutId, Pixels, Role, SharedString, Style,
+    StyledText, TextLayout, TextRun, TextStyle, UnderlineStyle, Window, div, fill, px, size,
 };
 
 use super::links::panel_links;
 use crate::look::{fade, look};
 use crate::prefs;
 use crate::ui::kit::markdown::{Markdown, image_source};
-use crate::ui::kit::{focus_ring, focus_visible};
 use crate::ui::kit::selectable::{self, Instead, Place, Selectable, Texts, selectable};
+use crate::ui::kit::typeset::{Even, breaks, even};
+use crate::ui::kit::{focus_ring, focus_visible};
 
 /// What a click on a link does with its address.
 pub type OnLink = Rc<dyn Fn(&str, bool, &mut Window, &mut App)>;
@@ -31,6 +32,9 @@ pub struct Marks {
     pub current: Option<usize>,
 }
 
+/// Takes the place of something drawn.
+pub type Placed = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
+
 /// The texts of the row a voice reads, as they stood in the last frame, for a click on a word.
 pub type Seen = Rc<RefCell<Option<Texts>>>;
 
@@ -41,7 +45,7 @@ pub struct Spoken {
     pub range: Range<usize>,
     pub seen: Seen,
     /// Takes the word's box once it is drawn, to keep it in view.
-    pub shown: Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>,
+    pub shown: Placed,
 }
 
 /// A reply's Markdown, or a finished part of it.
@@ -72,7 +76,9 @@ pub fn document(id: impl Into<ElementId>, child: impl IntoElement, marks: Option
     }
     document.over(move |texts, window, cx| {
         let whole = texts.whole();
-        for (nth, range) in marks.iter().flat_map(|marks| places(&whole, &marks.query).into_iter().map(|range| (marks.current, range))).enumerate().map(|(nth, (current, range))| (current == Some(nth), range)) {
+        for (nth, range) in
+            marks.iter().flat_map(|marks| places(&whole, &marks.query).into_iter().map(|range| (marks.current, range))).enumerate().map(|(nth, (current, range))| (current == Some(nth), range))
+        {
             let boxes = texts.boxes(range.clone());
             told(if nth { "find-current" } else { "find" }, &whole[range], &boxes, window);
             for bounds in boxes {
@@ -153,7 +159,7 @@ pub fn spoken_at(drawn: &str, spoken: &str, index: usize) -> Option<usize> {
 
 /// Text as it was written, its line ends and blanks kept, wrapped where its place ends.
 pub fn plain(text: impl Into<SharedString>) -> Words {
-    Words { text: text.into(), before: "\n", links: None, aux: None, runs: Vec::new(), found: Vec::new(), taps: Vec::new(), drawn: None }
+    Words { text: text.into(), before: "\n", links: None, aux: None, runs: Vec::new(), found: Vec::new(), taps: Vec::new(), drawn: None, even: None }
 }
 
 /// Such a text with its web addresses as links, which `on_link` opens.
@@ -171,12 +177,91 @@ pub struct Words {
     found: Vec<(Range<usize>, SharedString)>,
     taps: Vec<AnyElement>,
     drawn: Option<(AnyElement, TextLayout)>,
+    even: Option<Rc<RefCell<Option<SharedString>>>>,
+}
+
+/// A longer line is left to the engine: its places are measured from its start.
+const EVEN: usize = 2000;
+
+/// `text` with the blanks where its lines end turned into line ends, so that no short word stands alone on a last line,
+/// and its width. The places of the letters stay the same. None where a line has to end within a word.
+fn evened(text: &str, runs: &[(Range<usize>, HighlightStyle)], room: f32, of: &TextStyle, window: &Window) -> Option<(String, f32)> {
+    let size = of.font_size.to_pixels(window.rem_size());
+    let mut whole = text.to_string();
+    let (mut wide, mut start) = (0f32, 0);
+    for part in text.split('\n') {
+        let at = start;
+        start += part.len() + 1;
+        if part.len() > EVEN {
+            return None;
+        }
+        let styled = styles(at..at + part.len(), runs, of);
+        let line = window.text_system().shape_line(part.to_string().into(), size, &styled, None);
+        let width = |range: Range<usize>, blanks: bool| {
+            let end = if blanks { range.end } else { range.start + part[range.clone()].trim_end().len() };
+            f32::from(line.x_for_index(end) - line.x_for_index(range.start))
+        };
+        let natural = width(0..part.len(), false);
+        if natural <= room + 0.02 {
+            wide = wide.max(natural);
+            continue;
+        }
+        wide = room;
+        let places = breaks(part);
+        let (mut lines, mut from, mut last) = (Vec::new(), 0, 0);
+        for &place in &places {
+            if last > from && width(from..place, false) > room + 0.02 {
+                lines.push(from..last);
+                from = last;
+            }
+            last = place;
+        }
+        lines.push(from..part.len());
+        even(&mut lines, &places, room, size.into(), Even::Pretty, width);
+        if lines.iter().any(|line| width(line.clone(), false) > room + 0.02) {
+            return None;
+        }
+        for line in &lines[..lines.len() - 1] {
+            if !part[line.clone()].ends_with(' ') {
+                return None;
+            }
+            whole.replace_range(at + line.end - 1..at + line.end, "\n");
+        }
+    }
+    Some((whole, wide))
+}
+
+/// The runs of `range` in the text's style, with those of `runs` that lie in it.
+fn styles(range: Range<usize>, runs: &[(Range<usize>, HighlightStyle)], of: &TextStyle) -> Vec<TextRun> {
+    let mut parts = Vec::new();
+    let mut at = range.start;
+    for (part, style) in runs {
+        let (start, end) = (part.start.clamp(at, range.end), part.end.clamp(at, range.end));
+        if end <= start {
+            continue;
+        }
+        if start > at {
+            parts.push(of.to_run(start - at));
+        }
+        parts.push(of.clone().highlight(*style).to_run(end - start));
+        at = end;
+    }
+    if at < range.end {
+        parts.push(of.to_run(range.end - at));
+    }
+    parts
 }
 
 impl Words {
     /// What parts it from the text before it in a copy.
     pub fn after(mut self, before: &'static str) -> Words {
         self.before = before;
+        self
+    }
+
+    /// `text-wrap: pretty`, as every `<p>` has it.
+    pub fn pretty(mut self) -> Words {
+        self.even = Some(Rc::default());
         self
     }
 
@@ -233,6 +318,34 @@ impl Element for Words {
         let underline = HighlightStyle { underline: Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false }), ..Default::default() };
         runs.extend(self.found.iter().map(|(range, _)| (range.clone(), underline)));
         runs.sort_by_key(|(range, _)| range.start);
+        if let Some(kept) = self.even.clone() {
+            let (text, of) = (self.text.clone(), window.text_style());
+            self.runs = runs.clone();
+            let id = window.request_measured_layout(Style::default(), move |known, available, window, _| {
+                let room = match (known.width, available.width) {
+                    (Some(width), _) | (None, AvailableSpace::Definite(width)) => width.into(),
+                    (None, AvailableSpace::MaxContent) => f32::MAX,
+                    (None, AvailableSpace::MinContent) => 0.,
+                };
+                let height = of.line_height.to_pixels(of.font_size, window.rem_size());
+                let evened = evened(&text, &runs, room, &of, window);
+                let (wide, lines) = match &evened {
+                    Some((text, wide)) => (*wide, text.split('\n').count()),
+                    // As the engine breaks it.
+                    None => {
+                        let size = of.font_size.to_pixels(window.rem_size());
+                        let wrap = (room > 0.).then(|| px(room));
+                        let lines = window.text_system().shape_text(text.clone(), size, &styles(0..text.len(), &runs, &of), wrap, None).unwrap_or_default();
+                        let wide = lines.iter().map(|line| line.width().into()).fold(0f32, f32::max);
+                        (wide, lines.iter().map(|line| line.wrap_boundaries().len() + 1).sum())
+                    }
+                };
+                *kept.borrow_mut() = evened.map(|(text, _)| text.into());
+                // Blink lays out in 1/64 px.
+                size(known.width.unwrap_or(px((wide * 64.).ceil() / 64.)), known.height.unwrap_or(height * lines as f32))
+            });
+            return (id, ());
+        }
         let text = StyledText::new(self.text.clone()).with_highlights(runs);
         let layout = text.layout().clone();
         let mut element = text.into_any_element();
@@ -242,11 +355,26 @@ impl Element for Words {
     }
 
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Option<Place> {
-        let (element, layout) = self.drawn.as_mut()?;
-        element.prepaint(window, cx);
+        if let Some(kept) = &self.even {
+            let lines = kept.borrow().clone();
+            let whole = lines.is_some();
+            let text = StyledText::new(lines.unwrap_or_else(|| self.text.clone())).with_highlights(std::mem::take(&mut self.runs));
+            let layout = text.layout().clone();
+            let mut element = div().w_full().when(whole, |element| element.whitespace_nowrap()).child(text).into_any_element();
+            element.prepaint_as_root(bounds.origin, bounds.size.map(AvailableSpace::Definite), window, cx);
+            self.drawn = Some((element, layout));
+        } else {
+            self.drawn.as_mut()?.0.prepaint(window, cx);
+        }
+        let (_, layout) = self.drawn.as_ref()?;
         let layout = layout.clone();
         let boxes: Vec<_> = self.found.iter().map(|(range, _)| selectable::lines(&layout, bounds, range.clone())).collect();
-        self.taps = boxes.into_iter().enumerate().flat_map(|(ix, boxes)| boxes.into_iter().enumerate().map(move |(line, bounds)| (ix, line, bounds))).filter_map(|(ix, line, bounds)| self.tap(ix, line, bounds, window, cx)).collect();
+        self.taps = boxes
+            .into_iter()
+            .enumerate()
+            .flat_map(|(ix, boxes)| boxes.into_iter().enumerate().map(move |(line, bounds)| (ix, line, bounds)))
+            .filter_map(|(ix, line, bounds)| self.tap(ix, line, bounds, window, cx))
+            .collect();
         selectable::separate(self.before);
         selectable::add(self.text.clone(), layout, bounds, Instead::Same)
     }

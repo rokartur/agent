@@ -22,8 +22,8 @@ use ade_host::ipc::SessionReply;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Context, Entity, FocusHandle, KeyDownEvent, Render, SharedString, Subscription, Window, div, relative};
 
-pub(super) use self::parts::{GROUPS, NextGroup, PreviousGroup, bind_groups};
 pub use self::parts::{Close, Desk, Run, Wait, mono, opens, pane, scroll};
+pub(super) use self::parts::{GROUPS, NextGroup, PreviousGroup, bind_groups};
 pub use self::plugin_setting::field as plugin_field;
 use super::plugins::{Plugins, account_labels};
 use crate::ui::automations::session_workflows;
@@ -119,6 +119,9 @@ fn kind(command: &str, reply: &SessionReply) -> Kind {
 }
 
 type On<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
+type Says<T> = Rc<dyn Fn(&App) -> T>;
+type Asks = Rc<dyn Fn(Reason, &mut Window, &mut App) -> bool>;
+type Presses = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App) -> bool>;
 
 /// A page as the dialog knows it.
 #[derive(Clone)]
@@ -127,12 +130,12 @@ struct Shown {
     view: AnyView,
     width: f32,
     padded: bool,
-    head: Rc<dyn Fn(&App) -> (SharedString, Option<SharedString>)>,
-    first: Rc<dyn Fn(&App) -> Option<FocusHandle>>,
+    head: Says<(SharedString, Option<SharedString>)>,
+    first: Says<Option<FocusHandle>>,
     started: On<()>,
     renew: On<Panel>,
-    pressed: Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App) -> bool>,
-    ask: Rc<dyn Fn(Reason, &mut Window, &mut App) -> bool>,
+    pressed: Presses,
+    ask: Asks,
     _heard: Rc<Subscription>,
 }
 

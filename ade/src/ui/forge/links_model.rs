@@ -169,7 +169,10 @@ pub(super) mod tests {
     fn the_checks_state_count_and_sentence() {
         let of = |outcomes: &[&str]| outcomes.iter().map(|outcome| check(outcome, outcome)).collect::<Vec<_>>();
         let mixed = of(&["passed", "running", "failed"]);
-        assert_eq!([checks_state(&[]), checks_state(&of(&["passed"])), checks_state(&of(&["passed", "running"])), checks_state(&mixed)], [Checks::None, Checks::Passing, Checks::Pending, Checks::Failing]);
+        assert_eq!(
+            [checks_state(&[]), checks_state(&of(&["passed"])), checks_state(&of(&["passed", "running"])), checks_state(&mixed)],
+            [Checks::None, Checks::Passing, Checks::Pending, Checks::Failing]
+        );
         assert_eq!([checks_count(&of(&["passed"])), checks_count(&of(&["passed", "running"])), checks_count(&mixed)], ["", "1 running", "1 failed"]);
         assert_eq!([checks_text(&of(&["passed"])), checks_text(&mixed), checks_text(&of(&["passed", "failed"]))], ["All checks passed", "1 of 3 running · 1 failed", "1 of 2 failing"]);
     }

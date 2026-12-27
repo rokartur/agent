@@ -399,7 +399,7 @@ impl Browser {
     /// Gives the page the keyboard, unless a field of the tab asked for it before the page's turn came.
     fn focus_page(&self, cx: &mut Context<Browser>) {
         let (native, asked) = (self.native.clone(), self.fields_asked);
-        self.enqueue(cx, move |this, mut cx| async move {
+        self.enqueue(cx, move |this, cx| async move {
             if !this.read_with(&cx, |this, _| this.fields_asked == asked).unwrap_or(false) {
                 return Ok(());
             }

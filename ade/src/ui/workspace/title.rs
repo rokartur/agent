@@ -291,6 +291,8 @@ impl Workspace {
             .min_w_0()
             .max_w_full()
             .items_center()
+            // The kit's own stands in the middle, and a name with too little room then reaches past its button.
+            .justify_start()
             .gap(px(4.))
             .line_height(px(20.))
             .rounded(radius::SM)
@@ -298,9 +300,13 @@ impl Workspace {
             .on_click(cx.listener(move |workspace, event: &ClickEvent, window, cx| {
                 if event.click_count() >= 2 {
                     if !window.modifiers().modified() {
-                        // The first click opened the thread's menu, which would take the keyboard from the field.
-                        context_menu::close(window, cx);
-                        workspace.rename(&id, window, cx);
+                        // The first click opened the thread's menu, or is about to: it opens once the view is free. As
+                        // it closes it gives the keyboard back, unless the field has it by then.
+                        let (this, id) = (cx.weak_entity(), id.clone());
+                        window.defer(cx, move |window, cx| {
+                            let _ = this.update(cx, |workspace, cx| workspace.rename(&id, window, cx));
+                            context_menu::close(window, cx);
+                        });
                     }
                     return;
                 }

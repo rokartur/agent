@@ -8,7 +8,7 @@ use super::parts::{Told, alert, field, muted, reference, ruled, title, typed};
 use super::secrets;
 use crate::ui::kit::button::Button;
 use crate::ui::kit::input::Input;
-use crate::ui::settings::forms::Draft;
+use crate::ui::settings::forms::{Draft, Submit};
 use crate::ui::settings::layout::follow;
 use crate::{host, query};
 
@@ -37,10 +37,14 @@ pub fn key(account: &str, locked: bool, window: &mut Window, cx: &mut App) -> An
     };
     let submit = (valid && !off).then(|| {
         let save = save.clone();
-        std::rc::Rc::new(move |typed: String, _: &mut Window, cx: &mut App| save(typed.trim().into(), cx)) as std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>
+        std::rc::Rc::new(move |typed: String, _: &mut Window, cx: &mut App| save(typed.trim().into(), cx)) as Submit
     });
     Draft::on_submit(&draft, submit, cx);
-    let about = if configured == Some(true) { "This account uses CURSOR_API_KEY. Remove the reference to sign in with a browser." } else { "Sign in with a browser or save a secret reference for this account." };
+    let about = if configured == Some(true) {
+        "This account uses CURSOR_API_KEY. Remove the reference to sign in with a browser."
+    } else {
+        "Sign in with a browser or save a secret reference for this account."
+    };
     let buttons = {
         let (put, clear, reference) = (save.clone(), save, value.clone());
         div()

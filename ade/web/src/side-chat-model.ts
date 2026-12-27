@@ -1,6 +1,6 @@
 // The rules of forks and side chats that need no window: where one opens, what `/btw` and `/side` ask, what a fork
 // keeps, how a side chat is named in its source's next message. T3 Code's `sideThread.ts` and `useSideChat.ts`, and
-// 0.1.138's `side_question`; `ade/tauri/src/branches.rs` decides everything that is written.
+// 0.1.138's `side_question`; `ade/host/src/branches.rs` decides everything that is written.
 import type { Command } from "./ipc";
 import type { BranchKind, Related, Relations } from "./side-chat-bindings";
 

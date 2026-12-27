@@ -11,11 +11,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::motion::Transition;
 use gpui_kit::prelude::*;
-use gpui_kit::TestSupportExt as _;
-use gpui_kit::{AnyElement, App, Bounds, ElementId, Entity, InspectedPart, Keystroke, MouseMoveEvent, PathBuilder, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Task, TextRun, Window, canvas, div, point, px, transparent_black};
+use gpui_kit::{
+    AnyElement, App, Bounds, ElementId, Entity, InspectedPart, Keystroke, MouseMoveEvent, PathBuilder, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Task, TextRun, Window, canvas, div,
+    point, px, transparent_black,
+};
 
 use super::dropdown_menu::chevron;
 use super::menu::Typing;
@@ -320,7 +323,17 @@ fn native(of: Native, options: &[Choice], placeholder: Option<&SharedString>, ow
     let widest = labels.map(|label| f32::from(window.text_system().shape_line(label.clone(), size, &[TextRun { len: label.len(), ..run.clone() }], None).width)).fold(0., f32::max);
     // Blink gives it whole device pixels.
     let width = (widest * 2.).ceil() / 2. + NATIVE.0 + NATIVE.1 + 2. * (of.padding + of.border);
-    let style = StyleRefinement::default().w(px(width)).flex_none().h(px(32.)).min_h(px(32.)).pl(px(of.padding + NATIVE.0)).pr(px(of.padding + NATIVE.1)).border(px(of.border)).border_color(look(cx).border).rounded(radius::LG).bg(transparent_black());
+    let style = StyleRefinement::default()
+        .w(px(width))
+        .flex_none()
+        .h(px(32.))
+        .min_h(px(32.))
+        .pl(px(of.padding + NATIVE.0))
+        .pr(px(of.padding + NATIVE.1))
+        .border(px(of.border))
+        .border_color(look(cx).border)
+        .rounded(radius::LG)
+        .bg(transparent_black());
     let mut style = style;
     style.refine(own);
     style
@@ -339,7 +352,7 @@ fn arrow(cx: &App) -> impl IntoElement + use<> {
             window.paint_path(path, color);
         }
     };
-    canvas(|_, _, _| (), draw).absolute().right(px(1.5)).top_0().bottom_0().w(px(7.))
+    canvas(|_, _, _| (), draw).absolute().right(px(1.5)).top_0().bottom_0().w(px(8.))
 }
 
 impl RenderOnce for Select {
@@ -581,9 +594,9 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
             .map(|option| match heading {
                 // Both are one child of the list, so that a row keeps its place among them.
                 Some(heading) => {
-                    div().flex().flex_none().flex_col().child(text(div(), 400, 12., 16.).px(px(10.)).pt(px(6.)).pb(px(4.)).text_color(muted).child(heading)).child(option).into_any_element()
+                    div().flex().flex_none().flex_col().child(text(div(), 400, 12., 16.).px(px(10.)).pt(px(6.)).pb(px(4.)).text_color(muted).child(heading)).child(option.test_support()).into_any_element()
                 }
-                None => option.into_any_element(),
+                None => option.test_support().into_any_element(),
             })
     });
     let mut panel = text(popup(cx), 400, 14., 20.)

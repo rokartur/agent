@@ -186,7 +186,7 @@ pub fn format_reset(resets_at: u64, now: i64) -> String {
     let two = |big: u64, unit: &str, small: u64, rest: &str| if small == 0 { format!("resets in {big} {unit}") } else { format!("resets in {big} {unit} {small} {rest}") };
     match minutes {
         ..60 => format!("resets in {minutes} min"),
-        ..1440 => two(hours, "h", minutes % 60, "min"),
+        60..1440 => two(hours, "h", minutes % 60, "min"),
         _ => two(days, "d", hours % 24, "h"),
     }
 }

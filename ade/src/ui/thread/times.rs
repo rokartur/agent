@@ -51,8 +51,8 @@ pub fn working_for(ms: u64) -> String {
 /// Token counts as 950, 14k, 1.2M.
 pub fn count(tokens: u64) -> String {
     match tokens {
-        ..1_000 => tokens.to_string(),
-        ..999_500 => format!("{}k", (tokens as f64 / 1_000.).round()),
+        0..=999 => tokens.to_string(),
+        1_000..=999_499 => format!("{}k", (tokens as f64 / 1_000.).round()),
         _ => format!("{:.1}M", tokens as f64 / 1e6),
     }
 }
@@ -78,7 +78,9 @@ mod tests {
 
     #[test]
     fn a_finished_turn_reads_as_t3_codes_format_duration() {
-        for (ms, text) in [(63., "63ms"), (0.2, "1ms"), (5_000., "5s"), (9_240., "9.2s"), (12_400., "12s"), (59_600., "1m 0s"), (65_000., "1m 5s"), (3_723_000., "1h 2m 3s"), (7_200_000., "2h"), (-1., "0ms")] {
+        for (ms, text) in
+            [(63., "63ms"), (0.2, "1ms"), (5_000., "5s"), (9_240., "9.2s"), (12_400., "12s"), (59_600., "1m 0s"), (65_000., "1m 5s"), (3_723_000., "1h 2m 3s"), (7_200_000., "2h"), (-1., "0ms")]
+        {
             assert_eq!(duration(ms), text);
         }
     }

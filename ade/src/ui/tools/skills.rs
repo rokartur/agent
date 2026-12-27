@@ -11,9 +11,9 @@ use ade_host::tool_settings::{ProfileRow, SkillChange, SkillRow, SkillsView, Too
 use ade_host::window::SessionInfo;
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Focusable as _, Role, SharedString, Task, Window, div, px};
 
-use super::layout::{Confirm, Row, about, code, controls, facts, group, iconed, note, prose, section, small, state_badge, target};
+use super::layout::{Confirm, Row, about, code, controls, facts, group, iconed, note, section, small, state_badge, target};
 use super::model::{counted, matches_skill, plain_name, skill_state};
 use super::page::Tools;
 use super::{provider_skills, visibility};
@@ -28,7 +28,7 @@ use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::segmented_control::SegmentedControl;
 use crate::ui::kit::switch::Switch;
 use crate::ui::providers::parts::{alert, put, typed};
-use crate::ui::settings::forms::Draft;
+use crate::ui::settings::forms::{Draft, Submit, starts_at};
 use crate::ui::settings::layout::follow;
 
 const NAME: &str = "Use up to 40 letters, digits, - and _.";
@@ -87,7 +87,7 @@ fn installed(tools: &Tools, view: &SkillsView, shown: &[&SkillRow], search: &Ent
     }
     let field = div().w(px(224.)).child(Input::new(&search.read(cx).input.clone(), "Search skills").search());
     let rows = group(rows, cx);
-    section("tools-skills", "Skills", cx).description(about(prose(words), cx)).action(field).child(rows).into_any_element()
+    section("tools-skills", "Skills", cx).description(about(words, cx)).action(field).child(rows).into_any_element()
 }
 
 fn repo(tools: &Tools, view: &SkillsView, source: &str) -> AnyElement {
@@ -154,12 +154,18 @@ fn profiles(tools: &Tools, view: &SkillsView, window: &mut Window, cx: &mut App)
 fn new_profile(tools: &Tools, view: &SkillsView, window: &mut Window, cx: &mut App) -> AnyElement {
     let draft = Draft::of("new profile", "", "frontend", window, cx);
     let problem = window.use_keyed_state("profile problem", cx, |_, _| "");
-    let create: Rc<dyn Fn(String, &mut Window, &mut App)> = {
+    let create: Submit = {
         let (tools, draft, problem) = (tools.clone(), draft.clone(), problem.clone());
         let taken: Vec<String> = view.profiles.iter().map(|profile| profile.name.clone()).collect();
         Rc::new(move |name, window, cx| {
             let name = name.trim().to_string();
-            let wrong = if !plain_name(&name, 40) { NAME } else if taken.contains(&name) { TAKEN } else { "" };
+            let wrong = if !plain_name(&name, 40) {
+                NAME
+            } else if taken.contains(&name) {
+                TAKEN
+            } else {
+                ""
+            };
             put(&problem, wrong, cx);
             if !wrong.is_empty() {
                 return;
@@ -170,7 +176,7 @@ fn new_profile(tools: &Tools, view: &SkillsView, window: &mut Window, cx: &mut A
                 .spawn(cx, async move |cx| {
                     if made.await {
                         let _ = cx.update(|window, cx| {
-                            Draft::clear(&draft, window, cx);
+                            Draft::sent(&draft, &name, window, cx);
                             choose(&tools, &name, window, cx);
                         });
                     }
@@ -187,13 +193,8 @@ fn new_profile(tools: &Tools, view: &SkillsView, window: &mut Window, cx: &mut A
 }
 
 fn delete(tools: &Tools, name: &str, window: &mut Window, cx: &mut App) {
-    let ask = Confirm {
-        title: format!("Delete {name}?").into(),
-        description: Some("The profile and its list go; the skills stay installed.".into()),
-        label: "Delete".into(),
-        danger: true,
-        more: None,
-    };
+    let ask =
+        Confirm { title: format!("Delete {name}?").into(), description: Some("The profile and its list go; the skills stay installed.".into()), label: "Delete".into(), danger: true, more: None };
     let (tools, name) = (tools.clone(), name.to_string());
     ask.open(move |_, cx| change(&tools, "Deleting the profile", SkillChange::DeleteProfile { name: name.clone() }, cx), window, cx);
 }
@@ -265,12 +266,18 @@ fn rename(tools: &Tools, from: &str, window: &mut Window, cx: &mut App) {
     let (head, most) = (title.clone(), window.viewport_size().width * 0.96);
     Dialog::new(move |dialog, window, cx| {
         let draft = Draft::of("name", &from, "", window, cx);
-        let submit: Rc<dyn Fn(String, &mut Window, &mut App)> = {
+        let submit: Submit = {
             let (tools, from, state, dialog) = (tools.clone(), from.clone(), state.clone(), dialog.clone());
             Rc::new(move |name, window, cx| {
                 let name = name.trim().to_string();
                 let taken = name != from && tools.view(cx).is_some_and(|view| view.skills.profiles.iter().any(|profile| profile.name == name));
-                let problem = if !plain_name(&name, 40) { NAME } else if taken { TAKEN } else { "" };
+                let problem = if !plain_name(&name, 40) {
+                    NAME
+                } else if taken {
+                    TAKEN
+                } else {
+                    ""
+                };
                 if !problem.is_empty() {
                     return put(&state, State { problem, working: false }, cx);
                 }
@@ -297,6 +304,7 @@ fn rename(tools: &Tools, from: &str, window: &mut Window, cx: &mut App) {
         let (problem, working) = (*problem, *working);
         Draft::on_submit(&draft, (!working).then(|| submit.clone()), cx);
         let (input, close) = (draft.read(cx).input.clone(), dialog.clone());
+        starts_at(&input.focus_handle(cx), window, cx);
         let cancel = Button::new("cancel").variant(Variant::Ghost).label("Cancel").disabled(working).on_click(move |_, window, cx| close.close(window, cx));
         let send = Button::new("rename").label("Rename").loading(working).on_click(move |_, window, cx| submit(Draft::text(&draft, cx), window, cx));
         let form = body().flex().flex_col().gap(px(12.)).child(Input::new(&input, "Name").labelled().error(Some(problem))).child(div().flex().justify_end().gap(px(8.)).child(cancel).child(send));
@@ -372,5 +380,5 @@ fn suggestions(scope: Option<&SessionInfo>, view: &SkillsView, query: &str, wind
         rows.push(Row::new(SharedString::from(format!("suggestion {name}")), name).description(words).control(controls(buttons)).into_any_element());
     }
     let rows = group(rows, cx);
-    section("tools-skill-suggestions", "Skill suggestions", cx).description(about(prose(words), cx)).child(rows).into_any_element()
+    section("tools-skill-suggestions", "Skill suggestions", cx).description(about(words, cx)).child(rows).into_any_element()
 }

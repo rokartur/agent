@@ -13,6 +13,7 @@ use crate::look::{look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::InputState;
+use crate::ui::kit::markdown::prose;
 use crate::ui::kit::menu::{Item, Menu};
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::textarea::TextareaState;
@@ -248,6 +249,11 @@ pub fn small(element: Div) -> Div {
 /// `text-xs text-secondary`.
 pub fn note(content: impl IntoElement, cx: &App) -> Div {
     text(div(), 400, 12., 16.).text_color(look(cx).text_secondary).child(content)
+}
+
+/// A [`note`] of more than one line, which the web's paragraphs end without a word alone.
+pub fn paragraph(words: &'static str, cx: &App) -> impl IntoElement + use<> {
+    prose(words, 12., 16., look(cx).text_secondary).pretty()
 }
 
 /// `<ul>` with a name: `element` lays out its rows.

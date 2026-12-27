@@ -1,6 +1,6 @@
 // What stands under "Transcribe with" when the choice is a place away from this device: who gets the recording, and
 // for a cloud provider its key and, at OpenRouter, the sign-in and the model. The page never holds a saved key: it
-// hands a new one to the app, which keeps it in the system's keychain (ade/tauri/src/speech/keys.rs).
+// hands a new one to the app, which keeps it in the system's keychain (ade/host/src/speech/keys.rs).
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
 import {

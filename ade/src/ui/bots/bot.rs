@@ -316,7 +316,8 @@ impl BotPage {
                 let from = view.bots.iter().find(|one| one.id == memory.bot).map_or("", |bot| &bot.name);
                 let words = memory.versions.last().map(|version| version.text.clone()).unwrap_or_default();
                 list = list.child(
-                    card(SharedString::from(format!("shared:{}", memory.id)), words.clone(), cx).role(Role::ListItem)
+                    card(SharedString::from(format!("shared:{}", memory.id)), words.clone(), cx)
+                        .role(Role::ListItem)
                         .child(SharedString::from(words))
                         .child(quiet(format!("From {from}, for {}", if memory.scope == Scope::Team { "the team" } else { "the project" }), cx)),
                 );
@@ -335,7 +336,8 @@ impl BotPage {
         let options = std::iter::once((String::new(), "Choose a session".to_string())).chain(sessions);
         let off = self.memories.session.is_empty() || self.ctx.busy(cx) || view.read_only;
         let this = cx.weak_entity();
-        let form = card("lesson", "Show it how", cx).role(Role::Form)
+        let form = card("lesson", "Show it how", cx)
+            .role(Role::Form)
             .child(quiet("Do the task once in a session, by hand or with the bot. It reads the session, writes the steps down and asks you before it keeps them. You can test them first.", cx))
             .child(Choice::new("lesson-session", "Session", self.memories.session.clone()).options(options).on_change(move |session, _, cx| {
                 let _ = this.update(cx, |page, cx| {
@@ -362,7 +364,8 @@ impl BotPage {
         let ready = !form.text.read(cx).value().trim().is_empty() && (!procedure || !form.title.read(cx).value().trim().is_empty());
         let known = if bot.project.is_empty() { 2 } else { 3 };
         let this = cx.weak_entity();
-        card("memory-form", "Memory", cx).role(Role::Form)
+        card("memory-form", "Memory", cx)
+            .role(Role::Form)
             .when(procedure, |card| card.child(Input::new(&form.title, "Name").labelled()))
             .child(Textarea::new(&form.text, if procedure { "Steps" } else { "Text" }).labelled())
             .child(Choice::new("memory-scope", "Who reads it", scope_key(form.scope)).options(SCOPES.iter().take(known).map(|(scope, label)| (scope_key(*scope), *label))).on_change(
@@ -595,6 +598,6 @@ impl Render for BotPage {
                 scroll(SharedString::from(format!("bot-{tab}"))).child(column().children(parts)).into_any_element()
             }
         };
-        page("bots-bot", bot.name.clone()).child(self.head(bot, &view, cx)).children(notices(&self.ctx.acts, cx)).child(div().flex().flex_none().child(tabs)).child(body).into_any_element()
+        page("bots-bot", bot.name.clone()).child(self.head(bot, &view, cx)).children(notices(&self.ctx.acts, cx)).child(div().flex().flex_col().flex_none().child(tabs)).child(body).into_any_element()
     }
 }

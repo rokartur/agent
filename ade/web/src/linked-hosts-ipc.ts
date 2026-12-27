@@ -1,4 +1,4 @@
-// Linked environments, `ade/tauri/src/linked_hosts.rs`: this computer working on other computers running Agent, and
+// Linked environments, `ade/host/src/linked_hosts.rs`: this computer working on other computers running Agent, and
 // they on it (HOST-05, HOST-09, HOST-10, HOST-11, HOST-15, HOST-16). Off until `linkedHostsEnable(true)`. A pairing
 // code typed here goes to the app in one call and is kept nowhere in the page; an invitation's code comes back once,
 // in the `InvitationTicket` the owner's own window shows. What another computer sends (names, session records) is
