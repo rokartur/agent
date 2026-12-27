@@ -391,7 +391,7 @@ test("WIN-36, WIN-37, WIN-38: Settings' import finds recent repositories, skips 
   for (const id of ids) expect(importedFrom(fake.home, id).size).toBe(1);
   const project = readIndex(fake.home).filter((record) => record.kind === "project");
   expect(project.map((record) => record.path)).toContain(repo);
-  await expect(app.page.locator(".add-project-toasts")).toContainText("Imported 3 threads");
+  await expect(app.page.getByText("Imported 3 threads")).toBeVisible();
 
   // Once added, the project is not picked again by itself; picking it imports nothing twice.
   await show(app.page, "/welcome?review=1");

@@ -101,6 +101,12 @@ pub fn session(id: &str, cx: &mut App) -> Entity<Live> {
     live
 }
 
+/// A transcript nothing comes after, as an archived session's.
+pub fn stored(id: &str, transcript: Transcript, cx: &mut App) -> Entity<Live> {
+    let turn = Turn::of(&transcript.records);
+    cx.new(|_| Live { id: id.into(), transcript: Some(transcript), error: None, turn, early: Vec::new() })
+}
+
 impl Live {
     pub fn records(&self) -> &[Record] {
         self.transcript.as_ref().map_or(&[], |transcript| &transcript.records)
