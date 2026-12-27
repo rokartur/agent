@@ -6,10 +6,10 @@ use gpui_kit::base::{self, Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Hsla, KeyDownEvent, Role, SharedString, Window, div, px};
 
-use super::line_icon::{self, line_icon};
 use super::strip::{PADDING, Strip, key_target, pill};
 use super::{focus_ring, focus_visible, motion, part};
 use crate::look::{duration, look, radius, text};
+use crate::ui::icons::icon;
 
 /// The width of a button at the end of a row that is too wide.
 const EDGE: f32 = 33.;
@@ -102,7 +102,7 @@ impl RenderOnce for Tabs {
                     .when(!more, |edge| edge.opacity(0.))
                     .when(more, |edge| edge.cursor_pointer())
                     .on_click(move |_, window, cx| Strip::page(&row, end, window, cx))
-                    .child(line_icon(if end { line_icon::CHEVRON_RIGHT } else { line_icon::CHEVRON_LEFT }, 16., 1.75))
+                    .child(icon(if end { "chevron-right" } else { "chevron-left" }, 16.))
                     .children(ring);
                 if end { edge.right_0().rounded_r(radius::CONTROL) } else { edge.left_0().rounded_l(radius::CONTROL) }
             })
@@ -178,20 +178,8 @@ impl RenderOnce for Tabs {
             .when(strip.before, |row| row.child(Strip::fade(ground, EDGE + 2., false).rounded_l(radius::PANEL)))
             .when(strip.after, |row| row.child(Strip::fade(ground, EDGE + 2., true).rounded_r(radius::PANEL)))
             .children(edges.into_iter().flatten());
-        div()
-            .relative()
-            .w_full()
-            .when(count > 0, |tabs| tabs.child(div().flex().child(row)))
-            .children(self.content.map(|content| {
-                text(div(), 400, 14., 20.)
-                    .id(part(&self.id, "panel"))
-                    .role(Role::TabPanel)
-                    .relative()
-                    .left(px(away))
-                    .opacity(seen)
-                    .mt(px(12.))
-                    .text_color(look.text_secondary)
-                    .child(content)
-            }))
+        div().relative().w_full().when(count > 0, |tabs| tabs.child(div().flex().child(row))).children(self.content.map(|content| {
+            text(div(), 400, 14., 20.).id(part(&self.id, "panel")).role(Role::TabPanel).relative().left(px(away)).opacity(seen).mt(px(12.)).text_color(look.text_secondary).child(content)
+        }))
     }
 }

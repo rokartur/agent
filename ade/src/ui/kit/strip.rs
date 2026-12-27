@@ -20,6 +20,8 @@ pub struct Strip {
     pub after: bool,
     /// Where each option begins, and its width.
     pub places: Vec<(Pixels, Pixels)>,
+    /// The width of the row with all of them.
+    whole: Pixels,
 }
 
 #[derive(Default)]
@@ -85,7 +87,7 @@ impl Strip {
                 }
             }
         }
-        Strip { scroll, before: left > px(1.), after: view > px(0.) && left < most - px(1.), places }
+        Strip { scroll, before: left > px(1.), after: view > px(0.) && left < most - px(1.), places, whole }
     }
 
     /// Moves what is seen by three quarters of its width, for the buttons at the ends.
@@ -110,8 +112,10 @@ impl Strip {
             .min_w_0()
             .rounded(radius::PANEL)
             .overflow_x_scroll()
+            .restrict_scroll_to_axis()
             .track_scroll(&self.scroll)
-            .child(list)
+            // The engine scrolls to the end of this child, and not of what goes past it in turn.
+            .child(list.flex_none().w(self.whole))
             // What is in sight follows from the width, which the first drawing has yet to find.
             .on_prepaint(move |_, window, _| {
                 if scroll.bounds().size.width != seen {

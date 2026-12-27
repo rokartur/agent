@@ -23,9 +23,6 @@ use crate::ui::nav::Page;
 use crate::ui::navigation::{self, SIDEBAR_WIDTH, is_scratch};
 use crate::ui::{bots, environments, thread};
 
-/// The thread whose title is being edited in the title bar.
-pub struct Renaming {}
-
 /// The room of the window's own buttons.
 const INSET: f32 = if cfg!(target_os = "macos") { 90. } else { 12. };
 
@@ -208,6 +205,7 @@ impl Workspace {
             .flex()
             .min_w_0()
             .items_center()
+            .justify_start()
             .gap(px(6.))
             .line_height(px(14.))
             .cursor_pointer()
@@ -244,15 +242,12 @@ impl Workspace {
                 )
             })
             .child(trail)
-            .child(self.thread_title(chat, window, cx))
+            .child(self.title_field(window, cx).unwrap_or_else(|| self.thread_title(chat, window, cx)))
             .when(self.renaming.is_none(), |heading| heading.child(div().min_w(px(8.)).flex_1().self_stretch()))
             .child(self.title_tools(chat, scratch, small, window, cx))
     }
 
     fn thread_title(&self, chat: &SessionInfo, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(field) = self.title_field(cx) {
-            return field;
-        }
         let name: SharedString = if chat.title.is_empty() { tr("New thread", cx) } else { chat.title.clone().into() };
         let title = div().min_w(px(8.)).truncate().line_height(px(21.875)).child(name.clone());
         let title = thread::hover_card(title, chat, window, cx);
@@ -463,43 +458,6 @@ impl Workspace {
             cx.notify();
         }));
         Some(text(bar, 400, 14., 20.).children(if quits { crate::ui::files::recover_drafts(cx) } else { None }).child(retry).child(dismiss).into_any_element())
-    }
-
-    /// The menu of the plus in the right panel's header.
-    pub fn panel_menu(&self, _: &mut Window, _: &mut Context<Self>) -> Option<AnyElement> {
-        None
-    }
-
-    /// The menu of the plus after the tabs of a lane.
-    pub fn lane_menu(&self, _: Option<&Tab>, _: &mut Window, _: &mut Context<Self>) -> Option<AnyElement> {
-        None
-    }
-
-    /// A tab with its context menu.
-    pub fn with_tab_menu(&self, tab: Stateful<Div>, _: &crate::ui::dock::layout::Group, _: usize, _: &mut Context<Self>) -> AnyElement {
-        tab.into_any_element()
-    }
-
-    pub fn renaming_device(&self, _: &Tab, _: &mut Context<Self>) -> Option<AnyElement> {
-        None
-    }
-
-    pub fn open_panel_menu(&mut self, _: &mut Window, _: &mut Context<Self>) {}
-
-    fn title_field(&self, _: &mut Context<Self>) -> Option<AnyElement> {
-        None
-    }
-
-    pub fn rename(&mut self, _: &str, _: &mut Window, _: &mut Context<Self>) {}
-
-    pub fn tab_doubled(&mut self, tab: &Tab, _: &mut Window, cx: &mut Context<Self>) {
-        if *tab == Tab::Files {
-            self.keep_file(cx);
-        }
-    }
-
-    pub fn ask_to_close(&mut self, tabs: Vec<Tab>, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_tabs(&tabs, window, cx);
     }
 }
 

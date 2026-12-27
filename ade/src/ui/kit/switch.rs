@@ -90,11 +90,7 @@ impl RenderOnce for Switch {
         let held = hold.read(cx).released.is_some_and(|at| cx.background_executor().now().saturating_duration_since(at) < Duration::from_millis(250));
         if let Some((_, elapsed)) = turned.filter(|_| !held) {
             let at = elapsed.as_secs_f32() / TURN.as_secs_f32();
-            let grown = if at < 0.4 {
-                motion::easing([0., 0., 0.58, 1.]).sample(at / 0.4)
-            } else {
-                1. - motion::easing([0.42, 0., 0.58, 1.]).sample((at - 0.4) / 0.6)
-            };
+            let grown = if at < 0.4 { motion::easing([0., 0., 0.58, 1.]).sample(at / 0.4) } else { 1. - motion::easing([0.42, 0., 0.58, 1.]).sample((at - 0.4) / 0.6) };
             width *= 1. + 0.16 * grown;
         }
         let wider = width - THUMB - extra;
@@ -153,16 +149,7 @@ impl RenderOnce for Switch {
                     .bg(track)
                     .transition_colors(duration::FAST)
                     .when(!on && !self.disabled, |track| track.group_hover(group, move |style| style.bg(over)))
-                    .child(
-                        div()
-                            .id(part(&self.id, "on"))
-                            .absolute()
-                            .inset_0()
-                            .rounded_full()
-                            .bg(look.control_on)
-                            .opacity(if on { 1. } else { 0. })
-                            .transition_colors(duration::STANDARD),
-                    )
+                    .child(div().id(part(&self.id, "on")).absolute().inset_0().rounded_full().bg(look.control_on).opacity(if on { 1. } else { 0. }).transition_colors(duration::STANDARD))
                     .child(
                         div()
                             .id(part(&self.id, "thumb"))
