@@ -828,13 +828,13 @@ impl Composer {
         if self.facts.remote() {
             return self.add_folders(Vec::new(), window, cx);
         }
-        let asked = cx.prompt_for_paths(gpui_kit::PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
+        let asked = host::choose(gpui_kit::PathPromptOptions { files: false, directories: true, multiple: false, prompt: None }, cx);
         cx.spawn_in(window, async move |this, cx| {
             let chosen = asked.await;
             let _ = this.update_in(cx, |this, window, cx| match chosen {
-                Ok(Ok(Some(folders))) => this.add_folders(folders, window, cx),
-                Ok(Ok(None)) => {}
-                _ => this.say_folder("Could not open the folder chooser.", cx),
+                Ok(folders) if folders.is_empty() => {}
+                Ok(folders) => this.add_folders(folders, window, cx),
+                Err(_) => this.say_folder("Could not open the folder chooser.", cx),
             });
         })
         .detach();
