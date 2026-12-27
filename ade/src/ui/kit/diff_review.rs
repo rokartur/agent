@@ -93,6 +93,7 @@ pub struct Slots {
     pub strip: Option<Strip>,
     /// Which files show something else than their changes, as a picture's two versions, and what.
     pub instead: Option<(Picks, Strip)>,
+    pub microphone: Option<Beside>,
 }
 
 /// What is shown over the lines from outside.

@@ -173,13 +173,13 @@ impl Tasks {
 
     fn draw(&self, at: usize, pending: bool, window: &Window, cx: &mut Context<Tasks>) -> AnyElement {
         let (Some(card), Some(focus)) = (self.shown.get(at), self.rows.handle(at)) else { return div().into_any_element() };
-        let look = look(cx);
         let ring = focus_visible(&focus, window).then(|| focus_ring(radius::LG, 0., 1., cx));
         let button = |id: &'static str, variant: Variant, action: &Action, cx: &mut Context<Tasks>| {
             let (label, command) = action.clone()?;
             Some(small((id, at), variant, label, pending, cx.listener(move |this, _, window, cx| this.desk.run(command.clone(), window, cx))))
         };
         let (view, stop) = (button("view", Variant::Secondary, &card.view, cx), button("stop", Variant::Ghost, &card.stop, cx));
+        let look = look(cx);
         let content = div()
             .id(("task", at))
             .role(Role::Group)

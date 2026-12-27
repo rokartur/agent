@@ -198,7 +198,7 @@ pub fn pane(id: &'static str, wide: bool, focus: &FocusHandle, handle: &ScrollHa
         .id(id)
         .track_focus(&focus.clone().tab_stop(true))
         .min_h_0()
-        .flex_shrink()
+        .flex_shrink(1.)
         .map(|area| if wide { area.overflow_scroll() } else { area.overflow_y_scroll() })
         .track_scroll(handle)
         .on_key_down(move |event: &KeyDownEvent, window, cx| {

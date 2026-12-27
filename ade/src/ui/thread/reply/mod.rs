@@ -319,7 +319,7 @@ impl Replies {
 
 impl Render for Replies {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Replies>) -> impl IntoElement {
-        let Some(shown) = self.shown.clone() else { return div() };
+        let Some(shown) = self.shown.clone() else { return div().id("reply") };
         let (title, description) = (shown.head)(cx);
         let header = self.open.as_ref().map(|open| {
             let header = Header::new(open).title(title);
