@@ -6,15 +6,17 @@ use std::sync::Mutex;
 
 use ade_core::store::Store;
 use ade_host::project_sources::GithubStatus;
+use ade_host::window::SessionInfo;
 use gpui_kit::TestAppContext;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
 use tempfile::TempDir;
 
 use super::settings::ProjectSettings;
-use super::{ProjectsPage, add};
+use super::{Intent, ProjectsPage, add, picker};
 use crate::query;
 use crate::ui::automations::tests::{act, open, until};
+use crate::ui::data;
 use crate::ui::kit::dialog::any_open;
 
 struct Empty;
@@ -139,4 +141,65 @@ async fn a_project_is_added_and_archived_on_its_page(cx: &mut TestAppContext) {
     let store = app.state::<Mutex<Store>>();
     let archived = ade_host::projects::projects(store, Some(true));
     assert_eq!(archived.iter().map(|project| project.path.as_str()).collect::<Vec<_>>(), [project.as_str()]);
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let done = std::process::Command::new("git").args(args).current_dir(dir).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+    assert!(done.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&done.stderr));
+}
+
+#[gpui_kit::test]
+async fn the_workspace_picker_plans_a_worktree_before_it_makes_one(cx: &mut TestAppContext) {
+    let (home, code) = (folder(), folder());
+    let project = real(code.path());
+    git(code.path(), &["init", "-q", "-b", "main"]);
+    for (key, value) in [("user.email", "t@example.com"), ("user.name", "t")] {
+        git(code.path(), &["config", key, value]);
+    }
+    git(code.path(), &["commit", "-q", "--allow-empty", "-m", "first"]);
+    git(code.path(), &["branch", "older"]);
+    let store = Store::open(home.path()).unwrap();
+    let session = SessionInfo {
+        id: "s1".into(),
+        title: "One".into(),
+        project: project.clone(),
+        cwd: project,
+        remote_cwd: None,
+        remote_host: None,
+        transfer: None,
+        side_parent: None,
+        private: None,
+        folder: String::new(),
+        branch: Some("main".into()),
+        pull_requests: None,
+        pristine: false,
+        command: Vec::new(),
+    };
+    let mut held = None;
+    let (_, window, _) = open(
+        cx,
+        |app| drop(app.manage(Mutex::new(store))),
+        |_, cx| {
+            held = Some(query::query(data::SESSIONS, move |_| std::future::ready(Ok(vec![session.clone()])), cx));
+            cx.new(|_| Empty)
+        },
+    );
+    cx.run_until_parked();
+    act(window, cx, |window, cx| picker::open("s1".into(), Intent::Choose, window, cx));
+    until(window, cx, |window, _| window.try_find(("mode", 2_usize)).is_some());
+    let chosen = |window: &gpui_kit::Window| (0..3_usize).position(|at| window.find(("mode", at)).checked() == Some(true));
+    // The new worktree is planned first, and only a plan without problems can be made.
+    act(window, cx, |window, cx| window.click(("mode", 1_usize), cx));
+    until(window, cx, |window, _| chosen(window) == Some(1) && window.try_find("plan").is_some() && window.find("create").disabled() != Some(true));
+    // Another base is found by its name and taken with Enter.
+    act(window, cx, |window, cx| window.click("base-branch", cx));
+    until(window, cx, |window, _| window.try_find(("ref", 1_usize)).is_some());
+    act(window, cx, |window, cx| window.input("old", cx));
+    act(window, cx, |window, cx| window.press("enter", cx));
+    until(window, cx, |window, _| window.find("base-branch").label() == Some("Base branch: older"));
+    // An existing worktree has to be picked, and there is none.
+    act(window, cx, |window, cx| window.click(("mode", 2_usize), cx));
+    until(window, cx, |window, _| chosen(window) == Some(2) && window.find("create").disabled() == Some(true));
+    act(window, cx, |window, cx| window.click("cancel", cx));
+    assert!(!code.path().join(".git/worktrees").exists(), "looking makes nothing");
 }

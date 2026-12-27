@@ -6,7 +6,7 @@ use ade_host::window::SessionInfo;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::scroll::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, KeyDownEvent, SharedString, Subscription, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, KeyDownEvent, SharedString, Subscription, Toggled, Window, div, px, relative};
 
 use super::Intent;
 use super::raw::{Text, alert, check, footer, mono, note, pre, row, small, small_button, status};
@@ -264,12 +264,19 @@ impl Picker {
     fn toolbar(&self, options: &Options, choice: &Choice, inert: bool, window: &mut Window, cx: &mut Context<Picker>) -> Div {
         let locked = locked_reason(options, false, true);
         let off = inert || locked.is_some();
-        let modes = available_modes(options).into_iter().map(|mode| {
+        let modes = available_modes(options).into_iter().enumerate().map(|(at, mode)| {
             let chosen = mode == choice.mode;
-            small_button(mode_label(mode), mode_label(mode), if chosen { Variant::Secondary } else { Variant::Ghost })
+            let button = small_button("pick", mode_label(mode), if chosen { Variant::Secondary } else { Variant::Ghost })
                 .disabled(off)
                 .when_some(locked.clone(), |button, locked| button.tooltip(locked))
-                .on_click(cx.listener(move |picker, _, _, cx| picker.change(|choice| choice.mode = mode, cx)))
+                .on_click(cx.listener(move |picker, _, _, cx| picker.change(|choice| choice.mode = mode, cx)));
+            // The kit's button has no state for a reader, so the box around it says which mode is chosen.
+            div()
+                .id(("mode", at))
+                .role(gpui_kit::Role::RadioButton)
+                .aria_label(mode_label(mode))
+                .aria_toggled(if chosen { Toggled::True } else { Toggled::False })
+                .child(button)
         });
         let modes = div().id("modes").role(gpui_kit::Role::RadioGroup).aria_label("Where the session works").flex().items_center().gap(px(4.)).children(modes);
         let base = (choice.mode == Mode::New && locked.is_none()).then(|| self.base(options, choice, inert, cx));
