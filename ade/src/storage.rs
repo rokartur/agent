@@ -85,6 +85,11 @@ pub fn get(key: &str, cx: &App) -> Option<String> {
     cx.global::<Shared>().0.read(cx).values.get(key).cloned()
 }
 
+#[cfg(feature = "driver")]
+pub fn all(cx: &App) -> BTreeMap<String, String> {
+    cx.global::<Shared>().0.read(cx).values.clone()
+}
+
 /// The value as JSON of `T`; None for none, or one another build wrote in a way this one cannot read.
 pub fn load<T: DeserializeOwned>(key: &str, cx: &App) -> Option<T> {
     serde_json::from_str(&get(key, cx)?).ok()
