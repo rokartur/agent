@@ -112,7 +112,7 @@ impl Diff {
         let cwd = folder(&sessions, &session, cx);
         let snapshot = ask_snapshot(&session, &cwd, &scope, &None, whitespace, cx);
         let checkouts = ask_checkouts(&session, &cwd, cx);
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Find in diff…"));
+        let query = cx.new(|cx| InputState::new(window, cx));
         let options = Options { read_only: true, comments: true, large: usize::MAX, ..Options::default() };
         let review = cx.new(|cx| DiffReview::new(options, cx));
         let commit = cx.new(|cx| CommitBar::new(session.clone(), window, cx));
