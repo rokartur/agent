@@ -43,7 +43,6 @@ use self::find::{Find, FindBar};
 use self::grid::{Grid, Marks, Picture};
 use self::keys::{Keys, Own, Typed};
 use self::mouse::Mouse;
-use self::program::Program;
 use self::search::Matches;
 use super::kit::button::{Button, Size, Variant};
 use super::kit::context_menu;

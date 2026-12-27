@@ -8,7 +8,7 @@ import { newHome, sandboxEnv } from "../e2e/app";
 import { App as NativeApp } from "../e2e/gpui/app";
 import { Page as NativePage } from "../e2e/gpui/page";
 import { compare } from "./compare";
-import { environment, SCENES } from "./scenes";
+import { environment, type Scene, SCENES } from "./scenes";
 
 const out = process.env.LOOK_OUT!;
 const only = process.env.LOOK_SCENES?.split(",");
@@ -25,10 +25,9 @@ for (const [name, scene] of Object.entries(SCENES)) {
   const [width, height] = scene.size ?? [1100, 780];
   const shot = (theme: string) => join(out, `${name}-${theme}.gpui.png`);
   const lines = ["wait 1500", "appearance light", ...(scene.gpui ?? []), `move 1 ${height - 1}`, "wait 1000", `screenshot ${shot("light")}`, "appearance dark", "wait 1000", `screenshot ${shot("dark")}`];
-  const own = sandboxEnv(home, environment(scene, home));
-  const env = { ...own, GPUI_KIT_DRIVER: "stdin", GPUI_KIT_DRIVER_SIZE: `${width}x${height}`, ADE_REDUCED_MOTION: "1" };
+  const env = { ...sandboxEnv(home, environment(scene, home)), GPUI_KIT_DRIVER: "stdin", GPUI_KIT_DRIVER_SIZE: `${width}x${height}`, ADE_REDUCED_MOTION: "1" };
   if (!scene.gpui && scene.web) {
-    await press(name, scene.web, own, [width, height], shot);
+    await press(name, scene, home, [width, height], shot);
     for (const theme of ["light", "dark"]) compare(`${name}-${theme}`, scene.area);
     continue;
   }
@@ -42,13 +41,13 @@ for (const [name, scene] of Object.entries(SCENES)) {
 /** The steps of the web page, done in the app through the stand-ins of the end to end tests. */
 async function press(
   name: string,
-  steps: NonNullable<(typeof SCENES)[string]["web"]>,
-  own: NodeJS.ProcessEnv,
+  scene: Scene,
+  home: string,
   [width, height]: [number, number],
   shot: (theme: string) => string,
 ) {
   const port = process.env.ADE_E2E_PORT!;
-  const env = { ...own, ADE_E2E_LISTEN: port, ADE_REDUCED_MOTION: "1" };
+  const env = { ...sandboxEnv(home, environment(scene, home)), ADE_E2E_LISTEN: port, ADE_REDUCED_MOTION: "1" };
   const app = spawn(process.env.ADE_GPUI!, ["--harness"], { env, stdio: ["ignore", "inherit", "inherit"] });
   const ended = new Promise((resolve) => app.once("exit", resolve));
   try {
@@ -56,7 +55,7 @@ async function press(
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ colorScheme: "light" });
     await page.waitForTimeout(1500);
-    await steps(page as unknown as Page).catch((error: unknown) => console.log(`${name}: ${String(error).slice(0, 2000)}`));
+    await scene.web!(page as unknown as Page).catch((error: unknown) => console.log(`${name}: ${String(error).slice(0, 2000)}`));
     await page.mouse.move(1, height - 1);
     for (const theme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: theme });
