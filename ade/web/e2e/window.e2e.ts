@@ -816,17 +816,17 @@ test("The diff tab shows every changed and untracked file of the session's repos
       .first(),
   ).toBeVisible();
   // The right dock is narrower than the file tree's 768px, so the files show as their headers.
-  await expect(diff.locator("[data-slot=diff-review-file]")).toHaveText([/a\.txt/, /new\.txt/]);
+  await expect(diff.locator("[data-slot=diff-review-file-header]")).toHaveText([/a\.txt/, /new\.txt/]);
   // The branch comparison has its own source. Selecting a base must not
   // change the uncommitted view when the user switches back.
   const source = diff.getByRole("combobox", { name: "Git scope" });
   await expect(source).toHaveValue("uncommitted");
   await source.selectOption("branch");
   await diff.getByRole("combobox", { name: "Diff base" }).selectOption("initial");
-  await expect(diff.locator("[data-slot=diff-review-file]")).toHaveText([/a\.txt/, /committed\.txt/, /new\.txt/]);
+  await expect(diff.locator("[data-slot=diff-review-file-header]")).toHaveText([/a\.txt/, /committed\.txt/, /new\.txt/]);
   await diff.getByRole("combobox", { name: "Diff base" }).selectOption("");
   await source.selectOption("uncommitted");
-  await expect(diff.locator("[data-slot=diff-review-file]")).toHaveText([/a\.txt/, /new\.txt/]);
+  await expect(diff.locator("[data-slot=diff-review-file-header]")).toHaveText([/a\.txt/, /new\.txt/]);
   const changed = diff.getByText("TWO", { exact: true });
   await expect(changed).toBeVisible();
   await expect(diff.getByRole("button", { name: /^(Accept|Reject)/ })).toHaveCount(0);
@@ -932,8 +932,8 @@ test("The files tab opens a file in the editor, saves an edit, and takes an outs
 test("cmd-q while an agent works holds under an overlay, and a release keeps the app", async ({ launch }) => {
   const home = newHome();
   const app = await launch(home);
-  const info = (await invoke(app.page, "launch")) as { fake_agent: string[] };
-  const id = await invoke(app.page, "start_session", { command: info.fake_agent, cwd: process.cwd() });
+  const command = [process.env.ADE_APP!, "--fake-agent"];
+  const id = await invoke(app.page, "start_session", { command, cwd: process.cwd() });
   // The fake agent holds a prompt of "hold" until it is cancelled.
   const turn = invoke(app.page, "send_prompt", { id, text: "hold", attachments: [] }).catch(
     (error: Error) => error.message,
@@ -1327,7 +1327,7 @@ test("WIN-65: settings from another window reach the open lane thread and compos
   const user = lane.getByText("Stored second", { exact: true });
   const field = laneMessage(page, "second");
   await field.fill("unsent");
-  const size = () => user.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  const size = async () => (await user.boundingBox())?.height ?? 0;
   const initial = await size();
   const pick = lane.getByRole("button", { name: /^Choose workspace, / });
   await expect(pick).toBeVisible();

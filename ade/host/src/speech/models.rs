@@ -220,7 +220,7 @@ impl Downloads {
     }
 }
 
-/// The models for the page: the CLI's list in its order, the others, then the files of the models folder the list does not know,
+/// The models for the window: the CLI's list in its order, the others, then the files of the models folder the list does not know,
 /// and last the model in use if it is neither.
 pub(super) fn list(home: Option<&Path>, chosen: &str, downloads: &Downloads) -> Vec<VoiceModel> {
     let inner = downloads.0.lock().unwrap();
@@ -464,7 +464,7 @@ mod tests {
         assert_eq!(theirs, ours);
         assert_eq!(theirs.len(), KNOWN.len());
         assert!(read("tools/video.rs").contains(&format!("WHISPER_MODELS_URL: &str = \"{MODELS_URL}\"")));
-        // Every size fits the number the page gets.
+        // Every size fits the number the window gets.
         assert!(KNOWN.iter().all(|model| u32::try_from(model.bytes).is_ok()));
     }
 
@@ -770,7 +770,7 @@ esac
             fixture.fetch(&AtomicBool::new(false)).and_then(|()| crate::speech::set_voice(root, None, Some(TEST_MODEL.name))).unwrap();
             let settings: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join(".agents/settings.json")).unwrap()).unwrap();
             assert_eq!(settings, serde_json::json!({ "model": "keep", "voice_language": "pl", "voice_model": "test" }));
-            // A listed model whose transfer fails is a problem the page shows, and no download runs after it.
+            // A listed model whose transfer fails is a problem the window shows, and no download runs after it.
             let failing = Fixture::new("hello");
             failing.mode("cut");
             let downloads = Downloads::default();

@@ -74,6 +74,7 @@ const MAC_MENU = [
   "View",
   "View › Reload",
   "View › Force Reload",
+  "View › Use Custom Frontend…",
   "View › ---",
   "View › Actual Size",
   "View › Zoom In",
@@ -108,6 +109,7 @@ const otherMenu = (quit: "Exit" | "Quit") => [
   "View",
   "View › Reload",
   "View › Force Reload",
+  "View › Use Custom Frontend…",
   "View › ---",
   "View › Actual Size",
   "View › Zoom In",
@@ -138,10 +140,7 @@ test("WIN-01: the application menu is T3 Code's, and Settings and Check for Upda
   // What the app built, read back from the menu itself; the accelerators are in the unit test of its template.
   const expected = { darwin: MAC_MENU, win32: otherMenu("Exit") }[process.platform as string] ?? otherMenu("Quit");
   const menu = [...expected];
-  if (state.devtools) {
-    menu.splice(menu.indexOf("Edit") - 1, 0, "File › Close Developer Tools");
-    menu.splice(menu.indexOf("View › Force Reload") + 1, 0, "View › Toggle Developer Tools");
-  }
+  if (state.devtools) menu.splice(menu.indexOf("View › Force Reload") + 1, 0, "View › Toggle Developer Tools");
   expect(state.menu).toEqual(menu);
   expect(state.development, "a packaged build names its bundled frontend").toBe(false);
 
@@ -292,15 +291,8 @@ test("WIN-04: mod+W closes a tab of the window and never the window", async ({ l
   // With nothing left to close it closes nothing, however often it is pressed.
   for (let press = 0; press < 4; press++) await app.page.keyboard.press("ControlOrMeta+w");
   const state = await desktopState(app.page);
-  // T3 Code gives the key to "Close Developer Tools" too. A build without developer tools has no such item, and
-  // says so when asked for it; one with them closes only the tools.
-  if (state.devtools) await menuAction(app.page, "close-dev-tools");
-  else {
-    expect(state.menu).not.toContain("File › Close Developer Tools");
-    await expect(menuAction(app.page, "close-dev-tools")).rejects.toThrow(
-      "Developer tools are not part of this build of Agent.",
-    );
-  }
+  // No menu item has the key of the tabs: none could close the window with it.
+  expect(state.menu).not.toContain("File › Close Developer Tools");
   // The window and its page are still there and still answer.
   await expect(app.page.locator("main.workspace")).toBeVisible();
   await expect.poll(async () => (await pageTargets(app.port)).length).toBe(windows);

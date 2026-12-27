@@ -3,8 +3,8 @@
 //! message text is read, and what no file states stays unknown instead of being filled in: a request without a billed
 //! cost or a catalog price is counted as unpriced, never as free.
 //!
-//! The page sends the bucket edges, because the browser knows the user's time zone and its DST (`Intl`); the buckets
-//! are `[edges[i], edges[i + 1])`.
+//! The window sends the bucket edges, cut in the user's time zone with its DST; the buckets are
+//! `[edges[i], edges[i + 1])`.
 
 mod access;
 mod claude;
@@ -123,7 +123,7 @@ impl UsageTokens {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, specta::Type)]
 pub struct UsageBucket {
-    /// The bucket's position in the edges the page sent.
+    /// The bucket's position in the edges the window sent.
     pub index: u32,
     pub provider: String,
     pub model: String,
@@ -1183,7 +1183,7 @@ fn root(store: &Mutex<Store>) -> PathBuf {
     store.lock().unwrap().root.clone()
 }
 
-/// Which agents' own history the user allowed the page to read. Opens nothing but the answers' file.
+/// Which agents' own history the user allowed the window to read. Opens nothing but the answers' file.
 pub async fn usage_access(store: State<'_, Mutex<Store>>) -> Result<UsageAccess, String> {
     let root = root(&store);
     crate::shell::task::spawn_blocking(move || access::read(&root)).await.map_err(|error| format!("Reading usage access stopped early ({error}). Nothing was changed. Try again."))

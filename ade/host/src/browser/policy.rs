@@ -21,7 +21,7 @@ pub fn refusal(url: &Url) -> String {
     format!("The preview opens http and https pages, not {}: addresses.", url.scheme())
 }
 
-/// The label of tab `id` of `window`. An id is a UUID the window's page made, so a label names nothing else.
+/// The label of tab `id` of `window`. An id is a UUID the window made, so a label names nothing else.
 pub fn tab_label(window: &str, id: &str) -> Result<String, String> {
     if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') {
         return Err("This is not a browser tab.".into());

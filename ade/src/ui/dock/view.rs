@@ -513,6 +513,7 @@ impl Workspace {
         let (foreground, secondary, accent) = (look.foreground, look.text_secondary, look.accent);
         let boxes = self.boxes.clone();
         let (pressed, closed, doubled, keyed) = (key.clone(), tab.clone(), tab.clone(), key.clone());
+        let taken = focus.clone();
         let chip = div()
             .id(SharedString::from(format!("tab-{key}")))
             .data("tab", &key)
@@ -539,6 +540,8 @@ impl Workspace {
                 MouseButton::Left,
                 cx.listener(move |workspace, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
+                    // A pressed button has the keyboard: the keys for tabs mean its group from here on.
+                    taken.focus(window, cx);
                     if event.click_count == 2 {
                         workspace.drag = None;
                         return workspace.tab_doubled(&doubled, window, cx);
@@ -565,7 +568,7 @@ impl Workspace {
             }))
             .child(icon(tab_icon(tab), 14.).flex_none())
             .when(status.working, |chip| chip.child(div().id("working").role(Role::Image).aria_label(tr("Agent working", cx)).flex_none().size(px(8.)).rounded_full().bg(accent)))
-            .child(div().min_w_0().truncate().child(label.clone()))
+            .child(div().data("tag", "span").data("class", "truncate").min_w_0().truncate().child(label.clone()))
             .when(status.audible, |chip| chip.child(self.mute_button(keyed, label, status.muted, cx)))
             .children(ring);
         let chip = match tip {

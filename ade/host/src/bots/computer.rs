@@ -64,7 +64,7 @@ const SELECT: &str = r#"function (n, wanted) {
   return {};
 }"#;
 
-/// The bot's tab: an id made from the bot's, in the form the window's page makes them.
+/// The bot's tab: an id made from the bot's, in the form the window makes them.
 fn tab_id(bot: &str) -> String {
     let hash = ring::digest::digest(&ring::digest::SHA256, format!("ade-bot:{bot}").as_bytes());
     let hex: String = hash.as_ref()[..16].iter().map(|byte| format!("{byte:02x}")).collect();

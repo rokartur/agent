@@ -1,5 +1,5 @@
-//! portable-pty uses pre_exec to call setsid and TIOCSCTTY. In a CEF process, fork can
-//! deadlock in Apple's XPC handlers before pre_exec runs. Start a clean copy of the
+//! portable-pty uses pre_exec to call setsid and TIOCSCTTY. In a process that has Apple's frameworks
+//! loaded, as the window has, fork can deadlock in their XPC handlers before pre_exec runs. Start a clean copy of the
 //! executable with posix_spawn, set up its controlling terminal there, then exec in place.
 
 use std::ffi::{OsStr, OsString};
@@ -206,7 +206,7 @@ exit 19"#,
         ]);
         let (mut probe, peer) = UnixStream::pair().unwrap();
         probe.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
-        // SAFETY: dup returns a new descriptor with CLOEXEC clear, like a socket opened by CEF.
+        // SAFETY: dup returns a new descriptor with CLOEXEC clear, like a socket opened outside std.
         let raw = unsafe { libc::dup(peer.as_raw_fd()) };
         assert!(raw >= 0);
         // SAFETY: raw is the new descriptor, owned here exactly once.

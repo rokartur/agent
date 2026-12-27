@@ -37,7 +37,8 @@ pub mod wake;
 pub mod windows;
 pub mod workspace;
 
-/// CEF can open inheritable file descriptors after startup. ADE passes child I/O explicitly
+/// Code outside std, a system framework or a web view, can open inheritable file descriptors after startup. ADE
+/// passes child I/O explicitly
 /// as stdio, so no socket above stderr should survive exec. Do not close anything here:
 /// the live application and other threads still own these descriptors.
 /// Call it before starting an app that outlives Agent, such as the system's browser: with an inherited
@@ -54,7 +55,7 @@ mod tests {
     #[test]
     fn an_app_started_outside_gets_no_inherited_socket() {
         let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        // SAFETY: dup returns a new descriptor with CLOEXEC clear, like a socket opened by CEF.
+        // SAFETY: dup returns a new descriptor with CLOEXEC clear, like a socket opened outside std.
         let inherited = unsafe { libc::dup(socket.as_raw_fd()) };
         assert!(inherited > 2);
         super::prepare_spawn();

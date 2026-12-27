@@ -677,7 +677,7 @@ impl Files {
                 let mark = (index > 0).then(|| div().flex_none().text_color(muted).child(icon("chevron-right", 12.)));
                 let name = if last {
                     let name = div().id("here").min_w_0().truncate().child(label);
-                    tooltip::tip(name, SharedString::from(file.to_string())).into_any_element()
+                    tooltip::title(name, SharedString::from(file.to_string())).into_any_element()
                 } else {
                     let focus = window.use_keyed_state(("crumb", index), cx, |_, cx| cx.focus_handle()).read(cx).clone();
                     let ring = focus_visible(&focus, window).then(|| focus_ring(px(4.), -1., 1., cx));
@@ -847,7 +847,7 @@ impl Files {
             .border_color(look(cx).border_subtle)
             .px(px(8.))
             .children(back)
-            .child(tooltip::tip(div().id("host").flex_1().min_w_0().truncate().child(name), tip))
+            .child(tooltip::title(div().id("host").flex_1().min_w_0().truncate().child(name), tip))
             .child(div().flex_none().text_color(secondary).child(tr(if granted { "Editing on host" } else { "Read-only" }, cx)))
             .children(open_in);
         let truncated = self.remote.is_none() && list.is_some_and(|list| list.truncated);

@@ -842,7 +842,7 @@ fn the_snapshot_lists_the_sources_the_actions_the_layout_and_why_nothing_can_be_
     assert_eq!((worktree.branch_prefix.as_str(), worktree.shared), ("x/", vec!["node_modules".to_string()]));
 }
 
-// ---- the contract with the page -----------------------------------------------------------------------------------
+// ---- the contract with the window -----------------------------------------------------------------------------------
 
 #[test]
 fn the_results_have_the_shapes_the_page_expects() {

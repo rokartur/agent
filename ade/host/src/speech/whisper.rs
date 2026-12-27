@@ -18,7 +18,7 @@ use super::{Clip, Control, DictationEvent, Events, Failure, Setup, asked, pcm, p
 
 /// How often a recording looks at its level and at what it is asked to do.
 const TICK: Duration = Duration::from_millis(60);
-/// A recording ends by itself a little after the page's own five minutes, should the page never ask.
+/// A recording ends by itself a little after the window's own five minutes, should the window never ask.
 const LIMIT: Duration = Duration::from_secs(5 * 60 + 15);
 /// The level is read from at most this much of the newest sound: half a second of 16 kHz 16-bit samples.
 const NEWEST: u64 = pcm::RATE as u64;

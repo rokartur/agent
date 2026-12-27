@@ -57,7 +57,7 @@ pub(super) fn check_parent(folder: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Adds folder `path` as a project with no session; its path as stored, which the page then shows.
+/// Adds folder `path` as a project with no session; its path as stored, which the window then shows.
 pub async fn add_project(store: State<'_, Mutex<Store>>, path: String) -> Result<String, String> {
     // Not canonicalize: the path of a link's target would match no session's folder.
     let folder = std::path::Path::new(path.trim());
