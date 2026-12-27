@@ -17,6 +17,7 @@ pub mod dialog;
 pub mod diff_review;
 pub mod dropdown_menu;
 pub mod empty_state;
+pub mod file_glyph;
 pub mod hover_card;
 pub mod input;
 pub mod kbd;
