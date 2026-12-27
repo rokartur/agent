@@ -8,17 +8,17 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Element, ElementId, GlobalElementId, HighlightStyle, InspectedPart, InspectorElementId, LayoutId, Pixels, Role, SharedString, Style, StyledText, TextLayout, TextRun, TextStyle, UnderlineStyle, Window, div, fill,
-    px, size,
+    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Element, ElementId, GlobalElementId, HighlightStyle, InspectedPart, InspectorElementId, LayoutId, Pixels, Role, SharedString, Style,
+    StyledText, TextLayout, TextRun, TextStyle, UnderlineStyle, Window, div, fill, px, size,
 };
 
 use super::links::panel_links;
 use crate::look::{fade, look};
 use crate::prefs;
 use crate::ui::kit::markdown::{Markdown, image_source};
+use crate::ui::kit::selectable::{self, Instead, Place, Selectable, Texts, selectable};
 use crate::ui::kit::typeset::{Even, breaks, even};
 use crate::ui::kit::{focus_ring, focus_visible};
-use crate::ui::kit::selectable::{self, Instead, Place, Selectable, Texts, selectable};
 
 /// What a click on a link does with its address.
 pub type OnLink = Rc<dyn Fn(&str, bool, &mut Window, &mut App)>;
@@ -76,7 +76,9 @@ pub fn document(id: impl Into<ElementId>, child: impl IntoElement, marks: Option
     }
     document.over(move |texts, window, cx| {
         let whole = texts.whole();
-        for (nth, range) in marks.iter().flat_map(|marks| places(&whole, &marks.query).into_iter().map(|range| (marks.current, range))).enumerate().map(|(nth, (current, range))| (current == Some(nth), range)) {
+        for (nth, range) in
+            marks.iter().flat_map(|marks| places(&whole, &marks.query).into_iter().map(|range| (marks.current, range))).enumerate().map(|(nth, (current, range))| (current == Some(nth), range))
+        {
             let boxes = texts.boxes(range.clone());
             told(if nth { "find-current" } else { "find" }, &whole[range], &boxes, window);
             for bounds in boxes {
@@ -367,7 +369,12 @@ impl Element for Words {
         let (_, layout) = self.drawn.as_ref()?;
         let layout = layout.clone();
         let boxes: Vec<_> = self.found.iter().map(|(range, _)| selectable::lines(&layout, bounds, range.clone())).collect();
-        self.taps = boxes.into_iter().enumerate().flat_map(|(ix, boxes)| boxes.into_iter().enumerate().map(move |(line, bounds)| (ix, line, bounds))).filter_map(|(ix, line, bounds)| self.tap(ix, line, bounds, window, cx)).collect();
+        self.taps = boxes
+            .into_iter()
+            .enumerate()
+            .flat_map(|(ix, boxes)| boxes.into_iter().enumerate().map(move |(line, bounds)| (ix, line, bounds)))
+            .filter_map(|(ix, line, bounds)| self.tap(ix, line, bounds, window, cx))
+            .collect();
         selectable::separate(self.before);
         selectable::add(self.text.clone(), layout, bounds, Instead::Same)
     }

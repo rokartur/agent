@@ -323,8 +323,8 @@ fn shift_f10_opens_the_focused_rows_menu_and_the_arrows_reach_its_entries(cx: &m
     bar.click("row:a", Modifiers::none(), cx);
     cx.simulate_keystrokes("down shift-f10");
     bar.draw(cx);
-    // Pin, Snooze, Settle.
-    cx.simulate_keystrokes("down down down enter");
+    // It opens on its first entry, Pin; Snooze and Settle follow.
+    cx.simulate_keystrokes("down down enter");
     bar.until(cx, "b settled", |bar, _| bar.settled("b"));
     bar.lists(&["a", "c"], cx);
 }

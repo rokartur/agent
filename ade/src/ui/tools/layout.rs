@@ -118,7 +118,9 @@ impl RenderOnce for Row {
             .child(title)
             .children(self.description.map(|line| text(div(), 400, 12., 18.).max_w(px(672.)).text_color(secondary).child(line)))
             .children(self.status.map(|line| text(div(), 400, 12., 16.).pt(px(2.)).text_color(secondary).child(line)));
-        let control = self.control.map(|control| div().flex().flex_wrap().min_w_0().items_center().gap(px(8.)).map(|slot| if frame.beside { slot.flex_none().justify_end() } else { slot.w_full() }).child(control));
+        let control = self
+            .control
+            .map(|control| div().flex().flex_wrap().min_w_0().items_center().gap(px(8.)).map(|slot| if frame.beside { slot.flex_none().justify_end() } else { slot.w_full() }).child(control));
         let main = div().flex().map(|main| if frame.beside { main.items_center().gap(px(32.)) } else { main.flex_col().gap(px(12.)) }).child(words).children(control);
         div()
             .id(self.id)
@@ -193,7 +195,7 @@ pub fn files(files: &[String], cx: &App) -> Div {
     div().flex().flex_col().gap(px(2.)).children(files.iter().map(|file| code(file.clone(), cx)))
 }
 
-type Question = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+pub type Question = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 /// Asks before a change that is hard to take back.
 pub struct Confirm {

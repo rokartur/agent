@@ -224,6 +224,8 @@ export class Node {
       case "contenteditable":
         return this.role === "textbox" && !this.readonly ? "true" : null;
       case "aria-label":
+        // What its heading names had no label of its own in the page.
+        return raw.data?.["aria-labelledby"] === undefined ? text(raw.label) : null;
       case "title":
         return text(raw.label);
       case "aria-description":

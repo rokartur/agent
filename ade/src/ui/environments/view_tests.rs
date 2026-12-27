@@ -148,7 +148,9 @@ fn a_used_ticket_takes_its_code_off_the_page(cx: &mut TestAppContext) {
 fn a_message_that_waits_cancels_a_move_the_agent_suggested(cx: &mut TestAppContext) {
     use crate::ui::composer::attachments::Attachment;
     use crate::ui::composer::queue::{Entry, queue_of};
-    crate::host::tests::host(cx, |_| {});
+    crate::host::tests::host(cx, |app| {
+        app.manage(ade_host::ipc::Sessions::default());
+    });
     cx.update(crate::live::install);
     let (window, _) = open(cx, |window, cx| super::handoff_view::MoveProposal::offered("orchard", window, cx));
     see(window, cx, |window, _| assert!(shows(window, "choose")));

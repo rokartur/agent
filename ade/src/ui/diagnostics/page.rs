@@ -19,6 +19,7 @@ use super::otlp::TelemetryExport;
 use super::parts::{COLUMN, Room};
 use super::resources::{self, Act, Processes, Read};
 use super::traces;
+use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Variant};
@@ -26,7 +27,6 @@ use crate::ui::kit::dialog::{self, Dialog, Header};
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::settings::layout;
-use crate::host;
 
 const RESOURCES: &str = "diagnostics/resources";
 const HISTORY: &str = "diagnostics/history/";
@@ -132,6 +132,8 @@ impl DiagnosticsPage {
     pub fn new(window: &mut Window, cx: &mut Context<DiagnosticsPage>) -> DiagnosticsPage {
         let snapshot = query::query(RESOURCES, |app: AppHandle| async move { host_diagnostics::diagnostics_resources(app.state()).await }, cx);
         let traces = query::query("diagnostics/traces", |app: AppHandle| async move { host_diagnostics::diagnostics_traces(app.state()).await }, cx);
+        query::reopened(&snapshot, cx);
+        query::reopened(&traces, cx);
         // While the page shows them it says so, the app samples every two seconds and sends each sample as an event.
         let (caller, app) = (host::caller(window, cx), host::app(cx));
         let last = (caller.clone(), app.clone());
@@ -180,15 +182,13 @@ impl DiagnosticsPage {
         let (name, decided) = (title.clone(), kill.clone());
         let content = move |dialog: &dialog::Handle, _: &mut Window, cx: &mut App| {
             let (cancel, sent, kill) = (dialog.clone(), dialog.clone(), kill.clone());
-            let buttons = div()
-                .flex()
-                .justify_end()
-                .gap(px(8.))
-                .child(Button::new("cancel").variant(Variant::Ghost).label(tr("Cancel", cx)).on_click(move |_, window, cx| cancel.close(window, cx)))
-                .child(Button::new("kill").variant(Variant::Danger).label(tr("Send SIGKILL", cx)).on_click(move |_, window, cx| {
-                    kill.set(true);
-                    sent.close(window, cx);
-                }));
+            let buttons =
+                div().flex().justify_end().gap(px(8.)).child(Button::new("cancel").variant(Variant::Ghost).label(tr("Cancel", cx)).on_click(move |_, window, cx| cancel.close(window, cx))).child(
+                    Button::new("kill").variant(Variant::Danger).label(tr("Send SIGKILL", cx)).on_click(move |_, window, cx| {
+                        kill.set(true);
+                        sent.close(window, cx);
+                    }),
+                );
             div().child(Header::new(dialog).title(title.clone()).description(tr("This cannot be handled by the process.", cx))).child(dialog::body().child(buttons))
         };
         let closed = move |window: &mut Window, cx: &mut App| {

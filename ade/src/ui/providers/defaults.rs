@@ -15,7 +15,7 @@ use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::switch::Switch;
-use crate::ui::settings::forms::{Confirm, Draft, confirm};
+use crate::ui::settings::forms::{Confirm, Draft, Submit, confirm};
 use crate::ui::settings::layout::{Combo, Group, Row, Section, follow};
 use crate::ui::settings::limits::{self, routing, saving};
 use crate::ui::settings::{behavior, policy};
@@ -61,7 +61,16 @@ struct Page<'a> {
 
 impl Page<'_> {
     #[allow(clippy::too_many_arguments)]
-    fn choice(&self, title: &'static str, about: impl Into<SharedString>, now: &str, choices: &[&'static str], available: &[String], disabled: bool, choose: impl Fn(&str, &mut Window, &mut App) + 'static) -> AnyElement {
+    fn choice(
+        &self,
+        title: &'static str,
+        about: impl Into<SharedString>,
+        now: &str,
+        choices: &[&'static str],
+        available: &[String],
+        disabled: bool,
+        choose: impl Fn(&str, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
         let options = choices.iter().map(|choice| Choice::new(*choice, *choice).disabled(!available.is_empty() && !available.iter().any(|known| known == choice)));
         let select = Select::new("select", title, now.to_string()).options(options).disabled(self.disabled || disabled).on_change(move |value, window, cx| choose(value, window, cx));
         Row::new(title).description(about).control(Combo(select)).into_any_element()
@@ -78,7 +87,7 @@ impl Page<'_> {
             let typed = Draft::text(&draft, cx).trim().to_string();
             let able = !disabled && typed != stored && !(field == "model" && typed.is_empty());
             let submit = move |value: &str, cx: &mut App| set(field, value.trim(), cx);
-            Draft::on_submit(&draft, able.then(|| Rc::new(move |typed: String, _: &mut Window, cx: &mut App| submit(&typed, cx)) as Rc<dyn Fn(String, &mut Window, &mut App)>), cx);
+            Draft::on_submit(&draft, able.then(|| Rc::new(move |typed: String, _: &mut Window, cx: &mut App| submit(&typed, cx)) as Submit), cx);
             let offers = offers(&draft, &typed, &known, window, cx);
             let input = Input::new(&draft.read(cx).input.clone(), title).disabled(disabled).w_full();
             div()
@@ -92,7 +101,10 @@ impl Page<'_> {
     }
 
     fn generation(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
-        let threads = Switch::new("switch", self.data["message_threads"] == true).name("Message threads").disabled(self.disabled).on_change(|enabled, _, cx| save(RoutingEdit::MessageThreads { enabled }, cx).detach());
+        let threads = Switch::new("switch", self.data["message_threads"] == true)
+            .name("Message threads")
+            .disabled(self.disabled)
+            .on_change(|enabled, _, cx| save(RoutingEdit::MessageThreads { enabled }, cx).detach());
         let speed = "Faster tiers cost more. Anthropic uses fast for both faster tiers. Unsupported models keep standard speed.";
         let cache = "Anthropic charges more for one-hour writes and keeps the cache through longer breaks.";
         vec![
@@ -101,7 +113,10 @@ impl Page<'_> {
             self.model("image_model", "Image model", "ImageGenerate uses your ChatGPT login. Leave empty for gpt-image-2.", window, cx),
             self.choice("Generation speed", speed, word(self.data, "speed"), &["standard", "fast", "ultrafast"], &[], false, |value, _, cx| set("speed", value, cx)),
             self.choice("Prompt cache lifetime", cache, word(self.data, "cache_ttl"), &["5m", "1h"], &[], false, |value, _, cx| set("cache_ttl", value, cx)),
-            Row::new("Message threads").description("Anthropic keeps the conversation and receives only new messages. Headroom and ANTHROPIC_BASE_URL disable this.").control(threads).into_any_element(),
+            Row::new("Message threads")
+                .description("Anthropic keeps the conversation and receives only new messages. Headroom and ANTHROPIC_BASE_URL disable this.")
+                .control(threads)
+                .into_any_element(),
         ]
     }
 
@@ -158,7 +173,10 @@ impl Page<'_> {
             }
         }
         let (now, typed) = (group.read(cx).clone(), Draft::text(&draft, cx));
-        let choose = Select::new("rule action", "Rule action", now.clone()).options(RULES.map(|of| Choice::new(of, of))).disabled(disabled).on_change(move |value, _, cx| super::parts::put(&group, value.to_string(), cx));
+        let choose = Select::new("rule action", "Rule action", now.clone())
+            .options(RULES.map(|of| Choice::new(of, of)))
+            .disabled(disabled)
+            .on_change(move |value, _, cx| super::parts::put(&group, value.to_string(), cx));
         let add = Button::new("add rule").variant(Variant::Secondary).size_of(Size::Sm).label(format!("Add {now} rule")).disabled(disabled || typed.trim().is_empty());
         let (input, held) = (draft.read(cx).input.clone(), draft.clone());
         let add = add.on_click(move |_, window, cx| {
@@ -211,13 +229,14 @@ impl Page<'_> {
         let draft = Draft::of("folder", "", "~/shared", window, cx);
         let able = !disabled && !Draft::text(&draft, cx).trim().is_empty();
         let held = draft.clone();
-        let add: Rc<dyn Fn(String, &mut Window, &mut App)> = Rc::new(move |typed, window, cx| {
+        let add: Submit = Rc::new(move |typed, window, cx| {
             let kept = save(RoutingEdit::SandboxPath { path: typed.trim().into(), remove: false }, cx);
             emptied(kept, &held, typed.clone(), window, cx);
         });
         Draft::on_submit(&draft, able.then(|| add.clone()), cx);
         let input = Input::new(&draft.read(cx).input.clone(), tr("Folder the sandbox may write", cx)).disabled(disabled).w(FIELD);
-        let button = Button::new("add folder").variant(Variant::Secondary).size_of(Size::Sm).label(tr("Add folder", cx)).disabled(!able).on_click(move |_, window, cx| add(Draft::text(&draft, cx), window, cx));
+        let button =
+            Button::new("add folder").variant(Variant::Secondary).size_of(Size::Sm).label(tr("Add folder", cx)).disabled(!able).on_click(move |_, window, cx| add(Draft::text(&draft, cx), window, cx));
         let form = div().flex().items_center().gap(px(8.)).child(input).child(button);
         Row::new(tr("Other folders the sandbox may write", cx))
             .description(tr("Besides the project, the temporary folder and the Agent CLI's cache.", cx))
@@ -261,6 +280,9 @@ fn matching<'a>(known: &'a [String], typed: &str) -> Vec<&'a String> {
     known.iter().filter(|id| id.to_lowercase().contains(&typed)).take(OFFERED).collect()
 }
 
+/// Takes the offer at this place of the list.
+type Take = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
 /// What the system's `<datalist>` was: ids to pick with the arrows and Enter, or the pointer, while the field is typed in.
 fn offers(draft: &gpui_kit::Entity<Draft>, typed: &str, known: &[String], window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let input = draft.read(cx).input.clone();
@@ -271,7 +293,7 @@ fn offers(draft: &gpui_kit::Entity<Draft>, typed: &str, known: &[String], window
     let found: Vec<SharedString> = if dirty { matching(known, typed).into_iter().cloned().map(Into::into).collect() } else { Vec::new() };
     let found = Rc::new(found);
     let at = marked.read(cx).filter(|at| *at < found.len());
-    let take: Rc<dyn Fn(usize, &mut Window, &mut App)> = {
+    let take: Take = {
         let (found, input, marked) = (found.clone(), input, marked.clone());
         Rc::new(move |at, window, cx| {
             input.update(cx, |input, cx| input.set_value(found[at].clone(), window, cx));

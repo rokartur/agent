@@ -141,6 +141,7 @@ impl Sidebar {
             name = format!("{name} {}", tr(super::marks::status_label(status), cx));
         }
         let (toggled, pointed, asked, bounds) = (folder.project.clone(), folder.project.clone(), folder.project.clone(), item.to_string());
+        let held = focus.clone();
         let toggle = text(head(item, &focus, window, cx), 400, 12., 16.)
             .accessibility_label(name)
             .aria_expanded(!folder.collapsed)
@@ -151,7 +152,13 @@ impl Sidebar {
             .px(px(8.))
             .text_color(secondary)
             .on_click(cx.listener(move |sidebar, _, _, cx| sidebar.toggle_folder(&toggled, cx)))
-            .on_mouse_down(MouseButton::Right, cx.listener(move |sidebar, event: &MouseDownEvent, window, cx| sidebar.open_project_menu(&pointed, Place::At(event.position), window, cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |sidebar, event: &MouseDownEvent, window, cx| {
+                    held.focus(window, cx);
+                    sidebar.open_project_menu(&pointed, Place::At(event.position), window, cx)
+                }),
+            )
             .on_key_down(cx.listener(move |sidebar, event: &KeyDownEvent, window, cx| {
                 if context_menu::asked_by(event) {
                     cx.stop_propagation();
@@ -197,6 +204,7 @@ impl Sidebar {
         let name = format!("{} {}", of.name, status.map_or_else(|| group.rows.len().to_string(), |status| tr(super::marks::status_label(status), cx).to_string()));
         let shared = Rc::new(group.clone());
         let (toggled, pointed, asked) = (of.id.clone(), shared.clone(), shared.clone());
+        let held = focus.clone();
         let toggle = text(head(item, &focus, window, cx), 400, 12., 16.)
             .accessibility_label(name)
             .aria_expanded(!of.collapsed)
@@ -207,7 +215,13 @@ impl Sidebar {
             .px(px(8.))
             .text_color(secondary)
             .on_click(cx.listener(move |sidebar, _, _, cx| sidebar.toggle_group(&toggled, cx)))
-            .on_mouse_down(MouseButton::Right, cx.listener(move |sidebar, event: &MouseDownEvent, window, cx| sidebar.open_group_menu(pointed.clone(), Place::At(event.position), window, cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |sidebar, event: &MouseDownEvent, window, cx| {
+                    held.focus(window, cx);
+                    sidebar.open_group_menu(pointed.clone(), Place::At(event.position), window, cx)
+                }),
+            )
             .child(glyph.data("class", "sb-group-icon").flex().flex_none().justify_center().w(px(16.)))
             .child(div().data("class", "sb-group-name").min_w_0().truncate().font_weight(gpui_kit::FontWeight::MEDIUM).text_color(foreground).child(of.name.clone()))
             .children(status.map(|status| div().data("class", "sb-urgency").child(status_glyph(status, cx))))

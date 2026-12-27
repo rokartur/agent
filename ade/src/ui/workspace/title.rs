@@ -291,6 +291,8 @@ impl Workspace {
             .min_w_0()
             .max_w_full()
             .items_center()
+            // The kit's own stands in the middle, and a name with too little room then reaches past its button.
+            .justify_start()
             .gap(px(4.))
             .line_height(px(20.))
             .rounded(radius::SM)

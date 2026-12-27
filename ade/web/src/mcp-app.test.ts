@@ -74,7 +74,7 @@ describe("mcpAppContentSecurityPolicy", () => {
   });
 
   it("gives the policy the preview server repeats as a header", () => {
-    // ade/tauri/src/local_page/app_document.rs expects the same string for the same declaration.
+    // ade/host/src/local_page/app_document.rs expects the same string for the same declaration.
     const csp = readMcpAppCsp({
       connectDomains: ["https://api.example.com"],
       resourceDomains: ["https://cdn.example.com", "http://localhost:9"],

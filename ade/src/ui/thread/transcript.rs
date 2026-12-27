@@ -12,25 +12,25 @@ use gpui_kit::base::TextSelection;
 use gpui_kit::component::input as field;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FollowMode, InspectedPart, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
-    Role, ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, anchored, canvas, deferred, div, list, point, px,
+    AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FollowMode, InspectedPart, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
+    MouseUpEvent, Pixels, Point, Role, ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, anchored, canvas, deferred, div, list, point, px,
 };
 
 use super::conversation::{Changed, Conversation};
+use super::prose::{OnLink, Seen, Spoken};
 use super::rows::{Body, Call, DiffLine, Match, Row, find_matches, open_request};
 use super::shown::{self, CITATION_MAX, Citation, Copies, ForkRequest, Options, Pin, Retry, Shown};
-use super::prose::{OnLink, Seen, Spoken};
 use super::whole::{self, Widths};
 use super::{controls, rail};
 use crate::look::{look, radius, text};
 use crate::prefs;
+use crate::query::Held;
+use crate::ui::diagnostics::feedback;
 use crate::ui::icons::icon;
 use crate::ui::kit::scroll_area::{Kind, Scrollbars};
 use crate::ui::kit::sideways::Sideways;
 use crate::ui::nav::DiffRequest;
 use crate::ui::voice::read_aloud::{self, Reader};
-use crate::query::Held;
-use crate::ui::diagnostics::feedback;
 use ade_host::diagnostics::feedback::FeedbackRequest;
 use ade_host::window::SessionInfo;
 
@@ -78,7 +78,10 @@ pub struct Can {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
     /// `modified`: with the platform's modifier held.
-    Link { url: String, modified: bool },
+    Link {
+        url: String,
+        modified: bool,
+    },
     Browser(String),
     /// In the system's browser.
     Outside(String),
@@ -86,7 +89,10 @@ pub enum Act {
     Watch(super::calls::LinkedSession),
     Edit(String),
     /// Rewind to the `nth` current prompt, which reads `prompt`.
-    Rewind { nth: usize, prompt: String },
+    Rewind {
+        nth: usize,
+        prompt: String,
+    },
     Fork(ForkRequest),
     /// For the composer; `cited` tells the transcript that it took it.
     Cite(Citation),
@@ -403,9 +409,7 @@ impl Transcript {
 
         if !self.opened && !rows.is_empty() {
             self.opened = true;
-            if at_last_prompt
-                && let Some(at) = shown::opening_row(rows)
-            {
+            if at_last_prompt && let Some(at) = shown::opening_row(rows) {
                 self.list.scroll_to(ListOffset { item_ix: at, offset_in_item: px(0.) });
             }
         }
@@ -1075,9 +1079,25 @@ impl Transcript {
             let look = look(cx);
             let open = self.open.contains(&(i64::MIN, None));
             let line = SharedString::from(format!("* {} · Only in this tab", command.command));
-            let head = text(super::controls::plain_button("command", line.clone()), 400, 14., 20.).data("tag", "summary").aria_expanded(open).cursor_pointer().child(line).on_click(cx.listener(|this, _, _, cx| this.toggle(i64::MIN, None, cx)));
+            let head = text(super::controls::plain_button("command", line.clone()), 400, 14., 20.)
+                .data("tag", "summary")
+                .aria_expanded(open)
+                .cursor_pointer()
+                .child(line)
+                .on_click(cx.listener(|this, _, _, cx| this.toggle(i64::MIN, None, cx)));
             let output = open.then(|| {
-                Sideways(div().id("output").data("tag", "pre").mt(px(8.)).max_h(px(240.)).overflow_scroll().font(look.mono.clone()).text_size(px(12.)).line_height(px(20.)).child(super::prose::plain(command.text.clone())))
+                Sideways(
+                    div()
+                        .id("output")
+                        .data("tag", "pre")
+                        .mt(px(8.))
+                        .max_h(px(240.))
+                        .overflow_scroll()
+                        .font(look.mono.clone())
+                        .text_size(px(12.))
+                        .line_height(px(20.))
+                        .child(super::prose::plain(command.text.clone())),
+                )
             });
             div().data("tag", "details").mx_auto().w_full().max_w(LANE).px(px(12.)).py(px(8.)).text_color(look.text_secondary).child(head).children(output)
         });
@@ -1116,9 +1136,17 @@ impl Transcript {
             .shadow(crate::look::raised())
             .when(self.can.cite && current, |bar| {
                 let (label, name) = if long { ("Shorten selection", "Selection is too long to cite") } else { ("Cite", "Cite selection in composer") };
-                bar.child(controls::bar_button("cite", "paperclip", label, name, long, cx, cx.listener(|this, _, _, cx| {
-                    this.cite_selection(cx);
-                })))
+                bar.child(controls::bar_button(
+                    "cite",
+                    "paperclip",
+                    label,
+                    name,
+                    long,
+                    cx,
+                    cx.listener(|this, _, _, cx| {
+                        this.cite_selection(cx);
+                    }),
+                ))
             })
             .when(self.can.side_chat && current, |bar| {
                 let ask = cx.listener(|this: &mut Transcript, _, _, cx| {
@@ -1137,15 +1165,23 @@ impl Transcript {
                 });
                 bar.child(controls::bar_button("read", "volume-2", "Read from here", "Read from here", false, cx, read))
             })
-            .child(controls::bar_button("copy", "copy", "Copy", "Copy", false, cx, cx.listener(|this, _, _, cx| {
-                if let Some(picked) = &this.picked {
-                    cx.write_to_clipboard(ClipboardItem::new_string(picked.text.clone()));
-                }
-            })));
+            .child(controls::bar_button(
+                "copy",
+                "copy",
+                "Copy",
+                "Copy",
+                false,
+                cx,
+                cx.listener(|this, _, _, cx| {
+                    if let Some(picked) = &this.picked {
+                        cx.write_to_clipboard(ClipboardItem::new_string(picked.text.clone()));
+                    }
+                }),
+            ));
         Some(deferred(anchored().anchor(anchor).position(point(center, y)).child(bar)).with_priority(1).into_any_element())
     }
 
-    fn draw_find(&self, cx: &mut Context<Transcript>) -> Option<AnyElement> {
+    fn draw_find(&self, window: &Window, cx: &mut Context<Transcript>) -> Option<AnyElement> {
         let find = self.find.as_ref()?;
         let count = match (find.query.is_empty(), find.matches.len()) {
             (true, _) => String::new(),
@@ -1165,7 +1201,7 @@ impl Transcript {
             _ => {}
         });
         let close = cx.listener(|this: &mut Transcript, _: &gpui_kit::ClickEvent, window, cx| this.end_find(window, cx));
-        let bar = controls::find_bar("Find in thread", &find.field, count.into(), step(false), step(true), close, cx);
+        let bar = controls::find_bar(&find.field, count.into(), step(false), step(true), close, window, cx);
         Some(bar.capture_key_down(keys).into_any_element())
     }
 
@@ -1266,7 +1302,7 @@ impl Render for Transcript {
             .child(Scrollbars::new("thread-bars", &self.list, gpui_kit::base::ScrollbarAxis::Vertical, Kind::System))
             .children(mini)
             .children(rail)
-            .children(self.draw_find(cx))
+            .children(self.draw_find(window, cx))
             .children(pill)
             .children(bar)
     }

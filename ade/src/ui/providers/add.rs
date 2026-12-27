@@ -9,16 +9,19 @@ use gpui_kit::{App, Task, Window, div, px};
 use super::model::command_lines;
 use super::parts::{Told, failed, field, lines, put, text_of, typed};
 use super::registry;
+use crate::ui::settings::forms::{Act, Submit};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::textarea::Textarea;
 
 /// Adds the command under the name.
+/// Hears the name of what was added.
+type Added = Rc<dyn Fn(String, &mut App)>;
 type Add = Rc<dyn Fn(String, Vec<String>, &mut App) -> Task<Result<(), String>>>;
 
 /// `added` hears of the registry's agent by its id.
-pub fn open(add: Add, added: Rc<dyn Fn(String, &mut App)>, window: &mut Window, cx: &mut App) -> Handle {
+pub fn open(add: Add, added: Added, window: &mut Window, cx: &mut App) -> Handle {
     let most = window.viewport_size().width * 0.94;
     Dialog::new(move |dialog, window, cx| {
         let search = window.use_keyed_state("search", cx, |_, _| false);
@@ -59,7 +62,7 @@ fn local(dialog: &Handle, add: &Add, window: &mut Window, cx: &mut App) -> gpui_
     let (named, runs) = (typed(&name, cx), typed(&program, cx));
     let error = Told::said(&told, format!("{named}\n{runs}\n{}", text_of(&args, cx)), cx).and_then(Result::err).map(|error| failed(error, cx));
     let ready = !named.is_empty() && !runs.is_empty();
-    let submit: Rc<dyn Fn(&mut Window, &mut App)> = {
+    let submit: Act = {
         let (add, args, told, dialog) = (add.clone(), args.clone(), told.clone(), dialog.clone());
         Rc::new(move |window, cx| {
             let command = command_lines(&runs, &text_of(&args, cx));
@@ -74,7 +77,7 @@ fn local(dialog: &Handle, add: &Add, window: &mut Window, cx: &mut App) -> gpui_
     };
     for field in [&name, &program] {
         let submit = submit.clone();
-        let submit = ready.then(|| Rc::new(move |_: String, window: &mut Window, cx: &mut App| submit(window, cx)) as Rc<dyn Fn(String, &mut Window, &mut App)>);
+        let submit = ready.then(|| Rc::new(move |_: String, window: &mut Window, cx: &mut App| submit(window, cx)) as Submit);
         crate::ui::settings::forms::Draft::on_submit(field, submit, cx);
     }
     let cancel = dialog.clone();

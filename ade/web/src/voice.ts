@@ -1,5 +1,5 @@
 // Voice input for the composer: one recording at a time, from the mic button to text in the draft or a WAV file
-// beside it. The engines live in ade/tauri/src/speech.rs; this is the state the composer shows, with the phases, error
+// beside it. The engines live in ade/host/src/speech.rs; this is the state the composer shows, with the phases, error
 // labels and limits of T3 Code's voice input. No DOM and no IPC imports here, so every path runs in a test.
 import type { DictationEvent, DictationMode, DictationOptions, VoiceEngine } from "./media-ipc";
 

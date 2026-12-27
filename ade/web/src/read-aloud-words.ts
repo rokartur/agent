@@ -1,4 +1,4 @@
-// Which word sounds when, in a sound the app made. The word timing model (ade/tauri/src/speech/reading.rs) finds the
+// Which word sounds when, in a sound the app made. The word timing model (ade/host/src/speech/reading.rs) finds the
 // words written in the Latin alphabet; every other word, and every word without that model, is placed by an estimate
 // between the ones it found. How a word is spelled for the model follows T3 Code's apps/server/src/speech/
 // SpeechAligner.ts at 3f4e5a218213c8885d9fe10f2c4478829385e5fc (Copyright 2026 T3 Tools Inc., MIT).

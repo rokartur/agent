@@ -2,10 +2,10 @@
 //! belongs to one exact endpoint and lives only until the application exits.
 pub mod hub;
 use super::*;
+use crate::shell::Url;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
-use crate::shell::Url;
 
 static TOKENS: LazyLock<Mutex<HashMap<(String, String), String>>> = LazyLock::new(Default::default);
 const LIMIT: usize = 512 * 1024;

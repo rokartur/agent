@@ -43,12 +43,17 @@ fn open<'a>(events: &[Value], cx: &'a mut TestAppContext) -> (Thread, &'a mut Vi
         command: Vec::new(),
     };
     let mut made = None;
-    let (stage, cx) = stage(cx, Vec::new(), |_, _| {}, |window, cx| {
-        let conversation = conversation::stored("s", &stored, cx);
-        let transcript = cx.new(|cx| Transcript::new(conversation, window, cx));
-        made = Some(transcript.clone());
-        Some(AnyView::from(transcript))
-    });
+    let (stage, cx) = stage(
+        cx,
+        Vec::new(),
+        |_, _| {},
+        |window, cx| {
+            let conversation = conversation::stored("s", &stored, cx);
+            let transcript = cx.new(|cx| Transcript::new(conversation, window, cx));
+            made = Some(transcript.clone());
+            Some(AnyView::from(transcript))
+        },
+    );
     let transcript = made.unwrap();
     let acts = Rc::<RefCell<Vec<Act>>>::default();
     let heard = acts.clone();

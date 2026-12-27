@@ -1,4 +1,4 @@
-// The update commands (ade/tauri/src/updates.rs). Every command returns the state, and the `update-state` and
+// The update commands (ade/host/src/updates.rs). Every command returns the state, and the `update-state` and
 // `update-cli` events carry each change, so a page that missed an event catches up on its next call. Answers and events
 // cross on their way, so the page keeps the state of the highest revision, whichever arrives last.
 import { invoke } from "@tauri-apps/api/core";

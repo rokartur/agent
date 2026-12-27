@@ -105,11 +105,8 @@ const FALLBACK_ACCENT: &str = "#3584e4";
 
 /// Inter 4.1 at the two weights the interface has, JetBrains Mono 2.304; each OFL with its license beside it. macOS
 /// draws the interface in its own font.
-const FONTS: [&[u8]; 3] = [
-    include_bytes!("../assets/fonts/inter/Inter-Regular.ttf"),
-    include_bytes!("../assets/fonts/inter/Inter-Medium.ttf"),
-    include_bytes!("../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
-];
+const FONTS: [&[u8]; 3] =
+    [include_bytes!("../assets/fonts/inter/Inter-Regular.ttf"), include_bytes!("../assets/fonts/inter/Inter-Medium.ttf"), include_bytes!("../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf")];
 
 /// What the appearance settings decide; the default is a new installation's.
 #[derive(Clone, Debug, PartialEq)]
@@ -355,11 +352,14 @@ pub fn scale(cx: &App) -> f32 {
     look.choice.interface_size / 16. * look.zoom
 }
 
+/// The window the change was asked in is being updated now, and would be left out.
 fn resize(cx: &mut App) {
-    let scale = scale(cx);
-    for window in cx.windows() {
-        let _ = window.update(cx, |_, window, cx| window.set_interface_scale(scale, cx));
-    }
+    cx.defer(|cx| {
+        let scale = scale(cx);
+        for window in cx.windows() {
+            let _ = window.update(cx, |_, window, cx| window.set_interface_scale(scale, cx));
+        }
+    });
 }
 
 /// `sheet`'s variables with `over` in place of theirs.
@@ -399,8 +399,20 @@ fn paint(choice: Choice, system_dark: bool, accent: String, cx: &mut App) {
 }
 
 /// `-apple-system` on macOS, then what the web's stack names.
-const SANS: &[&str] = if cfg!(target_os = "macos") { &[".SystemUIFont", "Inter"] } else if cfg!(windows) { &["Inter", "Segoe UI"] } else { &["Inter", "sans-serif"] };
-const MONO: &[&str] = if cfg!(target_os = "macos") { &["JetBrains Mono", "Menlo"] } else if cfg!(windows) { &["JetBrains Mono", "Consolas"] } else { &["JetBrains Mono", "monospace"] };
+const SANS: &[&str] = if cfg!(target_os = "macos") {
+    &[".SystemUIFont", "Inter"]
+} else if cfg!(windows) {
+    &["Inter", "Segoe UI"]
+} else {
+    &["Inter", "sans-serif"]
+};
+const MONO: &[&str] = if cfg!(target_os = "macos") {
+    &["JetBrains Mono", "Menlo"]
+} else if cfg!(windows) {
+    &["JetBrains Mono", "Consolas"]
+} else {
+    &["JetBrains Mono", "monospace"]
+};
 
 /// The first family of `chosen` and `fallback`, with the others behind it for what it has no glyph for.
 fn font(chosen: &[String], fallback: &[&str]) -> Font {
@@ -653,7 +665,10 @@ mod tests {
             assert_eq!(cx.theme().background, look(cx).background);
             assert!(cx.theme().is_dark());
             let code = |name: &str, cx: &App| color::hex(color::of(cx.theme().highlight_theme.style(name).unwrap().color.unwrap()));
-            assert_eq!([code("keyword", cx), code("variable", cx), code("comment.doc", cx)], ["#ff6d8bff".to_string(), color::hex(color::of(look(cx).foreground)), color::hex(color::of(look(cx).text_secondary))]);
+            assert_eq!(
+                [code("keyword", cx), code("variable", cx), code("comment.doc", cx)],
+                ["#ff6d8bff".to_string(), color::hex(color::of(look(cx).foreground)), color::hex(color::of(look(cx).text_secondary))]
+            );
             let code_dark = BTreeMap::from([("keyword".to_string(), "ACCENT".to_string()), ("string".into(), "no color".into())]);
             paint(Choice { dark: Some(true), code_dark, ..Choice::default() }, false, "#0a84ff".into(), cx);
             assert_eq!([code("keyword", cx), code("string", cx)], ["#0a84ffff", "#a5d6ffff"]);

@@ -254,7 +254,8 @@ async function selectReply(page: Page) {
   const bar = page.getByRole("toolbar", { name: "Selection actions" });
   // A selection left from before is the same text: taken away first, so this one is a new one.
   const log = page.getByTestId("chat").getByRole("log");
-  if (await bar.count()) await log.click({ position: { x: 3, y: 3 } });
+  // Clear of the sidebar's edge, which takes the first eight pixels.
+  if (await bar.count()) await log.click({ position: { x: 12, y: 3 } });
   await expect(bar).toHaveCount(0);
   await dragOver(page, page.getByTestId("chat").locator('[data-row="text"] [data-cite-source]').first());
   await expect(bar).toBeVisible();

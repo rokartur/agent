@@ -1,4 +1,4 @@
-// Reading aloud with a voice whose sound the app makes: a local model or a cloud provider (ade/tauri/src/speech/
+// Reading aloud with a voice whose sound the app makes: a local model or a cloud provider (ade/host/src/speech/
 // reading.rs). Each piece of a reply comes as a WAV and plays in an audio element, which keeps the pitch at any speed.
 // The next piece is asked for while one plays. The last ones are kept, so a jump back to a word, or another speed, is
 // neither waited nor paid for twice.

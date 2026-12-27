@@ -400,13 +400,13 @@ def extract_rust_struct_fields(path: Path, struct_name: str, prefix: str, regist
 
 
 def window_files(root: Path) -> list[tuple[str, str]]:
-    """The window's own source without comments and tests: not the gpui app of 0.1.138 (ade/src/old), the end to end
-    driver or the pieces drawn beside the web page for comparison."""
+    """The window's own source without comments and tests: not the end to end driver or the pieces drawn
+    beside the web page for comparison."""
     base = root / "ade/src"
     out = []
     for p in sorted(base.rglob("*.rs")):
         rel = p.relative_to(base)
-        if rel.parts[0] in {"old", "e2e", "e2e.rs"} or "pieces" in rel.parts or "tests" in rel.parts or rel.name.endswith("tests.rs"):
+        if rel.parts[0] in {"e2e", "e2e.rs"} or "pieces" in rel.parts or "tests" in rel.parts or rel.name.endswith("tests.rs"):
             continue
         out.append((p.relative_to(root).as_posix(), strip_rust_comments_and_tests(read_text(p))))
     return out

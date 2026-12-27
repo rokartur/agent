@@ -305,7 +305,8 @@ impl Details {
                 cx.notify();
             });
         });
-        let close = action("close", "Close thread details", hover(cx)).flex_none().track_focus(&self.close).child(icon("close", 16.)).on_click(cx.listener(|this, _, window, cx| this.leave(window, cx)));
+        let close =
+            action("close", "Close thread details", hover(cx)).flex_none().track_focus(&self.close).child(icon("close", 16.)).on_click(cx.listener(|this, _, window, cx| this.leave(window, cx)));
         let shows = self.customizing || self.tools.contains_focused(window, cx);
         div().track_focus(&self.tools).flex().flex_none().opacity(if shows { 1. } else { 0. }).group_hover("details", |tools| tools.opacity(1.)).child(customize).child(close).into_any_element()
     }
@@ -560,7 +561,15 @@ impl Render for Details {
                 .map(|(item, content)| {
                     // A block alone has the room around it inside, where its grip stands.
                     let pads = single && content.is_some() && !self.empty.contains(&item);
-                    let content = content.map(|content| if pads { div().px(px(8.)).pt(px(8.)).pb(px(10.)).child(self.probe(item, content, &empty)).into_any_element() } else if single { self.probe(item, content, &empty).into_any_element() } else { content });
+                    let content = content.map(|content| {
+                        if pads {
+                            div().px(px(8.)).pt(px(8.)).pb(px(10.)).child(self.probe(item, content, &empty)).into_any_element()
+                        } else if single {
+                            self.probe(item, content, &empty).into_any_element()
+                        } else {
+                            content
+                        }
+                    });
                     if single { self.block(item, true, content, &order, &Rc::default(), cx) } else { self.block(item, false, content, &order, &empty, cx) }
                 })
                 .collect();

@@ -75,45 +75,27 @@ fn order(window: &mut Window, cx: &mut App) -> AnyElement {
     let keys = repositories(hints.data(cx).map(|hints| &**hints), &prefs.grouping_overrides);
 
     let title = tr("Project grouping", cx);
-    let select = native_select(
-        "grouping",
-        title.clone(),
-        value_of(&GROUPINGS, prefs.grouping),
-        choices(&GROUPINGS, cx),
-        |value, _, cx| {
-            if let Some(grouping) = named(&GROUPINGS, value) {
-                prefs::set(key::GROUPING, grouping, cx);
-            }
-        },
-    );
+    let select = native_select("grouping", title.clone(), value_of(&GROUPINGS, prefs.grouping), choices(&GROUPINGS, cx), |value, _, cx| {
+        if let Some(grouping) = named(&GROUPINGS, value) {
+            prefs::set(key::GROUPING, grouping, cx);
+        }
+    });
     let grouping = Row::new(title).beside().description(tr("Combine matching repositories across environments.", cx)).control(select).into_any_element();
 
     let title = tr("Project order", cx);
-    let select = native_select(
-        "project order",
-        title.clone(),
-        value_of(&PROJECT_SORTS, prefs.project_sort),
-        choices(&PROJECT_SORTS, cx),
-        |value, _, cx| {
-            if let Some(sort) = named(&PROJECT_SORTS, value) {
-                prefs::set(key::PROJECT_SORT, sort, cx);
-            }
-        },
-    );
+    let select = native_select("project order", title.clone(), value_of(&PROJECT_SORTS, prefs.project_sort), choices(&PROJECT_SORTS, cx), |value, _, cx| {
+        if let Some(sort) = named(&PROJECT_SORTS, value) {
+            prefs::set(key::PROJECT_SORT, sort, cx);
+        }
+    });
     let projects = Row::new(title).beside().description(tr("In Manual order, drag project folders in the sidebar.", cx)).control(select).into_any_element();
 
     let title = tr("Thread order", cx);
-    let select = native_select(
-        "thread order",
-        title.clone(),
-        value_of(&THREAD_SORTS, prefs.thread_sort),
-        choices(&THREAD_SORTS, cx),
-        |value, _, cx| {
-            if let Some(sort) = named(&THREAD_SORTS, value) {
-                prefs::set(key::THREAD_SORT, sort, cx);
-            }
-        },
-    );
+    let select = native_select("thread order", title.clone(), value_of(&THREAD_SORTS, prefs.thread_sort), choices(&THREAD_SORTS, cx), |value, _, cx| {
+        if let Some(sort) = named(&THREAD_SORTS, value) {
+            prefs::set(key::THREAD_SORT, sort, cx);
+        }
+    });
     let threads = Row::new(title).beside().control(select).into_any_element();
 
     if keys.is_empty() {
@@ -150,17 +132,11 @@ fn own(keys: &[String], overrides: &BTreeMap<String, Grouping>, window: &mut Win
             let id: SharedString = format!("grouping {repository}").into();
             let mut choices = choices(&GROUPINGS, cx);
             choices.insert(0, Choice::new(INHERIT, tr("Use global grouping", cx)));
-            let select = native_select(
-                id,
-                repository.clone(),
-                now,
-                choices,
-                move |value, _, cx| {
-                    if let Some(next) = overriding(&prefs::prefs(cx).grouping_overrides, &of, value) {
-                        prefs::set(key::GROUPING_OVERRIDES, next, cx);
-                    }
-                },
-    );
+            let select = native_select(id, repository.clone(), now, choices, move |value, _, cx| {
+                if let Some(next) = overriding(&prefs::prefs(cx).grouping_overrides, &of, value) {
+                    prefs::set(key::GROUPING_OVERRIDES, next, cx);
+                }
+            });
             Row::new(repository.clone()).beside().description(words.clone()).control(select).into_any_element()
         })
         .collect();

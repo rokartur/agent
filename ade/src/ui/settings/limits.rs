@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::device::combo;
 use super::forms::{Confirm, Draft, Line, confirm, line};
-use super::layout::{Combo, Group as Rows, Row, Section, follow};
+use super::layout::{Combo, Group as Rows, Row, Section, Then, follow};
 use super::policy;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, text};
@@ -264,7 +264,7 @@ fn environment(limits: &Limits, window: &mut Window, cx: &mut App) -> AnyElement
     value.read(cx).input.clone().update(cx, |input, cx| input.set_masked(true, window, cx));
     let typed = Draft::text(&name, cx);
     let able = variable(&typed) && !limits.disabled;
-    let submit: Rc<dyn Fn(String, &mut Window, &mut App)> = {
+    let submit: Then<String> = {
         let (name, value) = (name.clone(), value.clone());
         Rc::new(move |_, window, cx| {
             let (field, secret) = (Draft::text(&name, cx), Draft::text(&value, cx));

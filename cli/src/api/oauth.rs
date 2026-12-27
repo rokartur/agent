@@ -79,7 +79,9 @@ pub fn finish_claude(pending: &Pending, pasted: &str) -> Result<Tokens, String> 
 
 pub fn refresh_claude(refresh: &str) -> Result<Tokens, String> {
     let body = json!({"grant_type": "refresh_token", "client_id": CLAUDE_CLIENT_ID, "refresh_token": refresh});
-    claude_tokens(post(CLAUDE_TOKEN_URL, "application/json", &body.to_string())?)
+    // A debug build refreshes at the server a test names; a release build knows only Anthropic's.
+    let test_url = if cfg!(debug_assertions) { std::env::var("AGENT_TEST_CLAUDE_TOKEN_URL").ok() } else { None };
+    claude_tokens(post(test_url.as_deref().unwrap_or(CLAUDE_TOKEN_URL), "application/json", &body.to_string())?)
 }
 
 fn claude_tokens(data: Value) -> Result<Tokens, String> {

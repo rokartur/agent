@@ -26,7 +26,7 @@ use crate::ui::kit::badge::Badge;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::scroll_area::ScrollArea;
-use crate::ui::settings::forms::Draft;
+use crate::ui::settings::forms::{Act, Draft, Submit};
 use crate::ui::settings::layout::{Work, follow, press};
 use crate::{host, query};
 
@@ -230,13 +230,14 @@ impl Providers {
         let page = cx.entity();
         let id = entry.id.clone();
         let held = draft.clone();
-        let add: Rc<dyn Fn(String, &mut Window, &mut App)> = Rc::new(move |name, window, cx| {
+        let add: Submit = Rc::new(move |name, window, cx| {
             let (made, held) = (ProviderChange::AddAccount { id: id.clone(), name: name.trim().into() }, held.clone());
             page.update(cx, |page, cx| page.change_then(made, window, cx, move |window, cx| Draft::sent(&held, &name, window, cx)));
         });
         let ready = !locked && !name.is_empty();
         Draft::on_submit(&draft, ready.then(|| add.clone()), cx);
-        let input = Input::new(&draft.read(cx).input.clone(), "New account").labelled().description("Its folder's name: up to 64 characters, no leading dot, none of / \\ : * ? \" < > |.").disabled(*locked);
+        let input =
+            Input::new(&draft.read(cx).input.clone(), "New account").labelled().description("Its folder's name: up to 64 characters, no leading dot, none of / \\ : * ? \" < > |.").disabled(*locked);
         let button = small("add account", "Add account", Variant::Secondary).disabled(!ready).on_click(move |_, window, cx| add(name.clone(), window, cx));
         Part::new("Accounts").about(words).child(card(rows, cx)).child(div().flex().items_end().gap(px(8.)).child(div().min_w_0().flex_1().child(input)).child(button)).build(cx)
     }
@@ -365,7 +366,7 @@ impl Providers {
         }
         let ready = !locked && !named.is_empty() && (!secret || refers(&given));
         let page = cx.entity();
-        let set: Rc<dyn Fn(&mut Window, &mut App)> = {
+        let set: Act = {
             let (id, name, value) = (entry.id.clone(), name.clone(), value.clone());
             Rc::new(move |window, cx| {
                 let made = ProviderChange::SetEnv { id: id.clone(), name: Draft::text(&name, cx).trim().into(), value: Draft::text(&value, cx) };
@@ -375,7 +376,7 @@ impl Providers {
         };
         for field in [&name, &value] {
             let set = set.clone();
-            let submit = ready.then(|| Rc::new(move |_: String, window: &mut Window, cx: &mut App| set(window, cx)) as Rc<dyn Fn(String, &mut Window, &mut App)>);
+            let submit = ready.then(|| Rc::new(move |_: String, window: &mut Window, cx: &mut App| set(window, cx)) as Submit);
             Draft::on_submit(field, submit, cx);
         }
         let source = secrets::source(&input, locked, secret, window, cx);

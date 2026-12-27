@@ -11,10 +11,12 @@ use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Role, ScrollHandle, SharedString, Task, Window, div, px};
 
-use super::layout::{Confirm, Row, about, controls, files, group, iconed, section, small, state_badge};
+use super::layout::{Confirm, Question, Row, about, controls, files, group, iconed, section, small, state_badge};
 use super::{extras, mcp, skills};
+use crate::host;
 use crate::i18n::tr;
 use crate::look::{look, radius, text};
+use crate::query::{self, Held};
 use crate::ui::kit::alert::{self, Alert};
 use crate::ui::kit::badge::Tone;
 use crate::ui::kit::button::Variant;
@@ -24,8 +26,6 @@ use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::providers;
 use crate::ui::settings::layout::{COLUMN, Frame, follow, scrolls};
 use crate::ui::settings::{Place, codex_visual, folder_name};
-use crate::query::{self, Held};
-use crate::host;
 
 const KEY: &str = "tool-settings";
 
@@ -48,7 +48,11 @@ impl Tools {
     /// Runs one change, says what went wrong, and reads the files again either way. Answers whether it worked; `done`
     /// gets what the change came to.
     pub fn act<T: Send + 'static, F: Future<Output = Result<T, String>> + Send + 'static>(
-        &self, what: impl Into<String>, change: impl FnOnce(AppHandle) -> F + Send + 'static, done: impl FnOnce(T, &mut App) + 'static, cx: &mut App,
+        &self,
+        what: impl Into<String>,
+        change: impl FnOnce(AppHandle) -> F + Send + 'static,
+        done: impl FnOnce(T, &mut App) + 'static,
+        cx: &mut App,
     ) -> Task<bool> {
         self.say("", cx);
         let (answer, tools, what) = (host::call(change, cx), self.clone(), what.into());
@@ -196,7 +200,7 @@ fn trust(tools: &Tools, project: &str, info: &ProjectInfo, cli: bool, cx: &App) 
                 description: Some("Its files can then add skills, hooks and settings to every session started in it, as the Agent CLI does after /trust.".into()),
                 label: "Trust project".into(),
                 danger: false,
-                more: (!waiting.is_empty()).then(|| -> Box<dyn Fn(&mut Window, &mut App) -> AnyElement> { Box::new(move |_, cx| files(&waiting, cx).into_any_element()) }),
+                more: (!waiting.is_empty()).then(|| -> Question { Box::new(move |_, cx| files(&waiting, cx).into_any_element()) }),
             };
             let act = move |_: &mut Window, cx: &mut App| {
                 let path = path.clone();
@@ -236,7 +240,8 @@ fn external_imports(tools: &Tools, project: &str, imports: &ExternalImports, err
         });
         button.into_any_element()
     };
-    let buttons = [(allowed != Some(false)).then(|| answer("refuse", "Don't import", Variant::Ghost, false)), (allowed != Some(true)).then(|| answer("allow", "Import files", Variant::Secondary, true))];
+    let buttons =
+        [(allowed != Some(false)).then(|| answer("refuse", "Don't import", Variant::Ghost, false)), (allowed != Some(true)).then(|| answer("allow", "Import files", Variant::Secondary, true))];
     let (danger, secondary) = (look(cx).danger, look(cx).text_secondary);
     let error = error.map(|error| text(div(), 400, 12., 16.).id("error").role(Role::Alert).aria_label(error.clone()).pt(px(12.)).text_color(danger).child(error).into_any_element());
     let list = (!imports.files.is_empty()).then(|| files(&imports.files, cx).pt(px(12.)).text_color(secondary).into_any_element());

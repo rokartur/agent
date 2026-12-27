@@ -14,7 +14,7 @@ use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::input::Input;
-use crate::ui::settings::forms::Draft;
+use crate::ui::settings::forms::{Draft, Submit};
 use crate::ui::settings::layout::follow;
 
 const REQUESTS: &str = "mcp-sign-in-requests/";
@@ -42,7 +42,14 @@ impl Server {
 
     fn status(&self, cx: &mut App) -> Held<Status> {
         let input = self.input("read", json!({}));
-        query::query(self.key(), move |app| { let input = input.clone(); async move { read(mcp_oauth(app, input).await?) } }, cx)
+        query::query(
+            self.key(),
+            move |app| {
+                let input = input.clone();
+                async move { read(mcp_oauth(app, input).await?) }
+            },
+            cx,
+        )
     }
 
     fn input(&self, action: &str, more: Value) -> Value {
@@ -203,7 +210,7 @@ fn waiting(server: &Server, id: String, state: &Entity<SignIn>, saving: bool, wi
     let redirect = Draft::of("redirect", "", "http://127.0.0.1:…/callback?…", window, cx);
     mask(&redirect, window, cx);
     let able = !saving && !typed(&redirect, cx).is_empty();
-    let submit: std::rc::Rc<dyn Fn(String, &mut Window, &mut App)> = {
+    let submit: Submit = {
         let (server, state, redirect) = (server.clone(), state.clone(), redirect.clone());
         std::rc::Rc::new(move |typed, window, cx| {
             update(&server, server.input("finish", json!({ "id": id, "redirect": typed.trim() })), &state, |_, _| {}, window, cx);
@@ -257,7 +264,14 @@ fn client(server: &Server, status: Status, state: &Entity<SignIn>, saving: bool,
 /// The first MCP server of `session` that waits for a sign-in, over its message field.
 pub fn card(session: &str, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let id = session.to_string();
-    let held = query::query(format!("{REQUESTS}{session}"), move |app| { let input = json!({ "action": "requests", "id": id }); async move { read::<Vec<Server>>(mcp_oauth(app, input).await?) } }, cx);
+    let held = query::query(
+        format!("{REQUESTS}{session}"),
+        move |app| {
+            let input = json!({ "action": "requests", "id": id });
+            async move { read::<Vec<Server>>(mcp_oauth(app, input).await?) }
+        },
+        cx,
+    );
     follow(&held, window, cx);
     let server = held.data(cx)?.first()?.clone();
     let (border, ground, muted) = (look(cx).border, look(cx).surface, look(cx).text_muted);

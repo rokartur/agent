@@ -8,8 +8,8 @@ use ade_host::thread::open_link;
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ClipboardItem, Div, ElementId, Entity, FocusHandle, Global, KeyBinding, KeyDownEvent, ListAlignment, ListSizingBehavior, ListState, Pixels, Role, ScrollHandle, SharedString, Stateful, Task,
-    Window, actions, div, list, point, px,
+    AnyElement, App, ClickEvent, ClipboardItem, Div, ElementId, Entity, FocusHandle, Global, KeyBinding, KeyDownEvent, ListAlignment, ListSizingBehavior, ListState, Pixels, Role, ScrollHandle,
+    SharedString, Stateful, Task, Window, actions, div, list, point, px,
 };
 
 use crate::host;

@@ -166,7 +166,8 @@ impl SideQuestion {
         let (this, closed) = (cx.entity(), cx.weak_entity());
         let dialog = Dialog::new(move |dialog, _, cx| {
             let head = Header::new(dialog).title("/btw").description(tr("This side question stays out of the main conversation.", cx));
-            div().child(head).child(body().child(this.clone()))
+            // Its own Ctrl+C, from the close button too: elsewhere the key closes a dialog.
+            div().key_context("SideQuestion").child(head).child(body().child(this.clone()))
         })
         .name("/btw")
         .w(px(672.))
@@ -286,7 +287,6 @@ impl Render for SideQuestion {
         let done = Button::new("done").size_of(Size::Sm).label(tr(if waiting { "Cancel" } else { "Done" }, cx)).on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
         text(div(), 400, 14., 20.)
             .id("side-question")
-            .key_context("SideQuestion")
             .flex()
             .flex_col()
             .gap(px(12.))

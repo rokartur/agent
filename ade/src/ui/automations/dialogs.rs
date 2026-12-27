@@ -144,14 +144,7 @@ impl Render for Start {
         let key = Input::new(&self.key.state, "Key").labelled().description("A second start with the same key opens the first run instead of making another.");
         let cancel = Button::new("cancel").variant(Variant::Ghost).label("Cancel").disabled(self.working).on_click(cx.listener(|form, _, window, cx| close(&form.handle, window, cx)));
         let start = Button::new("start").variant(Variant::Primary).label("Start run").loading(self.working).on_click(cx.listener(|form, _, window, cx| form.start(window, cx)));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(input)
-            .child(Input::new(&self.folder.state, "Project folder").labelled())
-            .child(key)
-            .child(footer().pt(px(4.)).child(cancel).child(start))
+        div().flex().flex_col().gap(px(16.)).child(input).child(Input::new(&self.folder.state, "Project folder").labelled()).child(key).child(footer().pt(px(4.)).child(cancel).child(start))
     }
 }
 
@@ -329,11 +322,7 @@ impl Render for Import {
                 .children(self.problem.clone().map(|problem| heard("problem", problem)));
         }
         let reload = self.file.is_some().then(|| {
-            Button::new("reload")
-                .variant(Variant::Ghost)
-                .label("Reload preview")
-                .disabled(self.working || self.reading.is_some())
-                .on_click(cx.listener(|form, _, window, cx| form.read(window, cx)))
+            Button::new("reload").variant(Variant::Ghost).label("Reload preview").disabled(self.working || self.reading.is_some()).on_click(cx.listener(|form, _, window, cx| form.read(window, cx)))
         });
         let cancel = Button::new("cancel").variant(Variant::Ghost).label("Cancel").disabled(self.working).on_click(cx.listener(|form, _, window, cx| close(&form.handle, window, cx)));
         let copy = Button::new("copy")

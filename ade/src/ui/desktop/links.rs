@@ -46,12 +46,22 @@ pub trait World {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReadLink {
     /// Said to the person; the link opened nothing.
-    Problem { title: &'static str, message: String },
+    Problem {
+        title: &'static str,
+        message: String,
+    },
     New(NewThreadLink),
-    Thread { session: String, prompt: Option<LinkedPrompt>, prompt_problem: Option<String> },
+    Thread {
+        session: String,
+        prompt: Option<LinkedPrompt>,
+        prompt_problem: Option<String>,
+    },
     Pair(String),
     /// A web page, or a file by its `file:` URL, which the system handed to its default browser.
-    Web { url: String, pull_request: Option<WebPullRequest> },
+    Web {
+        url: String,
+        pull_request: Option<WebPullRequest>,
+    },
 }
 
 /// A pull request as the address of its page names it. Any host is read: only a connected project's remote can match it.

@@ -80,9 +80,13 @@ async fn a_task_is_written_in_its_form_and_paused_in_its_row(cx: &mut TestAppCon
     let home = tempfile::tempdir().unwrap();
     let site = home.path().to_str().unwrap().to_string();
     let automations = Automations::open(home.path(), &Policy::default());
-    let (app, window, _) = open(cx, |app| {
-        app.manage(automations);
-    }, |_, cx| cx.new(|cx| ScheduledTasks::new(Some(site.clone().into()), Vec::new(), None, cx)));
+    let (app, window, _) = open(
+        cx,
+        |app| {
+            app.manage(automations);
+        },
+        |_, cx| cx.new(|cx| ScheduledTasks::new(Some(site.clone().into()), Vec::new(), None, cx)),
+    );
     until(window, cx, |window, _| window.try_find("new-task").is_some_and(|button| button.disabled() != Some(true)));
     act(window, cx, |window, cx| window.click("new-task", cx));
     // Without a name nothing is saved, and the field says why.
@@ -136,10 +140,14 @@ async fn the_keys_of_the_workflows_page_move_pick_and_answer(cx: &mut TestAppCon
     let asked = |id: &str| Run { question: Some(question()), ..run(id, RunStatus::Waiting) };
     let runs = vec![asked("one"), asked("two"), run("done", RunStatus::Succeeded)];
     let mut held = None;
-    let (_, window, page) = open(cx, |_| {}, |window, cx| {
-        held = Some(answers(runs, cx));
-        cx.new(|cx| WorkflowsPage::new(None, window, cx))
-    });
+    let (_, window, page) = open(
+        cx,
+        |_| {},
+        |window, cx| {
+            held = Some(answers(runs, cx));
+            cx.new(|cx| WorkflowsPage::new(None, window, cx))
+        },
+    );
     // It opens on the two that wait.
     until(window, cx, |window, _| window.try_find(("workflow-run", 1_usize)).is_some());
     act(window, cx, |window, cx| {

@@ -1,4 +1,4 @@
-// The doctor commands (ade/tauri/src/doctor.rs): the check of Agent's store, the repairs the running store allows, and
+// The doctor commands (ade/host/src/doctor.rs): the check of Agent's store, the repairs the running store allows, and
 // the Agent CLI's own `agent doctor`. Nothing here runs by itself: the check only reads, and each repair or account
 // check is one the user asked for.
 import { invoke } from "@tauri-apps/api/core";

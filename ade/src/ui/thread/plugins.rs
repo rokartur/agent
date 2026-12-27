@@ -44,15 +44,11 @@ impl Plugins {
         let (of, own) = (id.to_string(), id.to_string());
         let held = query::blocking(format!("{STATUS}{id}"), move |app| Ok(session_plugin_status(app.state(), app.state(), of.clone())), cx);
         let watched = query::watch(&held, cx);
-        let heard = host::on(
-            "session-plugin-status",
-            cx,
-            move |this: &mut Plugins, id: String, cx| {
-                if id == own {
-                    this.held.update(cx, |held, cx| held.refetch(cx));
-                }
-            },
-        );
+        let heard = host::on("session-plugin-status", cx, move |this: &mut Plugins, id: String, cx| {
+            if id == own {
+                this.held.update(cx, |held, cx| held.refetch(cx));
+            }
+        });
         Plugins { held, fed: true, _heard: [watched, heard] }
     }
 
@@ -109,7 +105,20 @@ pub fn indicator(id: &str, window: &mut Window, cx: &mut App) -> Option<AnyEleme
         tip(div().id(nth).flex().min_w_0().overflow_hidden().children(parts), title.into())
     });
     let widest = window.viewport_size().width * 0.25;
-    Some(text(div(), 400, 12., 16.).id("plugin-status").role(Role::Status).aria_label("Plugin status").flex().min_w_0().max_w(widest).items_center().gap(px(8.)).line_height(relative(1.33)).children(plugins).into_any_element())
+    Some(
+        text(div(), 400, 12., 16.)
+            .id("plugin-status")
+            .role(Role::Status)
+            .aria_label("Plugin status")
+            .flex()
+            .min_w_0()
+            .max_w(widest)
+            .items_center()
+            .gap(px(8.))
+            .line_height(relative(1.33))
+            .children(plugins)
+            .into_any_element(),
+    )
 }
 
 #[cfg(test)]

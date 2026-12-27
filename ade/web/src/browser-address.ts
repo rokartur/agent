@@ -1,6 +1,6 @@
 // What the browser tab's address bar opens. The web rules are T3 Code's resolveAddressBarInput
 // (packages/shared/src/preview.ts), so both address bars read the same text the same way; ADE adds files on this
-// computer, which the preview server in ade/tauri/src/local_page.rs shows.
+// computer, which the preview server in ade/host/src/local_page.rs shows.
 
 import { isWindowsDrivePath } from "./project-sources-model";
 

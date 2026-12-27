@@ -21,11 +21,14 @@ use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::textarea::Textarea;
 use crate::ui::providers::parts::{Lines, Told, lines, mask, text_of};
-use crate::ui::settings::forms::{Draft, starts_at};
+use crate::ui::settings::forms::{Act, Draft, starts_at};
 
 pub enum Mode {
     /// `source` names the agents a found server comes from.
-    Add { draft: ServerDraft, source: Option<String> },
+    Add {
+        draft: ServerDraft,
+        source: Option<String>,
+    },
     Edit(Original),
 }
 
@@ -173,11 +176,15 @@ fn submit(server: &Server, form: &Entity<Form>, draft: &ServerDraft, dialog: &Ha
         return;
     }
     let original = server.original.as_ref();
-    let taken: Vec<String> = server.tools.view(cx).map(|view| {
-        let path = path_of(&view, draft.scope);
-        let own = original.filter(|original| original.scope == draft.scope).map(|original| original.name.as_str());
-        view.mcp.servers.iter().filter(|row| row.origins.contains(&path) && Some(row.name.as_str()) != own).map(|row| row.name.clone()).collect()
-    }).unwrap_or_default();
+    let taken: Vec<String> = server
+        .tools
+        .view(cx)
+        .map(|view| {
+            let path = path_of(&view, draft.scope);
+            let own = original.filter(|original| original.scope == draft.scope).map(|original| original.name.as_str());
+            view.mcp.servers.iter().filter(|row| row.origins.contains(&path) && Some(row.name.as_str()) != own).map(|row| row.name.clone()).collect()
+        })
+        .unwrap_or_default();
     let problem = draft_problem(draft, &taken, original.is_some());
     let fine = problem.is_none();
     edit(form, cx, |form| (form.problem, form.saving) = (problem, fine));
@@ -213,7 +220,7 @@ fn content(server: &Rc<Server>, form: &Entity<Form>, dialog: &Handle, window: &m
     }
     let secondary = look(cx).text_secondary;
 
-    let send: Rc<dyn Fn(&mut Window, &mut App)> = {
+    let send: Act = {
         let (server, form, draft, dialog) = (server.clone(), form.clone(), draft.clone(), dialog.clone());
         Rc::new(move |window, cx| submit(&server, &form, &draft, &dialog, window, cx))
     };
@@ -237,7 +244,8 @@ fn content(server: &Rc<Server>, form: &Entity<Form>, dialog: &Handle, window: &m
         parts.push(pick.into_any_element());
     }
     let of = form.clone();
-    let reach = SegmentedControl::new("transport", "How the Agent CLI reaches it", ["Command", "URL"], usize::from(http)).idle(secondary).on_choose(move |at, _, cx| edit(&of, cx, |form| form.http = at == 1));
+    let reach =
+        SegmentedControl::new("transport", "How the Agent CLI reaches it", ["Command", "URL"], usize::from(http)).idle(secondary).on_choose(move |at, _, cx| edit(&of, cx, |form| form.http = at == 1));
     parts.push(reach.into_any_element());
     if http {
         let words = if server.first.url_hidden && editing {

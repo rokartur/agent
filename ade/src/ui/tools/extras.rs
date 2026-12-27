@@ -22,7 +22,7 @@ use crate::ui::kit::input::Input;
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::providers::parts::{mask, put, typed};
-use crate::ui::settings::forms::{Draft, starts_at};
+use crate::ui::settings::forms::{Act, Draft, Submit, starts_at};
 
 pub fn sections(tools: &Tools, view: &Rc<ToolSettingsView>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let of = tools.clone();
@@ -104,7 +104,7 @@ fn install(tools: &Tools, command: &Entity<Command>, running: &Running, window: 
     let draft = Draft::of("plugin folder", "", "/path/to/plugin", window, cx);
     let folder = typed(&draft, cx);
     let ready = !folder.is_empty() && running.is_none();
-    let submit: Rc<dyn Fn(String, &mut Window, &mut App)> = {
+    let submit: Submit = {
         let (tools, command, draft) = (tools.clone(), command.clone(), draft.clone());
         Rc::new(move |folder, window, cx| {
             let (done, draft) = (run(&tools, &command, PluginAction::Install, folder.trim(), cx), draft.clone());
@@ -233,7 +233,7 @@ fn plugin_setting(tools: &Tools, plugin: &str, setting: &PluginSettingRow, windo
         mask(&draft, window, cx);
     }
     let changed = Draft::text(&draft, cx) != stored;
-    let submit: Rc<dyn Fn(String, &mut Window, &mut App)> = {
+    let submit: Submit = {
         let (tools, key, draft) = (tools.clone(), key.clone(), draft.clone());
         Rc::new(move |text, window, cx| {
             let (plugin, key, draft, sent) = (plugin.clone(), key.clone(), draft.clone(), text.clone());
@@ -298,7 +298,8 @@ fn languages(tools: &Tools, rows: &[LspRow], cx: &App) -> AnyElement {
             .badge(row.customized.then(|| state_badge("changed", if row.builtin { "Changed" } else { "Added" }, Tone::Info)))
             .status(status)
             .control(controls(buttons));
-        if row.off { line.description("Turned off.") } else { line.described(code(row.command.clone(), cx)) }.into_any_element()
+        // The lower baseline of code makes a line of a paragraph half a pixel taller.
+        if row.off { line.description("Turned off.") } else { line.described(code(row.command.clone(), cx).line_height(px(18.5))) }.into_any_element()
     });
     let words = "After each edit the Agent asks the language's server for errors in the file. An empty command turns a language off.";
     section("tools-lsp", "Language servers", cx).description(about(words, cx)).action(add).child(group(list.collect(), cx)).into_any_element()
@@ -323,7 +324,7 @@ fn language(tools: &Tools, row: Option<&LspRow>, taken: Rc<Vec<String>>, window:
         let command = Draft::of("command", &stored(|row| row.command.clone()), "zls", window, cx);
         let extensions = Draft::of("extensions", &stored(|row| row.extensions.join(", ")), "zig, zon", window, cx);
         let roots = Draft::of("roots", &stored(|row| row.roots.join(", ")), "", window, cx);
-        let submit: Rc<dyn Fn(&mut Window, &mut App)> = {
+        let submit: Act = {
             let (tools, state, dialog, taken) = (tools.clone(), state.clone(), dialog.clone(), taken.clone());
             let (name, command, extensions, roots) = (name.clone(), command.clone(), extensions.clone(), roots.clone());
             Rc::new(move |window, cx| {
@@ -366,7 +367,7 @@ fn language(tools: &Tools, row: Option<&LspRow>, taken: Rc<Vec<String>>, window:
         let (problem, saving) = (*problem, *saving);
         for draft in [&name, &command, &extensions, &roots] {
             let submit = submit.clone();
-            Draft::on_submit(draft, (!saving).then(|| -> Rc<dyn Fn(String, &mut Window, &mut App)> { Rc::new(move |_, window, cx| submit(window, cx)) }), cx);
+            Draft::on_submit(draft, (!saving).then(|| -> Submit { Rc::new(move |_, window, cx| submit(window, cx)) }), cx);
         }
         let input = |draft: &Entity<Draft>, label: &'static str| Input::new(&draft.read(cx).input.clone(), label).labelled();
         let wrong = |of: bool| problem.filter(|(field, _)| *field == of).map(|(_, words)| words);

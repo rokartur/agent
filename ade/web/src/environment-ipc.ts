@@ -1,4 +1,4 @@
-// The environments page's commands, `ade/tauri/src/environments.rs`. `environmentsView` reads two local files;
+// The environments page's commands, `ade/host/src/environments.rs`. `environmentsView` reads two local files;
 // `environmentsRefresh`, remote launches and `environmentPlace` ask Tailscale and the hosts. A change to a host runs from a ticket
 // that `environmentPlan` gives with the words to confirm.
 import { invoke } from "@tauri-apps/api/core";

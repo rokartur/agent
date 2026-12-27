@@ -105,6 +105,7 @@ test("NAV-08: a wide table, code and a live terminal keep horizontal scrolling",
   await expect(chat).toHaveAttribute("data-thread", "c");
   await page.keyboard.press("ControlOrMeta+j");
   await expect(shell).toBeHidden();
-  await wheel(chat, -180);
+  // Under the message: the native app sends the wheel to what is at the place, and at 300 that is the table.
+  await wheel(chat, -180, 0, { clientY: 560 });
   await expect(chat).toHaveAttribute("data-thread", "b");
 });

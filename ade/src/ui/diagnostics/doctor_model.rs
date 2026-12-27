@@ -221,6 +221,9 @@ mod tests {
         assert_eq!((accounts_state(&failed).1, accounts_detail(&failed).as_ref()), (Tone::Danger, "1 of 2 accounts failed."));
         let stopped = accounts(AccountsOutcome::TimedOut, None, "agent doctor ran for over 60 seconds and was stopped.");
         assert_eq!((accounts_state(&stopped).0, accounts_command(&stopped).as_str()), ("Timed out", "agent doctor"));
-        assert_eq!((accounts_state(&accounts(AccountsOutcome::NoAccount, Some(1), "")).0, accounts_state(&accounts(AccountsOutcome::Missing, None, "")).0), ("No saved account", "Agent CLI not found"));
+        assert_eq!(
+            (accounts_state(&accounts(AccountsOutcome::NoAccount, Some(1), "")).0, accounts_state(&accounts(AccountsOutcome::Missing, None, "")).0),
+            ("No saved account", "Agent CLI not found")
+        );
     }
 }

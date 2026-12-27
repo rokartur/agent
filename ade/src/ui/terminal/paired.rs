@@ -17,7 +17,7 @@ const KEY: &str = "mobile-terminals";
 /// What a question is about.
 #[derive(Clone)]
 enum Target {
-    One(MobileTerminalRow),
+    One(Box<MobileTerminalRow>),
     All,
 }
 
@@ -135,7 +135,7 @@ impl Render for PairedTerminals {
                         .size_of(Size::Sm)
                         .variant(Variant::Secondary)
                         .child(tr(if row.running { "End terminal" } else { "Dismiss" }, cx))
-                        .on_click(cx.listener(move |this, _, window, cx| this.ask(Target::One(target.clone()), window, cx))),
+                        .on_click(cx.listener(move |this, _, window, cx| this.ask(Target::One(target.clone().into()), window, cx))),
                 )
         });
         let rows: Vec<Div> = rows.collect();

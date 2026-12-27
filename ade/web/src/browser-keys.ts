@@ -1,5 +1,5 @@
 // The browser tab's keys, as T3 Code's preview has them. The tab's controls take find, the address bar, reload and zoom
-// while they have focus; the page reports the same keys while it has (ade/tauri/src/browser/scripts.rs), and the
+// while they have focus; the page reports the same keys while it has (ade/host/src/browser/scripts.rs), and the
 // window's own keys (the preview's toggle, back and forward, F6 between the panes), which the tab presses again on the
 // window's document for whatever command the window binds to them.
 

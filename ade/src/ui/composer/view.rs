@@ -1508,6 +1508,8 @@ impl Composer {
                 }))
             });
             let placeholder = self.offer.clone().or_else(|| self.around.placeholder.clone()).unwrap_or_else(|| tr("Ask Agent…  @ files, / commands, $ skills", cx));
+            // One line of a button: the web draws its blanks in a row as one.
+            let placeholder: SharedString = placeholder.split_whitespace().collect::<Vec<_>>().join(" ").into();
             vec![parts::collapsed(value, placeholder, &self.around.known, primary, expand, cx)]
         } else {
             let measured = this.clone();
@@ -1639,7 +1641,8 @@ impl Composer {
         });
         let thread = &self.conversation.read(cx).shown.thread;
         let (usage, cost) = (thread.usage.filter(|(_, size)| *size > 0), thread.cost);
-        let picks = !facts.config.is_empty() || !self.agents(cx).is_empty() || usage.is_some();
+        // `agent` has no picker of agents, however many there are.
+        let picks = !facts.config.is_empty() || !self.pickers.read(cx).harnesses().is_empty() || usage.is_some();
         if !picks && permissions.is_none() && workspace.is_none() {
             return None;
         }

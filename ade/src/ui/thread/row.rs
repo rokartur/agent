@@ -9,18 +9,18 @@ use gpui_kit::{AnyElement, App, ClickEvent, ClipboardItem, Context, Div, FontWei
 use serde_json::Value;
 
 use super::controls::{FADE, action, card, card_head, disclosure, line, plain_button};
+use super::links::{self, LinkKind};
 use super::prose::{self, OnAux, OnLink, document, plain};
 use super::rows::{Body, Call, Footer, Mention, Row, mentions, prompt_comments};
 use super::shown::{self, ForkRequest, is_bare_head, is_shell_result, visible_text};
 use super::transcript::{Act, LANE, Transcript};
-use super::links::{self, LinkKind};
 use super::{cards, media, prompt_link, times, tools};
 use crate::look::{fade, look, mix_srgb, mono_family, radius, text};
 use crate::prefs::Streaming;
-use crate::ui::icons::icon;
-use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::data;
 use crate::ui::diagnostics::feedback::RequestCard;
+use crate::ui::icons::icon;
+use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::markdown::Markdown;
 use crate::ui::kit::menu::{Item, Items, Menu};
 use crate::ui::kit::overlay::Align;
@@ -112,7 +112,18 @@ pub(super) fn ended_label(footer: &Footer) -> Option<String> {
 /// A chip under a prompt: a file, a skill or a session it names.
 fn chip(glyph: &str, label: impl Into<SharedString>, cx: &App) -> Div {
     let look = look(cx);
-    text(div(), 400, 12., 16.).flex().h(px(28.)).items_center().gap(px(4.)).rounded_full().border_1().border_color(look.border).px(px(8.)).text_color(look.text_secondary).child(icon(glyph, 16.)).child(label.into())
+    text(div(), 400, 12., 16.)
+        .flex()
+        .h(px(28.))
+        .items_center()
+        .gap(px(4.))
+        .rounded_full()
+        .border_1()
+        .border_color(look.border)
+        .px(px(8.))
+        .text_color(look.text_secondary)
+        .child(icon(glyph, 16.))
+        .child(label.into())
 }
 
 /// What a row is called to the end to end tests, by the names the web's rows have.
@@ -315,7 +326,8 @@ impl Transcript {
                 let open = self.is_open(row, None, cx);
                 let head = disclosure("thinking", open, None, "Thinking", false, secondary, cx.listener(move |this, _, _, cx| this.toggle(id, None, cx)));
                 let words: SharedString = if open { self.words(row, thought) } else { thought.splitn(3, '\n').take(2).collect::<Vec<_>>().join("\n").into() };
-                let body = words_at(div()).pl(px(20.)).text_color(secondary).when(!open, |body| body.line_clamp(2)).map(|body| if open { body.child(plain(words).pretty()) } else { body.child(words) });
+                let body =
+                    words_at(div()).pl(px(20.)).text_color(secondary).when(!open, |body| body.line_clamp(2)).map(|body| if open { body.child(plain(words).pretty()) } else { body.child(words) });
                 div().child(head).child(document("text", body, self.marks(ix), None, cx)).into_any_element()
             }
             Body::Image { mime, data } => media::picture(("image", id as u64), mime, data, window, cx),
@@ -342,7 +354,14 @@ impl Transcript {
                     _ if *context => ("inbox", format!("Kept for the next prompt ({trigger})")),
                     _ => ("bell", format!("Woke on {trigger}")),
                 };
-                let line = words_at(div()).flex().items_center().gap(px(8.)).text_color(secondary).child(icon(glyph, 16.)).child(div().flex_none().font_weight(FontWeight::MEDIUM).child(lead)).child(div().min_w_0().truncate().child(text.clone()));
+                let line = words_at(div())
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_color(secondary)
+                    .child(icon(glyph, 16.))
+                    .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(lead))
+                    .child(div().min_w_0().truncate().child(text.clone()));
                 line.into_any_element()
             }
             Body::LinkRequest { seq, link, number, answer } => {
@@ -367,7 +386,12 @@ impl Transcript {
                         _ => ("square", secondary, false),
                     };
                     let words = plain(entry.content.clone()).styled(if done { vec![(0..entry.content.len(), struck())] } else { Vec::new() });
-                    text(div(), 400, 13., 19.5).flex().items_center().gap(px(8.)).child(icon(glyph, 16.).text_color(color)).child(div().min_w_0().when(done, |words| words.text_color(secondary)).child(words))
+                    text(div(), 400, 13., 19.5)
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(icon(glyph, 16.).text_color(color))
+                        .child(div().min_w_0().when(done, |words| words.text_color(secondary)).child(words))
                 });
                 let body = div().flex().flex_col().gap(px(8.)).child(title).children(entries);
                 card(cx).child(document("text", body, self.marks(ix), None, cx)).into_any_element()
@@ -393,7 +417,17 @@ impl Transcript {
             }
             Body::Divider(words) => {
                 let rule = || div().h(px(1.)).flex_1().bg(border);
-                text(div(), 400, 12., 16.).id("divider").role(Role::Splitter).flex().items_center().gap(px(12.)).text_color(secondary).child(rule()).child(words.clone()).child(rule()).into_any_element()
+                text(div(), 400, 12., 16.)
+                    .id("divider")
+                    .role(Role::Splitter)
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .text_color(secondary)
+                    .child(rule())
+                    .child(words.clone())
+                    .child(rule())
+                    .into_any_element()
             }
             Body::Note(whole) => {
                 let lower = whole.to_lowercase();
@@ -432,7 +466,8 @@ impl Transcript {
         let small = || text(div(), 400, 12., 16.);
         let mut fold = None;
         let words = if let Some(comments) = prompt_comments(prompt) {
-            let comments = comments.into_iter().map(|(anchor, comment)| div().child(small().font_family(mono.clone()).text_color(secondary).child(plain(anchor).pretty())).child(plain(comment).pretty()));
+            let comments =
+                comments.into_iter().map(|(anchor, comment)| div().child(small().font_family(mono.clone()).text_color(secondary).child(plain(anchor).pretty())).child(plain(comment).pretty()));
             div().flex().flex_col().gap(px(8.)).child(small().text_color(secondary).child(plain("Review comments"))).children(comments)
         } else {
             let (long, open) = (prompt.split('\n').nth(FOLD_AFTER).is_some(), self.is_open(row, None, cx));
@@ -443,7 +478,16 @@ impl Transcript {
             let shown: SharedString = if long && !open { prompt.split('\n').take(FOLDED_LINES).collect::<Vec<_>>().join("\n").into() } else { self.words(row, prompt) };
             div().child(plain(shown).pretty())
         };
-        let bubble = text(div(), 400, 14., 22.75).data("class", "bubble").relative().max_w(gpui_kit::relative(0.8)).min_w_0().rounded(radius::XL2).bg(bubble).p(px(12.)).child(document("text", words, self.marks(ix), None, cx)).children(fold);
+        let bubble = text(div(), 400, 14., 22.75)
+            .data("class", "bubble")
+            .relative()
+            .max_w(gpui_kit::relative(0.8))
+            .min_w_0()
+            .rounded(radius::XL2)
+            .bg(bubble)
+            .p(px(12.))
+            .child(document("text", words, self.marks(ix), None, cx))
+            .children(fold);
         let named = mentions(prompt);
         let chips: Vec<AnyElement> = named
             .into_iter()
@@ -498,7 +542,12 @@ impl Transcript {
         let error = made.and_then(|made| made.error.clone());
         let button = |id: &'static str, label: &'static str, variant, linked| {
             let kind = link.to_string();
-            Button::new(id).variant(variant).size_of(Size::Sm).label(label).disabled(busy).on_click(cx.listener(move |this: &mut Transcript, _: &ClickEvent, _, cx| this.decide(seq, kind.clone(), number, linked, cx)))
+            Button::new(id)
+                .variant(variant)
+                .size_of(Size::Sm)
+                .label(label)
+                .disabled(busy)
+                .on_click(cx.listener(move |this: &mut Transcript, _: &ClickEvent, _, cx| this.decide(seq, kind.clone(), number, linked, cx)))
         };
         let buttons = [button("link", "Link", Variant::Secondary, true), button("dismiss", "Dismiss", Variant::Ghost, false)];
         div().flex().flex_wrap().gap(px(4.)).children(buttons).children(error.map(|error| div().id("problem").role(Role::Alert).text_color(danger).child(error))).into_any_element()
@@ -538,7 +587,14 @@ impl Transcript {
         let report = steps.iter().rev().find_map(|step| step.input["message"].as_str());
         let title = if self.can.subagents {
             let id = call.id.clone();
-            plain_button("open", call.title.clone()).w_full().truncate().cursor_pointer().hover(|title| title.underline()).child(call.title.clone()).on_click(cx.listener(move |_, _, _, cx| cx.emit(Act::Subagent(id.clone())))).into_any_element()
+            plain_button("open", call.title.clone())
+                .w_full()
+                .truncate()
+                .cursor_pointer()
+                .hover(|title| title.underline())
+                .child(call.title.clone())
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Act::Subagent(id.clone()))))
+                .into_any_element()
         } else {
             call.title.clone().into_any_element()
         };
@@ -581,7 +637,15 @@ impl Transcript {
             .children(retry)
             .children(time);
         let words = text(div(), 400, 14., 22.75).ml(px(30.)).py(px(4.)).text_color(fade(foreground, 0.8)).child(plain(message.to_string()).pretty());
-        div().id("banner").data("aria-live", "polite").role(Role::Alert).aria_label("Activity").a11y_synthetic_children(|node| node.parent_node().set_live(Live::Polite)).p(px(2.)).child(document("text", div().child(head).child(words), self.marks(ix), None, cx)).into_any_element()
+        div()
+            .id("banner")
+            .data("aria-live", "polite")
+            .role(Role::Alert)
+            .aria_label("Activity")
+            .a11y_synthetic_children(|node| node.parent_node().set_live(Live::Polite))
+            .p(px(2.))
+            .child(document("text", div().child(head).child(words), self.marks(ix), None, cx))
+            .into_any_element()
     }
 
     /// A turn's head, as T3 Code's: "Working for" while it runs, then how long it took and how it ended, which folds the
