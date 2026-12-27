@@ -1,11 +1,11 @@
 //! Settings of several computers at once: whose settings a scope names, the same key read on each of them as one row,
-//! and a change made on each. Each computer checks the change itself (`ade_host::linked_hosts::settings`, ADR 0010);
+//! and a change made on each. Each computer checks the change itself (`ade_host::linked_hosts`, ADR 0010);
 //! here is only what the page shows of their answers. The scopes are T3 Code's
 //! (apps/web/src/components/settings/SettingsScopeContext.tsx at 3f4e5a218213c8885d9fe10f2c4478829385e5fc,
 //! Copyright (c) 2026 T3 Tools Inc. MIT license in ade/web/public/licenses/t3-code-MIT.txt): every computer, one
 //! computer, a project on every computer that has it, and one checkout of it.
 
-use ade_host::linked_hosts::settings::{Edit, HostSettings};
+use ade_host::linked_hosts::{Edit, HostSettings};
 use ade_host::settings::SettingField;
 use gpui_kit::SharedString;
 use serde_json::{Value, json};
@@ -212,7 +212,7 @@ pub fn plan(reads: &[Read], field: Option<&HostField>, edit: &Edit, missing: Sha
 
 #[cfg(test)]
 mod tests {
-    use ade_host::linked_hosts::settings::HostProject;
+    use ade_host::linked_hosts::HostProject;
     use ade_host::settings::{FieldKind, SettingsGroup};
 
     use super::*;

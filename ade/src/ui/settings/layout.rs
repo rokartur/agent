@@ -1,0 +1,538 @@
+//! The parts every settings section is drawn with: a titled section, a rounded group of rows, a row with its title,
+//! description, reset and control, a control that is read-only at this scope, and the Advanced fold. A row or a section
+//! with an id can be shown from a link or the search (`SettingsPage::reveal`).
+//! Adapted from T3 Code, apps/web/src/components/settings/settingsLayout.tsx, SettingsGroup.tsx and
+//! AdvancedSettings.tsx at 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
+//! Copyright (c) 2026 T3 Tools Inc. MIT license in ade/web/public/licenses/t3-code-MIT.txt.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::base::motion::{Transition, transition};
+use gpui_kit::base::{self, ElementExt as _, Placement};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Bounds, Div, ElementId, FocusHandle, Global, Pixels, Role, ScrollHandle, SharedString, Stateful, Transformation, Window, WindowId, div, percentage, px,
+};
+
+use super::policy;
+use crate::i18n::tr;
+use crate::look::{duration, fade, look, mix_srgb, radius, shadow, text};
+use crate::ui::icons::icon;
+use crate::ui::kit::tooltip::Tooltip;
+use crate::ui::kit::{focus_ring, focus_visible, motion, part};
+use crate::ui::nav;
+
+/// The measures that depend on how wide the page is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    /// The page, beside the sidebar.
+    pub page: f32,
+    /// The navigation is a rail of icons.
+    pub narrow: bool,
+    /// The padding of a row's sides.
+    pub inset: f32,
+    /// The padding of the column's sides.
+    pub gutter: f32,
+    /// A row has its control beside its text.
+    pub beside: bool,
+}
+
+/// Under this width of the page the navigation is an icon rail.
+const NARROW: f32 = 752.;
+pub const NAVIGATION: f32 = 240.;
+pub const RAIL: f32 = 56.;
+/// The widest the column is.
+pub const COLUMN: f32 = 896.;
+
+impl Frame {
+    pub fn of(window: &Window, cx: &mut App) -> Frame {
+        let whole = f32::from(window.viewport_size().width);
+        let shown = nav::shown(window, cx).read(cx);
+        let sidebar = if shown.sidebar && !shown.compact { shown.sidebar_width + 1. } else { 0. };
+        Frame::new(whole, whole - sidebar)
+    }
+
+    pub fn new(window: f32, page: f32) -> Frame {
+        let narrow = page < NARROW;
+        let (inset, gutter) = if window >= 640. { (16., 24.) } else { (12., 20.) };
+        let main = page - if narrow { RAIL } else { NAVIGATION };
+        let row = main.min(COLUMN) - 2. * gutter - 2. - 2. * inset;
+        Frame { page, narrow, inset, gutter, beside: row >= 512. }
+    }
+}
+
+/// `color-mix(var(--border) 50%)`, between rows.
+pub fn hairline(cx: &App) -> gpui_kit::Hsla {
+    fade(look(cx).border, 0.5)
+}
+
+struct Anchor {
+    bounds: Bounds<Pixels>,
+    /// What the scrollers around it leave of the window.
+    seen: Bounds<Pixels>,
+    focus: FocusHandle,
+    /// The frame it was last laid out in.
+    drawn: Instant,
+}
+
+/// What a page has on screen that a link can name.
+#[derive(Default)]
+struct Page {
+    anchors: HashMap<SharedString, Anchor>,
+    scrolls: Vec<ScrollHandle>,
+    /// A part of the page is being read, which moves the rows under it when it arrives.
+    waiting: Option<Instant>,
+    pulse: Option<(SharedString, Instant)>,
+    /// The row a link asks for, until it is shown.
+    wanted: SharedString,
+}
+
+#[derive(Default)]
+struct Pages(HashMap<WindowId, Page>);
+
+impl Global for Pages {}
+
+fn page<'a>(window: &Window, cx: &'a mut App) -> &'a mut Page {
+    let id = window.window_handle().window_id();
+    cx.default_global::<Pages>().0.entry(id).or_default()
+}
+
+/// Forgets the rows of the section shown before.
+pub(super) fn clear(window: &Window, cx: &mut App) {
+    *page(window, cx) = Page::default();
+}
+
+pub(super) fn want(id: SharedString, window: &Window, cx: &mut App) {
+    page(window, cx).wanted = id;
+}
+
+/// The row or anchor a link or a search result asked for, without `#`; empty once the page has shown it.
+pub fn wanted(window: &Window, cx: &mut App) -> SharedString {
+    page(window, cx).wanted.clone()
+}
+
+/// A section that scrolls its own content says with what, so a row of it can be brought into view.
+pub fn scrolls(handle: &ScrollHandle, window: &Window, cx: &mut App) {
+    let page = page(window, cx);
+    page.scrolls.push(handle.clone());
+    let extra = page.scrolls.len().saturating_sub(4);
+    page.scrolls.drain(..extra);
+}
+
+pub(super) struct Found {
+    pub scroll: Option<ScrollHandle>,
+    pub bounds: Bounds<Pixels>,
+    pub focus: FocusHandle,
+}
+
+/// Where the row `id` is, once it is drawn and nothing over it is still being read, or `last` says not to wait for that.
+pub(super) fn find(id: &str, since: Instant, last: bool, window: &Window, cx: &mut App) -> Option<Found> {
+    let page = page(window, cx);
+    if !last && page.waiting.is_some_and(|at| at >= since) {
+        return None;
+    }
+    let anchor = page.anchors.get(id).filter(|anchor| anchor.drawn >= since)?;
+    let scroll = page.scrolls.iter().rev().find(|scroll| {
+        let view = scroll.bounds();
+        anchor.seen.left() >= view.left() - px(1.) && anchor.seen.right() <= view.right() + px(1.) && anchor.seen.top() >= view.top() - px(1.) && anchor.seen.bottom() <= view.bottom() + px(1.)
+    });
+    Some(Found { scroll: scroll.cloned(), bounds: anchor.bounds, focus: anchor.focus.clone() })
+}
+
+/// How long the outline of a row that was asked for lasts: it comes and goes twice.
+const PULSE: Duration = Duration::from_millis(650);
+
+pub(super) fn pulse(id: SharedString, window: &Window, cx: &mut App) {
+    let now = cx.background_executor().now();
+    page(window, cx).pulse = Some((id, now));
+}
+
+fn pulsing(id: &SharedString, focus: &FocusHandle, window: &mut Window, cx: &mut App) -> Option<Div> {
+    let since = page(window, cx).pulse.as_ref().filter(|(of, _)| of == id).map(|(_, since)| *since)?;
+    let elapsed = cx.background_executor().now().saturating_duration_since(since);
+    if elapsed >= PULSE * 2 || !focus.contains_focused(window, cx) {
+        page(window, cx).pulse = None;
+        return None;
+    }
+    window.request_animation_frame();
+    let turn = (elapsed.as_secs_f32() / PULSE.as_secs_f32()).fract();
+    let half = motion::easing([0.42, 0., 0.58, 1.]).sample(if turn < 0.5 { turn * 2. } else { 2. - turn * 2. });
+    Some(div().absolute().inset_0().rounded(radius::XL).border(px(2. * half)).border_color(fade(look(cx).window_primary, 0.7 * half)))
+}
+
+/// `element` as the place a link names `id`: it can hold the focus, is scrolled to, and lights up when it is shown.
+pub fn anchor(element: Div, id: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let id = id.into();
+    let focus = window.use_keyed_state(ElementId::Name(format!("{id} focus").into()), cx, |_, cx| cx.focus_handle()).read(cx).clone();
+    anchored(element, id, &focus, true, window, cx)
+}
+
+fn anchored(element: Div, id: SharedString, focus: &FocusHandle, lights: bool, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let light = if lights { pulsing(&id, focus, window, cx) } else { None };
+    let (name, handle) = (id.clone(), focus.clone());
+    element.id(ElementId::Name(id)).relative().track_focus(focus).children(light).on_prepaint(move |bounds, window, cx| {
+        let (seen, drawn) = (window.content_mask().bounds, cx.background_executor().now());
+        page(window, cx).anchors.insert(name, Anchor { bounds, seen, focus: handle, drawn });
+    })
+}
+
+/// What the page shows while a part of it is read.
+pub fn waiting(words: impl Into<SharedString>, window: &Window, cx: &mut App) -> AnyElement {
+    let frame = Frame::of(window, cx);
+    let muted = look(cx).text_muted;
+    let words = text(div(), 400, 14., 20.).id("waiting").role(Role::Status).px(px(frame.inset)).text_color(muted).child(words.into());
+    words.on_prepaint(|_, window, cx| page(window, cx).waiting = Some(cx.background_executor().now())).into_any_element()
+}
+
+/// A line in place of a list or a page with nothing in it.
+pub fn note(words: impl Into<SharedString>, window: &Window, cx: &mut App) -> Div {
+    let frame = Frame::of(window, cx);
+    text(div(), 400, 14., 20.).px(px(frame.inset)).text_color(look(cx).text_muted).child(words.into())
+}
+
+/// What went wrong, said at once.
+pub fn problem(words: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
+    let words = words.into();
+    text(div(), 400, 14., 20.).id("problem").role(Role::Alert).aria_label(words.clone()).text_color(look(cx).danger).child(words)
+}
+
+#[derive(IntoElement)]
+pub struct Section {
+    id: Option<SharedString>,
+    title: SharedString,
+    hidden: bool,
+    description: Option<AnyElement>,
+    action: Option<AnyElement>,
+    children: Vec<AnyElement>,
+}
+
+impl Section {
+    pub fn new(title: impl Into<SharedString>) -> Section {
+        Section { id: None, title: title.into(), hidden: false, description: None, action: None, children: Vec::new() }
+    }
+
+    pub fn id(mut self, id: impl Into<SharedString>) -> Section {
+        self.id = Some(id.into());
+        self
+    }
+
+    /// Only a screen reader hears the title: the page's header names the section already.
+    pub fn hidden(mut self) -> Section {
+        self.hidden = true;
+        self
+    }
+
+    pub fn description(mut self, description: impl IntoElement) -> Section {
+        self.description = Some(description.into_any_element());
+        self
+    }
+
+    /// What stands at the end of the title's line.
+    pub fn action(mut self, action: impl IntoElement) -> Section {
+        self.action = Some(action.into_any_element());
+        self
+    }
+}
+
+impl ParentElement for Section {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for Section {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let frame = Frame::of(window, cx);
+        let muted = look(cx).text_muted;
+        // A hidden title with nothing beside it leaves no gap over the group.
+        let bare = self.hidden && self.description.is_none() && self.action.is_none();
+        let name = self.id.clone().unwrap_or_else(|| self.title.clone());
+        let focus = window.use_keyed_state(ElementId::Name(format!("{name} focus").into()), cx, |_, cx| cx.focus_handle()).read(cx).clone();
+        let light = self.id.as_ref().and_then(|id| pulsing(id, &focus, window, cx));
+        let head = (!bare).then(|| {
+            div()
+                .relative()
+                .flex()
+                .flex_wrap()
+                .min_h(px(28.))
+                .items_start()
+                .justify_between()
+                .gap_x(px(16.))
+                .gap_y(px(4.))
+                .px(px(frame.inset))
+                .child(text(div(), 600, 16., 24.).flex().min_h(px(28.)).items_center().when(!self.hidden, |line| line.child(self.title.clone())))
+                .children(self.action.map(|action| div().flex().min_w(px(28.)).min_h(px(28.)).items_center().justify_end().child(action)))
+                .children(self.description.map(|line| text(div(), 400, 12., 16.).w_full().text_color(muted).child(line)))
+                .children(light)
+        });
+        let body = div().flex().flex_col().gap(px(10.)).children(head).children(self.children);
+        match self.id {
+            Some(id) => anchored(body, id, &focus, false, window, cx),
+            None => body.id(ElementId::Name(name)),
+        }
+        .role(Role::Group)
+        .aria_label(self.title)
+    }
+}
+
+/// Rows in one frame, a hairline between them.
+#[derive(IntoElement, Default)]
+pub struct Group {
+    id: Option<SharedString>,
+    children: Vec<AnyElement>,
+}
+
+impl Group {
+    pub fn new() -> Group {
+        Group::default()
+    }
+
+    pub fn id(mut self, id: impl Into<SharedString>) -> Group {
+        self.id = Some(id.into());
+        self
+    }
+}
+
+impl ParentElement for Group {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+/// `children` one under the other, a hairline over each but the first.
+pub fn ruled(children: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
+    let line = hairline(cx);
+    let row = move |(at, child): (usize, AnyElement)| div().when(at > 0, |row| row.border_t_1().border_color(line)).child(child);
+    div().flex().flex_col().children(children.into_iter().enumerate().map(row))
+}
+
+impl RenderOnce for Group {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let look = look(cx);
+        // Mixed with the ground, since a shadow would show through a surface that lets light through.
+        let (border, back) = (mix_srgb(look.border, 0.6, look.background), mix_srgb(look.surface_raised, 0.4, look.background));
+        let group = ruled(self.children, cx).rounded(radius::XL).border_1().border_color(border).bg(back).shadow(vec![shadow(0.05, 1., 2., 0.)]);
+        match self.id {
+            Some(id) => anchor(group, id, window, cx).into_any_element(),
+            None => group.into_any_element(),
+        }
+    }
+}
+
+type Reset = (SharedString, Rc<dyn Fn(&mut Window, &mut App)>);
+
+#[derive(IntoElement)]
+pub struct Row {
+    id: SharedString,
+    linked: bool,
+    title: SharedString,
+    description: Option<AnyElement>,
+    status: Option<AnyElement>,
+    managed: bool,
+    reset: Option<Reset>,
+    inheritance: Option<AnyElement>,
+    quiet: bool,
+    control: Option<AnyElement>,
+    children: Vec<AnyElement>,
+}
+
+impl Row {
+    /// A row nothing links to.
+    pub fn new(title: impl Into<SharedString>) -> Row {
+        let title = title.into();
+        Row { id: title.clone(), linked: false, title, description: None, status: None, managed: false, reset: None, inheritance: None, quiet: false, control: None, children: Vec::new() }
+    }
+
+    /// The name a link and the search have for it.
+    pub fn id(mut self, id: impl Into<SharedString>) -> Row {
+        (self.id, self.linked) = (id.into(), true);
+        self
+    }
+
+    pub fn description(mut self, description: impl IntoElement) -> Row {
+        self.description = Some(description.into_any_element());
+        self
+    }
+
+    /// Where the value comes from, or what state the row is in.
+    pub fn status(mut self, status: Option<impl IntoElement>) -> Row {
+        self.status = status.map(IntoElement::into_any_element);
+        self
+    }
+
+    /// A managed policy locks the row: its status says who set it.
+    pub fn managed(mut self, managed: bool) -> Row {
+        self.managed = managed;
+        self
+    }
+
+    /// A button beside the title that puts the default back; `label` says what it resets.
+    pub fn reset(mut self, label: impl Into<SharedString>, reset: impl Fn(&mut Window, &mut App) + 'static) -> Row {
+        self.reset = Some((label.into(), Rc::new(reset)));
+        self
+    }
+
+    /// The button that shows where the value comes from; a `quiet` one only while the row is hovered or has the focus.
+    pub fn inheritance(mut self, button: impl IntoElement, quiet: bool) -> Row {
+        (self.inheritance, self.quiet) = (Some(button.into_any_element()), quiet);
+        self
+    }
+
+    pub fn control(mut self, control: impl IntoElement) -> Row {
+        self.control = Some(control.into_any_element());
+        self
+    }
+}
+
+impl ParentElement for Row {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+/// The line under a row's title.
+pub fn described(line: impl IntoElement, cx: &App) -> Div {
+    text(div(), 400, 12., 18.).max_w(px(672.)).text_color(look(cx).text_muted).child(line)
+}
+
+impl RenderOnce for Row {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let frame = Frame::of(window, cx);
+        let muted = look(cx).text_muted;
+        let focus = window.use_keyed_state(ElementId::Name(format!("{} focus", self.id).into()), cx, |_, cx| cx.focus_handle()).read(cx).clone();
+        let hover: SharedString = format!("settings row {}", self.id).into();
+        let slot = || div().flex().size(px(20.)).flex_none().items_center().justify_center();
+        let back = focus.clone();
+        let reset = self.reset.map(|(label, reset)| {
+            slot().child(micro("reset", "undo-2", label, window, cx).on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                // The button goes away, the row stays.
+                back.focus(window, cx);
+                reset(window, cx);
+            }))
+        });
+        let shown = !self.quiet || (window.last_input_was_keyboard() && focus.contains_focused(window, cx) && !focus.is_focused(window));
+        let inheritance = self.inheritance.map(|button| slot().when(!shown, |slot| slot.opacity(0.).group_hover(hover.clone(), |style| style.opacity(1.))).child(button));
+        let managed = if self.managed { policy::managed_by(window, cx) } else { None };
+        let status = (self.status.is_some() || managed.is_some()).then(|| text(div(), 400, 12., 16.).mt(px(4.)).pt(px(2.)).text_color(muted).children(self.status).children(managed));
+        let words = div()
+            .min_w_0()
+            .flex_1()
+            .child(
+                div()
+                    .flex()
+                    .min_h(px(20.))
+                    .items_center()
+                    .gap(px(6.))
+                    .child(text(div(), 500, 14., 20.).min_w_0().child(self.title.clone()))
+                    .children(reset)
+                    .children(inheritance),
+            )
+            .children(self.description.map(|line| described(line, cx).mt(px(4.))))
+            .children(status);
+        let control = self.control.map(|control| div().flex().min_w_0().flex_none().items_center().gap(px(8.)).map(|slot| if frame.beside { slot.justify_end() } else { slot.w_full() }).child(control));
+        let main = div().flex().map(|main| if frame.beside { main.items_center().gap(px(32.)) } else { main.flex_col().gap(px(12.)) }).child(words).children(control);
+        let more = !self.children.is_empty();
+        let row = div()
+            .group(hover)
+            .px(px(frame.inset))
+            .pt(px(12.))
+            .pb(px(if more { 4. } else { 12. }))
+            .child(main)
+            .when(more, |row| row.child(div().pt(px(12.)).pb(px(8.)).children(self.children)));
+        if self.linked { anchored(row, self.id, &focus, true, window, cx) } else { row.id(ElementId::Name(self.id)).track_focus(&focus) }.role(Role::Group).aria_label(self.title)
+    }
+}
+
+/// A button without a look of its own: it has the pointer, the keyboard and the ring, 1 px off its edge unless
+/// `offset` says otherwise.
+pub fn press(id: impl Into<ElementId>, name: impl Into<SharedString>, corners: Pixels, offset: f32, window: &mut Window, cx: &mut App) -> base::Button {
+    let id = id.into();
+    let focus = window.use_keyed_state(part(&id, "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
+    let ring = focus_visible(&focus, window).then(|| focus_ring(corners, 0., offset, cx));
+    base::Button::new(id).track_focus(&focus).accessibility_label(name).relative().rounded(corners).cursor_pointer().children(ring)
+}
+
+/// A 20 px icon button with its name as a tooltip.
+pub fn micro(id: impl Into<ElementId>, glyph: &str, label: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> base::Button {
+    let label = label.into();
+    let button = press(id, label.clone(), radius::SM, 1., window, cx);
+    let look = look(cx);
+    let (over, strong) = (look.surface_muted, look.foreground);
+    let button = button.size(px(20.)).flex_none().text_color(look.text_muted).hover(move |style| style.bg(over).text_color(strong)).child(icon(glyph, 12.));
+    Tooltip::text(label).on(button)
+}
+
+/// Words underlined like a link, that do something here.
+pub fn link(id: impl Into<ElementId>, label: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> base::Button {
+    let label = label.into();
+    let button = press(id, label.clone(), radius::MD, 1., window, cx);
+    let strong = look(cx).foreground;
+    button.flex_none().text_color(strong).font_weight(gpui_kit::FontWeight::MEDIUM).line_height(gpui_kit::relative(1.43)).underline().text_decoration_color(fade(strong, 0.35)).hover(move |style| style.text_decoration_color(strong)).child(label)
+}
+
+/// `control`, which this scope cannot change: it shows its value, takes no input and says why.
+pub fn inert(id: impl Into<ElementId>, reason: SharedString, name: SharedString, control: impl IntoElement, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    let id = id.into();
+    let focus = window.use_keyed_state(part(&id, "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
+    let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 1., cx));
+    let shell = div()
+        .id(id)
+        .track_focus(&focus.clone().tab_stop(true))
+        .role(Role::Group)
+        .aria_label(format!("{name}. {reason}"))
+        .relative()
+        .flex()
+        .items_center()
+        .rounded(radius::MD)
+        .child(div().flex().items_center().gap(px(8.)).child(control))
+        // Over the control, so a press does not reach it.
+        .child(div().absolute().inset_0().occlude().cursor_not_allowed())
+        .children(ring);
+    Tooltip::text(reason).side(Placement::Top).focus(&focus).on(shell)
+}
+
+/// The fold at the foot of a group; a link or a search result for one of `targets` opens it.
+pub fn advanced(targets: &[SharedString], rows: impl FnOnce(&mut Window, &mut App) -> Vec<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
+    let wanted = wanted(window, cx);
+    let open = window.use_keyed_state("advanced open", cx, |_, _| false);
+    if !*open.read(cx) && targets.contains(&wanted) {
+        open.update(cx, |open, _| *open = true);
+    }
+    let shown = *open.read(cx);
+    let frame = Frame::of(window, cx);
+    let turn = transition("advanced turn", if shown { 0.25 } else { 0. }, Transition::new(Duration::from_millis(150)).easing(motion::easing([0.2, 0., 0., 1.])), window, cx);
+    let label = tr("Advanced", cx);
+    let button = press("advanced", label.clone(), radius::XL, 1., window, cx);
+    let (muted, strong) = (look(cx).text_muted, look(cx).foreground);
+    let button = text(button, 500, 12., 16.)
+        .w_full()
+        .min_h(px(40.))
+        .justify_start()
+        .gap(px(6.))
+        .px(px(frame.inset))
+        .text_color(muted)
+        .hover(move |style| style.text_color(strong))
+        .aria_expanded(shown)
+        .on_click(move |_, _, cx| {
+            open.update(cx, |open, cx| {
+                *open = !*open;
+                cx.notify();
+            })
+        })
+        .child(icon("chevron-right", 14.).transform(Transformation::rotate(percentage(turn))))
+        .child(label);
+    let line = hairline(cx);
+    let rows = if shown { rows(window, cx) } else { Vec::new() };
+    div().child(button).when(shown, |fold| fold.child(div().border_t_1().border_color(line).child(ruled(rows, cx)))).into_any_element()
+}
+
+/// A section another area draws whole.
+pub fn embedded(title: SharedString, body: impl IntoElement) -> AnyElement {
+    Section::new(title).hidden().child(div().flex().min_w_0().flex_col().gap(px(16.)).child(body)).into_any_element()
+}
+
+/// What fades in with a change of its color, as every hover in the web does.
+pub const HOVER: Duration = duration::FAST;
