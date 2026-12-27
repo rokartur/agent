@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, FocusHandle, Hsla, KeyDownEvent, Role, SharedString, Subscription, Toggled, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, FocusHandle, Hsla, KeyDownEvent, Role, SharedString, Subscription, Toggled, Window, div};
 
 use super::controls::{Lines, aside, chip_color, chosen_ring, columns};
 use super::model::Settings;
@@ -12,8 +12,9 @@ use super::page::AppearancePage;
 use super::scenes::Scene;
 use super::themes::{DEFAULT_THEME, Mode, Theme};
 use super::{appearance, backdrop, change, dialogs, preview, set};
+use crate::look::page::{px, text};
 use crate::i18n::tr;
-use crate::look::{look, radius, text};
+use crate::look::{look, radius};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::{focus_ring, focus_visible};
 use crate::ui::settings::layout::problem;
