@@ -324,7 +324,7 @@ impl Render for PromptForm {
                 .disabled(self.sending)
                 .on_click(cx.listener(move |this, _, window, cx| this.send(answer.map(String::from), window, cx)))
         };
-        let frame = |name: &'static str, cx: &App| framed(cx).id("prompt").role(Role::Region).aria_label(name).flex().flex_col().gap(px(8.)).p(px(12.));
+        let frame = |name: &'static str, cx: &App| framed(cx).id("prompt").data("prompt", &self.prompt.prompt).role(Role::Region).aria_label(name).flex().flex_col().gap(px(8.)).p(px(12.));
         let asked = |cx: &App| xs().font_family(mono_family(cx)).child(words("text", self.prompt.text.clone(), cx));
         if self.prompt.confirm {
             let compare = "Compare the fingerprint with the host's own before you trust it. Declining ends the action and runs nothing on the host.";
