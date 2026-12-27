@@ -1335,6 +1335,12 @@ impl Thread {
         }
         self.problem = SharedString::default();
         let (path, cancels) = (clone.path.clone(), clone.cancels);
+        if discard {
+            // Without the clone nothing holds the messages that wait, and they must not go to an empty checkout.
+            let others = self.sessions.data(cx).into_iter().flat_map(|list| list.iter()).filter(|session| session.project == path).map(|session| session.id.clone());
+            let held: Vec<String> = others.chain([self.id.clone()]).collect();
+            held.iter().for_each(|id| crate::ui::composer::pause_queue(id, cx));
+        }
         let changed = host::call(
             move |app| async move {
                 use ade_host::project_sources::{project_clone_cancel, project_clone_discard, project_clone_retry};

@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use ade_host::background::{Pause, Schedule, background_schedule};
-use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task, WeakEntity};
+use gpui_kit::{App, AppContext as _, Context, Entity, FutureExt as _, Global, Subscription, Task, WeakEntity};
 
 use crate::host;
 
@@ -137,15 +137,35 @@ pub fn failure_delay(failures: u32, interval: Duration) -> Duration {
 /// wait begins when a run ends, so two never overlap.
 pub fn on_profile<V: 'static>(probe: Probe, minimum: Duration, cx: &mut Context<V>, free: impl Fn(&V, &App) -> bool + 'static, task: impl Fn(&mut V, &mut Context<V>) -> Task<bool> + 'static) -> Repeat {
     let reader = reader(cx);
+    let every = move |reader: &Entity<Reader>, cx: &App| wait(reader.read(cx).schedule, probe);
+    let was = Cell::new(every(&reader, cx));
+    let (tell, changed) = async_channel::bounded(1);
+    let changes = cx.observe(&reader, move |_, reader, cx| {
+        let now = every(&reader, cx);
+        if was.replace(now) != now {
+            // One that waits there already says the same.
+            let _ = tell.try_send(());
+        }
+    });
     let asked = reader.downgrade();
     let task = cx.spawn(async move |this, cx| {
         let mut failures = 0;
         loop {
-            let interval = this.read_with(cx, |_, cx| asked.upgrade().and_then(|reader| wait(reader.read(cx).schedule, probe)));
+            let interval = this.read_with(cx, |_, cx| asked.upgrade().and_then(|reader| every(&reader, cx)));
             let Ok(interval) = interval else { return };
-            // Off now: look again soon, as the profile may change.
-            cx.background_executor().timer(interval.map_or(Duration::from_secs(5), |interval| failure_delay(failures, interval.max(minimum)))).await;
-            let turn = this.update(cx, |view, cx| (interval.is_some() && free(view, cx)).then(|| host::blocking(|app| ade_host::window::working(app.state()), cx)));
+            // Another interval starts its own wait, and none runs once the profile turned the work off.
+            let due = match interval {
+                Some(interval) => {
+                    let delay = failure_delay(failures, interval.max(minimum));
+                    changed.recv().with_timeout(delay, cx.background_executor()).await.is_err()
+                }
+                None => changed.recv().await.is_err(),
+            };
+            if !due {
+                failures = 0;
+                continue;
+            }
+            let turn = this.update(cx, |view, cx| free(view, cx).then(|| host::blocking(|app| ade_host::window::working(app.state()), cx)));
             let Ok(turn) = turn else { return };
             let Some(turn) = turn else { continue };
             if turn.await {
@@ -158,7 +178,7 @@ pub fn on_profile<V: 'static>(probe: Probe, minimum: Duration, cx: &mut Context<
             }
         }
     });
-    Repeat { _reader: reader, _resumes: None, _task: task }
+    Repeat { _reader: reader, _resumes: Some(changes), _task: task }
 }
 
 #[cfg(test)]
