@@ -293,7 +293,7 @@ fn stopped_prompt(session: &str, Stopped { resend, failed }: Stopped, state: &En
     let actions = (!refused && !resend.actions.is_empty()).then(|| {
         let bullet = || div().flex_none().mt(px(6.5)).size(px(5.)).rounded_full().bg(look(cx).text_secondary);
         let listed = listed_actions(&resend.actions).into_iter().enumerate();
-        let listed = listed.map(|(at, action)| div().id(at).role(Role::ListItem).flex().gap(px(6.)).child(bullet()).child(div().min_w_0().truncate().child(action))).collect::<Vec<_>>();
+        let listed = listed.map(|(at, action)| div().id(at).role(Role::ListItem).flex().gap(px(7.)).child(bullet()).child(div().min_w_0().truncate().child(action))).collect::<Vec<_>>();
         div().id("actions").role(Role::List).aria_label("What its turn did").mt(px(4.)).pl(px(4.)).children(listed)
     });
     let words = div().child(div().truncate().child(format!("“{}”", prompt_line(&resend)))).children(lines.into_iter().map(|line| div().mt(px(4.)).child(line))).children(actions);

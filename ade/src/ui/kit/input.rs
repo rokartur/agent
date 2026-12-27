@@ -157,7 +157,8 @@ impl RenderOnce for Input {
         let secret = matches!(self.content, Some(InputContentType::Password)).then_some(Asks);
         let inside =
             div().children(secret).flex().flex_1().min_w_0().capture_action(move |_: &kit::MoveUp, window, cx| up(window, cx)).capture_action(move |_: &kit::MoveDown, window, cx| down(window, cx)).child(inside);
-        frame(self.state.entity_id(), self.field, &focus, 32., inside, window, cx)
+        // A masked field tells nobody its text, only an end to end test.
+        frame(self.state.entity_id(), self.field, &focus, 32., inside, window, cx).data("typed", self.state.read(cx).value())
     }
 }
 

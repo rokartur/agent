@@ -166,7 +166,7 @@ export class Node {
 
   /** What a field holds: the value of a choice, which is not what it shows, or its text. */
   get value(): string {
-    return this.raw.data?.value ?? this.raw.value ?? "";
+    return this.raw.data?.value ?? this.raw.value ?? this.fieldBox?.data?.typed ?? "";
   }
 
   /**
@@ -555,6 +555,7 @@ export function outline(node: Node, depth = 0): string {
           raw.id && `#${raw.id}`,
           raw.data &&
             Object.entries(raw.data)
+              .filter(([name]) => name !== "typed")
               .map(([name, value]) => `[${name}=${value}]`)
               .join(""),
           node.raw.label && JSON.stringify(node.raw.label),
