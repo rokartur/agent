@@ -1,5 +1,6 @@
 // What the sidebar's suites share: sessions and device preferences seeded into a home, the rows the list shows, its
 // shelves and menus, and the page's copies and drags. Not a suite itself (`playwright.config.ts` runs `*.e2e.ts`).
+import { memoryClipboard } from "./desktop-fixtures";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
@@ -106,15 +107,8 @@ export async function pick(page: Page, ...path: string[]) {
 /** What the clipboard holds now. */
 export const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
 
-/** What Copy puts on the clipboard, without the system's: the page's `writeText` records it. */
-export async function recordCopies(page: Page) {
-  await page.evaluate(() => {
-    const copied: string[] = [];
-    (window as unknown as { copied: string[] }).copied = copied;
-    navigator.clipboard.writeText = async (text: string) => void copied.push(text);
-  });
-  return () => page.evaluate(() => (window as unknown as { copied: string[] }).copied);
-}
+/** What Copy puts on the clipboard, without the system's. */
+export const recordCopies = memoryClipboard;
 
 /** Drags one row onto the middle of another with the pointer. */
 export async function dragRow(page: Page, from: Locator, to: Locator) {

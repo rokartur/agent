@@ -106,7 +106,6 @@ impl Render for NewIssue {
             .flex()
             .flex_none()
             .flex_col()
-            .items_start()
             .gap(px(8.))
             .when(!templates.is_empty(), |form| {
                 form.child(pick("template", tr("Template", cx), self.template.clone(), [Choice::new("", "Blank issue")].into_iter().chain(named(&templates)), {
