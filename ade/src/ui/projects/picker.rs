@@ -425,10 +425,10 @@ impl Render for Picker {
         if let Some((_, held, _)) = &self.plan {
             if held.read(cx).loading {
                 inner = inner.child(status("checking", "Checking the checkout…"));
-            } else if let Some(error) = held.error(cx) {
+            } else if let Some(error) = held.error(cx).cloned() {
                 let again = held.clone();
                 let retry = row("plan-retry", "Retry", false, false, window, cx).w_auto().px_0().py_0().text_color(danger).child("Retry").on_click(move |_, _, cx| again.update(cx, |plan, cx| plan.refetch(cx)));
-                inner = inner.child(div().flex().flex_wrap().items_center().gap(px(4.)).child(alert("plan-failed", error.clone(), cx)).child(retry));
+                inner = inner.child(div().flex().flex_wrap().items_center().gap(px(4.)).child(alert("plan-failed", error, cx)).child(retry));
             }
             inner = inner.children(held.data(cx).map(|plan| plan_summary(plan, cx)));
         }

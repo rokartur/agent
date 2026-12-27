@@ -39,7 +39,7 @@ impl WorkflowLabs {
             InputEvent::Change => cx.notify(),
             InputEvent::Blur => labs.save(window, cx),
             // Leaving the field saves it.
-            InputEvent::PressEnter { .. } => window.blur(),
+            InputEvent::PressEnter { .. } => window.blur(cx),
             _ => {}
         });
         WorkflowLabs { _watching: query::watch(&view, cx), view, kept, seen: None, failure: None }

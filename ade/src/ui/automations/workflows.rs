@@ -378,7 +378,7 @@ impl WorkflowsPage {
             .map(|(at, choice)| {
                 let on = picked.as_ref() == Some(&choice.value);
                 let (id, value) = (run.id.clone(), choice.value.clone());
-                let about = choice.description.clone().filter(|about| !about.is_empty()).map(|about| quiet(about, cx));
+                let about = Some(choice.description.clone()).filter(|about| !about.is_empty()).map(|about| quiet(about, cx));
                 text(base::Button::new(("choice", at)), 400, 13., 18.)
                     .accessibility_label(choice.value.clone())
                     .selected(on)
@@ -421,7 +421,7 @@ impl WorkflowsPage {
             div().flex().flex_col().gap(px(12.)).child(div().flex().child(toggle)).children(self.session.as_ref().filter(|_| self.linked).map(|linked| linked.draw(cx)))
         });
         let input = Some(run.prompt.clone()).filter(|prompt| !prompt.is_empty()).map(|prompt| {
-            text(Details::new("run-input", "Input", move |_, cx| code_block("run-prompt", &prompt, cx).into_any_element()), 400, 12., 16.)
+            text(div(), 400, 12., 16.).child(Details::new("run-input", "Input", move |_, cx| code_block("run-prompt", &prompt, cx).into_any_element()))
         });
         let asked = question.as_ref().map(|question| self.question(run, question, cx));
         let open = run.session.clone().map(|session| small_button("open-session", "Open session", Variant::Secondary).on_click(move |_, window, cx| go(Go::Session(session.clone()), window, cx)));
