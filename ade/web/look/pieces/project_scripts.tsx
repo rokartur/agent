@@ -4,6 +4,7 @@ import { LayoutView, ScriptForm, ScriptList, SourcesView } from "../../src/proje
 import { ProjectMark } from "../../src/sidebar-row";
 import type { ScriptStatus } from "../../src/worktrees";
 import { ApprovalsView } from "../../src/worktrees.tsx";
+import "../../src/sidebar.css";
 import data from "./projects.json";
 
 const none = () => {};
