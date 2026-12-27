@@ -1,5 +1,5 @@
 //! An attachment as the thread shows it (`media-view.tsx`, `audio-player.tsx` and the models of `media.ts`): a picture
-//! opens in a viewer with zoom, a recording plays in place, any other file is a chip with its name. Each has the same
+//! opens in a viewer with zoom, a recording and a video play in place, any other file is a chip with its name. Each has the same
 //! context menu: copy, open, save.
 
 use std::path::Path;
@@ -10,12 +10,14 @@ use base64::Engine as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, Div, ElementId, Entity, FocusHandle, Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ObjectFit, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Size, Stateful, Task, Window, canvas, div, img, point, px, size,
+    ObjectFit, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Size, Stateful, Subscription, Task, Window, canvas, div, img, point, px, size,
 };
 
 use crate::host;
 use crate::look::{fade, look, radius, text};
 use crate::query::{self, Held};
+use crate::ui::avif;
+use crate::ui::files::{self, Heard};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size as ButtonSize, Variant, spinner};
 use crate::ui::kit::context_menu;
@@ -61,18 +63,19 @@ pub fn kind(name: &str) -> Kind {
     }
 }
 
-/// Whether the engine draws this picture. An AVIF or HEIC photo is a file with a name, not a broken thumbnail.
+/// Whether the web drew this picture. A HEIC or TIFF photo is a file with a name, not a broken thumbnail.
 fn decodable(name: &str) -> bool {
-    matches!(extension(name).as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp")
+    matches!(extension(name).as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "avif" | "bmp")
 }
 
-/// The picture of a base64 `data:` address.
+/// The picture of a base64 `data:` address; like `decoded` a call for a background thread.
 fn picture_of(url: &str) -> Option<Arc<Image>> {
     let (mime, data) = url.strip_prefix("data:")?.split_once(";base64,")?;
     decoded(mime, data)
 }
 
 fn decoded(mime: &str, data: &str) -> Option<Arc<Image>> {
+    let bytes = base64::prelude::BASE64_STANDARD.decode(data).ok()?;
     let format = match mime {
         "image/png" => ImageFormat::Png,
         "image/jpeg" | "image/jpg" => ImageFormat::Jpeg,
@@ -81,9 +84,10 @@ fn decoded(mime: &str, data: &str) -> Option<Arc<Image>> {
         "image/bmp" => ImageFormat::Bmp,
         "image/tiff" => ImageFormat::Tiff,
         "image/svg+xml" => ImageFormat::Svg,
+        avif::MIME => return avif::image(&bytes).map(Arc::new),
         _ => return None,
     };
-    Some(Arc::new(Image::from_bytes(format, base64::prelude::BASE64_STANDARD.decode(data).ok()?)))
+    Some(Arc::new(Image::from_bytes(format, bytes)))
 }
 
 /// `m:ss`, or `h:mm:ss` from an hour on.
@@ -108,16 +112,31 @@ fn relative_path(path: &str, folder: Option<&str>) -> Option<String> {
     (!relative.split('/').any(|part| matches!(part, "" | "." | ".."))).then_some(relative)
 }
 
-/// An attachment of a sent prompt, by the path the app's store keeps it at.
-pub fn attachment(id: impl Into<ElementId>, path: &str, folder: Option<&str>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// An attachment of a sent prompt, by the path the app's store keeps it at; `roll` moves the thread by the wheel turned
+/// over a video.
+pub fn attachment(id: impl Into<ElementId>, path: &str, folder: Option<&str>, roll: impl Fn(Pixels, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
     let (path, relative) = (path.to_string(), relative_path(path, folder));
-    window.use_keyed_state(id.into(), cx, move |window, cx| Attachment::new(path, relative, window, cx)).into_any_element()
+    window.use_keyed_state(id.into(), cx, move |_, cx| Attachment::new(path, relative, Box::new(roll), cx)).into_any_element()
 }
 
 /// A picture an agent sent: a click opens it large.
 pub fn picture(id: impl Into<ElementId>, mime: &str, data: &std::rc::Rc<str>, window: &mut Window, cx: &mut App) -> AnyElement {
-    let held = window.use_keyed_state(id.into(), cx, |_, _| decoded(mime, data));
-    let Some(image) = held.read(cx).clone() else { return chip("image.png", None).into_any_element_in(cx) };
+    // None until it is read, then what came of it.
+    let held = window.use_keyed_state(id.into(), cx, |_, cx: &mut Context<Option<Option<Arc<Image>>>>| {
+        let (mime, data) = (mime.to_string(), data.to_string());
+        let read = cx.background_spawn(async move { decoded(&mime, &data) });
+        cx.spawn(async move |held, cx| {
+            let image = read.await;
+            let _ = held.update(cx, |held, cx| {
+                *held = Some(image);
+                cx.notify();
+            });
+        })
+        .detach();
+        None
+    });
+    let Some(image) = held.read(cx).clone() else { return div().into_any_element() };
+    let Some(image) = image else { return chip("image.png", None).into_any_element_in(cx) };
     let fitted = image.clone().use_render_image(window, cx).map(|drawn| {
         let natural = drawn.size(0).map(|side| side.0 as f32);
         let scale = (480. / natural.width).min(360. / natural.height).min(1.);
@@ -189,21 +208,30 @@ enum Playing {
     Error,
 }
 
+/// A video in its row: a chip until it is played, so that only what plays has a web view.
+enum Film {
+    Tile,
+    Loading,
+    Shown(Entity<files::Player>, #[expect(dead_code, reason = "held to hear the player")] [Subscription; 2]),
+    /// This window cannot play it.
+    Refused,
+}
+
 struct Attachment {
     path: String,
     name: SharedString,
     relative: Option<String>,
     preview: Option<Held<Option<Arc<Image>>>>,
     player: Player,
-    /// Whether this window cannot play the video.
-    refused: bool,
+    film: Film,
+    roll: Box<dyn Fn(Pixels, &mut App)>,
     notice: Option<(SharedString, Task<()>)>,
     track: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     slider: FocusHandle,
 }
 
 impl Attachment {
-    fn new(path: String, relative: Option<String>, _: &mut Window, cx: &mut Context<Attachment>) -> Attachment {
+    fn new(path: String, relative: Option<String>, roll: Box<dyn Fn(Pixels, &mut App)>, cx: &mut Context<Attachment>) -> Attachment {
         let name: SharedString = base_name(&path).to_string().into();
         let preview = decodable(&name).then(|| {
             let asked = path.clone();
@@ -219,7 +247,7 @@ impl Attachment {
             query::watch(&held, cx).detach();
             held
         });
-        let me = Attachment { path, name, relative, preview, player: Player::default(), refused: false, notice: None, track: Default::default(), slider: cx.focus_handle() };
+        let me = Attachment { path, name, relative, preview, player: Player::default(), film: Film::Tile, roll, notice: None, track: Default::default(), slider: cx.focus_handle() };
         cx.on_release(|this, cx| {
             // Only the claim is left to give up: the sound stops with the view.
             if let (Some(claim), Some(window)) = (this.player.claim.take(), cx.active_window()) {
@@ -334,7 +362,8 @@ impl Attachment {
         cx.notify();
     }
 
-    fn play(&mut self, from: f64, window: &mut Window, cx: &mut Context<Attachment>) {
+    /// Whatever else sounds in the window pauses.
+    fn claim(&mut self, window: &mut Window, cx: &mut Context<Attachment>) {
         let me = cx.weak_entity();
         self.release(window, cx);
         self.player.claim = Some(sound::claim(
@@ -345,6 +374,10 @@ impl Attachment {
             },
             cx,
         ));
+    }
+
+    fn play(&mut self, from: f64, window: &mut Window, cx: &mut Context<Attachment>) {
+        self.claim(window, cx);
         let Some(sound) = &mut self.player.sound else { return };
         if !sound.play(from) {
             self.player.state = Playing::Error;
@@ -380,6 +413,9 @@ impl Attachment {
     }
 
     fn pause(&mut self, cx: &mut Context<Attachment>) {
+        if let Film::Shown(film, _) = &self.film {
+            film.read(cx).pause(cx);
+        }
         if let Some(sound) = self.player.sound.as_mut().filter(|_| self.player.state == Playing::Running) {
             sound.pause();
             self.player.position = sound.position();
@@ -498,18 +534,54 @@ impl Attachment {
             .into_any_element()
     }
 
+    fn show_film(&mut self, window: &mut Window, cx: &mut Context<Attachment>) {
+        self.film = Film::Loading;
+        let path = self.path.clone();
+        let read = host::call(move |app| async move { ade_host::media::media_attachment(app.state(), path).await }, cx);
+        self.player.task = Some(cx.spawn_in(window, async move |this, cx| {
+            let read = read.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.film = match read {
+                    Ok(bytes) => {
+                        let film = cx.new(|cx| files::Player::inline(&this.name, files::mime(&this.name), Arc::new(bytes), cx));
+                        let held = [cx.observe(&film, |_, _, cx| cx.notify()), cx.subscribe_in(&film, window, Self::heard)];
+                        Film::Shown(film, held)
+                    }
+                    Err(_) => Film::Refused,
+                };
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn heard(&mut self, _: &Entity<files::Player>, heard: &Heard, window: &mut Window, cx: &mut Context<Attachment>) {
+        match heard {
+            Heard::Plays => self.claim(window, cx),
+            Heard::Rests => self.release(window, cx),
+            Heard::Rolled(by) => (self.roll)(px(*by), cx),
+            Heard::Failed => {
+                self.release(window, cx);
+                self.film = Film::Refused;
+                cx.notify();
+            }
+        }
+    }
+
     fn draw_video(&self, cx: &mut Context<Attachment>) -> AnyElement {
+        if let Film::Shown(film, _) = &self.film {
+            let (width, height) = film.read(cx).room(480., 360.);
+            let shown = div().id("film").data("tag", "video").role(Role::Video).aria_label(self.name.clone()).w(px(width)).max_w_full();
+            return shown.aspect_ratio(width / height).child(film.clone()).into_any_element();
+        }
         let mut chip = chip(self.name.clone(), Some("clapperboard"));
         let button = |label: &'static str| Button::new("video").variant(Variant::Ghost).size_of(ButtonSize::Sm).label(label);
-        if self.refused {
+        if matches!(self.film, Film::Refused) {
             chip.children.push(div().id("state").role(Role::Status).flex_none().child("cannot be played here").into_any_element());
             chip.children.push(button("Open").on_click(cx.listener(|this, _, _, cx| this.open(cx))).into_any_element());
         } else {
-            let play = cx.listener(|this: &mut Attachment, _: &ClickEvent, _, cx| {
-                this.refused = true;
-                cx.notify();
-            });
-            chip.children.push(button("Play").on_click(play).into_any_element());
+            let loading = matches!(self.film, Film::Loading);
+            chip.children.push(button("Play").loading(loading).on_click(cx.listener(|this, _, window, cx| this.show_film(window, cx))).into_any_element());
         }
         chip.into_any_element_in(cx)
     }
@@ -782,7 +854,15 @@ mod tests {
             ["a.PNG", "x/b.heic", "c.wav", "d.mov", "e.json", "f", ".env", "g.rs"].map(kind),
             [Kind::Image, Kind::Image, Kind::Audio, Kind::Video, Kind::Text, Kind::File, Kind::File, Kind::File]
         );
-        assert_eq!(["a.png", "b.heic", "c.svg", "d.webp"].map(decodable), [true, false, false, true]);
+        assert_eq!(["a.png", "b.heic", "c.svg", "d.webp", "e.avif", "f.tiff"].map(decodable), [true, false, false, true, true, false]);
+    }
+
+    #[test]
+    fn an_avif_is_a_picture_of_the_thread() {
+        let avif = base64::prelude::BASE64_STANDARD.encode(include_bytes!("../../../tests/fixtures/fields.avif"));
+        assert_eq!(picture_of(&format!("data:image/avif;base64,{avif}")).unwrap().format(), ImageFormat::Png);
+        assert!(decoded("image/avif", "AAAA").is_none());
+        assert!(decoded("image/heic", "AAAA").is_none());
     }
 
     #[test]

@@ -504,7 +504,11 @@ impl Transcript {
             .zip(numbers)
             .enumerate()
             .map(|(nth, (path, (number, slot)))| {
-                let file = (!slot).then(|| media::attachment(SharedString::from(format!("attachment {} {nth}", row.id)), path, self.folder.as_deref(), window, cx));
+                let roll = {
+                    let me = cx.weak_entity();
+                    move |by, cx: &mut App| drop(me.update(cx, |this, cx| this.roll(by, cx)))
+                };
+                let file = (!slot).then(|| media::attachment(SharedString::from(format!("attachment {} {nth}", row.id)), path, self.folder.as_deref(), roll, window, cx));
                 let number = (number > 0).then(|| small().data("image-index", number).text_color(secondary).child(format!("[Image #{number}]")));
                 div().flex().flex_col().min_w_0().items_center().gap(px(4.)).children(file).children(number).into_any_element()
             })
