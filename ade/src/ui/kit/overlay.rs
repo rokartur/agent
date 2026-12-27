@@ -203,7 +203,8 @@ pub(super) fn listen(window: &mut Window) {
 /// What has the focus when a popup opens.
 #[derive(Clone, Default)]
 pub enum Initial {
-    /// The first control in it, as Tab would find it, or else the panel.
+    /// The first control in it, as Tab would find it, or else the panel. A control that took the focus while the popup
+    /// was drawn first keeps it.
     #[default]
     First,
     Panel,
@@ -217,6 +218,9 @@ impl Initial {
     pub(super) fn take(self, panel: &FocusHandle, window: &mut Window, cx: &mut App) {
         match self {
             Initial::First => {
+                if panel.contains_focused(window, cx) && !panel.is_focused(window) {
+                    return;
+                }
                 panel.focus(window, cx);
                 window.focus_next(cx);
                 if !panel.contains_focused(window, cx) {
