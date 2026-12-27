@@ -94,7 +94,7 @@ fn baseline(row: Option<&KeyRow>) -> Draft {
 /// A key as T3 Code's KeybindingPill draws it: a cap for each part, in the words of the window's hints.
 fn caps(key: &str) -> Option<Div> {
     let stroke = rules::parse_key(key, MAC).ok()?;
-    Some(div().flex().flex_none().items_center().gap(px(2.)).children(rules::label_parts(&stroke, MAC).into_iter().map(Kbd::cap)))
+    Some(div().flex().flex_none().items_center().gap(px(2.)).children(rules::label_parts(&stroke, MAC).into_iter().map(Kbd::text)))
 }
 
 /// Opens keybindings.json, and says so in a toast when it cannot.
