@@ -1762,7 +1762,8 @@ impl Render for Composer {
             .children((asks || approvals).then_some(Asks))
             .children(above)
             .children(exits)
-            .child(div().relative().flex().flex_none().flex_col().gap(px(8.)).children(ground).children(form).children(tray))
+            // While the answer has the field's place nothing stands here, and an empty box would still take a gap.
+            .children(form.map(|form| div().relative().flex().flex_none().flex_col().gap(px(8.)).children(ground).child(form).children(tray)))
             .children(self.background.as_ref().map(|(rows, _)| rows.clone()))
             .child(self.menu.clone())
             .child(self.paths.clone())
