@@ -29,6 +29,8 @@ import {
   test,
   type Launch,
 } from "./app";
+import type { App as NativeApp } from "./gpui/app";
+import type { Page as NativePage } from "./gpui/page";
 import { onTestVolume } from "./migration-volume";
 
 const fixtures = join(import.meta.dirname, "../../tests/fixtures/store");
@@ -592,22 +594,14 @@ test("an edit given up for the disk's version stays given up when the disk chang
   writeFileSync(path, "external\n");
   await expect(first.files.getByRole("alert")).toContainText("changed on disk");
   // While the copy of the edit is being removed, the window reads the file again, as after another change on disk.
-  await first.page.evaluate(() => {
-    const real = window.fetch;
-    window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input instanceof Request ? input.url : input);
-      const body = typeof init?.body === "string" ? init.body : new TextDecoder().decode(init?.body as ArrayBuffer);
-      if (url.endsWith("/save_editor_draft") && (JSON.parse(body) as { text: string | null }).text === null) {
-        window.dispatchEvent(new Event("focus"));
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        document.body.dataset.testRemoved = "";
-      }
-      return real(input, init);
-    }) as typeof fetch;
-  });
+  const driver = (first.browser as unknown as { native: NativeApp }).native;
+  await driver.request("removal", { held: true });
   await first.files.getByRole("button", { name: "Use the disk's version" }).click();
+  await expect.poll(() => driver.request("removal")).toBe(true);
+  writeFileSync(path, "external\n");
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  await driver.request("removal", { held: false });
   await expect(first.editor).toHaveText("external");
-  await expect(first.page.locator("body")).toHaveAttribute("data-test-removed", "");
   expect(await first.quit()).toBe(0);
   const last = await openNotes(launch, home);
   await expect(last.editor).toHaveText("external");
@@ -641,7 +635,7 @@ test("a deleted file with an unsaved draft remains reachable after restart until
   await expect(next.editor).toContainText("uncommitted");
   await expect(next.files.getByRole("alert")).toContainText("deleted on disk");
   const shown = next.files.locator("[data-editor]");
-  await shown.evaluate((element: HTMLElement) => (element.dataset.first = ""));
+  const kept = (await shown.getAttribute("data-editor"))!;
   await next.files.getByRole("button", { name: "Restore my version" }).click();
   await expect(next.files.getByText("Saved", { exact: true })).toBeVisible();
   expect(readFileSync(path, "utf8")).toBe("initial\r\nuncommitted");
@@ -651,7 +645,7 @@ test("a deleted file with an unsaved draft remains reachable after restart until
   await next.page.keyboard.insertText(" to discard");
   writeFileSync(path, "external\n");
   await expect(next.files.getByRole("alert")).toContainText("changed on disk");
-  await expect(shown, "the editor stayed through the restore").toHaveAttribute("data-first");
+  await expect(shown, "the editor stayed through the restore").toHaveAttribute("data-editor", kept);
   await next.files.getByRole("button", { name: "Use the disk's version" }).click();
   await expect(next.editor).toHaveText("external");
   expect(await next.quit()).toBe(0);
@@ -851,18 +845,9 @@ test("OPS-16 recovery copies a safe explanation without changing an incompatible
   const app = await launch(home);
   const page = app.page;
   await expect(page.getByRole("heading", { name: /session index/ })).toBeVisible();
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        writeText: async (text: string) => {
-          document.body.dataset.copied = text;
-        },
-      },
-    });
-  });
   await page.getByRole("button", { name: "Copy details" }).click();
   await expect(page.getByRole("status")).toHaveText("Details copied.");
-  const text = await page.locator("body").getAttribute("data-copied");
+  const text = await (page as unknown as NativePage).clipboard();
   expect(text).toContain("index.log");
   expect(text).not.toContain("private newer format");
   expect(text).not.toContain(home);

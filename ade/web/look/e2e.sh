@@ -20,6 +20,15 @@ fi
 rsync -a --delete --exclude node_modules --exclude look/.out --exclude /dist ade/web/ "studio:$runs/ade/web/" 2> /dev/null
 # One range of ports for each checkout: 62 of them from here.
 port=$((20000 + $(cksum <<< "$top" | cut -d' ' -f1) % 140 * 64))
+# Six suites at once: under more, the tests' own waits run out.
+slot=
+until [[ -n "$slot" ]]; do
+  for n in 1 2 3 4 5 6; do
+    if shlock -f "/tmp/ade-gpui-e2e-slot-$n" -p $$; then slot=/tmp/ade-gpui-e2e-slot-$n; break; fi
+  done
+  [[ -n "$slot" ]] || sleep 1
+done
+trap 'rm -f "$slot"' EXIT
 ssh studio bash -s > "$log" 2>&1 << REMOTE
 $path
 cd ~/$runs/ade/web || exit 1
