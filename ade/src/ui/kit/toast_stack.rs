@@ -729,7 +729,9 @@ fn surface(toast: &Toast, live: Option<(&Entity<Toasts>, usize, bool)>, front: b
                 .child(icon("x", 16.))
                 .children(ring)
         });
+    // It is part of the window, unlike a menu, and has its font.
     let card = popup(cx)
+        .font(look(cx).sans.clone())
         .id(ElementId::NamedInteger("toast".into(), shown.as_ref().map_or(0, |shown| shown.1) as u64))
         .relative()
         .w_full()
