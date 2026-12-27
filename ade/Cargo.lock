@@ -185,6 +185,7 @@ dependencies = [
  "crc32fast",
  "dirs 7.0.0",
  "ed25519-compact",
+ "embed-resource",
  "flate2",
  "gpui-kit",
  "gpui-webview",
