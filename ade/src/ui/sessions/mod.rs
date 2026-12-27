@@ -12,8 +12,8 @@ use ade_host::ipc::{SessionAction, session_action};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable as _, Keystroke, Render, Role, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, base, div, px,
-    relative, uniform_list,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable as _, Keystroke, Render, Role, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, base, div, px, relative,
+    uniform_list,
 };
 
 use self::model::{Branches, Filter, UNTITLED, title};

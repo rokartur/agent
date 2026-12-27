@@ -9,10 +9,9 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, Render, Role, SharedString, Stateful, Subscription, Window, base, div, px};
 use jiff::Zoned;
-use serde::Serialize;
 
 use super::dialogs::{sized_field, steps};
-use super::prefs::{ENTRIES, Prefs, key, set};
+use super::prefs::{ENTRIES, Entry, Prefs, key, set};
 use super::snooze::{self, DAYS, Day, MAX_MINUTES, MAX_PRESETS, Preset, UNITS, Unit};
 use crate::i18n::{tr, tr_with};
 use crate::look::{fade, look, radius, text};
@@ -439,7 +438,7 @@ impl Render for Navigation {
     }
 }
 
-fn store(hidden: &(impl Serialize + ?Sized), cx: &mut App) {
+fn store(hidden: &[Entry], cx: &mut App) {
     set(key::HIDDEN_NAVIGATION, hidden, cx);
 }
 

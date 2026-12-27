@@ -9,8 +9,8 @@ use std::time::Duration;
 use gpui_kit::base::{ElementExt as _, ScrollbarAxis};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, DragMoveEvent, Empty, ExternalPaths, FocusHandle, KeyDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollHandle, SharedString, Subscription, Task, WeakEntity,
-    Window, canvas, div, point, px,
+    AnyElement, App, Bounds, Context, DragMoveEvent, Empty, ExternalPaths, FocusHandle, KeyDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollHandle, SharedString, Subscription,
+    Task, WeakEntity, Window, canvas, div, point, px,
 };
 
 use super::marks::tones;
