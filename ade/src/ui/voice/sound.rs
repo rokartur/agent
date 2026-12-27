@@ -69,12 +69,19 @@ pub fn release(window: WindowId, claim: u64, cx: &mut App) {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{System, open, samples, voices};
+pub use mac as platform;
 #[cfg(not(target_os = "macos"))]
-pub use other::{System, open, samples, voices};
+pub use other as platform;
+pub use platform::{open, samples};
+
+// An end to end test can put a silent voice in the system's place.
+#[cfg(feature = "driver")]
+pub use crate::e2e::voice::{System, voices};
+#[cfg(not(feature = "driver"))]
+pub use platform::{System, voices};
 
 #[cfg(target_os = "macos")]
-mod mac {
+pub mod mac {
     use std::path::Path;
 
     use objc2::rc::Retained;
@@ -258,7 +265,7 @@ mod mac {
 /// shortcut: sound plays on macOS alone; add an output through cpal and a decoder before a gpui release for Linux or
 /// Windows.
 #[cfg(not(target_os = "macos"))]
-mod other {
+pub mod other {
     use std::path::Path;
 
     use super::{Sound, Told};

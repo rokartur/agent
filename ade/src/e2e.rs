@@ -4,6 +4,7 @@
 
 mod commands;
 mod input;
+pub mod voice;
 
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -197,6 +198,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             window.blur(cx);
             Value::Null
         })),
+        Some("voice") => reply(Ok(voice::run(&request))),
         Some("media") => {
             // What the system asks for, as `emulateMedia` of a page said it: what is left out stays.
             let mut system = cx.try_global::<look::Emulated>().copied().unwrap_or_default();
