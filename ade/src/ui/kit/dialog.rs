@@ -339,7 +339,17 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
         layer = layer.accessibility_label(name);
     }
     layer
-        .backdrop(div().id("backdrop").when(!shown.layer.is_some(), |backdrop| backdrop.data("closing", "")).absolute().inset_0().occlude().bg(ground).opacity(dim).on_click(move |_, window, cx| beside.ask(Reason::Outside, window, cx)))
+        .backdrop(
+            div()
+                .id("backdrop")
+                .when(!shown.layer.is_some(), |backdrop| backdrop.data("closing", ""))
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(ground)
+                .opacity(dim)
+                .on_click(move |_, window, cx| beside.ask(Reason::Outside, window, cx)),
+        )
         .popup(panel.child(Inside { content: shown.dialog.content.clone(), handle }))
         .child(marks.absolute().size_0())
 }
@@ -404,11 +414,7 @@ impl RenderOnce for Header {
             .border_color(look.border)
             .p(px(16.))
             .child(
-                div()
-                    .min_w_0()
-                    .children(self.title.map(title))
-                    .children(self.description.map(|line| div().mt(px(4.)).child(prose(line, 14., 20., look.text_muted).pretty())))
-                    .children(self.children),
+                div().min_w_0().children(self.title.map(title)).children(self.description.map(|line| div().mt(px(4.)).child(prose(line, 14., 20., look.text_muted).pretty()))).children(self.children),
             )
             .child(Dismiss(self.dialog))
     }

@@ -57,7 +57,9 @@ const ELEMENT: Record<string, Matcher> = {
     texts(
       nodes,
       wanted,
-      (node, one) => equals(node.text, one, options?.ignoreCase) || equals(node.spaced, one, options?.ignoreCase) ||
+      (node, one) =>
+        equals(node.text, one, options?.ignoreCase) ||
+        equals(node.spaced, one, options?.ignoreCase) ||
         // The lines of an editor were elements of their own, whose text a page joins.
         equals(node.text.replaceAll("\n", ""), one, options?.ignoreCase),
       true,
