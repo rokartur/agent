@@ -49,6 +49,7 @@ pub fn add_menu(pictures: &[Attachment], mentions: Vec<(SharedString, String)>, 
         .return_focus(field)
         .trigger(move |trigger| {
             Button::new("add-trigger")
+                .data("chooser", "Add photos and files")
                 .track_focus(&trigger.focus)
                 .variant(Variant::Ghost)
                 .name(name)
