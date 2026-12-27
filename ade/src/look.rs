@@ -118,6 +118,10 @@ pub struct Choice {
     /// Variables a theme or the contrast setting writes over the sheet's, per mode: `--name` and a CSS color.
     pub light: BTreeMap<String, String>,
     pub darks: BTreeMap<String, String>,
+    /// The colors a theme gives code in the editor, by class: `keyword`, `string`, `comment`, `number`, `function`,
+    /// `type`, `variable`, `constant` and `operator`.
+    pub code_light: BTreeMap<String, String>,
+    pub code_dark: BTreeMap<String, String>,
     pub sans: Vec<String>,
     pub mono: Vec<String>,
     pub composer: Vec<String>,
@@ -151,6 +155,8 @@ impl Default for Choice {
             dark: None,
             light: BTreeMap::new(),
             darks: BTreeMap::new(),
+            code_light: BTreeMap::new(),
+            code_dark: BTreeMap::new(),
             sans: Vec::new(),
             mono: Vec::new(),
             composer: Vec::new(),
@@ -250,8 +256,23 @@ fn read_accent(cx: &mut App) {
     .detach();
 }
 
-fn system_dark(cx: &App) -> bool {
+pub fn system_dark(cx: &App) -> bool {
     is_dark(cx.window_appearance())
+}
+
+/// Whether a window has been painted: the settings are read before the first.
+pub fn is_installed(cx: &App) -> bool {
+    cx.has_global::<Look>()
+}
+
+/// The system's accent as CSS says it.
+pub fn accent_text(cx: &App) -> String {
+    cx.try_global::<Look>().map_or_else(|| FALLBACK_ACCENT.into(), |look| look.accent_text.clone())
+}
+
+/// The text of a variable as the sheet of a mode has it, with `over` in place of its own.
+pub fn variable(dark: bool, over: &BTreeMap<String, String>, accent: &str, name: &str) -> Option<String> {
+    variables(if dark { DARK } else { LIGHT }, over, accent)(name)
 }
 
 /// Paints every window with `choice`.
@@ -328,6 +349,56 @@ fn font(chosen: &[String], fallback: &[&str]) -> Font {
     Font { family: family.into(), features: FontFeatures::default(), fallbacks: Some(FontFallbacks::from_fonts(families)), weight: FontWeight::NORMAL, style: Default::default() }
 }
 
+/// The colors of code in the editor, as the kit's theme says them: those of the theme in use, else the app's own
+/// (`editor-appearance.ts`).
+fn code_colors(look: &Look) -> serde_json::Value {
+    let own = if look.dark { &look.choice.code_dark } else { &look.choice.code_light };
+    let of = |class: &str, light: &str, dark: &str| -> String {
+        let text = own.get(class).map(|text| text.replace("ACCENT", &look.accent_text));
+        let color = text.and_then(|text| color::parse(&text, &|_| None)).or_else(|| color::parse(if look.dark { dark } else { light }, &|_| None));
+        color::hex(color.unwrap_or_default())
+    };
+    let (plain, quiet) = (color::hex(color::of(look.tokens.foreground)), color::hex(color::of(look.tokens.text_secondary)));
+    let (keyword, string) = (of("keyword", "#cf1740", "#ff6d8b"), of("string", "#0a3069", "#a5d6ff"));
+    let (constant, kind) = (of("constant", "#0550ae", "#79c0ff"), of("type", "#953800", "#ffa657"));
+    let variable = of("variable", &plain, &plain);
+    let syntax = [
+        ("keyword", &keyword),
+        ("preproc", &keyword),
+        ("variable.special", &keyword),
+        ("string", &string),
+        // The web's editor leaves both in the text's own color.
+        ("string.escape", &plain),
+        ("string.regex", &plain),
+        ("number", &of("number", "#0550ae", "#79c0ff")),
+        ("function", &of("function", "#6639ba", "#d2a8ff")),
+        ("type", &kind),
+        ("tag", &kind),
+        ("variable", &variable),
+        ("property", &variable),
+        ("attribute", &variable),
+        ("label", &variable),
+        ("constant", &constant),
+        ("boolean", &constant),
+        ("operator", &of("operator", "#006e8c", "#56d4fc")),
+        ("punctuation", &plain),
+    ];
+    let mut syntax: serde_json::Map<String, serde_json::Value> = syntax.into_iter().map(|(name, color)| (name.into(), serde_json::json!({ "color": color }))).collect();
+    syntax.insert("comment".into(), serde_json::json!({ "color": of("comment", &quiet, &quiet), "font_style": "italic" }));
+    let hex = |color: Hsla| color::hex(color::of(color));
+    serde_json::json!({
+        "editor.background": hex(look.tokens.background),
+        "editor.foreground": plain,
+        "editor.active_line.background": hex(look.tokens.surface_muted),
+        "editor.line_number": quiet,
+        "editor.active_line_number": quiet,
+        "error": hex(look.tokens.danger),
+        "warning": hex(look.tokens.warning),
+        "info": hex(look.tokens.info),
+        "syntax": syntax,
+    })
+}
+
 /// The kit's own controls in the same colors: a theme of its own form for each mode, made from the tokens.
 fn dress_kit(look: &Look, cx: &mut App) {
     let json = include_str!("../assets/theme.json");
@@ -367,6 +438,7 @@ fn dress_kit(look: &Look, cx: &mut App) {
     for theme in set["themes"].as_array_mut().into_iter().flatten() {
         theme["font.family"] = look.sans.family.to_string().into();
         theme["mono_font.family"] = look.mono.family.to_string().into();
+        theme["highlight"] = code_colors(look);
         for (name, value) in theme["colors"].as_object_mut().into_iter().flatten() {
             *value = color::hex(color::of(variables(name))).into();
         }
@@ -469,6 +541,11 @@ mod tests {
             assert_eq!(color::hex(color::of(look(cx).tokens.accent)), "#0a84ffff");
             assert_eq!(cx.theme().background, look(cx).background);
             assert!(cx.theme().is_dark());
+            let code = |name: &str, cx: &App| color::hex(color::of(cx.theme().highlight_theme.style(name).unwrap().color.unwrap()));
+            assert_eq!([code("keyword", cx), code("variable", cx), code("comment.doc", cx)], ["#ff6d8bff".to_string(), color::hex(color::of(look(cx).foreground)), color::hex(color::of(look(cx).text_secondary))]);
+            let code_dark = BTreeMap::from([("keyword".to_string(), "ACCENT".to_string()), ("string".into(), "no color".into())]);
+            paint(Choice { dark: Some(true), code_dark, ..Choice::default() }, false, "#0a84ff".into(), cx);
+            assert_eq!([code("keyword", cx), code("string", cx)], ["#0a84ffff", "#a5d6ffff"]);
             paint(Choice::default(), false, "#0a84ff".into(), cx);
             assert_eq!(color::hex(color::of(look(cx).background)), "#fcfcfcff");
         });

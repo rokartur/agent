@@ -481,6 +481,7 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
     let mut panel = text(popup(cx), 400, 14., 20.)
         .id("options")
         .role(Role::ListBox)
+        .key_context("Select")
         .track_focus(&menu.read(cx).panel)
         .relative()
         .flex()
