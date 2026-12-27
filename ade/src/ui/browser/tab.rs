@@ -44,7 +44,7 @@ use crate::ui::kit::input::Input;
 use crate::ui::kit::menu::{Align, Menu};
 use crate::ui::nav::{self, Shown};
 use crate::ui::tabs::{Ask, Status, TabContent};
-use crate::ui::terminal::find::{Find, FindBar, tool};
+use crate::ui::terminal::find::{Find, FindBar, in_small, tool};
 use crate::{host, pages};
 
 const NOTICE: Duration = Duration::from_secs(4);
@@ -1198,7 +1198,7 @@ impl Browser {
         let session = self.session(cx).is_some();
         let button = |id: &'static str, label: &'static str, glyph: &str, off: bool, window: &mut Window, cx: &mut Context<Browser>| {
             let name = tr(label, cx);
-            line_button(tool(id, name, glyph, window, cx)).disabled(off).when(off, |button| button.opacity(0.4).hover(|style| style.bg(gpui_kit::transparent_black())))
+            tool(id, name, glyph, window, cx).disabled(off).when(off, |button| button.opacity(0.4).hover(|style| style.bg(gpui_kit::transparent_black())))
         };
         let back = button("back", "Back", "arrow-left", !back, window, cx).on_click(does(|| BrowserAction::Back, cx));
         let forward = button("forward", "Forward", "arrow-right", !forward, window, cx).on_click(does(|| BrowserAction::Forward, cx));
@@ -1345,7 +1345,7 @@ impl Browser {
         if !self.error.is_empty() {
             let danger = look(cx).danger;
             let said = crate::ui::kit::tooltip::tip(div().id("error").role(Role::Alert).flex_1().min_w_0().truncate().child(self.error.clone()), self.error.clone());
-            let dismiss = tool("dismiss-error", tr("Dismiss", cx), "close", window, cx).on_click(cx.listener(|this, _, _, cx| this.fail("", cx)));
+            let dismiss = in_small(tool("dismiss-error", tr("Dismiss", cx), "close", window, cx), 3.5).on_click(cx.listener(|this, _, _, cx| this.fail("", cx)));
             rows.push(views::row(cx).child(div().flex_none().text_color(danger).child(icon("circle-alert", 14.))).child(said).child(dismiss).into_any_element());
         }
         let this = cx.weak_entity();

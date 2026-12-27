@@ -14,7 +14,7 @@ use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::empty_state::EmptyState;
 use crate::ui::kit::tooltip::tip;
-use crate::ui::terminal::find::tool;
+use crate::ui::terminal::find::{in_small, tool};
 
 /// How many recent pages the start page lists.
 pub const RECENT_SHOWN: usize = 8;
@@ -157,7 +157,7 @@ fn recent_page(index: usize, page: &RecentPage, asked: &Asked, window: &mut Wind
         .hover(move |style| style.bg(muted))
         .transition_colors(duration::FAST)
         .child(tip(row, page.url.clone().into()))
-        .child(div().id(("forget", index)).child(tool("forget", label, "close", window, cx).on_click(move |_, window, cx| forget(Ask::Forget(Some(gone.clone())), window, cx))))
+        .child(div().id(("forget", index)).child(in_small(tool("forget", label, "close", window, cx), 5.).on_click(move |_, window, cx| forget(Ask::Forget(Some(gone.clone())), window, cx))))
         .into_any_element()
 }
 
@@ -201,7 +201,7 @@ pub fn notice_bar(problem: &Problem, act: impl Fn(Notice, &mut Window, &mut App)
         .when(download && is_web(problem.url()), |bar| {
             bar.child(Button::new("outside").variant(Variant::Ghost).size_of(Size::Sm).label(tr("Open in your browser", cx)).on_click(move |_, window, cx| outside(Notice::OpenOutside, window, cx)))
         })
-        .child(tool("dismiss-notice", tr("Dismiss", cx), "close", window, cx).on_click(move |_, window, cx| dismiss(Notice::Dismiss, window, cx)))
+        .child(in_small(tool("dismiss-notice", tr("Dismiss", cx), "close", window, cx), 3.5).on_click(move |_, window, cx| dismiss(Notice::Dismiss, window, cx)))
         .into_any_element()
 }
 
