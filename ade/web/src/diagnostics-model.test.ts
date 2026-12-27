@@ -75,7 +75,7 @@ const process = (patch: Partial<ProcessInfo>): ProcessInfo => ({
 
 const tree = [
   process({}),
-  process({ pid: 110, ppid: 100, depth: 1, name: "Agent Helper (Renderer)", category: "webview" }),
+  process({ pid: 110, ppid: 100, depth: 1, name: "Agent Helper (Renderer)", category: "window" }),
   process({ pid: 200, ppid: 100, depth: 1, name: "codex", category: "agent", signalable: true }),
   process({ pid: 210, ppid: 200, depth: 2, name: "bash", category: "child", signalable: true }),
   process({ pid: 220, ppid: 210, depth: 3, name: "cargo", category: "child", signalable: true }),
@@ -208,10 +208,10 @@ describe("processes", () => {
 
   test("each kind of process has a name and a color", () => {
     expect(
-      (["app", "webview", "agent", "terminal", "child"] as const).map((category) => categoryLabel(category, t)),
+      (["app", "window", "agent", "terminal", "child"] as const).map((category) => categoryLabel(category, t)),
     ).toEqual(["App", "Webview", "Agent", "Terminal", "Child process"]);
     expect(categoryDot("app")).toBe("bg-tone-violet");
-    expect(categoryDot("webview")).toBe("bg-info");
+    expect(categoryDot("window")).toBe("bg-info");
     expect(categoryDot("agent")).toBe("bg-success");
   });
 
