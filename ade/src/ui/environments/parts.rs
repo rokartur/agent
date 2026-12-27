@@ -11,6 +11,7 @@ use gpui_kit::{
     UnderlineStyle, Window, canvas, div, percentage, point, px,
 };
 
+pub use super::paragraph::{paragraph, span};
 use crate::host;
 use crate::look::{look, mono_family, radius, text};
 use crate::ui::icons::icon;
@@ -32,7 +33,17 @@ pub fn xs() -> Div {
 
 /// `text-xs text-secondary`: what explains the thing above it.
 pub fn note(words: impl Into<SharedString>, cx: &App) -> Div {
-    xs().text_color(look(cx).text_secondary).child(words.into())
+    xs().text_color(look(cx).text_secondary).child(paragraph(words))
+}
+
+/// A [`note`] that ends in an ellipsis where its row does.
+pub fn short_note(words: impl Into<SharedString>, cx: &App) -> Div {
+    xs().text_color(look(cx).text_secondary).truncate().child(words.into())
+}
+
+/// A [`note`] after a name on its line, on the same baseline. The engine lines up the boxes, not the letters.
+pub fn beside(note: Div) -> Div {
+    note.mt(px(2.5)).flex_none()
 }
 
 /// Text to select and copy.
@@ -143,11 +154,12 @@ pub fn turning(name: &str, size: f32) -> impl IntoElement {
     icon(name, size).with_animation("turning", turn, |icon, done| icon.transform(Transformation::rotate(percentage(done.clamp(0., 1.)))))
 }
 
-/// The web's own style of a native select, `rounded-md border border-border bg-background px-2 py-1 text-sm`: as wide
-/// as its value.
+/// The web's own style of a native select, `rounded-md border border-border bg-background px-2 py-1 text-sm`.
 pub fn plain(select: Select, cx: &App) -> Select {
     let look = look(cx);
-    select.w_auto().min_h(px(30.)).rounded(radius::MD).border_color(look.border).bg(look.background).px(px(8.))
+    // The browser sets its own height by the text.
+    let high = px(28.5);
+    select.native().h(high).min_h(high).rounded(radius::MD).border_color(look.border).bg(look.background)
 }
 
 /// The mark of a radio, `size-4 rounded-full border`, five pixels thick once it is chosen.
@@ -172,7 +184,7 @@ pub fn rows(id: impl Into<ElementId>, name: impl Into<SharedString>, rows: Vec<S
 
 /// `text-sm text-secondary`: a line of a page that explains it.
 pub fn about(words: impl Into<SharedString>, cx: &App) -> Div {
-    sm().text_color(look(cx).text_secondary).child(words.into())
+    sm().text_color(look(cx).text_secondary).child(paragraph(words))
 }
 
 /// `<details>` with the browser's own mark before its summary; `inside` is drawn while it is open.
@@ -203,9 +215,9 @@ pub fn details<E: IntoElement>(id: &'static str, summary: Div, inside: impl FnOn
         .track_focus(&focus)
         .tab_index(0)
         .relative()
-        .flex()
+        .pl(px(12.24))
         .cursor_pointer()
-        .child(mark.mt(px(5.5)).mr(px(5.6)).size(px(9.24)).flex_none())
+        .child(mark.absolute().left_0().top(px(5.5)).size(px(9.24)))
         .children(ring)
         .on_click(move |_, _, cx| {
             state.update(cx, |state, cx| {
@@ -213,9 +225,8 @@ pub fn details<E: IntoElement>(id: &'static str, summary: Div, inside: impl FnOn
                 cx.notify();
             });
         });
-    // The mark goes before the words the caller put in the summary.
     let inside = open.then(|| inside(window, cx));
-    div().child(summary.flex_row_reverse().justify_end()).children(inside)
+    div().child(summary).children(inside)
 }
 
 /// Words with some of them set as code: `(words, is code)`.
