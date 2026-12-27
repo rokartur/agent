@@ -101,6 +101,11 @@ export class App {
     return this.closed;
   }
 
+  /** Whether an answer of the app is still to come. */
+  get busy() {
+    return this.waiting.size > 0;
+  }
+
   request<T>(op: string, fields: Record<string, unknown> = {}): Promise<T> {
     if (this.closed) return Promise.reject(new Error("the app closed"));
     const id = this.next++;
