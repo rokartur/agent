@@ -17,7 +17,7 @@ use std::sync::Arc;
 use base64::Engine as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, FontWeight, GlobalElementId, Hsla, Image, ImageFormat, ImageSource, InspectorElementId, LayoutId, Pixels, SharedString, Style,
+    AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, FontWeight, GlobalElementId, Hsla, Image, ImageFormat, ImageSource, InspectedPart, InspectorElementId, LayoutId, Pixels, SharedString, Style,
     Window, canvas, div, img, px, relative, size,
 };
 
@@ -224,6 +224,31 @@ enum Node {
     Formula(Formula),
     Details { summary: SharedString, open: bool, body: Vec<Node> },
     Notes(Vec<Vec<Part>>),
+}
+
+impl Node {
+    /// What it says, for the tests to know of a block that is not drawn.
+    fn said(&self) -> String {
+        let one = |parts: &[Part]| {
+            let said = parts.iter().map(|part| match part {
+                Part::Text(content) => content.text.to_string(),
+                Part::Image { alt, .. } => alt.to_string(),
+                Part::Formula(_) => String::new(),
+            });
+            said.collect::<String>()
+        };
+        let all = |nodes: &[Node]| nodes.iter().map(Node::said).collect::<Vec<_>>().join("\n");
+        match self {
+            Node::Heading { parts, .. } | Node::Paragraph(parts) => one(parts),
+            Node::Code { code, .. } => code.to_string(),
+            Node::Quote(nodes) | Node::Alert(_, nodes) => all(nodes),
+            Node::List(list) => list.items.iter().map(|(_, nodes)| all(nodes)).collect::<Vec<_>>().join("\n"),
+            Node::Table(table) => table.rows.iter().map(|row| row.iter().map(|cell| one(cell)).collect::<Vec<_>>().join("\t")).collect::<Vec<_>>().join("\n"),
+            Node::Details { summary, body, .. } => format!("{summary}\n{}", all(body)),
+            Node::Notes(notes) => notes.iter().map(|parts| one(parts)).collect::<Vec<_>>().join("\n"),
+            Node::Rule | Node::Formula(_) => String::new(),
+        }
+    }
 }
 
 struct List {
@@ -938,6 +963,7 @@ impl RenderOnce for Markdown {
         let blocks = blocks.into_iter().enumerate().map(|(index, node)| {
             let (draw, body) = (draw.clone(), body.clone());
             Lazy {
+                node: Some(node.clone()),
                 id: ("block", index).into(),
                 place: places.clone().map(|places| (places, index)),
                 build: Some(Box::new(move |window, cx| {
@@ -957,12 +983,13 @@ type Build = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
 /// A block of a long document that is built only near the view, in the place of its last height until then.
 pub fn lazy(id: impl Into<ElementId>, build: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static) -> impl IntoElement {
-    Lazy { id: id.into(), place: None, build: Some(Box::new(build)) }
+    Lazy { id: id.into(), node: None, place: None, build: Some(Box::new(build)) }
 }
 
 /// A block that is built only in view; out of it, a box of the height it had.
 struct Lazy {
     id: ElementId,
+    node: Option<Rc<Node>>,
     place: Option<(Places, usize)>,
     build: Option<Build>,
 }
@@ -1040,9 +1067,11 @@ impl Element for Lazy {
         block
     }
 
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut Option<AnyElement>, block: &mut Option<AnyElement>, window: &mut Window, cx: &mut App) {
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut Option<AnyElement>, block: &mut Option<AnyElement>, window: &mut Window, cx: &mut App) {
         if let Some(block) = block {
             block.paint(window, cx);
+        } else if let Some(node) = self.node.as_ref().filter(|_| window.is_inspected()) {
+            window.inspects_part(InspectedPart { text: Some(node.said()), bounds, ..Default::default() }, |_| {});
         }
     }
 }

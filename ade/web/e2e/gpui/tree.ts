@@ -494,6 +494,11 @@ export function select(scope: Node, selector: string): Node[] {
       }
       from = next;
     }
+    // A <pre> has no role either. Where the app says which it draws, `.data("tag", "pre")`, only those are meant.
+    if (/(^|[\s>+~])pre$/.test(one.trim())) {
+      const said = [...from].filter((node) => node.raw.data?.tag === "pre");
+      if (said.length) from = new Set(said);
+    }
     for (const node of from) if (node !== scope) found.add(node);
   }
   return all.filter((node) => found.has(node));
