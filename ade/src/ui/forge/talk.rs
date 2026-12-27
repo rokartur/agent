@@ -176,7 +176,7 @@ impl Detail {
             .gap(px(8.))
             .child(Button::new("save-comment").variant(Variant::Secondary).size_of(Size::Sm).label(tr("Save comment", cx)).disabled(self.busy(cx) || empty).on_click(save))
             .child(Button::new("cancel-comment").variant(Variant::Ghost).size_of(Size::Sm).label(tr("Cancel", cx)).on_click(drop));
-        div().id(SharedString::from(format!("edit-{id}"))).flex().flex_col().gap(px(8.)).child(Textarea::new(editor, tr("Edit comment", cx))).child(buttons).into_any_element()
+        div().id(SharedString::from(format!("edit-{id}"))).flex().flex_col().gap(px(8.)).child(Textarea::new(editor, tr("Edit comment", cx)).labelled()).child(buttons).into_any_element()
     }
 
     fn threads(&self, shown: &ForgeItem, window: &mut Window, cx: &mut Context<Detail>) -> AnyElement {
@@ -246,7 +246,7 @@ impl Detail {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(Textarea::new(&self.review, tr("Review comment", cx)))
+            .child(Textarea::new(&self.review, tr("Review comment", cx)).labelled())
             .children(crate::ui::diff::voice::comment(&self.review, window, cx))
             .children(line)
             .child(div().flex().gap(px(8.)).children(buttons))

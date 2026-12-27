@@ -9,7 +9,7 @@ use gpui_kit::{App, ClickEvent, Context, Entity, EventEmitter, Role, SharedStrin
 use super::model::visible_script;
 use crate::host;
 use crate::i18n::tr;
-use crate::look::{look, mono_family, radius};
+use crate::look::{look, mono_family};
 use crate::ui::forge::parts::{sm, xs};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
@@ -105,7 +105,7 @@ fn ask(finish: &Entity<Finish>, window: &mut Window, cx: &mut App) {
             .children(of.cleanup.as_deref().map(|script| {
                 let title = format!("Run this cleanup script from {}", preview.file.as_deref().unwrap_or_default());
                 let text = xs(div()).p(px(8.)).font_family(mono.clone()).child(visible_script(script));
-                div().child(title).child(ScrollArea::plain("script", ScrollbarAxis::Vertical).name("Cleanup script").focusable().max_h(px(160.)).rounded(radius::SM).bg(look.background).child(text))
+                div().child(title).child(ScrollArea::plain("script", ScrollbarAxis::Vertical).name("Cleanup script").focusable().max_h(px(160.)).bg(look.background).child(text))
             }));
         let (no, act) = (dialog.clone(), shown.clone());
         let buttons = div()
