@@ -178,7 +178,9 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
                 on => in_window(&label, cx, |window, cx| {
                     window.render_frame(cx);
                     let shown = tree(window, cx);
-                    shown["nodes"].as_array().is_some_and(|nodes| nodes.iter().any(|node| node["box"] == on["box"] && node["id"] == on["id"]))
+                    // JavaScript sends 265.0 back as 265, which is another number to serde.
+                    let sides = |of: &Value| of["box"].as_array().map(|sides| sides.iter().map(Value::as_f64).collect::<Vec<_>>());
+                    shown["nodes"].as_array().is_some_and(|nodes| nodes.iter().any(|node| sides(node) == sides(on) && node["id"] == on["id"]))
                 }),
             };
             reply(match there {
