@@ -51,7 +51,7 @@ const CONTEXT: &str = "DiffReview";
 
 /// The window's own copy cuts the blanks at the ends, which are part of a line of source: here the key is the review's.
 pub fn install(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("secondary-c", input::Copy, Some(CONTEXT))]);
+    cx.bind_keys([KeyBinding::new(if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" }, input::Copy, Some(CONTEXT))]);
 }
 
 pub struct Options {
