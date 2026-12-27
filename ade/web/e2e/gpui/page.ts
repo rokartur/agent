@@ -293,7 +293,14 @@ abstract class Queries {
   }
 
   getByTitle(text: Match, options: { exact?: boolean } = {}) {
-    return this.getByLabel(text, options);
+    // A title is what an element says beside its name, or its name when it has no other.
+    return this.from(
+      (scope) =>
+        [...scope.within()].filter(({ raw }) =>
+          [raw.label, raw.description].some((said) => said !== undefined && matches(said, text, options.exact)),
+        ),
+      `getByTitle(${String(text)})`,
+    );
   }
 
   getByAltText(text: Match, options: { exact?: boolean } = {}) {
