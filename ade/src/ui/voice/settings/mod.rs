@@ -327,26 +327,24 @@ impl Page {
         let engines = answer.engines.iter().map(|engine| {
             let live = if engine.id == "whisper" { streaming } else { engine.live };
             let words = engine_line(engine.available, live, engine.reason.as_deref());
-            text(div(), 400, 14., 20.)
-                .id(SharedString::from(engine.id.clone()))
-                .role(Role::ListItem)
-                .data("available", engine.available)
-                .child(gpui_kit::StyledText::new(format!("{} — {words}", engine.label)).with_highlights([
+            text(div(), 400, 14., 20.).id(SharedString::from(engine.id.clone())).role(Role::ListItem).data("available", engine.available).child(
+                gpui_kit::StyledText::new(format!("{} — {words}", engine.label)).with_highlights([
                     (0..engine.label.len(), gpui_kit::HighlightStyle { font_weight: Some(gpui_kit::FontWeight::MEDIUM), ..Default::default() }),
                     (engine.label.len()..engine.label.len() + words.len() + " — ".len(), gpui_kit::HighlightStyle { color: Some(secondary), ..Default::default() }),
-                ]))
+                ]),
+            )
         });
         let engines = div().id("engines").role(Role::List).aria_label("Voice engines").flex().flex_col().gap(px(4.)).children(engines);
         let privacy = cfg!(target_os = "macos").then(|| {
             let open = |id: &'static str, label: &'static str, pane: PrivacyPane, cx: &mut Context<Page>| {
                 Button::new(id).size_of(Size::Sm).variant(Variant::Ghost).label(label).on_click(cx.listener(move |this, _, _, cx| this.privacy(pane, cx)))
             };
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(8.))
-                .child(open("microphone settings", "Open Microphone settings", PrivacyPane::Microphone, cx))
-                .child(open("speech settings", "Open Speech Recognition settings", PrivacyPane::SpeechRecognition, cx))
+            div().flex().flex_wrap().gap(px(8.)).child(open("microphone settings", "Open Microphone settings", PrivacyPane::Microphone, cx)).child(open(
+                "speech settings",
+                "Open Speech Recognition settings",
+                PrivacyPane::SpeechRecognition,
+                cx,
+            ))
         });
         section("voice-input", "Voice input", 12.)
             .child(heading("Voice input"))
@@ -414,15 +412,13 @@ impl Page {
             } else {
                 "The language the model listens for."
             };
-            choose("language", "Language", answer.language.clone(), language_choices(&answer.language, hears), move |code, _, cx| {
-                me.update(cx, |this, cx| this.set(Some(code.into()), None, cx))
-            })
-            .description(tr(words, cx))
+            choose("language", "Language", answer.language.clone(), language_choices(&answer.language, hears), move |code, _, cx| me.update(cx, |this, cx| this.set(Some(code.into()), None, cx)))
+                .description(tr(words, cx))
         };
         let translates = model.is_some_and(|model| model.translates);
-        let note = model.and_then(|model| Some((language_note(model, &answer.language)?, model))).map(|(note, model)| {
-            status("language note", tr_with(note, &[("model", &model.name), ("language", &answer.language)], cx)).text_color(look(cx).text_secondary)
-        });
+        let note = model
+            .and_then(|model| Some((language_note(model, &answer.language)?, model)))
+            .map(|(note, model)| status("language note", tr_with(note, &[("model", &model.name), ("language", &answer.language)], cx)).text_color(look(cx).text_secondary));
         let filter = choose(
             "filter",
             tr("Filter by language", cx),
@@ -454,13 +450,7 @@ impl Page {
             )
             .child(small(tr("Translation requires a multilingual Whisper model other than Turbo, or a Canary model.", cx), cx))
             .children(note)
-            .child(
-                line("Model in use: ")
-                    .id("in use")
-                    .flex()
-                    .items_baseline()
-                    .child(text(div(), 400, 12., 16.).font_family(look(cx).mono.family.clone()).child(answer.model.clone())),
-            )
+            .child(line("Model in use: ").id("in use").flex().items_baseline().child(text(div(), 400, 12., 16.).font_family(look(cx).mono.family.clone()).child(answer.model.clone())))
             .child(
                 button("import", tr(if self.importing { "Checking model…" } else { "Use existing" }, cx))
                     .w_full()

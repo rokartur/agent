@@ -166,7 +166,9 @@ impl RenderOnce for VoiceButton {
             .text_color(if recording { red() } else { color })
             .when(recording, |button| button.bg(fade(red(), 0.18)))
             .when(off, |button| button.opacity(0.5))
-            .when(!off, |button| button.cursor_pointer().hover(move |style| if recording { style.bg(over) } else { style.bg(over).text_color(bright) }).on_click(move |_, window, cx| click(window, cx)))
+            .when(!off, |button| {
+                button.cursor_pointer().hover(move |style| if recording { style.bg(over) } else { style.bg(over).text_color(bright) }).on_click(move |_, window, cx| click(window, cx))
+            })
             .child(match self.phase {
                 Phase::Transcribing => spinner(px(16.), color).into_any_element(),
                 Phase::Preparing | Phase::Recording => icon("square", 16.).into_any_element(),
@@ -620,7 +622,22 @@ impl Dictation {
         let tail = self.tail(cx);
         let look = crate::look::look(cx);
         let pill = text(div(), 400, 12., 16.).id("voice-pill").role(Role::Group).aria_label(self.name(cx));
-        Some(pill.flex().min_w_0().items_center().gap(px(8.)).rounded_full().bg(look.surface_muted).py(px(4.)).pr(px(4.)).pl(px(12.)).text_color(look.text_secondary).children(meter).child(words).children(tail).into_any_element())
+        Some(
+            pill.flex()
+                .min_w_0()
+                .items_center()
+                .gap(px(8.))
+                .rounded_full()
+                .bg(look.surface_muted)
+                .py(px(4.))
+                .pr(px(4.))
+                .pl(px(12.))
+                .text_color(look.text_secondary)
+                .children(meter)
+                .child(words)
+                .children(tail)
+                .into_any_element(),
+        )
     }
 
     /// The recording in the place of the message field. `before`: the draft up to the caret, where the words will go.
@@ -641,14 +658,25 @@ impl Dictation {
             let old = before.split_inclusive(' ').map(|part| div().child(SharedString::from(part.to_string())).into_any_element());
             let new = words.iter().enumerate().map(|(at, word)| {
                 let places = self.places.clone();
-                let place = canvas(move |bounds, _, _| if let Some(place) = places.borrow_mut().get_mut(at) { *place = Some(bounds) }, |_, (), _, _| ()).absolute().size_full();
+                let place = canvas(
+                    move |bounds, _, _| {
+                        if let Some(place) = places.borrow_mut().get_mut(at) {
+                            *place = Some(bounds)
+                        }
+                    },
+                    |_, (), _, _| (),
+                )
+                .absolute()
+                .size_full();
                 let word_box = div().relative().mr(px(4.)).child(word.clone()).child(place);
                 if still {
                     return word_box.into_any_element();
                 }
                 // It waits for its dots, then fades in.
                 let arrives = |at: f32| ((at * 780. - 420.) / 360.).clamp(0., 1.);
-                word_box.with_animation(SharedString::from(format!("{at}{word}")), Animation::new(Duration::from_millis(780)).with_easing(arrives), |word, at| word.opacity(1. - (1. - at).powi(2))).into_any_element()
+                word_box
+                    .with_animation(SharedString::from(format!("{at}{word}")), Animation::new(Duration::from_millis(780)).with_easing(arrives), |word, at| word.opacity(1. - (1. - at).powi(2)))
+                    .into_any_element()
             });
             // A long dictation keeps its last lines: the first ones leave over the top.
             let gap = (!before.is_empty()).then(|| div().w(px(4.)).into_any_element());

@@ -164,8 +164,19 @@ pub fn context_usage((used, limit): (u64, u64), cost: Option<f64>, cx: &App) -> 
                 .p(px(2.))
                 .child(row().text_color(muted).child(tr("Context window", cx)).child(format!("{} / {}", format_tokens(used), format_tokens(limit))))
                 .child(bar)
-                .child(text(row(), 400, 12., 16.).text_color(muted).child(tr_with("{percent}% used", &[("percent", &percent)], cx)).child(tr_with("{tokens} left", &[("tokens", &format_tokens(left))], cx)))
-                .children(cost.map(|cost| row().border_t_1().border_color(line).pt(px(8.)).child(div().text_color(muted).child(tr("Cost", cx))).child(div().font_weight(gpui_kit::FontWeight::MEDIUM).child(format_cost(cost)))))
+                .child(text(row(), 400, 12., 16.).text_color(muted).child(tr_with("{percent}% used", &[("percent", &percent)], cx)).child(tr_with(
+                    "{tokens} left",
+                    &[("tokens", &format_tokens(left))],
+                    cx,
+                )))
+                .children(cost.map(|cost| {
+                    row()
+                        .border_t_1()
+                        .border_color(line)
+                        .pt(px(8.))
+                        .child(div().text_color(muted).child(tr("Cost", cx)))
+                        .child(div().font_weight(gpui_kit::FontWeight::MEDIUM).child(format_cost(cost)))
+                }))
         })
         .into_any_element()
 }
@@ -314,33 +325,16 @@ const TRAY: f32 = 23. + 24. + 5. + 1.;
 /// The surface of the tray, drawn before the form that covers its top. Over the form it would show through it.
 pub fn tray_ground(cx: &App) -> Div {
     let look = look(cx);
-    div()
-        .absolute()
-        .bottom_0()
-        .left_0()
-        .right_0()
-        .h(px(TRAY))
-        .border_1()
-        .border_t_0()
-        .border_color(look.composer_outline)
-        .rounded_b(px(16.))
-        .bg(crate::look::mix_srgb(look.background, 0.95, look.foreground))
+    div().absolute().bottom_0().left_0().right_0().h(px(TRAY)).border_1().border_t_0().border_color(look.composer_outline).rounded_b(px(16.)).bg(crate::look::mix_srgb(
+        look.background,
+        0.95,
+        look.foreground,
+    ))
 }
 
 /// The row under the field: it reaches under the field's rounded corners.
 pub fn tray() -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(8.))
-        .min_w_0()
-        .mt(px(-26.))
-        .h(px(TRAY))
-        .pt(px(23.))
-        .pr(px(9.))
-        .pb(px(6.))
-        .pl(px(8.))
+    div().flex().flex_none().items_center().gap(px(8.)).min_w_0().mt(px(-26.)).h(px(TRAY)).pt(px(23.)).pr(px(9.)).pb(px(6.)).pl(px(8.))
 }
 
 /// Draws `element` over everything of the window.

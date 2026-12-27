@@ -205,7 +205,14 @@ mod tests {
     }
 
     fn option(category: &str, current: &str, values: &[&str]) -> ConfigOption {
-        ConfigOption { id: category.into(), name: category.into(), category: category.into(), current: current.into(), choices: values.iter().map(|value| choice(value, "")).collect(), ..Default::default() }
+        ConfigOption {
+            id: category.into(),
+            name: category.into(),
+            category: category.into(),
+            current: current.into(),
+            choices: values.iter().map(|value| choice(value, "")).collect(),
+            ..Default::default()
+        }
     }
 
     fn values(rows: &[Choice]) -> Vec<&str> {

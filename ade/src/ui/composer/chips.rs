@@ -88,7 +88,17 @@ fn face(chip: &ElementId, children: Vec<AnyElement>, open: Option<(SharedString,
 }
 
 /// A small round button in a chip; the last one stands closer to the edge.
-fn tool(chip: &ElementId, id: &'static str, glyph: &'static str, name: SharedString, title: Option<SharedString>, last: bool, act: Rc<dyn Fn(&mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn tool(
+    chip: &ElementId,
+    id: &'static str,
+    glyph: &'static str,
+    name: SharedString,
+    title: Option<SharedString>,
+    last: bool,
+    act: Rc<dyn Fn(&mut Window, &mut App)>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let id = part(chip, id);
     let focus = window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone();
     let ring = focus_visible(&focus, window).then(|| focus_ring(px(8.), 0., 1., cx));
