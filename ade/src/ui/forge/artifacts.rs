@@ -96,8 +96,8 @@ impl Render for Artifact {
                 div().h(px(384.)).w_full().rounded(radius::MD).border_1().border_color(look.border).overflow_hidden().child(page).into_any_element()
             }
         });
-        let opened = self.open;
-        let side = |id: &'static str, label: &'static str, to: bool, cx: &mut Context<Artifact>| Button::new(id).variant(Variant::Ghost).size_of(Size::Sm).label(tr(label, cx)).on_click(cx.listener(move |this, _, _, cx| this.set_preview(to, cx)));
+        let (opened, preview) = (self.open, self.preview);
+        let side = |id: &'static str, label: &'static str, to: bool, cx: &mut Context<Artifact>| Button::new(id).variant(Variant::Ghost).size_of(Size::Sm).label(tr(label, cx)).pressed(preview == to).on_click(cx.listener(move |this, _, _, cx| this.set_preview(to, cx)));
         let sides = opened.then(|| div().id("sides").role(Role::Group).aria_label(path.clone()).flex().gap(px(4.)).child(side("source-side", "Source", false, cx)).child(side("preview-side", "Preview", true, cx)));
         let title = plain("open", path.clone(), cx.listener(|this, _: &gpui_kit::ClickEvent, _, cx| this.toggle(cx)), window, cx).aria_expanded(opened).flex_1().min_w_0().truncate().child(path);
         boxed(cx)

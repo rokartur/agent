@@ -14,7 +14,7 @@ use super::{Decision, DiffReview};
 use crate::highlight;
 use crate::look::{fade, look, text};
 use crate::ui::icons::icon;
-use crate::ui::kit::code_lines::{Bar, RowLook, Rows, Sign, SignAt};
+use crate::ui::kit::code_lines::{Bar, Named, RowLook, Rows, Sign, SignAt};
 use crate::ui::kit::{focus_visible, tabular};
 
 pub struct Block {
@@ -136,6 +136,11 @@ impl Block {
         colors.as_ref()?.read(cx).line(line? - 1)
     }
 
+    /// The match of the search that is on a row.
+    fn current<'a>(&self, at: usize, own: bool, review: &'a DiffReview) -> Option<&'a super::Match> {
+        review.marks.current.as_ref().filter(|found| own && found.file == self.file.id && Some(found.hunk) == self.hunk && self.shown_at(found.row) == at)
+    }
+
     fn words(&self, row: usize) -> Ranges {
         let Some(partner) = self.partners.get(&row) else { return Ranges::new() };
         self.words.borrow_mut().entry(row).or_insert_with(|| words(&self.rows, row, *partner)).clone()
@@ -217,7 +222,7 @@ impl Rows for Block {
         }
         // An unchanged line is found on the new side.
         let own = usize::from(self.split() && row.new.is_some()) == side;
-        let current = shown.current.as_ref().filter(|found| own && found.file == self.file.id && Some(found.hunk) == self.hunk && self.shown_at(found.row) == at);
+        let current = self.current(at, own, review);
         finds.extend(occurrences(&row.text, &shown.needle).into_iter().map(|range| {
             let here = current.is_some_and(|found| found.range == range);
             (range, fade(look.warning, if here { 0.6 } else { 0.25 }))
@@ -261,6 +266,31 @@ impl Rows for Block {
                 .child(badge().bg(look.foreground).text_color(look.background).opacity(if hovered { 1. } else { 0. }).child(icon("plus", 12.)));
         }
         Some(whole.into_any_element())
+    }
+
+    fn named(&self, at: usize, side: usize, window: &Window, cx: &App) -> Option<Named> {
+        let review = self.review.upgrade()?;
+        let review = review.read(cx);
+        let column = self.column(side);
+        let row = self.row(at, column)?;
+        let name = match column {
+            Column::Unified => "unified",
+            Column::Of(Side::Old) => "old",
+            Column::Of(Side::New) => "new",
+        };
+        let mut data = vec![("line", format!("{name}:{at}"))];
+        data.extend(row.old.filter(|_| column != Column::Of(Side::New)).map(|line| ("old-line", line.to_string())));
+        data.extend(row.new.filter(|_| column != Column::Of(Side::Old)).map(|line| ("new-line", line.to_string())));
+        let own = usize::from(self.split() && row.new.is_some()) == side;
+        let current = self.current(at, own, review);
+        data.extend(current.map(|_| ("search-hit", String::new())));
+        let mut highlights: Vec<_> = occurrences(&row.text, &review.marks.needle).into_iter().map(|range| ("diff-find", range)).collect();
+        highlights.extend(current.map(|found| ("diff-find-current", found.range.clone())));
+        if review.marks.whitespace {
+            highlights.extend(blanks(&row.text).map(|range| ("diff-whitespace", range)));
+        }
+        let focused = review.line_at(self) == (column, at) && review.line_focus.get(&self.id).is_some_and(|handle| handle.is_focused(window));
+        Some(Named { data, focused, highlights })
     }
 }
 

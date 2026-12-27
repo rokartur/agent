@@ -109,6 +109,7 @@ impl LinkedList {
                         .size_of(Size::Sm)
                         .label(tr(word, cx))
                         .name(format!("{word} #{number}"))
+                        .pressed(link.watching)
                         .on_click(cx.listener(move |list, _, _, cx| list.watch(number, on, cx))),
                 )
             })

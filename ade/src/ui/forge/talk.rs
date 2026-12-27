@@ -116,7 +116,7 @@ impl Detail {
             let line = format!("{} {}", each.label, each.count);
             row = if reacts {
                 let variant = if each.mine { Variant::Secondary } else { Variant::Ghost };
-                row.child(react(Button::new(SharedString::from(format!("given-{}", each.content))).variant(variant).label(line), each.content, each.mine, cx))
+                row.child(react(Button::new(SharedString::from(format!("given-{}", each.content))).variant(variant).label(line).pressed(each.mine), each.content, each.mine, cx))
             } else {
                 row.child(line)
             };

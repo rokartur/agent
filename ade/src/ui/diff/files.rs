@@ -51,7 +51,7 @@ impl Diff {
             groups.push(div().id(label).role(Role::Region).aria_label(label).flex().flex_col().gap(px(2.)).child(head).children(rows));
         }
         let none = files.is_empty().then(|| div().px(px(8.)).py(px(12.)).text_color(secondary).child(if filtered { "All changed files are hidden." } else { "Working tree is clean." }));
-        xs(div()).id("checkout-files").flex().flex_col().gap(px(8.)).children(all).children(groups).children(none).into_any_element()
+        xs(div()).id("checkout-files").data("testid", "review-git-sidebar").flex().flex_col().gap(px(8.)).children(all).children(groups).children(none).into_any_element()
     }
 
     fn nodes(&mut self, nodes: &[Node], files: &[FileStatusEntry], staged: bool, window: &mut Window, cx: &mut Context<Diff>) -> Vec<AnyElement> {
@@ -72,7 +72,7 @@ impl Diff {
                     });
                     let (summary, _) = pressable(SharedString::from(format!("folder-{key}")), name.clone(), (radius::SM, 0.), false, toggle, window, cx);
                     let mark = icon(if open { "chevron-down" } else { "chevron-right" }, 12.);
-                    let summary = summary.aria_expanded(open).flex().min_w_0().items_center().gap(px(4.)).px(px(4.)).py(px(4.)).text_color(secondary).child(mark).child(div().min_w_0().truncate().child(name.clone()));
+                    let summary = summary.data("tag", "summary").aria_expanded(open).flex().min_w_0().items_center().gap(px(4.)).px(px(4.)).py(px(4.)).text_color(secondary).child(mark).child(div().min_w_0().truncate().child(name.clone()));
                     let inside = if open { self.nodes(children, files, staged, window, cx) } else { Vec::new() };
                     rows.push(div().child(tip(summary, name.clone().into())).when(open, |folder| folder.child(div().ml(px(8.)).border_l_1().border_color(border).pl(px(4.)).children(inside))).into_any_element());
                 }
@@ -167,7 +167,8 @@ impl Diff {
             return Empty.into_any_element();
         }
         let look = look(cx).tokens.clone();
-        let mut strip = xs(div()).flex().flex_wrap().items_center().gap(px(6.)).border_t_1().border_color(look.border).bg(fade(look.surface, 0.6)).px(px(12.)).py(px(6.));
+        let slot = if long && change.is_none() { "diff-review-file-header" } else { "review-strip" };
+        let mut strip = xs(div()).id("strip").data("slot", slot).when(first, |strip| strip.data("testid", format!("review-file-actions-{path}"))).flex().flex_wrap().items_center().gap(px(6.)).border_t_1().border_color(look.border).bg(fade(look.surface, 0.6)).px(px(12.)).py(px(6.));
         if first {
             strip = strip.children(self.names(file, open, long, &snapshot, window, cx)).child(div().flex_1());
             if let Some(status) = status.filter(|_| !conflicted) {
@@ -207,6 +208,7 @@ impl Diff {
             let over = look.surface_muted;
             let button = button
                 .aria_expanded(open)
+                .data("aria-controls", &file.id)
                 .flex()
                 .min_w_0()
                 .items_center()
@@ -251,7 +253,7 @@ impl Diff {
         if let Some(lines) = snapshot.agent_lines.get(&path).filter(|lines| !lines.is_empty()) {
             let count = if lines.len() == 1 { "Agent: 1 line".to_string() } else { format!("Agent: {} lines", lines.len()) };
             let all = lines.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
-            shown.push(tip(badge(look.surface_muted, look.text_secondary).id("agent").child(count), format!("Agent-authored lines: {all}").into()).into_any_element());
+            shown.push(tip(badge(look.surface_muted, look.text_secondary).id("agent").data("testid", format!("agent-attribution-{path}")).data("title", format!("Agent-authored lines: {all}")).child(count), format!("Agent-authored lines: {all}").into()).into_any_element());
         }
         shown
     }

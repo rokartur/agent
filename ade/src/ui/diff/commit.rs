@@ -247,6 +247,7 @@ impl CommitBar {
             })));
         div()
             .id("commit-error")
+            .data("testid", "review-commit-error")
             .role(Role::Alert)
             .aria_label(error.message.clone())
             .flex()
@@ -278,6 +279,7 @@ impl CommitBar {
             .child(div().min_w_0().truncate().child(format!(": {}", outcome.subject)));
         div()
             .id("committed")
+            .data("testid", "review-commit-success")
             .role(Role::Status)
             .aria_label(format!("Committed {}: {}", outcome.short_sha, outcome.subject))
             .flex()
@@ -402,6 +404,7 @@ impl Render for CommitBar {
             .child(div().flex().flex_none().flex_wrap().items_center().gap(px(6.)).child(scope.h(px(30.)).min_h(px(30.)).disabled(submitting)).child(commit));
         xs(div())
             .id("commit-bar")
+            .data("testid", "review-commit-bar")
             .debug_selector(|| "review-commit-bar".into())
             .flex()
             .flex_none()

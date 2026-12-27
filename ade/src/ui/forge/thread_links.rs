@@ -308,7 +308,7 @@ impl ThreadLinks {
             let build = move |button: Stateful<Div>| {
                 if on {
                     // The offer to watch waits for the pointer; a watch that runs always shows.
-                    return button.opacity(0.).group_hover(row, |button| button.opacity(1.)).focus_visible(|button| button.opacity(1.)).child(icon("eye", 14.));
+                    return button.aria_toggled(gpui_kit::Toggled::False).opacity(0.).group_hover(row, |button| button.opacity(1.)).focus_visible(|button| button.opacity(1.)).child(icon("eye", 14.));
                 }
                 button
                     .group(eye.clone())
@@ -328,6 +328,7 @@ impl ThreadLinks {
             .children(step);
         div()
             .id(("pull", number))
+            .data("pull", number)
             .group(group)
             .pb(px(6.))
             .child(title)
@@ -405,7 +406,7 @@ impl ThreadLinks {
             .when(link.provider == "github", |meta| meta.child(brand("github", 12.)))
             .children(faces)
             .children(comments);
-        div().id(("issue", number)).pb(px(6.)).child(title).child(meta).when(!link.error.is_empty(), |row| row.child(under(format!("issue-error-{number}"), link.error.clone(), look.warning))).into_any_element()
+        div().id(("issue", number)).data("issue", number).pb(px(6.)).child(title).child(meta).when(!link.error.is_empty(), |row| row.child(under(format!("issue-error-{number}"), link.error.clone(), look.warning))).into_any_element()
     }
 }
 

@@ -14,7 +14,7 @@ use std::time::Duration;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::motion::Transition;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ElementId, Entity, Keystroke, MouseMoveEvent, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Task, Window, div, point, px, transparent_black};
+use gpui_kit::{AnyElement, App, Bounds, ElementId, Entity, InspectedPart, Keystroke, MouseMoveEvent, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Task, Window, canvas, div, point, px, transparent_black};
 
 use super::dropdown_menu::chevron;
 use super::menu::Typing;
@@ -371,6 +371,7 @@ fn control(
         .aria_label(label)
         .aria_expanded(open)
         .aria_value(line.clone())
+        .data("value", value)
         .track_focus(&focus.clone().tab_stop(!disabled))
         .relative()
         .flex()
@@ -404,7 +405,21 @@ fn control(
         })
         .child(div().flex_none().text_color(muted).child(turned))
         .when(ring, |control| control.child(focus_ring(corners, 1., 1., cx)))
+        .when(cfg!(debug_assertions) && !open, |control| control.child(told(state)))
         .into_any_element()
+}
+
+/// Tells the end to end tests what a closed control would offer, as a page's `select` has its options.
+fn told(state: &Entity<State>) -> impl IntoElement {
+    let state = state.downgrade();
+    let tell = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+        let Some(state) = state.upgrade().filter(|_| window.is_inspected()) else { return };
+        for row in state.read(cx).rows.iter() {
+            let data = vec![("tag", "option".into()), ("value", row.value.to_string()), ("label", row.label.to_string())];
+            window.inspects_part(InspectedPart { data, bounds, ..Default::default() }, |_| {});
+        }
+    };
+    canvas(tell, |_, (), _, _| {}).absolute().size_0()
 }
 
 /// Letters typed on the closed control change its value without opening the list.
@@ -440,6 +455,7 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
         let disabled = choice.disabled;
         text(div().id(("option", index)), 400, 14., 20.)
             .role(Role::ListBoxOption)
+            .data("value", &choice.value)
             .aria_label(choice.label.clone())
             .aria_selected(chosen)
             .relative()

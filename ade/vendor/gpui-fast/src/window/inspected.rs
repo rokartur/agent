@@ -28,6 +28,19 @@ pub struct InspectedNode {
     pub focused: bool,
 }
 
+/// A part an element draws by itself: see `Window::inspects_part`.
+#[derive(Default)]
+pub struct InspectedPart {
+    /// As `InteractiveElement::data` gives them to an element.
+    pub data: Vec<(&'static str, String)>,
+    /// What it says, when what it draws does not tell.
+    pub text: Option<String>,
+    /// Where it stands in the window.
+    pub bounds: Bounds<Pixels>,
+    /// Whether it has the focus.
+    pub focused: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct Inspection {
     pub(crate) on: bool,
@@ -68,6 +81,40 @@ impl Window {
         }
     }
 
+    /// Whether what this frame draws is recorded.
+    pub fn is_inspected(&self) -> bool {
+        self.inspection.on
+    }
+
+    /// Records a part that an element draws by itself, as a line of code is, and what `inside` draws in it. With `text`
+    /// that is its text, whatever is drawn for it.
+    pub fn inspects_part<R>(&mut self, part: InspectedPart, inside: impl FnOnce(&mut Window) -> R) -> R {
+        if !self.inspection.on {
+            return inside(self);
+        }
+        self.inspection_opens(None, None, part.data, part.bounds);
+        if let Some(node) = self.inspection.nodes.last_mut() {
+            node.focused = part.focused;
+        }
+        let drawn = match &part.text {
+            Some(text) => {
+                self.inspects_text(text, part.bounds);
+                self.inspects_nothing(inside)
+            }
+            None => inside(self),
+        };
+        self.inspection_closes();
+        drawn
+    }
+
+    /// Draws `inside` without recording it: what it shows is told another way.
+    pub fn inspects_nothing<R>(&mut self, inside: impl FnOnce(&mut Window) -> R) -> R {
+        let on = std::mem::take(&mut self.inspection.on);
+        let drawn = inside(self);
+        self.inspection.on = on;
+        drawn
+    }
+
     pub(crate) fn inspects_focus(&mut self, focus: &FocusHandle, focused: bool) {
         if let Some(node) = self.inspection.open.last().and_then(|index| self.inspection.nodes.get_mut(*index)) {
             node.focus = Some(focus.downgrade());
@@ -75,7 +122,8 @@ impl Window {
         }
     }
 
-    pub(crate) fn inspects_scroll(&mut self, offset: Point<Pixels>, most: Point<Pixels>) {
+    /// Where the innermost element being drawn is scrolled to and how far it can be, for one that scrolls by itself.
+    pub fn inspects_scroll(&mut self, offset: Point<Pixels>, most: Point<Pixels>) {
         if let Some(node) = self.inspection.open.last().and_then(|index| self.inspection.nodes.get_mut(*index)) {
             node.scroll = Some((offset, most));
         }

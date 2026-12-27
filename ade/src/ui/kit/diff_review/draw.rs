@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::base::{self, ScrollbarAxis, spring};
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Div, ElementId, Hsla, KeyDownEvent, MouseButton, MouseUpEvent, Pixels, Role, SharedString, Stateful, Window, canvas, div, list, point, px, size};
+use gpui_kit::{Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Div, ElementId, Hsla, KeyDownEvent, MouseButton, MouseUpEvent, Pixels, Role, SharedString, Stateful, Toggled, Window, canvas, div, list, point, px, size};
 
 use super::block::{Block, gutter};
 use super::model::{Node, tree};
@@ -193,6 +193,7 @@ impl DiffReview {
         let fold = if open { "Collapse" } else { "Expand" };
         div()
             .id("file-header")
+            .data("slot", "diff-review-file-header")
             .flex()
             .h(HEADER)
             .w_full()
@@ -202,7 +203,7 @@ impl DiffReview {
             .border_b_1()
             .border_color(look.border)
             .bg(look.background)
-            .child(glyph("fold", format!("{fold} {}", file.path), if open { "chevron-down" } else { "chevron-right" }).on_click(toggle))
+            .child(glyph("fold", format!("{fold} {}", file.path), if open { "chevron-down" } else { "chevron-right" }).expanded(open).data("aria-controls", &file.id).on_click(toggle))
             .child(div().flex().flex_1().min_w_0().items_center().gap(px(8.)).child(self.file_icon(&file, cx)).child(title))
             .children(status)
             .child(self.file_counts(&file, cx))
@@ -332,6 +333,7 @@ impl DiffReview {
         let id = hunk.id.clone();
         text(div(), 400, 12., 16.)
             .id("hunk-header")
+            .data("slot", "diff-review-hunk-header")
             .relative()
             .flex()
             .h(HUNK)
@@ -425,7 +427,7 @@ impl DiffReview {
                 area.into_any_element()
             }
         };
-        let mut whole = div().id(place).w_full().bg(ground).text_color(look.foreground).when(decided, |whole| whole.opacity(0.6)).child(inside);
+        let mut whole = div().id(place).when(block.hunk.is_some(), |whole| whole.data("slot", "diff-review-hunk")).w_full().bg(ground).text_color(look.foreground).when(decided, |whole| whole.opacity(0.6)).child(inside);
         if let Some(hunk) = block.hunk.map(|hunk| block.file.hunks[hunk].id.clone()) {
             whole = whole.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.choose(&hunk, cx)));
         }
@@ -483,7 +485,7 @@ impl DiffReview {
 
     fn comment(&self, block: &Rc<Block>, comment: &DiffComment, deleted: bool, first: bool, window: &mut Window, cx: &mut Context<DiffReview>) -> Stateful<Div> {
         let id = SharedString::from(comment.id.clone());
-        let row = div().id(id.clone()).flex().when(!first, |row| row.border_t_1().border_color(look(cx).border));
+        let row = div().id(id.clone()).data("slot", "diff-review-comment").flex().when(!first, |row| row.border_t_1().border_color(look(cx).border));
         if deleted {
             let id = comment.id.clone();
             let undo = word("undo", "Undo", cx).on_click(Self::click(cx, move |this, _, cx| this.restore(&id, cx)));
@@ -534,7 +536,7 @@ impl DiffReview {
     fn item(&mut self, index: usize, window: &mut Window, cx: &mut Context<DiffReview>) -> AnyElement {
         // The list may ask for one more than the state has while it changes.
         let Some(item) = self.items.get(index).cloned() else { return div().into_any_element() };
-        let place = item.place();
+        let (place, header) = (item.place(), matches!(item, Item::Header(_) | Item::End));
         let inside = match item {
             Item::Strip(..) | Item::Instead(_) => unreachable!("the caller draws them"),
             Item::Header(at) => {
@@ -556,7 +558,7 @@ impl DiffReview {
             Item::End => div().h(px(64.)).into_any_element(),
         };
         let place = place.map_or("end".to_owned(), |(at, hunk)| format!("{}:{hunk:?}", self.files[at].id));
-        div().id(SharedString::from(place)).w_full().child(inside).into_any_element()
+        div().id(SharedString::from(place)).when(!header, |body| body.data("slot", "diff-review-file-body")).w_full().child(inside).into_any_element()
     }
 
     /// The headers that stay at the top while what is under them goes by: each with its place under the list's top.
@@ -682,6 +684,8 @@ impl DiffReview {
                 .tab_stop(on)
                 .disabled(!enabled)
                 .accessibility_label(name)
+                .role(Role::RadioButton)
+                .aria_toggled(if on { Toggled::True } else { Toggled::False })
                 .relative()
                 .flex()
                 .flex_none()
@@ -796,6 +800,8 @@ impl DiffReview {
                 let look = look(cx);
                 let button = Button::new("send").size_of(Size::Sm).w(px(28.)).px_0().name(if edits { "Save comment" } else { "Send comment" }).disabled(empty).icon("arrow-up", 16.).on_click(send);
                 div()
+                    .id("inside")
+                    .data("slot", "diff-review-composer")
                     .flex()
                     .flex_col()
                     .gap(px(6.))
@@ -857,7 +863,7 @@ impl Render for DiffReview {
                 .child(div().text_color(look.text_muted).child(description))
                 .into_any_element()
         } else {
-            let (drawn, after, room) = (this.clone(), this.clone(), self.list.clone());
+            let (drawn, after, room, scrolled) = (this.clone(), this.clone(), self.list.clone(), self.list.clone());
             let entries = list(self.list.clone(), move |index, window, cx| {
                 // What the caller draws may read the review, so it is not being changed meanwhile.
                 let review = drawn.read(cx);
@@ -876,6 +882,9 @@ impl Render for DiffReview {
             });
             let over = canvas(
                 move |bounds, window, cx| {
+                    if window.is_inspected() {
+                        window.inspects_scroll(scrolled.scroll_px_offset_for_scrollbar(), scrolled.max_offset_for_scrollbar());
+                    }
                     let heads = after.update(cx, |this, cx| {
                         let now = this.spot.get();
                         if this.composer.is_some() && now != anchor {
@@ -902,7 +911,7 @@ impl Render for DiffReview {
                     });
                 },
             );
-            let inside = div().relative().size_full().child(entries.size_full()).child(over.absolute().top_0().left_0().size_full()).child(Scrollbars::new("list-bars", &room, ScrollbarAxis::Vertical, Kind::System));
+            let inside = div().id("files").data("slot", "diff-review-files").relative().size_full().child(entries.size_full()).child(over.absolute().top_0().left_0().size_full()).child(Scrollbars::new("list-bars", &room, ScrollbarAxis::Vertical, Kind::System));
             // Another layout comes in from a third of its strength.
             if self.switched > 0 && !look(cx).reduced_motion {
                 let fade = Animation::new(Duration::from_millis(150)).with_easing(|at| motion::along(Duration::from_secs_f32(at), Duration::from_secs(1), motion::ENTER));

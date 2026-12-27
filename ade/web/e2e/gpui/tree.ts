@@ -219,8 +219,8 @@ export function read(shown: Shown): Node {
   return root;
 }
 
-// Selectors: as much of CSS as the tests use of the page, over ids, roles and ARIA attributes. The app has no tags. Its
-// classes and `data-` attributes are what an element was given with `.data("class", "sb-title")` or `.data("thread", id)`.
+// Selectors: as much of CSS as the tests use of the page, over ids, roles and ARIA attributes. The app has no tags: a
+// tag stands for roles, or for what `.data("tag", "summary")` says. Its classes and `data-` attributes are what an element was given with `.data("class", "sb-title")` or `.data("thread", id)`.
 
 type Simple = (node: Node) => boolean;
 type Step = { combinator: " " | ">" | "+" | "~"; test: Simple };
@@ -230,7 +230,10 @@ const TAGS: Record<string, string[]> = {
   article: ["article"],
   aside: ["complementary"],
   button: ["button", "switch", "checkbox", "radio", "tab", "menuitem", "combobox", "option"],
+  dd: ["definition"],
   dialog: ["dialog", "alertdialog"],
+  dt: ["term"],
+  figure: ["figure"],
   footer: ["contentinfo"],
   form: ["form"],
   header: ["banner"],
@@ -240,9 +243,11 @@ const TAGS: Record<string, string[]> = {
   main: ["main"],
   nav: ["navigation"],
   ol: ["list"],
+  option: ["option"],
   output: ["status"],
   section: ["region"],
   select: ["combobox"],
+  summary: [],
   table: ["table"],
   td: ["cell"],
   textarea: ["textbox"],
@@ -280,7 +285,7 @@ function compound(text: string): Simple {
       else {
         const roles = TAGS[tag];
         if (!roles) throw new Unsupported(`the app has no <${tag}> (${text})`);
-        tests.push((node) => roles.includes(node.role));
+        tests.push((node) => roles.includes(node.role) || node.raw.data?.tag === tag);
       }
     } else if ((found = take(/^[.#]((?:\\.|[\w-])+)/))) {
       const hash = found[0][0] === "#";

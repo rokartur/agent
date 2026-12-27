@@ -65,19 +65,19 @@ fn scope_of(kind: &str, snapshot: &ReviewSnapshot) -> Option<DiffScope> {
 impl Diff {
     pub(super) fn filters(&mut self, _: &mut Window, cx: &mut Context<Diff>) -> AnyElement {
         let ignore = prefs::get(cx).diff_ignore_whitespace;
-        let whitespace = quiet("whitespace").label(if ignore { "Whitespace ignored" } else { "Ignore whitespace" }).name("Ignore whitespace on server");
+        let whitespace = quiet("whitespace").label(if ignore { "Whitespace ignored" } else { "Ignore whitespace" }).name("Ignore whitespace on server").pressed(ignore);
         let whitespace = whitespace.on_click(move |_, _, cx| prefs::change(cx, |prefs| prefs.diff_ignore_whitespace = !ignore));
         let hidden = if self.hide_tests && self.hidden > 0 { format!("Tests hidden ({})", self.hidden) } else { "Hide tests".into() };
-        let tests = quiet("tests").label(hidden).name("Hide test files").on_click(cx.listener(|diff, _: &ClickEvent, _, cx| diff.hide_tests(cx)));
+        let tests = quiet("tests").label(hidden).name("Hide test files").pressed(self.hide_tests).on_click(cx.listener(|diff, _: &ClickEvent, _, cx| diff.hide_tests(cx)));
         div().flex().flex_wrap().items_center().gap(px(4.)).child(whitespace).child(tests).into_any_element()
     }
 
     pub(super) fn tools(&mut self, _: &mut Window, cx: &mut Context<Diff>) -> AnyElement {
-        let marks = quiet("marks").label("¶").name("Mark tabs and trailing whitespace").on_click(cx.listener(|diff, _: &ClickEvent, _, cx| {
+        let marks = quiet("marks").label("¶").name("Mark tabs and trailing whitespace").pressed(self.mark_whitespace).on_click(cx.listener(|diff, _: &ClickEvent, _, cx| {
             diff.mark_whitespace = !diff.mark_whitespace;
             diff.look_for(cx);
         }));
-        let find = quiet("find").name("Find in diff").icon("search", 14.).track_focus(&self.find_button).on_click(cx.listener(|diff, _: &ClickEvent, window, cx| diff.find(!diff.finding, window, cx)));
+        let find = quiet("find").name("Find in diff").pressed(self.finding).icon("search", 14.).track_focus(&self.find_button).on_click(cx.listener(|diff, _: &ClickEvent, window, cx| diff.find(!diff.finding, window, cx)));
         let refresh = quiet("refresh").name("Refresh diff").icon("refresh-cw", 14.).disabled(self.snapshot.read(cx).loading).on_click(cx.listener(|diff, _: &ClickEvent, _, cx| diff.refresh_all(cx)));
         div().flex().items_center().gap(px(4.)).child(marks).child(find).child(refresh).into_any_element()
     }
@@ -362,7 +362,7 @@ impl Diff {
         let busy = comments::busy(&key, cx);
         let clear = quiet("clear-comments").label("Clear").on_click(cx.listener(|diff, _: &ClickEvent, _, cx| comments::set(diff.key(), Vec::new(), cx)));
         let send = Button::new("send-comments").size_of(Size::Sm).label(send).disabled(busy).on_click(cx.listener(|diff, _: &ClickEvent, _, cx| comments::send(diff.key(), cx)));
-        let bar = xs(div()).id("comments-bar").debug_selector(|| "review-comments-bar".into()).flex().flex_none().flex_wrap().items_center().gap(px(8.));
+        let bar = xs(div()).id("comments-bar").data("testid", "review-comments-bar").debug_selector(|| "review-comments-bar".into()).flex().flex_none().flex_wrap().items_center().gap(px(8.));
         let bar = bar.border_t_1().border_color(look.border_subtle).bg(look.surface).px(px(12.)).py(px(8.));
         Some(bar.child(div().min_w_0().flex_1().text_color(color).child(words)).child(clear).child(send).into_any_element())
     }
@@ -382,7 +382,8 @@ impl Diff {
 impl Render for Diff {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Diff>) -> impl IntoElement {
         self.follow(cx);
-        let root = div().id("review-root").debug_selector(|| "review-root".into()).track_focus(&self.focus).flex().flex_col().size_full().on_key_down(cx.listener(Diff::key_down));
+        let colors = if self.options(cx).blue_orange { "blue-orange" } else { "red-green" };
+        let root = div().id("review-root").data("diff-colors", colors).debug_selector(|| "review-root".into()).track_focus(&self.focus).flex().flex_col().size_full().on_key_down(cx.listener(Diff::key_down));
         if let Some(error) = self.snapshot.error(cx).cloned() {
             return root.child(self.failed(error, cx));
         }

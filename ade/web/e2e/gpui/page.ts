@@ -413,6 +413,30 @@ export class Locator extends Queries {
     if ((node.checked === "true") !== on) await this.click(options);
   }
 
+  /** Opens the select and presses the option of that value or name, as a person does. */
+  async selectOption(wanted: string | { value?: string; label?: string; index?: number } | null, options: Timeout = {}) {
+    const { value, label, index } = typeof wanted === "string" ? { value: wanted, label: wanted } : (wanted ?? {});
+    const open = async () => (await this.ready(options, () => null)).raw.expanded;
+    if (!(await open())) await this.click(options);
+    const choices = new Locator(
+      this.owner,
+      (root) => {
+        const all = [...root.within()].filter((node) => node.role === "option" && node.visible);
+        if (index !== undefined) return all.slice(index, index + 1);
+        const same = all.filter((node) => value !== undefined && node.raw.data?.value === value);
+        return same.length ? same : all.filter((node) => label !== undefined && node.name === label);
+      },
+      `${this.what} option ${JSON.stringify(wanted)}`,
+    );
+    await choices.click(options);
+    const until = Date.now() + (options.timeout ?? this.owner.patience);
+    while ((await this.one())?.raw.expanded) {
+      if (Date.now() > until) throw new Error(`${this.what} stayed open\n\n${await this.owner.outline()}`);
+      await pause(30);
+    }
+    return [value ?? ""];
+  }
+
   async dragTo(target: Locator) {
     const from = await this.point({});
     const to = await target.point({});
@@ -688,8 +712,19 @@ export class Page extends Queries {
     return Promise.reject(new Unsupported("page.addInitScript: the app runs no scripts"));
   }
 
-  context(): never {
-    throw new Unsupported("page.context: the app has no browser");
+  /** Only what the tests size the window with. */
+  context() {
+    const send = async (method: string, given: { width?: number; height?: number } = {}) => {
+      if (method === "Emulation.setDeviceMetricsOverride" && given.width && given.height)
+        return this.setViewportSize({ width: given.width, height: given.height });
+      throw new Unsupported(`page.context: the app has no browser for ${method}`);
+    };
+    const unsupported = () => {
+      throw new Unsupported("page.context: the app has no browser");
+    };
+    return new Proxy({} as { newCDPSession: () => Promise<{ send: typeof send; detach: () => Promise<void> }> }, {
+      get: (_, name) => (name === "newCDPSession" ? async () => ({ send, detach: async () => {} }) : unsupported()),
+    });
   }
 
   url(): never {

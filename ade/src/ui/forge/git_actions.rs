@@ -65,6 +65,9 @@ pub struct GitActions {
     _seen: [Subscription; 8],
 }
 
+/// The offers that open a form.
+const FORMS: [Offer; 6] = [Offer::Commit, Offer::CommitPush, Offer::CommitBranch, Offer::CreateBranch, Offer::Publish, Offer::CreatePr];
+
 impl GitActions {
     pub fn new(session: String, window: &mut Window, cx: &mut Context<GitActions>) -> GitActions {
         let (status, settings, state) = (data::git_status(&session, cx), data::settings(cx), cx.new(|_| Confirmed::default()));
@@ -445,7 +448,8 @@ impl Render for GitActions {
             let offer = *offer;
             let variant = if offer == offers.primary { Variant::Secondary } else { Variant::Ghost };
             let choose = cx.listener(move |this, _, window, cx| this.choose(offer, window, cx));
-            row = row.child(Button::new(offer.label()).variant(variant).size_of(Size::Sm).label(tr(offer.label(), cx)).disabled(locked && offer != Offer::Cancel).on_click(choose));
+            let button = Button::new(offer.label()).variant(variant).size_of(Size::Sm).label(tr(offer.label(), cx)).disabled(locked && offer != Offer::Cancel).on_click(choose);
+            row = row.child(if FORMS.contains(&offer) { button.expanded(self.form == Some(offer)) } else { button });
         }
         let summary = SharedString::from(git_summary(&now));
         let row = row.child(xs(div()).id("checkout").role(Role::Status).aria_label(format!("Checkout: {summary}")).min_w_0().flex_1().truncate().text_color(look.text_secondary).child(summary));

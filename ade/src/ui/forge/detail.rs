@@ -474,7 +474,7 @@ impl Detail {
             .when(shown.linked, |header| header.child(ghost("unlink", "Unlink").on_click(cx.listener(|detail, _, _, cx| detail.link(cx)))))
             .when(pulls && !closed, |header| {
                 let word = if shown.watching { "Stop watching" } else { "Watch" };
-                header.child(ghost("watch", word).disabled(self.busy(cx)).on_click(cx.listener(|detail, _, window, cx| detail.watch(window, cx))))
+                header.child(ghost("watch", word).pressed(shown.watching).disabled(self.busy(cx)).on_click(cx.listener(|detail, _, window, cx| detail.watch(window, cx))))
             })
             .when(!note.is_empty(), |header| header.child(xs(div()).id("watch-status").role(Role::Status).aria_label(format!("Watch status: {note}")).text_color(secondary).child(note.clone())))
             .when(starts, |header| header.child(ghost("work", "Work on PR").disabled(stale).on_click(work)).child(ghost("explain", "Explain this PR").on_click(explain)))
