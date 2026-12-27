@@ -1,0 +1,93 @@
+# Porting the web interface to gpui
+
+Agent's desktop app moves from a web page in Tauri/CEF (`ade/web`, `ade/tauri`) to native gpui (`ade/src`), on
+gpui-kit and gpui-fast. This page is the working agreement of the port; it goes away with `ade/web`'s desktop parts.
+
+The result keeps **every function**, reads **the same stored data and settings**, and looks **the same to the pixel** as
+the web interface. When the web does something odd, port the odd thing. Port behavior from the code, never from memory
+of similar apps: read the whole web module (`ade/web/src/<x>.tsx`, its `.css`, its `.ts` model, its unit tests in
+`ade/web/src/*.test.ts*`, its scenarios in `ade/web/e2e`) before you write its Rust. `plans/ade-t3-parity.md` lists what
+the app must do.
+
+## Where things run
+
+- On the MacBook: reading, editing, git. Never a build, test, linter or app, not even a small one.
+- On the Mac Studio, through `offload '<command>'` from the worktree's root, which mirrors the worktree there, runs the
+  command and waits for one of two slots. The Studio's login shell is fish and its PATH is bare, so:
+
+      offload "ulimit -n 10240; export PATH=\$HOME/.cargo/bin:\$HOME/.bun/bin:/opt/homebrew/bin:\$PATH; cd ade && cargo nextest run --locked -p ade"
+
+  Run it in the foreground with a timeout of 600000 ms, or in the background when it may take longer. Write what a long
+  command prints to a file and read the part you need. Batch your edits: a build costs minutes and others wait for the
+  slot.
+- Scratch files on the Studio carry the worktree's name (`/tmp/ade-gpui-<worktree>-…`).
+- First thing in a new worktree: `git submodule update --init ade/assets/iconly` (the private Iconly Pro icons; never
+  copy one into this repository).
+- Commit to your own branch as you go (`wip: …`, ending with the attribution line you were given). Never push, never
+  open a pull request, never touch another worktree, no `git stash`.
+
+## The pieces to build with
+
+- `gpui_kit::prelude::*` and `gpui_kit::{div, px, …}` are gpui; `gpui_kit::base` has unstyled primitives with the
+  behavior, focus, keys and accessibility of each control. Use those for behavior and write the look yourself. Never use
+  the styled `gpui_kit::component` for something a person sees, unless it draws nothing of its own.
+  Source: `~/.cargo/git/checkouts/gpui-kit-a479cc3e35bdea51/263028c/crates/base/src`, docs in `website/docs/*.md`
+  there; the skills in `.agents/skills/gpui-kit*` summarize them.
+- `crate::look`: `look(cx)` holds every color token of the web by its name (`--surface-muted` is `surface_muted`) and the
+  fonts; `fade(color, 0.3)` is Tailwind's `/30` and `color-mix(in srgb, X 30%, transparent)`; `mix`/`mix_srgb` mix two
+  colors in oklab/sRGB; `text(element, weight, size, line)` is the `font` shorthand in px; `radius::*`, `duration::*`,
+  `resting()/raised()/floating()` are the tokens of the same names. No color, font or radius is written as a number when
+  a token has it.
+- `crate::ui::kit::*` are the controls of `@rokartur/ui` 6.2.0 with the same names. `ui/kit/button.rs` is the example to
+  follow: builder methods for the props, `Styled` where what the caller writes wins (the web's `className`),
+  `ParentElement` for children.
+- `.transition_colors(duration::FAST)` on an element with an id is the web's `transition` of colors and opacity
+  (110 ms). Give it to everything that has one in the web. `gpui_kit::base::motion` has springs, keyframes and presence
+  for the rest; all of them stop for reduced motion by themselves.
+- `ui::icons::icon(name, size)` draws an icon by its Lucide name, in the text color of its parent.
+- `ui::kit::{focus_ring, focus_visible}` draw the keyboard's focus as `web/src/focus.css` does.
+- Text on the window is the system font at 16/24 px (`ui::root`); a popup (menu, popover, tooltip, dialog, everything in
+  the browser's top layer) starts from Inter at 16/24 px weight 400 (`ui::popup`).
+- `crate::host::{call, on, on_in}` call the host's commands and hear its events (the names are those of the web's
+  `invoke` and `listen`), `crate::query` is TanStack Query (`query`, `watch`, `invalidate`, `set`), `crate::storage` is
+  `localStorage` with the same keys and values, `crate::prefs` the device's preferences, `crate::i18n::{tr, tr_with}` the
+  translations with the web's English text as the key, `crate::live` the live events of sessions.
+- Clickable things have the pointer cursor, an accessible name and the keyboard's focus, as in the web.
+
+Limits of the engine: no blur behind an element, no scaling of an element (press shrink, zoom-in of a popup), no
+filters, and `opacity` fades each shape alone instead of the group. Where the web fades a group with overlapping shapes,
+mix the color it ends up as (see the disabled primary button). For the scale use the fade alone. `ade/vendor` holds our
+copy of the engine: do not change it; say in your report what you needed from it.
+
+## Comparing with the web
+
+A *piece* shows one component alone in both interfaces: `web/look/pieces/<name>.tsx` with the real web component and
+`src/ui/pieces/<name>.rs` with ours, the same content at the same place. Optional `web/look/pieces/<name>.steps.ts` sets
+the size and pictures after a hover, focus, click or key. From the worktree's root, on the MacBook:
+
+    ade/web/look/piece.sh badge,kbd          # both sides, light and dark, prints what differs, fetches ade/web/look/.out
+    ade/web/look/piece.sh badge gpui         # only ours again, against the last web picture
+    python3 ade/web/look/sheet.py piece-badge-light [x y w h] [scale]   # web | gpui | diff in .out/sheet.png: read it
+
+`.out/piece-<name>-light.web.txt` lists every box of the web side with its place, size, font and colors: read exact
+numbers there instead of guessing from classes. Show every variant, size and state the app uses. A piece is done when
+`differ` is about 0.1 % or less in every picture, or when you can name what the rest is (one level of color rounding,
+subpixel glyph steps). Always look at the sheet yourself; a low number can hide a missing icon. Bigger parts of a window
+make good pieces too: feed both sides the same made-up data. A new piece needs one line in `src/ui/pieces/mod.rs`.
+
+Port the web module's unit tests with the code they cover. Behavior that needs a window is tested with
+`#[gpui_kit::test]` and `TestAppContext` (see `src/ui/kit`, `gpui-kit/references/gpui/test.md`): keys, focus, clicks.
+
+## Code
+
+- Small: no wrapper with one user, no option nobody sets, no file per function. A web workaround for the browser
+  (portals, layout effects, hydration, resize observers, scroll anchoring) is not ported when gpui does not need it.
+- English everywhere in the repository. Comments say why, not what, in full sentences; names come from `GLOSSARY.md`.
+- Each area owns its folder `src/ui/<area>/`. Outside your own files change only what you must (a line in a registry),
+  since others work beside you.
+- `cargo fmt` your files and leave no warning in them before the last commit.
+
+## The report
+
+End with: the branch and its last commit; each part and its `differ` numbers; what you did not port or verify, plainly;
+what you needed from files that are not yours.

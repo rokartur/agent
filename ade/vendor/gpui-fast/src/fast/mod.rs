@@ -55,6 +55,8 @@ pub(crate) mod stats;
 pub(crate) mod text;
 pub(crate) mod text_style;
 pub(crate) mod tracked_entities;
+// Agent's addition.
+pub(crate) mod transitions;
 pub(crate) mod truncation;
 
 #[cfg(test)]

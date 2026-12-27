@@ -866,6 +866,13 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Agent's addition: its background, border, text color and opacity move to a new value for `lasts`, as with a CSS
+    /// `transition` of the standard easing. The element needs an id.
+    fn transition_colors(mut self, lasts: Duration) -> Self {
+        self.interactivity().transition = Some(lasts);
+        self
+    }
+
     /// Apply the given style to this element when the mouse hovers over it
     fn hover(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
         debug_assert!(
@@ -2285,6 +2292,8 @@ pub struct Interactivity {
     pub(crate) in_focus_style: Option<Box<StyleRefinement>>,
     pub(crate) focus_visible_style: Option<Box<StyleRefinement>>,
     pub(crate) hover_style: Option<Box<StyleRefinement>>,
+    /// Agent's addition: how long its colors take to change.
+    pub(crate) transition: Option<Duration>,
     pub(crate) group_hover_style: crate::fast::interactivity::Rare<GroupStyle>,
     pub(crate) active_style: Option<Box<StyleRefinement>>,
     pub(crate) group_active_style: crate::fast::interactivity::Rare<GroupStyle>,
@@ -3778,6 +3787,11 @@ impl Interactivity {
             {
                 style.refine(active_style)
             }
+            drop(clicked_state);
+            // Agent's addition.
+            if let Some(lasts) = self.transition {
+                crate::fast::transitions::apply(&mut element_state.moving, lasts, &mut style, window, cx);
+            }
         }
 
         style
@@ -3886,6 +3900,8 @@ pub struct InteractiveElementState {
     /// or visible tooltip is still hovered after the element has moved.
     tooltip_source_bounds: Option<Rc<Cell<Bounds<Pixels>>>>,
     long_press_tooltip_active: Option<Rc<Cell<bool>>>,
+    /// Agent's addition: the colors on their way, with [`Interactivity::transition`].
+    pub(crate) moving: Option<crate::fast::transitions::Moving>,
 }
 
 /// Whether or not the element or a group that contains it is clicked by the mouse.
