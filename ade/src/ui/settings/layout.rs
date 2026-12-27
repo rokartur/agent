@@ -214,7 +214,9 @@ pub fn problem(words: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
 pub struct Section {
     id: Option<SharedString>,
     title: SharedString,
+    icon: Option<&'static str>,
     hidden: bool,
+    region: bool,
     description: Option<AnyElement>,
     action: Option<AnyElement>,
     children: Vec<AnyElement>,
@@ -222,7 +224,7 @@ pub struct Section {
 
 impl Section {
     pub fn new(title: impl Into<SharedString>) -> Section {
-        Section { id: None, title: title.into(), hidden: false, description: None, action: None, children: Vec::new() }
+        Section { id: None, title: title.into(), icon: None, hidden: false, region: false, description: None, action: None, children: Vec::new() }
     }
 
     pub fn id(mut self, id: impl Into<SharedString>) -> Section {
@@ -230,9 +232,21 @@ impl Section {
         self
     }
 
+    /// What stands before the title.
+    pub fn icon(mut self, icon: &'static str) -> Section {
+        self.icon = Some(icon);
+        self
+    }
+
     /// Only a screen reader hears the title: the page's header names the section already.
     pub fn hidden(mut self) -> Section {
         self.hidden = true;
+        self
+    }
+
+    /// A screen reader lists it among the places of the window.
+    pub fn region(mut self) -> Section {
+        self.region = true;
         self
     }
 
@@ -274,7 +288,18 @@ impl RenderOnce for Section {
                 .gap_x(px(16.))
                 .gap_y(px(4.))
                 .px(px(frame.inset))
-                .child(text(div(), 600, 16., 24.).flex().min_h(px(28.)).items_center().when(!self.hidden, |line| line.child(self.title.clone())))
+                .child(
+                    text(div(), 600, 16., 24.)
+                        .id("title")
+                        .role(Role::Heading)
+                        .aria_level(2)
+                        .aria_label(self.title.clone())
+                        .flex()
+                        .min_h(px(28.))
+                        .items_center()
+                        .gap(px(8.))
+                        .when(!self.hidden, |line| line.children(self.icon.map(|glyph| div().text_color(muted).child(icon(glyph, 16.)))).child(self.title.clone())),
+                )
                 .children(self.action.map(|action| div().flex().min_w(px(28.)).min_h(px(28.)).items_center().justify_end().child(action)))
                 .children(self.description.map(|line| text(div(), 400, 12., 16.).w_full().text_color(muted).child(line)))
                 .children(light)
@@ -284,8 +309,9 @@ impl RenderOnce for Section {
             Some(id) => anchored(body, id, &focus, false, window, cx),
             None => body.id(ElementId::Name(name)),
         }
-        .role(Role::Group)
+        .role(if self.region { Role::Region } else { Role::Group })
         .aria_label(self.title)
+        .data("tag", "section")
     }
 }
 

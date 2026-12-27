@@ -72,6 +72,7 @@ gpui-webview = { version = "=1.1.0", default-features = false, features = ["gpui
 wry = "0.58"
 percent-encoding = "2"
 url = "2"
+unicode-segmentation = "1"
 # The settings' search finds "Język" as "jezyk".
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 regex = "1"

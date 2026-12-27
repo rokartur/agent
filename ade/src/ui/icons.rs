@@ -308,6 +308,12 @@ pub fn icon(name: &str, size: f32) -> Icon {
     Icon::empty().path(path).flex_none().size(px(size))
 }
 
+/// Whether there is a mark of this name.
+pub fn has_brand(name: &str) -> bool {
+    let path = format!("brands/{name}.svg");
+    BRANDS.iter().any(|(known, _)| *known == path)
+}
+
 /// The mark of an agent or model provider under `assets/brands`, in the text's color.
 pub fn brand(name: &str, size: f32) -> Icon {
     Icon::empty().path(format!("brands/{name}.svg")).flex_none().size(px(size))
