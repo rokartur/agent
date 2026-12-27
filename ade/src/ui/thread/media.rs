@@ -247,7 +247,8 @@ impl Attachment {
                     async move { Ok(ade_host::thread::attachment_preview(app.state(), path).await?.as_deref().and_then(picture_of)) }
                 },
                 cx,
-            ).fresh_for(query::ALWAYS, cx);
+            )
+            .fresh_for(query::ALWAYS, cx);
             query::watch(&held, cx).detach();
             held
         });
