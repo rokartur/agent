@@ -773,7 +773,8 @@ fn opener(popup: WeakEntity<Popup>, opens: Opens, hitbox: Hitbox, window: &mut W
         }
     });
     window.on_key_event(move |event: &KeyDownEvent, phase, window, cx| {
-        let Some(popup) = popup.upgrade().filter(|popup| phase.capture() && popup.read(cx).trigger.is_focused(window)) else { return };
+        // The key that closed a menu gave the trigger its focus back, and must not open it again.
+        let Some(popup) = popup.upgrade().filter(|popup| phase.capture() && !answered(cx) && popup.read(cx).trigger.is_focused(window)) else { return };
         if event.keystroke.modifiers.modified() {
             return;
         }
