@@ -39,7 +39,6 @@ pub mod tabs;
 pub mod terminal;
 pub mod thread;
 pub mod tools;
-mod unbuilt;
 pub mod usage;
 pub mod voice;
 pub mod workspace;

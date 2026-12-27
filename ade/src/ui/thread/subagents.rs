@@ -178,6 +178,7 @@ impl Subagents {
         let said: SharedString = format!("{} · {count}", agent.status.word()).into();
         let call = agent.call.clone();
         let summary = plain_button("summary", format!("{} {said}", agent.title))
+            .data("tag", "summary")
             .track_focus(&focus)
             .aria_expanded(open)
             .flex()
@@ -193,7 +194,7 @@ impl Subagents {
                 cx.notify();
             }));
         let summary = div().relative().children(self.lands(&agent.call, &focus, cx)).child(summary);
-        let frame = div().id(ElementId::Name(agent.call.clone().into())).flex_none().rounded(radius::LG).border_1().border_color(line).p(px(12.)).child(summary);
+        let frame = div().id(ElementId::Name(agent.call.clone().into())).data("tag", "details").flex_none().rounded(radius::LG).border_1().border_color(line).p(px(12.)).child(summary);
         if !open {
             return frame.into_any_element();
         }

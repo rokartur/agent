@@ -32,6 +32,8 @@ pub mod mentions;
 mod now;
 pub mod permission;
 pub mod plugins;
+#[cfg(all(feature = "driver", target_os = "macos"))]
+pub mod probe;
 mod prompt_link;
 pub mod prose;
 mod rail;

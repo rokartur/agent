@@ -174,6 +174,7 @@ impl RenderOnce for Chip {
             .id("session-bot-chip")
             .role(Role::Button)
             .aria_label(name.clone())
+            .aria_description(title.clone())
             .aria_expanded(self.trigger.open)
             .track_focus(focus)
             .relative()

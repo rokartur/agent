@@ -14,7 +14,7 @@ use ade_host::sidebar::views::sidebar_views_recover_folder;
 use ade_host::thread::{self as host_thread, RewindScope};
 use ade_host::window::SessionInfo;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, KeyDownEvent, Pixels, Render, Role, SharedString, Size as Area, Subscription, Task, Window, canvas, div, px, relative};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, InspectedPart, KeyDownEvent, Pixels, Render, Role, SharedString, Size as Area, Subscription, Task, Window, canvas, div, px, relative};
 
 use super::clone::Clone as Unfinished;
 use super::conversation::{Changed, Conversation, conversation};
@@ -148,11 +148,24 @@ fn transferred(session: &SessionInfo) -> bool {
 
 /// An unseen live region: VoiceOver reads `words` when this node appears, without moving the focus.
 fn live_region(id: &'static str, count: usize, words: SharedString) -> impl IntoElement {
-    div().id((id, count)).data(id, "").role(Role::Label).absolute().size_0().a11y_synthetic_children(move |builder| {
+    let said = words.to_string();
+    // The end to end tests read these words as a page's text, which nothing here draws.
+    let told = canvas(
+        move |bounds, window, _| {
+            if window.is_inspected() {
+                window.inspects_part(InspectedPart { text: Some(said), bounds, ..Default::default() }, |_| {});
+            }
+        },
+        |_, _, _, _| {},
+    );
+    // The turn's status is one for a page's reader too; what its details say is only said.
+    let role = if id == "said" { Role::Status } else { Role::Label };
+    let region = div().id((id, count)).data(id, "").role(role).absolute().size_0().a11y_synthetic_children(move |builder| {
         let node = builder.parent_node();
         node.set_value(words.to_string());
         node.set_live(gpui_kit::accesskit::Live::Polite);
-    })
+    });
+    region.child(told)
 }
 
 /// A session over its message field, in the chat or in a lane beside it.

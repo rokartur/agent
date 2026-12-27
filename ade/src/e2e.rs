@@ -21,6 +21,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::ui::files::Pages;
+#[cfg(target_os = "macos")]
+use crate::ui::thread::probe;
 use crate::{host, look};
 
 /// The port to listen on.
@@ -167,6 +169,19 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             Some(result) => cx.background_spawn(async move { reply(result.recv().await.map(Value::from).map_err(|_| "the preview is gone".into())) }).detach(),
             None => reply(Err("no such preview".into())),
         },
+        // A page inside a transcript, which its own frame keeps from every other page.
+        #[cfg(target_os = "macos")]
+        Some("frame") => match probe::run(request["name"].as_str().unwrap_or_default(), request["script"].as_str().unwrap_or_default(), request["inside"] == true, cx) {
+            Some(result) => cx.background_spawn(async move { reply(result.recv().await.unwrap_or_else(|_| Err("the page is gone".into())).map(Value::from)) }).detach(),
+            None => reply(Err("no such page".into())),
+        },
+        #[cfg(target_os = "macos")]
+        Some("frame_click") => {
+            let (x, y) = arg(&request, "at").unwrap_or_default();
+            // The web view answers the button from its own process and may call the app back: not from inside this turn.
+            let name = request["name"].as_str().unwrap_or_default().to_string();
+            cx.defer(move |cx| reply(probe::click(&name, x, y, cx).map(|()| Value::Null).ok_or_else(|| "no such page".into())));
+        }
         Some("pinch") => {
             let (x, y, by) = arg(&request, "at").unwrap_or_default();
             reply(in_window(&label, cx, |window, cx| {

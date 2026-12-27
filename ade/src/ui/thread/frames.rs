@@ -113,14 +113,17 @@ impl Transcript {
 }
 
 /// Builds a page over this window. A test has no window a page could stand in.
-fn page(builder: wry::WebViewBuilder, window: &mut Window, cx: &mut App) -> Result<Entity<WebView>, String> {
+fn page(_name: SharedString, builder: wry::WebViewBuilder, window: &mut Window, cx: &mut App) -> Result<Entity<WebView>, String> {
     if cfg!(test) {
         return Err("There is no web view in a test.".into());
     }
     let builder = builder.with_devtools(false).with_incognito(true).with_clipboard(false).with_transparent(true).with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny).with_download_started_handler(|_, _| false);
     let view = WebView::build(builder, window, cx).map_err(|error| error.to_string())?;
     let _ = view.set_theme(if look(cx).dark { wry::Theme::Dark } else { wry::Theme::Light });
-    Ok(cx.new(|_| view))
+    let view = cx.new(|_| view);
+    #[cfg(all(feature = "driver", target_os = "macos"))]
+    super::probe::keep(_name, &view, cx);
+    Ok(view)
 }
 
 struct Visual {
@@ -168,14 +171,17 @@ impl Visual {
             let document = inert::framed(&inert::document(&self.html, Some(dark), images));
             // Only the page itself and the frame in it load; a link has nowhere to go.
             let loads = |url: String| url.starts_with("about:") || url.starts_with("data:text/html");
-            self.page = Some(page(wry::WebViewBuilder::new().with_html(document).with_javascript_disabled().with_navigation_handler(loads), window, cx));
+            self.page = Some(page(self.name().into(), wry::WebViewBuilder::new().with_html(document).with_javascript_disabled().with_navigation_handler(loads), window, cx));
         }
         self.page.clone()
     }
 
+    fn name(&self) -> &'static str {
+        if self.back.is_some() { "Mini preview" } else { "Agent frame" }
+    }
+
     fn body(&mut self, window: &mut Window, cx: &mut Context<Visual>) -> AnyElement {
-        let name = if self.back.is_some() { "Mini preview" } else { "Agent frame" };
-        let frame = div().id("frame").role(Role::Document).aria_label(name).min_h_0().w_full().flex_1();
+        let frame = div().id("frame").data("tag", "iframe").role(Role::Document).aria_label(self.name()).min_h_0().w_full().flex_1();
         match self.ready(window, cx) {
             None => frame.into_any_element(),
             Some(Ok(page)) => frame.child(page).into_any_element(),
@@ -454,7 +460,7 @@ impl AppFrame {
     fn begin(&mut self, id: u64, served: Served, url: String, token: String, window: &mut Window, cx: &mut Context<AppFrame>) -> Result<(), String> {
         let (posted, posts) = async_channel::bounded::<String>(512);
         let builder = wry::WebViewBuilder::new().with_url(url).with_ipc_handler(move |request| drop(posted.try_send(request.into_body())));
-        let view = page(builder, window, cx)?;
+        let view = page(self.title(), builder, window, cx)?;
         let release = (host::app(cx), host::caller(window, cx));
         let heard = cx.spawn_in(window, async move |this, cx| {
             // Its addresses are served for as long as the document runs.
@@ -486,6 +492,10 @@ impl AppFrame {
         self.phase = Phase::Running;
         self.learn(id, cx);
         Ok(())
+    }
+
+    fn title(&self) -> SharedString {
+        format!("{} app", self.app.server).into()
     }
 
     /// Asks the agent what the app's own tool is. The app may run while its thread's agent does not, and then goes
@@ -808,7 +818,7 @@ impl Render for AppFrame {
         let full = self.full && running;
         let body = match &self.run {
             Some(run) if running => {
-                let frame = div().id("app").role(Role::Document).aria_label(format!("{} app", self.app.server)).w_full().child(run.view.clone());
+                let frame = div().id("app").data("tag", "iframe").role(Role::Document).aria_label(self.title()).w_full().child(run.view.clone());
                 if full { frame.min_h_0().flex_1() } else { frame.h(px(self.height as f32)) }.into_any_element()
             }
             _ => self.notice(cx),
