@@ -12,7 +12,7 @@ export default {
         await page.mouse.move(700, 500);
         await page.mouse.wheel(0, 300);
       },
-      gpui: ["scroll 700 500 0 -300"],
+      gpui: ["move 700 500", "scroll 700 500 0 -300"],
     },
     end: {
       web: async (page) => {

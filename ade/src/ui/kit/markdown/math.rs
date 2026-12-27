@@ -13,7 +13,7 @@ use katex_native::{FONTS, Item, Layout, PathCommand};
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
 use crate::look::{look, radius};
-use crate::ui::kit::typeset::{above_and_below, baseline};
+use crate::ui::kit::typeset::{above_and_below, baseline, snapped};
 use crate::ui::kit::selectable;
 
 /// Marks a code span that holds TeX: the parser keeps a code span's text as it is.
@@ -173,13 +173,17 @@ fn paint(layout: &Layout, origin: Point<Pixels>, em: Pixels, color: Hsla, window
                 let run = TextRun { len: text.len(), font: face(font), color: own(color), background_color: None, underline: None, strikethrough: None };
                 let line = window.text_system().shape_line(text.clone().into(), size, &[run], None);
                 // A line is painted from its top, its baseline where its own ascent and descent put it.
-                let top = at(*x, *y) - point(px(0.), line.ascent);
+                // The engine cuts a glyph's place to a device pixel, so the baseline is a little under the one it is for.
+                let on = at(*x, *y);
+                let top = point(on.x, snapped(on.y, window) + px(0.02) - line.ascent);
                 let _ = line.paint(top, line.ascent + line.descent, gpui_kit::TextAlign::Left, None, window, cx);
             }
             Item::Rect { x, y, width, height, color } => {
-                // A rule is never thinner than a pixel, as `min-height: 1px` keeps it.
-                let extent = size(em * *width as f32, (em * *height as f32).max(px(1.)));
-                window.paint_quad(fill(Bounds::new(at(*x, *y), extent), own(color)));
+                // Blink cuts a border's width to whole device pixels, and never to none.
+                let scale = window.scale_factor();
+                let on = at(*x, *y);
+                let extent = size(em * *width as f32, px((f32::from(em) * *height as f32 * scale).floor().max(1.) / scale));
+                window.paint_quad(fill(Bounds::new(point(on.x, snapped(on.y, window)), extent), own(color)));
             }
             Item::Path { commands, clip, color } => {
                 let mut path = PathBuilder::fill();

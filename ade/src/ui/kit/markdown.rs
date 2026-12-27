@@ -712,12 +712,24 @@ fn marker(sign: Sign, face: &Type, color: Hsla) -> impl IntoElement {
                     let side = px(((two_thirds + 1.) / 2.).floor() / scale);
                     let origin = gpui_kit::point(left - px((two_thirds + 7.) / scale), top + px((3. * (ascent - two_thirds) / 2.).floor() / scale));
                     let dot = Bounds::new(origin, size(side, side));
-                    window.paint_quad(match depth {
-                        1 => gpui_kit::fill(dot, color).corner_radii(side / 2.),
-                        // Its line, one device pixel wide, runs along the mark's edge.
-                        2 => gpui_kit::quad(dot.dilate(px(0.5 / scale)), side, gpui_kit::transparent_black(), px(1. / scale), color, Default::default()),
-                        _ => gpui_kit::fill(dot, color),
-                    });
+                    match depth {
+                        1 => window.paint_quad(gpui_kit::fill(dot, color).corner_radii(side / 2.)),
+                        // Its line, one device pixel wide, runs along the mark's edge, between the pixels a quad could take.
+                        2 => {
+                            let mut ring = gpui_kit::PathBuilder::stroke(px(1. / scale));
+                            let (radius, middle) = (side / 2., dot.center().y);
+                            let ends = [dot.left(), dot.right()].map(|x| gpui_kit::point(x, middle));
+                            ring.move_to(ends[0]);
+                            for end in [ends[1], ends[0]] {
+                                ring.arc_to(gpui_kit::point(radius, radius), px(0.), false, true, end);
+                            }
+                            ring.close();
+                            if let Ok(ring) = ring.build() {
+                                window.paint_path(ring, color);
+                            }
+                        }
+                        _ => window.paint_quad(gpui_kit::fill(dot, color)),
+                    }
                 }
             }
         },

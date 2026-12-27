@@ -1,8 +1,12 @@
-import { DiffReview } from "@rokartur/ui/diff-review";
+import { DiffReviewBody, DiffReviewRoot, DiffReviewToolbar } from "@rokartur/ui/diff-review";
 import { comments, files } from "../diff-files";
 
+// Without the bar at the bottom, which the app does not show.
 export default () => (
   <div style={{ width: 1200, height: 860 }}>
-    <DiffReview files={files} view="split" defaultComments={comments} />
+    <DiffReviewRoot files={files} view="split" defaultComments={comments}>
+      <DiffReviewToolbar />
+      <DiffReviewBody />
+    </DiffReviewRoot>
   </div>
 );
