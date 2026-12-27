@@ -27,7 +27,7 @@ use crate::ui::diagnostics::pressure::{self, Local};
 use crate::ui::icons::icon;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::switch::Switch;
-use crate::ui::kit::tabular;
+use crate::ui::kit::{tabular, unseen};
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::nav::{self, Go, Page};
@@ -257,7 +257,7 @@ impl Render for Tasks {
             };
             let mark = div().flex().flex_none().h(px(16.)).items_center().text_color(mark).child(icon(glyph, 14.));
             let line = div().id(("step", index)).role(Role::ListItem).aria_label(format!("{label}: {}", entry.content));
-            line.flex().min_w_0().items_start().gap(px(8.)).px(px(10.)).py(px(4.)).child(mark).child(div().min_w_0().flex_1().text_color(words).child(entry.content.clone()))
+            line.relative().flex().min_w_0().items_start().gap(px(8.)).px(px(10.)).py(px(4.)).child(mark).child(unseen(format!("{label}: "))).child(div().min_w_0().flex_1().text_color(words).child(entry.content.clone()))
         };
         let shown: Vec<_> = if expanded { self.entries.iter().enumerate().map(|(index, entry)| step(index, entry)).collect() } else { now.map(|entry| step(0, entry)).into_iter().collect() };
         let nothing = (!expanded && now.is_none()).then(|| div().px(px(10.)).py(px(4.)).text_color(fade(muted, 0.7)).child("All done"));
