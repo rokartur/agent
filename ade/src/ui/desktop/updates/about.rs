@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ade_host::updates::{Channel, Status};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, AnyView, App, Context, Div, Entity, Role, SharedString, Subscription, Task, Window, div, px};
 
 use super::everything_dialog::open_update_everything;
 use super::{CHANNELS, Updates, channel_label, check, cli_line, run_cli, set_channel, status_line, switch_notice, updates};
@@ -32,8 +32,7 @@ struct About {
 }
 
 impl About {
-    fn new(cx: &mut Context<About>) -> About {
-        let states = updates(cx);
+    fn new(states: Entity<Updates>, cx: &mut Context<About>) -> About {
         let clock = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(30)).await;
@@ -198,7 +197,23 @@ impl Render for About {
 
 /// The section, for the About page of the settings.
 pub fn section(window: &mut Window, cx: &mut App) -> AnyElement {
-    window.use_keyed_state("about-updates", cx, |_, cx| About::new(cx)).into_any_element()
+    window
+        .use_keyed_state("about-updates", cx, |_, cx| {
+            let states = updates(cx);
+            About::new(states, cx)
+        })
+        .into_any_element()
+}
+
+/// The section with these states and this error, for the comparison with the web.
+pub fn sample(states: Updates, error: &'static str, cx: &mut App) -> AnyView {
+    let states = cx.new(|_| states);
+    cx.new(|cx| {
+        let mut about = About::new(states, cx);
+        about.error = error.into();
+        about
+    })
+    .into()
 }
 
 #[cfg(test)]
@@ -213,7 +228,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn the_section_says_how_the_app_and_the_cli_stand_and_asks_before_a_switch(cx: &mut TestAppContext) {
-        let (_stage, cx) = stage(cx, Vec::new(), |app, root| drop(app.manage(ade_host::updates::init(app, root, false))), |_, cx| Some(cx.new(About::new).into()));
+        let (_stage, cx) = stage(cx, Vec::new(), |app, root| drop(app.manage(ade_host::updates::init(app, root, false))), |_, cx| Some(cx.new(|cx| About::new(updates(cx), cx)).into()));
         let states = cx.update(|_, cx| updates(cx));
         until(cx, |cx| states.read_with(cx, |states, _| states.cli.is_some()));
         states.update(cx, |states, cx| {

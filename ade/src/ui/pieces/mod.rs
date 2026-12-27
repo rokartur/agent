@@ -9,6 +9,8 @@ mod code_viewer;
 mod combobox;
 mod command_palette;
 mod context_menu;
+mod desktop_about;
+mod desktop_dialogs;
 mod dialog;
 mod dropdown_menu;
 mod empty_state;
@@ -49,6 +51,8 @@ const PAGES: &[(&str, Page)] = &[
     ("combobox", combobox::page),
     ("command_palette", command_palette::page),
     ("context_menu", context_menu::page),
+    ("desktop_about", desktop_about::page),
+    ("desktop_dialogs", desktop_dialogs::page),
     ("dialog", dialog::page),
     ("dropdown_menu", dropdown_menu::page),
     ("empty_state", empty_state::page),

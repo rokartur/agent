@@ -12,7 +12,7 @@ use ade_host::providers::maintenance::provider_maintenance;
 use ade_host::updates::cli::CliStatus;
 use ade_host::updates::{self as app_updates, CliUpdate, Status, UpdateState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyWindowHandle, App, AsyncApp, Context, Div, Entity, Global, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, AnyWindowHandle, App, AsyncApp, Context, Div, Entity, Global, HighlightStyle, Role, SharedString, StyledText, Subscription, Task, Window, div, px};
 use serde_json::{Value, json};
 
 use super::everything::{self, APP_ITEM, Findings, Item, Kind, Plan, Progress, Progresses, ProviderRelease, Said, effects, is_asked, is_out_of_reach, plan, tally};
@@ -86,6 +86,17 @@ pub fn open_update_everything(cx: &mut App) {
             }
         });
     });
+}
+
+/// The window with this plan and how far it is, for its tests and the comparison with the web.
+pub fn sample(plan: Plan, phase: Phase, progress: Progresses, window: &mut Window, cx: &mut App) -> Entity<UpdateEverything> {
+    install(window, cx);
+    let view = cx.global::<Shared>().0.clone();
+    view.update(cx, |view, cx| {
+        (view.plan, view.phase, view.progress) = (plan, phase, progress);
+        view.show(window, cx);
+    });
+    view
 }
 
 /// Begins an update and follows its state until it has ended. An event from before the start, such as the end of an
@@ -406,7 +417,11 @@ impl UpdateEverything {
                 cx.notify();
             }));
         let rows = self.skipped.then(|| {
-            let rows = self.plan.skipped.iter().enumerate().map(|(at, each)| div().child(words(("skipped", at), format!("{}: {}", each.label, each.reason), cx)));
+            let rows = self.plan.skipped.iter().enumerate().map(|(at, each)| {
+                let bold = HighlightStyle { font_weight: Some(gpui_kit::FontWeight(500.)), ..HighlightStyle::default() };
+                let line = StyledText::new(format!("{}: {}", each.label, each.reason)).with_highlights([(0..each.label.len(), bold)]);
+                div().id(("skipped", at)).role(Role::ListItem).aria_label(format!("{}: {}", each.label, each.reason)).child(line)
+            });
             div().id("skipped-list").role(Role::List).aria_label(tr("Skipped", cx)).mt(px(4.)).flex().flex_col().gap(px(4.)).children(rows)
         });
         xs().text_color(muted).child(summary).children(rows)
@@ -650,17 +665,9 @@ mod tests {
     /// The dialog with `items` found for this computer.
     fn found(items: Vec<Item>, cx: &mut TestAppContext) -> (Stage, Entity<UpdateEverything>, &mut VisualTestContext) {
         let (stage, cx) = stage(cx, Vec::new(), |_, _| {}, |_, _| None);
-        let view = cx.update(|window, cx| {
-            install(window, cx);
-            let view = cx.global::<Shared>().0.clone();
-            view.update(cx, |view, cx| {
-                let machines = if items.is_empty() { Vec::new() } else { vec![Machine { id: "local".into(), label: "This computer".into(), items }] };
-                view.phase = Phase::Ready;
-                view.plan = Plan { machines, skipped: vec![Skipped { label: "studio".into(), reason: "Not connected.".into() }] };
-                view.show(window, cx);
-            });
-            view
-        });
+        let machines = if items.is_empty() { Vec::new() } else { vec![Machine { id: "local".into(), label: "This computer".into(), items }] };
+        let plan = Plan { machines, skipped: vec![Skipped { label: "studio".into(), reason: "Not connected.".into() }] };
+        let view = cx.update(|window, cx| sample(plan, Phase::Ready, Progresses::default(), window, cx));
         (stage, view, cx)
     }
 

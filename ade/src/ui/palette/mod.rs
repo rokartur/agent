@@ -565,31 +565,42 @@ fn item(entry: &Entry) -> Item {
     if matches!(entry.act, Act::List(_)) { item.opens() } else { item }
 }
 
+/// A chip: its words, whether it is pressed and what a click on it does.
+pub type Chip = (SharedString, bool, Box<dyn Fn(&mut Window, &mut App)>);
+
+/// The chips of one field in a line that wraps.
+pub fn chip_line(field: &'static str, chips: Vec<Chip>, cx: &App) -> AnyElement {
+    let look = look(cx);
+    let (muted, strong, secondary) = (look.surface_muted, look.foreground, look.text_secondary);
+    let chips = chips.into_iter().enumerate().map(|(at, (label, pressed, press))| {
+        text(base::Button::new((field, at)), 400, 12., 16.)
+            .aria_toggled(if pressed { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False })
+            .rounded(px(4.))
+            .px(px(8.))
+            .py(px(4.))
+            .text_color(if pressed { strong } else { secondary })
+            .when(pressed, |chip| chip.bg(muted))
+            .on_click(move |_, window, cx| press(window, cx))
+            .child(label)
+    });
+    div().id(field).role(Role::Group).aria_label(format!("Filter by {field}")).flex().flex_wrap().gap(px(4.)).px(px(12.)).py(px(4.)).children(chips).into_any_element()
+}
+
 fn filter_chips(palette: &Entity<Palette>, _: &mut Window, cx: &mut App) -> AnyElement {
     let this = palette.read(cx);
     let rows = this.rows(cx);
-    let look = look(cx);
-    let (muted, strong, secondary) = (look.surface_muted, look.foreground, look.text_secondary);
-    let groups = Field::ALL.map(|field| (field, chips(field, rows.values().copied(), &this.filters), this.filters.get(&field).map(|(value, _)| value.clone())));
-    let lines = groups.into_iter().filter(|(_, options, _)| !options.is_empty()).map(|(field, options, chosen)| {
-        let chips = options.into_iter().map(|(value, name)| {
-            let pressed = chosen.as_ref() == Some(&value);
-            let (palette, label) = (palette.downgrade(), name.clone());
-            text(base::Button::new(SharedString::from(format!("{}-{value}", field.name()))), 400, 12., 16.)
-                .aria_toggled(if pressed { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False })
-                .rounded(px(4.))
-                .px(px(8.))
-                .py(px(4.))
-                .text_color(if pressed { strong } else { secondary })
-                .when(pressed, |chip| chip.bg(muted))
-                .on_click(move |_, window, cx| {
-                    let _ = palette.update(cx, |palette, cx| palette.narrow(field, (value.clone(), name.clone()), window, cx));
-                })
-                .child(label)
+    let lines = Field::ALL.map(|field| {
+        let chosen = this.filters.get(&field).map(|(value, _)| value);
+        let chips = chips(field, rows.values().copied(), &this.filters).into_iter().map(|(value, name)| {
+            let (palette, pressed, label) = (palette.downgrade(), chosen == Some(&value), SharedString::from(name.clone()));
+            let press = move |window: &mut Window, cx: &mut App| {
+                let _ = palette.update(cx, |palette, cx| palette.narrow(field, (value.clone(), name.clone()), window, cx));
+            };
+            (label, pressed, Box::new(press) as Box<dyn Fn(&mut Window, &mut App)>)
         });
-        div().id(field.name()).role(Role::Group).aria_label(format!("Filter by {}", field.name())).flex().flex_wrap().gap(px(4.)).px(px(12.)).py(px(4.)).children(chips.collect::<Vec<_>>())
+        (field.name(), chips.collect::<Vec<Chip>>())
     });
-    div().children(lines.collect::<Vec<_>>()).into_any_element()
+    div().children(lines.into_iter().filter(|(_, chips)| !chips.is_empty()).map(|(field, chips)| chip_line(field, chips, cx))).into_any_element()
 }
 
 impl Render for Palette {

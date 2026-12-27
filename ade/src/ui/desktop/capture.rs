@@ -15,6 +15,7 @@ use crate::look::{look, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
+use crate::ui::kit::tabular;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -125,6 +126,22 @@ fn open(mode: Option<Mode>, copy: Copy, files: Files, window: &mut Window, cx: &
         .open(window, cx);
     view.update(cx, |capture, _| capture.dialog = Some(dialog));
     view
+}
+
+/// The dialog with what it would have found on this computer, for its tests and the comparison with the web. With
+/// `saving` it saves a recording, with false it still records.
+pub fn sample(mode: Option<Mode>, found: MediaSources, permissions: MediaPermissions, saving: Option<bool>, window: &mut Window, cx: &mut App) {
+    let copy = if mode.is_some() { WINDOW } else { recording_copy(false) };
+    open(mode, copy, Rc::new(|_, _, _, _| ()), window, cx).update(cx, |capture, cx| {
+        capture.sources = Sources { listed: Some(Ok(found)), permissions: Some(permissions) };
+        let info = RecordingInfo { id: "sample".into(), name: "Notes".into(), limit_seconds: 180 };
+        capture.doing = match saving {
+            None => Doing::Choosing,
+            Some(true) => Doing::Saving { info, elapsed: 65 },
+            Some(false) => Doing::Recording { info, since: cx.background_executor().now() - Duration::from_secs(65), _ticks: Task::ready(()) },
+        };
+        cx.notify();
+    });
 }
 
 impl Capture {
@@ -339,7 +356,7 @@ fn recording_face(name: &str, elapsed: u64, limit: u64, saving: bool, dialog: &H
         .child(icon("circle-dot", 16.).text_color(rgb(0xef4444)))
         .child(div().id("state").role(Role::Status).flex_none().child(if saving { "Saving the recording…" } else { "Recording…" }))
         .child(div().min_w_0().truncate().text_color(muted).child(name))
-        .child(div().ml_auto().flex_none().text_color(muted).child(format!("{} / {}", duration(elapsed.min(limit)), duration(limit))));
+        .child(div().ml_auto().flex_none().text_color(muted).font_features(tabular()).child(format!("{} / {}", duration(elapsed.min(limit)), duration(limit))));
     let buttons = div()
         .flex()
         .justify_end()
