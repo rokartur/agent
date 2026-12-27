@@ -45,6 +45,8 @@ mod remote;
 pub mod review;
 mod rows;
 mod tab;
+#[cfg(test)]
+mod tests;
 mod text;
 mod view;
 mod watch;

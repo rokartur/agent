@@ -261,7 +261,7 @@ impl FileEditor {
         self.open = Some(Open { editor, saved: text, crlf, dirty: restore, blocked: restore, draft, revision, turn: Arc::default(), _hears: [typed, moved] });
     }
 
-    fn contents(&self, cx: &App) -> String {
+    pub(super) fn contents(&self, cx: &App) -> String {
         let Some(open) = &self.open else { return String::new() };
         let text = open.editor.read(cx).value();
         if open.crlf { text.replace('\n', "\r\n") } else { text.to_string() }

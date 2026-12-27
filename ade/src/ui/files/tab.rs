@@ -251,6 +251,14 @@ impl Files {
         self.place.as_ref().is_some_and(|place| place.host.is_some())
     }
 
+    #[cfg(test)]
+    pub fn text(&self, cx: &App) -> String {
+        match &self.opened {
+            Some(Opened { content: Content::Editor(editor, _), .. }) => editor.read(cx).contents(cx),
+            _ => String::new(),
+        }
+    }
+
     fn shown_file(&self) -> Option<&OpenFile> {
         self.opened.as_ref().map(|opened| &opened.file).or(self.remote.as_ref().map(|(file, ..)| file))
     }
@@ -332,7 +340,7 @@ impl Files {
         cx.notify();
     }
 
-    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Files>) {
+    pub(super) fn refresh(&mut self, window: &mut Window, cx: &mut Context<Files>) {
         self.list(window, cx);
         self.changed(window, cx);
     }
