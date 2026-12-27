@@ -71,6 +71,8 @@ use std::{
 use uuid::Uuid;
 
 pub(crate) mod a11y;
+mod inspected;
+pub use inspected::InspectedNode;
 mod native_view;
 mod prompts;
 
@@ -1649,6 +1651,8 @@ pub struct Window {
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
     pub(crate) refreshing: bool,
+    /// Agent's change: see `inspected.rs`.
+    pub(crate) inspection: inspected::Inspection,
     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
     pub(crate) focus: Option<FocusId>,
     focus_enabled: bool,
@@ -2860,6 +2864,7 @@ impl Window {
             long_press_timer: None,
             long_press_capture: None,
             refreshing: false,
+            inspection: Default::default(),
             activation_observers: SingleSubscriberSet::new(),
             focus: None,
             focus_enabled: true,
@@ -4582,6 +4587,7 @@ impl Window {
         if self.a11y.is_active() {
             self.a11y.begin_frame();
         }
+        self.inspection_begins();
 
         let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
         let root_size = {
@@ -5193,8 +5199,10 @@ impl Window {
         self.invalidator.debug_assert_prepaint();
         let index = self.prepaint_index();
         let a11y = crate::fast::a11y::checkpoint(self);
+        let inspected = self.inspection_index();
         let result = f(self);
         if result.is_err() {
+            self.inspection_returns(inspected);
             crate::fast::a11y::rollback(self, a11y, index.fast_a11y_index);
             self.next_frame.hitboxes.truncate(index.hitboxes_index);
             self.next_frame

@@ -4,6 +4,8 @@
 #![allow(dead_code, unused_imports)]
 
 mod a11y;
+#[cfg(feature = "driver")]
+mod e2e;
 mod highlight;
 mod host;
 mod i18n;
@@ -141,6 +143,8 @@ fn start(host: &shell::AppHandle, root: &std::path::Path, store: Store, args: &[
     i18n::install(language, cx);
     i18n::tell_host(cx);
     live::install(cx);
+    #[cfg(feature = "driver")]
+    e2e::listen(cx);
     host::set_menu(cx);
     // The login item starts Agent for its work alone; the Dock or a second launch shows the window.
     open_main(!args.iter().any(|arg| arg == ade_host::background::stay::FLAG), cx);
