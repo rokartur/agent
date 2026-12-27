@@ -1,7 +1,7 @@
 //! The appearance page in the settings: what is tried on, kept, undone, edited and brought in.
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{ElementId, Entity, TestAppContext, VisualTestContext, size};
+use gpui_kit::{ElementId, Entity, TestAppContext, VisualTestContext, px, size};
 
 use super::*;
 use crate::ui::settings::SettingsPage;
