@@ -171,6 +171,12 @@ export class Node {
     return this.raw.description ?? (box?.description || box?.data?.description);
   }
 
+  /** The words of an empty field, which the page's field kept while it had a text. */
+  get placeholder(): string | undefined {
+    // One that wraps is told with the ends of its lines.
+    return (this.raw.placeholder ?? (this.fieldBox?.data?.placeholder || undefined))?.replaceAll("\n", " ");
+  }
+
   /** What a field holds: the value of a choice, which is not what it shows, or its text. */
   get value(): string {
     // A hidden field keeps its value from a screen reader; its box tells it to the tests.
@@ -253,8 +259,7 @@ export class Node {
       case "aria-keyshortcuts":
         return text(raw.shortcut);
       case "placeholder":
-        // One that wraps is told with the ends of its lines.
-        return raw.placeholder?.replaceAll("\n", " ") ?? null;
+        return this.placeholder ?? null;
       case "type":
         return raw.role === "PasswordInput" ? "password" : this.role === "textbox" ? "text" : null;
       case "readonly":

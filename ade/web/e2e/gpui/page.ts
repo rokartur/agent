@@ -342,7 +342,7 @@ abstract class Queries {
     return this.from(
       (scope) =>
         [...scope.within()].filter(
-          (node) => node.raw.placeholder !== undefined && matches(node.raw.placeholder, text, options.exact),
+          (node) => node.placeholder !== undefined && matches(node.placeholder, text, options.exact),
         ),
       `getByPlaceholder(${String(text)})`,
     );
