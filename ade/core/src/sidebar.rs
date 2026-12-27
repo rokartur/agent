@@ -66,7 +66,7 @@ pub const STATUSES: &[(&str, &[Status])] = &[
 ];
 
 /// How the page asks for the list: its toggles, chips, search and folds.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(default)]
 pub struct View {

@@ -59,6 +59,26 @@ filters, and `opacity` fades each shape alone instead of the group. Where the we
 mix the color it ends up as (see the disabled primary button). For the scale use the fade alone. `ade/vendor` holds our
 copy of the engine: do not change it; say in your report what you needed from it.
 
+## How the areas meet
+
+Every folder of `src/ui/` already exists with the names other areas call, as placeholders that say "not ported yet".
+Port into the folder and keep those names and arguments; when one cannot work as it is, change it, its callers, and say
+so in the report.
+
+- `ui::nav::go(Go::…, window, cx)` asks the window for anything that changes what it shows: a session, a tab, a page, a
+  file, text for a composer. `nav::shown(window, cx)` is what it shows now, to read and observe. Never keep a handle to
+  the workspace.
+- A tab is a view with `ui::tabs::TabContent`: `status()` for its title and marks, `ask()` for what the window wants of
+  it, `show()` when it comes to the front or goes. Its `Focusable` handle is the field that takes the keyboard.
+- A dialog opens by its area's function from anywhere (`projects::add(window, cx)`), through `kit::dialog`.
+- `ui::data` has the answers several areas share, with their keys; `query::invalidate(data::SESSIONS, cx)` asks again.
+  `data::start` starts a session. An answer only one area needs stays in that area.
+- `ui::drafts::Writer` keeps text that is typed and not sent; `drafts::flush` runs before a quit, a restart and a move
+  to another window.
+- `ui::keys::Command` is a command of the keymap by its id; `keys::hint(id, cx)` is the key a tooltip or menu shows. A
+  view says where the keyboard is with `.key_context(…)`: `Terminal`, `Editor`, `Browser`, `Diff`, `Preview`, `Composer`,
+  `Thread`, `Menu`, the names `keys-context.ts` reads from the page.
+
 ## Comparing with the web
 
 A *piece* shows one component alone in both interfaces: `web/look/pieces/<name>.tsx` with the real web component and

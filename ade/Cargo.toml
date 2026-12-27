@@ -33,6 +33,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.23"
 async-channel = "2"
+async-lock = "3"
 syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }
 notify = "9"
 # The kit's own strings use it, so one set_locale switches both.

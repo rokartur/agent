@@ -1,5 +1,8 @@
 //! Agent's desktop app: the window over `ade-host`.
 
+// Goes with the last area that is not ported: until then much of what the areas share has no user yet.
+#![allow(dead_code, unused_imports)]
+
 mod a11y;
 mod highlight;
 mod host;
