@@ -855,7 +855,7 @@ impl Render for FileEditor {
                 .flex_col()
                 .size_full()
                 .bg(look.surface)
-                .child(div().w_full().h(px(high)).min_h_0().flex_shrink().child(text))
+                .child(div().w_full().h(px(high)).min_h_0().flex_shrink(1.).child(text))
                 .child(div().flex_none().w_full().child(open.finder.clone()))
         });
         let (matches, matched) = self.open.as_ref().map(|open| open.finder.read(cx).found(cx)).unwrap_or_default();
