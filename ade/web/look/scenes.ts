@@ -150,6 +150,7 @@ export const SCENES: Record<string, Scene> = {
   settings_mcp: settingsPage("MCP servers"),
   settings_archive: settingsPage("Archive"),
   settings_threads: settingsPage("Threads"),
+  settings_projects: settingsPage("Projects"),
   settings_wake: settingsPage("Wake"),
   settings_worktree: settingsPage("Worktree"),
   settings_environment: settingsPage("Environment"),
