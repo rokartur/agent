@@ -87,16 +87,3 @@ pub fn workspace_controls(session: &SessionInfo, window: &mut Window, cx: &mut A
 pub fn run_defaults(session: String, actions: Vec<String>, window: &mut Window, cx: &mut App) {
     ask(&session, &actions, window, cx);
 }
-
-/// "Managed by <organization>." where the managed policy locks a setting.
-// shortcut: without its link to the support page; `settings::policy::managed_by` takes its place once that area is in.
-fn managed_by(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    let policy = window.use_keyed_state("managed", cx, |_, cx| {
-        let held = crate::query::blocking("managed-policy", |app| Ok(ade_host::settings::managed_policy(app.state())), cx);
-        let watching = crate::query::watch(&held, cx);
-        (held, watching)
-    });
-    let owner = policy.read(cx).0.data(cx)?.as_ref().as_ref()?.owner.clone();
-    let words = crate::i18n::tr_with("Managed by {organization}.", &[("organization", &owner)], cx);
-    Some(gpui_kit::div().text_color(crate::look::look(cx).text_secondary).child(words).into_any_element())
-}

@@ -299,7 +299,6 @@ pub fn closing(app: &AppHandle) -> Leave {
 /// The user quits from the menu, the keyboard or the system.
 pub fn quitting(app: &AppHandle) -> Leave {
     if !window::working(app.state()) {
-        window::exiting();
         return Leave::Now;
     }
     // Hidden in the background it would ask where nobody looks.

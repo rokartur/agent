@@ -456,7 +456,7 @@ impl Workspace {
             .child(div().flex_1().child(said.clone()));
         let quits = matches!(issue, Issue::Quit(_));
         let retry = Button::new("retry").size_of(Size::Sm).variant(Variant::Secondary).child(tr("Retry", cx)).on_click(cx.listener(move |workspace, _, window, cx| match &issue {
-            Issue::Quit(_) => workspace.save_and_quit(cx),
+            Issue::Quit(_) => workspace.quit.update(cx, |quit, cx| quit.leave(cx)),
             Issue::Pop(tab, _) => workspace.detach(tab.clone(), window, cx),
             Issue::Layout(_) => workspace.save_now(cx),
         }));

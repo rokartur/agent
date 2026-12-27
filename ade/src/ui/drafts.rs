@@ -34,6 +34,11 @@ pub fn flush(cx: &mut App) -> Task<Result<(), String>> {
     })
 }
 
+/// Whether something is not saved yet.
+pub fn pending(cx: &App) -> bool {
+    cx.try_global::<Pending>().is_some_and(|pending| !pending.0.is_empty())
+}
+
 /// Keeps `flush` for the next one of all drafts, until `release` with the same `id`: for a draft with its own way to be
 /// saved.
 pub fn hold(id: EntityId, flush: impl Fn(&mut App) -> Task<Result<(), String>> + 'static, cx: &mut App) {
