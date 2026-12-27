@@ -11,6 +11,8 @@ mod model;
 mod parts;
 mod recorded;
 mod request;
+#[cfg(test)]
+mod tests;
 mod view;
 pub mod voice;
 

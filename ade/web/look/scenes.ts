@@ -5,6 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { seedIndex, seedSession } from "../e2e/app";
+import { REVIEW } from "./review-scenes";
 
 export type Scene = {
   seed: (home: string) => void;
@@ -13,6 +14,8 @@ export type Scene = {
   size?: [width: number, height: number];
   /** What `localStorage` holds before the interface reads it. */
   storage?: Record<string, string>;
+  /** What the app finds in its environment. */
+  env?: (home: string) => Record<string, string>;
 };
 
 const NOW = 1_800_000_000_000;
@@ -110,4 +113,5 @@ export const SCENES: Record<string, Scene> = {
   title: at("click 440 26 count=2"),
   narrow: { ...at(), size: [640, 700] },
   sheet: { ...at(), size: [900, 700] },
+  ...REVIEW,
 };
