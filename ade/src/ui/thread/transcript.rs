@@ -604,6 +604,10 @@ impl Transcript {
     /// Shows `text` under the last row; it goes with the next prompt.
     pub fn say(&mut self, command: SharedString, text: SharedString, cx: &mut Context<Transcript>) {
         let prompt = self.last_prompt(cx);
+        // Another command's output comes folded.
+        if self.command.as_ref().is_some_and(|before| before.command != command) {
+            self.open.remove(&(i64::MIN, None));
+        }
         self.command = Some(CommandText { command, text, prompt });
         self.remeasure_end();
         cx.notify();
