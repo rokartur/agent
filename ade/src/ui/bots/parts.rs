@@ -32,7 +32,13 @@ pub struct Ctx {
 
 impl Ctx {
     pub fn new<V: 'static>(cx: &mut Context<V>) -> Ctx {
-        let (bots, acts) = (bots(cx), cx.new(|_| Acts::default()));
+        let acts = cx.new(|_| Acts::default());
+        Ctx::sharing(&acts, cx)
+    }
+
+    /// For a part of a page: its changes are said on the page.
+    pub fn sharing<V: 'static>(acts: &Entity<Acts>, cx: &mut Context<V>) -> Ctx {
+        let (bots, acts) = (bots(cx), acts.clone());
         let _changes = [query::watch(&bots, cx), cx.observe(&acts, |_, _, cx| cx.notify())];
         Ctx { bots, acts, _changes }
     }

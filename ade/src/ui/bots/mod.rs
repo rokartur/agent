@@ -17,7 +17,6 @@ mod parts;
 pub mod prefs;
 mod room;
 mod session;
-mod settings;
 mod state;
 mod templates;
 #[cfg(test)]
@@ -26,8 +25,8 @@ mod tests;
 use ade_core::bots::{Access, Bot, Job, Kind, Memory};
 
 pub use page::BotsPage;
-pub use session::{Asking, answers, bots_to_ask, forge_bots, give_session, session_bot};
-pub use settings::settings;
+pub use panel::{Listed, figure, in_projects, landing_project, lands_in_project, miniatures, news, panel, row, taker, view};
+pub use session::{Asking, answers, bots_to_ask, give, on_item, session_bot};
 pub use state::{BOTS, bots, change, shown};
 
 /// A bot before its form is filled in.

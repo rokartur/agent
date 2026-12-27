@@ -359,7 +359,7 @@ fn day_name(day: civil::Date, cx: &App) -> String {
 }
 
 /// The language the interface writes its times in.
-fn tag(cx: &App) -> String {
+pub fn tag(cx: &App) -> String {
     cx.try_global::<crate::i18n::Language>().map_or("en".to_string(), |language| language.formats.clone())
 }
 

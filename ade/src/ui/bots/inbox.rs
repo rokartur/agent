@@ -504,7 +504,7 @@ impl WorkPage {
             .child(heading(title.to_string()))
             .when(!entry.why.is_empty(), |card| card.child(quiet(entry.why.clone(), cx)))
             .child(quiet(facts.join(" · "), cx))
-            .when(entry.job.is_some() && all > 0, |card| card.child(progress(id("parts"), done, all, cx)))
+            .when(entry.job.is_some() && all > 0, |card| card.child(progress(id("parts"), "Parts that ended", done, all, cx)))
             .children(links_line(links, cx))
             .child(footer);
         card.into_any_element()
@@ -512,13 +512,13 @@ impl WorkPage {
 }
 
 /// `<progress>`, 4 px high.
-fn progress(id: SharedString, done: usize, all: usize, cx: &App) -> impl IntoElement {
+pub fn progress(id: SharedString, name: &'static str, done: usize, all: usize, cx: &App) -> impl IntoElement {
     let look = look(cx);
     let part = done as f32 / all.max(1) as f32;
     div()
         .id(id)
         .role(Role::ProgressIndicator)
-        .aria_label("Parts that ended")
+        .aria_label(name)
         .h(px(4.))
         .w_full()
         .rounded(radius::SM)

@@ -871,6 +871,14 @@ impl Workspace {
         {
             return view.update(cx, |settings, cx| settings.reveal(at, window, cx));
         }
+        if let (Page::Bots(place), Some(open)) = (&page, &mut self.page)
+            && let (Page::Bots(_), Ok(view)) = (&open.page, open.view.clone().downcast::<bots::BotsPage>())
+        {
+            let place = place.clone();
+            open.page = page;
+            view.update(cx, |bots, cx| bots.reveal(place, window, cx));
+            return cx.notify();
+        }
         macro_rules! view {
             ($new:expr) => {{
                 let view = cx.new($new);
