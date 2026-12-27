@@ -35,7 +35,7 @@ fn form() -> gpui_kit::Div {
 }
 
 /// Each access with what it allows, and what every access keeps from an agent.
-fn access_picker(id: &'static str, legend: impl Into<SharedString>, value: Access, busy: bool, change: impl Fn(Access, &mut App) + 'static, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
+fn access_picker(id: &'static str, legend: impl Into<SharedString>, value: Access, busy: bool, change: impl Fn(Access, &mut App) + 'static, window: &mut Window, cx: &mut App) -> gpui_kit::Div {
     let (legend, look, change) = (legend.into(), look(cx).tokens.clone(), Rc::new(change));
     let count = Access::ALL.len();
     let options = Access::ALL.into_iter().enumerate().map(|(index, access)| {

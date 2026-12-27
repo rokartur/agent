@@ -158,7 +158,7 @@ impl Handoff {
         let mut flow = Flow::new(Props {
             scratch: self.surface == Surface::Dialog && is_scratch(&self.session.project),
             capable,
-            owner: !self.detached && !self.session.private,
+            owner: !self.detached && self.session.private != Some(true),
             transfer: self.session.transfer.clone(),
             surface: self.surface,
         });
@@ -238,7 +238,7 @@ impl Handoff {
     }
 
     fn allowed(&self) -> bool {
-        self.support == Support::Known(true) && !self.session.private
+        self.support == Support::Known(true) && self.session.private != Some(true)
     }
 
     fn button(&self, id: &'static str, label: impl Into<SharedString>, press: impl Fn(&mut Flow) -> Option<Command> + 'static, cx: &mut Context<Handoff>) -> Button {

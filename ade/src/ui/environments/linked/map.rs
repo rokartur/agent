@@ -11,7 +11,7 @@ use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PinchEvent, Pixels,
-    Point, Role, ScrollDelta, ScrollWheelEvent, Stateful, Subscription, Window, base, canvas, div, fill, point, px, size,
+    Point, Role, ScrollDelta, ScrollEvent, Stateful, Subscription, Window, base, canvas, div, fill, point, px, size,
 };
 
 use super::layout::{Edge, Kind, LOCAL, Node, Place, in_rectangle, map_of, matches, next};
@@ -344,12 +344,13 @@ impl LinkedMap {
             .overflow_hidden()
             .map(|frame| if self.drag.is_some() { frame.cursor_grabbing() } else { frame.cursor_grab() })
             .on_mouse_down(MouseButton::Left, cx.listener(|this, event, _, cx| this.press(event, cx)))
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 // Plain scrolling stays the page's.
                 if event.modifiers.control || event.modifiers.platform {
                     let by = match event.delta {
                         ScrollDelta::Pixels(delta) => f32::from(delta.y),
                         ScrollDelta::Lines(delta) => delta.y * 40.,
+                        ScrollDelta::Pages(delta) => delta.y * HEIGHT,
                     };
                     this.zoom((by / 300.).exp(), Some(event.position), cx);
                     cx.stop_propagation();
