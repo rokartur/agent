@@ -25,7 +25,7 @@ const AUTO_SETTLE_FILE: &str = "sidebar-auto-settle-since.json";
 /// The first line of a draft the row shows, in characters.
 const PREVIEW: usize = 200;
 
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 pub struct ViewsState {
     /// The device's `sidebar` object, unknown keys too.
     pub prefs: Value,
@@ -34,7 +34,7 @@ pub struct ViewsState {
     pub scratch: String,
 }
 
-#[derive(Debug, Serialize, PartialEq, specta::Type)]
+#[derive(Clone, Debug, Serialize, PartialEq, specta::Type)]
 pub struct SessionView {
     pub id: String,
     pub updated: u64,

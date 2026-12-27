@@ -111,10 +111,9 @@ function setUp(fakes: Partial<Record<Fake, string>>, home = newHome()) {
   return { home, dir, env, read, lines, opened };
 }
 
-const route = (page: Page) => page.evaluate(() => location.hash);
+/** Which of the two the window shows: the welcome page takes the workspace's place. */
+const route = async (page: Page) => ((await welcome(page).count()) ? "#/welcome" : "#/");
 async function expectHome(page: Page) {
-  // A fresh CEF location has no fragment until TanStack navigates. Check the
-  // actual landing surface, including completion of the asynchronous gate.
   await expect(page.getByRole("button", { name: "Start without a project" })).toBeVisible({ timeout: 20_000 });
   expect(await route(page)).toMatch(/^(?:#\/)?$/);
 }
@@ -392,7 +391,7 @@ test("WIN-36, WIN-37, WIN-38: Settings' import finds recent repositories, skips 
   for (const id of ids) expect(importedFrom(fake.home, id).size).toBe(1);
   const project = readIndex(fake.home).filter((record) => record.kind === "project");
   expect(project.map((record) => record.path)).toContain(repo);
-  await expect(app.page.locator(".add-project-toasts")).toContainText("Imported 3 threads");
+  await expect(app.page.getByText("Imported 3 threads")).toBeVisible();
 
   // Once added, the project is not picked again by itself; picking it imports nothing twice.
   await show(app.page, "/welcome?review=1");

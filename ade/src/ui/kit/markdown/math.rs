@@ -13,7 +13,7 @@ use katex_native::{FONTS, Item, Layout, PathCommand};
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
 use crate::look::{look, radius};
-use crate::ui::kit::typeset::{above_and_below, baseline};
+use crate::ui::kit::typeset::{above_and_below, baseline, snapped};
 use crate::ui::kit::selectable;
 
 /// Marks a code span that holds TeX: the parser keeps a code span's text as it is.
@@ -173,13 +173,17 @@ fn paint(layout: &Layout, origin: Point<Pixels>, em: Pixels, color: Hsla, window
                 let run = TextRun { len: text.len(), font: face(font), color: own(color), background_color: None, underline: None, strikethrough: None };
                 let line = window.text_system().shape_line(text.clone().into(), size, &[run], None);
                 // A line is painted from its top, its baseline where its own ascent and descent put it.
-                let top = at(*x, *y) - point(px(0.), line.ascent);
+                // The engine cuts a glyph's place to a device pixel, so the baseline is a little under the one it is for.
+                let on = at(*x, *y);
+                let top = point(on.x, snapped(on.y, window) + px(0.02) - line.ascent);
                 let _ = line.paint(top, line.ascent + line.descent, gpui_kit::TextAlign::Left, None, window, cx);
             }
             Item::Rect { x, y, width, height, color } => {
-                // A rule is never thinner than a pixel, as `min-height: 1px` keeps it.
-                let extent = size(em * *width as f32, (em * *height as f32).max(px(1.)));
-                window.paint_quad(fill(Bounds::new(at(*x, *y), extent), own(color)));
+                // Blink cuts a border's width to whole device pixels, and never to none.
+                let scale = window.scale_factor();
+                let on = at(*x, *y);
+                let extent = size(em * *width as f32, px((f32::from(em) * *height as f32 * scale).floor().max(1.) / scale));
+                window.paint_quad(fill(Bounds::new(point(on.x, snapped(on.y, window)), extent), own(color)));
             }
             Item::Path { commands, clip, color } => {
                 let mut path = PathBuilder::fill();
@@ -193,7 +197,7 @@ fn paint(layout: &Layout, origin: Point<Pixels>, em: Pixels, color: Hsla, window
                 }
                 let mask = Bounds::new(at(clip.x, clip.y), size(em * clip.width as f32, em * clip.height as f32));
                 if let Ok(path) = path.build() {
-                    window.with_content_mask(Some(gpui_kit::ContentMask { bounds: mask, ..Default::default() }), |window| window.paint_path(path, own(color)));
+                    window.with_content_mask(Some(gpui_kit::ContentMask { bounds: mask }), |window| window.paint_path(path, own(color)));
                 }
             }
             Item::Line { from, to, thickness, color } => {
@@ -209,18 +213,24 @@ fn paint(layout: &Layout, origin: Point<Pixels>, em: Pixels, color: Hsla, window
     }
 }
 
+/// What stands over a formula in a line, which is painted, for those who do not see it.
+pub fn spoken(index: usize, formula: &Formula, size: Size<Pixels>) -> gpui_kit::AnyElement {
+    let drawn = div().data("class", "katex-html").size_full();
+    div().id(("formula", index)).data("tex", &formula.tex).role(gpui_kit::Role::Math).aria_label(formula.tex.clone()).w(size.width).h(size.height).child(drawn).into_any_element()
+}
+
 /// Display math on its own lines, in its frame; one wider than the frame scrolls.
 pub fn display(id: impl Into<gpui_kit::ElementId>, formula: &Formula, text: Pixels, window: &Window, cx: &App) -> gpui_kit::AnyElement {
     let look = look(cx);
     let frame = div().rounded(radius::LG).bg(look.surface_muted).px(px(12.)).py(px(8.)).text_color(look.foreground);
     if !formula.set() {
         let face = super::flow::Type { font: look.mono.clone(), size: text * 0.9, line: text * 0.9 * 1.6, ..super::flow::Type::plain(cx) };
-        return frame.child(super::flow::flow("tex", super::flow::Content::plain(&formula.tex), face, "\n\n")).into_any_element();
+        return frame.id(id).data("tex", &formula.tex).data("display", "").role(gpui_kit::Role::Math).aria_label(formula.tex.clone()).child(super::flow::flow("tex", super::flow::Content::plain(&formula.tex), face, "\n\n")).into_any_element();
     }
     let (up, down) = formula.extent(text, window);
     let (own, color, width) = (formula.clone(), look.foreground, formula.width(text));
     let selection = look.selection;
-    let line = div().h(up + down).w(width).flex_none().mx_auto().child(
+    let line = div().data("class", "katex-display katex-html").h(up + down).w(width).flex_none().mx_auto().child(
         canvas(
             move |bounds, _, _| (own, bounds),
             move |_, (formula, bounds), window, cx| formula.paint(bounds.origin + point(px(0.), up), text, color, window, cx),
@@ -229,7 +239,7 @@ pub fn display(id: impl Into<gpui_kit::ElementId>, formula: &Formula, text: Pixe
     );
     let line = selectable::whole(formula.copied(), "\n\n", selection, line);
     // The web sets it as a paragraph with KaTeX's margin of one em over and under it.
-    frame.id(id).overflow_x_scroll().py(px(8.) + text * 0.9).flex().child(line).role(gpui_kit::Role::Math).aria_label(formula.tex.clone()).into_any_element()
+    frame.id(id).data("tex", &formula.tex).data("display", "").overflow_x_scroll().py(px(8.) + text * 0.9).flex().child(line).role(gpui_kit::Role::Math).aria_label(formula.tex.clone()).into_any_element()
 }
 
 /// KaTeX's faces all claim to be regular and upright, so each is a family of its own here. CoreText takes "Bold" and

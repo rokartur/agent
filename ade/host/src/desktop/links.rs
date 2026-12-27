@@ -37,7 +37,7 @@ fn file_url(argument: &str) -> Option<String> {
 }
 
 /// Sorts a launch's arguments: links, folders (relative ones against the launch's `cwd`), and flags such as
-/// `--remote-debugging-port=`, which are the launch's own. A URL of another scheme is nothing this app opens.
+/// `--harness`, which are the launch's own. A URL of another scheme is nothing this app opens.
 pub fn asked(arguments: &[String], cwd: &Path) -> Asked {
     let mut asked = Asked::default();
     for argument in arguments {
@@ -81,7 +81,7 @@ mod tests {
         let (cwd, absolute, joined) = if cfg!(windows) { (r"C:\home\me", r"D:\work\app", r"C:\home\me\project") } else { ("/home/me", "/work/app", "/home/me/project") };
         let cwd = Path::new(cwd);
         let arguments =
-            ["--remote-debugging-port=9333", "agent://new?prompt=fix+it", "AGENT://thread/7", "agent:pair?x=1", "project", "", "https://example.com/x", "ssh://example.com/x", "-psn_0_1", absolute]
+            ["--harness", "agent://new?prompt=fix+it", "AGENT://thread/7", "agent:pair?x=1", "project", "", "https://example.com/x", "ssh://example.com/x", "-psn_0_1", absolute]
                 .map(String::from);
         let asked = asked(&arguments, cwd);
         assert_eq!(asked.links, ["agent://new?prompt=fix+it", "AGENT://thread/7", "agent:pair?x=1", "https://example.com/x"]);

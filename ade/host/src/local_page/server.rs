@@ -29,6 +29,8 @@ pub enum Content {
     Folder { root: PathBuf },
     /// One HTML document, as an MCP App's frame loads it, with its policy header.
     Document { body: Arc<[u8]>, policy: String },
+    /// A page of Agent's own around such a frame, which only a web view of a window loads.
+    Page { body: Arc<[u8]>, policy: String },
 }
 
 /// What a window registered: the content and who may release it.
@@ -102,7 +104,7 @@ impl Server {
     pub fn folder(&self, id: &str) -> Option<PathBuf> {
         match &self.routes.lock().unwrap().get(id)?.content {
             Content::Folder { root } => Some(root.clone()),
-            Content::Document { .. } => None,
+            Content::Document { .. } | Content::Page { .. } => None,
         }
     }
 }
@@ -279,7 +281,8 @@ fn respond(request: &Request, port: u16, routes: &Mutex<HashMap<String, Route>>)
 
 /// What the route a request names holds, copied out so no lock is held while a file is read.
 enum Found {
-    Document(Arc<[u8]>, String),
+    /// The body, its policy and what may load it.
+    Document(Arc<[u8]>, String, &'static str),
     Folder(PathBuf),
 }
 
@@ -300,17 +303,19 @@ fn route(request: &Request, port: u16, routes: &Mutex<HashMap<String, Route>>) -
     let Some(rest) = path.strip_prefix('/') else { return Response::status(400) };
     let (id, rest) = rest.split_once('/').map_or((rest, None), |(id, rest)| (id, Some(rest)));
     let found = match routes.lock().unwrap().get(id).map(|route| &route.content) {
-        Some(Content::Document { body, policy }) => Found::Document(body.clone(), policy.clone()),
+        Some(Content::Document { body, policy }) => Found::Document(body.clone(), policy.clone(), "iframe"),
+        Some(Content::Page { body, policy }) => Found::Document(body.clone(), policy.clone(), "document"),
         Some(Content::Folder { root }) => Found::Folder(root.clone()),
         None => return Response::status(404),
     };
     match found {
-        Found::Document(body, policy) => {
+        Found::Document(body, policy, place) => {
             if rest.is_some_and(|rest| !rest.is_empty()) {
                 return Response::status(404);
             }
-            // Only a frame gets the document, with the proof in it; a fetch or a top-level load does not.
-            if request.header("sec-fetch-dest") != Some("iframe") {
+            // Only a frame gets the document, with the proof in it; a fetch or a top-level load does not, and the page
+            // around it goes to no frame.
+            if request.header("sec-fetch-dest") != Some(place) {
                 return Response::status(403);
             }
             secure(Response { status: 200, headers: Vec::new(), body: Body::Bytes(body) }).with("Content-Type", "text/html; charset=utf-8").with("Content-Security-Policy", policy)

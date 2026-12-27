@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, ContentMask, CursorStyle, Element, ElementId, Font, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ShapedLine, SharedString, Size, Style, StyledText, TextAlign, TextRun, TextStyleRefinement, WhiteSpace, Window, fill,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, CursorStyle, Element, ElementId, Font, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectedPart, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ShapedLine, SharedString, Size, Style, StyledText, TextAlign, TextRun, TextStyleRefinement, WhiteSpace, Window, fill,
     outline, point, px, size,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
@@ -66,6 +66,18 @@ pub trait Rows {
     fn addon(&self, _row: usize, _side: usize, _hovered: bool, _cx: &App) -> Option<AnyElement> {
         None
     }
+    /// Asked only while the end to end tests look at the window.
+    fn named(&self, _row: usize, _side: usize, _window: &Window, _cx: &App) -> Option<Named> {
+        None
+    }
+}
+
+/// What the end to end tests know a row by, with what is marked in its text.
+#[derive(Default)]
+pub struct Named {
+    pub data: Vec<(&'static str, String)>,
+    pub focused: bool,
+    pub highlights: Vec<(&'static str, Range<usize>)>,
 }
 
 /// What the pointer does over the rows: it goes down in the gutter, or passes over a row while it is down.
@@ -92,7 +104,7 @@ pub struct Metrics {
     pub after: Pixels,
     /// Over the first row and under the last.
     pub pad: (Pixels, Pixels),
-    /// What the gutter covers the text with that runs on under it.
+    /// The gutter's ground, which covers the text that runs on under it.
     pub back: Hsla,
     /// The line between two sides, on the first one's edge.
     pub rule: Hsla,
@@ -234,7 +246,7 @@ impl Kept {
         self.follow(rows, metrics, window);
         let widths = self.widths.as_mut().expect("follow made it");
         *self.widest.get_or_insert_with(|| {
-            let texts = (0..rows.count()).flat_map(|row| (0..metrics.sides).filter_map(move |side| Some((row, side))));
+            let texts = (0..rows.count()).flat_map(|row| (0..metrics.sides).map(move |side| (row, side)));
             let widest = texts.filter_map(|(row, side)| rows.text(row, side)).fold(px(0.), |widest, text| {
                 let width = if text.contains('\t') { widths.sum(&untabbed(text), metrics, window) } else { widths.sum(text, metrics, window) };
                 widest.max(width)
@@ -245,7 +257,7 @@ impl Kept {
 
     fn lay(&mut self, rows: &Rc<dyn Rows>, metrics: &Metrics, width: Pixels, window: &Window) -> Rc<Laid> {
         self.follow(rows, metrics, window);
-        if let Some(laid) = self.laid.as_ref().filter(|laid| laid.width == width || !metrics.wrap && laid.lines.is_none() && metrics.sides == 1) {
+        if let Some(laid) = self.laid.as_ref().filter(|laid| laid.width == width) {
             return laid.clone();
         }
         let mut laid = Laid { metrics: metrics.clone(), width, lines: None };
@@ -320,6 +332,8 @@ pub struct Side {
     row: usize,
     side: usize,
     bounds: Bounds<Pixels>,
+    /// What its color covers: its own lines, where the other side of the row has more of them.
+    lit: Bounds<Pixels>,
     back: Option<Hsla>,
     chosen: Option<Hsla>,
     bar: Option<Bar>,
@@ -358,7 +372,7 @@ impl Element for CodeLines {
             style.size.width = gpui_kit::relative(1.).into();
         } else {
             style.min_size.width = gpui_kit::relative(1.).into();
-            style.flex_shrink = 0.;
+            (style.flex_grow, style.flex_shrink) = (1., 0.);
         }
         let layout = window.request_measured_layout(style, move |known, available, window, _| {
             let mut kept = own.borrow_mut();
@@ -409,64 +423,113 @@ impl Element for CodeLines {
             for side in 0..metrics.sides {
                 let look = rows.look(row, side, window, cx);
                 let own = Bounds::new(point(bounds.left() + laid.side() * side as f32, row_top), size(laid.side(), height));
-                let signs = look
-                    .gutter
-                    .into_iter()
-                    .map(|sign| {
-                        let line = shape(sign.text, sign.color, &[], &metrics, window);
-                        let x = match sign.at {
-                            SignAt::Left(x) => x,
-                            SignAt::Right(x) => x - line.width,
-                        };
-                        (line, point(x, row_top))
-                    })
-                    .collect();
-                let mut parts = Vec::new();
-                if let Some(text) = rows.text(row, side) {
-                    selectable::separate(if side == 0 { "\n" } else { "\t" });
-                    let raw: SharedString = text.to_owned().into();
-                    let shown = untabbed(text);
-                    // Colors come for the text with its tabs.
-                    let moved = |ranges: Vec<(Range<usize>, Hsla)>| match text.contains('\t') {
-                        true => ranges.into_iter().map(|(range, color)| (untabbed(&text[..range.start.min(text.len())]).len()..untabbed(&text[..range.end.min(text.len())]).len(), color)).collect(),
-                        false => ranges,
-                    };
-                    let (colors, marks, finds) = (moved(look.colors), moved(look.marks), moved(look.finds));
-                    let mut kept = state.borrow_mut();
-                    let widths = kept.widths.as_mut().expect("lay made it");
-                    let ends = if metrics.wrap { wrap(&shown, laid.room(side), widths, &metrics, window) } else { vec![shown.len()] };
-                    drop(kept);
+                let text = rows.text(row, side);
+                let named = text.filter(|_| window.is_inspected()).and_then(|_| rows.named(row, side, window, cx));
+                let mut lit = own;
+                let mut draw = |window: &mut Window, cx: &mut App| {
+                    let signs = look
+                        .gutter
+                        .into_iter()
+                        .map(|sign| {
+                            let line = shape(sign.text, sign.color, &[], &metrics, window);
+                            let x = match sign.at {
+                                SignAt::Left(x) => x,
+                                SignAt::Right(x) => x - line.width,
+                            };
+                            (line, point(x, row_top))
+                        })
+                        .collect::<Vec<_>>();
+                    let mut parts = Vec::new();
                     let left = own.left() + metrics.gutter + metrics.before;
-                    let mut start = 0;
-                    for (index, end) in ends.iter().enumerate() {
-                        let y = row_top + metrics.line * index as f32;
-                        let range = std::mem::replace(&mut start, *end)..*end;
-                        if y + metrics.line < mask.top() || y > mask.bottom() {
-                            continue;
+                    if let Some(text) = text {
+                        selectable::separate(if side == 0 { "\n" } else { "\t" });
+                        let raw: SharedString = text.to_owned().into();
+                        let shown = untabbed(text);
+                        // Colors come for the text with its tabs.
+                        let untab = |range: &Range<usize>| untabbed(&text[..range.start.min(text.len())]).len()..untabbed(&text[..range.end.min(text.len())]).len();
+                        let moved = |ranges: Vec<(Range<usize>, Hsla)>| match text.contains('\t') {
+                            true => ranges.into_iter().map(|(range, color)| (untab(&range), color)).collect(),
+                            false => ranges,
+                        };
+                        let (colors, marks, finds) = (moved(look.colors), moved(look.marks), moved(look.finds));
+                        let mut kept = state.borrow_mut();
+                        let widths = kept.widths.as_mut().expect("lay made it");
+                        let ends = if metrics.wrap { wrap(&shown, laid.room(side), widths, &metrics, window) } else { vec![shown.len()] };
+                        drop(kept);
+                        lit.size.height = metrics.line * ends.len() as f32;
+                        let line_top = |index: usize| row_top + metrics.line * index as f32;
+                        if let Some(named) = &named {
+                            let place = |range: Range<usize>| {
+                                let index = ends.iter().position(|end| range.start < *end).unwrap_or(0);
+                                let start = if index == 0 { 0 } else { ends[index - 1] };
+                                let width = |part: &str| shape(part.to_owned().into(), Hsla::default(), &[], &metrics, window).width;
+                                let (before, own) = (width(&shown[start..range.start]), width(&shown[range.start..range.end.min(ends[index])]));
+                                Bounds::new(point(left + before, line_top(index)), size(own, metrics.line))
+                            };
+                            let highlights: Vec<_> = named.highlights.iter().map(|(name, range)| (*name, text[range.clone()].to_owned(), place(untab(range)))).collect();
+                            let mut data = vec![("slot", String::from("code-line-content"))];
+                            data.extend((!colors.is_empty()).then(|| ("colored", String::new())));
+                            let content = Bounds::from_corners(point(left, own.top()), lit.bottom_right());
+                            window.inspects_part(InspectedPart { data, bounds: content, ..Default::default() }, |window| {
+                                window.inspects_part(InspectedPart { text: Some(text.to_owned()), bounds: content, ..Default::default() }, |_| {});
+                                for (name, said, bounds) in highlights {
+                                    window.inspects_part(InspectedPart { data: vec![("highlight", name.into()), ("said", said)], bounds, ..Default::default() }, |_| {});
+                                }
+                            });
                         }
-                        let instead = if shown.len() == raw.len() { Instead::Same } else { Instead::Tabs(raw.clone()) };
-                        let whole = ends.len() == 1;
-                        parts.push(part(&shown, range, left, y, look.color, &colors, [&marks, &finds], if whole { instead } else { Instead::Same }, &metrics, window, cx));
+                        let mut lines = |window: &mut Window| {
+                            let mut start = 0;
+                            for (index, end) in ends.iter().enumerate() {
+                                let y = line_top(index);
+                                let range = std::mem::replace(&mut start, *end)..*end;
+                                if y + metrics.line < mask.top() || y > mask.bottom() {
+                                    continue;
+                                }
+                                let instead = if shown.len() == raw.len() { Instead::Same } else { Instead::Tabs(raw.clone()) };
+                                let whole = ends.len() == 1;
+                                parts.push(part(&shown, range, left, y, look.color, &colors, [&marks, &finds], if whole { instead } else { Instead::Same }, &metrics, window, cx));
+                            }
+                        };
+                        // With names the line is told as it is written, not as its parts are drawn.
+                        if named.is_some() { window.inspects_nothing(lines) } else { lines(window) }
                     }
-                }
-                if let Some((.., spot)) = self.spot.as_ref().filter(|(at, on, _)| (*at, *on) == (row, side)) {
-                    let place = Bounds::from_corners(point(own.left() + metrics.gutter + metrics.before, own.top()), point(own.right() - metrics.after, own.bottom()));
-                    let shown = Bounds::new(point(mask.left(), place.top()), size(mask.size.width, place.size.height)).intersect(&place);
-                    spot.set(place.intersects(&mask).then_some(shown));
-                }
-                let mut addon = None;
-                if rows.text(row, side).is_some() {
-                    let left = gutter_left(own.left());
-                    if pressed {
-                        gutters.push(window.insert_hitbox(Bounds::new(point(left, own.top()), size(metrics.gutter, height)), HitboxBehavior::Normal));
+                    if let Some((.., spot)) = self.spot.as_ref().filter(|(at, on, _)| (*at, *on) == (row, side)) {
+                        let place = Bounds::from_corners(point(left, own.top()), point(own.right() - metrics.after, own.bottom()));
+                        let shown = Bounds::new(point(mask.left(), place.top()), size(mask.size.width, place.size.height)).intersect(&place);
+                        spot.set(place.intersects(&mask).then_some(shown));
                     }
-                    let hovered = own.contains(&mouse) && mask.contains(&mouse);
-                    addon = rows.addon(row, side, hovered, cx);
-                    if let Some(addon) = &mut addon {
-                        addon.prepaint_as_root(point(left, row_top), size(AvailableSpace::Definite(metrics.gutter), AvailableSpace::Definite(metrics.line)), window, cx);
+                    let mut addon = None;
+                    if text.is_some() {
+                        let left = gutter_left(own.left());
+                        let place = Bounds::new(point(left, own.top()), size(metrics.gutter, height));
+                        if pressed {
+                            gutters.push(window.insert_hitbox(place, HitboxBehavior::Normal));
+                        }
+                        let hovered = own.contains(&mouse) && mask.contains(&mouse);
+                        addon = rows.addon(row, side, hovered, cx);
+                        let mut over = |window: &mut Window| {
+                            if let Some(addon) = &mut addon {
+                                addon.prepaint_as_root(place.origin, size(AvailableSpace::Definite(metrics.gutter), AvailableSpace::Definite(metrics.line)), window, cx);
+                            }
+                        };
+                        if named.is_some() {
+                            window.inspects_part(InspectedPart { data: vec![("slot", "code-line-gutter".into())], bounds: place, ..Default::default() }, |window| {
+                                for (line, at) in &signs {
+                                    let bounds = Bounds::new(point(left + at.x, at.y), size(line.width, metrics.line));
+                                    window.inspects_part(InspectedPart { text: Some(line.text.to_string()), bounds, ..Default::default() }, |_| {});
+                                }
+                                over(window);
+                            });
+                        } else {
+                            over(window);
+                        }
                     }
-                }
-                sides.push(Side { row, side, bounds: own, back: look.back, chosen: look.chosen, bar: look.bar, ring: look.ring, signs, addon, parts });
+                    Side { row, side, bounds: own, lit, back: look.back, chosen: look.chosen, bar: look.bar, ring: look.ring, signs, addon, parts }
+                };
+                sides.push(match &named {
+                    Some(named) => window.inspects_part(InspectedPart { data: named.data.clone(), text: None, bounds: own, focused: named.focused }, |window| draw(window, cx)),
+                    None => draw(window, cx),
+                });
             }
         }
         unseen(seen.end..range.end, state);
@@ -480,17 +543,17 @@ impl Element for CodeLines {
         let sides = &mut seen.sides;
         let (metrics, last) = (&self.metrics, sides.len().saturating_sub(1));
         for (index, side) in sides.iter_mut().enumerate() {
-            let bounds = side.bounds;
+            let (bounds, lit) = (side.bounds, side.lit);
             if let Some(back) = side.back {
-                window.paint_quad(fill(bounds, back));
+                window.paint_quad(fill(lit, back));
             }
             if let Some(chosen) = side.chosen {
-                window.paint_quad(fill(bounds, chosen));
+                window.paint_quad(fill(lit, chosen));
             }
             if side.side + 1 < metrics.sides {
                 window.paint_quad(fill(Bounds::new(point(bounds.right() - px(1.), bounds.top()), size(px(1.), bounds.size.height)), metrics.rule));
             }
-            let clip = (metrics.sides > 1).then(|| ContentMask { bounds, ..Default::default() });
+            let clip = (metrics.sides > 1).then(|| ContentMask { bounds });
             window.with_content_mask(clip, |window| {
                 for part in &mut side.parts {
                     for (bounds, color, radius) in &part.marks {
@@ -511,14 +574,12 @@ impl Element for CodeLines {
             if metrics.gutter > px(0.) {
                 // The gutter stays while the text runs on under it.
                 let left = if metrics.sides == 1 { bounds.left().max(mask.left()) } else { bounds.left() };
-                if left > bounds.left() || side.chosen.is_some() {
-                    let gutter = Bounds::new(point(left, bounds.top()), size(metrics.gutter, bounds.size.height));
-                    window.paint_quad(fill(gutter, metrics.back));
-                    if let Some(back) = side.back {
-                        window.paint_quad(fill(gutter, back));
-                    }
+                let gutter = Bounds::new(point(left, lit.top()), size(metrics.gutter, lit.size.height));
+                window.paint_quad(fill(gutter, metrics.back));
+                if let Some(back) = side.back {
+                    window.paint_quad(fill(gutter, back));
                 }
-                let bar = Bounds::new(point(left, bounds.top()), size(px(3.), bounds.size.height));
+                let bar = Bounds::new(point(left, lit.top()), size(px(3.), lit.size.height));
                 match side.bar {
                     Some(Bar::Solid(color)) => window.paint_quad(fill(bar, color)),
                     Some(Bar::Striped(color)) => {
@@ -556,12 +617,12 @@ impl CodeLines {
         let (places_down, gutters, down) = (places.clone(), gutters.clone(), press.clone());
         // Before the text's own handler, which would start to select it.
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if phase.capture() && event.button == MouseButton::Left && gutters.iter().any(|gutter| gutter.is_hovered(window)) {
-                if let Some((row, side)) = at(&places_down, event.position) {
-                    down(Press::Down { shift: event.modifiers.shift }, row, side, window, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
+            if phase.capture() && event.button == MouseButton::Left && gutters.iter().any(|gutter| gutter.is_hovered(window))
+                && let Some((row, side)) = at(&places_down, event.position)
+            {
+                down(Press::Down { shift: event.modifiers.shift }, row, side, window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
             }
         });
         let own = own.clone();
@@ -625,7 +686,7 @@ fn part(
     });
     let layout = element.layout().clone();
     let x = |index| layout.position_for_index(index).map_or(left, |at| at.x);
-    let place = |own: Range<usize>| Bounds::from_corners(point(x(own.start), y + px(2.)), point(x(own.end), y + metrics.line - px(2.)));
+    let place = |own: Range<usize>| Bounds::from_corners(point(x(own.start), top), point(x(own.end), top + up + down));
     let marks = within(marks).into_iter().map(|(own, color)| (place(own), color, px(2.))).chain(within(finds).into_iter().map(|(own, color)| (place(own), color, px(0.)))).collect();
     let line = Bounds::new(point(left, y), size(bounds.size.width, metrics.line));
     let place = selectable::add(text, layout, line, instead);
@@ -691,5 +752,64 @@ impl Unseen {
             }
         }
         lines.join("\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::prelude::*;
+    use gpui_kit::{Context, TestAppContext, div};
+
+    use super::*;
+    use crate::look::{self, Choice};
+
+    struct Long(Cell<usize>);
+
+    impl Rows for Long {
+        fn count(&self) -> usize {
+            100_000
+        }
+
+        fn text(&self, _: usize, _: usize) -> Option<&str> {
+            Some("let one = two + three;")
+        }
+
+        fn look(&self, _: usize, _: usize, _: &Window, _: &App) -> RowLook {
+            self.0.set(self.0.get() + 1);
+            RowLook::default()
+        }
+    }
+
+    struct Page(Rc<Long>, bool);
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Page>) -> impl IntoElement {
+            let look = crate::look::look(cx);
+            let (font, back) = (look.mono.clone(), look.background);
+            let metrics = Metrics { font, size: px(14.), line: px(24.), wrap: self.1, sides: 1, gutter: px(80.), before: px(0.), after: px(0.), pad: (px(0.), px(0.)), back, rule: back };
+            div().size_full().overflow_hidden().child(code_lines("code", self.0.clone(), metrics))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_long_text_draws_only_the_rows_in_view(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        for wrap in [false, true] {
+            let rows = Rc::new(Long(Cell::new(0)));
+            let own = rows.clone();
+            let window = cx.open_window(size(px(700.), px(600.)), |window, cx| {
+                look::install(Choice::default(), window, cx);
+                Page(own, wrap)
+            });
+            cx.run_until_parked();
+            rows.0.set(0);
+            window.update(cx, |_, window, cx| {
+                cx.notify();
+                window.refresh();
+            }).unwrap();
+            cx.run_until_parked();
+            let asked = rows.0.get();
+            assert!((25..=60).contains(&asked), "{asked} rows for a window 25 rows high");
+        }
     }
 }

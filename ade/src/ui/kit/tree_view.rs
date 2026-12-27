@@ -372,7 +372,7 @@ impl Render for TreeView {
 mod tests {
     use gpui_kit::base::Root;
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, size};
+    use gpui_kit::{AnyWindowHandle, Entity, Modifiers, TestAppContext, VisualTestContext, point, size};
 
     use super::*;
     use crate::look::{self, Choice};
@@ -437,13 +437,12 @@ mod tests {
         let told: Rc<std::cell::RefCell<Vec<Event>>> = Rc::default();
         let own = told.clone();
         cx.update(|cx| cx.subscribe(&tree, move |_, event: &Event, _| own.borrow_mut().push(event.clone())).detach());
-        cx.update_window(window, |_, window, cx| {
-            window.render_frame(cx);
-            window.click("src/", cx);
-            window.render_frame(cx);
-            window.click("src/b.ts", cx);
-        })
-        .unwrap();
+        let mut drawn = VisualTestContext::from_window(window, cx);
+        // The first row, and once it is open the third.
+        for y in [12., 60.] {
+            drawn.run_until_parked();
+            drawn.simulate_click(point(px(40.), px(y)), Modifiers::default());
+        }
         assert_eq!(*told.borrow(), [Event::Expanded(HashSet::from(["src/".into()])), Event::Open("src/b.ts".into())]);
         assert_eq!(tree.read_with(cx, |tree, _| tree.picked()), ["src/b.ts"]);
     }

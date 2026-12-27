@@ -30,7 +30,7 @@ test("TERM-08: a terminal takes the colors and font of the user's Ghostty until 
   const terminal = page.locator("[data-terminal]:visible");
   await expect(terminal.locator(".xterm-helper-textarea")).toBeFocused();
 
-  // xterm answers a program that asks for a color with the one it draws.
+  // The terminal answers a program that asks for a color with the one it draws.
   let asked = 0;
   const colors = async () => {
     const file = `colors-${++asked}`;
@@ -46,7 +46,7 @@ test("TERM-08: a terminal takes the colors and font of the user's Ghostty until 
   };
   const night = await colors();
   expect(night.colors).toEqual(["#aa0011", "#000022", "#839496", "#002b36", "#ff8800"]);
-  await expect(terminal).toHaveCSS("background-color", "rgb(0, 43, 54)");
+  await expect(terminal.locator(".xterm-screen")).toHaveAttribute("data-background", "#002b36");
   await appearance(page, { scheme: "light" });
   expect((await colors()).colors).toEqual(["#aa0011", "#000022", "#657b83", "#fdf6e3", "#ff8800"]);
 
@@ -54,7 +54,7 @@ test("TERM-08: a terminal takes the colors and font of the user's Ghostty until 
   const ocean = await colors();
   expect(ocean.colors[0]).not.toBe("#aa0011");
   expect(ocean.colors[3]).not.toBe("#002b36");
-  await expect(terminal).not.toHaveCSS("background-color", "rgb(0, 43, 54)");
+  await expect(terminal.locator(".xterm-screen")).not.toHaveAttribute("data-background", "#002b36");
   expect(ocean.columns).toBe(night.columns);
   await appearance(page, { scheme: "dark", separateFonts: true, fontSizeTerminal: 13 });
   const own = await colors();

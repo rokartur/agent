@@ -133,10 +133,12 @@ fn scored(places: &[usize], room: f32, size: f32, style: Even, width: &impl Fn(R
     let line = room * size * 4.;
     let mut scores: Vec<(f32, usize)> = vec![(0., 0)];
     let mut active = 0;
-    for end in 1..=last {
-        let edge = shown[end] - room;
+    for (end, shown) in shown.iter().enumerate().skip(1) {
+        let edge = shown - room;
         let (mut best, mut from, mut hope) = (f32::MAX, 0, 0.);
-        for start in active..end {
+        // The first start that still fits moves on for the ends that follow.
+        let starts = active..end;
+        for start in starts {
             if scores[start].0 + hope >= best {
                 continue;
             }

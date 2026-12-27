@@ -1,10 +1,10 @@
 import type { Steps } from "../steps";
 
 export default {
-  size: [320, 480],
+  size: [500, 480],
   then: {
-    hover: { web: (page) => page.getByRole("treeitem", { name: "main.rs" }).hover(), gpui: ["move label:main.rs"] },
-    chosen: { web: (page) => page.getByRole("treeitem", { name: "main.rs" }).click(), gpui: ["click label:main.rs"] },
+    hover: { web: (page) => page.getByRole("treeitem", { name: "main.rs" }).hover(), gpui: ["move 100 84"] },
+    chosen: { web: (page) => page.getByRole("treeitem", { name: "main.rs" }).click(), gpui: ["click 100 84"] },
     keys: {
       web: async (page) => {
         await page.keyboard.press("Home");

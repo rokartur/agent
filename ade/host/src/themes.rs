@@ -72,7 +72,7 @@ const ROLES: [&str; 18] = [
     "update",
 ];
 
-#[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct PublishedTheme {
     pub id: String,
     /// The file as written.

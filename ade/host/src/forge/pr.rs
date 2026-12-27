@@ -385,7 +385,7 @@ pub fn timeline(item: &Value) -> Vec<ForgeEvent> {
 }
 
 /// A comment on a line of the diff, kept on the page until the review is sent.
-#[derive(Clone, Debug, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Deserialize, specta::Type)]
 pub struct ForgeLineComment {
     pub path: String,
     pub line: u32,

@@ -12,13 +12,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::base::ElementExt as _;
-use gpui_kit::base::motion::{Transition, transition};
+use gpui_kit::base::motion::Transition;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ElementId, Entity, Keystroke, MouseMoveEvent, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Task, Window, div, point, px, transparent_black};
+use gpui_kit::{AnyElement, App, Bounds, ElementId, Entity, InspectedPart, Keystroke, MouseMoveEvent, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Task, Window, canvas, div, point, px, transparent_black};
 
 use super::dropdown_menu::chevron;
 use super::menu::Typing;
-use super::overlay::{Align, Anchored, Floating, Initial, Kind, Motion, Opens, Place, Popup, Side, Start, dragged, ease_enter};
+use super::overlay::{Align, Anchored, Floating, Initial, Kind, Motion, Opens, Place, Popup, Side, Start, arrive, dragged, ease_enter};
 use super::{focus_ring, focus_visible};
 use crate::look::{duration, look, radius, raised, text};
 use crate::ui::icons::icon;
@@ -26,15 +26,16 @@ use crate::ui::popup;
 
 /// A value to choose.
 pub struct Choice {
-    value: SharedString,
-    label: SharedString,
-    disabled: bool,
-    row: Option<AnyElement>,
+    pub(super) value: SharedString,
+    pub(super) label: SharedString,
+    pub(super) disabled: bool,
+    pub(super) keywords: Vec<SharedString>,
+    pub(super) row: Option<AnyElement>,
 }
 
 impl Choice {
     pub fn new(value: impl Into<SharedString>, label: impl Into<SharedString>) -> Choice {
-        Choice { value: value.into(), label: label.into(), disabled: false, row: None }
+        Choice { value: value.into(), label: label.into(), disabled: false, keywords: Vec::new(), row: None }
     }
 
     pub fn disabled(mut self, disabled: bool) -> Choice {
@@ -42,9 +43,21 @@ impl Choice {
         self
     }
 
+    /// A combobox finds it by these too.
+    pub fn keywords(mut self, words: impl IntoIterator<Item = impl Into<SharedString>>) -> Choice {
+        self.keywords.extend(words.into_iter().map(Into::into));
+        self
+    }
+
     /// What its row shows in place of the label.
     pub fn row(mut self, row: impl IntoElement) -> Choice {
         self.row = Some(row.into_any_element());
+        self
+    }
+
+    /// Starts a group with it, under this heading.
+    pub fn group(mut self, heading: impl Into<SharedString>) -> Choice {
+        self.group = Some(heading.into());
         self
     }
 }
@@ -320,7 +333,7 @@ impl RenderOnce for Select {
             .when(self.label_shown, |select| {
                 select.child(text(div(), 500, 14., 20.).id(part("label")).on_click(move |_, window, cx| focus.focus(window, cx)).child(self.label))
             })
-            .child(Anchored { child: control, popup, opens, at, floating })
+            .child(Anchored { child: control, popup, opens, at, floating, over: None })
             .children(self.description.map(|line| text(div(), 400, 12., 16.).text_color(muted).child(line)))
     }
 }
@@ -346,16 +359,7 @@ fn control(
     let (from, direction) = state.read(cx).from.clone();
     // A new value rolls in from the side of the list it is on.
     let rolled = ElementId::NamedChild(Arc::new(id.clone()), format!("value-{from}").into());
-    let moved = direction != 0.;
-    let progress = window.use_keyed_state(rolled.clone(), cx, |_, _| !moved);
-    let start = *progress.read(cx);
-    let roll = transition(rolled, if start { 1. } else { 0. }, Transition::new(duration::STANDARD).easing(ease_enter()), window, cx);
-    if !start {
-        progress.update(cx, |start, cx| {
-            *start = true;
-            cx.notify();
-        });
-    }
+    let roll = arrive(rolled, direction == 0., Transition::new(duration::STANDARD).easing(ease_enter()), window, cx);
     let ring = focus_visible(focus, window);
     let look = look(cx);
     let (strong, muted, back, pressed) = (look.border_strong, look.text_muted, look.surface_muted, look.surface_pressed);
@@ -407,7 +411,21 @@ fn control(
         })
         .child(div().flex_none().text_color(muted).child(turned))
         .when(ring, |control| control.child(focus_ring(corners, 1., 1., cx)))
+        .when(cfg!(debug_assertions) && !open, |control| control.child(told(state)))
         .into_any_element()
+}
+
+/// Tells the end to end tests what a closed control would offer, as a page's `select` has its options.
+fn told(state: &Entity<State>) -> impl IntoElement {
+    let state = state.downgrade();
+    let tell = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+        let Some(state) = state.upgrade().filter(|_| window.is_inspected()) else { return };
+        for row in state.read(cx).rows.iter() {
+            let data = vec![("tag", "option".into()), ("value", row.value.to_string()), ("label", row.label.to_string())];
+            window.inspects_part(InspectedPart { data, bounds, ..Default::default() }, |_| {});
+        }
+    };
+    canvas(tell, |_, (), _, _| {}).absolute().size_0()
 }
 
 /// Letters typed on the closed control change its value without opening the list.
@@ -437,12 +455,14 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
         }
         state.update(cx, |state, _| state.reveal = false);
     }
-    let rows = options.into_iter().enumerate().map(|(index, choice)| {
+    let rows = options.into_iter().enumerate().map(|(index, mut choice)| {
+        let heading = choice.group.take();
         let (moved, released, clicked) = (state.downgrade(), (state.clone(), menu.clone()), (state.clone(), menu.clone()));
         let chosen = choice.value == value;
         let disabled = choice.disabled;
         text(div().id(("option", index)), 400, 14., 20.)
             .role(Role::ListBoxOption)
+            .data("value", &choice.value)
             .aria_label(choice.label.clone())
             .data("value", &choice.value)
             .aria_selected(chosen)
@@ -481,10 +501,18 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
                 None => option.child(div().min_w_0().truncate().child(choice.label)),
             })
             .when(chosen, |option| option.child(div().absolute().right(px(10.)).top_0().bottom_0().flex().items_center().child(icon("check", 16.))))
+            .map(|option| match heading {
+                // Both are one child of the list, so that a row keeps its place among them.
+                Some(heading) => {
+                    div().flex().flex_none().flex_col().child(text(div(), 400, 12., 16.).px(px(10.)).pt(px(6.)).pb(px(4.)).text_color(muted).child(heading)).child(option).into_any_element()
+                }
+                None => option.into_any_element(),
+            })
     });
     let mut panel = text(popup(cx), 400, 14., 20.)
         .id("options")
         .role(Role::ListBox)
+        .key_context("Select")
         .track_focus(&menu.read(cx).panel)
         .relative()
         .flex()
@@ -541,16 +569,14 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
     let measured = (state.downgrade(), scroll.clone());
     panel
         .when(offset < px(0.), |panel| panel.child(arrow(true)))
-        .child(
-            div().id("rows").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().track_scroll(&scroll).children(rows).on_prepaint(move |_, _, cx| {
-                if measured.1.max_offset().y != most {
-                    let state = measured.0.clone();
-                    cx.defer(move |cx| {
-                        let _ = state.update(cx, |_, cx| cx.notify());
-                    });
-                }
-            }),
-        )
+        .child(div().id("rows").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().track_scroll(&scroll).children(rows).on_prepaint(move |_, _, cx| {
+            if measured.1.max_offset().y != most {
+                let state = measured.0.clone();
+                cx.defer(move |cx| {
+                    let _ = state.update(cx, |_, cx| cx.notify());
+                });
+            }
+        }))
         .when(offset > -most, |panel| panel.child(arrow(false)))
         .into_any_element()
 }
