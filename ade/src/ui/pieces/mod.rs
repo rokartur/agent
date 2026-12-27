@@ -3,6 +3,7 @@
 
 mod alert;
 mod annotate;
+mod automations;
 mod badge;
 mod button;
 mod checkbox;
@@ -26,6 +27,7 @@ mod markdown;
 mod memory_editor;
 mod menu;
 mod popover;
+mod projects;
 mod radio_cards;
 mod scroll_area;
 mod search_field;
@@ -78,7 +80,9 @@ const PAGES: &[(&str, Page)] = &[
     ("memory_editor", memory_editor::page),
     ("menu", menu::page),
     ("popover", popover::page),
+    ("project_scripts", projects::scripts),
     ("radio_cards", radio_cards::page),
+    ("scheduled_tasks", automations::scheduled_tasks),
     ("scroll_area", scroll_area::page),
     ("search_field", search_field::page),
     ("segmented_control", segmented_control::page),
@@ -89,12 +93,15 @@ const PAGES: &[(&str, Page)] = &[
     ("streaming", streaming::page),
     ("switch", switch::page),
     ("tabs", tabs::page),
+    ("task_form", automations::task_form),
     ("text_shimmer", text_shimmer::page),
     ("textarea", textarea::page),
     ("toast_stack", toast_stack::page),
     ("tooltip", tooltip::page),
     ("tree_view", tree_view::page),
     ("type_scale", type_scale::page),
+    ("workflows", automations::workflows),
+    ("worktree_jobs", projects::jobs),
 ];
 
 pub struct Piece(Option<Page>, SharedString);

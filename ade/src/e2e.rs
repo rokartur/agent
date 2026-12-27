@@ -175,7 +175,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             reply(Ok(json!(cx.read_from_clipboard().and_then(|item| item.text()))));
         }
         // The next chooser of files answers with these.
-        Some("chosen") => reply(arg(&request, "paths").map(|paths| {
+        Some("choose") => reply(arg(&request, "paths").map(|paths| {
             cx.set_global(host::Chosen(Some(paths)));
             Value::Null
         })),

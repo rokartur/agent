@@ -75,6 +75,8 @@ url = "2"
 unicode-segmentation = "1"
 # The settings' search finds "Język" as "jezyk".
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+# Folder names: Finder stores them decomposed, and Tab must not cut one inside a character (ui/projects/sources.rs).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico"] }
 regex = "1"
 # The kit derives an action with data through its schema.
 schemars = "1"

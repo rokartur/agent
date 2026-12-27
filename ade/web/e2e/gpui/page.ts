@@ -628,7 +628,7 @@ export class Locator extends Queries {
       writeFileSync(path, file.buffer);
       return path;
     });
-    await this.owner.request("chosen", { paths });
+    await this.owner.request("choose", { paths });
     await this.click();
   }
 
