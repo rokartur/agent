@@ -70,7 +70,7 @@ fn diffs(read_only: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement> 
 
 fn sidebar_rows(read_only: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let title = tr("Navigation entries", cx);
-    let entries = sidebar::navigation_entries(window, cx);
+    let entries = window.use_keyed_state("navigation", cx, |_, cx| crate::ui::sidebar::Navigation::new(cx));
     let words = tr("Choose which links appear in the sidebar. Settings always stays visible. Saved on this device.", cx);
     let entries = Row::new(title.clone()).id("navigation-entries").description(words).control(guard(read_only, title, entries, window, cx));
 
