@@ -170,6 +170,40 @@ fn a_menu_is_walked_with_the_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_entry_that_comes_late_leaves_the_chosen_row_chosen(cx: &mut TestAppContext) {
+    let (log, late) = (Log::default(), Rc::new(Cell::new(false)));
+    let (said, come) = (log.clone(), late.clone());
+    let cx = show(cx, move |_, _| {
+        let (said, come) = (said.clone(), come.clone());
+        let menu = Menu::new("menu").trigger(|trigger| Button::new("open").track_focus(&trigger.focus).label("Open")).content(move |items, _, _| {
+            let inner = said.clone();
+            let items = if come.get() { items.item(Item::new("New").on_select(says(&said, "new"))) } else { items };
+            items
+                .item(Item::new("Rename").on_select(says(&said, "rename")))
+                .submenu(Item::new("Sort by"), move |items, _, _| items.item(Item::new("Name").on_select(says(&inner, "name"))).item(Item::new("Date").on_select(says(&inner, "date"))))
+                .item(Item::new("Delete").on_select(says(&said, "delete")))
+        });
+        div().child(menu).into_any_element()
+    });
+    let comes = |cx: &mut VisualTestContext, now: bool| {
+        late.set(now);
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    };
+    cx.simulate_keystrokes("tab down down");
+    comes(cx, true);
+    cx.simulate_keystrokes("right down enter");
+    assert_eq!(taken(&log), ["date"]);
+
+    // Its submenu stays open too.
+    comes(cx, false);
+    cx.simulate_keystrokes("down down right");
+    comes(cx, true);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(taken(&log), ["name"]);
+}
+
+#[gpui_kit::test]
 fn a_press_beside_a_menu_only_closes_it(cx: &mut TestAppContext) {
     let log = Log::default();
     let cx = with_menu(cx, &log);
