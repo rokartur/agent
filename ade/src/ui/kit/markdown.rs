@@ -32,6 +32,7 @@ use super::selectable::{self, selectable};
 use super::typeset::{Even, above_and_below, baseline, snapped};
 use crate::look::elements::{self, Hook};
 use crate::look::{duration, fade, look, radius, resting, text};
+use crate::ui::avif::{self, Avif};
 use crate::ui::icons::icon;
 
 /// Plain text of one face in the lines Blink breaks it into: the engine's own wrapping counts no kerning and has no
@@ -823,15 +824,17 @@ pub fn image_source(src: &str) -> Option<ImageSource> {
         return Some(ImageSource::from(SharedString::from(src.to_owned())));
     }
     let (kind, data) = src.strip_prefix("data:")?.split_once(',')?;
+    let bytes = if kind.ends_with(";base64") { base64::prelude::BASE64_STANDARD.decode(data).ok()? } else { percent_encoding::percent_decode_str(data).collect() };
     let format = match kind.split(';').next()? {
+        avif::MIME => return Some(Avif::Bytes(bytes.into()).into()),
         "image/png" => ImageFormat::Png,
         "image/jpeg" => ImageFormat::Jpeg,
         "image/gif" => ImageFormat::Gif,
         "image/webp" => ImageFormat::Webp,
+        "image/bmp" => ImageFormat::Bmp,
         "image/svg+xml" => ImageFormat::Svg,
         _ => return None,
     };
-    let bytes = if kind.ends_with(";base64") { base64::prelude::BASE64_STANDARD.decode(data).ok()? } else { percent_encoding::percent_decode_str(data).collect() };
     Some(ImageSource::Image(Arc::new(Image::from_bytes(format, bytes))))
 }
 

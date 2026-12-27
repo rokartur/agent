@@ -10,6 +10,7 @@ use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, ElementId, Global,
 
 use super::attachments::{MediaKind, Sized, Source, media_kind, mime_for};
 use crate::look::{duration, fade, look, radius, text};
+use crate::ui::avif::{self, Avif};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::{focus_ring, focus_visible, tabular, tooltip};
@@ -55,11 +56,14 @@ pub fn picture(sized: &Sized, source: &Source, cx: &mut App) -> Option<ImageSour
     if media_kind(&sized.name, &sized.kind) != MediaKind::Image {
         return None;
     }
+    let mime = mime_for(&sized.name, &sized.kind);
+    let of_file = |path: std::path::PathBuf| if mime == avif::MIME { Avif::File(path).into() } else { path.into() };
     let bytes = match source {
-        Source::Disk(path) => return Some(path.clone().into()),
+        Source::Disk(path) => return Some(of_file(path.clone())),
         // A private session's file, until the host has given its bytes.
         Source::Draft(path) if path.starts_with("memory://") => return None,
-        Source::Draft(path) => return Some(std::path::PathBuf::from(path).into()),
+        Source::Draft(path) => return Some(of_file(path.into())),
+        Source::Bytes(bytes) if mime == avif::MIME => return Some(Avif::Bytes(bytes.clone()).into()),
         Source::Bytes(bytes) => bytes,
     };
     let at = bytes.as_ptr() as usize;
@@ -67,7 +71,7 @@ pub fn picture(sized: &Sized, source: &Source, cx: &mut App) -> Option<ImageSour
     if let Some((_, picture)) = pictures.get(&at).filter(|(of, _)| of.strong_count() > 0) {
         return Some(picture.clone().into());
     }
-    let picture = Arc::new(Image::from_bytes(ImageFormat::from_mime_type(&mime_for(&sized.name, &sized.kind))?, bytes.to_vec()));
+    let picture = Arc::new(Image::from_bytes(ImageFormat::from_mime_type(&mime)?, bytes.to_vec()));
     pictures.retain(|_, (of, _)| of.strong_count() > 0);
     pictures.insert(at, (Arc::downgrade(bytes), picture.clone()));
     Some(picture.into())
@@ -78,7 +82,8 @@ pub fn natural_width(picture: &ImageSource, window: &mut Window, cx: &mut App) -
     let drawn = match picture {
         ImageSource::Resource(resource) => window.use_asset::<ImgResourceLoader>(resource, cx)?.ok()?,
         ImageSource::Image(image) => image.clone().use_render_image(window, cx)?,
-        _ => return None,
+        ImageSource::Custom(read) => read(window, cx)?.ok()?,
+        ImageSource::Render(image) => image.clone(),
     };
     Some(drawn.size(0).width.0)
 }
