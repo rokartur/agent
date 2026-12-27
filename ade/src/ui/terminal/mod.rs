@@ -127,7 +127,7 @@ impl Terminal {
     pub fn new(id: String, session: Option<String>, window: &mut Window, cx: &mut Context<Terminal>) -> Terminal {
         let info = session.as_deref().and_then(|session| ui::data::session(session, cx));
         // The output of a private session, a side conversation or another computer never lands on this one's disk.
-        let keeps = info.as_ref().is_some_and(|session| !session.private && session.side_parent.is_none() && session.remote_host.is_none());
+        let keeps = info.as_ref().is_some_and(|session| session.private != Some(true) && session.side_parent.is_none() && session.remote_host.is_none());
         let start = Start { cwd: info.map(|session| session.cwd), agent: None, keeps };
         Terminal::of(id, start, session, None, window, cx)
     }

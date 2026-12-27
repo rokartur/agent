@@ -57,9 +57,9 @@ impl Mouse {
         let mut press = PressEvent::new().expect("a press");
         let mut drag = DragEvent::new().expect("a drag");
         let mut tick = AutoscrollTickEvent::new().expect("a tick");
-        let _ = press.set_word_boundary_codepoints(Some(&WORD_ENDS));
-        let _ = drag.set_word_boundary_codepoints(Some(&WORD_ENDS));
-        let _ = tick.set_word_boundary_codepoints(Some(&WORD_ENDS));
+        let _ = press.set_word_boundary_codepoints(Some(&WORD_ENDS[..]));
+        let _ = drag.set_word_boundary_codepoints(Some(&WORD_ENDS[..]));
+        let _ = tick.set_word_boundary_codepoints(Some(&WORD_ENDS[..]));
         Mouse {
             encoder: mouse::Encoder::new().expect("a mouse encoder"),
             event: mouse::Event::new().expect("a mouse event"),

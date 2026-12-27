@@ -126,7 +126,7 @@ mod tests {
 
     #[test]
     fn the_tab_knows_its_keys_and_leaves_the_windows() {
-        let of = |stroke: &str, mac| key_of(&Keystroke::parse(stroke).unwrap(), mac);
+        let of = |stroke: &'static str, mac| key_of(&Keystroke::parse(stroke).unwrap(), mac);
         for (stroke, key) in [
             ("cmd-f", Key::Find),
             ("cmd-l", Key::Address),

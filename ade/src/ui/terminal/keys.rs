@@ -226,7 +226,7 @@ mod tests {
         assert_eq!(own("a", Modifiers { alt: true, ..COMMAND }, true), Some(Own::Other));
     }
 
-    fn typed(keys: &mut Keys, vt: &Terminal<'static>, stroke: &str, text: Option<&str>) -> Typed {
+    fn typed(keys: &mut Keys, vt: &Terminal<'static>, stroke: &'static str, text: Option<&'static str>) -> Typed {
         let mut keystroke = Keystroke::parse(stroke).unwrap();
         keystroke.key_char = text.map(Into::into);
         keys.press(&KeyDownEvent { keystroke, is_held: false, prefer_character_input: false }, vt)
