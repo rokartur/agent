@@ -37,8 +37,7 @@ for (const trusted of [true, false])
     try {
       await allow.click();
       const failure = notes.filter({ hasText: "failed:" });
-      await expect(failure).toContainText("Fruit mismatch 492");
-      await expect(failure.locator("p")).toHaveClass(/text-danger/);
+      await expect(failure.locator(".text-danger")).toContainText("Fruit mismatch 492");
       await expect
         .poll(() => JSON.stringify(shared.model.requests.at(-1)?.messages.at(-1)))
         .toContain("Fruit mismatch 492");

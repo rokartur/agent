@@ -1092,6 +1092,8 @@ impl Render for Transcript {
             .key_context("Thread")
             .role(Role::Log)
             .aria_label("Thread")
+            // A log is live by itself, and what the thread says is said by its status alone.
+            .a11y_synthetic_children(|node| node.parent_node().set_live(gpui_kit::accesskit::Live::Off))
             .track_focus(&self.focus)
             .relative()
             .size_full()
