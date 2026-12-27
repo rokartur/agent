@@ -46,9 +46,9 @@ pub mod tooltip;
 pub mod tree_view;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, ElementId, FocusHandle, FontFeatureTag, FontFeatures, Pixels, Window, div, px};
+use gpui_kit::{App, Div, ElementId, FocusHandle, FontFeatureTag, FontFeatures, Hsla, Pixels, Window, div, px};
 
-use crate::look::look;
+use crate::look::{Look, look, mix_srgb};
 
 /// What the controls that open over a window need before the first window opens.
 pub fn install(cx: &mut App) {
@@ -70,6 +70,15 @@ pub fn focus_ring(radius: Pixels, border: f32, offset: f32, cx: &App) -> Div {
 /// `:focus-visible`: it has the focus, and the keyboard was used last.
 pub fn focus_visible(handle: &FocusHandle, window: &Window) -> bool {
     handle.is_focused(window) && window.last_input_was_keyboard()
+}
+
+/// The opacity of a disabled control.
+const OFF: f32 = 0.45;
+
+/// `color` in an upper layer of a disabled control. The web fades the control as one picture and the engine each layer
+/// by itself, which lets the lower ones through: so it is the color the fade gives over the window's background.
+fn off(color: Hsla, look: &Look) -> Hsla {
+    mix_srgb(color, OFF, look.background)
 }
 
 /// Digits of one width, `tabular-nums`.

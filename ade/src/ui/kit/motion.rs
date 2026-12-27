@@ -21,7 +21,6 @@ pub const GLIDE: Spring = spring_of(294).with_damping(0.86);
 
 pub const ENTER: [f32; 4] = [0.23, 1., 0.32, 1.];
 pub const STANDARD: [f32; 4] = [0.2, 0., 0., 1.];
-pub const EXIT: [f32; 4] = [0.4, 0., 0.2, 1.];
 pub const IN_OUT: [f32; 4] = [0.65, 0., 0.25, 1.];
 
 pub fn easing([x1, y1, x2, y2]: [f32; 4]) -> Easing {
