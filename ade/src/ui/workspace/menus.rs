@@ -21,6 +21,7 @@ use crate::ui::kit::dialog::{self, Dialog, Header};
 use crate::ui::kit::dropdown_menu::{self, dropdown_menu};
 use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::menu::{Item, Items};
+use crate::ui::kit::focus_ring;
 use crate::ui::kit::overlay::Initial;
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::{browser, data};
@@ -176,12 +177,13 @@ impl Workspace {
                 for row in rows {
                     let go = row.go;
                     let item = Item::new(tr(row.label, cx)).icon(row.icon).on_select(move |window, cx| go(window, cx));
-                    items = items.item(item);
                     if row.label != "Browser" {
+                        items = items.item(item);
                         continue;
                     }
+                    // The web has a second control on this row for the profiles.
                     let this = this.clone();
-                    items = items.submenu(Item::new(tr("Open browser in a profile", cx)), move |items, _, cx| {
+                    items = items.submenu(item, move |items, _, cx| {
                         items.items(browser::profiles(cx).into_iter().map(|(id, name)| {
                             let this = this.clone();
                             Item::new(name).on_select(move |_, cx| {
@@ -384,12 +386,13 @@ impl Workspace {
         let renaming = self.renaming.as_ref().filter(|renaming| matches!(&renaming.what, Named::Thread(id) if Some(id) == chat.as_ref()))?;
         let focus: FocusHandle = renaming.field.focus_handle(cx);
         let ring = look(cx).ring;
-        let line = if focus.is_focused(window) { ring } else { fade(ring, 0.5) };
-        let inside = kit::Input::new(&renaming.field).appearance(false).bordered(false).focus_bordered(false).aria_label(tr("Thread title", cx)).p_0().h(px(20.)).text_size(px(14.)).line_height(px(20.));
-        let field = text(div().id("title-field"), 500, 14., 20.).capture_key_down(Self::leaves(cx)).flex_1().min_w(px(112.)).rounded(radius::SM);
+        let focused = focus.is_focused(window);
+        let line = if focused { ring } else { fade(ring, 0.5) };
+        let inside = kit::Input::new(&renaming.field).appearance(false).bordered(false).focus_bordered(false).aria_label(tr("Thread title", cx)).p_0().h_auto().text_size(px(14.)).line_height(px(20.));
+        let field = text(div().id("title-field"), 500, 14., 20.).capture_key_down(Self::leaves(cx)).relative().flex().items_center().flex_1().min_w(px(112.)).h(px(20.)).rounded(radius::SM);
         // Inset, as the web draws it: the ring takes no room.
         let edge = gpui_kit::BoxShadow { color: line, offset: Default::default(), blur_radius: px(0.), spread_radius: px(1.), inset: true };
-        Some(field.shadow(vec![edge]).child(inside).into_any_element())
+        Some(field.shadow(vec![edge]).child(inside).when(focused, |field| field.child(focus_ring(radius::SM, 0., 1., cx))).into_any_element())
     }
 }
 
@@ -402,6 +405,8 @@ struct PanelPlus {
 
 impl RenderOnce for PanelPlus {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        dropdown_menu::Button::new("plus", tr(self.label, cx), self.trigger).min_h_0().mr(px(4.)).border_0().bg(gpui_kit::transparent_black()).p(px(6.)).child(icon("plus", 16.))
+        let open = self.trigger.open;
+        let button = dropdown_menu::Button::new("plus", tr(self.label, cx), self.trigger).min_h_0().h(px(32.)).mr(px(4.)).border_0().px(px(6.));
+        button.when(!open, |button| button.bg(gpui_kit::transparent_black())).child(icon("plus", 16.))
     }
 }

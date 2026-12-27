@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR-0011
 ---
 
 # ADE runs on one Chromium on every OS, through Tauri's CEF runtime

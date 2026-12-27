@@ -10,6 +10,10 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
 - weight 500 of a macOS font is its medium face, not the regular one and 500 and 600 of the
   system font weigh exactly that (`gpui-fast-apple/src/fast/font_traits.rs`);
 - `.transition_colors(duration)` on an element with an id moves its background, border, text color and opacity to a new
-  value, as a CSS `transition` does (`gpui-fast/src/fast/transitions.rs`, `src/elements/div.rs`).
+  value, as a CSS `transition` does (`gpui-fast/src/fast/transitions.rs`, `src/elements/div.rs`);
+- text cut with an ellipsis keeps at least its first character, as `text-overflow` does
+  (`gpui-fast/src/text_system/line_wrapper.rs`);
+- `Window::inspect` records what a frame drew, for the end to end tests (`gpui-fast/src/window/inspected.rs`,
+  `src/element.rs`, `src/elements/div.rs`, `src/fast/text.rs`).
 
 For a new version: copy the crates again, carry these over, and run `LOOK=pieces ade/web/look/run.sh both type_scale`.
