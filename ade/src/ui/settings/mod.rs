@@ -32,6 +32,8 @@ pub mod nav_model;
 pub mod memory;
 mod messages;
 mod others;
+#[cfg(test)]
+mod page_tests;
 pub mod policy;
 pub mod routes;
 mod scopes;

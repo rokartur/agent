@@ -15,6 +15,8 @@ mod legible;
 mod model;
 mod open_vsx;
 mod page;
+#[cfg(test)]
+mod page_tests;
 pub mod scenes;
 mod store;
 mod themes;

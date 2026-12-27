@@ -100,7 +100,62 @@ const at = (...gpui: string[]): Scene => ({
   },
 });
 
+type Step = { web: (page: Page) => Promise<void>; gpui: string[] };
+
+/** A page of the settings, tall enough to show most of it, and what is done on it. */
+const settingsPage = (section: string, size: Scene["size"] = [1100, 1400], ...steps: Step[]): Scene => ({
+  seed: work,
+  size,
+  web: async (page) => {
+    await page.keyboard.press("Meta+Comma");
+    await page
+      .getByRole("navigation", { name: "Settings pages" })
+      .getByRole("button", { name: section, exact: true })
+      .click();
+    await page.waitForTimeout(800);
+    for (const step of steps) {
+      await step.web(page);
+      await page.waitForTimeout(500);
+    }
+  },
+  gpui: ["key cmd-,", "wait 800", `click role:button label:"${section}" nth=0`, "wait 800", ...steps.flatMap((step) => [...step.gpui, "wait 500"])],
+});
+
+/** Presses the button `name`. */
+const presses = (name: string): Step => ({
+  web: (page) => page.getByRole("button", { name, exact: true }).first().click(),
+  gpui: [`click role:button label:"${name}" nth=0`],
+});
+
+/** Turns the wheel over the page. */
+const scrolls = (by: number): Step => ({
+  web: async (page) => {
+    await page.mouse.move(700, 500);
+    await page.mouse.wheel(0, by);
+  },
+  gpui: ["move 700 500", `scroll 700 500 0 ${-by}`],
+});
+
 export const SCENES: Record<string, Scene> = {
+  settings_general: settingsPage("General"),
+  settings_appearance: settingsPage("Appearance"),
+  settings_appearance_more: settingsPage("Appearance", [1100, 1400], scrolls(1100)),
+  settings_appearance_end: settingsPage("Appearance", [1100, 1400], scrolls(9000)),
+  settings_appearance_import: settingsPage("Appearance", [1100, 900], presses("Import theme…")),
+  settings_appearance_narrow: settingsPage("Appearance", [640, 1400]),
+  settings_chat: settingsPage("Chat"),
+  settings_notifications: settingsPage("Notifications"),
+  settings_keybindings: settingsPage("Keybindings"),
+  settings_snapshots: settingsPage("SnapShots"),
+  settings_mcp: settingsPage("MCP servers"),
+  settings_archive: settingsPage("Archive"),
+  settings_threads: settingsPage("Threads"),
+  settings_wake: settingsPage("Wake"),
+  settings_worktree: settingsPage("Worktree"),
+  settings_environment: settingsPage("Environment"),
+  settings_labs: settingsPage("Labs"),
+  settings_background: settingsPage("Background activity"),
+  settings_about: settingsPage("About"),
   empty: { seed: () => {} },
   thread: { seed: work },
   // The window's own parts: what the areas draw in it is in their scenes.
