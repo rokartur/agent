@@ -124,6 +124,8 @@ pub struct Workspace {
     page: Option<OpenPage>,
     /// The right panel covers the panes.
     pub maximized: bool,
+    /// The web pages of links that wait for the session that starts for them.
+    pages: Option<Vec<String>>,
     /// The details card of this conversation was opened or closed here.
     details: Option<(String, bool)>,
     card: Option<(String, Entity<thread::Details>)>,
@@ -275,6 +277,7 @@ impl Workspace {
             drag: None,
             page: None,
             maximized: false,
+            pages: None,
             details: None,
             card: None,
             canvas: navigation::Canvas::default(),
@@ -1187,6 +1190,11 @@ impl Workspace {
         if beside {
             return self.browser_tab(Some(url), None, window, cx);
         }
+        // Pages that come one after another share a session.
+        if let Some(pages) = &mut self.pages {
+            return pages.push(url);
+        }
+        self.pages = Some(vec![url]);
         // A link from another app cannot be asked again: it waits for the session that is starting.
         cx.spawn_in(window, async move |this, cx| {
             let started = loop {
@@ -1203,7 +1211,9 @@ impl Workspace {
                     Ok(None) => {}
                     Err(error) => workspace.problem(error, cx),
                 }
-                workspace.browser_tab(Some(url), None, window, cx);
+                for url in workspace.pages.take().unwrap_or_default() {
+                    workspace.browser_tab(Some(url), None, window, cx);
+                }
                 workspace.maximized = true;
             });
         })
