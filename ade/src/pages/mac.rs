@@ -64,10 +64,27 @@ fn user_agent() -> String {
     format!("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{safari}.0 Safari/605.1.15")
 }
 
+thread_local! {
+    /// The cookies of a session last as long as its store, and WebKit drops that with the profile's last page.
+    static STORES: RefCell<HashMap<[u8; 16], Retained<WKWebsiteDataStore>>> = RefCell::default();
+    static SAVES: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Writes a store's cookies to the disk now: WebKit does it a while after they came, and an app that quits before that
+/// loses them.
+fn save_cookies(store: &WKWebsiteDataStore) {
+    // SAFETY: on the main thread, with a handler WebKit copies.
+    unsafe {
+        let cookies = store.httpCookieStore();
+        if cookies.respondsToSelector(sel!(_flushCookiesToDiskWithCompletionHandler:)) {
+            let done = RcBlock::new(|| {});
+            let _: () = msg_send![&*cookies, _flushCookiesToDiskWithCompletionHandler: &*done];
+        }
+    }
+}
+
 pub fn builder<'a>(profile: Option<&std::path::Path>) -> WebViewBuilder<'a> {
     if let Some(profile) = profile {
-        // The cookies of a session last as long as its store, and WebKit drops that with the profile's last page.
-        thread_local!(static STORES: RefCell<HashMap<[u8; 16], Retained<WKWebsiteDataStore>>> = RefCell::default());
         let id = store_id(profile);
         // SAFETY: on the main thread.
         let store = unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&NSUUID::from_bytes(id), main_thread()) };
@@ -83,6 +100,15 @@ pub fn builder<'a>(profile: Option<&std::path::Path>) -> WebViewBuilder<'a> {
 }
 
 pub fn engine(view: &wry::WebView, allows: Allows, heard: Listener, cx: AsyncApp, outside: impl Fn(Outside) + 'static) -> Result<Rc<Webkit>, String> {
+    if !SAVES.replace(true) {
+        cx.update(|cx| {
+            let save = |_: &mut gpui_kit::App| {
+                STORES.with_borrow(|stores| stores.values().for_each(|store| save_cookies(store)));
+                async {}
+            };
+            cx.on_app_quit(save).detach();
+        });
+    }
     Ok(Webkit::new(heard, cx, outside, |engine| Box::new(Mac::new(view, allows, engine))))
 }
 
@@ -960,6 +986,7 @@ impl Drop for Mac {
             self.view.stopLoading();
             self.view.setNavigationDelegate(None);
             self.view.setUIDelegate(None);
+            save_cookies(&self.view.configuration().websiteDataStore());
             if self.view.respondsToSelector(sel!(_setResourceLoadDelegate:)) {
                 let _: () = msg_send![&*self.view, _setResourceLoadDelegate: None::<&AnyObject>];
             }
