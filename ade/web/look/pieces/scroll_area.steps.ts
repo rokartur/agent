@@ -19,6 +19,14 @@ export default {
       },
       gpui: ["move 100 280", "scroll 100 280 0 -60"],
     },
-    plain_track: { web: (page) => page.mouse.move(200, 260), gpui: ["move 200 260"] },
+    // The bar is there for half a second only: a wheel brings it back.
+    plain_track: {
+      web: async (page) => {
+        await page.mouse.wheel(0, 20);
+        await page.waitForTimeout(100);
+        await page.mouse.move(196, 260);
+      },
+      gpui: ["scroll 100 280 0 -20", "wait 100", "move 196 260"],
+    },
   },
 } satisfies Steps;
