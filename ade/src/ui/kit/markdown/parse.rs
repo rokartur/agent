@@ -654,7 +654,7 @@ mod tests {
     #[test]
     fn inline_marks() {
         let read = |text: &str| inline(text, &Notes::new());
-        assert_eq!(read("**b *i*** `` a`b `` ~~x~~"), [Inline::Strong(vec![text("b "), Inline::Em(vec![text("i")])]), text(" "), Inline::Code("a`b".into()), text(" "), Inline::Del(vec![text("x")])]);
+        assert_eq!(read("**b *i* c** `` a`b `` ~~x~~"), [Inline::Strong(vec![text("b "), Inline::Em(vec![text("i")]), text(" c")]), text(" "), Inline::Code("a`b".into()), text(" "), Inline::Del(vec![text("x")])]);
         assert_eq!(read("snake_case_name 2 * 3 * 4"), [text("snake_case_name 2 * 3 * 4")]);
         assert_eq!(read("a  \nb\\\nc\nd"), [text("a"), Inline::Break, text("b"), Inline::Break, text("c\nd")]);
         assert_eq!(read("\\*a\\*"), [text("*a*")]);

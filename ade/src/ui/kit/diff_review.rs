@@ -189,6 +189,18 @@ enum Item {
     End,
 }
 
+impl Item {
+    /// About how high it is.
+    fn about(&self) -> Pixels {
+        match self {
+            Item::Lines(_, range) => draw::LINE * range.len() as f32,
+            Item::Thread(..) => px(100.),
+            Item::Instead(_) => px(400.),
+            _ => draw::HUNK,
+        }
+    }
+}
+
 impl PartialEq for Item {
     fn eq(&self, other: &Item) -> bool {
         match (self, other) {
@@ -650,6 +662,9 @@ impl DiffReview {
             // The lines with the keyboard stay drawn when they are scrolled away, or their keys would go nowhere.
             let fresh = &items[same..items.len() - end];
             let handles: Vec<_> = fresh.iter().map(|item| if let Item::Lines(block, _) = item { self.commentable(block).then(|| self.line_handle(&block.id, cx)) } else { None }).collect();
+            // Until they are drawn, the entries stand for as much as they take on average, so the bar is right from the start.
+            let height = items.iter().map(Item::about).fold(px(0.), |sum, height| sum + height) / items.len() as f32;
+            let _ = self.list.clone().with_uniform_item_height(height);
             self.list.splice_focusable(same..self.items.len() - end, handles);
             self.items = Rc::new(items);
             self.list.remeasure();
@@ -958,6 +973,9 @@ impl DiffReview {
         let column = block.column(side);
         match press {
             Press::Down { shift } => {
+                if let Some(hunk) = block.hunk {
+                    self.choose(&block.file.hunks[hunk].id, cx);
+                }
                 self.line_handle(&block.id, cx).focus(window, cx);
                 self.lines.insert(block.id.clone(), (column, row));
                 let extends = self.draft.as_ref().filter(|draft| shift && draft.block == block.id && draft.column == column).map(|draft| draft.anchor);

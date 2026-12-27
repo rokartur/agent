@@ -758,12 +758,24 @@ fn marker(sign: Sign, face: &Type, color: Hsla) -> impl IntoElement {
                     let side = px(((two_thirds + 1.) / 2.).floor() / scale);
                     let origin = gpui_kit::point(left - px((two_thirds + 7.) / scale), top + px((3. * (ascent - two_thirds) / 2.).floor() / scale));
                     let dot = Bounds::new(origin, size(side, side));
-                    window.paint_quad(match depth {
-                        1 => gpui_kit::fill(dot, color).corner_radii(side / 2.),
-                        // Its line, one device pixel wide, runs along the mark's edge.
-                        2 => gpui_kit::quad(dot.dilate(px(0.5 / scale)), side, gpui_kit::transparent_black(), px(1. / scale), color, Default::default()),
-                        _ => gpui_kit::fill(dot, color),
-                    });
+                    match depth {
+                        1 => window.paint_quad(gpui_kit::fill(dot, color).corner_radii(side / 2.)),
+                        // Its line, one device pixel wide, runs along the mark's edge, between the pixels a quad could take.
+                        2 => {
+                            let mut ring = gpui_kit::PathBuilder::stroke(px(1. / scale));
+                            let (radius, middle) = (side / 2., dot.center().y);
+                            let ends = [dot.left(), dot.right()].map(|x| gpui_kit::point(x, middle));
+                            ring.move_to(ends[0]);
+                            for end in [ends[1], ends[0]] {
+                                ring.arc_to(gpui_kit::point(radius, radius), px(0.), false, true, end);
+                            }
+                            ring.close();
+                            if let Ok(ring) = ring.build() {
+                                window.paint_path(ring, color);
+                            }
+                        }
+                        _ => window.paint_quad(gpui_kit::fill(dot, color)),
+                    }
                 }
             }
         },
@@ -926,5 +938,21 @@ impl Element for Lazy {
         if let Some(block) = block {
             block.paint(window, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_that_grows_keeps_the_blocks_before_its_end() {
+        let whole = "# Plan\n\nOne [^a].\n\n```rust\nfn a() {}\n```\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nLast";
+        let mut read = Read::default();
+        read.follow(&whole.into(), true, true);
+        let before: Vec<_> = read.blocks.iter().map(|(.., node)| node.clone()).collect();
+        read.follow(&format!("{whole} words\n\nand more").into(), true, true);
+        let same: Vec<_> = before.iter().zip(&read.blocks).map(|(old, (.., new))| Rc::ptr_eq(old, new)).collect();
+        assert_eq!((same, read.blocks.len()), (vec![true, true, true, true, false], 6));
     }
 }
