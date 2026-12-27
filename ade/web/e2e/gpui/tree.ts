@@ -76,8 +76,8 @@ export class Node {
   /** The texts in it, joined as the page's `textContent` was, and with spaces between separate ones. */
   get texts(): string[] {
     if (this.raw.text !== undefined) return [this.raw.text];
-    // An editor draws its lines itself: its text is its value, as the page's was its content.
-    if (this.raw.role === "MultilineTextInput") return [this.raw.value ?? ""];
+    // An editor and a terminal draw their lines themselves: their text is their value, as the page's was its content.
+    if (this.raw.role === "MultilineTextInput" || this.raw.role === "Terminal") return [this.raw.value ?? ""];
     // `.data("again", "")` holds the parts of a text that another element there says as a whole.
     return this.children.flatMap((child) => (child.raw.data?.again === undefined ? child.texts : []));
   }
@@ -99,6 +99,11 @@ export class Node {
         })
         .join(""),
     );
+  }
+
+  /** What `innerText` was: a `pre` keeps its lines and tabs. */
+  get inner(): string {
+    return this.raw.data?.tag === "pre" ? this.texts.join("") : this.spaced;
   }
 
   private leaves(): Node[] {
@@ -136,7 +141,9 @@ export class Node {
   /** As the page's: an element is visible with a size, also where it is scrolled away. */
   get visible(): boolean {
     if (this.choice !== undefined) return !!this.parent?.visible;
-    return !upward(this, (node) => !!node.raw.hidden) && this.raw.box[2] > 0 && this.raw.box[3] > 0;
+    // The kit's field may have no width beside its icon, which stands in the box of the page's field.
+    const [, , width, height] = (this.fieldBox ?? this.raw).box;
+    return !upward(this, (node) => !!node.raw.hidden) && width > 0 && height > 0;
   }
 
   get disabled(): boolean {
@@ -166,7 +173,8 @@ export class Node {
 
   /** What a field holds: the value of a choice, which is not what it shows, or its text. */
   get value(): string {
-    return this.raw.data?.value ?? this.raw.value ?? "";
+    // A hidden field keeps its value from a screen reader; its box tells it to the tests.
+    return this.raw.data?.value ?? this.raw.value ?? this.fieldBox?.data?.value ?? "";
   }
 
   /**
@@ -229,6 +237,8 @@ export class Node {
         return text(raw.place);
       case "aria-setsize":
         return text(raw.of);
+      case "aria-rowcount":
+        return text(raw.rows);
       case "aria-valuenow":
         return text(raw.now);
       case "aria-valuemin":
@@ -243,7 +253,8 @@ export class Node {
       case "aria-keyshortcuts":
         return text(raw.shortcut);
       case "placeholder":
-        return text(raw.placeholder);
+        // One that wraps is told with the ends of its lines.
+        return raw.placeholder?.replaceAll("\n", " ") ?? null;
       case "type":
         return raw.role === "PasswordInput" ? "password" : this.role === "textbox" ? "text" : null;
       case "readonly":
@@ -289,6 +300,12 @@ export function read(shown: Shown): Node {
       const { "of-parent": _, ...data } = node.raw.data;
       node.parent.raw.data = { ...node.parent.raw.data, ...data };
       continue;
+    }
+    // A tooltip's words are the title of what it is on.
+    if (node.raw.id === "tooltip" && node.raw.data?.title !== undefined) {
+      const { title, ...data } = node.raw.data;
+      node.raw.data = data;
+      node.parent.raw.data = { title, ...node.parent.raw.data };
     }
     // What is drawn over everything stands at the end of the tree; `.data("in", "chat")` says where it belongs.
     const home = node.raw.data?.in;
@@ -367,13 +384,13 @@ function compound(text: string): Simple {
       if (/^h[1-6]$/.test(tag))
         tests.push((node) => node.role === "heading" && (node.raw.level ?? Number(tag[1])) === Number(tag[1]));
       else if (
-        ["div", "span", "p", "small", "strong", "em", "pre", "code", "label", "body", "kbd", "b", "i"].includes(
+        ["div", "span", "p", "small", "strong", "em", "code", "label", "body", "kbd", "b", "i"].includes(
           tag,
         )
       )
         continue;
       // A drawing has no role: it says what it is with `.data("tag", "svg")`.
-      else if (tag === "svg") tests.push((node) => node.raw.data?.tag === tag);
+      else if (tag === "svg" || tag === "pre") tests.push((node) => node.raw.data?.tag === tag);
       else {
         const roles = TAGS[tag] ?? (NAMED.includes(tag) ? [] : null);
         if (!roles) throw new Unsupported(`the app has no <${tag}> (${text})`);
@@ -411,7 +428,8 @@ function compound(text: string): Simple {
       const kind = found[1];
       const words = inner.replace(/^["']|["']$/g, "");
       if (kind === "has-text") tests.push((node) => containsText(node, words));
-      else if (kind === "text" || kind === "text-is") tests.push((node) => ownText(node, words, kind === "text-is"));
+      // The text of an element is a node of its own, which no selector names.
+      else if (kind === "text" || kind === "text-is") tests.push((node) => ownText(node, words, kind === "text-is", true));
       else if (kind === "has") tests.push((node) => select(node, inner).length > 0);
       else {
         const any = inner.split(/,(?![^(]*\))/).map((part) => compound(part.trim()));
@@ -509,9 +527,9 @@ export function select(scope: Node, selector: string): Node[] {
 export const containsText = (node: Node, wanted: Match) => matches(node.text, wanted) || matches(node.spaced, wanted);
 
 /** The innermost element with that text, as `getByText` finds it. */
-function ownText(node: Node, wanted: Match, exact: boolean): boolean {
+function ownText(node: Node, wanted: Match, exact: boolean, elements = false): boolean {
   const has = (one: Node) => matches(one.text, wanted, exact) || matches(one.spaced, wanted, exact);
-  return has(node) && !node.children.some(has);
+  return has(node) && !node.children.some((child) => (!elements || child.raw.text === undefined) && has(child));
 }
 
 export const byText = (scope: Node, wanted: Match, exact = false) =>
@@ -535,6 +553,8 @@ export function byRole(scope: Node, role: string, options: RoleOptions = {}) {
   return [...scope.within()].filter(
     (node) =>
       node.role === role &&
+      // The page's own selects had no options in it until they opened, so only a question to the select finds these.
+      (node.choice === undefined || node.parent === scope || node.parent?.parent === scope) &&
       (options.includeHidden || node.visible) &&
       (options.name === undefined || matches(node.name, options.name, options.exact)) &&
       state(options.checked, node.checked) &&
@@ -557,6 +577,8 @@ export function outline(node: Node, depth = 0): string {
           raw.id && `#${raw.id}`,
           raw.data &&
             Object.entries(raw.data)
+              // What is typed in a field is in no page's markup either.
+              .filter(([name]) => name !== "value" || raw.data?.field === undefined)
               .map(([name, value]) => `[${name}=${value}]`)
               .join(""),
           node.raw.label && JSON.stringify(node.raw.label),

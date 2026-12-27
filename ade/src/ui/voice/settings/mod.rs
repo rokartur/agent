@@ -24,7 +24,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable as _, Ke
 
 use self::cleanup::Cleanup;
 use self::microphone::Microphones;
-use self::parts::{Act, Pressed, alert, alone, button, choose, heading, line, model_line, quiet, section, small, soon, status};
+use self::parts::{Act, Pressed, alert, alone, ask_again, button, choose, heading, line, model_line, quiet, section, small, soon, status};
 use self::reading::ReadAloud;
 use super::dictation::{AVAILABLE, STATUS};
 use super::prefs::{self, ShortcutMode, UNLOAD_TIMES, VoiceLook};
@@ -77,6 +77,10 @@ struct Page {
 impl Page {
     fn new(project: Option<String>, window: &mut Window, cx: &mut Context<Page>) -> Page {
         let status = dictation::status(cx);
+        // The composer may have asked long ago: a model or a linked environment may have come since.
+        if status.data(cx).is_some() || status.error(cx).is_some() {
+            ask_again(&status, cx);
+        }
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("tiny, large, q5, parakeet, canary, moonshine"));
         let me = cx.weak_entity();
         let handle = window.window_handle();
@@ -506,7 +510,7 @@ impl Page {
             }
         });
         // A reply that cannot be read leads here, and so does the search.
-        let section = crate::ui::settings::layout::anchor(div(), "read-aloud", window, cx).role(Role::Region).aria_label("Read aloud").flex().flex_col().gap(px(12.));
+        let section = crate::ui::settings::layout::section_anchor(div(), "read-aloud", window, cx).role(Role::Region).aria_label("Read aloud").flex().flex_col().gap(px(12.));
         section
             .child(heading("Read aloud"))
             .child(self.reading.clone())

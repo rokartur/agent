@@ -210,6 +210,8 @@ pub struct Thread {
     /// The offer to go on elsewhere, and other computers that ask to be let in: they hear the host all the time.
     proposal: Entity<MoveProposal>,
     requests: Entity<LinkRequests>,
+    /// What the plugins of the session's agent say, for as long as the thread is attached.
+    plugins: Entity<super::plugins::Plugins>,
     handoff: Option<(bool, Entity<Handoff>)>,
     clones: Held<Vec<CloneSnapshot>>,
     offline_folded: bool,
@@ -273,8 +275,10 @@ impl Thread {
         let view = ipc::new_id();
         let turn = Turn::of(&conversation.read(cx).shown);
         let ended = conversation.read(cx).shown.ended;
+        let plugins = super::plugins::Plugins::of(&session, cx);
         let mut thread = Thread {
             id: session,
+            plugins,
             lane,
             view,
             info: None,
@@ -559,6 +563,8 @@ impl Thread {
             panel: self.panel(cx),
         };
         self.ground.update(cx, |ground, cx| ground.set(state, cx));
+        let fed = facts.served && self.left.is_none() && !blocked && !self.private() && self.info.as_ref().is_some_and(|info| info.remote_host.is_none());
+        self.plugins.update(cx, |plugins, cx| plugins.feed(fed, cx));
         self.now.update(cx, |now, cx| now.set_connected(connected, cx));
         let reasons = self.reasons(cx);
         let free = |reason: fn(&BranchOptions) -> &String| reasons.as_ref().is_none_or(|reasons| reason(reasons).is_empty());
@@ -897,7 +903,7 @@ impl Thread {
     fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Thread>) {
         match act {
             Act::Link { url, modified } => self.open(&url, modified, window, cx),
-            Act::Browser(url) => nav::go(Go::Browser { url: Some(url), remember: true }, window, cx),
+            Act::Browser(url) => nav::go(Go::Browser { url: Some(url), remember: false }, window, cx),
             Act::Outside(url) => self.open_outside(url, cx),
             Act::Watch(call) => linked::watch(LinkedCall { environment: call.environment, session: call.session }, window, cx),
             Act::Edit(text) => self.wish(Wish::Edit(text), cx),
@@ -1238,7 +1244,7 @@ impl Thread {
             .mx_auto()
             .mb(px(18.))
             .w(width)
-            .child(text(div(), 400, 30., 36.).id("question").role(Role::Heading).w_full().text_center().child("What should we work on?"))
+            .child(text(div(), 400, 30., 36.).id("question").role(Role::Heading).aria_level(1).w_full().text_center().child("What should we work on?"))
             .child(project)
             .into_any_element()
     }
@@ -1554,6 +1560,11 @@ impl Render for Thread {
         let served = self.served();
 
         let mut top: Vec<AnyElement> = self.head.iter().map(|head| slot(head.clone().into_any_element()).into_any_element()).collect();
+        if !self.lane {
+            // The page's heading, for a screen reader alone.
+            let title = session.as_ref().map(|session| session.title.clone()).filter(|title| !title.is_empty()).unwrap_or_else(|| "Agent".into());
+            top.push(div().id("name").role(Role::Heading).aria_level(1).aria_label(title).absolute().size(px(1.)).into_any_element());
+        }
         top.push(live_region("said", self.said.ended * 8 + self.said.status as usize, self.said.text.into()).into_any_element());
         top.push(live_region("turn-detail", self.spoken.0, self.spoken.1.clone()).into_any_element());
         top.extend(self.setup(window, cx));

@@ -14,7 +14,7 @@ use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::empty_state::EmptyState;
 use crate::ui::kit::tooltip::tip;
-use crate::ui::terminal::find::tool;
+use crate::ui::terminal::find::{in_small, tool};
 
 /// How many recent pages the start page lists.
 pub const RECENT_SHOWN: usize = 8;
@@ -73,7 +73,7 @@ pub enum Ask {
 pub type Asked = Rc<dyn Fn(Ask, &mut Window, &mut App)>;
 
 fn heading(name: &'static str, cx: &App) -> impl IntoElement + use<> {
-    text(div(), 500, 14., 20.).id(name).role(Role::Heading).child(tr(name, cx))
+    text(div(), 500, 14., 20.).id(name).role(Role::Heading).aria_level(2).child(tr(name, cx))
 }
 
 /// `servers` is none until the first look ends.
@@ -111,12 +111,15 @@ pub fn start_page(recent: &[RecentPage], servers: Option<&[Server]>, asked: &Ask
         .overflow_y_scroll()
         .p(px(16.))
         .child(div().id("empty").role(Role::Group).aria_label(tr("Browser start page", cx)).child(empty))
-        .child(section().child(heading("Local servers", cx)).child(listed))
+        .child(section().id("local").role(Role::Region).aria_label(tr("Local servers", cx)).child(heading("Local servers", cx)).child(listed))
         .when(!shown.is_empty(), |page| {
             let asked = asked.clone();
             let clear = Button::new("clear").variant(Variant::Ghost).size_of(Size::Sm).label(tr("Clear", cx)).on_click(move |_, window, cx| asked(Ask::Forget(None), window, cx));
             page.child(
                 section()
+                    .id("visited")
+                    .role(Role::Region)
+                    .aria_label(tr("Recently visited", cx))
                     .child(div().flex().items_center().justify_between().child(heading("Recently visited", cx)).child(clear))
                     .child(div().id("recent").role(Role::List).flex().flex_col().children(shown)),
             )
@@ -145,6 +148,8 @@ fn recent_page(index: usize, page: &RecentPage, asked: &Asked, window: &mut Wind
         .when(!page.title.is_empty(), |row| row.child(text(div(), 400, 12., 16.).truncate().text_color(secondary).child(page.url.clone())))
         .on_click(move |_, window, cx| open(Ask::Open(to.clone()), window, cx));
     div()
+        .id(("visited", index))
+        .role(Role::ListItem)
         .flex()
         .items_center()
         .gap(px(4.))
@@ -152,7 +157,7 @@ fn recent_page(index: usize, page: &RecentPage, asked: &Asked, window: &mut Wind
         .hover(move |style| style.bg(muted))
         .transition_colors(duration::FAST)
         .child(tip(row, page.url.clone().into()))
-        .child(div().id(("forget", index)).child(tool("forget", label, "close", window, cx).on_click(move |_, window, cx| forget(Ask::Forget(Some(gone.clone())), window, cx))))
+        .child(div().id(("forget", index)).child(in_small(tool("forget", label, "close", window, cx), 5.).on_click(move |_, window, cx| forget(Ask::Forget(Some(gone.clone())), window, cx))))
         .into_any_element()
 }
 
@@ -196,7 +201,7 @@ pub fn notice_bar(problem: &Problem, act: impl Fn(Notice, &mut Window, &mut App)
         .when(download && is_web(problem.url()), |bar| {
             bar.child(Button::new("outside").variant(Variant::Ghost).size_of(Size::Sm).label(tr("Open in your browser", cx)).on_click(move |_, window, cx| outside(Notice::OpenOutside, window, cx)))
         })
-        .child(tool("dismiss-notice", tr("Dismiss", cx), "close", window, cx).on_click(move |_, window, cx| dismiss(Notice::Dismiss, window, cx)))
+        .child(in_small(tool("dismiss-notice", tr("Dismiss", cx), "close", window, cx), 3.5).on_click(move |_, window, cx| dismiss(Notice::Dismiss, window, cx)))
         .into_any_element()
 }
 

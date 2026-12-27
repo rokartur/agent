@@ -92,10 +92,10 @@ impl Workspace {
         }
         if matches!(tab, Tab::Browser { .. }) {
             row("Duplicate", false, |workspace, tab, _, cx| workspace.duplicate(tab, cx));
-            let muted = selection::browser_view(&self.browsers, &key).muted;
+            let muted = self.browser_view(&key, cx).muted;
             row(if muted { "Unmute tab" } else { "Mute tab" }, false, |workspace, tab, window, cx| {
                 let key = tab_key(tab);
-                let muted = selection::browser_view(&workspace.browsers, &key).muted;
+                let muted = workspace.browser_view(&key, cx).muted;
                 workspace.mute(&key, !muted, window, cx);
             });
         }
@@ -146,9 +146,21 @@ impl Workspace {
         context_menu(tab, menu).into_any_element()
     }
 
+    /// Where a browser tab is and whether it is muted: as it says itself while it is open.
+    fn browser_view(&self, key: &str, cx: &App) -> selection::BrowserView {
+        let view = selection::browser_view(&self.browsers, key);
+        match self.tabs.get(key).and_then(|open| open.status.as_ref()) {
+            Some(status) => {
+                let status = status.read(cx);
+                selection::BrowserView { location: status.location.clone(), muted: status.muted, ..view }
+            }
+            None => view,
+        }
+    }
+
     /// The same page once more beside it, in the same profile.
     fn duplicate(&mut self, tab: &Tab, cx: &mut Context<Self>) {
-        let source = selection::browser_view(&self.browsers, &tab_key(tab));
+        let source = self.browser_view(&tab_key(tab), cx);
         let Tab::Browser { profile, .. } = tab else { return };
         let fresh = browser_tab(profile.clone());
         let key = tab_key(&fresh);

@@ -123,7 +123,7 @@ pub fn rows(items: Items, tab: &Tab, zoom: f64, appearance: Appearance, act: &Ac
             items.submenu(Item::new(tr("Appearance", cx)).disabled(off), move |items, _, cx| {
                 items.items(Appearance::ALL.map(|choice| {
                     let act = act.clone();
-                    Item::new(tr(appearance_label(choice), cx)).checked(choice == appearance).on_select(move |window, cx| act(Action::Appear(choice), window, cx))
+                    Item::new(tr(appearance_label(choice), cx)).chosen(choice == appearance).on_select(move |window, cx| act(Action::Appear(choice), window, cx))
                 }))
             })
         }

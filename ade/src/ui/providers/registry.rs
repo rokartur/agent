@@ -132,7 +132,7 @@ pub fn search(added: Added, window: &mut Window, cx: &mut App) -> AnyElement {
     // Another search starts at the top: its list is another one.
     let list = window.with_id(SharedString::from(wanted.clone()), |window| {
         let rows = rows.unwrap_or_default();
-        long_list("results", rows.len(), 58., 288., |at, window, cx| result(at, &rows[at], &chosen, window, cx), window, cx).name("Registry agents")
+        long_list("results", Role::List, rows.len(), 58., 288., |at, window, cx| result(at, &rows[at], &chosen, window, cx), window, cx).name("Registry agents")
     });
     div()
         .flex()

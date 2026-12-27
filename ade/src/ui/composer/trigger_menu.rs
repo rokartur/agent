@@ -218,7 +218,8 @@ impl TriggerMenu {
     }
 
     fn arguments(&self, value: &str) -> Vec<Item> {
-        let efforts = self.offer.config.iter().find(|option| option.id == "effort");
+        // Only a session server's commands take them.
+        let efforts = self.offer.config.iter().find(|option| self.offer.served && option.id == "effort");
         let efforts: Vec<String> = efforts.into_iter().flat_map(|option| option.choices.iter().map(|choice| choice.value.clone())).collect();
         argument_menu(value, &self.offer.commands, &efforts)
     }
@@ -495,6 +496,7 @@ impl TriggerMenu {
         let disabled = item.disabled;
         text(div(), 400, 12., 16.)
             .id(at)
+            .when_some(item.group, |row, group| row.data("group", group))
             .role(Role::ListBoxOption)
             .aria_selected(active)
             .aria_label(SharedString::from(

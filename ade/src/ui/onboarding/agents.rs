@@ -6,9 +6,7 @@ use ade_host::onboarding::{self as host_side, AuthFlow, AuthInput, AuthInteracti
 use ade_host::providers::ProviderEntry;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity, Role, SharedString, Stateful, Subscription, Transformation, Window, div, percentage, px,
-};
+use gpui_kit::{AnyElement, App, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity, Role, SharedString, Stateful, Subscription, Transformation, Window, div, percentage, px};
 
 use super::model::{Agent, AgentState, AgentStep, Groups, SetupStep, SignInStatus, agent_steps, auth_text, headline, installing};
 use super::setup::{Setup, all_queued, to_set_up};
@@ -114,26 +112,24 @@ pub fn row_icon(cx: &App) -> Div {
 }
 
 /// A quiet text button, underlined under the pointer.
-pub fn inline_button(id: impl Into<ElementId>, label: impl Into<SharedString>, disabled: bool, click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+pub fn inline_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    disabled: bool,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
     let (id, label) = (id.into(), label.into());
     let focus = kept_focus(id.clone(), window, cx);
     let ring = (focus_visible(&focus, window) && !disabled).then(|| focus_ring(px(0.), 0., 1., cx));
     let foreground = look(cx).foreground;
-    sm().id(id)
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .aria_disabled(disabled)
-        .relative()
-        .flex_none()
-        .text_color(look(cx).text_secondary)
-        .children(ring)
-        .child(label)
-        .map(|button| {
-            if disabled {
-                return button.opacity(0.5);
-            }
-            button.track_focus(&focus).tab_index(0).cursor_pointer().hover(move |style| style.text_color(foreground).underline()).on_click(click)
-        })
+    sm().id(id).role(Role::Button).aria_label(label.clone()).aria_disabled(disabled).relative().flex_none().text_color(look(cx).text_secondary).children(ring).child(label).map(|button| {
+        if disabled {
+            return button.opacity(0.5);
+        }
+        button.track_focus(&focus).tab_index(0).cursor_pointer().hover(move |style| style.text_color(foreground).underline()).on_click(click)
+    })
 }
 
 /// One agent: its mark, name, a detail line, and what sits at the end. A compact row is one of the Add more agents grid.
@@ -281,7 +277,7 @@ impl Agents {
                     .name(format!("Set up {name}"))
                     .disabled(!listed)
                     .on_click(cx.listener(move |this, _, window, cx| this.start(vec![id.clone()], window, cx)));
-                Some(if step == SetupStep::Install { set_up.tooltip(tip) } else { set_up }.into_any_element())
+                Some(if step == SetupStep::Install { set_up.title(tip) } else { set_up }.into_any_element())
             }
         };
         agent_row(agent, detail_line(detail), trailing, false, cx)
@@ -302,10 +298,8 @@ impl Agents {
         if open.fields.iter().map(|(name, _)| name).eq(wanted.iter().map(|(name, ..)| name)) {
             return;
         }
-        open.fields = wanted
-            .into_iter()
-            .map(|(name, secret, hint)| (name, cx.new(|cx| InputState::new(window, cx).masked(secret).placeholder(hint).validate(|text, _| text.len() <= MAX_INPUT))))
-            .collect();
+        open.fields =
+            wanted.into_iter().map(|(name, secret, hint)| (name, cx.new(|cx| InputState::new(window, cx).masked(secret).placeholder(hint).validate(|text, _| text.len() <= MAX_INPUT)))).collect();
         let hear = |(_, field): &(String, Entity<InputState>)| {
             cx.subscribe_in(field, window, |this: &mut Agents, _, event, window, cx| match event {
                 InputEvent::PressEnter { .. } => this.submit(window, cx),
@@ -499,7 +493,19 @@ impl Agents {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn step_body(&self, index: usize, step: &AgentStep, done: bool, now: bool, agent: &Agent, flow: Option<&AuthFlow>, opened: bool, listed: bool, window: &mut Window, cx: &mut Cx) -> Vec<AnyElement> {
+    fn step_body(
+        &self,
+        index: usize,
+        step: &AgentStep,
+        done: bool,
+        now: bool,
+        agent: &Agent,
+        flow: Option<&AuthFlow>,
+        opened: bool,
+        listed: bool,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Vec<AnyElement> {
         let name = &agent.entry.name;
         let title = |line: String| text(div(), if done { 400 } else { 500 }, 14., 20.).child(line).into_any_element();
         if *step == AgentStep::Install {
@@ -616,7 +622,11 @@ impl Agents {
     /// A key or other fields the CLI asks for. Secret fields stay masked; the values go to the CLI only.
     fn credentials_form(&self, fields: &[CredentialField], off: bool, cx: &mut Cx) -> AnyElement {
         let states = self.open.iter().flat_map(|open| &open.fields);
-        let inputs: Vec<_> = fields.iter().zip(states).map(|(field, (_, state))| Input::new(state, field.label.clone()).labelled().disabled(off).when(field.secret, |input| input.content(InputContentType::Password))).collect();
+        let inputs: Vec<_> = fields
+            .iter()
+            .zip(states)
+            .map(|(field, (_, state))| Input::new(state, field.label.clone()).labelled().disabled(off).when(field.secret, |input| input.content(InputContentType::Password)))
+            .collect();
         let finish = div().flex().child(self.finish_button(off, cx));
         div().mt(px(8.)).max_w(px(448.)).flex().flex_col().gap(px(8.)).children(inputs).child(finish).into_any_element()
     }
@@ -624,8 +634,7 @@ impl Agents {
     fn install_body(&self, agent: &Agent, listed: bool, window: &mut Window, cx: &mut Cx) -> Vec<AnyElement> {
         let look = look(cx).tokens.clone();
         let name = &agent.entry.name;
-        let (install, start_error, preparing) =
-            self.setup.read(cx).run(agent.id()).map_or((None, None, false), |run| (run.install.clone(), run.install_error.clone(), run.preparing));
+        let (install, start_error, preparing) = self.setup.read(cx).run(agent.id()).map_or((None, None, false), |run| (run.install.clone(), run.install_error.clone(), run.preparing));
         let running = installing(install.as_ref());
         let phase = install.as_ref().map(|install| install.phase);
         let failed = start_error.is_some() || phase == Some(InstallPhase::Failed);
@@ -674,7 +683,8 @@ impl Agents {
         });
         body.push(div().mt(px(8.)).flex().flex_wrap().items_center().gap_x(px(12.)).gap_y(px(8.)).children(retry).children(show).into_any_element());
         if shown {
-            let line = code("install-command", command, cx).id("command").role(Role::Code).aria_label(format!("{name} install command")).mt(px(8.)).rounded(radius::MD).bg(look.surface_muted).p(px(8.));
+            let line =
+                code("install-command", command, cx).id("command").role(Role::Code).aria_label(format!("{name} install command")).mt(px(8.)).rounded(radius::MD).bg(look.surface_muted).p(px(8.));
             body.push(line.into_any_element());
         }
         body
@@ -747,15 +757,13 @@ impl Render for Agents {
         let look = look(cx).tokens.clone();
         let left = to_set_up(&groups);
         let (bright, muted) = headline(groups.ready);
-        let words = text(div(), 500, 24., 32.)
+        let words = text(div(), 400, 24., 32.)
             .id("headline")
             .role(Role::Heading)
             .aria_level(1)
             .aria_label(format!("{bright} {muted}"))
-            .flex()
-            .flex_wrap()
-            .child(Label::new(bright).tracking(-0.025))
-            .child(div().text_color(look.text_secondary).child(Label::new(format!(" {muted}")).tracking(-0.025)));
+            .min_w_0()
+            .child(Label::new(bright).then(&format!(" {muted}"), look.text_secondary).tracking(-0.025).balance());
         let set_up_all = (left.len() > 1).then(|| {
             let off = !listed || all_queued(&self.setup, &left, cx);
             let left = left.clone();

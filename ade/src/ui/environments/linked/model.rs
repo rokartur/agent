@@ -15,7 +15,8 @@ pub const HOUR: u64 = 60 * MINUTE;
 pub const DAY: u64 = 24 * HOUR;
 
 /// What every access picker says under the choice.
-pub const ACCESS_NOTE: &str = "An agent never gets more access there than its own mode here. Below full access, it can change only sessions this link started, not that computer's own sessions, projects or settings.";
+pub const ACCESS_NOTE: &str =
+    "An agent never gets more access there than its own mode here. Below full access, it can change only sessions this link started, not that computer's own sessions, projects or settings.";
 
 /// A line of the view with its color.
 pub type Said = (Tone, String);
@@ -103,8 +104,11 @@ pub fn weight_summary(view: &LinkedHostsView) -> String {
         return "Off".into();
     }
     let links = view.links.iter().filter(|link| !ended(link)).map(|link| (link.label.as_str(), link.weight));
-    let parts: Vec<String> =
-        std::iter::once(("This computer", view.local_weight)).chain(links).filter(|(_, weight)| fold_weight(*weight) != 50).map(|(label, weight)| format!("{label}: {}", weight_title(weight))).collect();
+    let parts: Vec<String> = std::iter::once(("This computer", view.local_weight))
+        .chain(links)
+        .filter(|(_, weight)| fold_weight(*weight) != 50)
+        .map(|(label, weight)| format!("{label}: {}", weight_title(weight)))
+        .collect();
     if parts.is_empty() { "Every computer weighs the same.".into() } else { parts.join(" · ") }
 }
 
@@ -282,10 +286,7 @@ pub fn forgotten_notice(forgotten: &Forgotten) -> Said {
     match forgotten.there {
         There::Ended => (Tone::Success, format!("Forgot {label}. It ended the link there too.")),
         There::AlreadyEnded => (Tone::Success, format!("Forgot {label} here. The link had already ended there.")),
-        There::NotTold => (
-            Tone::Warning,
-            format!("Forgot {label} here. Linked environments are off here, so {label} was not told: the link there ends once it goes unused, or when revoked there."),
-        ),
+        There::NotTold => (Tone::Warning, format!("Forgot {label} here. Linked environments are off here, so {label} was not told: the link there ends once it goes unused, or when revoked there.")),
         There::NoAnswer => (Tone::Warning, format!("Forgot {label} here. It did not answer, so the link ends there at its next call, or once it goes unused.")),
     }
 }
@@ -342,9 +343,7 @@ pub fn off_note(view: &LinkedHostsView) -> String {
 
 /// What forgetting a link does, for the question asked before it.
 pub fn forget_note(label: &str) -> String {
-    format!(
-        "Forget {label}? Agents here stop working there, and the link ends on {label} too if it answers. If it does not, it ends there at its next call, or after it goes unused."
-    )
+    format!("Forget {label}? Agents here stop working there, and the link ends on {label} too if it answers. If it does not, it ends there at its next call, or after it goes unused.")
 }
 
 /// What revoking a computer's link to this one does.

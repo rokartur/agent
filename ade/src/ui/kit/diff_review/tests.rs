@@ -305,6 +305,33 @@ fn the_long_list_is_cut_into_parts_of_eighty_lines(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_find_at_the_start_stands_in_the_middle(cx: &mut TestAppContext) {
+    let rows: String = (1..=200).map(|line| format!("+line {line}\n")).collect();
+    let file = DiffFile { path: "long.rs".into(), patch: Some(format!("@@ -0,0 +1,200 @@\n{rows}")), ..DiffFile::default() };
+    cx.update(gpui_kit::init);
+    let mut made = None;
+    let window = cx.open_window(size(px(700.), px(600.)), |window, cx| {
+        look::install(Choice { reduced_motion: true, ..Choice::default() }, window, cx);
+        let review = cx.new(|cx| {
+            let mut review = DiffReview::new(Options { bare: true, ..read_only() }, cx);
+            review.set_files(vec![file], cx);
+            let current = find(review.files(), "line 79").into_iter().next();
+            review.set_marks(Marks { needle: "line 79".into(), current, ..Marks::default() }, cx);
+            review
+        });
+        made = Some(review.clone());
+        Root::new(review, window, cx)
+    });
+    let open = Open { window: window.into(), review: made.unwrap(), told: Rc::default() };
+    open.settle(cx);
+    let (line, view) = open.update(cx, |review, _, _| {
+        let lines = review.items.iter().position(|item| matches!(item, Item::Lines(_, range) if range.start == 0)).unwrap();
+        (review.list.bounds_for_item(lines).unwrap().top() + px(4.) + draw::LINE * 78.5, review.list.viewport_bounds())
+    });
+    assert!((line - view.center().y).abs() < px(1.), "{line:?} in {view:?}");
+}
+
+#[gpui_kit::test]
 fn a_line_taken_by_three_presses_is_copied_with_its_blanks(cx: &mut TestAppContext) {
     let line = "\tselect  é,\t2; \t ";
     let file = DiffFile { path: "query.sql".into(), patch: Some(format!("@@ -0,0 +1,2 @@\n+{line}\n+next\n")), ..DiffFile::default() };

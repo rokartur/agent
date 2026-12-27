@@ -33,6 +33,9 @@ export async function inPreview<T>(page: Page, name: string, script: string) {
 export const pinch = (page: Page, x: number, y: number, by: number) =>
   native(page).request("pinch", { at: [x, y, by] });
 
+/** For a poll that looks at the window's picture: one look takes seconds while the computer builds. */
+export const LOOKING = { timeout: 20_000 };
+
 /** The colors the window draws: red, green and blue at a point of it. */
 export async function painted(page: Page) {
   const picture = await native(page).picture();

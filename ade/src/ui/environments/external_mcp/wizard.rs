@@ -330,9 +330,19 @@ impl Wizard {
         let used = minted.is_some_and(|minted| minted.listed && !access.pairings.iter().any(|pairing| pairing.id == minted.ticket.id));
         let live = minted.filter(|_| !expired && !used);
         let (which, at) = (level.level, reach.clone());
-        let get = small("get-code", Variant::Secondary, if self.busy { "Getting code…" } else if minted.is_none() { "Get code" } else { "New code" })
-            .disabled(self.busy)
-            .on_click(cx.listener(move |this, _, _, cx| this.mint(which, at.clone(), cx)));
+        let get = small(
+            "get-code",
+            Variant::Secondary,
+            if self.busy {
+                "Getting code…"
+            } else if minted.is_none() {
+                "Get code"
+            } else {
+                "New code"
+            },
+        )
+        .disabled(self.busy)
+        .on_click(cx.listener(move |this, _, _, cx| this.mint(which, at.clone(), cx)));
         let title = text(div(), 400, 14., 20.).child(emphasized("Code to approve ", &level.title, "", cx));
         let top = div().flex().flex_wrap().items_center().justify_between().gap(px(8.)).child(title).when(live.is_none(), |top| top.child(get));
         let part = stack(6.).child(top);
@@ -515,10 +525,7 @@ impl Render for Wizard {
             cx.notify();
         }));
         let done = Button::new("done").label("Done").on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
-        let buttons = footer()
-            .child(div().flex().flex_1().when(last, |part| part.child(manage)))
-            .when(self.step == 1, |row| row.child(back))
-            .child(if last { done } else { next });
+        let buttons = footer().child(div().flex().flex_1().when(last, |part| part.child(manage))).when(self.step == 1, |row| row.child(back)).child(if last { done } else { next });
         stack(16.).child(steps).children(shown).children(waiting).child(buttons)
     }
 }

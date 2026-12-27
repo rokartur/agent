@@ -35,9 +35,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::shell::{AppHandle, State};
 use ade_core::store::Store;
 use serde_json::Value;
-use crate::shell::{AppHandle, State};
 
 pub use oauth::LevelView;
 pub use state::{ExternalMcpView, PendingView, SubscriptionView, ToolView, WebhooksView};

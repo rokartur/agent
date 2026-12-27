@@ -239,15 +239,17 @@ test("TERM-09: ordinary output leaves the title alone until the shell sends a ne
 test("TERM-08: OSC 7 updates the folder on hover and Ctrl+~ floats the same PTY", async ({ launch }) => {
   test.skip(process.platform === "win32", "Uses a POSIX login shell");
   const { app, page, tabs, cwd } = await open(launch);
-  const title = tabs.locator("span[title]");
-  await tabs.hover();
-  await expect(title).toHaveAttribute("title", cwd);
+  const folder = async (path: string) => {
+    await page.mouse.move(400, 200);
+    await tabs.hover();
+    await expect(page.getByRole("tooltip")).toHaveText(path);
+  };
+  await folder(cwd);
   await page.keyboard.type("echo $$ > before; printf '\\033]7;%s\\a' 'file://localhost/dir%20name'\n");
-  await tabs.hover();
-  await expect(title).toHaveAttribute("title", "/dir name");
+  await folder("/dir name");
   await page.keyboard.type("printf '\\033]7;%s\\a\\033]2;checked\\a' 'file://localhost/%ZZ'\n");
   await expect(tabs).toHaveText("checked");
-  await expect(title).toHaveAttribute("title", "/dir name");
+  await folder("/dir name");
   const pid = readFileSync(join(cwd, "before"), "utf8").trim();
   expect(pid).toMatch(/^\d+$/);
   await page.keyboard.press("Control+Shift+Backquote");
@@ -259,7 +261,7 @@ test("TERM-08: OSC 7 updates the folder on hover and Ctrl+~ floats the same PTY"
     await expect.poll(() => existsSync(file) && readFileSync(file, "utf8").trim()).toBe(pid);
   });
   await expect(tabs).toHaveCount(1);
-  await expect(title).toHaveAttribute("title", "/dir name");
+  await folder("/dir name");
   expect(await app.quit()).toBe(0);
 });
 
@@ -410,7 +412,7 @@ test("TERM-04: showing hidden scrollback again preserves live output without rep
   const marker = crypto.randomUUID();
   const encoded = Buffer.from(marker).toString("base64");
   await page.keyboard.type(
-    "echo $$>before; i=1; while [ $i -le 5300 ]; do echo sample-$i; i=$((i+1)); done; printf 'unique-%s\\n\\033]52;c;" +
+    "echo $$>before; i=1; while [ $i -le 6200 ]; do echo sample-$i; i=$((i+1)); done; printf 'unique-%s\\n\\033]52;c;" +
       encoded +
       "\\a' retained\n",
   );
@@ -443,8 +445,9 @@ test("TERM-04: showing hidden scrollback again preserves live output without rep
   const text = await clipboard();
   expect(text.match(/unique-retained/g)).toHaveLength(1);
   expect(text.match(/live-output/g)).toHaveLength(1);
-  expect(text.match(/sample-5300/g)).toHaveLength(1);
-  expect(text).toMatch(/sample-500\r?\n/);
+  expect(text.match(/sample-6200/g)).toHaveLength(1);
+  // The terminal keeps 5000 lines at least, and drops older ones a page of its memory at a time.
+  expect(text).toMatch(/sample-1400\r?\n/);
   expect(text).not.toMatch(/sample-1\r?\n/);
   expect(readFileSync(join(cwd, "after"), "utf8")).toBe(readFileSync(join(cwd, "before"), "utf8"));
   // The detached view must receive the restored cells once, without re-emitting historical output.

@@ -47,8 +47,8 @@ pub fn record_audio(take: impl Fn(Sound, &mut Window, &mut App) + 'static, windo
         });
         Recorder { voice, status, owner, done, _tick: tick, _heard: heard }
     });
-    let (shown, closed) = (recorder.clone(), recorder.clone());
-    let dialog = Dialog::new(move |dialog, _, cx| shown.update(cx, |recorder, cx| recorder.face(dialog, cx)))
+    let closed = recorder.clone();
+    let dialog = Dialog::of(&recorder, |recorder, dialog, _, cx| recorder.face(dialog, cx))
         .name(tr("Record audio", cx))
         .on_close(move |_, cx| closed.update(cx, |recorder, cx| recorder.discard(cx)))
         .open(window, cx);

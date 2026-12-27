@@ -217,8 +217,11 @@ impl Replies {
                 session_workflows::open(session, panel.reply, panel.first.as_deref(), closed, window, cx)
             } else {
                 let plugins = Plugins::of(&session, cx);
-                let accounts = nature::accounts(&panel.reply).into_iter().map(|(command, provider, name)| (command, account_labels(plugins.read(cx).list(cx), &provider, &name).join(" · ")));
-                let labels = Rc::new(accounts.collect());
+                let accounts = nature::accounts(&panel.reply);
+                let labels = Rc::new(move |cx: &App| {
+                    let named = plugins.read(cx).list(cx);
+                    accounts.iter().map(|(command, provider, name)| (command.clone(), account_labels(named, provider, name).join(" · "))).collect()
+                });
                 let desk = self.desk.clone();
                 let run = Rc::new(move |command: &str, window: &mut Window, cx: &mut App| desk.run(command, window, cx));
                 SessionAccounts { session, reply: panel.reply, labels, ran: self.ran.clone(), run }.open(closed, window, cx)
@@ -294,9 +297,11 @@ impl Replies {
 
     fn open(&mut self, first: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Replies>) {
         let (me, asked, closed) = (cx.entity(), cx.weak_entity(), self.closed(cx));
-        let name = self.shown.as_ref().map(|shown| (shown.head)(cx).0).unwrap_or_default();
+        // Each answer it goes on to names it anew.
+        let named = me.clone();
+        let name = move |cx: &App| named.read(cx).shown.as_ref().map(|shown| (shown.head)(cx).0).unwrap_or_default();
         let handle = Dialog::new(move |_, _, _| me.clone())
-            .name(name)
+            .names(name)
             .w_auto()
             .max_w(relative(0.94))
             .initial_focus(first.map_or(Initial::First, Initial::This))

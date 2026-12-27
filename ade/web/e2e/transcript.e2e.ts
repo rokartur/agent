@@ -99,6 +99,7 @@ test("a reply draws code, a table, details and diagrams; dollars stay text with 
   // The line is highlighted in tokens, wraps as `wordWrap` says until "Wrap lines" turns it off, and copies without
   // its line numbers.
   const line = reply.getByText("const answer = 42;").first();
+  await toTop(app.page.getByTestId("chat"));
   await expect.poll(async () => (await hues(line)).size).toBeGreaterThan(1);
   const height = async () => (await line.boundingBox())!.height;
   await expect.poll(height).toBeGreaterThan(30);
@@ -660,7 +661,7 @@ test("Cite quotes the selection in the composer; its chip leads back, and the pr
   await expect(chat.locator('[data-row="text"]').first()).toBeInViewport();
 
   // Typed under the quote, where Cite left the caret.
-  await expect(composer).toBeFocused();
+  await caretTo(composer, "> The cache misses twice.\n\n".length);
   await app.page.keyboard.type("Why twice?");
   await composer.press("Enter");
   await expect.poll(() => prompts(home, "t")).toEqual(["Explain", "> The cache misses twice.\n\nWhy twice?"]);
@@ -702,7 +703,7 @@ test("a quote and its comment come back as their chip from a cut and paste, and 
   // Windows keeps text on the clipboard with its own line ends.
   const copied = process.platform === "win32" ? draft.replaceAll("\n", "\r\n") : draft;
   await expect.poll(() => app.page.evaluate(() => navigator.clipboard.readText())).toBe(copied);
-  await composer.press("ControlOrMeta+V");
+  await composer.press("ControlOrMeta+v");
   await expect(composer).toHaveValue(draft);
   await expect(commented).toBeVisible();
 
@@ -1292,7 +1293,7 @@ test("CHAT-35: protect a paste, rename a key, confirm explicit plain text and by
   const paste = async (value: string, bypass = false) => {
     await field.click();
     await native(page).clipboard(value);
-    await page.keyboard.press(bypass ? "ControlOrMeta+Shift+V" : "ControlOrMeta+V");
+    await page.keyboard.press(bypass ? "ControlOrMeta+Shift+V" : "ControlOrMeta+v");
   };
   await paste("Build this\nVITE_PUBLIC=" + sample + "\nAPP_KEY=" + sample + "\n" + sample);
   const dialog = page.getByRole("dialog", { name: "Secure pasted keys" });

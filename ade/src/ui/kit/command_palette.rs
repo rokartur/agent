@@ -170,7 +170,9 @@ impl CommandPalette {
         let keys = cx.intercept_keystrokes(move |event, window, cx| {
             let taken = this.update(cx, |this, cx| {
                 let stroke = &event.keystroke;
-                if stroke.key == "k" && (stroke.modifiers.platform || stroke.modifiers.control) {
+                // One that closed still hears the keys until it is dropped, and what has the keyboard then is not its own.
+                let within = [&this.input.focus_handle(cx), &this.clear, &this.close, &this.back].iter().any(|own| own.is_focused(window));
+                if within && stroke.key == "k" && (stroke.modifiers.platform || stroke.modifiers.control) {
                     this.input.focus_handle(cx).focus(window, cx);
                     return true;
                 }

@@ -53,11 +53,5 @@ fn row(title: &'static str, description: &'static str, review: bool, window: &mu
     });
     let foreground = look(cx).foreground;
     let words = div().flex().flex_col().gap(px(2.)).min_w_0().child(text(div(), 500, 14., 20.).text_color(foreground).child(title)).child(about(description, cx));
-    div()
-        .id(title)
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .child(div().flex().items_start().justify_between().gap(px(16.)).child(words).child(open))
-        .children(error.map(|error| problem("problem", error, cx)))
+    div().id(title).flex().flex_col().gap(px(8.)).child(div().flex().items_start().justify_between().gap(px(16.)).child(words).child(open)).children(error.map(|error| problem("problem", error, cx)))
 }

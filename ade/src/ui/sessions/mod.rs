@@ -530,7 +530,7 @@ impl Sessions {
                     .into_iter()
                     .chain(missing.map(|host| Choice::new(host.clone(), host)))
                     .chain(known.iter().map(|(name, online)| Choice::new(name.clone(), format!("{name}{}", if *online { "" } else { " (offline)" }))));
-                let select = Select::new("host", "Session host", self.host.clone().unwrap_or_default()).options(options).disabled(busy).on_change(move |host, window, cx| {
+                let select = Select::new("host", "Session host", self.host.clone().unwrap_or_default()).native().options(options).disabled(busy).on_change(move |host, window, cx| {
                     let _ = this.update(cx, |list, cx| list.set_host(Some(host.to_string()).filter(|host| !host.is_empty()), window, cx));
                 });
                 div().flex_1().min_w_0().child(select).into_any_element()
@@ -565,6 +565,7 @@ impl Sessions {
             .tab_stop(active)
             .accessibility_label(format!("{} {} {place}", title(row), state.join(" · ")))
             .aria_selected(active)
+            .when(active, |open| open.data("aria-current", "true"))
             .disabled(busy)
             .relative()
             .flex()

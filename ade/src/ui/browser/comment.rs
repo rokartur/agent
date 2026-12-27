@@ -64,7 +64,7 @@ pub fn open(shot: Shot, pick: Option<Picked>, attach: impl Fn(Vec<Attachment>, &
         })
     };
     let focus = comment.read(cx).text.focus_handle(cx);
-    Dialog::new(move |handle, window, cx| comment.update(cx, |comment, cx| comment.content(handle, window, cx)))
+    Dialog::of(&comment, |comment, handle, window, cx| comment.content(handle, window, cx))
         .name(name)
         .initial_focus(Initial::This(focus))
         .on_ask(move |_, _, _| !saving.get())
@@ -129,13 +129,10 @@ impl Comment {
         let room = (f32::from(view.width) * 0.94).min(960.) - 34.;
         let scale = (room / width).min(f32::from(view.height) * 0.5 / height).min(1.);
         let (place, comment) = (self.place.clone(), cx.entity());
-        let (picks, held) = (self.pick.is_some(), self.drag.is_some());
+        let picks = self.pick.is_some();
         let measure = canvas(
             move |bounds, _, _| place.set(bounds),
             move |_, (), window, _| {
-                if !held {
-                    return;
-                }
                 let (moved, released) = (comment.clone(), comment);
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase.capture() {
@@ -143,7 +140,7 @@ impl Comment {
                     }
                 });
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                    if phase.capture() {
+                    if phase.capture() && released.read(cx).drag.is_some() {
                         released.update(cx, |comment, cx| {
                             comment.drag_to(event.position, cx);
                             comment.drag = None;

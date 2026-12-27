@@ -75,13 +75,13 @@ fn icon_stat(stat: IconStat, room: Room, cx: &App) -> Div {
     // Its own state colors the icon alone, so the group carries the pointer over the whole block.
     let group: SharedString = format!("stat {label}").into();
     let mark = div().flex().flex_none().text_color(fade(muted, 0.55)).group_hover(group.clone(), move |style| style.text_color(over)).child(icon(glyph, 14.));
-    let number = mono(text(div(), 600, 24., 32.), cx).mt(px(10.)).overflow_hidden().whitespace_nowrap().text_color(tone_color(tone, cx));
+    let number = mono(text(div(), 400, 24., 32.), cx).mt(px(10.)).overflow_hidden().whitespace_nowrap().text_color(tone_color(tone, cx));
     div()
         .group(group)
         .min_w_0()
         .px(px(room.inset))
         .py(px(16.))
-        .child(tiny(600).flex().items_center().gap(px(8.)).text_color(fade(muted, 0.7)).child(mark).child(caps(label)))
+        .child(tiny(400).flex().items_center().gap(px(8.)).text_color(fade(muted, 0.7)).child(mark).child(caps(label)))
         .child(number.child(crate::ui::kit::label::Label::new(value).tracking(-0.05)))
         .children(detail.map(|detail| tiny(400).mt(px(6.)).truncate().text_color(fade(muted, 0.6)).child(detail)))
 }
@@ -89,12 +89,12 @@ fn icon_stat(stat: IconStat, room: Room, cx: &App) -> Div {
 fn metric(label: &str, value: String, cx: &App) -> Div {
     let look = look(cx);
     let value = mono(text(div(), 500, 12., 16.), cx).truncate().text_color(fade(look.foreground, 0.9)).child(value);
-    div().min_w_0().child(tiny(600).text_color(fade(look.text_muted, 0.45)).child(caps(tr(label, cx)))).child(value)
+    div().min_w_0().child(tiny(400).text_color(fade(look.text_muted, 0.45)).child(caps(tr(label, cx)))).child(value)
 }
 
 fn aggregate_card(label: &str, accent: Hsla, of: &ResourceAggregate, format: &Format, room: Room, cx: &App) -> Div {
     let look = look(cx);
-    let pill = mono(tiny(400), cx).flex_none().rounded(radius::MD).bg(fade(look.surface_muted, 0.55)).px(px(6.)).py(px(2.)).text_color(fade(look.text_muted, 0.7)).child(model::processes(of.process_count, cx));
+    let pill = mono(tiny(400), cx).min_w_0().rounded(radius::MD).bg(fade(look.surface_muted, 0.55)).px(px(6.)).py(px(2.)).text_color(fade(look.text_muted, 0.7)).child(model::processes(of.process_count, cx));
     let metrics = [("CPU", format.cpu(of.cpu_percent)), ("Memory", format.bytes(of.resident_bytes as f64)), ("Read", format.rate(of.io_read_per_second)), ("Write", format.rate(of.io_write_per_second))];
     div()
         .relative()
@@ -102,7 +102,7 @@ fn aggregate_card(label: &str, accent: Hsla, of: &ResourceAggregate, format: &Fo
         .px(px(room.inset))
         .py(px(16.))
         .child(div().absolute().left(px(20.)).right(px(20.)).top_0().h(px(2.)).rounded_full().opacity(0.75).bg(accent))
-        .child(div().flex().items_center().justify_between().gap(px(12.)).child(tiny(600).text_color(fade(look.text_muted, 0.75)).child(caps(tr(label, cx)))).child(pill))
+        .child(div().flex().items_center().justify_between().gap(px(12.)).child(tiny(400).min_w_0().text_color(fade(look.text_muted, 0.75)).child(caps(tr(label, cx)))).child(pill))
         .child(div().mt(px(14.)).grid().grid_cols(2).gap_x(px(16.)).gap_y(px(10.)).children(metrics.map(|(label, value)| metric(label, value, cx))))
 }
 
@@ -180,10 +180,10 @@ pub fn monitor(snapshot: &Read<ResourceSnapshot>, refresh: Act, window: &mut Win
         .child(
             div()
                 .min_w_0()
-                .child(tiny(600).text_color(fade(look.text_muted, 0.7)).child(caps(tr("Agent system footprint", cx))))
+                .child(tiny(400).text_color(fade(look.text_muted, 0.7)).child(caps(tr("Agent system footprint", cx))))
                 .child(text(div(), 400, 12., 19.5).mt(px(4.)).max_w(px(576.)).text_color(look.text_muted).child(tr("Live counters for the app, its agents, its terminals and its window processes.", cx))),
         )
-        .child(tiny(400).flex().flex_none().items_center().gap(px(8.)).text_color(fade(look.text_muted, 0.65)).child(div().size(px(6.)).rounded_full().bg(if live { look.success } else { fade(look.text_muted, 0.55) })).child(pace));
+        .child(tiny(400).flex().min_w_0().items_center().gap(px(8.)).text_color(fade(look.text_muted, 0.65)).child(div().size(px(6.)).rounded_full().bg(if live { look.success } else { fade(look.text_muted, 0.55) })).child(div().min_w_0().child(pace)));
     let columns = if room.lg {
         3
     } else if room.sm {
@@ -221,30 +221,31 @@ pub fn monitor(snapshot: &Read<ResourceSnapshot>, refresh: Act, window: &mut Win
         .into_any_element()
 }
 
-fn detail(label: &str, value: impl Into<SharedString>, warns: bool, first: bool, cx: &App) -> Div {
+fn detail(label: &str, value: impl Into<SharedString>, warns: bool, cx: &App) -> Div {
     let look = look(cx);
     let value = mono(small(400), cx).min_w_0().truncate().text_color(if warns { look.warning } else { fade(look.foreground, 0.85) }).child(value.into());
-    let row = div().flex().items_center().justify_between().gap(px(16.)).py(px(10.)).child(small(400).flex_none().text_color(fade(look.text_muted, 0.75)).child(tr(label, cx))).child(value);
-    if first { row } else { row.border_t_1().border_color(fade(look.border, 0.5)) }
+    line(div(), cx).items_center().py(px(10.)).child(small(400).flex_none().text_color(fade(look.text_muted, 0.75)).child(tr(label, cx))).child(value)
+}
+
+/// A row of a panel, with a line over it.
+fn line(row: Div, cx: &App) -> Div {
+    row.flex().justify_between().gap(px(16.)).border_t_1().border_color(fade(look(cx).border, 0.5))
 }
 
 fn health_source(health: &MonitorHealth, cx: &App) -> Div {
     let look = look(cx);
     let said = health.message.clone().map_or_else(|| tr("No reported errors", cx), Into::into);
-    div()
-        .flex()
+    line(div(), cx)
         .items_start()
-        .justify_between()
-        .gap(px(16.))
         .py(px(12.))
-        .child(div().min_w_0().child(text(div(), 500, 14., 20.).child(tr("Process monitor", cx))).child(text(div(), 400, 11., 17.875).mt(px(4.)).text_color(fade(look.text_muted, 0.65)).child(said)))
+        .child(div().min_w_0().child(text(div(), 500, 14., 20.).child(tr("Process monitor", cx))).child(text(div(), 400, 11., 16.).mt(px(4.)).text_color(fade(look.text_muted, 0.65)).child(said)))
         .child(monitor_badge("health", None, health.status, cx))
 }
 
 fn panel_title(glyph: &str, label: &str, cx: &App) -> Div {
     let look = look(cx);
     let mark = div().flex().size(px(24.)).flex_none().items_center().justify_center().rounded(radius::MD).bg(fade(look.surface_muted, 0.6)).child(icon(glyph, 14.));
-    tiny(600).mb(px(12.)).flex().items_center().gap(px(8.)).text_color(fade(look.text_muted, 0.7)).child(mark).child(caps(tr(label, cx)))
+    tiny(400).mb(px(12.)).flex().items_center().gap(px(8.)).text_color(fade(look.text_muted, 0.7)).child(mark).child(caps(tr(label, cx)))
 }
 
 /// What the machine says about its power, and how the monitor that reads all this is doing.
@@ -261,9 +262,9 @@ pub fn host(snapshot: &Read<ResourceSnapshot>, retrying: bool, retry: Act, windo
             };
             let limit = host.cpu_speed_limit_percent;
             div()
-                .child(detail("Power source", model::power_source_label(host.power_source.as_deref(), cx), false, true, cx))
-                .child(detail("Low power mode", tr(low, cx), false, false, cx))
-                .child(detail("CPU speed limit", limit.map_or(tr("Unknown", cx), |limit| format!("{}%", format.fixed(limit.into(), 0)).into()), limit.is_some_and(|limit| limit < 80), false, cx))
+                .child(detail("Power source", model::power_source_label(host.power_source.as_deref(), cx), false, cx))
+                .child(detail("Low power mode", tr(low, cx), false, cx))
+                .child(detail("CPU speed limit", limit.map_or(tr("Unknown", cx), |limit| format!("{}%", format.fixed(limit.into(), 0)).into()), limit.is_some_and(|limit| limit < 80), cx))
         }
         None => {
             let title = if data.is_some() { "Host power signals unavailable" } else { "Waiting for host state." };
@@ -277,11 +278,11 @@ pub fn host(snapshot: &Read<ResourceSnapshot>, retrying: bool, retry: Act, windo
     let health = match data.map(|data| &data.health) {
         Some(health) => div()
             .child(health_source(health, cx))
-            .child(detail("Collection time", format.duration_micros(f64::from(health.collection_ms) * 1000.), false, false, cx))
-            .child(detail("Process scan", tr_with("{retained}/{scanned} retained", &[("retained", &health.retained), ("scanned", &health.scanned)], cx), false, false, cx))
-            .child(detail("Inaccessible", health.inaccessible.to_string(), health.inaccessible > 0, false, cx))
-            .child(detail("I/O counters", tr(if health.io_supported { "Per process" } else { "Unavailable" }, cx), false, false, cx))
-            .child(detail("Restarts", health.restarts.to_string(), false, false, cx)),
+            .child(detail("Collection time", format.duration_micros(f64::from(health.collection_ms) * 1000.), false, cx))
+            .child(detail("Process scan", tr_with("{retained}/{scanned} retained", &[("retained", &health.retained), ("scanned", &health.scanned)], cx), false, cx))
+            .child(detail("Inaccessible", health.inaccessible.to_string(), health.inaccessible > 0, cx))
+            .child(detail("I/O counters", tr(if health.io_supported { "Per process" } else { "Unavailable" }, cx), false, cx))
+            .child(detail("Restarts", health.restarts.to_string(), false, cx)),
         None => text(div(), 400, 12., 16.).py(px(16.)).text_color(look.text_muted).child(tr("Waiting for collector health.", cx)),
     };
     let panel = |title: Div, body: Div| div().min_w_0().px(px(room.inset)).py(px(16.)).child(title).child(body);

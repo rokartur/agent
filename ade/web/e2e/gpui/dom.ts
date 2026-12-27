@@ -87,7 +87,7 @@ export class Element {
     return this.node.text;
   }
   get innerText() {
-    return this.node.spaced;
+    return this.node.inner;
   }
   get value() {
     return this.node.raw.value ?? "";
@@ -177,7 +177,8 @@ export class Element {
 
   getBoundingClientRect() {
     const [x, y, width, height] = this.node.raw.box;
-    return { x, y, width, height, left: x, top: y, right: x + width, bottom: y + height };
+    const box = { x, y, width, height, left: x, top: y, right: x + width, bottom: y + height };
+    return Object.defineProperty(box, "toJSON", { value: () => ({ ...box }) }) as typeof box & { toJSON(): typeof box };
   }
   getClientRects() {
     return this.node.visible ? [this.getBoundingClientRect()] : [];

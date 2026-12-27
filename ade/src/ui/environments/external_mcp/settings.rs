@@ -83,17 +83,7 @@ impl ExternalMcpSettings {
                 _ => {}
             }),
         ];
-        let mut page = ExternalMcpSettings {
-            access,
-            mcp,
-            manage: Rc::new(manage),
-            receiver,
-            copied: false,
-            busy: false,
-            error: SharedString::default(),
-            _follow: Task::ready(()),
-            _hears: hears,
-        };
+        let mut page = ExternalMcpSettings { access, mcp, manage: Rc::new(manage), receiver, copied: false, busy: false, error: SharedString::default(), _follow: Task::ready(()), _hears: hears };
         page.changed(cx);
         page
     }
@@ -156,7 +146,8 @@ impl ExternalMcpSettings {
         let manage = self.manage.clone();
         let connect = small("connect", Variant::Primary, "Connect an app").on_click(move |_, window, cx| wizard::open(manage.clone(), Rc::new(review), window, cx));
         let what = "An app that speaks MCP, such as an assistant or another agent, can list, read, start and steer this computer's threads through client access. Each app signs in with a one-time code you make here, or with your approval in Agent, and holds only what you gave it. Agent opens no tunnel: an app reaches this computer under its own address, or one you routed to it.";
-        let wrong = (!mcp.problem.is_empty()).then(|| Alert::new("mcp-problem", alert::Tone::Danger).title("Agent cannot use its MCP settings").description(panel_text("why", mcp.problem.clone(), cx)));
+        let wrong =
+            (!mcp.problem.is_empty()).then(|| Alert::new("mcp-problem", alert::Tone::Danger).title("Agent cannot use its MCP settings").description(panel_text("why", mcp.problem.clone(), cx)));
         let own = reaches(access).into_iter().find(|reach| reach.local);
         let address = match gate(access, mcp) {
             Gate::Open => own.map(|own| {

@@ -133,6 +133,7 @@ impl Access {
         let title = "Show agent usage?";
         div()
             .id("usage-access")
+            .data("aria-labelledby", "usage-access-title")
             .role(Role::Region)
             .aria_label(title)
             .mx_auto()
@@ -143,7 +144,7 @@ impl Access {
             .w_full()
             .max_w(px(384.))
             .min_h((window.viewport_size().height * 0.7).min(px(544.)))
-            .child(div().flex().flex_col().gap(px(4.)).child(text(div(), 600, 20., 27.5).id("title").role(Role::Heading).aria_level(2).aria_label(title).child(title)).child(quiet(intro, cx)))
+            .child(div().flex().flex_col().gap(px(4.)).child(text(div(), 400, 20., 27.5).id("title").role(Role::Heading).aria_level(2).aria_label(title).child(title)).child(quiet(intro, cx)))
             .child(rows(shown, saving, Rc::new(move |agent, on, window, cx| toggle(&(agent, on), window, cx)), cx))
             .children(message.map(notice))
             .children(self.failure("question-failed", cx))

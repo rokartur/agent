@@ -169,9 +169,9 @@ impl Visual {
         let Some(Ok(images)) = &self.images else { return None };
         if self.page.is_none() {
             let document = inert::framed(&inert::document(&self.html, Some(dark), images));
-            // Only the page itself and the frame in it load; a link has nowhere to go.
+            // Only the page itself and the frame in it load; a link has nowhere to go. No script runs: see `framed`.
             let loads = |url: String| url.starts_with("about:") || url.starts_with("data:text/html");
-            self.page = Some(page(self.name().into(), wry::WebViewBuilder::new().with_html(document).with_javascript_disabled().with_navigation_handler(loads), window, cx));
+            self.page = Some(page(self.name().into(), wry::WebViewBuilder::new().with_html(document).with_navigation_handler(loads), window, cx));
         }
         self.page.clone()
     }
@@ -194,6 +194,7 @@ impl Visual {
         let (shown, closed) = (me.clone(), me);
         let area = window.viewport_size();
         let handle = Dialog::new(move |handle, window, cx| {
+            let _ = shown.read(cx);
             let body = shown.update(cx, |this, cx| this.body(window, cx));
             div().flex().flex_col().size_full().child(Header::new(handle).title("HTML preview")).child(body)
         })

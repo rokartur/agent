@@ -13,7 +13,10 @@ use ade_host::media::{PrivacyPane, media_open_privacy};
 use ade_host::speech::{DictationMode, VoiceStatus};
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Context, ElementId, Entity, EventEmitter, Keystroke, Role, SharedString, Subscription, Task, Window, canvas, div, px, relative, rgb};
+use gpui_kit::{
+    Animation, AnimationExt as _, AnyElement, App, Bounds, Context, ElementId, Entity, EventEmitter, InspectedPart, Keystroke, Pixels, Role, SharedString, Subscription, Task, Toggled, Window, canvas,
+    div, px, relative, rgb,
+};
 
 use super::controller::{LEVEL_BARS, Phase, Refused, Release, Sink, Sound, Voice, VoiceError, transcript_insertion, voice};
 use super::mound::{Mound, Places, mound};
@@ -146,7 +149,7 @@ impl RenderOnce for VoiceButton {
         let off = self.disabled || self.busy || transcribing;
         let look = look(cx);
         let (side, corner) = if self.group { (px(32.), px(12.)) } else { (px(28.), px(14.)) };
-        let (over, bright, color) = (look.surface_muted, look.foreground, if self.group { look.foreground } else { look.text_secondary });
+        let (over, bright, color) = (look.surface_muted, look.foreground, look.text_secondary);
         let ring = focus_visible(&focus, window).then(|| focus_ring(corner, 0., 1., cx));
         let click = self.click;
         let button = div()
@@ -154,7 +157,7 @@ impl RenderOnce for VoiceButton {
             .track_focus(&focus.tab_stop(!off))
             .role(Role::Button)
             .aria_label(tr(label, cx))
-            .aria_selected(recording)
+            .aria_toggled(if recording { Toggled::True } else { Toggled::False })
             .aria_disabled(off)
             .relative()
             .flex()
@@ -228,10 +231,11 @@ pub fn note(error: &VoiceError, explain: bool, retry: Option<Act>, settings: Opt
     let words = div().min_w_0().child(div().font_weight(gpui_kit::FontWeight::MEDIUM).text_color(look.foreground).when(!full, |name| name.truncate()).child(label));
     let retry = retry.filter(|_| RETRIABLE.contains(&error.code)).map(|retry| link("retry", tr(if error.code == "transcription-failed" { "Retry" } else { "Try again" }, cx), retry, cx));
     let settings = settings.filter(|_| blocked(error.code).is_some()).map(|open| link("settings", tr("Open settings", cx), open, cx));
+    let title = tr(&error.message, cx);
     let note = text(div(), 400, 12., 16.)
         .id("voice-note")
         .role(Role::Alert)
-        .aria_label(said.clone())
+        .aria_label(said)
         .flex()
         .min_w_0()
         .items_center()
@@ -247,7 +251,7 @@ pub fn note(error: &VoiceError, explain: bool, retry: Option<Act>, settings: Opt
         .children(retry)
         .children(settings)
         .child(close("dismiss", tr("Dismiss", cx), tr("Dismiss", cx), dismiss, cx));
-    tip(note, said).into_any_element()
+    tip(note, title).into_any_element()
 }
 
 /// What the send key does while a recording runs: ends it, adds its words and sends the message, or ends it and leaves
@@ -648,6 +652,7 @@ impl Dictation {
         let voice = self.voice.read(cx);
         let recording = voice.phase == Phase::Recording;
         let level = if recording { voice.levels.last().copied().unwrap_or(0.) } else { 0. };
+        let whole = recording.then(|| voice.partial.clone()).filter(|heard| !heard.is_empty());
         let words: Vec<SharedString> = if recording { voice.partial.split_whitespace().map(|word| word.to_string().into()).collect() } else { Vec::new() };
         let (still, foreground, secondary) = (look(cx).reduced_motion, look(cx).foreground, look(cx).text_secondary);
         let kind = if prefs::get(cx).look == VoiceLook::Characters { VoiceLook::Characters } else { VoiceLook::Dots };
@@ -701,6 +706,7 @@ impl Dictation {
             .text_color(secondary)
             .child(mound)
             .child(shown)
+            .children(whole.map(said_whole))
             .children(tail);
         if still {
             return Some(field.min_h(px(120.)).into_any_element());
@@ -708,6 +714,16 @@ impl Dictation {
         let ease = |at: f32| 1. - (1. - at).powi(2);
         Some(field.with_animation("voice-field", Animation::new(Duration::from_millis(220)).with_easing(ease), |field, at| field.min_h(px(32. + 88. * at))).into_any_element())
     }
+}
+
+/// Tells the end to end tests the words heard as one text: they are drawn one by one.
+fn said_whole(words: String) -> impl IntoElement {
+    let tell = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+        if window.is_inspected() {
+            window.inspects_part(InspectedPart { data: vec![("tag", "bdi".into()), ("again", String::new())], text: Some(words), bounds, ..Default::default() }, |_| {});
+        }
+    };
+    canvas(tell, |_, (), _, _| {}).absolute().size_0()
 }
 
 /// Writes words at the caret of an answer's field, with the spaces they need around them.

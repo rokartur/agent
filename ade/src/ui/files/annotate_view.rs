@@ -207,7 +207,7 @@ impl Annotate {
         }
         (self.saving, self.error) = (true, None);
         cx.notify();
-        let (picture, shapes, accent, svg) = (picture.clone(), self.history.shapes.clone(), look(cx).accent, cx.svg_renderer());
+        let (picture, shapes, accent, svg) = (picture.clone(), self.history.shapes.clone(), look(cx).system_accent, cx.svg_renderer());
         let marked = cx.background_spawn(async move { mark(&picture, &shapes, accent, svg) });
         self._working = cx.spawn_in(window, async move |this, cx| {
             let marked = marked.await;
@@ -277,7 +277,7 @@ impl Annotate {
                 )
             })
             .collect();
-        let accent = look(cx).accent;
+        let accent = look(cx).system_accent;
         let colors: Vec<_> = INKS
             .into_iter()
             .zip(NAMES)
@@ -328,7 +328,7 @@ impl Annotate {
         let wide = (f32::from(room.width) * 0.96).min(1152.) - 34.;
         let fit = (wide / width).min(f32::from(room.height) * 0.7 / height).min(1.);
         let shown = size(px(width * fit), px(height * fit));
-        let accent = look(cx).accent;
+        let accent = look(cx).system_accent;
         let shapes: Vec<Shape> = self.history.shapes.iter().chain(&self.draft).cloned().collect();
         let this = cx.weak_entity();
         let ink = canvas(
@@ -645,7 +645,7 @@ pub fn annotate(name: String, bytes: Vec<u8>, done: impl Fn(String, Vec<u8>, &mu
             !view.saving
         })
     })
-    .w_auto()
+    .w(px(1152.))
     .max_w((window.viewport_size().width * 0.96).min(px(1152.)))
     .open(window, cx);
     view.update(cx, |view, _| view.dialog = Some(dialog));

@@ -127,11 +127,11 @@ export const composerScenes = (): Record<string, Scene> => ({
   composer_draft: field({ draft: DRAFT }),
   composer_files: field({ draft: "Look at these", files: { "orchard.png": png(320, 200, [40, 120, 60]), "notes.md": "# Notes\n\nPears.\n", "data.csv": "a,b\n1,2\n" } }),
   composer_commands: field({}, [1100, 780], types("/")),
-  composer_mentions: field({}, [1100, 780], types("@ma")),
+  composer_mentions: field({}, [1100, 780], types("@main.t")),
   composer_add: field({}, [1100, 780], opens("Add files and more")),
   composer_question: field({ events: [prompt("Ask me"), { type: "turn_start" }, QUESTION] }, [1100, 900]),
   settings_voice: {
-    ...field({}, [1100, 2600]),
+    ...field({}, [1100, 1650]),
     web: async (page) => {
       await page.keyboard.press("Meta+Comma");
       await page.getByRole("navigation", { name: "Settings pages" }).getByRole("button", { name: "Voice", exact: true }).click();

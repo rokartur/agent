@@ -13,7 +13,7 @@ use gpui_kit::component::input::{Editor, EditorState, GutterStyle, InputEvent, T
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, InspectedPart, KeyDownEvent, Pixels, Role, SharedString, Subscription, Task, Window,
-    canvas, div, fill, point, px,
+    canvas, div, point, px,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -348,7 +348,10 @@ impl FileEditor {
             // Read here: the editor itself may be what asks, in the middle of its own update.
             let Some(turn) = this.read_with(cx, |view, _| view.open.as_ref().map(|open| open.turn.clone())) else { return };
             let _turn = turn.lock().await;
-            FileEditor::write_all(&this, cx).await;
+            // With nothing to write it says nothing, so a late autosave leaves a formatter's message where it is.
+            if this.read_with(cx, |view, _| view.open.as_ref().is_some_and(|open| open.dirty && !open.blocked)) {
+                FileEditor::write_all(&this, cx).await;
+            }
         })
     }
 
@@ -852,8 +855,9 @@ impl Render for FileEditor {
         let digits = self.open.as_ref().map_or(1, |open| open.editor.read(cx).text().lines_len().max(9).ilog10() + 1) as f32;
         let digit = f32::from(columns::shaped("0", px(size), gpui_kit::font(mono.clone()), window));
         let left = PADDING + digit * digits.max(3.) - ((digit * digits + 8.).max(27.) - 3.);
+        // The web's numbers end with a line of 1 px in light alone.
         let gutter = GutterStyle::default()
-            .with_gap(px(-2.))
+            .with_gap(px(if look.dark { -3. } else { -2. }))
             .with_line_number_color(look.text_secondary)
             .with_active_line_number_color(look.text_secondary)
             .with_line_number_font_family(mono.clone())
@@ -872,34 +876,29 @@ impl Render for FileEditor {
                 .role(Role::MultilineTextInput)
                 .aria_label(self.file.path.clone());
             // Its ground ends with its text: under it is the panel's.
-            let (state, ground, line) = (open.editor.clone(), look.surface, size + 7.);
-            let scrolled = state.clone();
+            let rows = open.editor.read(cx).display_map().display_row_count();
+            let (state, line) = (open.editor.clone(), size + 7.);
+            let high = rows as f32 * line + 2. * TOP;
             let rest = canvas(
                 move |bounds, window, cx| {
-                    let state = scrolled.read(cx);
-                    let high = state.display_map().display_row_count() as f32 * line + 2. * TOP;
-                    window.inspects_scroll(state.scroll_offset(), point(px(0.), (px(high) - bounds.size.height).max(px(0.))));
-                },
-                move |bounds, (), window, cx| {
-                    let state = state.read(cx);
-                    // The kit counts an empty rest of the view as content, so the last line itself tells where the text ends.
-                    let last = state.row_bounds(state.text().lines_len().saturating_sub(1));
-                    if let Some(end) = last.map(|last| last.bottom() + px(TOP)).filter(|end| *end < bounds.bottom()) {
-                        window.paint_quad(fill(Bounds::from_corners(point(bounds.left(), end), bounds.bottom_right()), ground));
+                    let now = state.read(cx).display_map().display_row_count();
+                    let high = now as f32 * line + 2. * TOP;
+                    window.inspects_scroll(state.read(cx).scroll_offset(), point(px(0.), (px(high) - bounds.size.height).max(px(0.))));
+                    // The lines were wrapped anew for this frame: the next one has their height.
+                    if now != rows {
+                        let state = state.clone();
+                        cx.defer(move |cx| state.update(cx, |_, cx| cx.notify()));
                     }
                 },
+                |_, (), _, _| {},
             );
             let state = open.editor.clone();
             let lines = canvas(move |bounds, window, cx| told(state.read(cx), bounds, window), |_, (), _, _| {}).absolute().inset_0();
             let editor = div().data("class", "cm-editor cm-content").relative().h_full().ml(px(-left)).mr(px(-RIGHT)).child(editor).child(lines);
             let text = div().data("class", "overflow-auto").relative().size_full().overflow_hidden().child(editor).child(rest.absolute().inset_0());
-            if !open.finder.read(cx).is_open() {
-                return text;
-            }
             // The panels stand right under the text, or at the end of the view when it is longer.
-            let rows = open.editor.read(cx).display_map().display_row_count();
-            let high = rows as f32 * (size + 7.) + 2. * TOP;
-            div().flex().flex_col().size_full().bg(look.surface).child(div().w_full().h(px(high)).min_h_0().flex_shrink_1().child(text)).child(div().flex_none().w_full().child(open.finder.clone()))
+            let panels = open.finder.read(cx).is_open().then(|| div().flex_none().w_full().child(open.finder.clone()));
+            div().flex().flex_col().size_full().child(div().w_full().h(px(high)).min_h_0().flex_shrink_1().child(text)).children(panels)
         });
         let (matches, matched) = self.open.as_ref().map(|open| open.finder.read(cx).found(cx)).unwrap_or_default();
         let attribution = self.attribution.clone().map(|own| {

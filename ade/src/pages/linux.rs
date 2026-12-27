@@ -163,14 +163,14 @@ impl Watched {
 
     fn failed(&self, url: &str, error: &glib::Error) {
         self.under_way.set(false);
-        if is_cancelled(error) {
-            return;
-        }
         let Some(engine) = self.engine.upgrade() else { return };
-        engine.protocol("Network.loadingFailed", json!({ "requestId": "", "type": "Document", "errorText": error.message() }));
-        if let Ok(url) = Url::parse(url) {
-            engine.hear(Heard::Frame(Frame::NavigationFailed { url }));
+        if !is_cancelled(error) {
+            engine.protocol("Network.loadingFailed", json!({ "requestId": "", "type": "Document", "errorText": error.message() }));
+            if let Ok(url) = Url::parse(url) {
+                engine.hear(Heard::Frame(Frame::NavigationFailed { url }));
+            }
         }
+        engine.hear(Heard::Frame(Frame::LoadingStateChanged { is_loading: false }));
     }
 
     /// Whether the dialog waits for the host; WebKit shows it itself otherwise.
@@ -218,7 +218,12 @@ impl Linux {
         let on = watched.clone();
         view.connect_uri_notify(move |view| on.moved(view));
         let on = watched.clone();
-        view.connect_is_loading_notify(move |view| on.hear(Heard::Frame(Frame::LoadingStateChanged { is_loading: view.is_loading() })));
+        view.connect_is_loading_notify(move |view| {
+            // A load that ends before it committed failed, which `failed` says after what failed.
+            if view.is_loading() || !on.under_way.get() {
+                on.hear(Heard::Frame(Frame::LoadingStateChanged { is_loading: view.is_loading() }));
+            }
+        });
         let on = watched.clone();
         view.connect_title_notify(move |view| on.hear(Heard::Title(webkit2gtk::WebViewExt::title(view).unwrap_or_default().into())));
         let on = watched.clone();

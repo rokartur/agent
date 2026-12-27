@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use ade_core::store::Section;
-use ade_host::shell::{AppHandle, Upload};
+use ade_host::shell::AppHandle;
 use ade_host::sidebar as host_sidebar;
 use ade_host::sidebar::views::{self, Previous};
 use ade_host::{forge, ipc, projects as host_projects, thread as host_thread};
@@ -732,14 +732,13 @@ impl Sidebar {
             return composer::attach(&id, paths, window, cx);
         }
         let of = id.clone();
+        let resize = crate::prefs::get(cx).resize_image_attachments;
         let attach = move |app: AppHandle| {
-            let mut saved = Vec::new();
-            for path in paths {
-                let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-                let bytes = std::fs::read(&path).map_err(|error| format!("{name}: {error}"))?;
-                let upload = Upload::new(bytes).with("name", name).with("agent-session", of.clone());
-                saved.push(ipc::save_attachment(app.state(), app.state(), app.state(), &upload)?);
+            let (folders, files) = composer::files::sort_dropped(paths);
+            if let Some(folder) = folders.first() {
+                return Err(format!("{}: is a folder", folder.display()).into());
             }
+            let saved = composer::files::store(&app, &of, files, resize)?;
             Ok(views::sidebar_views_attach(app.state(), of, saved)?)
         };
         self.call(window, cx, attach, move |sidebar, (), window, cx| sidebar.open(&id, window, cx));

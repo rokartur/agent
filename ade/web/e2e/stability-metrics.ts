@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
-import type { CDPSession, Page } from "@playwright/test";
+import type { App as NativeApp } from "./gpui/app";
 
 /** Observe only the app this test launched and its descendants. No process names, command lines or file paths. */
 export function tree(root: number) {
@@ -83,8 +83,6 @@ function footprint(root: number) {
   const zones = maps.stdout.split(/^MALLOC ZONE\s/m)[1];
   const allocations = zones?.match(/^TOTAL\s+\S+\s+\S+\s+\S+\s+\S+\s+(\d+)\s/m)?.[1];
   if (!physical || !allocations) throw new Error("Missing physical or allocation totals in vmmap.");
-  // CEF can use an allocator whose zone vmmap cannot inspect. The footprint is
-  // reported for the process, but the object count then covers fewer zones.
   return {
     mainFootprint: physical,
     mainAllocations: Number(allocations),
@@ -92,43 +90,17 @@ function footprint(root: number) {
   };
 }
 
-const callbackIds = (page: Page) =>
-  page.evaluate(() => {
-    const bridge = (window as unknown as { __TAURI_INTERNALS__: { callbacks: Map<number, unknown> } })
-      .__TAURI_INTERNALS__;
-    return [...bridge.callbacks.keys()];
-  });
+/** What the app's own process holds alive: every view, model and picture is an entity of the engine. */
+export const entities = (app: NativeApp) => app.request<number>("entities");
 
-export const subscriptions = async (page: Page) => (await callbackIds(page)).length;
-
-async function resizeListeners(cdp: CDPSession) {
-  const { result } = await cdp.send("Runtime.evaluate", { expression: "window" });
-  const objectId = result.objectId!;
-  try {
-    const { listeners } = await cdp.send("DOMDebugger.getEventListeners", { objectId });
-    return listeners.filter(({ type }) => type === "resize").length;
-  } finally {
-    await cdp.send("Runtime.releaseObject", { objectId });
-  }
-}
-
-/** Idle CPU is measured over a wall-clock interval, normalized to one CPU. RSS includes shared pages.
- * Run garbage collection before sampling so detached nodes left in the live heap remain visible. */
-export async function idle(page: Page, cdp: CDPSession, root: number, cycles: number) {
-  await cdp.send("HeapProfiler.collectGarbage");
-  await delay(350);
-  await cdp.send("HeapProfiler.collectGarbage");
-  const dom = await cdp.send("Memory.getDOMCounters");
-  const heap = await cdp.send("Runtime.getHeapUsage");
-  // Each in-flight invoke registers a temporary success/error pair. Count the
-  // callbacks that survive the entire idle period separately from those pairs.
-  const initialIds = new Set(await callbackIds(page));
+/** Idle CPU is measured over a wall-clock interval, normalized to one CPU. RSS includes shared pages. */
+export async function idle(app: NativeApp, root: number, cycles: number) {
+  await delay(700);
   const first = processes(root);
   const start = performance.now();
   await delay(2_000);
   const { counters: last, counts, exitedDuringRead } = processSnapshot(root);
   const ms = performance.now() - start;
-  const finalIds = await callbackIds(page);
   let treeRssKiB = 0;
   let cpu = 0;
   for (const [pid, counter] of last) {
@@ -146,10 +118,6 @@ export async function idle(page: Page, cdp: CDPSession, root: number, cycles: nu
     ...counts,
     exitedDuringRead,
     ...footprint(root),
-    callbacks: finalIds.length,
-    persistentCallbacks: finalIds.filter((id) => initialIds.has(id)).length,
-    resizeListeners: await resizeListeners(cdp),
-    heapKiB: Math.round(heap.usedSize / 1024),
-    ...dom,
+    entities: await entities(app),
   };
 }

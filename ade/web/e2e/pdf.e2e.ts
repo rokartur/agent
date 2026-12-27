@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, seedIndex, test, type Launch } from "./app";
 
-import { bait, painted, pinch, previews } from "./native";
+import { bait, LOOKING, painted, pinch, previews } from "./native";
 import { sample } from "./pdf-fixture";
 
 async function setup(launch: Launch, prepare: (path: string, address: string) => void) {
@@ -43,7 +43,7 @@ test("a local PDF renders, finds distant pages, zooms and returns without loadin
       const box = (await first.boundingBox())!;
       // A line of the drawing high enough on the page to show in the window.
       return (await painted(page))(box.x + (box.width * 50) / 310, box.y + (box.height * 310) / 400)[0];
-    })
+    }, LOOKING)
     .toBeCloseTo(128, -1);
   expect(await pdf.getByRole("img").count()).toBeLessThan(12);
   await expect(files.getByRole("button", { name: "Previous page" })).toBeDisabled();

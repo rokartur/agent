@@ -1353,6 +1353,11 @@ impl App {
         app
     }
 
+    /// Agent's addition: how many entities are alive, for the tests that look for leaks.
+    pub fn entity_count(&self) -> usize {
+        self.entities.ref_counts.read().counts.len()
+    }
+
     #[doc(hidden)]
     pub fn ref_counts_drop_handle(&self) -> impl Sized + use<> {
         self.entities.ref_counts_drop_handle()

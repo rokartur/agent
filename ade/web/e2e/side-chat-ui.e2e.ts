@@ -1134,7 +1134,7 @@ test("deleting a session from the sidebar deletes its side chats with it, and it
   const { app, page } = await open(launch, home);
   const kept = () => ["s", "c", "f", "o", "oc"].map((id) => traces(home, id).log);
   const ALL = [true, true, true, true, true];
-  const ask = page.locator('[role="alertdialog"], [role="dialog"]').filter({ hasText: 'Delete thread "Source"?' });
+  const ask = page.getByRole("alertdialog").filter({ hasText: 'Delete thread "Source"?' });
   const fromMenu = async () => {
     await row(page, "s").click({ button: "right" });
     await page.getByRole("menuitem", { name: "Delete…", exact: true }).click();

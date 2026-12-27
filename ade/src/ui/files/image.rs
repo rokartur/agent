@@ -108,6 +108,7 @@ pub fn picture(name: &str, image: &Arc<RenderImage>, scale: f32, cx: &App) -> gp
                 .id("image")
                 .role(gpui_kit::Role::Image)
                 .aria_label(name.to_string())
+                .data("natural-width", f32::from(natural.width).round())
                 .w(natural.width)
                 .h(natural.height)
                 .max_w_full()

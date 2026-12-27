@@ -239,6 +239,7 @@ impl Toolbar {
             .bordered(false)
             .focus_bordered(false)
             .aria_label(name)
+            .role(Role::SpinButton)
             .size_full()
             .p_0()
             .text_center()

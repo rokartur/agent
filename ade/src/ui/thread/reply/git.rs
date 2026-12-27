@@ -335,7 +335,7 @@ impl Git {
             },
         )
         .absolute()
-        .size_full()
+        .inset_0()
     }
 
     /// What the panes copy: the open file's changes, or the list as text.
@@ -403,11 +403,11 @@ impl Render for Git {
             .children(ring);
         let side = match &self.opened {
             Some((_, path)) => {
-                let head = tip(text(div(), 500, 12., 16.).id("git-path").role(Role::Heading).border_b_1().border_color(border).px(px(16.)).py(px(8.)).child(div().truncate().child(path.clone())), path.clone());
+                let head = tip(text(div(), 500, 12., 16.).id("git-path").role(Role::Heading).aria_level(3).border_b_1().border_color(border).px(px(16.)).py(px(8.)).child(div().truncate().child(path.clone())), path.clone());
                 let words = match &self.preview.words {
                     None if self.preview.error.is_none() => status("git-reading", "Reading diff…").m_auto().text_color(secondary).into_any_element(),
                     // Long lines are not folded; the pane moves sideways too.
-                    words => pane("git-patch", true, &self.patch.0, &self.patch.1, window, cx, mono(cx).data("tag", "pre").p(px(16.)).whitespace_nowrap().child(selectable("git-patch-text", plain(words.clone().unwrap_or_default())))).flex_1().into_any_element(),
+                    words => pane("git-patch", true, &self.patch.0, &self.patch.1, window, cx, mono(cx).p(px(16.)).whitespace_nowrap().child(selectable("git-patch-text", plain(words.clone().unwrap_or_default())))).flex_1().into_any_element(),
                 };
                 div().id("git-diff").role(Role::Region).aria_label(format!("Diff for {path}")).flex_1().min_w_0().min_h_0().flex().flex_col().child(head).child(words).into_any_element()
             }
