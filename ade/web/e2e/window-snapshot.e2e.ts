@@ -409,23 +409,9 @@ test("VOX-15: snapshot sound, flash and motion are independent, including a fail
   try {
     await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "capture");
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    // Count real buffers and image animations but never play audio in the suite.
-    await page.evaluate(() => {
-      const body = document.body;
-      AudioBufferSourceNode.prototype.start = function () {
-        body.dataset.testSounds =
-          (body.dataset.testSounds ?? "") + Math.round((this.buffer?.duration ?? 0) * 1000) + ",";
-        this.dispatchEvent(new Event("ended"));
-      };
-      new MutationObserver((records) => {
-        for (const record of records)
-          for (const node of record.addedNodes) {
-            if (node instanceof HTMLImageElement && node.hasAttribute("data-snapshot-animation"))
-              body.dataset.testFlights = (body.dataset.testFlights ?? "") + "x";
-          }
-      }).observe(body, { childList: true });
-    });
-    const body = page.locator("body");
+    // The app writes each sound and each flight into the folder of its fake tools, and plays nothing.
+    const sounds = () => tools.cues().flatMap((cue) => (cue.startsWith("sound ") ? [cue.split(" ")[1]] : []));
+    const flights = () => tools.cues().filter((cue) => cue === "flight");
     const settings = page.getByRole("region", { name: "Settings" });
     const open = async () => {
       await page.keyboard.press("ControlOrMeta+Comma");
@@ -449,8 +435,8 @@ test("VOX-15: snapshot sound, flash and motion are independent, including a fail
     };
     const flash = tools.dir + "/flash";
     await capture();
-    await expect(body).toHaveAttribute("data-test-sounds", "120,");
-    await expect(body).toHaveAttribute("data-test-flights", "x");
+    await expect.poll(sounds).toEqual(["120"]);
+    await expect.poll(flights).toHaveLength(1);
     await expect(page.locator("[data-snapshot-animation]")).toHaveCount(0);
     expect(readFileSync(flash, "utf8")).toBe("42");
     rmSync(flash);
@@ -462,7 +448,7 @@ test("VOX-15: snapshot sound, flash and motion are independent, including a fail
     await close();
     await page.emulateMedia({ reducedMotion: "reduce" });
     await capture();
-    await expect(body).toHaveAttribute("data-test-sounds", "120,180,");
+    await expect.poll(sounds).toEqual(["120", "180"]);
     await expect
       .poll(() => storedBlobs(home, ".md").map((p) => readFileSync(p, "utf8")))
       .toContain("Snap shot of the window Fixture Terminal.\n");
@@ -480,8 +466,8 @@ test("VOX-15: snapshot sound, flash and motion are independent, including a fail
     await open();
     await expect(sound).toContainText("Off");
     await expect(settings.getByRole("switch", { name: "Animate snapshots" })).not.toBeChecked();
-    await expect(body).toHaveAttribute("data-test-sounds", "120,180,");
-    await expect(body).toHaveAttribute("data-test-flights", "x");
+    expect(sounds()).toEqual(["120", "180"]);
+    expect(flights()).toHaveLength(1);
     expect(existsSync(flash)).toBe(false);
   } finally {
     await quit();
@@ -509,36 +495,6 @@ test("VOX-15: the flash lights up another app's window for a moment and takes ne
     const target = lines[0]!;
     tools.file("windows.json", JSON.stringify([{ id: target.window, app: "Flash target", title: "" }]));
     tools.file("show-flash", "");
-    // Listen to what the cue's own AudioContext renders, and let no loudspeaker have it.
-    await page.evaluate(() => {
-      const connect = AudioNode.prototype.connect as (this: AudioNode, to: AudioNode) => AudioNode;
-      AudioBufferSourceNode.prototype.connect = function (this: AudioBufferSourceNode, to: AudioNode) {
-        const context = this.context as AudioContext;
-        const tap = context.createAnalyser();
-        // The longest window, about 0.7 s, holds the whole 0.12 s pop: a timer a busy runner runs late still sees it.
-        tap.fftSize = 32768;
-        const mute = context.createGain();
-        mute.gain.value = 0;
-        connect.call(this, tap);
-        connect.call(tap, mute);
-        connect.call(mute, to);
-        const heard = new Float32Array(tap.fftSize);
-        let peak = 0;
-        const listen = () => {
-          tap.getFloatTimeDomainData(heard);
-          peak = heard.reduce((most, sample) => Math.max(most, Math.abs(sample)), peak);
-          document.body.dataset.testPeak = String(peak);
-        };
-        const timer = setInterval(listen, 15);
-        context.addEventListener("statechange", () => {
-          if (context.state !== "closed") return;
-          clearInterval(timer);
-          listen();
-          document.body.dataset.testCues = String(Number(document.body.dataset.testCues ?? 0) + 1);
-        });
-        return to;
-      } as typeof AudioNode.prototype.connect;
-    });
     const capture = async () => {
       await addMenu(page, "Attach a window snapshot");
       const picker = page.getByRole("dialog", { name: "Attach a window snapshot" });
@@ -557,10 +513,10 @@ test("VOX-15: the flash lights up another app's window for a moment and takes ne
     test.info().annotations.push({ type: "flash", description: JSON.stringify(lines) });
     expect(gone).toBeGreaterThan(80);
     expect(gone).toBeLessThan(500);
-    // The pop is heard once, and its context is closed after it.
-    const body = page.locator("body");
-    await expect(body).toHaveAttribute("data-test-cues", "1");
-    expect(Number(await body.getAttribute("data-test-peak"))).toBeGreaterThan(0.05);
+    // The pop is played once, loud enough to hear.
+    const pops = tools.cues().filter((cue) => cue.startsWith("sound "));
+    expect(pops).toHaveLength(1);
+    expect(Number(pops[0]!.split(" ")[2])).toBeGreaterThan(0.05);
     // A capture without a picture flashes nothing.
     tools.tool("screencapture", "exit 1\n");
     await capture();

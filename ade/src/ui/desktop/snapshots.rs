@@ -2,6 +2,7 @@
 //! sounds like (`snapshot-feedback.ts`, `window-snapshot-model.ts`). The dialogs are in `capture.rs`, the hotkey in
 //! `hotkey.rs`.
 
+use std::io::Write as _;
 use std::sync::OnceLock;
 
 use ade_host::media::{CaptureSource, DeviceKind, MediaFile, MediaPermissions, MediaSources, Permission, PrivacyPane};
@@ -108,6 +109,14 @@ fn cue(sound: Sound) -> Vec<f32> {
     (0..(RATE as f32 * seconds).ceil() as u32).map(sample).collect()
 }
 
+/// Writes `line` for an end to end test, in the folder of its fake tools: nobody hears a sound or catches a flight
+/// there. False in any other launch.
+pub fn told_test(line: &str) -> bool {
+    let Some(folder) = std::env::var_os("ADE_MEDIA_TOOLS").filter(|_| ade_host::harness()) else { return false };
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(std::path::Path::new(&folder).join("cues"));
+    file.and_then(|mut file| writeln!(file, "{line}")).is_ok()
+}
+
 /// Plays the cue for a capture the user just asked for, once. A result or an error plays nothing.
 pub fn play(preferences: &Preferences) {
     if !preferences.play_sound {
@@ -117,8 +126,13 @@ pub fn play(preferences: &Preferences) {
     // temporary files.
     static FILES: [OnceLock<Option<std::path::PathBuf>>; 2] = [OnceLock::new(), OnceLock::new()];
     let sound = preferences.sound;
+    let samples = cue(sound);
+    let loudest = samples.iter().fold(0f32, |most, sample| most.max(sample.abs()));
+    if told_test(&format!("sound {} {loudest}", samples.len() as u32 * 1000 / RATE)) {
+        return;
+    }
     let file = FILES[sound as usize].get_or_init(|| {
-        let samples: Vec<i16> = cue(sound).into_iter().map(|sample| (sample * f32::from(i16::MAX)) as i16).collect();
+        let samples: Vec<i16> = samples.iter().map(|sample| (sample * f32::from(i16::MAX)) as i16).collect();
         let file = tempfile::Builder::new().prefix("agent-snapshot-").suffix(".wav").tempfile().ok()?;
         std::fs::write(file.path(), ade_host::speech::pcm::wav(&samples, RATE)).ok()?;
         Some(file.into_temp_path().keep().ok()?)

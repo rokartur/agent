@@ -143,6 +143,7 @@ pub fn fly(picture: &Captured, to: Bounds<Pixels>, window: &mut Window, cx: &mut
     }
     let dimensions = image::ImageReader::new(Cursor::new(&picture.bytes)).with_guessed_format().ok().and_then(|reader| reader.into_dimensions().ok());
     let (Some(image), Some((width, height))) = (picture.image(), dimensions) else { return };
+    snapshots::told_test("flight");
     let flights = cx.default_global::<Flights>();
     flights.last += 1;
     let (number, id) = (flights.last, window.window_handle().window_id());
@@ -185,7 +186,7 @@ pub fn flight(window: &Window, cx: &App) -> Option<AnyElement> {
     let middle = point(window.viewport_size().width / 2., window.viewport_size().height / 2.);
     let end = point(to.left() + (to.size.width / 2.).min(px(80.)), to.center().y);
     let (whole, curve) = (*whole, easing([0.25, 0.68, 0.33, 1.]));
-    let picture = div().absolute().rounded(px(9.)).shadow(vec![gpui_kit::BoxShadow {
+    let picture = div().data("snapshot-animation", "").absolute().rounded(px(9.)).shadow(vec![gpui_kit::BoxShadow {
         color: gpui_kit::black().opacity(0.267),
         offset: point(px(0.), px(6.)),
         blur_radius: px(26.),
