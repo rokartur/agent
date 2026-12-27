@@ -438,7 +438,11 @@ impl Sidebar {
             return self.call(window, cx, discard, move |sidebar, before, window, cx| {
                 let (this, restore) = (cx.weak_entity(), takes_back(before));
                 let revert: Revert = Rc::new(move |window, cx| {
-                    let _ = this.update(cx, |sidebar, _| sidebar.kept.insert(id.clone()));
+                    // The sidebar itself is what runs it.
+                    let (this, id) = (this.clone(), id.clone());
+                    cx.defer(move |cx| {
+                        let _ = this.update(cx, |sidebar, _| sidebar.kept.insert(id));
+                    });
                     restore(window, cx)
                 });
                 sidebar.offer(Undo::of("Discarded", 1, revert), window, cx);

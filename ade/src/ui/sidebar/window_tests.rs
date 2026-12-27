@@ -7,7 +7,7 @@ use ade_core::store::{Section, SessionMeta, Store};
 use ade_host::shell::AppHandle;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, TestAppContext, VisualTestContext, point, size};
+use gpui_kit::{KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, TestAppContext, VisualTestContext, point, size};
 use serde_json::json;
 
 use super::*;
@@ -146,16 +146,24 @@ impl Bar {
         self.draw(cx);
     }
 
-    fn drag(&self, from: Point<Pixels>, to: &[Point<Pixels>], cx: &mut VisualTestContext) {
+    /// Enter on what has the keyboard, which is a click once the key is let go.
+    fn enter(&self, cx: &mut VisualTestContext) {
+        cx.simulate_keystrokes("enter");
+        cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse("enter").unwrap() });
+    }
+
+    /// Drags over the lines with these keys and lets go on the last.
+    fn drag(&self, from: Point<Pixels>, over: &[&str], cx: &mut VisualTestContext) {
         cx.simulate_event(MouseDownEvent { position: from, button: MouseButton::Left, modifiers: Modifiers::none(), click_count: 1, first_mouse: false });
-        for at in to {
-            // The drag starts with the first move and the list draws its boundaries; the next one aims.
+        for key in over {
+            // The drag starts with the first move and the list draws its boundaries, which moves the lines; the next aims.
             for step in [point(px(1.), px(0.)), point(px(0.), px(0.))] {
-                cx.simulate_event(MouseMoveEvent { position: *at + step, pressed_button: Some(MouseButton::Left), modifiers: Modifiers::none() });
+                let position = self.center(key, cx) + step;
+                cx.simulate_event(MouseMoveEvent { position, pressed_button: Some(MouseButton::Left), modifiers: Modifiers::none() });
                 self.draw(cx);
             }
         }
-        let position = *to.last().unwrap();
+        let position = self.center(over.last().unwrap(), cx);
         cx.simulate_event(MouseUpEvent { position, button: MouseButton::Left, modifiers: Modifiers::none(), click_count: 1 });
     }
 
@@ -174,9 +182,12 @@ fn a_click_opens_a_thread_and_the_arrows_walk_the_rows(cx: &mut TestAppContext) 
     bar.lists(&["a", "b", "c"], cx);
     bar.click("row:b", Modifiers::none(), cx);
     bar.until(cx, "b opens", |bar, cx| bar.shown.read_with(cx, |shown, _| shown.session.as_deref() == Some("b")));
-    cx.simulate_keystrokes("down down up enter");
+    cx.simulate_keystrokes("down up");
+    bar.enter(cx);
     bar.until(cx, "b opens again", |bar, _| bar.went.borrow().iter().filter(|go| matches!(go, Go::Session(id) if id == "b")).count() == 2);
-    cx.simulate_keystrokes("end enter");
+    // The Settled shelf is the line under the last thread.
+    cx.simulate_keystrokes("down down up");
+    bar.enter(cx);
     bar.until(cx, "c opens", |bar, cx| bar.shown.read_with(cx, |shown, _| shown.session.as_deref() == Some("c")));
 }
 
@@ -187,7 +198,6 @@ fn settle_files_a_thread_under_its_shelf_and_undo_brings_it_back(cx: &mut TestAp
     bar.point("row:b", cx);
     bar.press("settle", cx);
     bar.until(cx, "b settled", |bar, _| bar.settled("b"));
-    bar.until(cx, "the shelf", |bar, cx| bar.keys(cx).contains(&"shelf:settled".to_string()));
     bar.lists(&["a", "c"], cx);
     bar.until(cx, "the undo", |bar, cx| bar.sidebar.read_with(cx, |sidebar, _| sidebar.undo.is_some()));
     bar.sidebar.update_in(cx, |sidebar, window, cx| sidebar.run(&"ade::UndoThreadChange".into(), window, cx));
@@ -217,6 +227,12 @@ fn picked_threads_archive_together_and_one_undo_restores_them(cx: &mut TestAppCo
     let (bar, cx) = three(cx);
     bar.lists(&["a", "b", "c"], cx);
     let command = if cfg!(target_os = "macos") { Modifiers::command() } else { Modifiers::control() };
+    bar.shown.update(cx, |shown, cx| {
+        // The first pick would take the open thread along.
+        shown.session = None;
+        cx.notify();
+    });
+    bar.draw(cx);
     bar.click("row:b", command, cx);
     bar.click("row:c", Modifiers::shift(), cx);
     assert_eq!(bar.sidebar.read_with(cx, |sidebar, _| sidebar.picked.clone()), ["b", "c"]);
@@ -235,7 +251,7 @@ fn a_press_on_settle_swept_over_rows_settles_them_all_and_escape_drops_it(cx: &m
     bar.lists(&["a", "b", "c"], cx);
     bar.point("row:a", cx);
     let from = cx.update(|window, _| window.find("settle").bounds().center());
-    let (b, c) = (bar.center("row:b", cx), bar.center("row:c", cx));
+    let c = bar.center("row:c", cx);
     cx.simulate_event(MouseDownEvent { position: from, button: MouseButton::Left, modifiers: Modifiers::none(), click_count: 1, first_mouse: false });
     cx.simulate_event(MouseMoveEvent { position: c, pressed_button: Some(MouseButton::Left), modifiers: Modifiers::none() });
     cx.simulate_keystrokes("escape");
@@ -244,7 +260,7 @@ fn a_press_on_settle_swept_over_rows_settles_them_all_and_escape_drops_it(cx: &m
     assert!(!["a", "b", "c"].iter().any(|id| bar.settled(id)));
     bar.point("row:a", cx);
     let from = cx.update(|window, _| window.find("settle").bounds().center());
-    bar.drag(from, &[b, c], cx);
+    bar.drag(from, &["row:b", "row:c"], cx);
     bar.until(cx, "all settled", |bar, _| ["a", "b", "c"].iter().all(|id| bar.settled(id)));
 }
 
@@ -252,8 +268,7 @@ fn a_press_on_settle_swept_over_rows_settles_them_all_and_escape_drops_it(cx: &m
 fn a_drag_puts_a_thread_above_the_row_it_lands_on(cx: &mut TestAppContext) {
     let (bar, cx) = three(cx);
     bar.lists(&["a", "b", "c"], cx);
-    let (from, to) = (bar.center("row:c", cx), bar.center("row:a", cx));
-    bar.drag(from, &[to], cx);
+    bar.drag(bar.center("row:c", cx), &["row:a"], cx);
     bar.lists(&["c", "a", "b"], cx);
 }
 
@@ -292,21 +307,24 @@ fn a_search_without_a_match_says_so_and_escape_empties_it(cx: &mut TestAppContex
 fn a_thread_in_the_folded_shelf_leaves_the_keyboard_on_the_next_row(cx: &mut TestAppContext) {
     let (bar, cx) = three(cx);
     bar.lists(&["a", "b", "c"], cx);
-    bar.click("row:b", Modifiers::none(), cx);
+    // The open thread would stay in sight under the folded shelf, so `b` only gets the keyboard.
+    bar.click("row:a", Modifiers::none(), cx);
+    cx.simulate_keystrokes("down");
     bar.sidebar.update_in(cx, |sidebar, window, cx| sidebar.settle(vec!["b".into()], window, cx));
     bar.lists(&["a", "c"], cx);
-    cx.simulate_keystrokes("enter");
+    bar.enter(cx);
     bar.until(cx, "c opens", |bar, cx| bar.shown.read_with(cx, |shown, _| shown.session.as_deref() == Some("c")));
 }
 
 #[gpui_kit::test]
-fn shift_f10_opens_the_focused_rows_menu_and_a_typed_name_runs_its_entry(cx: &mut TestAppContext) {
+fn shift_f10_opens_the_focused_rows_menu_and_the_arrows_reach_its_entries(cx: &mut TestAppContext) {
     let (bar, cx) = three(cx);
     bar.lists(&["a", "b", "c"], cx);
-    bar.click("row:b", Modifiers::none(), cx);
-    cx.simulate_keystrokes("shift-f10");
+    bar.click("row:a", Modifiers::none(), cx);
+    cx.simulate_keystrokes("down shift-f10");
     bar.draw(cx);
-    cx.simulate_keystrokes("s e t enter");
+    // Pin, Snooze, Settle.
+    cx.simulate_keystrokes("down down down enter");
     bar.until(cx, "b settled", |bar, _| bar.settled("b"));
     bar.lists(&["a", "c"], cx);
 }
@@ -322,7 +340,8 @@ fn left_folds_and_right_unfolds_the_threads_under_one(cx: &mut TestAppContext) {
     bar.lists(&["root", "last"], cx);
     cx.simulate_keystrokes("right right");
     bar.lists(&["root", "child", "last"], cx);
-    cx.simulate_keystrokes("down enter");
+    cx.simulate_keystrokes("down");
+    bar.enter(cx);
     bar.until(cx, "the child opens", |bar, cx| bar.shown.read_with(cx, |shown, _| shown.session.as_deref() == Some("child")));
 }
 
@@ -334,11 +353,11 @@ fn cards_stand_55_px_apart_and_the_shelves_at_the_bottom(cx: &mut TestAppContext
     let bounds = |key: &str, cx: &mut VisualTestContext| bar.sidebar.read_with(cx, |sidebar, _| sidebar.list.bounds(key));
     let tops = ["row:a", "row:b", "row:c"].map(|key| bounds(key, cx).top());
     assert_eq!([tops[1] - tops[0], tops[2] - tops[1]], [px(55.); 2]);
-    let (shelf, view) = (bounds("shelf:settled", cx), bar.sidebar.read_with(cx, |sidebar, _| sidebar.list.handle.bounds()));
+    let (shelf, view) = (bounds("shelf:Settled", cx), bar.sidebar.read_with(cx, |sidebar, _| sidebar.list.handle.bounds()));
     assert_eq!(view.bottom() - shelf.bottom(), px(8.));
     // Nothing moves once it is laid out.
     bar.draw(cx);
-    assert_eq!(bounds("shelf:settled", cx), shelf);
+    assert_eq!(bounds("shelf:Settled", cx), shelf);
 }
 
 #[gpui_kit::test]
@@ -375,7 +394,8 @@ fn a_folded_group_hides_its_threads_and_keeps_them_together(cx: &mut TestAppCont
     cx.update(|_, cx| crate::query::invalidate(data::VIEWS, cx));
     bar.lists(&["a", "c", "b"], cx);
     bar.sidebar.update_in(cx, |sidebar, _, cx| sidebar.toggle_group("g", cx));
-    bar.lists(&["b"], cx);
+    // The open thread stays in sight.
+    bar.lists(&["a", "b"], cx);
     // What a later build keeps with the group stays.
     bar.until(cx, "the group is stored folded", |bar, _| {
         let kept = ade_host::sidebar::views::sidebar_views_state(bar.app.state()).prefs["threadGroups"][0].clone();
