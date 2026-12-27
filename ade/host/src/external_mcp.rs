@@ -39,7 +39,8 @@ use ade_core::store::Store;
 use serde_json::Value;
 use crate::shell::{AppHandle, State};
 
-pub use state::ExternalMcpView;
+pub use oauth::LevelView;
+pub use state::{ExternalMcpView, PendingView, SubscriptionView, ToolView, WebhooksView};
 
 use crate::client_access::{self, ClientAccess, PairingTicket};
 use crate::diagnostics::{self, Diagnostics};

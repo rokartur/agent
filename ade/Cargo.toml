@@ -30,13 +30,23 @@ ade-core = { path = "core" }
 ade-host = { path = "host" }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# preserve_order: keybindings.json keeps its entries in the order the user has them.
+serde_json = { version = "1", features = ["preserve_order"] }
+# The settings' search finds "Créer" by "creer", and the speech dictionary compares its words in one spelling.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 base64 = "0.23"
 async-channel = "2"
 async-lock = "3"
 # Code's colors: Shiki's TextMate grammars, whose expressions are written for Oniguruma (src/textmate.rs).
 onig = { version = "6.5.3", default-features = false }
 flate2 = "1"
+# Formulas set by KaTeX's rules, with its fonts (MIT, the fonts OFL).
+katex-native = "0.1.1"
+# Mermaid diagrams, parsed and laid out here; Zed draws its own with it. The default features leave out ELK (EPL).
+merman = "0.14"
+# Where a line of text may end, as the engine reads it.
+icu_segmenter = "2.4"
+unicode-segmentation = "1"
 notify = "9"
 # The kit's own strings use it, so one set_locale switches both.
 rust-i18n = "4.2.4"
@@ -53,8 +63,12 @@ regex = "1"
 # The kit derives an action with data through its schema.
 schemars = "1"
 jiff = "0.2"
+# Reads the HTML an agent answered with, to leave out what runs or loads.
+html5ever = "0.40"
 dirs = "7"
 tempfile = "3"
+# Makes an attached picture small enough for the agents; on Linux also the window's icon on X11.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # Reads the page's localStorage of the versions on Chromium, once.
 rusty-leveldb = "4"
 libghostty-vt.workspace = true
@@ -66,15 +80,13 @@ libghostty-vt.workspace = true
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSApplication", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSWindow", "NSWorkspace"] }
+# An attachment's sound and a reply read aloud.
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "bitflags", "AVAudioBuffer", "AVAudioFile", "AVAudioFormat", "AVAudioPlayer", "AVAudioTypes", "AVSpeechSynthesis"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSString", "NSURL", "NSUserDefaults", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSRange", "NSString", "NSURL", "NSUserDefaults", "NSValue"] }
 # Design mode's screenshot of the picked element, from the page itself.
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKSnapshotConfiguration"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-# The window's icon on X11.
-image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # The update's signature check (update.rs); one crate, without its key generation.

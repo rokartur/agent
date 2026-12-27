@@ -8,9 +8,11 @@
 //! Input::new(&name, "Name").error(error).w(px(280.))
 //! ```
 
+use std::ops::RangeInclusive;
+
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, Edges, Entity, FocusHandle, Focusable as _, SharedString, StyleRefinement, Window, div, px, transparent_black};
+use gpui_kit::{App, Div, Edges, Entity, EntityId, FocusHandle, Focusable as _, SharedString, Stateful, StyleRefinement, Window, div, px, transparent_black};
 pub use kit::{InputContentType, InputState};
 
 use super::focus_ring;
@@ -82,7 +84,7 @@ pub(super) use field_methods;
 pub struct Input {
     state: Entity<InputState>,
     content: Option<InputContentType>,
-    numeric: bool,
+    numbers: Option<(RangeInclusive<f64>, f64)>,
     field: Field,
 }
 
@@ -90,7 +92,7 @@ field_methods!(Input);
 
 impl Input {
     pub fn new(state: &Entity<InputState>, label: impl Into<SharedString>) -> Input {
-        Input { state: state.clone(), content: None, numeric: false, field: Field { label: label.into(), ..Field::default() } }
+        Input { state: state.clone(), content: None, numbers: None, field: Field { label: label.into(), ..Field::default() } }
     }
 
     /// What is written in it: an address, a password.
@@ -99,11 +101,19 @@ impl Input {
         self
     }
 
-    /// Tells a screen reader it takes a number; which keys count it up and down is the view's to say.
-    pub fn numeric(mut self) -> Input {
-        self.numeric = true;
+    /// A number: the up and down keys change it by `step`, inside `range`. What is typed may still be anything.
+    pub fn number(mut self, range: RangeInclusive<f64>, step: f64) -> Input {
+        self.numbers = Some((range, step));
         self
     }
+}
+
+/// The number a step from `text`, on the steps that `range` starts.
+fn stepped(text: &str, range: &RangeInclusive<f64>, step: f64, up: bool) -> f64 {
+    let from = text.trim().parse::<f64>().unwrap_or(0.);
+    let steps = (from - range.start()) / step;
+    let next = if up { (steps + 1e-9).floor() + 1. } else { (steps - 1e-9).ceil() - 1. };
+    (range.start() + next * step).clamp(*range.start(), *range.end())
 }
 
 impl RenderOnce for Input {
@@ -121,7 +131,27 @@ impl RenderOnce for Input {
         let edges = Edges { left: px(12.), right: px(12.), ..Edges::default() };
         let style = inner_style(&self.field, edges, cx);
         inside.style().refine(&style);
-        frame(self.field, &focus, 32., inside, window, cx)
+        let keys = |up: bool| {
+            let (state, numbers) = (self.state.clone(), self.numbers.clone().filter(|_| !self.field.disabled && !self.field.read_only));
+            move |window: &mut Window, cx: &mut App| {
+                let Some((range, step)) = &numbers else { return };
+                let next = stepped(&state.read(cx).value(), range, *step, up).to_string();
+                state.update(cx, |state, cx| {
+                    state.select_all(window, cx);
+                    state.replace(next, window, cx);
+                });
+                cx.stop_propagation();
+            }
+        };
+        let (up, down) = (keys(true), keys(false));
+        let inside = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .capture_action(move |_: &kit::MoveUp, window, cx| up(window, cx))
+            .capture_action(move |_: &kit::MoveDown, window, cx| down(window, cx))
+            .child(inside);
+        frame(self.state.entity_id(), self.field, &focus, 32., inside, window, cx)
     }
 }
 
@@ -138,7 +168,7 @@ pub(super) fn inner_style(field: &Field, edges: Edges<gpui_kit::Pixels>, cx: &Ap
 }
 
 /// The box around a field's text, `height` high at least, with its label and messages.
-pub(super) fn frame(field: Field, focus: &FocusHandle, height: f32, inside: impl IntoElement, window: &mut Window, cx: &mut App) -> Div {
+pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32, inside: impl IntoElement, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let look = look(cx);
     let invalid = field.invalid || field.error.is_some();
     let focused = focus.is_focused(window) && !field.disabled;
@@ -171,6 +201,7 @@ pub(super) fn frame(field: Field, focus: &FocusHandle, height: f32, inside: impl
     });
     let message = |line: SharedString, color| text(div(), 400, 12., 16.).pt(px(8.)).text_color(color).child(line);
     div()
+        .id(("text-field", id))
         .flex()
         .flex_col()
         .min_w_0()
@@ -178,4 +209,20 @@ pub(super) fn frame(field: Field, focus: &FocusHandle, height: f32, inside: impl
         .child(outside)
         .children(field.description.map(|line| message(line, muted)))
         .children(field.error.map(|line| message(line, danger).id("error").role(gpui_kit::Role::Alert)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_goes_from_step_to_step_and_stays_in_its_range() {
+        assert_eq!(stepped("5", &(1. ..=90.), 1., true), 6.);
+        assert_eq!(stepped("90", &(1. ..=90.), 1., true), 90.);
+        assert_eq!(stepped("", &(1. ..=90.), 1., false), 1.);
+        // Between two steps it goes to the next one.
+        assert_eq!(stepped("7", &(0. ..=60.), 5., true), 10.);
+        assert_eq!(stepped("7", &(0. ..=60.), 5., false), 5.);
+        assert_eq!(stepped("0.3", &(0. ..=1.), 0.1, true).to_string(), "0.4");
+    }
 }

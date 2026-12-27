@@ -1,6 +1,6 @@
 //! When a project's worktrees may be cleaned up, for it or for the whole computer (`cleanup-rules.tsx`).
 
-use gpui_kit::component::input::{InputEvent, MoveDown, MoveUp};
+use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Subscription, Window, div, px};
 use serde::{Deserialize, Serialize};
@@ -72,16 +72,6 @@ fn after(editor: &mut Editor) -> (&Text, &mut Option<u32>) {
 
 fn settled(editor: &mut Editor) -> (&Text, &mut Option<u32>) {
     (&editor.settled, &mut editor.rules.worktree_settled_after_days)
-}
-
-/// The most days a rule takes, the host's own limit.
-const MOST_DAYS: u32 = 3650;
-
-fn stepped(days: Option<u32>, up: bool, min: u32) -> u32 {
-    match (days, up) {
-        (days, true) => days.unwrap_or(0).saturating_add(1).clamp(min, MOST_DAYS),
-        (days, false) => days.unwrap_or(min).saturating_sub(1).clamp(min, MOST_DAYS),
-    }
 }
 
 pub struct CleanupRules {
@@ -156,22 +146,6 @@ impl CleanupRules {
             InputEvent::PressEnter { .. } => self.save(cx),
             _ => {}
         }
-    }
-
-    /// An arrow key counts a number of days up or down, as in the browser's own number field.
-    fn step(&mut self, up: bool, min: u32, field: Days, window: &mut Window, cx: &mut Context<CleanupRules>) {
-        if self.editor.as_ref().is_some_and(|editor| editor.saving || editor.of.locked) {
-            return;
-        }
-        self.edit(
-            |editor, cx| {
-                let (text, days) = field(editor);
-                let next = stepped(*days, up, min);
-                *days = Some(next);
-                text.set(next.to_string(), window, cx);
-            },
-            cx,
-        );
     }
 
     fn edit(&mut self, edit: impl FnOnce(&mut Editor, &mut App), cx: &mut Context<CleanupRules>) {
@@ -262,19 +236,9 @@ impl CleanupRules {
         });
         let mut fields = div().flex().flex_col().gap(px(8.)).child(line("Cleanup", mode.into_any_element()));
         if editor.mode == Mode::Custom {
-            let days = |label: &'static str, field: &Text, min: u32, days: Days| -> Div {
-                let (up, down) = (this.clone(), this.clone());
-                let input = div()
-                    .w(px(96.))
-                    .capture_action(move |_: &MoveUp, window, cx| {
-                        cx.stop_propagation();
-                        up.update(cx, |this, cx| this.step(true, min, days, window, cx));
-                    })
-                    .capture_action(move |_: &MoveDown, window, cx| {
-                        cx.stop_propagation();
-                        down.update(cx, |this, cx| this.step(false, min, days, window, cx));
-                    })
-                    .child(Input::new(&field.state, label).numeric().labelled().disabled(off));
+            // The host's own limits.
+            let days = |label: &'static str, field: &Text, min: f64| -> Div {
+                let input = div().w(px(96.)).child(Input::new(&field.state, label).number(min..=3650., 1.).labelled().disabled(off));
                 div().flex().items_center().justify_between().gap(px(8.)).child(label).child(input)
             };
             let toggle = |id: &'static str, label: &'static str, on: bool, set: fn(&mut Triggers, bool)| {
@@ -287,8 +251,8 @@ impl CleanupRules {
                 move |keep, _, cx| this.update(cx, |this, cx| this.edit(|editor, _| editor.rules.worktree_keep_when = keep.to_string(), cx))
             });
             fields = fields
-                .child(days("Inactive days", &editor.after, 1, after))
-                .child(days("Days after settling", &editor.settled, 0, settled))
+                .child(days("Inactive days", &editor.after, 1.))
+                .child(days("Days after settling", &editor.settled, 0.))
                 .child(toggle("on-merge", "All linked pull requests merged", editor.rules.worktree_on_merge, |rules, on| rules.worktree_on_merge = on))
                 .child(toggle("on-delete", "Last linked thread deleted", editor.rules.worktree_on_delete, |rules, on| rules.worktree_on_delete = on))
                 .child(toggle("unchanged", "No commits since creation", editor.rules.worktree_unchanged, |rules, on| rules.worktree_unchanged = on))
@@ -319,17 +283,5 @@ impl Render for CleanupRules {
         }
         let this = cx.entity();
         div().child(Details::new("cleanup", "Worktree cleanup rules", move |window, cx| this.update(cx, |this, cx| this.form(window, cx))))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::stepped;
-
-    #[test]
-    fn arrow_keys_keep_the_days_within_their_limits() {
-        assert_eq!((stepped(None, true, 1), stepped(None, false, 1), stepped(None, false, 0)), (1, 1, 0));
-        assert_eq!((stepped(Some(7), true, 1), stepped(Some(7), false, 1)), (8, 6));
-        assert_eq!((stepped(Some(1), false, 1), stepped(Some(3650), true, 1), stepped(Some(9999), false, 0)), (1, 3650, 3650));
     }
 }
