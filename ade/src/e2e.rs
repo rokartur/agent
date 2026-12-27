@@ -123,6 +123,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             }
             reply(Ok(json!(crate::storage::get(key, cx))));
         }
+        Some("stored") => reply(Ok(json!(crate::storage::all(cx)))),
         Some("page") => {
             let page = match request["page"].as_str().unwrap_or("/") {
                 "/" => crate::ui::nav::Go::Panes,
@@ -176,7 +177,13 @@ fn tree(window: &Window) -> Value {
                 }
             };
             put("id", json!(inspected.id));
+            if !inspected.data.is_empty() {
+                put("data", inspected.data.iter().map(|(name, value)| (name.to_string(), json!(value))).collect::<serde_json::Map<_, _>>().into());
+            }
             put("text", json!(inspected.text));
+            if let Some((offset, most)) = inspected.scroll {
+                put("scroll", json!([-f32::from(offset.x), -f32::from(offset.y), f32::from(most.x), f32::from(most.y)]));
+            }
             put("focusable", json!(inspected.focus.is_some()));
             put("focused", json!(inspected.focused));
             if let Some(node) = &inspected.node {
