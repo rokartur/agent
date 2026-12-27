@@ -129,14 +129,7 @@ impl RenderOnce for Checkbox {
             .transition_colors(duration::FAST)
             .when(!on && !self.disabled, |square| square.group_hover(group.clone(), move |style| style.border_color(hover)))
             .child(div().absolute().top(px(7. - fill / 2.)).left(px(7. - fill / 2.)).size(px(fill)).rounded(px(5. * fill / 16.)).bg(look.control_on).opacity(opacity))
-            .child(
-                div()
-                    .absolute()
-                    .inset(px(-1.))
-                    .text_color(look.control_glyph)
-                    .opacity(opacity)
-                    .child(drawing(&mark(step(dash), step(grown)), 18., 16., 1.75)),
-            );
+            .child(div().absolute().inset(px(-1.)).text_color(look.control_glyph).opacity(opacity).child(drawing(&mark(step(dash), step(grown)), 18., 16., 1.75)));
         let next = self.state != CheckboxState::Checked;
         let change = self.change.filter(|_| !self.disabled);
         let control = base::Checkbox::new(self.id.clone())

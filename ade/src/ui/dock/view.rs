@@ -486,7 +486,7 @@ impl Workspace {
     fn tab(&self, group: &Group, index: usize, first: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tab = &group.tabs[index];
         let (id, key) = (group.id, tab_key(tab));
-        if let Some(field) = self.renaming_device(tab, cx) {
+        if let Some(field) = self.renaming_device(&key, window, cx) {
             return field;
         }
         let open = self.tabs.get(&key);

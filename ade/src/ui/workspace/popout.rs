@@ -365,6 +365,7 @@ impl Render for PopOut {
         let danger = look(cx).danger;
         let problem = (!self.problem.is_empty()).then(|| text(div().id("problem").role(gpui_kit::Role::Alert).px(px(12.)).py(px(8.)).text_color(danger), 400, 14., 20.).child(self.problem.clone()));
         let narrow = window.viewport_size().width < px(640.);
-        crate::ui::root(cx).flex().flex_col().child(self.header(name, session.is_some() && self.conversation(), cx)).children(problem).child(div().flex_1().min_h_0().bg(raised).child(self.body(narrow, cx)))
+        let toasts = crate::ui::kit::toast_stack::stack(window, cx);
+        crate::ui::root(cx).flex().flex_col().child(self.header(name, session.is_some() && self.conversation(), cx)).children(problem).child(div().flex_1().min_h_0().bg(raised).child(self.body(narrow, cx))).child(toasts)
     }
 }
