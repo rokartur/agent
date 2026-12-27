@@ -1,9 +1,9 @@
 #!/bin/bash
-# On this Mac, from any checkout: look/e2e.sh "<e2e files and playwright flags>". Builds the app with the driver in the
-# shared tree (bench.sh), then runs the end to end tests against it on the Studio, outside the slots. Example:
+# On this Mac, from any checkout: look/e2e.sh "<e2e files and playwright flags>". Waits for the trunk's app that holds this
+# branch's landed commits (bench.sh), then runs the end to end tests of the checkout against it on the Studio. Example:
 #   ade/web/look/e2e.sh "/sidebar.e2e -g 'renames a thread'"
-# The end of the log is printed; all of it stays in look/.out/e2e.log. ADE_KEEP=1 skips the build and takes only the
-# tests as they are now.
+# The end of the log is printed; all of it stays in look/.out/e2e.log. ADE_KEEP=1 keeps the app of the
+# last run and takes only the tests as they are now.
 set -uo pipefail
 top=$(cd "$(dirname "$0")/../../.." && pwd -P)
 cd "$top"
@@ -12,7 +12,10 @@ mkdir -p "$(dirname "$log")"
 path='ulimit -n 10240; export PATH=$HOME/.cargo/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH'
 area=$(git branch --show-current)
 runs=offload.noindex/ade-gpui-runs/${area#t3/ade-gpui-}
-[[ -n "${ADE_KEEP:-}" ]] || ade/web/look/bench.sh app || exit 1
+if [[ -z "${ADE_KEEP:-}" ]]; then
+  ade/web/look/bench.sh wait
+  ssh studio "rm -rf $runs; cp -cR offload.noindex/ade-gpui-runs/trunk-$(cat /tmp/ade-gpui-train/built) $runs" 2> /dev/null
+fi
 rsync -a --delete --exclude node_modules --exclude look/.out ade/web/ "studio:$runs/ade/web/" 2> /dev/null
 # One range of ports for each checkout: 62 of them from here.
 port=$((20000 + $(cksum <<< "$top" | cut -d' ' -f1) % 140 * 64))
