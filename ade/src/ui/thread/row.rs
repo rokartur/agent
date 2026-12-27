@@ -315,7 +315,7 @@ impl Transcript {
                 let open = self.is_open(row, None, cx);
                 let head = disclosure("thinking", open, None, "Thinking", false, secondary, cx.listener(move |this, _, _, cx| this.toggle(id, None, cx)));
                 let words: SharedString = if open { self.words(row, thought) } else { thought.splitn(3, '\n').take(2).collect::<Vec<_>>().join("\n").into() };
-                let body = words_at(div()).pl(px(20.)).text_color(secondary).when(!open, |body| body.line_clamp(2)).map(|body| if open { body.child(plain(words)) } else { body.child(words) });
+                let body = words_at(div()).pl(px(20.)).text_color(secondary).when(!open, |body| body.line_clamp(2)).map(|body| if open { body.child(plain(words).pretty()) } else { body.child(words) });
                 div().child(head).child(document("text", body, self.marks(ix), None, cx)).into_any_element()
             }
             Body::Image { mime, data } => media::picture(("image", id as u64), mime, data, window, cx),
@@ -377,7 +377,7 @@ impl Transcript {
                 // An open question shows its hooks beside its buttons.
                 let preview = if permission.answer.is_some() || tools::push_hooks(&permission.tool).is_none() { tools::tool_preview(&permission.tool, cx) } else { Vec::new() };
                 let answer = permission.answer.clone().unwrap_or_else(|| "not answered".into());
-                let body = div().flex().flex_col().gap(px(8.)).children(preview).child(text(div(), 400, 12., 16.).text_color(secondary).child(plain(answer)));
+                let body = div().flex().flex_col().gap(px(8.)).children(preview).child(text(div(), 400, 12., 16.).text_color(secondary).child(plain(answer).pretty()));
                 card(cx).child(card_head("triangle-alert", warning, permission.title.clone())).child(document("text", body, self.marks(ix), None, cx)).into_any_element()
             }
             Body::Question(_) if pending => line("message-circle", secondary, "Input requested").into_any_element(),
@@ -388,7 +388,7 @@ impl Transcript {
                 }
                 let words = self.words(row, &question.message);
                 let answer = question.answer.clone().unwrap_or_else(|| "not answered".into());
-                let body = div().flex().flex_col().gap(px(8.)).child(self.markdown(words, false, cx)).child(text(div(), 400, 12., 16.).text_color(secondary).child(plain(answer)));
+                let body = div().flex().flex_col().gap(px(8.)).child(self.markdown(words, false, cx)).child(text(div(), 400, 12., 16.).text_color(secondary).child(plain(answer).pretty()));
                 card(cx).child(document("text", body, self.marks(ix), None, cx)).into_any_element()
             }
             Body::Divider(words) => {
@@ -402,7 +402,7 @@ impl Transcript {
                 let (tag, said) = note(whole);
                 let lead = format!("* {tag}: ");
                 let medium = HighlightStyle { font_weight: Some(FontWeight::MEDIUM), ..Default::default() };
-                let words = plain(format!("{lead}{said}")).styled(vec![(0..lead.len(), medium)]);
+                let words = plain(format!("{lead}{said}")).pretty().styled(vec![(0..lead.len(), medium)]);
                 document("text", words_at(div()).when(failed, |words| words.data("class", "text-danger")).text_color(color).child(words), self.marks(ix), None, cx).into_any_element()
             }
             Body::Banner { text, rate_limit, at: came } => self.draw_banner(ix, at, text, *rate_limit, *came, cx),
@@ -432,7 +432,7 @@ impl Transcript {
         let small = || text(div(), 400, 12., 16.);
         let mut fold = None;
         let words = if let Some(comments) = prompt_comments(prompt) {
-            let comments = comments.into_iter().map(|(anchor, comment)| div().child(small().font_family(mono.clone()).text_color(secondary).child(plain(anchor))).child(plain(comment)));
+            let comments = comments.into_iter().map(|(anchor, comment)| div().child(small().font_family(mono.clone()).text_color(secondary).child(plain(anchor).pretty())).child(plain(comment).pretty()));
             div().flex().flex_col().gap(px(8.)).child(small().text_color(secondary).child(plain("Review comments"))).children(comments)
         } else {
             let (long, open) = (prompt.split('\n').nth(FOLD_AFTER).is_some(), self.is_open(row, None, cx));
@@ -441,7 +441,7 @@ impl Transcript {
                 text(plain_button("fold", label), 400, 12., 16.).pt(px(4.)).text_color(secondary).child(label).on_click(cx.listener(move |this, _, _, cx| this.toggle(id, None, cx)))
             });
             let shown: SharedString = if long && !open { prompt.split('\n').take(FOLDED_LINES).collect::<Vec<_>>().join("\n").into() } else { self.words(row, prompt) };
-            div().child(plain(shown))
+            div().child(plain(shown).pretty())
         };
         let bubble = text(div(), 400, 14., 22.75).data("class", "bubble").relative().max_w(gpui_kit::relative(0.8)).min_w_0().rounded(radius::XL2).bg(bubble).p(px(12.)).child(document("text", words, self.marks(ix), None, cx)).children(fold);
         let named = mentions(prompt);
@@ -544,8 +544,8 @@ impl Transcript {
         };
         card(cx)
             .child(card_head("bot", secondary, title))
-            .child(text(div(), 400, 12., 16.).text_color(if status == "failed" { danger } else { secondary }).child(plain(format!("Subagent, {count}, {status}"))))
-            .children(report.map(|report| text(div(), 400, 13., 19.5).text_color(secondary).child(plain(report.to_string()))))
+            .child(text(div(), 400, 12., 16.).text_color(if status == "failed" { danger } else { secondary }).child(plain(format!("Subagent, {count}, {status}")).pretty()))
+            .children(report.map(|report| text(div(), 400, 13., 19.5).text_color(secondary).child(plain(report.to_string()).pretty())))
             .into_any_element()
     }
 
@@ -580,7 +580,7 @@ impl Transcript {
             .child(div().min_w_0().flex_1().font_weight(FontWeight::MEDIUM).text_color(color).child(plain(title)))
             .children(retry)
             .children(time);
-        let words = text(div(), 400, 14., 22.75).ml(px(30.)).py(px(4.)).text_color(fade(foreground, 0.8)).child(plain(message.to_string()));
+        let words = text(div(), 400, 14., 22.75).ml(px(30.)).py(px(4.)).text_color(fade(foreground, 0.8)).child(plain(message.to_string()).pretty());
         div().id("banner").data("aria-live", "polite").role(Role::Alert).aria_label("Activity").a11y_synthetic_children(|node| node.parent_node().set_live(Live::Polite)).p(px(2.)).child(document("text", div().child(head).child(words), self.marks(ix), None, cx)).into_any_element()
     }
 

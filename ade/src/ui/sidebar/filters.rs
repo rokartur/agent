@@ -126,15 +126,13 @@ impl Sidebar {
         let this = cx.weak_entity();
         let options = std::iter::once(Choice::new("", tr(name, cx))).chain(choices.into_iter().map(|(value, label)| Choice::new(value, label)));
         let chosen = value.unwrap_or_default();
-        let chip = Select::new(name, tr(name, cx), chosen).options(options).placeholder(tr(name, cx)).on_change(move |value, window, cx| {
+        let chip = Select::new(name, tr(name, cx), chosen).options(options).padded(8.).on_change(move |value, window, cx| {
             let value = Some(value.to_string()).filter(|value| !value.is_empty());
             let _ = this.update(cx, |sidebar, cx| sidebar.show(|view| put(view, value), window, cx));
         });
         text(chip, 400, 12., 16.)
             .h(px(24.))
             .min_h(px(24.))
-            .px(px(8.))
-            .border_0()
             .rounded(px(12.))
             .bg(look.surface_muted)
             .text_color(if on { look.accent } else { look.foreground })
@@ -167,6 +165,8 @@ impl Sidebar {
             .rounded(radius::MD)
             .bg(look(cx).surface_muted)
             .child(div().flex_1().min_w_0().child(count));
+        // In the bar's smaller text the tools are a little less high than in the footer.
+        let small = |button: base::Button| button.h(px(32.5)).pt(px(6.));
         let tools = (!archived).then(|| {
             let pin = icon_button("pin-selected", if pinned { "Unpin selected" } else { "Pin selected" }, "pin", false, window, cx)
                 .on_click(cx.listener(move |sidebar, _, window, cx| if pinned { sidebar.unpin(ids(sidebar), window, cx) } else { sidebar.pin(ids(sidebar), window, cx) }));
@@ -174,7 +174,7 @@ impl Sidebar {
                 icon_button("snooze-selected", "Snooze selected", "clock", false, window, cx).on_click(cx.listener(move |sidebar, _, window, cx| sidebar.ask_snooze(ids(sidebar), window, cx)));
             let settle = icon_button("settle-selected", if settled { "Un-settle selected" } else { "Settle selected" }, "check", false, window, cx)
                 .on_click(cx.listener(move |sidebar, _, window, cx| if settled { sidebar.unsettle(ids(sidebar), window, cx) } else { sidebar.settle(ids(sidebar), window, cx) }));
-            [pin, snooze, settle]
+            [pin, snooze, settle].map(small)
         });
         let archive = text_button("archive-selected", tr(if archived { "Unarchive" } else { "Archive" }, cx), window, cx)
             .on_click(cx.listener(move |sidebar, _, window, cx| if archived { sidebar.set_archived(ids(sidebar), false, window, cx) } else { sidebar.archive(ids(sidebar), window, cx) }));
@@ -183,7 +183,7 @@ impl Sidebar {
             sidebar.picked.clear();
             sidebar.changed(window, cx);
         }));
-        bar.children(tools.into_iter().flatten()).child(archive).child(read).child(clear)
+        bar.children(tools.into_iter().flatten()).child(archive).child(small(read)).child(small(clear))
     }
 
     /// Notices of threads, what went wrong, and what an empty list says. They stand over the list, or scroll with it

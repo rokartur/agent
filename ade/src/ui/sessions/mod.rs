@@ -530,7 +530,7 @@ impl Sessions {
                     .into_iter()
                     .chain(missing.map(|host| Choice::new(host.clone(), host)))
                     .chain(known.iter().map(|(name, online)| Choice::new(name.clone(), format!("{name}{}", if *online { "" } else { " (offline)" }))));
-                let select = Select::new("host", "Session host", self.host.clone().unwrap_or_default()).options(options).disabled(busy).on_change(move |host, window, cx| {
+                let select = Select::new("host", "Session host", self.host.clone().unwrap_or_default()).native().options(options).disabled(busy).on_change(move |host, window, cx| {
                     let _ = this.update(cx, |list, cx| list.set_host(Some(host.to_string()).filter(|host| !host.is_empty()), window, cx));
                 });
                 div().flex_1().min_w_0().child(select).into_any_element()
@@ -565,6 +565,7 @@ impl Sessions {
             .tab_stop(active)
             .accessibility_label(format!("{} {} {place}", title(row), state.join(" · ")))
             .aria_selected(active)
+            .when(active, |open| open.data("aria-current", "true"))
             .disabled(busy)
             .relative()
             .flex()
@@ -611,7 +612,7 @@ impl Sessions {
             .h(px(ROW))
             .on_mouse_move(cx.listener(move |list, _, _, cx| list.activate(at, cx)))
             .on_key_down(cx.listener(move |list, event: &gpui_kit::KeyDownEvent, window, cx| {
-                if event.keystroke.key == "x" && !event.keystroke.modifiers.modified() && !event.is_held {
+                if event.keystroke.key == "x" && !crate::ui::keys::composing(&event.keystroke) && !event.keystroke.modifiers.modified() && !event.is_held {
                     list.activate(at, cx);
                     list.ask_to_stop(at, window, cx);
                 }
@@ -740,6 +741,8 @@ impl Render for Sessions {
         };
         let content = div()
             .track_focus(&self.focus)
+            // Its Control keys come before the commands that have the same (`keys/dispatch.rs`).
+            .when(self.managed(cx).is_some(), |content| content.key_context("SavedSessions"))
             .on_key_up(cx.listener(|list, _, _, _| list.held = None))
             .flex()
             .flex_col()

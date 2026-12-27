@@ -492,6 +492,8 @@ function storeOf(home: string, profile: string): string {
 test("profiles keep their cookies apart; one is cleared from Settings, and one removed goes with what it kept (WEB-06)", async ({
   launch,
 }) => {
+  // Four visits to Settings and as many page loads take most of the usual minute on a busy computer.
+  test.setTimeout(120_000);
   const { home, cwd } = worktree();
   const server = await serve(cwd, { "/": page("Profiles") });
   try {

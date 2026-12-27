@@ -23,6 +23,7 @@ use super::{columns, comments, editor_keys, review};
 use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, mono_family, text};
+use crate::ui::keys;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::scroll_area::{Kind, Scrollbars};
 use crate::ui::nav::OpenFile;
@@ -162,9 +163,13 @@ impl FileEditor {
                 view.reread(cx);
             }
         });
-        // Heard before the window's own keys: Cmd+D, Cmd+F and Cmd+/ belong to an editor that has the keyboard.
+        // Heard before the text's own keys: Cmd+D, Cmd+F and Cmd+/ belong to an editor that has the keyboard, unless a
+        // command has them there.
         let this = cx.weak_entity();
         let pressed = cx.intercept_keystrokes(move |event, window, cx| {
+            if keys::taken(cx) {
+                return;
+            }
             let _ = this.update(cx, |view, cx| {
                 let Some(open) = &view.open else { return };
                 let typing = open.editor.focus_handle(cx).is_focused(window);
@@ -348,7 +353,10 @@ impl FileEditor {
             // Read here: the editor itself may be what asks, in the middle of its own update.
             let Some(turn) = this.read_with(cx, |view, _| view.open.as_ref().map(|open| open.turn.clone())) else { return };
             let _turn = turn.lock().await;
-            FileEditor::write_all(&this, cx).await;
+            // With nothing to write it says nothing, so a late autosave leaves a formatter's message where it is.
+            if this.read_with(cx, |view, _| view.open.as_ref().is_some_and(|open| open.dirty && !open.blocked)) {
+                FileEditor::write_all(&this, cx).await;
+            }
         })
     }
 
@@ -852,8 +860,9 @@ impl Render for FileEditor {
         let digits = self.open.as_ref().map_or(1, |open| open.editor.read(cx).text().lines_len().max(9).ilog10() + 1) as f32;
         let digit = f32::from(columns::shaped("0", px(size), gpui_kit::font(mono.clone()), window));
         let left = PADDING + digit * digits.max(3.) - ((digit * digits + 8.).max(27.) - 3.);
+        // The web's numbers end with a line of 1 px in light alone.
         let gutter = GutterStyle::default()
-            .with_gap(px(-2.))
+            .with_gap(px(if look.dark { -3. } else { -2. }))
             .with_line_number_color(look.text_secondary)
             .with_active_line_number_color(look.text_secondary)
             .with_line_number_font_family(mono.clone())

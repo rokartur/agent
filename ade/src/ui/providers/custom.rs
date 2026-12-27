@@ -1,7 +1,7 @@
 //! The providers a user wrote into the Agent CLI's settings (`cli-custom-providers.tsx`): read here, edited there.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, FontWeight, SharedString, Window, div, px};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -83,7 +83,7 @@ pub fn section(data: &Value, held: &Held<Value>, busy: bool, disabled: bool, edi
                     text(div(), 400, 14., 20.).flex().flex_wrap().gap_x(px(4.)).child(id).child(format!("· {sizes}"))
                 }))
             });
-            div().id("details").child(head).children(rows)
+            div().id("details").child(head.font_weight(FontWeight::NORMAL)).children(rows)
         });
         body.push(fold.into_any_element());
     }
@@ -96,7 +96,7 @@ pub fn section(data: &Value, held: &Held<Value>, busy: bool, disabled: bool, edi
             .child(div().child(tr(second, cx)))
             .child(div().id("example").overflow_x_scroll().font(mono.clone()).whitespace_nowrap().children(EXAMPLE.lines().map(|line| div().child(SharedString::from(line)))))
     });
-    body.push(div().id("how to").child(head).children(how).into_any_element());
+    body.push(div().id("how to").child(head.font_weight(FontWeight::NORMAL)).children(how).into_any_element());
     let words = "Edit custom_providers in ~/.agents/settings.json on this device. Save the file, then reload the list. New sessions use your changes.";
     Some(Section::new(tr("Custom CLI providers", cx)).id("agent-custom-providers").description(tr(words, cx)).children(body).into_any_element())
 }

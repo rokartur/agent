@@ -139,6 +139,11 @@ pub fn any_open(window: &Window, cx: &App) -> bool {
     open(window, cx).iter().any(|layer| matches!(layer.kind, Kind::Menu | Kind::Context | Kind::Popover))
 }
 
+/// Whether `at` is over what opened last.
+pub fn top_holds(at: Point<Pixels>, window: &Window, cx: &App) -> bool {
+    open(window, cx).last().is_some_and(|layer| layer.holds(at))
+}
+
 /// Where the focus returns to once what opens now closes. What a menu's row opens returns to the menu's trigger, since
 /// the row is gone by then.
 pub(super) fn returning(window: &Window, cx: &App) -> Option<FocusHandle> {
@@ -203,7 +208,8 @@ pub(super) fn listen(window: &mut Window) {
 /// What has the focus when a popup opens.
 #[derive(Clone, Default)]
 pub enum Initial {
-    /// The first control in it, as Tab would find it, or else the panel.
+    /// The first control in it, as Tab would find it, or else the panel. A control that took the focus while the popup
+    /// was drawn first keeps it.
     #[default]
     First,
     Panel,
@@ -217,6 +223,9 @@ impl Initial {
     pub(super) fn take(self, panel: &FocusHandle, window: &mut Window, cx: &mut App) {
         match self {
             Initial::First => {
+                if panel.contains_focused(window, cx) && !panel.is_focused(window) {
+                    return;
+                }
                 panel.focus(window, cx);
                 window.focus_next(cx);
                 if !panel.contains_focused(window, cx) {

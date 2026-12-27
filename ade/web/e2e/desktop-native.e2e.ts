@@ -61,7 +61,11 @@ test("a key the menu bar shows runs its command once, and none when the file edi
   mkdirSync(join(home, ".agents", "app"), { recursive: true });
   writeFileSync(
     join(home, ".agents", "app", "keybindings.json"),
-    JSON.stringify({ "desktop::ZoomIn": "secondary-shift-u", "desktop::ZoomOut": "secondary-d" }),
+    JSON.stringify([
+      { key: "mod+shift+u", command: "desktop::ZoomIn" },
+      // A rule that fits everywhere is asked before the editor, which then never sees the key.
+      { key: "mod+d", command: "desktop::ZoomOut", when: "!editorFocus" },
+    ]),
   );
   writeFileSync(join(home, "words.txt"), "one two\none\n");
   const app = await launch(home, FAST);
@@ -90,6 +94,7 @@ test("a key the menu bar shows runs its command once, and none when the file edi
     await page.keyboard.press("Enter");
     const files = page.getByTestId("files");
     await files.locator(".cm-line").first().getByText("one").dblclick();
+    await expect(files.locator(".cm-selectionBackground")).toHaveCount(1);
     ax("key", D, "cmd");
     await expect(files.locator(".cm-selectionBackground")).toHaveCount(2);
     await settled(0.5);

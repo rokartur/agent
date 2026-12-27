@@ -144,6 +144,7 @@ pub fn icon_button(id: &'static str, label: &'static str, glyph: &str, pressed: 
         .relative()
         .flex()
         .flex_none()
+        .items_start()
         .h(px(36.))
         .px(px(6.))
         .pt(px(8.))

@@ -329,7 +329,7 @@ impl Transcript {
         } else {
             "Command failed"
         };
-        let state = text(div(), 400, 12., 16.).text_color(if call.failed() { look.danger } else { look.text_secondary }).child(plain(words));
+        let state = text(div(), 400, 12., 16.).text_color(if call.failed() { look.danger } else { look.text_secondary }).child(plain(words).pretty());
         div().id(("shell", ix)).data("shell-result", &call.status).child(state).child(self.draw_call(row, 1000 + ix, call, window, cx)).into_any_element()
     }
 }

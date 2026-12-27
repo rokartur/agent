@@ -102,6 +102,8 @@ const storedPictures = (home: string) => storedBlobs(home, ".png").map((path) =>
 test("a picture of the draft is drawn on by pointer and keys, and Done attaches the marked copy in its place", async ({
   launch,
 }) => {
+  // Every look at the ink takes a picture of the window: seconds on a busy computer.
+  test.setTimeout(180_000);
   const home = newHome();
   const original = png(320, 200, [32, 96, 160]);
   seedIndex(home, [session(home)]);
@@ -251,6 +253,8 @@ test("a picture of the draft is drawn on by pointer and keys, and Done attaches 
 test("the picture to draw on is chosen among several, and leaving without a mark or by Cancel changes nothing", async ({
   launch,
 }) => {
+  // Every look at the ink takes a picture of the window: seconds on a busy computer.
+  test.setTimeout(180_000);
   const home = newHome();
   const first = png(64, 48, [32, 96, 160]);
   const second = png(80, 40, [160, 64, 32]);

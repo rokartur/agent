@@ -110,7 +110,7 @@ function windowsCenter(): Center {
 function macCenter(home: string): Center {
   const library = join(home, "notification-click.dylib");
   const source = join(import.meta.dirname, "notification-click.m");
-  system("xcrun", ["clang", "-dynamiclib", "-fobjc-arc", "-framework", "AppKit", "-o", library, source]);
+  system("xcrun", ["clang", "-dynamiclib", "-fobjc-arc", "-framework", "AppKit", "-framework", "UserNotifications", "-o", library, source]);
   // The app posts under the identifier compiled into it, so the copy carries another of the same length there too.
   const [own, other] = ["com.rokartur.agent", "com.rokartur.t3e2e"];
   const { copy, remove } = copyMacBundle(other, "Agent notification test", (bundle) => {

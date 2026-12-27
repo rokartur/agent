@@ -262,8 +262,11 @@ pub fn choose(options: PathPromptOptions, cx: &mut App) -> Task<Result<Vec<std::
 fn perform(act: WindowAct, window: &mut Window, cx: &mut App) {
     match act {
         WindowAct::Raise => {
+            // Closing the window hides the app, and only an activation the system grants would show it again.
             #[cfg(target_os = "macos")]
-            unhide();
+            if let Some(main) = objc2_foundation::MainThreadMarker::new() {
+                objc2_app_kit::NSApplication::sharedApplication(main).unhideWithoutActivation();
+            }
             cx.activate(true);
             window.activate_window();
         }
@@ -291,14 +294,6 @@ fn perform(act: WindowAct, window: &mut Window, cx: &mut App) {
             window.dispatch_action(edit_action(edit), cx);
         }
         WindowAct::Menu(..) => window.dispatch_action(Box::new(crate::ui::OpenApplicationMenu), cx),
-    }
-}
-
-/// Takes back `cx.hide()`. Coming to the front would do it too, but the system may refuse that to an app nobody clicked.
-#[cfg(target_os = "macos")]
-fn unhide() {
-    if let Some(main) = objc2_foundation::MainThreadMarker::new() {
-        objc2_app_kit::NSApplication::sharedApplication(main).unhideWithoutActivation();
     }
 }
 

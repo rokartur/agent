@@ -514,9 +514,9 @@ impl Asked {
     fn new(chat: Option<&SessionInfo>, window: &mut Window, cx: &mut App) -> Asked {
         let views = data::views(cx);
         let own = chat.map(|chat| chat.id.clone());
-        let unread = views.data(cx).is_some_and(|views| views.sessions.iter().any(|view| Some(&view.id) == own.as_ref() && view.unread));
-        // A title is no proof of a finished turn, so the host says whether there is anything to mark.
-        let can_mark = own.clone().filter(|_| !unread).map(|id| {
+        // A title is no proof of a finished turn, so the host says whether there is anything to mark. It is asked of an
+        // unread one too: the views may still be from before it was read.
+        let can_mark = own.clone().map(|id| {
             let key = format!("{}/can-mark-unread/{id}", data::VIEWS);
             let held = query::blocking(key, move |app: ade_host::shell::AppHandle| Ok(can_mark_unread(app.state(), app.state(), id.clone())), cx);
             again(held, cx)

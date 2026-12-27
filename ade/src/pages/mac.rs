@@ -802,6 +802,10 @@ impl Native for Mac {
         engine.later(async move { png.recv().await.ok().flatten() }, move |png| answer(png.ok_or_else(none)));
     }
 
+    fn hovers(&self) -> bool {
+        self.view.window().is_some_and(|window| window.isKeyWindow())
+    }
+
     fn pointer(&self, pointer: Pointer) {
         let kind = match (pointer.kind, pointer.button, pointer.held) {
             (Press::Down, Button::Right, _) => NSEventType::RightMouseDown,

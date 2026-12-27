@@ -26,7 +26,10 @@ fn section(page: &Entity<SettingsPage>, cx: &mut VisualTestContext) -> String {
 fn settle(cx: &mut VisualTestContext) {
     for _ in 0..4 {
         cx.run_until_parked();
-        cx.update(|window, cx| window.render_frame(cx));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.simulate_next_frame(cx);
+        });
     }
 }
 
@@ -47,7 +50,7 @@ fn the_search_goes_to_a_row_of_another_page(cx: &mut TestAppContext) {
     let (_home, page, cx) = open(None, cx);
     settle(cx);
     page.update_in(cx, |page, window, cx| page.focus_search(window, cx));
-    cx.simulate_input("panel animation");
+    cx.simulate_input("separate fonts");
     settle(cx);
     cx.simulate_keystrokes("enter");
     stage::until(cx, "the page of the row", |cx| section(&page, cx) == "appearance");

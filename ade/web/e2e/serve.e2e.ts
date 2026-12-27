@@ -447,7 +447,7 @@ for (const keyboard of [false, true])
       await allowOnce.click();
       await showWork(page);
       await expect(replies(page)).toHaveText([/Starting a receipt\./, /Signed\./, /One receipt\./]);
-      const note = (window: Page) => chat(window).getByText("Steered: " + steering, { exact: true });
+      const note = (window: Page) => chat(window).getByText("* agent: Steered: " + steering, { exact: true });
       await expect(note(page)).toHaveCount(1);
       await expect.poll(() => observer.lines.filter((line) => line.turn === "end")).toHaveLength(2);
       const turns = (lines: typeof observer.lines) => lines.map((line) => line.turn ?? line.steered).filter(Boolean);
@@ -1192,6 +1192,8 @@ test("SES-02: the terminal and window share one permission, including after the 
 test("SES-12: a managed window limits the terminal only during its turn", async ({ shared }) => {
   const { cwd, home, model } = shared;
   const first = await shared.open();
+  // The pickers stand in one menu where the chat is narrow.
+  await first.page.setViewportSize({ width: 1640, height: 920 });
   await startProject(first.page, cwd);
   const server = await shared.attach();
   await server.requireControls();
@@ -1203,6 +1205,7 @@ test("SES-12: a managed window limits the terminal only during its turn", async 
     readIndex(home).map((record) => (record.id === id ? { ...record, max_mode: "ask" } : record)),
   );
   const { page } = await shared.open();
+  await page.setViewportSize({ width: 1640, height: 920 });
   const picker = chat(page).getByRole("button", { name: /^Mode: ask$/i });
   await expect(picker).toBeVisible();
   await picker.click();

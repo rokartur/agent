@@ -36,7 +36,7 @@ pub fn pick(project: String, cycle: Option<String>, current: Option<String>, win
 /// Continues a session on another machine.
 pub fn hand_off(session: String, window: &mut Window, cx: &mut App) {
     match shared::session(&session, cx) {
-        Some(session) => handoff_view::open(session, None, |_, _| {}, window, cx),
+        Some(session) => drop(handoff_view::open(session, None, |_, _| {}, window, cx)),
         None => go(Go::Problem("This conversation is no longer available. Open a conversation and try again.".into()), window, cx),
     }
 }

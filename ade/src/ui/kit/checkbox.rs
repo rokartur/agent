@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui_kit::base::{self, CheckboxState, Transition, spring, transition};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, SharedString, Window, div, px, transparent_black};
+use gpui_kit::{AnyElement, App, ElementId, Hsla, SharedString, Window, div, px, transparent_black};
 
 use super::line_icon::drawing;
 use super::{OFF, focus_ring, focus_visible, motion, off, part};
@@ -19,13 +19,14 @@ pub struct Checkbox {
     disabled: bool,
     label: Option<AnyElement>,
     description: Option<SharedString>,
+    muted: Option<Hsla>,
     name: Option<SharedString>,
     change: Option<Change>,
 }
 
 impl Checkbox {
     pub fn new(id: impl Into<ElementId>, checked: bool) -> Checkbox {
-        Checkbox { id: id.into(), state: if checked { CheckboxState::Checked } else { CheckboxState::Unchecked }, disabled: false, label: None, description: None, name: None, change: None }
+        Checkbox { id: id.into(), state: if checked { CheckboxState::Checked } else { CheckboxState::Unchecked }, disabled: false, label: None, description: None, muted: None, name: None, change: None }
     }
 
     /// Neither on nor off: some of what it stands for is.
@@ -52,6 +53,12 @@ impl Checkbox {
 
     pub fn description(mut self, description: impl Into<SharedString>) -> Checkbox {
         self.description = Some(description.into());
+        self
+    }
+
+    /// The color of the description, the muted one without it.
+    pub fn muted(mut self, color: Hsla) -> Checkbox {
+        self.muted = Some(color);
         self
     }
 
@@ -155,7 +162,7 @@ impl RenderOnce for Checkbox {
                         .when_some(change, |label, change| label.on_click(move |_, window, cx| change(next, window, cx)))
                         .child(label)
                 }))
-                .children(self.description.map(|description| text(div(), 400, 12., 16.).text_color(look.text_muted).child(description)))
+                .children(self.description.map(|description| text(div(), 400, 12., 16.).text_color(self.muted.unwrap_or(look.text_muted)).child(description)))
         });
         div().flex().min_w_0().items_start().child(control).children(words)
     }

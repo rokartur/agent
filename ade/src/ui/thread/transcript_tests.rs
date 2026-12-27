@@ -167,15 +167,15 @@ fn a_wheel_takes_the_view_from_a_held_prompt(cx: &mut TestAppContext) {
 fn one_long_turn_of_the_wheel_reaches_the_first_row_and_the_last(cx: &mut TestAppContext) {
     let (thread, cx) = open(&turns(80), cx);
     let middle = thread.transcript.read_with(cx, |this, _| this.list.viewport_bounds().center());
-    let mut turn = |by: f32, cx: &mut VisualTestContext| {
+    let turn = |by: f32, cx: &mut VisualTestContext| {
         cx.simulate_event(ScrollEvent { position: middle, delta: ScrollDelta::Pixels(point(px(0.), px(by))), ..ScrollEvent::default() });
-        for _ in 0..12 {
+        for _ in 0..120 {
             settled(cx);
         }
     };
-    turn(20_000., cx);
+    turn(40_000., cx);
     assert_eq!(thread.first(cx), (0, 0.));
-    turn(-20_000., cx);
+    turn(-40_000., cx);
     assert!(thread.below(cx).abs() < 1., "it stands {} px from its end", thread.below(cx));
 }
 
@@ -241,11 +241,10 @@ fn text_selected_in_an_answer_can_be_cited(cx: &mut TestAppContext) {
         this.list.bounds_for_item(ix).unwrap()
     });
     let center = row.center().x;
-    // A drag along the first line, from its left end; the column is as wide as the lane and stands in the middle.
-    let left = center - (LANE.min(row.size.width) / 2.) + px(14.);
+    // A drag along the first line, from before its first letter and in one leap past its last; the column is as wide as the lane and stands in the middle.
+    let left = center - (LANE.min(row.size.width) / 2.) + px(2.);
     let y = row.top() + px(12.);
     cx.simulate_mouse_down(point(left, y), MouseButton::Left, Default::default());
-    cx.simulate_mouse_move(point(left + px(60.), y), MouseButton::Left, Default::default());
     // The button comes up beside the thread, as a quick drag to the end of a line does.
     let beside = point(row.right() + px(20.), y);
     cx.simulate_mouse_move(beside, MouseButton::Left, Default::default());

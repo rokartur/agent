@@ -250,8 +250,6 @@ impl RenderOnce for Scrollbars {
         let entered = state.clone();
         div()
             .id(id)
-            // It lies over what scrolls and leaves the pointer to it, as `pointer-events: none` does.
-            .data("pointer", "none")
             .absolute()
             .inset_0()
             .on_hover(move |over, _, cx| {
@@ -307,6 +305,7 @@ pub struct ScrollArea {
     handle: Option<ScrollHandle>,
     focus: Option<FocusHandle>,
     stop: bool,
+    wide: bool,
     children: Vec<AnyElement>,
     style: StyleRefinement,
 }
@@ -319,7 +318,7 @@ impl ScrollArea {
 
     /// `overflow: auto`, with the system's scrollbars and no fade.
     pub fn plain(id: impl Into<ElementId>, axis: ScrollbarAxis) -> ScrollArea {
-        ScrollArea { id: id.into(), axis, kind: Kind::System, name: None, role: Role::Region, cells: None, ground: None, handle: None, focus: None, stop: false, children: Vec::new(), style: StyleRefinement::default() }
+        ScrollArea { id: id.into(), axis, kind: Kind::System, name: None, role: Role::Region, cells: None, ground: None, handle: None, focus: None, stop: false, wide: false, children: Vec::new(), style: StyleRefinement::default() }
     }
 
     /// What it holds, for a screen reader.
@@ -343,6 +342,13 @@ impl ScrollArea {
     /// The Tab key stops at a plain area too: Chromium does so when nothing in it can have the focus.
     pub fn focusable(mut self) -> ScrollArea {
         self.stop = true;
+        self
+    }
+
+    /// Its content is as wide as it wants to be, not as the area: without this only a width of its own makes it scroll
+    /// sideways.
+    pub fn wide(mut self) -> ScrollArea {
+        self.wide = true;
         self
     }
 
@@ -395,7 +401,7 @@ fn key_scroll(event: &KeyDownEvent, vertical: bool, at: f32, view: f32, most: f3
 
 impl RenderOnce for ScrollArea {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let ScrollArea { id, axis, kind, name, role, cells, ground, handle, focus, stop, children, style } = self;
+        let ScrollArea { id, axis, kind, name, role, cells, ground, handle, focus, stop, wide, children, style } = self;
         let handle = handle.unwrap_or_else(|| window.use_keyed_state(part(&id, "scroll"), cx, |_, _| ScrollHandle::new()).read(cx).clone());
         let focus = focus.unwrap_or_else(|| window.use_keyed_state(part(&id, "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone());
         // The kit's area cuts its own ring off.
@@ -461,7 +467,7 @@ impl RenderOnce for ScrollArea {
                         });
                     }
                 })
-                .children(children),
+                .map(|area| if wide { area.flex().child(div().flex_none().min_w_full().children(children)) } else { area.children(children) }),
         )
         .children(fades.into_iter().flatten().flatten())
         .child(bars)

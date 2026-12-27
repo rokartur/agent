@@ -13,7 +13,8 @@ use crate::ui::kit::tooltip::tip;
 
 /// A button without a look of its own; `name` is what a screen reader hears.
 pub fn plain_button(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Button {
-    Button::new(id).accessibility_label(name)
+    // The kit's own stands in the middle.
+    Button::new(id).accessibility_label(name).justify_start()
 }
 
 /// A button of the bar over a selection.

@@ -121,7 +121,7 @@ test("a custom snooze turns down a time in the past and snoozes until the one ch
   await page.getByRole("menuitem", { name: "Custom…" }).click();
   const dialog = page.getByRole("dialog", { name: "Custom snooze" });
   await expect(dialog).toBeVisible();
-  await dialog.getByLabel("Date").fill("2020-01-01");
+  await dialog.getByLabel("Date", { exact: true }).fill("2020-01-01");
   await dialog.getByRole("button", { name: "Snooze", exact: true }).click();
   await expect(dialog.getByRole("alert")).toBeVisible();
   await expect(row("b")).toHaveAttribute("data-section", "active");
@@ -172,9 +172,9 @@ test("F2 renames the focused thread and Escape keeps its title without writing i
   const field = row("b").getByRole("textbox", { name: "Thread title" });
   await expect(field).toBeFocused();
   // Its type is compared with the web's by the scene `bar_rename`.
-  expect((await field.boundingBox())!.height).toBe(20);
   const card = (await row("b").boundingBox())!;
-  const input = (await field.boundingBox())!;
+  const input = (await row("b").locator(".sb-rename").boundingBox())!;
+  expect(input.height).toBe(20);
   expect(input.x - card.x).toBe(30);
   expect(input.y - card.y).toBe(6);
   // The status glyph before the field, the row's buttons after it.

@@ -10,13 +10,14 @@ use ade_host::cli_sessions::open_cli_session;
 use ade_host::ipc::{self, SessionAction, SessionReply};
 use ade_host::thread::{self, DraftFresh};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, AsyncApp, Context, Entity, EventEmitter, Pixels, Role, SharedString, Subscription, Task, WeakEntity, Window, canvas, div, px};
+use gpui_kit::{App, AsyncApp, Context, Entity, EventEmitter, FocusHandle, Pixels, Role, SharedString, Subscription, Task, WeakEntity, Window, canvas, div, px};
 
 use crate::look::{look, text};
 use crate::ui::environments::parts::truncated;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::popover::{Align, Popover, Side};
+use crate::ui::kit::{focus_ring, focus_visible};
 use crate::ui::{data, drafts};
 use crate::{host, live, query};
 
@@ -352,6 +353,36 @@ fn room(outer: f32, title: f32, description: f32) -> Room {
     Room { title: title > title_room + 0.01, description: narrow || description > line - title - 4. + 0.01, narrow }
 }
 
+/// What tells the rest of a cut line: a sign without a ground, under the pointer in the text's own color.
+#[derive(IntoElement)]
+struct Info {
+    focus: FocusHandle,
+    label: SharedString,
+}
+
+impl RenderOnce for Info {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let ring = focus_visible(&self.focus, window).then(|| focus_ring(px(6.), 0., 1., cx));
+        let look = look(cx);
+        let foreground = look.foreground;
+        gpui_kit::base::Button::new("details")
+            .track_focus(&self.focus)
+            .accessibility_label(self.label)
+            .relative()
+            .flex()
+            .flex_none()
+            .size(px(24.))
+            .items_center()
+            .justify_center()
+            .rounded(px(6.))
+            .cursor_pointer()
+            .text_color(look.text_secondary)
+            .hover(move |button| button.text_color(foreground))
+            .child(icon("info", 14.))
+            .children(ring)
+    }
+}
+
 /// The notice over the message field, which overlaps its top edge; None while the next message goes to this session.
 pub fn banner(fresh: &Entity<FreshStart>, window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use<>> {
     if !fresh.read(cx).armed() {
@@ -375,10 +406,8 @@ pub fn banner(fresh: &Entity<FreshStart>, window: &mut Window, cx: &mut App) -> 
             .name("Notice details")
             .max_w(px(480.))
             .text_size(px(12.))
-            .trigger(move |trigger| {
-                Button::new("details").track_focus(&trigger.focus).variant(Variant::Ghost).size_of(Size::Sm).icon("info", 14.).name(label).size(px(24.)).min_h_0().p_0().flex_none().rounded(px(6.))
-            })
-            .content(move |_, _, _| div().child(words))
+            .trigger(move |trigger| Info { focus: trigger.focus.clone(), label: label.into() })
+            .content(move |_, _, _| div().line_height(px(16.)).child(words))
     };
     let measured = canvas(
         move |bounds, _, cx| {

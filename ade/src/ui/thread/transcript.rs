@@ -2,6 +2,7 @@
 //! holds a prompt just sent at the top while its answer grows under it, and finds, folds, quotes and steps through its
 //! turns. What a row looks like is in `row`; what its actions do is the session view's, which hears them as `Act`.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
@@ -19,6 +20,7 @@ use super::conversation::{Changed, Conversation};
 use super::rows::{Body, Call, DiffLine, Match, Row, find_matches, open_request};
 use super::shown::{self, CITATION_MAX, Citation, Copies, ForkRequest, Options, Pin, Retry, Shown};
 use super::prose::{OnLink, Seen, Spoken};
+use super::whole::{self, Widths};
 use super::{controls, rail};
 use crate::look::{look, radius, text};
 use crate::prefs;
@@ -181,6 +183,8 @@ pub struct Transcript {
     rest: Pixels,
     /// How far the wheel was turned since the last frame, beyond what the list itself moved for its lines.
     wheeled: Pixels,
+    /// How wide its rows are.
+    width: Rc<Cell<Pixels>>,
     /// The person scrolled since the last layout, and where the list was in it.
     moved: bool,
     was: Pixels,
@@ -280,6 +284,7 @@ impl Transcript {
             centers: None,
             rest: px(0.),
             wheeled: px(0.),
+            width: Rc::default(),
             moved: false,
             was: px(0.),
             flash: None,
@@ -308,9 +313,12 @@ impl Transcript {
         this
     }
 
-    /// What the host says of the terminal's own transcript; None for an agent that says nothing.
+    /// What `agent` says of how its own sessions show, None for another agent: its records may hold it from before a
+    /// handoff.
     fn host<'a>(&self, cx: &'a App) -> Option<&'a ade_core::event::TranscriptPreferences> {
-        self.conversation.read(cx).shown.thread.transcript.as_ref()
+        let conversation = self.conversation.read(cx);
+        let served = conversation.live.read(cx).transcript.as_ref().is_some_and(|transcript| transcript.served);
+        conversation.shown.thread.transcript.as_ref().filter(|_| served)
     }
 
     pub(super) fn inline_diffs(&self, cx: &App) -> bool {
@@ -339,6 +347,13 @@ impl Transcript {
         self.visible = visible;
         self.frames.show(visible, cx);
         self.clock(cx);
+    }
+
+    /// A page of the window lies over the thread, or no longer does: a web page would show through and take its clicks.
+    pub fn cover(&mut self, covered: bool, cx: &mut Context<Transcript>) {
+        if std::mem::replace(&mut self.frames.covered, covered) != covered {
+            cx.notify();
+        }
     }
 
     /// Reads the conversation's rows again and tells the list what changed of them.
@@ -604,6 +619,10 @@ impl Transcript {
     /// Shows `text` under the last row; it goes with the next prompt.
     pub fn say(&mut self, command: SharedString, text: SharedString, cx: &mut Context<Transcript>) {
         let prompt = self.last_prompt(cx);
+        // Another command's output comes folded.
+        if self.command.as_ref().is_some_and(|before| before.command != command) {
+            self.open.remove(&(i64::MIN, None));
+        }
         self.command = Some(CommandText { command, text, prompt });
         self.remeasure_end();
         cx.notify();
@@ -1037,7 +1056,11 @@ impl Transcript {
     }
 
     fn item(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Transcript>) -> AnyElement {
-        if ix < self.shown.rows.len() { self.draw_row(ix, window, cx) } else { self.draw_end(cx) }
+        if ix >= self.shown.rows.len() {
+            return self.draw_end(cx);
+        }
+        let row = self.draw_row(ix, window, cx);
+        whole::whole(row, self.width.get(), window, cx)
     }
 
     /// Under the last row: a command's own output, and the room a held prompt's answer grows into.
@@ -1171,7 +1194,10 @@ impl Render for Transcript {
             move |_, window, cx| {
                 if window.is_inspected() {
                     let _ = beside.update(cx, |this, _| this.tell_beside(window));
-                    window.inspects_scroll(scrolled.scroll_px_offset_for_scrollbar(), scrolled.max_offset_for_scrollbar());
+                    let (offset, mut most) = (scrolled.scroll_px_offset_for_scrollbar(), scrolled.max_offset_for_scrollbar());
+                    // The list leaves out the room over its first row and under its last.
+                    most.y = if most.y > px(0.) { most.y + LIST_START + LIST_END } else { -offset.y };
+                    window.inspects_scroll(offset, most);
                 }
             },
             move |_, _, window, cx| {
@@ -1208,7 +1234,7 @@ impl Render for Transcript {
             .data("thread-scroll", "")
             .data("class", "transcript")
             .data("aria-live", "off")
-            .when(self.conversation.read(cx).working(), |thread| thread.data("aria-busy", "true"))
+            .data("aria-busy", if self.conversation.read(cx).working() { "true" } else { "false" })
             .key_context("Thread")
             .role(Role::Log)
             .aria_label("Thread")
@@ -1231,7 +1257,7 @@ impl Render for Transcript {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::pick))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::pick))
             .on_scroll(cx.listener(Self::wheel))
-            .child(list(self.list.clone(), cx.processor(Self::item)).size_full().pt(LIST_START).pb(LIST_END))
+            .child(Widths { list: list(self.list.clone(), cx.processor(Self::item)).size_full().pt(LIST_START).pb(LIST_END).into_any_element(), width: self.width.clone() })
             .child(settle.absolute().size_0())
             .child(Scrollbars::new("thread-bars", &self.list, gpui_kit::base::ScrollbarAxis::Vertical, Kind::System))
             .children(mini)

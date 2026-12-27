@@ -78,6 +78,7 @@ impl RenderOnce for Button {
             .role(gpui_kit::Role::Button)
             .aria_label(self.label.clone())
             .aria_expanded(open)
+            .aria_disabled(self.disabled)
             .track_focus(&focus.tab_stop(!self.disabled))
             .relative()
             .flex()
