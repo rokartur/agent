@@ -6,7 +6,7 @@ use std::rc::Rc;
 use ade_host::forge::{ForgeConfirm, ForgeOutcome};
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, Role, SharedString, Subscription, Task, Window, div, px, transparent_black};
+use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, SharedString, Subscription, Task, Window, div, px, transparent_black};
 
 use super::data;
 use super::model::is_web;
@@ -273,18 +273,26 @@ pub fn kind_tab(id: impl Into<ElementId>, label: impl Into<SharedString>, select
 
 /// A plain button of the page: its text or row, without a look of its own.
 pub fn plain(id: impl Into<ElementId>, name: impl Into<SharedString>, click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> gpui_kit::Stateful<Div> {
+    pressable(id, name, (radius::SM, 2.), false, click, window, cx).0
+}
+
+/// A button without a look, whose ring has this radius and stands this far off its edge; and its focus.
+pub fn pressable(
+    id: impl Into<ElementId>, name: impl Into<SharedString>, (round, off): (Pixels, f32), disabled: bool, click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App,
+) -> (gpui_kit::Stateful<Div>, FocusHandle) {
     let id: ElementId = id.into();
     let focus = window.use_keyed_state(part(&id, "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
     let ring = focus_visible(&focus, window);
-    div()
+    let button = div()
         .id(id)
         .role(Role::Button)
         .aria_label(name)
-        .track_focus(&focus.tab_stop(true))
+        .aria_disabled(disabled)
+        .track_focus(&focus.clone().tab_stop(!disabled))
         .relative()
-        .cursor_pointer()
-        .on_click(click)
-        .when(ring, |button| button.child(focus_ring(radius::SM, 0., 2., cx)))
+        .when(!disabled, |button| button.cursor_pointer().on_click(click))
+        .when(ring, |button| button.child(focus_ring(round, 0., off, cx)));
+    (button, focus)
 }
 
 /// A select of the system as the page's filters are: its text and an arrow, without a box.

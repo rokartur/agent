@@ -1,8 +1,10 @@
 //! The review of changes: the diff, comments, staging and commits (`diff-*.ts*`, `review-*.ts*`, `recorded-diff.tsx`).
 
+mod changes;
 mod kind;
 pub mod voice;
 
+pub use self::changes::ThreadChanges;
 use super::unbuilt::unbuilt;
 
 unbuilt!(

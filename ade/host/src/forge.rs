@@ -44,7 +44,7 @@ use crate::shell::State;
 
 pub use confirm::{ForgeConfirm, ForgeOutcome};
 pub use git::{ForgeGitAction, ForgeGitFile, ForgeGitStatus};
-pub use host::{ForgeHostStatus, ForgeHostsView, ForgeRepo, Provider};
+pub use host::{ForgeAccount, ForgeHostStatus, ForgeHostsView, ForgeRepo, Provider};
 pub use pr::{ForgeCiAction, ForgeEvent, ForgeIssueInput, ForgeIssueTemplate, ForgeLineComment, ForgeQuery};
 use run::{Cli, Program};
 pub use settings::{ForgeHostSetting, ForgeJira, ForgeLinear, ForgeSettings, ForgeView, WritingStyle};
