@@ -538,7 +538,12 @@ impl Global for Target {}
 
 /// What a drag in the sidebar would land on now.
 pub fn target(cx: &App) -> Option<&str> {
-    cx.has_active_drag().then(|| cx.try_global::<Target>()?.0.as_ref().map(|(key, _)| key.as_str())).flatten()
+    cx.has_active_drag().then(|| aimed(cx)).flatten()
+}
+
+/// The same for what hangs under the pointer: while it is drawn the engine knows of no drag.
+pub fn aimed(cx: &App) -> Option<&str> {
+    cx.try_global::<Target>()?.0.as_ref().map(|(key, _)| key.as_str())
 }
 
 /// Hears that the pointer of a drag is over the element at `bounds`, which stands for `key` when it would take the drag.

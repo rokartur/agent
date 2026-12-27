@@ -595,6 +595,6 @@ impl Render for BotPage {
                 scroll(SharedString::from(format!("bot-{tab}"))).child(column().children(parts)).into_any_element()
             }
         };
-        page("bots-bot", bot.name.clone()).child(self.head(bot, &view, cx)).children(notices(&self.ctx.acts, cx)).child(div().flex().flex_none().child(tabs)).child(body).into_any_element()
+        page("bots-bot", bot.name.clone()).child(self.head(bot, &view, cx)).children(notices(&self.ctx.acts, cx)).child(div().flex().flex_col().flex_none().child(tabs)).child(body).into_any_element()
     }
 }
