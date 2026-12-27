@@ -37,7 +37,7 @@ pub(in crate::speech) struct Model {
 /// The model that finds each word in a sound, so the word marked is the word heard whatever voice says it: Meta's MMS
 /// forced aligner, made smaller by audio.cpp's converter. It is no voice, and has none.
 ///
-/// CC BY-NC 4.0, checked 2026-12-23: the page says that it is for non-commercial use. It is not part of the app, which
+/// CC BY-NC 4.0, checked 2026-12-23: the window says that it is for non-commercial use. It is not part of the app, which
 /// only fetches it for a user who asks.
 pub(super) static WORD_TIMING: Model = Model {
     id: "word-timing",

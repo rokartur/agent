@@ -1,4 +1,4 @@
-//! Terminals on a PTY in Rust, drawn by xterm.js in the page (#495). Output goes to the page as raw bytes, at most
+//! Terminals on a PTY in Rust, drawn by the window, and by xterm.js on the phone page (#495). Output goes to the window as raw bytes, at most
 //! one Channel message per frame.
 
 use std::collections::HashMap;

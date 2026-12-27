@@ -4,7 +4,7 @@
 //! Nothing here widens what the user agreed to. A wake is a message to the session the user started the watch in; it
 //! goes through `send_prompt`, so the permission mode, the policy, the account and the clone check that apply to a
 //! message the user types apply to it, and what the host said is cleaned and framed as data (`watch::prompt`). The
-//! event the page hears (`forge-watch`) wakes nobody: nothing in Rust listens to it.
+//! event the window hears (`forge-watch`) wakes nobody: nothing in Rust listens to it.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -96,7 +96,7 @@ impl RenderOnce for Tool {
     }
 }
 
-/// `data-tauri-drag-region`: a press on the element itself moves the window, a double click zooms it.
+/// What a title bar does: a press on the element itself moves the window, a double click zooms it.
 pub fn drags_window(bar: Stateful<Div>) -> Stateful<Div> {
     bar.window_control_area(WindowControlArea::Drag)
         .on_mouse_down(MouseButton::Left, |event, window, _| {

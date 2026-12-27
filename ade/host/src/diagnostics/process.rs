@@ -1,4 +1,4 @@
-//! The app's own processes (OPS-08): the app, its webview helpers, the agents and terminals it started and whatever
+//! The app's own processes (OPS-08): the app, the helpers of its web views, the agents and terminals it started and whatever
 //! those started. Each sample reads the system's process list once, keeps the app's descendants, and remembers an
 //! hour of them for the history. A signal goes only to a live descendant whose PID and start time both still match.
 //!

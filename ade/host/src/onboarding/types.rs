@@ -1,5 +1,5 @@
-//! The welcome page's side of the IPC contract. `onboarding_bindings_match_the_rust_types` writes these types to
-//! `ade/web/src/onboarding-bindings.ts`, so the page and Rust read the same shapes.
+//! What the welcome page and the host exchange. `onboarding_bindings_match_the_rust_types` also writes these types to
+//! `ade/web/src/onboarding-bindings.ts`, so the phone page reads the same shapes.
 
 use serde::{Deserialize, Serialize};
 

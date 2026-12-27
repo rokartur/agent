@@ -1,9 +1,9 @@
 //! Reading aloud with a voice that is not the system's: a local one (speech/voices.rs), or xAI, OpenRouter or
-//! ElevenLabs with the key dictation uses (speech/keys.rs). The page asks for a reply piece by piece and gets a WAV for
+//! ElevenLabs with the key dictation uses (speech/keys.rs). The window asks for a reply piece by piece and gets a WAV for
 //! each; it plays them, at the user's speed.
 //!
 //! The requests follow T3 Code's apps/server/src/speech/CloudSpeech.ts at 3f4e5a218213c8885d9fe10f2c4478829385e5fc
-//! (Copyright 2026 T3 Tools Inc., MIT), but ask for samples, not MP3: the page then knows how long each piece plays
+//! (Copyright 2026 T3 Tools Inc., MIT), but ask for samples, not MP3: the window then knows how long each piece plays
 //! and joins them without a gap.
 
 use std::collections::{HashMap, VecDeque};
@@ -22,7 +22,7 @@ use super::speaker::{self, Engine, Speaker};
 use super::voices::{self, ReadingModels};
 use super::{NO_HOME, Setup, Speech, keys, pcm};
 
-/// A piece the page asks for is a few sentences; this is more than any.
+/// A piece the window asks for is a few sentences; this is more than any.
 const MOST_TEXT: usize = 8 * 1024;
 const SPEAKING: Duration = Duration::from_secs(120);
 const LISTING: Duration = Duration::from_secs(15);
@@ -54,7 +54,7 @@ pub struct SpeechChoices {
     pub voices: Vec<CloudModel>,
 }
 
-/// What the page asks to have said.
+/// What the window asks to have said.
 #[derive(Clone, Debug, Default)]
 struct Piece {
     text: String,
@@ -86,7 +86,7 @@ pub(super) struct Reading {
     voice: Slot,
     /// The word timing has a process of its own, so words are found while the next piece is made.
     word_timing: Slot,
-    /// The last readings the page dropped.
+    /// The last readings the window dropped.
     stopped: Mutex<VecDeque<String>>,
     key: Mutex<Option<Key>>,
     listed: Mutex<HashMap<&'static str, (Instant, SpeechChoices)>>,
@@ -337,7 +337,7 @@ fn provider(engine: &str) -> Result<Provider, String> {
     Provider::named(engine).filter(|provider| *provider != Provider::Openai).ok_or_else(|| format!("There is no voice engine named {engine}."))
 }
 
-/// `text` as a WAV, in the voice of `engine`: `local`, `xai`, `openrouter` or `elevenlabs`. `reading` is the page's name
+/// `text` as a WAV, in the voice of `engine`: `local`, `xai`, `openrouter` or `elevenlabs`. `reading` is the window's name
 /// for the reply being read, which `read_aloud_stop` ends.
 pub async fn read_aloud_speak(app: AppHandle, reading: String, engine: String, model: Option<String>, voice: Option<String>, text: String) -> Result<Vec<u8>, String> {
     if text.trim().is_empty() || text.len() > MOST_TEXT {
@@ -365,8 +365,8 @@ pub async fn read_aloud_speak(app: AppHandle, reading: String, engine: String, m
 }
 
 /// Where words are in the sound that comes as the body, each as the seconds it starts and ends at. The header `words` has
-/// them as the page spells them for the model, and `reading` the reading they are of. None without the word timing on
-/// this device or a place for each word: the page then estimates.
+/// them as the window spells them for the model, and `reading` the reading they are of. None without the word timing on
+/// this device or a place for each word: the window then estimates.
 pub async fn read_aloud_words(app: AppHandle, reading: String, words: String, sound: Vec<u8>) -> Result<Option<Vec<Span>>, String> {
     if !is_spelled(&words) {
         return Err("These are not words the timing can find.".into());

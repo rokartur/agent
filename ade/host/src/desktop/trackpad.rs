@@ -1,4 +1,4 @@
-//! CEF exposes wheel deltas to the page but not the boundaries of a two-finger scroll.
+//! The boundaries of a two-finger scroll, which wheel deltas alone do not tell.
 //! Forward AppKit's physical phases. Momentum after release belongs to the old gesture.
 const BEGAN: usize = 1;
 const ENDED: usize = 1 << 3;
