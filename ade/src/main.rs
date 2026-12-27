@@ -191,7 +191,7 @@ fn open_main(show: bool, cx: &mut App) {
         return;
     }
     let options = WindowOptions { show, focus: show, ..window_options(cx) };
-    gpui_kit::open_window(options, cx, |window, cx| {
+    gpui_kit::open_window(options, cx, move |window, cx| {
         look::install(ui::appearance::choice(cx), window, cx);
         host::opened("main", window, cx);
         // gpui shows every window it opens on X11.

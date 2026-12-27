@@ -102,6 +102,7 @@ impl Form {
         self.app.state::<Mutex<Store>>().lock().unwrap().session("s").unwrap().draft
     }
 
+    #[cfg(unix)]
     fn announced(&self, cx: &mut VisualTestContext) -> String {
         self.composer.read_with(cx, |composer, _| composer.said.to_string())
     }
