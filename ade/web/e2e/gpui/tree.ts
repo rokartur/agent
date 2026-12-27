@@ -176,6 +176,7 @@ export class Node {
     if (this.index < 0) return this.shown.look?.attributes[name] ?? (name === "data-theme" ? (this.shown.theme ?? null) : null);
     const box = this.fieldBox?.data;
     if (name.startsWith("aria-") && box && box[name] !== undefined) return box[name];
+    if (name === "data-slot" && box?.slot !== undefined) return box.slot;
     switch (name) {
       case "id":
       case "data-testid":
