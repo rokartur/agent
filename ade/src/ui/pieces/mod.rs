@@ -56,6 +56,8 @@ const PAGES: &[(&str, Page)] = &[
     ("input", input::page),
     ("kbd", kbd::page),
     ("markdown", markdown::page),
+    ("markdown_blocks", markdown::blocks),
+    ("markdown_kit", markdown::kit),
     ("menu", menu::page),
     ("popover", popover::page),
     ("radio_cards", radio_cards::page),
