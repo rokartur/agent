@@ -136,6 +136,7 @@ impl RenderOnce for Pill {
                 let chevron = div().flex_none().text_color(muted).child(icon(if turned { "chevron-up" } else { "chevron-down" }, 12.));
                 let button = summary
                     .id("summary")
+                    .data("status-line", "")
                     .relative()
                     .role(gpui_kit::Role::Button)
                     .aria_label(self.label)
@@ -152,7 +153,7 @@ impl RenderOnce for Pill {
                     None => button.into_any_element(),
                 }
             }
-            None => summary.into_any_element(),
+            None => summary.id("summary").data("status-line", "").into_any_element(),
         };
         let open = self.open && !self.panel.is_empty();
         let pill = surface(self.id, if open { px(18.) } else { radius::XL2 }, cx).flex().flex_none().flex_col().overflow_hidden();
