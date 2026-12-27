@@ -218,7 +218,7 @@ pub fn stats(numbers: [Stat; 4], room: Room, window: &mut Window, cx: &mut App) 
                 Tooltip::text(tip).side(Placement::Bottom).on(button)
             });
             let head = small(500).flex().min_w_0().items_center().gap(px(6.)).text_color(fade(muted, 0.7)).child(div().min_w_0().overflow_hidden().child(caps(stat.label.clone()))).children(info);
-            let value = mono(text(div(), 600, 18., 28.), cx).mt(px(4.)).truncate().text_color(tone_color(stat.tone, cx)).child(stat.value.clone());
+            let value = mono(text(div(), 400, 18., 28.), cx).mt(px(4.)).truncate().text_color(tone_color(stat.tone, cx)).child(stat.value.clone());
             div().id(stat.label.clone()).role(Role::Group).aria_label(format!("{}: {}", stat.label, stat.value)).min_w_0().px(px(room.inset)).py(px(12.)).child(head).child(value).into_any_element()
         })
         .collect();
@@ -328,9 +328,9 @@ impl RenderOnce for Table {
         };
         let line = fade(look.border, if open { 0.6 } else { 0.5 });
         let (head, dim, high) = match self.kind {
-            Kind::Fine => (tiny(600), 0.65, 14. + 16. + 1.),
-            Kind::Dense => (small(600), 0.7, 16. + 16. + 1.),
-            Kind::Open => (small(600), 0.7, 16. + 20. + 1.),
+            Kind::Fine => (tiny(700), 0.65, 14. + 16. + 1.),
+            Kind::Dense => (small(700), 0.7, 16. + 16. + 1.),
+            Kind::Open => (small(700), 0.7, 16. + 20. + 1.),
         };
         let titles = self.columns.iter().enumerate().map(|(at, column)| cell(at, if open { 10. } else { 8. }).role(Role::ColumnHeader).aria_label(tr(column.title, cx)).whitespace_nowrap().child(caps(tr(column.title, cx))));
         let head = head.id("head").role(Role::Row).flex().w_full().h(px(high)).border_b_1().border_color(fade(look.border, 0.6)).text_color(fade(look.text_muted, dim)).children(titles);

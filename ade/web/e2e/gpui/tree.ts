@@ -230,6 +230,8 @@ export class Node {
         return text(raw.place);
       case "aria-setsize":
         return text(raw.of);
+      case "aria-rowcount":
+        return text(raw.rows);
       case "aria-valuenow":
         return text(raw.now);
       case "aria-valuemin":
@@ -567,6 +569,8 @@ export function outline(node: Node, depth = 0): string {
           raw.id && `#${raw.id}`,
           raw.data &&
             Object.entries(raw.data)
+              // What is typed in a field is in no page's markup either.
+              .filter(([name]) => name !== "value" || raw.data?.field === undefined)
               .map(([name, value]) => `[${name}=${value}]`)
               .join(""),
           node.raw.label && JSON.stringify(node.raw.label),
