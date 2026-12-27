@@ -4,7 +4,9 @@ use std::rc::Rc;
 
 use ade_host::window::SessionInfo;
 use gpui_kit::{App, SharedString, Window};
+use serde_json::Value;
 
+use crate::ui::environments::linked::read_sessions;
 use crate::ui::keys::Command;
 
 type Do = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -22,7 +24,7 @@ pub enum Act {
 pub struct Entry {
     pub id: String,
     pub label: SharedString,
-    pub group: &'static str,
+    pub group: SharedString,
     pub description: Option<String>,
     pub keywords: Vec<SharedString>,
     pub shortcut: Option<SharedString>,
@@ -32,11 +34,11 @@ pub struct Entry {
 }
 
 impl Entry {
-    pub fn new(id: impl Into<String>, group: &'static str, label: impl Into<SharedString>, act: Act) -> Entry {
-        Entry { id: id.into(), label: label.into(), group, description: None, keywords: Vec::new(), shortcut: None, reason: None, act }
+    pub fn new(id: impl Into<String>, group: impl Into<SharedString>, label: impl Into<SharedString>, act: Act) -> Entry {
+        Entry { id: id.into(), label: label.into(), group: group.into(), description: None, keywords: Vec::new(), shortcut: None, reason: None, act }
     }
 
-    pub fn does(id: impl Into<String>, group: &'static str, label: impl Into<SharedString>, act: impl Fn(&mut Window, &mut App) + 'static) -> Entry {
+    pub fn does(id: impl Into<String>, group: impl Into<SharedString>, label: impl Into<SharedString>, act: impl Fn(&mut Window, &mut App) + 'static) -> Entry {
         Entry::new(id, group, label, Act::Do(Rc::new(act)))
     }
 
@@ -93,6 +95,27 @@ impl Summary {
             host: session.remote_host.clone(),
             pull_requests: session.pull_requests.clone().unwrap_or_default(),
         })
+    }
+
+    /// The sessions a linked computer listed. It sends none it keeps private, and what still says so is left out here.
+    pub fn linked(listed: &Value, host: &str) -> Vec<Summary> {
+        let of = |id: &str| listed["sessions"].as_array()?.iter().rfind(|session| session["id"] == id);
+        let is_set = |value: &Value| value.as_bool().unwrap_or(!matches!(value, Value::Null) && value != "");
+        let sessions = read_sessions(listed).into_iter().filter_map(|session| {
+            let fields = of(&session.id).filter(|fields| !is_set(&fields["private"]) && !is_set(&fields["side_parent"]))?;
+            let text = |name: &str| fields[name].as_str().unwrap_or_default().to_string();
+            let numbers = fields["pull_requests"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()));
+            Some(Summary {
+                project: text("project"),
+                branch: text("branch"),
+                host: Some(host.into()),
+                pull_requests: numbers.map(str::to_string).collect(),
+                id: session.id,
+                title: session.title,
+                folder: session.folder,
+            })
+        });
+        sessions.collect()
     }
 
     /// The line under the session's name when `query` finds it by what is listed of it, or by `message`, a line of its
@@ -200,6 +223,18 @@ mod tests {
         assert!(Summary::of(&session).is_some());
         assert!(Summary::of(&SessionInfo { private: Some(true), ..session.clone() }).is_none());
         assert!(Summary::of(&SessionInfo { side_parent: Some("1".into()), ..session }).is_none());
+    }
+
+    #[test]
+    fn a_linked_computers_private_sessions_and_side_conversations_are_not_found_either() {
+        let listed = serde_json::json!({ "sessions": [
+            { "id": "1", "title": "Inventory", "folder": "~/store", "branch": "main", "project": "/tmp/peach", "pull_requests": ["12", "x", 3] },
+            { "id": "2", "title": "Confidential", "private": true },
+            { "id": "3", "title": "Aside", "side_parent": "1" },
+        ] });
+        let found = Summary::linked(&listed, "Mac");
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].host.as_deref(), found[0].branch.as_str(), found[0].pull_requests.as_slice()), (Some("Mac"), "main", ["12".to_string()].as_slice()));
     }
 
     #[test]
