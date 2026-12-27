@@ -70,6 +70,8 @@ impl Workspace {
             "ade::RecentThreadPrevious" => self.step_threads(-1, window, cx),
             "ade::FocusNextPane" => self.step_area(true, window, cx),
             "ade::FocusPreviousPane" => self.step_area(false, window, cx),
+            // The key asks to be held or pressed again; the palette means it.
+            "ade::Quit" if keys::pressing(id, cx) => self.quit.update(cx, |quit, cx| quit.pressed(cx)),
             "ade::Quit" => self.save_and_quit(cx),
             "ade::ToggleBroadcast" => prefs::change(cx, |prefs| prefs.broadcast_mode = !prefs.broadcast_mode),
             "ade::NewSession" => self.start_thread(false, window, cx),

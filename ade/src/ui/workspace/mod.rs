@@ -27,7 +27,7 @@ use super::nav::{self, After, DiffRequest, Forge, Go, Insert, OpenFile, Page, Sh
 use super::navigation::{self, COMPACT, Details, SHEET, Visits, is_scratch};
 use super::quit::Quit;
 use super::tabs::{self, Ask, Status, TabContent, TabView};
-use super::{bots, browser, data, desktop, device, drafts, forge, onboarding, projects, settings, sidebar, terminal, thread, usage};
+use super::{bots, browser, data, desktop, device, drafts, forge, keys, onboarding, projects, settings, sidebar, terminal, thread, usage};
 use crate::query::{self, Held};
 use crate::{host, prefs};
 
@@ -611,7 +611,19 @@ impl Workspace {
                 cx.notify();
             });
         }
-        let reader = self.tabs.get("chat").and_then(|open| open.status.as_ref()).and_then(|status| status.read(cx).reader.clone()).filter(|_| prefs::get(cx).screen_reader_window_title);
+        let reader = self.tabs.get("chat").and_then(|open| open.status.as_ref()).and_then(|status| status.read(cx).reader.clone());
+        let shows = |kind: fn(&Tab) -> bool| self.panes.as_ref().is_some_and(|panes| panes.shown_groups().iter().filter_map(|group| group.shown()).any(kind));
+        let values = [
+            ("usagePageOpen", self.page.as_ref().is_some_and(|open| open.page == Page::Usage)),
+            ("rightPanelOpen", self.page.is_none() && self.is_open(Region::Right)),
+            ("multipleThreads", self.list.len() > 1),
+            ("draftThreadRoute", self.chat().is_some_and(|chat| chat.pristine)),
+            ("terminalOpen", shows(|tab| matches!(tab, Tab::Terminal { .. }))),
+            ("previewOpen", shows(|tab| matches!(tab, Tab::Browser { .. }))),
+            ("turnRunning", reader.is_some()),
+        ];
+        keys::values(window, values, cx);
+        let reader = reader.filter(|_| prefs::get(cx).screen_reader_window_title);
         let title = match self.chat() {
             Some(chat) => format!("{}{} - Agent", chat.title, reader.map(|reader| format!(" ({reader})")).unwrap_or_default()),
             None => "Agent".into(),
