@@ -21,6 +21,7 @@ use crate::ui::kit::menu::Item;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::Choice;
 use crate::ui::kit::tooltip::tip;
+use crate::ui::kit::tabular;
 
 fn quiet(id: &'static str) -> Button {
     Button::new(id).variant(Variant::Ghost).size_of(Size::Sm)
@@ -119,7 +120,7 @@ impl Diff {
             .py(px(6.))
             .child(icon("search", 14.).flex_none().text_color(look.text_muted))
             .child(div().relative().flex_1().min_w_0().child(field).when(self.query.read(cx).value().is_empty(), |field| field.child(hint("Find in diff…", cx).left(px(9.)).top(px(5.)))))
-            .child(div().id("counter").role(Role::Status).aria_label(counter.clone()).flex_none().text_color(look.text_secondary).child(counter))
+            .child(div().id("counter").role(Role::Status).aria_label(counter.clone()).flex_none().font_features(tabular()).text_color(look.text_secondary).child(counter))
             .children(place)
             .child(step("previous", "Previous match", "chevron-up", false))
             .child(step("next", "Next match", "chevron-down", true))
