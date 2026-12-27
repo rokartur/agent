@@ -14,6 +14,7 @@ use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{self, Dialog, Header};
 use crate::ui::kit::label::Label;
 use crate::ui::kit::markdown;
+use crate::ui::kit::selectable::{parted, words};
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::settings::layout::{Frame, Section};
 
@@ -24,7 +25,7 @@ pub fn section(id: &'static str, title: &str, cx: &App) -> Section {
 
 /// The line under a section's title.
 pub fn about(words: impl Into<SharedString>, cx: &App) -> Div {
-    div().text_color(look(cx).text_secondary).child(prose(words))
+    div().text_color(look(cx).text_secondary).child(parted("\n")).child(prose(words))
 }
 
 /// Rows in one frame, a hairline between them.
@@ -117,7 +118,7 @@ impl RenderOnce for Row {
             .min_w_0()
             .gap(px(4.))
             .child(title)
-            .children(self.description.map(|line| text(div(), 400, 12., 18.).max_w(px(672.)).text_color(secondary).child(line)))
+            .children(self.description.map(|line| text(div(), 400, 12., 18.).max_w(px(672.)).text_color(secondary).child(parted("\n")).child(line)))
             .children(self.status.map(|line| text(div(), 400, 12., 16.).pt(px(2.)).text_color(secondary).child(line)));
         let control = self
             .control
@@ -154,8 +155,8 @@ pub fn note(words: impl IntoElement, warning: bool, window: &Window, cx: &mut Ap
 }
 
 /// Code text that breaks rather than leave its row.
-pub fn code(words: impl Into<SharedString>, cx: &App) -> Div {
-    div().min_w_0().font_family(mono_family(cx)).text_size(px(12.)).child(words.into())
+pub fn code(line: impl Into<SharedString>, cx: &App) -> Div {
+    div().min_w_0().font_family(mono_family(cx)).text_size(px(12.)).child(words(line, "\n"))
 }
 
 /// A `<p>` whose words between backticks are code, in the type of what it stands in.

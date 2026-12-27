@@ -1,5 +1,6 @@
 //! The daily or hourly bars: one column per bucket, stacked by provider. A column is a button in one roving tab stop, so
-//! the keyboard reads each bucket as the pointer does.
+//! the keyboard reads each bucket as the pointer does, and rows that take no room carry the same figures, each provider's
+//! too, for screen readers.
 
 use std::rc::Rc;
 
@@ -169,10 +170,17 @@ impl RenderOnce for Chart {
                 .child(div().size(px(8.)).rounded_full().bg(color(provider, &providers, cx)))
                 .child(provider_label(provider))
         });
+        let figures = periods.iter().enumerate().map(|(at, period)| {
+            let each = providers.iter().map(|provider| format!("{} {}", provider_label(provider), show(period.by_provider.get(provider).map_or(0., |amount| amount.of(tokens)))));
+            let line = each.chain([format!("Total {}", show(value(period)))]).collect::<Vec<_>>().join(", ");
+            div().id(at).role(Role::Row).aria_label(format!("{}: {line}", span.bucket(at, &tag))).absolute().size_full()
+        });
+        let figures = div().id(part(&id, "figures")).role(Role::Table).aria_label(title.clone()).absolute().size(px(1.)).overflow_hidden().children(figures);
         div()
             .id(id.clone())
             .role(Role::Figure)
             .aria_label(title)
+            .relative()
             .flex()
             .flex_col()
             .min_w_0()
@@ -191,5 +199,6 @@ impl RenderOnce for Chart {
                     .text_color(look.text_secondary)
                     .children(legend),
             )
+            .child(figures)
     }
 }

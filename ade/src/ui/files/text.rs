@@ -16,12 +16,12 @@ use super::columns::{layout, shaped};
 use super::csv::{PAGE, Table};
 use super::documents::column_name;
 use super::lines::{Found as Match, Lines, Source as Rows};
-use super::rows::{self, Unseen, View, rows, words};
+use super::rows::{self, Unseen, View, rows};
 use super::view::{Find, Found, Load, Preview, Source, frame, marks, read, strip};
 use crate::i18n::tr_with;
 use crate::look::{fade, look, mono_family, text};
 use crate::ui::kit::scroll_area::ScrollArea;
-use crate::ui::kit::selectable::selectable;
+use crate::ui::kit::selectable::{selectable, words};
 use crate::ui::kit::tabular;
 
 const ROW: f32 = 29.;

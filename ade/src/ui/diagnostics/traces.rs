@@ -18,6 +18,7 @@ use super::parts::{
 use super::resources::{Act, Processes, Read, figure, figure_in, tall, tree_name, window_selector};
 use crate::i18n::{tr, tr_with};
 use crate::look::{fade, look, radius};
+use crate::ui::kit::selectable;
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::settings::layout::{Group, Section};
 
@@ -220,7 +221,7 @@ pub fn traces(traces: &Read<TraceDiagnostics>, opening: bool, open_error: Option
     let mut sections = vec![Section::new(tr("Trace Diagnostics", cx)).action(action).child(Group::new().child(body)).into_any_element()];
 
     let muted = look.text_muted;
-    let name = |words: &str| div().w_full().font_weight(FontWeight::MEDIUM).child(words.to_string()).into_any_element();
+    let name = |words: &str| div().w_full().font_weight(FontWeight::MEDIUM).child(selectable::words(words.to_string(), "")).into_any_element();
     let list = |title: &'static str, [waiting, none]: Words, table: Option<Table>, cx: &App| {
         let body = match table {
             Some(table) => table.into_any_element(),
@@ -284,13 +285,13 @@ pub fn traces(traces: &Read<TraceDiagnostics>, opening: bool, open_error: Option
 
     let mut rows = Vec::new();
     for (at, event) in data.iter().flat_map(|data| &data.latest_logs).enumerate() {
-        let level = mono(small(500), cx).flex_none().rounded(px(4.)).bg(look.surface_muted).px(px(6.)).py(px(2.)).text_color(fade(look.foreground, 0.8)).child(event.level.to_uppercase());
+        let level = mono(small(500), cx).flex_none().rounded(px(4.)).bg(look.surface_muted).px(px(6.)).py(px(2.)).text_color(fade(look.foreground, 0.8)).child(selectable::words(event.level.to_uppercase(), ""));
         rows.push(Row {
             name: event.message.clone().into(),
             cells: vec![
                 figure_in(ago(("log-time", at), event.at, window, cx), muted, cx),
                 div().flex().child(level).into_any_element(),
-                div().truncate().font_weight(FontWeight::MEDIUM).child(event.span.clone()).into_any_element(),
+                div().truncate().font_weight(FontWeight::MEDIUM).child(selectable::words(event.span.clone(), "")).into_any_element(),
                 expandable(("log", at), event.message.clone().into(), 2, "Show full message", window, cx),
                 trace_id_cell(("log-trace", at), event.trace_id.clone(), window, cx),
             ],

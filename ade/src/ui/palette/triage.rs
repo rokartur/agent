@@ -5,13 +5,13 @@
 use std::time::Duration;
 
 use ade_host::diagnostics::{diagnostics_about, triage_prepare};
-use gpui_kit::{App, ClipboardItem, Global, Window};
+use gpui_kit::{App, Global, Window};
 
 use crate::i18n::{tr, tr_with};
 use crate::ui::data;
 use crate::ui::kit::toast_stack::{Stays, Toast, show};
 use crate::ui::nav::{self, Go, go};
-use crate::{host, query};
+use crate::{clipboard, host, query};
 
 /// Triage as a terminal starts it, when the app cannot say: the app's own name with the word.
 const FALLBACK: &str = "Agent triage";
@@ -78,6 +78,10 @@ pub fn start(command: Vec<String>, window: &mut Window, cx: &mut App) {
 fn failed(error: String, command: String, window: &mut Window, cx: &mut App) {
     let error = if error.is_empty() { tr("An error occurred.", cx).to_string() } else { error };
     let words = tr_with("{description} Run {command} in a terminal on this machine instead.", &[("description", &error), ("command", &command)], cx);
-    let copy = move |_: &_, _: &mut Window, cx: &mut App| cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+    let copy = move |_: &_, window: &mut Window, cx: &mut App| {
+        if !clipboard::copy(command.clone(), cx) {
+            show(Toast::error(tr_with("Could not copy. Type {command} instead.", &[("command", &command)], cx)), window, cx);
+        }
+    };
     show(Toast::error(tr("Could not start triage", cx)).id(TOAST).description(words).stays(Stays::UntilClosed).action(tr("Copy command", cx), copy), window, cx);
 }

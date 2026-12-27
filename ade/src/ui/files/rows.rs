@@ -5,13 +5,11 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, Point, Role, ScrollHandle, SharedString, Style, StyledText,
-    Window, fill, point, px, relative, size,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Point, ScrollHandle, Style, Window, point, px, relative, size,
 };
 
 use super::lines::Track;
-use crate::look::look;
-use crate::ui::kit::selectable::{self, Ends, Instead, Place};
+use crate::ui::kit::selectable::{self, Ends};
 
 /// What of the rows is in view.
 #[derive(Clone, Debug)]
@@ -179,85 +177,6 @@ fn between(own: &Unseen, ends: Ends, range: Range<usize>, left: Pixels, top: Pix
         lines.push(line);
     }
     lines.join("\n")
-}
-
-/// A text a person can select, with marks behind parts of it.
-pub struct Words {
-    text: SharedString,
-    drawn: StyledText,
-    before: &'static str,
-    marks: Vec<(Range<usize>, Hsla)>,
-    said: bool,
-}
-
-/// `before` is what parts it from the text before it in a copy.
-pub fn words(text: impl Into<SharedString>, before: &'static str) -> Words {
-    let text = text.into();
-    Words { drawn: StyledText::new(text.clone()), text, before, marks: Vec::new(), said: false }
-}
-
-impl Words {
-    pub fn marked(mut self, marks: Vec<(Range<usize>, Hsla)>) -> Words {
-        self.marks = marks;
-        self
-    }
-
-    /// A screen reader reads it. Nothing around it says the same, and what holds it has an id among its neighbors.
-    pub fn said(mut self) -> Words {
-        self.said = true;
-        self
-    }
-
-    pub fn styled(mut self, style: impl FnOnce(StyledText) -> StyledText) -> Words {
-        self.drawn = style(self.drawn);
-        self
-    }
-}
-
-impl Element for Words {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<Place>;
-
-    fn id(&self) -> Option<ElementId> {
-        self.said.then(|| "said".into())
-    }
-
-    fn a11y_role(&self) -> Option<Role> {
-        self.said.then_some(Role::Label)
-    }
-
-    fn write_a11y_info(&self, node: &mut gpui_kit::accesskit::Node) {
-        node.set_value(self.text.to_string());
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
-        self.drawn.request_layout(None, None, window, cx)
-    }
-
-    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Option<Place> {
-        self.drawn.prepaint(None, None, bounds, &mut (), window, cx);
-        selectable::separate(self.before);
-        selectable::add(self.text.clone(), self.drawn.layout().clone(), bounds, Instead::Same)
-    }
-
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), place: &mut Option<Place>, window: &mut Window, cx: &mut App) {
-        let layout = self.drawn.layout().clone();
-        for (range, color) in &self.marks {
-            for part in selectable::lines(&layout, bounds, range.clone()) {
-                window.paint_quad(fill(part, *color));
-            }
-        }
-        if let Some(range) = place.as_ref().and_then(Place::selected) {
-            for part in selectable::lines(&layout, bounds, range) {
-                window.paint_quad(fill(part, look(cx).selection));
-            }
-        }
-        self.drawn.paint(None, None, bounds, &mut (), &mut (), window, cx);
-    }
 }
 
 #[cfg(test)]

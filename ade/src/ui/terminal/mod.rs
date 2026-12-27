@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    App, Bounds, Context, CursorStyle, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Role, ScrollDelta, ScrollEvent, SharedString, Task, UTF16Selection, Window, canvas, div, point, px,
 };
 use libghostty_vt::Terminal as Vt;
@@ -53,7 +53,13 @@ use super::nav::{Go, Insert, go};
 use super::tabs::{Ask, Status, TabContent};
 use crate::i18n::tr;
 use crate::look::{look, text};
-use crate::{host, ui};
+use crate::{clipboard, host, ui};
+
+fn copy(text: String, window: &mut Window, cx: &mut App) {
+    if !clipboard::copy(text, cx) {
+        show(Toast::warning(tr("Could not copy the terminal selection.", cx)), window, cx);
+    }
+}
 
 /// A cursor that blinks is there and gone for this long.
 const BLINK: Duration = Duration::from_millis(600);
@@ -354,9 +360,9 @@ impl Terminal {
         self.report(&bytes, cx);
     }
 
-    fn copy(&mut self, _: &mut Window, cx: &mut Context<Terminal>) {
+    fn copy(&mut self, window: &mut Window, cx: &mut Context<Terminal>) {
         if let Some(selected) = selected(&self.program.read(cx).vt) {
-            cx.write_to_clipboard(ClipboardItem::new_string(selected.text));
+            copy(selected.text, window, cx);
         }
     }
 
@@ -445,9 +451,9 @@ impl Terminal {
                         go(Go::Insert { session: session.clone(), insert: Insert::Text(context::quote(selected)) }, window, cx);
                     }
                 }))
-                .item(Item::new(tr("Copy", cx)).disabled(picked.is_none()).on_select(move |_, cx| {
+                .item(Item::new(tr("Copy", cx)).disabled(picked.is_none()).on_select(move |window, cx| {
                     if let Some(selected) = &copied {
-                        cx.write_to_clipboard(ClipboardItem::new_string(selected.text.clone()));
+                        copy(selected.text.clone(), window, cx);
                     }
                 }))
                 .item(Item::new(tr("Paste", cx)).disabled(silent).on_select(on(Terminal::paste)))
@@ -553,7 +559,7 @@ impl Terminal {
             self.mouse.select_end(event.position, place, &self.program.read(cx).vt);
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             if let Some(selected) = selected(&self.program.read(cx).vt) {
-                cx.write_to_primary(ClipboardItem::new_string(selected.text));
+                cx.write_to_primary(gpui_kit::ClipboardItem::new_string(selected.text));
             }
         }
         cx.notify();

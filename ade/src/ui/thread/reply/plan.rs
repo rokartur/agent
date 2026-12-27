@@ -7,8 +7,9 @@ use ade_host::ipc::{SessionChoice, SessionReply};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, FocusHandle, KeyDownEvent, Render, ScrollHandle, SharedString, Window, div, px};
 
-use super::parts::{Desk, alert, copy, mono, pane, plain_key, status};
+use super::parts::{Desk, alert, mono, pane, plain_key, status};
 use super::{Page, Panel};
+use crate::clipboard;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::overlay::Reason;
 use crate::ui::kit::selectable::selectable;
@@ -246,7 +247,12 @@ impl Render for Plan {
                     .on_click(cx.listener(move |this, _, window, cx| this.desk.run(command.clone(), window, cx)))
             })
             .collect();
-        let copies = ready.then(|| Button::new("copy").variant(Variant::Secondary).label("Copy").on_click(cx.listener(|this, _, _, cx| copy(this.reply.text.clone(), cx))));
+        let copies = ready.then(|| Button::new("copy").variant(Variant::Secondary).label("Copy").on_click(cx.listener(|this, _, _, cx| {
+                if !clipboard::copy(this.reply.text.clone(), cx) {
+                    this.failure = "Could not copy the plan.".into();
+                    cx.notify();
+                }
+            })));
         let done = Button::new("done")
             .label(if ready { "Done" } else { "Back" })
             .disabled(busy)

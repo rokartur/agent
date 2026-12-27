@@ -8,8 +8,9 @@ use std::rc::Rc;
 use ade_host::ipc::{MemoryDocument, session_save_memory};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClipboardItem, Context, Entity, FocusHandle, Focusable as _, Global, KeyBinding, Role, SharedString, Subscription, Window, WindowId, actions, div, px};
+use gpui_kit::{App, Context, Entity, FocusHandle, Focusable as _, Global, KeyBinding, Role, SharedString, Subscription, Window, WindowId, actions, div, px};
 
+use crate::clipboard;
 use crate::host;
 use crate::look::{look, radius, text};
 use crate::ui::kit::button::{Button, Size, Variant};
@@ -42,6 +43,8 @@ struct Editor {
     asks: bool,
     saving: bool,
     copied: bool,
+    /// The last copy did not reach the clipboard.
+    uncopied: bool,
     status: SharedString,
     error: SharedString,
     dialog: Option<Handle>,
@@ -91,6 +94,7 @@ pub fn open(session: String, file: MemoryDocument, window: &mut Window, cx: &mut
             asks: false,
             saving: false,
             copied: false,
+            uncopied: false,
             status: SharedString::default(),
             error: SharedString::default(),
             dialog: None,
@@ -206,8 +210,8 @@ impl Editor {
     }
 
     fn copy(&mut self, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(self.text.read(cx).value().to_string()));
-        self.copied = true;
+        let copied = clipboard::copy(self.text.read(cx).value().to_string(), cx);
+        (self.copied, self.uncopied) = (self.copied || copied, !copied);
         cx.notify();
     }
 }
@@ -215,7 +219,7 @@ impl Editor {
 fn draw(editor: &Entity<Editor>, dialog: &Handle, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     let state = editor.read(cx);
     let (asks, saving, done, failed) = (state.asks, state.saving, !state.status.is_empty(), !state.error.is_empty());
-    let (changed, copied, keep, field) = (state.changed(cx), state.copied, state.keep.clone(), state.text.clone());
+    let (changed, copied, uncopied, keep, field) = (state.changed(cx), state.copied, state.uncopied, state.keep.clone(), state.text.clone());
     let (title, path, status, error) = (state.title(), SharedString::from(state.file.path.clone()), state.status.clone(), state.error.clone());
     let label = if state.file.title.is_some() { "Document" } else { "Memory document" };
     let (danger, mono, ground, border) = (look(cx).danger, look(cx).mono.clone(), look(cx).background, look(cx).border);
@@ -301,6 +305,7 @@ fn draw(editor: &Entity<Editor>, dialog: &Handle, window: &mut Window, cx: &mut 
                     let words = format!("{error} Your text is still here. Copy it, reopen the document and compare with the current file.");
                     column.child(div().id("error").role(Role::Alert).text_color(danger).child(words))
                 })
+                .when(uncopied, |column| column.child(div().id("not-copied").role(Role::Alert).text_color(danger).child("Copy failed. Select the text in the editor and copy it manually.")))
                 .child(buttons),
         ),
     )

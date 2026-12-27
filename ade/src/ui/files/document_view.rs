@@ -19,7 +19,7 @@ use super::kind::{FULL_MAX, extension, mime};
 use super::package::{self, Package};
 use super::page::{Narration, Player};
 use super::password::{Password, Unlock};
-use super::rows::{View, rows, words};
+use super::rows::{View, rows};
 use super::view::{Load, Preview, Source, failure, limited, load, waiting};
 use super::zip::{Parts, Refused};
 use crate::i18n::tr;
@@ -28,7 +28,7 @@ use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::markdown::lazy;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::{Choice, Select};
-use crate::ui::kit::selectable::selectable;
+use crate::ui::kit::selectable::{selectable, words};
 use crate::ui::kit::tabular;
 
 const ROW: f32 = 28.;

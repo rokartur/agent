@@ -80,6 +80,11 @@ impl Glide {
         Glide { from, to, since }
     }
 
+    /// Where it goes.
+    pub fn end(&self) -> f32 {
+        self.to
+    }
+
     /// Where it is at `now`, and whether it has arrived.
     pub fn at(&self, now: std::time::Instant) -> (f32, bool) {
         let elapsed = now.saturating_duration_since(self.since);

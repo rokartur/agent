@@ -7,11 +7,12 @@ use std::rc::Rc;
 use ade_host::client_access::{self as host_side, ClientAccessView, PairingTicket, QrCode, Scope};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, ClipboardItem, Context, Div, Entity, Role, SharedString, Subscription, Window, base, canvas, div, fill, point, px, size};
+use gpui_kit::{App, Bounds, Context, Div, Entity, Role, SharedString, Subscription, Window, base, canvas, div, fill, point, px, size};
 use serde::Deserialize;
 
 use super::model::{Preset, TicketState, dark_runs, link_addresses, preset_scopes, scope_title, ticket_state, toggle_scope, until};
 use super::settings::{reread, view};
+use crate::clipboard;
 use crate::host;
 use crate::look::{look, mono_family, radius, text};
 use crate::query::Held;
@@ -299,8 +300,11 @@ impl Pairing {
     fn copies(&self, what: Copied, label: &'static str, words: String, cx: &mut Context<Pairing>) -> Div {
         let (id, label) = (if what == Copied::Link { "copy-link" } else { "copy-code" }, if self.copied == Some(what) { "Copied" } else { label });
         div().flex().child(small(id, Variant::Secondary, label).on_click(cx.listener(move |this, _, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(words.clone()));
-            this.copied = Some(what);
+            if clipboard::copy(&words, cx) {
+                (this.copied, this.error) = (Some(what), SharedString::default());
+            } else {
+                this.error = "Could not copy. Select the text and copy it yourself.".into();
+            }
             cx.notify();
         })))
     }

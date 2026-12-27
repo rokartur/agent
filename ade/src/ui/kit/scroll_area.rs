@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui_kit::base::{ScrollbarAxis, ScrollbarHandle, Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Axis, Bounds, Context, ElementId, FocusHandle, Hsla, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollHandle, SharedString, StyleRefinement,
+    AnyElement, App, Axis, Bounds, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollHandle, SharedString, Stateful, StyleRefinement,
     Window, black, canvas, div, linear_color_stop, linear_gradient, point, px, white,
 };
 
@@ -51,7 +51,7 @@ struct Drag {
 }
 
 #[derive(Default)]
-struct State {
+pub struct State {
     /// The pointer is over the area, or over the track of an axis, which covers the area.
     over: bool,
     over_track: Option<Axis>,
@@ -106,6 +106,18 @@ fn thumb(length: f32, view: f32, whole: f32, scrolled: f32, shortest: f32) -> (f
     ((length - size) * (scrolled / (whole - view)).clamp(0., 1.), size)
 }
 
+/// Moves an area that is on its way.
+fn glide(state: &Entity<State>, handle: &dyn ScrollbarHandle, window: &mut Window, cx: &mut App) {
+    let Some((axis, glide)) = state.read(cx).glide else { return };
+    let (at, there) = glide.at(cx.background_executor().now());
+    handle.set_offset(moved(handle, axis, px(-at)));
+    if there {
+        state.update(cx, |state, _| state.glide = None);
+    } else {
+        window.request_animation_frame();
+    }
+}
+
 /// The scrollbars of an area that something else scrolls, such as a list: a child of the area's `relative` parent, over it.
 #[derive(IntoElement)]
 pub struct Scrollbars {
@@ -125,18 +137,9 @@ impl RenderOnce for Scrollbars {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Scrollbars { id, handle, axis, kind } = self;
         let state = window.use_keyed_state(part(&id, "bars"), cx, |_, _| State::default());
-        let now = cx.background_executor().now();
         let system = kind == Kind::System;
         let measures = if system { &SYSTEM } else { &KIT };
-        if let Some((axis, glide)) = state.read(cx).glide {
-            let (at, there) = glide.at(now);
-            handle.set_offset(moved(&*handle, axis, px(-at)));
-            if there {
-                state.update(cx, |state, _| state.glide = None);
-            } else {
-                window.request_animation_frame();
-            }
-        }
+        glide(&state, &*handle, window, cx);
         let offset = handle.offset();
         if state.read(cx).seen != Some(offset) {
             state.update(cx, |state, cx| {
@@ -306,6 +309,7 @@ pub struct ScrollArea {
     focus: Option<FocusHandle>,
     stop: bool,
     wide: bool,
+    head: Option<AnyElement>,
     children: Vec<AnyElement>,
     style: StyleRefinement,
 }
@@ -330,6 +334,7 @@ impl ScrollArea {
             focus: None,
             stop: false,
             wide: false,
+            head: None,
             children: Vec::new(),
             style: StyleRefinement::default(),
         }
@@ -363,6 +368,12 @@ impl ScrollArea {
     /// sideways.
     pub fn wide(mut self) -> ScrollArea {
         self.wide = true;
+        self
+    }
+
+    /// A row that stays at the top while the rest goes under it: the content leaves room for it. It goes along sideways.
+    pub fn head(mut self, head: impl IntoElement) -> ScrollArea {
+        self.head = Some(head.into_any_element());
         self
     }
 
@@ -413,14 +424,59 @@ fn key_scroll(event: &KeyDownEvent, vertical: bool, at: f32, view: f32, most: f3
     Some(to.clamp(0., most))
 }
 
+/// The places in an area that write with the keys or move a cursor of their own.
+const OWN_KEYS: [&str; 11] = ["Input", "Editor", "Terminal", "Browser", "DeviceScreen", "Menu", "Select", "Combobox", "List", "Tree", "Slider"];
+
+/// `area` scrolls by the keys that what has the focus in it does not take, as in a page. With no way to go it leaves them
+/// to the area around it. `state` is that of its scrollbars, which move it smoothly.
+pub fn by_keys(area: Stateful<Div>, focus: &FocusHandle, handle: &ScrollHandle, state: Option<Entity<State>>) -> Stateful<Div> {
+    let (focus, handle) = (focus.clone(), handle.clone());
+    area.on_key_down(move |event, window, cx| {
+        // A button inside is pressed with the space bar.
+        let own = || event.keystroke.key == "space" || window.context_stack().iter().any(|context| OWN_KEYS.iter().any(|own| context.contains(own)));
+        if !focus.is_focused(window) && own() {
+            return;
+        }
+        let (offset, most, view) = (handle.offset(), handle.max_offset(), handle.bounds().size);
+        let going = state.as_ref().and_then(|state| state.read(cx).glide);
+        let to = [Axis::Vertical, Axis::Horizontal].into_iter().find_map(|of| {
+            let vertical = of == Axis::Vertical;
+            let at = -f32::from(along(of, offset.x, offset.y));
+            // A second press goes on from where the first one leads.
+            let from = going.filter(|(axis, _)| *axis == of).map_or(at, |(_, glide)| glide.end());
+            let to = key_scroll(event, vertical, from, along(of, view.width, view.height).into(), along(of, most.x, most.y).into())?;
+            ((to - from).abs() > 0.5 || (from - at).abs() > 0.5).then_some((of, at, to))
+        });
+        let Some((of, at, to)) = to else { return };
+        cx.stop_propagation();
+        window.prevent_default();
+        match &state {
+            Some(state) if !look(cx).reduced_motion => {
+                let now = cx.background_executor().now();
+                state.update(cx, |state, cx| {
+                    state.glide = Some((of, Glide::new(at, to, now)));
+                    cx.notify();
+                });
+            }
+            _ => {
+                handle.set_offset(moved(&handle, of, px(-to)));
+                window.refresh();
+            }
+        }
+    })
+}
+
 impl RenderOnce for ScrollArea {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let ScrollArea { id, axis, kind, name, role, cells, ground, handle, focus, stop, wide, children, style } = self;
+        let ScrollArea { id, axis, kind, name, role, cells, ground, handle, focus, stop, wide, head, children, style } = self;
         let handle = handle.unwrap_or_else(|| window.use_keyed_state(part(&id, "scroll"), cx, |_, _| ScrollHandle::new()).read(cx).clone());
         let focus = focus.unwrap_or_else(|| window.use_keyed_state(part(&id, "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone());
         // The kit's area cuts its own ring off.
         let ring = (kind == Kind::System && focus_visible(&focus, window)).then(|| focus_ring(radius::MD, 0., 1., cx));
+        let state = window.use_keyed_state(part(&part(&id, "scrollbars"), "bars"), cx, |_, _| State::default());
+        glide(&state, &handle, window, cx);
         let (offset, most) = (handle.offset(), handle.max_offset());
+        let head = head.map(|head| div().absolute().top_0().left_0().right_0().overflow_hidden().child(div().relative().left(offset.x).child(head)));
         let fades = ground.map(|ground| {
             let clear = Hsla { a: 0., ..ground };
             let edge = |hidden: Pixels, angle: f32| {
@@ -437,8 +493,6 @@ impl RenderOnce for ScrollArea {
             ]
         });
         let bars = Scrollbars::new(part(&id, "scrollbars"), &handle, axis, kind);
-        let state = window.use_keyed_state(part(&part(&id, "scrollbars"), "bars"), cx, |_, _| State::default());
-        let (focused, scrolled) = (focus.clone(), handle.clone());
         let mut root = div().relative().flex().flex_col().min_w_0().min_h_0();
         root.style().refine(&style);
         let mut area = div().id(id);
@@ -446,7 +500,7 @@ impl RenderOnce for ScrollArea {
         area.style().allow_concurrent_scroll = Some(true);
         area.style().restrict_scroll_to_axis = Some(!axis.is_both() && (kind == Kind::System || axis.has_vertical()));
         root.child(
-            super::sideways::keeps(area, &handle)
+            by_keys(super::sideways::keeps(area, &handle), &focus, &handle, Some(state))
                 .track_focus(&focus.tab_stop(stop))
                 .when_some(name, |area, name| area.role(role).aria_label(name))
                 .when_some(cells, |area, (rows, columns)| area.aria_row_count(rows).aria_column_count(columns))
@@ -455,35 +509,10 @@ impl RenderOnce for ScrollArea {
                 .min_h_0()
                 .when(axis.has_vertical(), |area| area.overflow_y_scroll())
                 .when(axis.has_horizontal(), |area| area.overflow_x_scroll())
-                .on_key_down(move |event, window, cx| {
-                    // Keys of what is in it are its own.
-                    if !focused.is_focused(window) {
-                        return;
-                    }
-                    let (offset, most, view) = (scrolled.offset(), scrolled.max_offset(), scrolled.bounds().size);
-                    let to = [Axis::Vertical, Axis::Horizontal].into_iter().find_map(|of| {
-                        let vertical = of == Axis::Vertical;
-                        let at = -f32::from(along(of, offset.x, offset.y));
-                        let to = key_scroll(event, vertical, at, along(of, view.width, view.height).into(), along(of, most.x, most.y).into())?;
-                        Some((of, at, to))
-                    });
-                    let Some((of, at, to)) = to else { return };
-                    cx.stop_propagation();
-                    window.prevent_default();
-                    let now = cx.background_executor().now();
-                    if look(cx).reduced_motion {
-                        scrolled.set_offset(moved(&scrolled, of, px(-to)));
-                        window.refresh();
-                    } else {
-                        state.update(cx, |state, cx| {
-                            state.glide = Some((of, Glide::new(at, to, now)));
-                            cx.notify();
-                        });
-                    }
-                })
                 .map(|area| if wide { area.flex().child(div().flex_none().min_w_full().children(children)) } else { area.children(children) }),
         )
         .children(fades.into_iter().flatten().flatten())
+        .children(head)
         .child(bars)
         .children(ring)
     }

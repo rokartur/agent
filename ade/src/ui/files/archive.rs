@@ -19,7 +19,7 @@ use super::binary::{self, Entry, Modified, Row, count, hex_row, preview_size};
 use super::hex::HexView;
 use super::kind::{FULL_MAX, Kind, extension, kind};
 use super::password::{Password, Unlock};
-use super::rows::{self, Unseen, View, rows, words};
+use super::rows::{self, Unseen, View, rows};
 use super::view::{Load, Preview, Source, failure, limited, waiting};
 use super::{disk, image, package, zip};
 use crate::i18n::{day, tr};
@@ -27,7 +27,7 @@ use crate::look::{look, mono_family, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::scroll_area::ScrollArea;
-use crate::ui::kit::selectable::selectable;
+use crate::ui::kit::selectable::{selectable, words};
 use crate::ui::kit::{focus_ring, focus_visible, tabular, tooltip};
 
 /// The end of a ZIP its directory is read from: the end record and, for most archives, all of the directory.

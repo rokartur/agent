@@ -1,6 +1,7 @@
 //! What several views of the usage page draw: a provider's mark and color, a bar that fills, a list of notes, and tables
 //! whose columns share the width as an HTML table's do.
 
+use gpui_kit::base::ScrollbarAxis::{Both, Horizontal};
 use gpui_kit::base::{Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Hsla, Pixels, Role, SharedString, Window, div, px, relative};
@@ -138,6 +139,8 @@ impl Cell {
 const EDGE: f32 = 8.;
 const BETWEEN: f32 = 16.;
 const MARK: f32 = 24.;
+/// How high the head of a table is, with the line under it.
+pub const HEAD: f32 = 33.;
 
 /// The widths of an HTML table's columns in `room`: each has what its widest text takes, and shares in the rest by that.
 fn widths(natural: &[f32], room: f32) -> Vec<f32> {
@@ -223,17 +226,15 @@ impl RenderOnce for Table {
                         .child(of.text)
                 }))
         });
-        let sideways = gpui_kit::base::ScrollbarAxis::Horizontal;
-        let down = gpui_kit::base::ScrollbarAxis::Vertical;
         let body = div().flex().flex_col().children(rows);
         let table = div().id("table").role(Role::Table).aria_label(self.name.clone()).flex().flex_col();
         match self.highest {
+            // The head stays while the rows go down under it.
             Some(highest) => {
-                // Two areas, so that the head stays while the rows go down under it.
-                let rows = ScrollArea::plain((self.id, 1usize), down).name(self.name.clone()).focusable().max_h(px(highest - 33.)).w(px(whole)).child(body);
-                ScrollArea::plain(self.id, sideways).child(table.w(px(whole)).child(head).child(rows)).into_any_element()
+                let head = head.bg(look.background);
+                table.child(ScrollArea::plain(self.id, Both).name(self.name).focusable().max_h(px(highest)).wide().head(head).child(body.w(px(whole)).pt(px(HEAD)))).into_any_element()
             }
-            None => ScrollArea::plain(self.id, sideways).name(self.name).focusable().child(table.child(head).child(body)).into_any_element(),
+            None => ScrollArea::plain(self.id, Horizontal).name(self.name).focusable().child(table.child(head).child(body)).into_any_element(),
         }
     }
 }

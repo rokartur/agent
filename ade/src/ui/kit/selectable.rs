@@ -9,9 +9,11 @@ use std::rc::Rc;
 use gpui_kit::base::{TextSelection, TextSelectionCoverage, TextSelectionHandle, TextSelectionRegistration, TextSelectionRun};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, Pixels, Point, SharedString, Size, StyledText,
+    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, Pixels, Point, Role, SharedString, Size, StyledText,
     Subscription, TextLayout, Window, fill, point,
 };
+
+use crate::look::look;
 
 /// What a copy takes for the selected part of a text.
 #[derive(Clone, Default)]
@@ -123,6 +125,90 @@ pub fn whole(copied: SharedString, before: &'static str, color: Hsla, child: gpu
         .absolute()
         .inset_0(),
     )
+}
+
+/// A text a person can select, with marks behind parts of it.
+pub struct Words {
+    text: SharedString,
+    drawn: StyledText,
+    before: &'static str,
+    marks: Vec<(Range<usize>, Hsla)>,
+    said: bool,
+}
+
+/// `before` is what parts it from the text before it in a copy.
+pub fn words(text: impl Into<SharedString>, before: &'static str) -> Words {
+    let text = text.into();
+    Words { drawn: StyledText::new(text.clone()), text, before, marks: Vec::new(), said: false }
+}
+
+impl Words {
+    pub fn marked(mut self, marks: Vec<(Range<usize>, Hsla)>) -> Words {
+        self.marks = marks;
+        self
+    }
+
+    /// A screen reader reads it. Nothing around it says the same, and what holds it has an id among its neighbors.
+    pub fn said(mut self) -> Words {
+        self.said = true;
+        self
+    }
+
+    pub fn styled(mut self, style: impl FnOnce(StyledText) -> StyledText) -> Words {
+        self.drawn = style(self.drawn);
+        self
+    }
+}
+
+impl Element for Words {
+    type RequestLayoutState = ();
+    type PrepaintState = Option<Place>;
+
+    fn id(&self) -> Option<ElementId> {
+        self.said.then(|| "said".into())
+    }
+
+    fn a11y_role(&self) -> Option<Role> {
+        self.said.then_some(Role::Label)
+    }
+
+    fn write_a11y_info(&self, node: &mut gpui_kit::accesskit::Node) {
+        node.set_value(self.text.to_string());
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+        self.drawn.request_layout(None, None, window, cx)
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Option<Place> {
+        self.drawn.prepaint(None, None, bounds, &mut (), window, cx);
+        separate(self.before);
+        add(self.text.clone(), self.drawn.layout().clone(), bounds, Instead::Same)
+    }
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), place: &mut Option<Place>, window: &mut Window, cx: &mut App) {
+        let layout = self.drawn.layout().clone();
+        for (range, color) in &self.marks {
+            for part in lines(&layout, bounds, range.clone()) {
+                window.paint_quad(fill(part, *color));
+            }
+        }
+        if let Some(range) = place.as_ref().and_then(Place::selected) {
+            for part in lines(&layout, bounds, range) {
+                window.paint_quad(fill(part, look(cx).selection));
+            }
+        }
+        self.drawn.paint(None, None, bounds, &mut (), &mut (), window, cx);
+    }
+}
+
+/// Stands before what starts a block, a line or a cell in a copy, where the text itself does not say so; it takes no room.
+pub fn parted(with: &'static str) -> impl IntoElement {
+    gpui_kit::canvas(move |_, _, _| separate(with), |_, _, _, _| ()).absolute().size_0()
 }
 
 /// Makes the texts inside `child` one document; inside another one they join it.

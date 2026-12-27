@@ -304,9 +304,16 @@ fn settled(id: ElementId, title: SharedString, request: &FeedbackRequest, displa
 fn saved_actions(id: &ElementId, preview: &FeedbackPreview, window: &mut Window, cx: &mut App) -> AnyElement {
     let copied = window.use_keyed_state(part(id, "copied"), cx, |_, _| Copied::default());
     let now = copied.read(cx).now;
+    let label = if now {
+        "Copied"
+    } else if copied.read(cx).failed {
+        "Could not copy the report"
+    } else {
+        "Copy report"
+    };
     let preview = preview.clone();
     let copy =
-        Button::new(part(id, "copy")).size_of(Size::Sm).variant(Variant::Ghost).icon(if now { "check" } else { "copy" }, 14.).label(tr(if now { "Copied" } else { "Copy report" }, cx)).on_click(
+        Button::new(part(id, "copy")).size_of(Size::Sm).variant(Variant::Ghost).icon(if now { "check" } else { "copy" }, 14.).label(tr(label, cx)).on_click(
             move |_, _, cx| {
                 let report = feedback_report_text(&preview, cx);
                 copied.update(cx, |copied, cx| copied.copy(report, Duration::from_millis(1500), cx));

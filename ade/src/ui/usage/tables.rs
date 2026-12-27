@@ -10,14 +10,13 @@ use gpui_kit::{AnyElement, App, Div, ElementId, Role, ScrollHandle, SharedString
 
 use super::format;
 use super::model::{ModelTotals, Period, Span, ago, provider_label, sum};
-use super::parts::{Cell, Table, color, column, mark};
+use super::parts::{Cell, HEAD, Table, color, column, mark};
 use crate::look::{duration, fade, look, page_width, radius, text};
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::kit::{focus_ring, focus_visible, part, tabular};
 
 const ROW: f32 = 52.;
-const HEAD: f32 = 33.;
 /// `max-h-[28rem]`.
 pub const HIGHEST: f32 = 448.;
 /// Rows drawn past each edge, so that a fast wheel shows no gap.
@@ -55,6 +54,7 @@ fn rows(id: &'static str, name: &'static str, heads: Vec<Head>, names: Vec<Share
         .flex_none()
         .border_b_1()
         .border_color(look.border)
+        .bg(look.background)
         .text_color(look.text_secondary)
         .children(heads.iter().map(|Head(title, width, right)| cell(title, *width, *right).role(Role::ColumnHeader).py(px(8.)).child(*title)));
     let drawn: Vec<_> = shown
@@ -65,7 +65,7 @@ fn rows(id: &'static str, name: &'static str, heads: Vec<Head>, names: Vec<Share
                 .aria_label(names[at].clone())
                 .aria_row_index(at + 2)
                 .absolute()
-                .top(px(at as f32 * ROW))
+                .top(px(HEAD + at as f32 * ROW))
                 .left_0()
                 .right_0()
                 .h(px(ROW))
@@ -87,8 +87,7 @@ fn rows(id: &'static str, name: &'static str, heads: Vec<Head>, names: Vec<Share
         .flex()
         .flex_col()
         .rounded(radius::MD)
-        .child(head)
-        .child(ScrollArea::plain(id, ScrollbarAxis::Vertical).focusable().track_scroll(&scroll).max_h(px(HIGHEST - HEAD)).child(div().relative().w_full().h(px(count as f32 * ROW)).children(drawn)))
+        .child(ScrollArea::plain(id, ScrollbarAxis::Vertical).focusable().track_scroll(&scroll).max_h(px(HIGHEST)).head(head).child(div().relative().w_full().h(px(HEAD + count as f32 * ROW)).children(drawn)))
 }
 
 /// The button of a row, which is as large as its text.

@@ -27,6 +27,7 @@ use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::label::Label;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::{Choice, Select};
+use crate::ui::kit::selectable;
 use crate::ui::providers::maintenance;
 use crate::ui::settings::Place;
 use crate::ui::settings::layout::{Combo, Frame, Group, Row, Section, inert, ruled};
@@ -54,16 +55,20 @@ pub struct DiagnosticsSettings {
 }
 
 impl DiagnosticsSettings {
-    pub fn new(place: Place, cx: &mut Context<DiagnosticsSettings>) -> DiagnosticsSettings {
+    pub fn new(place: Place, window: &mut Window, cx: &mut Context<DiagnosticsSettings>) -> DiagnosticsSettings {
         let feedback = query::blocking(FEEDBACK, |app| Ok(feedback_settings(app.state(), app.state())), cx).fresh_for(query::ALWAYS, cx);
         let logs = query::query("diagnostics/logs", |app: AppHandle| async move { diagnostics_logs(app.state(), None).await }, cx);
         query::reopened(&logs, cx);
         let (about, view) = (triage::about(cx), crate::ui::settings::view(None, cx));
         let _changes = [query::watch(&feedback, cx), query::watch(&logs, cx), query::watch(&about, cx), query::watch(&view, cx)];
         let log = logs.downgrade();
-        let _beat = cx.spawn(async move |_, cx| {
+        let _beat = cx.spawn_in(window, async move |_, cx| {
             loop {
                 cx.background_executor().timer(LOG_BEAT).await;
+                // Nobody reads it in a hidden window.
+                if !cx.update(|window, _| window.is_visible()).unwrap_or_default() {
+                    continue;
+                }
                 if log.update(cx, |log, cx| log.refetch(cx)).is_err() {
                     return;
                 }
@@ -180,7 +185,7 @@ impl DiagnosticsSettings {
             Some(view) => {
                 let lines = view.lines.iter().map(|line| {
                     let words = line.at.as_ref().map_or_else(|| line.text.clone(), |at| format!("{at} {}", line.text));
-                    let line_of = div().w_full().child(words);
+                    let line_of = div().w_full().child(selectable::words(words, "\n"));
                     match line.level {
                         LogLevel::Error => line_of.text_color(danger),
                         LogLevel::Warning => line_of.text_color(warning),
@@ -189,7 +194,7 @@ impl DiagnosticsSettings {
                 });
                 let empty = view.lines.is_empty().then(|| tr("The log is empty.", cx));
                 let lines = mono(text(div(), 400, 12., 18.), cx).flex().flex_col().px(px(frame.inset)).py(px(12.)).text_color(muted).children(lines).children(empty);
-                ScrollArea::plain("log", ScrollbarAxis::Vertical).name(tr("Last lines of the log", cx)).focusable().max_h(px(320.)).child(lines).into_any_element()
+                ScrollArea::plain("log", ScrollbarAxis::Vertical).name(tr("Last lines of the log", cx)).focusable().max_h(px(320.)).child(selectable::selectable("log-text", lines)).into_any_element()
             }
         };
         let cut = view.as_ref().filter(|view| view.truncated || view.rotated).map(|view| {
@@ -244,5 +249,5 @@ impl Render for DiagnosticsSettings {
 /// The page under Settings → Diagnostics, for as long as it shows.
 pub fn settings_page(place: &Place, window: &mut Window, cx: &mut App) -> AnyElement {
     let place = place.clone();
-    window.use_keyed_state("diagnostics-settings", cx, |_, cx| DiagnosticsSettings::new(place, cx)).into_any_element()
+    window.use_keyed_state("diagnostics-settings", cx, |window, cx| DiagnosticsSettings::new(place, window, cx)).into_any_element()
 }

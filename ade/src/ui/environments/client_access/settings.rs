@@ -9,10 +9,11 @@ use ade_host::client_access::{self as host_side, ClientAccessView, ClientView, N
 use ade_host::shell::AppHandle;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClipboardItem, Context, Div, ElementId, Entity, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, px};
+use gpui_kit::{App, Context, Div, ElementId, Entity, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, px};
 
 use super::model::{client_name, client_status, network_note, network_off_note, parse_port, port_note, remove_address_note, since, ssh_forward, suggested_networks, switch_note, until};
 use super::pairing::{self, scope_badges};
+use crate::clipboard;
 use crate::host;
 use crate::look::{look, mono_family, text};
 use crate::query::{self, Held};
@@ -273,12 +274,15 @@ impl ClientAccessSettings {
         choose(question, choices, allow, window, cx);
     }
 
-    fn copies(&self, id: impl Into<ElementId>, label: &'static str, words: String) -> Button {
-        small(id, Variant::Ghost, label).on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(words.clone())))
+    fn copies(&self, id: impl Into<ElementId>, label: &'static str, words: String, cx: &Context<ClientAccessSettings>) -> Button {
+        small(id, Variant::Ghost, label).on_click(cx.listener(move |this, _, _, cx| {
+            this.error = if clipboard::copy(&words, cx) { "" } else { "Could not copy. Select the text and copy it yourself." }.into();
+            cx.notify();
+        }))
     }
 
     /// The switch, what it does, and where the server listens while it is on.
-    fn switch(&self, view: &Rc<ClientAccessView>, cx: &App) -> Div {
+    fn switch(&self, view: &Rc<ClientAccessView>, cx: &Context<ClientAccessSettings>) -> Div {
         let seen = view.clone();
         let switch = Switch::new("client-access", view.enabled).label("Client access").disabled(self.busy || view.locked).on_change(move |enable, window, cx| {
             let (title, action) = if enable { ("Turn on client access?", "Turn on") } else { ("Turn off client access?", "Turn off") };
@@ -293,7 +297,7 @@ impl ClientAccessSettings {
         let restricted = (!view.restricted.is_empty()).then(|| sm().text_color(look(cx).text_secondary).child(panel_text("restricted", view.restricted.clone(), cx)));
         let listens = view.running.then(|| {
             let line = mixed(&[("Listening on ", false), (&view.local, true)], look(cx).foreground, cx);
-            let line = line_of().child(Badge::new("running", "Running").tone(Tone::Success)).child(sm().child(line)).child(self.copies("copy-local", "Copy address", view.local.clone()));
+            let line = line_of().child(Badge::new("running", "Running").tone(Tone::Success)).child(sm().child(line)).child(self.copies("copy-local", "Copy address", view.local.clone(), cx));
             status("listens", line)
         });
         let bare = "This build has no mobile client: a paired device's browser gets the pairing page only.";
@@ -301,7 +305,7 @@ impl ClientAccessSettings {
     }
 
     /// The switch, this computer's addresses on its networks, and what each does now.
-    fn network(&self, view: &Rc<ClientAccessView>, cx: &App) -> Stateful<Div> {
+    fn network(&self, view: &Rc<ClientAccessView>, cx: &Context<ClientAccessSettings>) -> Stateful<Div> {
         let network = &view.network;
         let (enabled, addresses) = (network.enabled, &network.addresses);
         let off = self.busy || view.locked;
@@ -338,7 +342,7 @@ impl ClientAccessSettings {
                 .child(address_code("origin", shown.clone(), cx))
                 .child(about(by, cx))
                 .child(stands)
-                .when(address.listening, |row| row.child(self.copies("copy", "Copy", address.origin.clone())))
+                .when(address.listening, |row| row.child(self.copies("copy", "Copy", address.origin.clone(), cx)))
                 .when(!address.allowed, |row| row.child(allow))
         });
         let listed: Vec<_> = listed.collect();
@@ -414,7 +418,7 @@ impl ClientAccessSettings {
             wrapped(("declared", index), address.origin.clone())
                 .child(address_code("origin", address.origin.clone(), cx))
                 .child(safe)
-                .child(self.copies("copy", "Copy", address.origin.clone()))
+                .child(self.copies("copy", "Copy", address.origin.clone(), cx))
                 .child(small("remove", Variant::Ghost, "Remove").name(format!("Remove {}", address.origin)).disabled(off).on_click(remove))
         });
         let listed: Vec<_> = listed.collect();
@@ -431,7 +435,7 @@ impl ClientAccessSettings {
             .child(crate::ui::environments::parts::note(hint, cx).min_w(px(208.)).flex_1());
         let how = (view.port > 0).then(|| {
             let (forward, local) = (ssh_forward(view.port), view.local.clone());
-            let copy = self.copies("copy-forward", "Copy command", forward.clone());
+            let copy = self.copies("copy-forward", "Copy command", forward.clone(), cx);
             let inside = move |_: &mut Window, cx: &mut App| {
                 let secondary = look(cx).text_secondary;
                 let serve = [
