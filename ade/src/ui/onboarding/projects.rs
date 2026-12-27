@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use ade_host::onboarding::{self as host_side, ImportSelection, ProjectCandidate, ProjectScan};
 use ade_host::usage::{self, UsageAccessChoice, UsageAccessInput, UsageAccessState, UsageAgent};
@@ -107,7 +108,7 @@ impl Projects {
         }
         if self.asked && self.scan.is_none() && !self.sources.is_empty() {
             let sources: Vec<String> = self.sources.iter().map(|source| source.to_string()).collect();
-            let scan = query::query(format!("{SCANS}/{}", sources.join("/")), move |app| host_side::onboarding_scan(app, sources.clone()), cx);
+            let scan = query::query(format!("{SCANS}/{}", sources.join("/")), move |app| host_side::onboarding_scan(app, sources.clone()), cx).fresh_for(Duration::from_secs(30), cx);
             let hears = query::watch(&scan, cx);
             self.scan = Some((scan, hears));
         }

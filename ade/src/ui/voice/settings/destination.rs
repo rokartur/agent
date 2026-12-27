@@ -351,7 +351,7 @@ async fn settle(this: &WeakEntity<Key>, id: &str, cx: &mut AsyncWindowContext) -
 
 /// The OpenRouter model that transcribes, of those it runs with zero data retention.
 fn openrouter_model(window: &mut Window, cx: &mut App) -> AnyElement {
-    let models = held("cloud models", |cx| query::query("voice-cloud-models", speech::voice_cloud_models, cx), window, cx);
+    let models = held("cloud models", |cx| query::query("voice-cloud-models", speech::voice_cloud_models, cx).fresh_for(Duration::from_secs(600), cx), window, cx);
     let Some(listed) = models.data(cx).cloned() else {
         let Some(error) = models.error(cx).cloned() else {
             return status("loading", tr("Loading transcription models…", cx)).into_any_element();

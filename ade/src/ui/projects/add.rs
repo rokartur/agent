@@ -2,6 +2,7 @@
 //! with matching, Tab completion and the system's chooser, and clones that run on after it closes.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use ade_core::store::Store;
 use ade_host::environments::Distro;
@@ -217,9 +218,9 @@ const PICKED_WHITESPACE: &str = "This folder's name ends in whitespace, which pr
 
 impl Palette {
     fn new(cwd: Option<String>, window: &mut Window, cx: &mut Context<Palette>) -> Palette {
-        let info = query::blocking("project-sources-info", |app| Ok(host_sources::project_sources_info(app.state())), cx);
+        let info = query::blocking("project-sources-info", |app| Ok(host_sources::project_sources_info(app.state())), cx).fresh_for(query::ALWAYS, cx);
         let hosts = query::blocking("forge-settings", |app| ade_host::forge::forge_settings(app.state()), cx);
-        let github = query::query("project-github-status", |_| host_sources::project_github_status(), cx);
+        let github = query::query("project-github-status", |_| host_sources::project_github_status(), cx).fresh_for(Duration::from_secs(60), cx);
         let (this, of) = (cx.weak_entity(), window.window_handle());
         let intercept = cx.intercept_keystrokes(move |event, window, cx| {
             if window.window_handle() != of {
@@ -287,7 +288,7 @@ impl Palette {
     fn list(&self, directory: &str, cx: &mut App) -> Held<Listing> {
         let (of, cwd) = (directory.to_string(), self.cwd.clone());
         let key = format!("project-browse/{}/{directory}", self.cwd.as_deref().unwrap_or_default());
-        let held = query::query(key, move |_| host_sources::project_browse(of.clone(), cwd.clone()), cx);
+        let held = query::query(key, move |_| host_sources::project_browse(of.clone(), cwd.clone()), cx).fresh_for(Duration::from_secs(2), cx);
         // A folder read before may have changed since: the old list stays until the new one is there.
         if !held.read(cx).loading {
             held.update(cx, |query, cx| query.refetch(cx));

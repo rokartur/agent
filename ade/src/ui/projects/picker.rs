@@ -1,6 +1,8 @@
 //! Where a new session works: this folder, a new worktree or one that exists (`workspace-picker.tsx` and the choice of
 //! `worktrees.tsx`).
 
+use std::time::Duration;
+
 use ade_core::workspace::plan::{BranchPreview, ExistingWorktree, Mode, Options, Pick, Plan, RefChoice, RefKind, ScriptPlan};
 use ade_host::window::SessionInfo;
 use gpui_kit::TestSupportExt as _;
@@ -32,7 +34,7 @@ use crate::ui::{data, drafts};
 
 pub fn options(project: &str, cx: &mut App) -> Held<Options> {
     let of = project.to_string();
-    query::query(format!("worktree-options/{project}"), move |app| ade_host::worktrees::worktree_options(app, of.clone()), cx)
+    query::query(format!("worktree-options/{project}"), move |app| ade_host::worktrees::worktree_options(app, of.clone()), cx).fresh_for(Duration::from_secs(5), cx)
 }
 
 /// Asks where the new session works and opens it.

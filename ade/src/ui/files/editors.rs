@@ -125,7 +125,7 @@ impl Global for Found {}
 /// The query of them, which `of` reads. The first call starts the search.
 pub fn installed(cx: &mut App) -> Held<EditorsInfo> {
     if !cx.has_global::<Found>() {
-        let held = query::query("external-editors", |app| async move { ade_host::file_preview::external_editors(app.state(), false).await }, cx);
+        let held = query::query("external-editors", |app| async move { ade_host::file_preview::external_editors(app.state(), false).await }, cx).fresh_for(query::ALWAYS, cx);
         cx.set_global(Found(held));
     }
     cx.global::<Found>().0.clone()

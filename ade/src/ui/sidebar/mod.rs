@@ -229,7 +229,7 @@ impl Sidebar {
         let listed = Listed::new(view.clone(), window, cx);
         let (views, sessions, projects) = (data::views(cx), data::sessions(cx), data::projects(cx));
         let hidden = query::blocking(HIDDEN, |app| Ok(ade_host::projects::hidden_projects(app.state())), cx);
-        let generators = query::query(GENERATORS, |app| ade_host::forge::text::text_generation(app, serde_json::json!({ "action": "read" })), cx);
+        let generators = query::query(GENERATORS, |app| ade_host::forge::text::text_generation(app, serde_json::json!({ "action": "read" })), cx).fresh_for(Duration::from_secs(60), cx);
         let heard = vec![
             cx.subscribe_in(&search, window, |sidebar, field, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {

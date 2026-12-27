@@ -8,6 +8,7 @@ mod settings;
 mod tools;
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use ade_host::devices::model::{DeviceDetail, DeviceState};
 use ade_host::devices::{self as host_devices, EVENT};
@@ -37,7 +38,7 @@ fn detail_key(host: &str, device: &str) -> String {
 /// What a device reports of itself: its settings, the app in front and what it takes.
 fn detail(host: &str, device: &str, cx: &mut App) -> Held<DeviceDetail> {
     let (of, id) = (host.to_string(), device.to_string());
-    query::query(detail_key(host, device), move |app| host_devices::device_detail(app, of.clone(), id.clone()), cx)
+    query::query(detail_key(host, device), move |app| host_devices::device_detail(app, of.clone(), id.clone()), cx).fresh_for(Duration::from_secs(5), cx)
 }
 
 /// A device the user opens starts docked. A new one of the agent's floats over its own chat until the user docks or

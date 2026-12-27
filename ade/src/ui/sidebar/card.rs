@@ -58,7 +58,7 @@ impl SessionCard {
         let reply = query::query(reply_key, move |app| session_reply(app, id.clone()), cx);
         let head = (!of.remote).then(|| {
             let cwd = of.cwd.clone();
-            query::query(head_key, move |_| session_card(cwd.clone(), Some(true)), cx)
+            query::query(head_key, move |_| session_card(cwd.clone(), Some(true)), cx).fresh_for(Duration::from_secs(30), cx)
         });
         let mut heard = vec![query::watch(&reply, cx)];
         heard.extend(head.as_ref().map(|head| cx.observe(&**head, |card: &mut SessionCard, _, cx| card.follow(cx))));
@@ -89,7 +89,7 @@ impl SessionCard {
                     let card = session_card(cwd.clone(), None);
                     async move { Ok((Instant::now(), card.await?)) }
                 };
-                let review = query::query(format!("card/{}\n{branch}", self.of.cwd), ask, cx);
+                let review = query::query(format!("card/{}\n{branch}", self.of.cwd), ask, cx).fresh_for(Duration::from_secs(30), cx);
                 if review.data(cx).is_some_and(|answer| answer.0.elapsed() > FRESH) {
                     review.update(cx, |review, cx| review.refetch(cx));
                 }

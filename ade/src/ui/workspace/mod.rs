@@ -11,6 +11,7 @@ pub mod title;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use ade_core::activity::Entry;
 use ade_core::event::Event;
@@ -185,7 +186,7 @@ fn details_setting(cx: &mut gpui_kit::App) -> Held<(bool, bool)> {
         let field = view.pages.iter().flat_map(|page| &page.fields).find(|field| field.path == ["thread_details"]);
         Ok(field.map_or((true, false), |field| (field.value != false, field.locked)))
     };
-    query::blocking("settings/thread-details", ask, cx)
+    query::blocking("settings/thread-details", ask, cx).fresh_for(Duration::from_secs(30), cx)
 }
 
 impl Workspace {
@@ -244,7 +245,9 @@ impl Workspace {
                 if std::env::var_os("ADE_E2E_LISTEN").is_some() {
                     return;
                 }
-                if !window.is_window_active() {
+                if window.is_window_active() {
+                    query::returned(cx);
+                } else {
                     workspace.cancel_drag(cx);
                     workspace.threads.cancel();
                     workspace.swipe.reset();
