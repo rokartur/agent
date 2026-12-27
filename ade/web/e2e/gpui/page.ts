@@ -261,7 +261,7 @@ export class Mouse {
     if ((options.clickCount ?? 1) < 2) return void (await this.page.input(`click ${rest}`, on));
     // Each press on its own, as Playwright sent them: the app draws what the first click opened before the second comes.
     for (let click = 0; click < options.clickCount!; click++) {
-      await this.page.input(`down ${rest}`, click ? undefined : on);
+      await this.page.input(`${click ? "again" : "down"} ${rest}`, click ? undefined : on);
       await this.page.input(`up ${rest}`);
     }
   }

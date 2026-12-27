@@ -554,13 +554,14 @@ fn window(label: &str, cx: &App) -> Result<AnyWindowHandle, String> {
 /// One line of the kit's driver, for the window of `label`.
 fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
     let handle = window(label, cx)?;
-    // As in Playwright, two clicks or presses are never a double click: a driver counts those that come soon after one
-    // another. The button a press holds stays with the driver that pressed it.
+    // As in Playwright, two clicks or presses are never a double click unless the test says so, with `again`: a driver
+    // counts those that come soon after one another. The button a press holds stays with the driver that pressed it.
+    let again = line.strip_prefix("again ").map(|rest| format!("down {rest}"));
     let alone = line.starts_with("click ");
     let known = cx.global_mut::<Drivers>().0.remove(label).filter(|_| !line.starts_with("down "));
     let mut driver = if alone { Session::new() } else { known.unwrap_or_default() };
     driver.add_window(handle);
-    let answer = driver.execute(&placed(line, grown(cx)), cx);
+    let answer = driver.execute(&placed(again.as_deref().unwrap_or(line), grown(cx)), cx);
     if !alone {
         cx.global_mut::<Drivers>().0.insert(label.into(), driver);
     }
