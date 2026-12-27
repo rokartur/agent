@@ -500,8 +500,10 @@ export class Locator extends Queries {
     }
   }
 
-  async blur() {
-    await this.owner.keyboard.press("Escape");
+  /** Escape would do more than that: it closes the page or the dialog the field is in. */
+  async blur(options: Timeout = {}) {
+    const node = await this.ready(options, () => null);
+    if (node.raw.focused || [...node.within()].some((inner) => inner.raw.focused)) await this.owner.request("blur");
   }
 
   async press(key: string, options: Timeout & { delay?: number } = {}) {
