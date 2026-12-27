@@ -1,0 +1,65 @@
+//! What other areas draw of the settings. Each function stands until its area has the page, and then calls it: the
+//! settings keep the navigation, the search, the scopes and the way to a single row.
+
+use gpui_kit::component::input::InputState;
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Empty, Entity, SharedString, Window, div, px};
+
+use super::Place;
+use super::layout::embedded;
+use crate::ui::unbuilt::note;
+
+fn wait(name: &str, cx: &App) -> AnyElement {
+    div().h(px(120.)).child(note(name, cx)).into_any_element()
+}
+
+/// A page another area draws whole: voice, providers, devices, scheduled-tasks, source-control, connections, access,
+/// tools, diagnostics, diagnostics-details, secrets and browser, by `place.section`.
+pub(super) fn page(place: &Place, _: &mut Window, cx: &mut App) -> AnyElement {
+    wait(&place.section, cx)
+}
+
+/// The agents' own settings of a page (`agent-defaults.tsx`): "general", "chat" or "labs". It calls `behavior::sections`
+/// and `limits::section` for theirs.
+pub(super) fn agent_defaults(area: &'static str, _locked: bool, _: &Place, _: &mut Window, cx: &mut App) -> AnyElement {
+    wait(&format!("agent defaults of {area}"), cx)
+}
+
+pub(super) fn projects(title: SharedString, _: &Place, _: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+    vec![embedded(title, wait("projects", cx))]
+}
+
+/// The popover that picks and orders the items of the thread details (`thread-details-items.tsx`).
+pub(super) fn details_items(_: &mut Window, _: &mut App) -> AnyElement {
+    Empty.into_any_element()
+}
+
+/// What a turn does at a provider's limit (`limit-recovery.tsx`).
+pub(super) fn limit_recovery(_: &Place, _: &mut Window, _: &mut App) -> Vec<AnyElement> {
+    Vec::new()
+}
+
+/// The version, the channel and the updates (`update-settings.tsx`).
+pub(super) fn update_settings(_: &Place, _: &mut Window, cx: &mut App) -> AnyElement {
+    wait("updates", cx)
+}
+
+/// Shows the welcome again (`onboarding-settings.tsx`).
+pub(super) fn welcome_page(_: &Place, _: &mut Window, cx: &mut App) -> AnyElement {
+    wait("welcome", cx)
+}
+
+/// The switch and the choices of workflows (`session-workflows.tsx`).
+pub(super) fn workflow_labs(_: &Place, _: &mut Window, cx: &mut App) -> AnyElement {
+    wait("workflows", cx)
+}
+
+/// The picker of a secret of 1Password or the keychain beside a key's field (`secret-provider.tsx`).
+pub(super) fn secret_source(_: &Entity<InputState>, _: &mut Window, _: &mut App) -> Option<AnyElement> {
+    None
+}
+
+/// The stored rows of an archived session, read-only (`archived-conversation.tsx`).
+pub(super) fn archived_conversation(_id: &str, _: &mut Window, _: &mut App) -> Option<AnyElement> {
+    None
+}

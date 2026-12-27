@@ -145,6 +145,7 @@ fn start(host: &shell::AppHandle, root: &std::path::Path, store: Store, args: &[
     live::install(cx);
     #[cfg(feature = "driver")]
     e2e::listen(cx);
+    ui::settings::install(cx);
     host::set_menu(cx);
     // The login item starts Agent for its work alone; the Dock or a second launch shows the window.
     open_main(!args.iter().any(|arg| arg == ade_host::background::stay::FLAG), cx);

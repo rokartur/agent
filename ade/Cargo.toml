@@ -30,7 +30,8 @@ ade-core = { path = "core" }
 ade-host = { path = "host" }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# preserve_order: keybindings.json keeps its entries in the order the user has them.
+serde_json = { version = "1", features = ["preserve_order"] }
 base64 = "0.23"
 async-channel = "2"
 async-lock = "3"
@@ -45,20 +46,15 @@ gpui-webview = { version = "=1.1.0", default-features = false, features = ["gpui
 wry = "0.58"
 percent-encoding = "2"
 url = "2"
-# Quick open: macOS stores file names decomposed.
+# Finder stores file names decomposed, a search finds "Créer" by "creer", and no text is cut inside a character.
 icu_normalizer = "2"
-# Folder names: Finder stores them decomposed, and Tab must not cut one inside a character (ui/projects/sources.rs).
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico"] }
 unicode-segmentation = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico"] }
 # The kit derives an action with data through its schema.
 schemars = "1"
 jiff = "0.2"
 dirs = "7"
 tempfile = "3"
-# The words of the speech dictionary are compared in one spelling of an accented letter; already in the tree.
-icu_normalizer = "2"
-# A stashed draft's row is cut between whole characters.
-unicode-segmentation = "1"
 # Reads the page's localStorage of the versions on Chromium, once.
 rusty-leveldb = "4"
 libghostty-vt.workspace = true
@@ -71,7 +67,7 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSApplication", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSWindow", "NSWorkspace"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSString", "NSURL", "NSUserDefaults", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDate", "NSDateFormatter", "NSDictionary", "NSError", "NSFormatter", "NSGeometry", "NSLocale", "NSNotification", "NSObject", "NSOperation", "NSString", "NSTimeZone", "NSURL", "NSUserDefaults", "NSValue"] }
 # Design mode's screenshot of the picked element, from the page itself.
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKSnapshotConfiguration"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter"] }
