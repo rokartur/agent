@@ -174,7 +174,8 @@ fn a_group_keeps_what_another_build_stored_with_it() {
 
 #[test]
 fn a_space_needs_a_name_and_projects_and_matches_the_scope_in_any_order() {
-    let raw = json!({ "projectSpaces": [{"name": "Work", "projects": ["/a", "/b"]}, {"name": " ", "projects": ["/x"]}, {"name": "Empty", "projects": []}, null, 4, {"name": "Home", "projects": ["/c"]}] });
+    let raw =
+        json!({ "projectSpaces": [{"name": "Work", "projects": ["/a", "/b"]}, {"name": " ", "projects": ["/x"]}, {"name": "Empty", "projects": []}, null, 4, {"name": "Home", "projects": ["/c"]}] });
     let spaces = Prefs::read(&raw).spaces;
     let names = |spaces: &[super::super::prefs::Space]| spaces.iter().map(|space| space.name.clone()).collect::<Vec<_>>();
     assert_eq!(names(&spaces), ["Work", "Home"]);
@@ -310,22 +311,7 @@ fn the_inbox_lists_drafts_pinned_needs_you_working_and_idle_then_the_folded_shel
     let items = built(&rows, asked(&prefs));
     assert_eq!(
         keys(&items),
-        [
-            "row:d",
-            "divider:drafts",
-            "boundary:Pinned",
-            "row:p",
-            "boundary:NeedsYou",
-            "row:n",
-            "row:u",
-            "shelf:Working",
-            "row:w",
-            "boundary:Idle",
-            "row:a",
-            "spacer",
-            "shelf:Snoozed",
-            "shelf:Settled"
-        ]
+        ["row:d", "divider:drafts", "boundary:Pinned", "row:p", "boundary:NeedsYou", "row:n", "row:u", "shelf:Working", "row:w", "boundary:Idle", "row:a", "spacer", "shelf:Snoozed", "shelf:Settled"]
     );
     let shelves: Vec<_> = items.iter().filter_map(|item| if let Item::Shelf { is, count, expanded } = item { Some((*is, *count, *expanded)) } else { None }).collect();
     assert_eq!(shelves, [(Shelf::Working, 1, true), (Shelf::Snoozed, 1, false), (Shelf::Settled, 1, false)]);
@@ -710,22 +696,7 @@ fn group_by_project_lists_cores_folders_with_every_row_the_drafts_first_and_the_
     let items = project_items(&groups, &infos, &[], NOW, asked(&prefs));
     assert_eq!(
         keys(&items),
-        [
-            "row:d",
-            "divider:drafts",
-            "folder:/work/repo",
-            "row:a",
-            "row:b",
-            "row:c",
-            "row:c1",
-            "row:s",
-            "folder:/work/site",
-            "folder:/work/old",
-            "row:h",
-            "spacer",
-            "shelf:Archived",
-            "row:z"
-        ]
+        ["row:d", "divider:drafts", "folder:/work/repo", "row:a", "row:b", "row:c", "row:c1", "row:s", "folder:/work/site", "folder:/work/old", "row:h", "spacer", "shelf:Archived", "row:z"]
     );
     let folder = |key: &str| if let Item::Folder(folder) = &items[at(&items, key)] { (folder.count, folder.pinned, folder.hidden, folder.collapsed) } else { panic!() };
     assert_eq!((folder("folder:/work/repo"), folder("folder:/work/old")), ((5, true, false, false), (1, false, true, false)));

@@ -17,6 +17,7 @@ use super::header::icon_button;
 use super::marks::status_glyph;
 use super::pill::Pill;
 use super::prefs;
+use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::{fade, look, radius, text};
 use crate::query::{self, Held};
@@ -28,7 +29,6 @@ use crate::ui::kit::{focus_ring, focus_visible, tooltip};
 use crate::ui::nav::{self, Forge, Go, Page};
 use crate::ui::workspace::controls::Tool;
 use crate::ui::{data, diagnostics};
-use crate::host;
 
 /// A turn's end reaches the window about when the app lets the computer sleep again, so it is asked once more after
 /// this long.

@@ -42,7 +42,7 @@ pub fn shown(sessions: &[CliSession], what: Saved, filter: &Filter) -> Vec<usize
             return false;
         }
         let state = if row.running { "running" } else { "saved" };
-        let text = [&row.title, on, &row.cwd, &row.session, state, if row.busy { "working" } else { "" }].join(" ").to_lowercase();
+        let text = [row.title.as_str(), on, &row.cwd, &row.session, state, if row.busy { "working" } else { "" }].join(" ").to_lowercase();
         words.split_whitespace().all(|word| text.contains(word))
     };
     (0..sessions.len()).filter(|&at| offered(&sessions[at]) && matches(&sessions[at])).collect()
@@ -76,12 +76,7 @@ pub fn host(command: &[String]) -> Option<String> {
 
 /// Some hosts say a session stopped just before they take it off the list. Reads only the list again: never sends
 /// another stop, nor hides a new server under the same name.
-pub async fn wait_for_stopped(
-    session: &str,
-    pid: u32,
-    pause: impl AsyncFn(Duration),
-    mut refresh: impl AsyncFnMut() -> Result<Rc<Vec<CliSession>>, String>,
-) -> Result<(), String> {
+pub async fn wait_for_stopped(session: &str, pid: u32, pause: impl AsyncFn(Duration), mut refresh: impl AsyncFnMut() -> Result<Rc<Vec<CliSession>>, String>) -> Result<(), String> {
     for delay in [0, 100, 300] {
         if delay > 0 {
             pause(Duration::from_millis(delay)).await;

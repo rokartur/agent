@@ -8,8 +8,8 @@ mod facts;
 mod filters;
 mod footer;
 mod grain;
-mod heads;
 mod header;
+mod heads;
 mod identity;
 mod layout;
 mod list;
@@ -424,11 +424,7 @@ impl Sidebar {
         let keep = Keep { blank: blank.filter(|_| !searching && !filtered && !unread), picked: &self.picked, prefs: &prefs, infos: &infos, of_bots: &of_bots };
         let every = facts::kept_groups(&all, keep);
         let bots_listed = self.bots_listed(cx);
-        let news = if self.bots.is_some() {
-            facts::unread_groups(&every, &infos, None).iter().map(|group| group.rows.len()).sum::<usize>() + super::bots::news(&bots_listed, cx)
-        } else {
-            0
-        };
+        let news = if self.bots.is_some() { facts::unread_groups(&every, &infos, None).iter().map(|group| group.rows.len()).sum::<usize>() + super::bots::news(&bots_listed, cx) } else { 0 };
         let groups = if unread { facts::unread_groups(&every, &infos, current.as_deref()) } else { every };
 
         let rows = threads(&groups, &infos);

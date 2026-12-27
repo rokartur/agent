@@ -12,8 +12,8 @@ use super::Sidebar;
 use super::actions::toggled;
 use super::facts::{Project, computer_name};
 use super::filters::text_button;
-use super::model::LOCAL;
 use super::marks::{project_mark, tones};
+use super::model::LOCAL;
 use super::prefs::{self, active_space, key, save_space};
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
@@ -95,7 +95,7 @@ impl Sidebar {
         self.facts.computers.iter().any(|computer| self.facts.prefs.hidden_environments.contains(computer))
     }
 
-    fn mark(&self, project: &Project, cx: &App) -> Div {
+    fn project_mark(&self, project: &Project, cx: &App) -> Div {
         project_mark(&project.label, self.facts.prefs.project_icons.get(&project.path).map(String::as_str), project.scratch, cx)
     }
 
@@ -111,11 +111,11 @@ impl Sidebar {
         let background = look(cx).background;
         let marks: AnyElement = match scoped.as_slice() {
             [] => icon("list-filter", 16.).into_any_element(),
-            [one] => self.mark(one, cx).into_any_element(),
+            [one] => self.project_mark(one, cx).into_any_element(),
             [first, second, ..] => {
                 // The second stands over the first's edge, in a line of the ground.
                 let line = gpui_kit::BoxShadow { color: background, offset: Default::default(), blur_radius: px(0.), spread_radius: px(1.), inset: false };
-                div().flex().items_center().child(self.mark(first, cx)).child(self.mark(second, cx).ml(px(-6.)).shadow(vec![line])).into_any_element()
+                div().flex().items_center().child(self.project_mark(first, cx)).child(self.project_mark(second, cx).ml(px(-6.)).shadow(vec![line])).into_any_element()
             }
         };
         let info = look(cx).info;
@@ -199,17 +199,7 @@ impl Sidebar {
             text(div(), 400, 12., 16.).px(px(8.)).py(px(12.)).text_center().text_color(look(cx).text_muted).child(tr("No matching projects.", cx)).into_any_element()
         } else {
             let lines: Vec<_> = lines.into_iter().enumerate().map(|(index, line)| self.scope_line(index, line, cx)).collect();
-            div()
-                .id("projects")
-                .role(Role::ListBox)
-                .aria_label(tr("Projects", cx))
-                .flex_1()
-                .min_h_0()
-                .p(px(4.))
-                .overflow_y_scroll()
-                .track_scroll(&self.scope.list)
-                .children(lines)
-                .into_any_element()
+            div().id("projects").role(Role::ListBox).aria_label(tr("Projects", cx)).flex_1().min_h_0().p(px(4.)).overflow_y_scroll().track_scroll(&self.scope.list).children(lines).into_any_element()
         };
         let space = (!self.facts.prefs.project_scope.is_empty()).then(|| self.space_form(window, cx));
         let computers = (self.facts.computers.len() > 1 || self.hides_computers()).then(|| self.environments(window, cx));
@@ -223,7 +213,7 @@ impl Sidebar {
         let (name, chosen, sign) = match &line {
             Line::Add => (tr("Add project", cx), None, icon("folder-plus", 16.).into_any_element()),
             Line::All => (tr("All projects", cx), Some(self.facts.prefs.project_scope.is_empty()), icon("folder", 16.).into_any_element()),
-            Line::Project(project) => (project.label.clone().into(), Some(self.facts.prefs.project_scope.contains(&project.path)), self.mark(project, cx).into_any_element()),
+            Line::Project(project) => (project.label.clone().into(), Some(self.facts.prefs.project_scope.contains(&project.path)), self.project_mark(project, cx).into_any_element()),
         };
         let (success, ground) = (look(cx).success, look(cx).surface_raised);
         let dot = (chosen == Some(true)).then(|| div().absolute().right(px(-3.)).bottom(px(-3.)).size(px(7.)).rounded_full().border(px(1.5)).border_color(ground).bg(success));

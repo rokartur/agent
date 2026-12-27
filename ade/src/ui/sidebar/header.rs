@@ -44,15 +44,8 @@ impl Sidebar {
         let over = look.surface_muted;
         let some = !self.view.query.is_empty();
         let field = self.search.clone();
-        let inside = kit::Input::new(&self.search)
-            .appearance(false)
-            .bordered(false)
-            .focus_bordered(false)
-            .aria_label(tr("Search threads", cx))
-            .p_0()
-            .h(px(28.))
-            .text_size(px(14.))
-            .line_height(px(21.));
+        let inside =
+            kit::Input::new(&self.search).appearance(false).bordered(false).focus_bordered(false).aria_label(tr("Search threads", cx)).p_0().h(px(28.)).text_size(px(14.)).line_height(px(21.));
         text(div().id("search"), 500, 14., 21.)
             .role(Role::Search)
             .relative()
@@ -64,7 +57,7 @@ impl Sidebar {
             .overflow_hidden()
             .rounded(radius::LG)
             .cursor(CursorStyle::IBeam)
-            .when(some && !focused, |label| label.flex_grow())
+            .when(some && !focused, |label| label.flex_grow_1())
             .when(focused, |label| label.bg(over))
             .hover(move |label| label.bg(over))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {

@@ -3,7 +3,6 @@
 //! user sees whose they are, sends one on, or takes it out. The composer's own queue is another one and goes first.
 
 use ade_host::client_access::{self, QueuedMessage};
-use ade_host::shell::Manager as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Render, Role, SharedString, Subscription, Window, div, px};
 
@@ -40,10 +39,8 @@ impl HostQueue {
 
     fn act(&mut self, id: String, sends: bool, cx: &mut Context<Self>) {
         let session = self.session.clone();
-        let done = host::call(
-            move |app| async move { if sends { client_access::queued_message_send(app, session, id).await } else { client_access::queued_message_cancel(app.state(), session, id) } },
-            cx,
-        );
+        let done =
+            host::call(move |app| async move { if sends { client_access::queued_message_send(app, session, id).await } else { client_access::queued_message_cancel(app.state(), session, id) } }, cx);
         cx.spawn(async move |this, cx| {
             let done = done.await;
             let _ = this.update(cx, |queue, cx| {
@@ -107,8 +104,7 @@ impl Render for HostQueue {
         let Some(messages) = self.messages.data(cx).filter(|messages| !messages.is_empty()).cloned() else { return div().into_any_element() };
         let waiting = tr_with("{count} waiting from outside", &[("count", &messages.len().to_string())], cx);
         let (muted, secondary, border, danger) = (look(cx).text_muted, look(cx).text_secondary, look(cx).border, look(cx).danger);
-        let held = (messages.iter().any(|message| message.held))
-            .then(|| div().rounded_full().border_1().border_color(border).px(px(6.)).text_color(secondary).child(tr("Paused", cx)));
+        let held = (messages.iter().any(|message| message.held)).then(|| div().rounded_full().border_1().border_color(border).px(px(6.)).text_color(secondary).child(tr("Paused", cx)));
         let head = text(div(), 400, 12., 16.).flex().items_center().min_h(px(24.)).gap(px(8.)).px(px(8.)).text_color(muted).child(waiting.clone()).children(held);
         let list = div().id("messages").role(Role::List).aria_label(tr("Messages waiting from outside", cx)).flex().flex_col().min_w_0().gap(px(4.));
         let list = list.children(messages.iter().map(|message| self.message(message, cx)).collect::<Vec<_>>());

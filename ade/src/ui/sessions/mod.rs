@@ -9,12 +9,11 @@ use std::rc::Rc;
 
 use ade_host::cli_sessions::{self, CliSession};
 use ade_host::ipc::{SessionAction, session_action};
-use ade_host::shell::Manager as _;
 use gpui_kit::component::input::{self as kit_input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable as _, Keystroke, MouseButton, Render, Role, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, base, div,
-    px, relative, uniform_list,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable as _, Keystroke, MouseButton, Render, Role, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, base, div, px,
+    relative, uniform_list,
 };
 
 use self::model::{Branches, Filter, UNTITLED, title};
@@ -189,7 +188,11 @@ impl Sessions {
             };
             query::query(key, ask, cx)
         });
-        self.watches = [query::watch(&self.list, cx)].into_iter().chain(self.branches.as_ref().map(|branches| query::watch(branches, cx))).chain(self.hosts.as_ref().map(|hosts| query::watch(hosts, cx))).collect();
+        self.watches = [query::watch(&self.list, cx)]
+            .into_iter()
+            .chain(self.branches.as_ref().map(|branches| query::watch(branches, cx)))
+            .chain(self.hosts.as_ref().map(|hosts| query::watch(hosts, cx)))
+            .collect();
     }
 
     /// What the attached agent answered, and with it the right to preview, rename and delete.
@@ -752,10 +755,11 @@ impl Sessions {
         let status = text(div(), 400, 12., 16.).id("status").role(Role::Status).min_h(px(16.)).text_color(look(cx).text_secondary).child(self.status(rows.len(), cx));
         let height = (rows.len() as f32 * ROW).min(f32::from(window.viewport_size().height) * 0.42);
         let count = rows.len();
-        let list = uniform_list("rows", count, cx.processor(move |list: &mut Sessions, range: std::ops::Range<usize>, window, cx| range.filter_map(|at| list.row(at, &rows, window, cx)).collect::<Vec<_>>()))
-            .track_scroll(&self.scroll)
-            .w_full()
-            .h(px(height));
+        let list =
+            uniform_list("rows", count, cx.processor(move |list: &mut Sessions, range: std::ops::Range<usize>, window, cx| range.filter_map(|at| list.row(at, &rows, window, cx)).collect::<Vec<_>>()))
+                .track_scroll(&self.scroll)
+                .w_full()
+                .h(px(height));
         let list = div().id("available").role(Role::List).aria_label("Available sessions").child(list);
         div().flex().flex_col().gap(px(12.)).children(branch).children(error).child(status).child(list).children(self.preview(cx)).children(self.rename_form(cx))
     }

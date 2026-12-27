@@ -254,9 +254,7 @@ fn snooze_of(thread: &Thread, now: i64) -> Snooze {
 
 /// A turn sent after the settle reopens it.
 fn reopened(thread: &Thread) -> bool {
-    thread.row.section == Section::Settled
-        && runs(thread.row.status)
-        && thread.kept().is_some_and(|kept| !kept.settled_running && kept.settled_at.is_some_and(|at| thread.updated() > at))
+    thread.row.section == Section::Settled && runs(thread.row.status) && thread.kept().is_some_and(|kept| !kept.settled_running && kept.settled_at.is_some_and(|at| thread.updated() > at))
 }
 
 /// Where a row is listed.
@@ -509,15 +507,28 @@ pub enum Item {
     Row(RowItem),
     /// Under the drafts.
     Divider,
-    Boundary { is: Boundary, count: usize },
+    Boundary {
+        is: Boundary,
+        count: usize,
+    },
     Group(GroupItem),
     Folder(Folder),
     /// A bot that works in the folder's project; the bots' own view draws it.
-    Bot { id: String, project: String },
-    More { of: More, count: usize },
+    Bot {
+        id: String,
+        project: String,
+    },
+    More {
+        of: More,
+        count: usize,
+    },
     /// Takes what the list leaves of the height, so that the shelves stand at the bottom.
     Spacer,
-    Shelf { is: Shelf, count: usize, expanded: bool },
+    Shelf {
+        is: Shelf,
+        count: usize,
+        expanded: bool,
+    },
 }
 
 impl Item {
@@ -1023,13 +1034,28 @@ pub fn adjacent<'a>(order: &'a [String], current: Option<&str>, forward: bool) -
 #[derive(Clone, Debug, PartialEq)]
 pub enum Drop {
     /// Above `target`; `ungroup` takes it out of its group, as it lands among the loose rows.
-    Reorder { target: String, section: Section, ungroup: bool },
+    Reorder {
+        target: String,
+        section: Section,
+        ungroup: bool,
+    },
     File(Section),
-    Move { project: String },
-    MoveFolder { order: Vec<String> },
-    Join { group: String },
+    Move {
+        project: String,
+    },
+    MoveFolder {
+        order: Vec<String>,
+    },
+    Join {
+        group: String,
+    },
     /// A group's heading: `members`, in their order, above `target`; in Pinned only its pinned members move.
-    MoveGroup { group: String, target: String, section: Section, members: Vec<String> },
+    MoveGroup {
+        group: String,
+        target: String,
+        section: Section,
+        members: Vec<String>,
+    },
 }
 
 /// What is dragged in the list.

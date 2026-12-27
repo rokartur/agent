@@ -464,7 +464,12 @@ impl Sidebar {
     /// Asks which project takes the thread; `to` is the one it was dropped on.
     pub fn ask_to_move(&mut self, id: String, to: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let from = self.facts.any(&id).map(|thread| thread.row.project.clone()).unwrap_or_default();
-        let choices = self.projects.held.data(cx).map(|projects| projects.iter().filter(|project| project.path != from).map(|project| (project.name.clone(), project.path.clone())).collect()).unwrap_or_default();
+        let choices = self
+            .projects
+            .held
+            .data(cx)
+            .map(|projects| projects.iter().filter(|project| project.path != from).map(|project| (project.name.clone(), project.path.clone())).collect())
+            .unwrap_or_default();
         let this = cx.weak_entity();
         dialogs::choose_project(
             choices,
@@ -514,9 +519,7 @@ impl Sidebar {
             let started = started.await;
             if let (Ok(Some(id)), Some(group)) = (&started, group) {
                 let id = id.clone();
-                let join = this.update(cx, |_, cx| {
-                    host::blocking(move |app| views::sidebar_views_update(app.clone(), app.state(), vec![id], patch(json!({ "group": group })), None, None, None), cx)
-                });
+                let join = this.update(cx, |_, cx| host::blocking(move |app| views::sidebar_views_update(app.clone(), app.state(), vec![id], patch(json!({ "group": group })), None, None, None), cx));
                 // Out of its group it is still a new thread: the row's menu can put it there.
                 if let Ok(join) = join {
                     let _ = join.await;
@@ -983,7 +986,8 @@ impl Sidebar {
                     for (id, numbers) in &linked {
                         let of = id.clone();
                         let Ok(read) = this.update(cx, |_, cx| host::call(move |app| async move { forge::forge_links(app.state(), of).await }, cx)) else { return };
-                        let links: Vec<(u64, String)> = read.await.unwrap_or_default().into_iter().filter(|link| link.kind == "pr" && link.error.is_empty()).map(|link| (link.number, link.state)).collect();
+                        let links: Vec<(u64, String)> =
+                            read.await.unwrap_or_default().into_iter().filter(|link| link.kind == "pr" && link.error.is_empty()).map(|link| (link.number, link.state)).collect();
                         if model::all_closed(numbers, &links) {
                             closed.insert(id.clone());
                         }
@@ -1091,7 +1095,11 @@ impl Sidebar {
 /// `list` with `value` in it, or without it when it was there.
 pub fn toggled(list: &[String], value: &str) -> Vec<String> {
     let mut next = list.to_vec();
-    if next.iter().any(|each| each == value) { next.retain(|each| each != value) } else { next.push(value.into()) }
+    if next.iter().any(|each| each == value) {
+        next.retain(|each| each != value)
+    } else {
+        next.push(value.into())
+    }
     next
 }
 

@@ -73,9 +73,14 @@ impl Day {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Preset {
-    After { minutes: i64 },
+    After {
+        minutes: i64,
+    },
     /// `time` is `18:00`.
-    At { day: Day, time: String },
+    At {
+        day: Day,
+        time: String,
+    },
 }
 
 pub fn defaults() -> Vec<Preset> {
@@ -211,8 +216,14 @@ pub const UNITS: [(Unit, &str); 3] = [(Unit::Minutes, "minutes"), (Unit::Hours, 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Custom {
     /// `2026-12-17` and `08:30`.
-    Date { date: String, time: String },
-    Duration { amount: f64, unit: Unit },
+    Date {
+        date: String,
+        time: String,
+    },
+    Duration {
+        amount: f64,
+        unit: Unit,
+    },
     Indefinite,
 }
 

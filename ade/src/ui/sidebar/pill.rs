@@ -12,6 +12,7 @@ use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Context, Div, Font
 use serde_json::Value;
 
 use super::Sidebar;
+use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
@@ -20,7 +21,6 @@ use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::popover::Popover;
 use crate::ui::kit::{focus_ring, focus_visible, tooltip};
 use crate::ui::{desktop, drafts, providers};
-use crate::host;
 
 /// Seconds before a restart the user asked for, to think again.
 const DELAY: u32 = 5;
@@ -336,8 +336,8 @@ impl Sidebar {
                 .bg(track)
                 .child(div().h_full().w(relative(percent as f32 / 100.)).bg(bar))
         });
-        let does = |action: Action, cx: &Context<Self>| cx.listener(move |sidebar, _: &gpui_kit::ClickEvent, _, cx| sidebar.act_on_update(action, cx));
-        let small = |id: &'static str, quiet: bool, label: SharedString| Button::new(id).size_of(Size::Sm).variant(if quiet { Variant::Ghost } else { Variant::Primary }).disabled(pill.pending).label(label);
+        let small =
+            |id: &'static str, quiet: bool, label: SharedString| Button::new(id).size_of(Size::Sm).variant(if quiet { Variant::Ghost } else { Variant::Primary }).disabled(pill.pending).label(label);
         let buttons = div().flex().justify_end().gap(px(6.));
         let buttons = if let Some(left) = pill.countdown {
             let later = small("later", true, tr("Later", cx)).on_click(cx.listener(|sidebar, _, _, cx| {
@@ -359,7 +359,9 @@ impl Sidebar {
                     window.defer(cx, desktop::update_everything);
                 }))
             });
-            let primary = view.primary.map(|action| small("primary", matches!(action, Action::Cancel | Action::Dismiss), tr(action.label(), cx)).on_click(does(action, cx)));
+            let primary = view.primary.map(|action| {
+                small("primary", matches!(action, Action::Cancel | Action::Dismiss), tr(action.label(), cx)).on_click(cx.listener(move |sidebar, _, _, cx| sidebar.act_on_update(action, cx)))
+            });
             buttons.children(everything).children(primary)
         };
         let failure = pill.failure.clone().map(|says| line(says.clone()).text_color(danger).id("failure").role(Role::Alert).aria_label(says));

@@ -115,14 +115,10 @@ pub fn ask(question: Question, on_yes: impl Fn(&mut Window, &mut App) + 'static,
     let initial = if question.trees.is_empty() { Initial::This(yes.clone()) } else { Initial::First };
     Dialog::new(move |dialog, window, cx| {
         let (closing, on_yes) = (dialog.clone(), on_yes.clone());
-        let answer = Button::new("answer")
-            .track_focus(&yes)
-            .variant(if question.danger { Variant::Danger } else { Variant::Primary })
-            .label(tr(question.action, cx))
-            .on_click(move |_, window, cx| {
-                closing.close(window, cx);
-                on_yes(window, cx);
-            });
+        let answer = Button::new("answer").track_focus(&yes).variant(if question.danger { Variant::Danger } else { Variant::Primary }).label(tr(question.action, cx)).on_click(move |_, window, cx| {
+            closing.close(window, cx);
+            on_yes(window, cx);
+        });
         let trees = (!question.trees.is_empty()).then(|| trees(&question.trees, window, cx));
         let body = dialog::body().children(trees).child(footer().child(cancel(dialog, cx)).child(answer));
         div().child(Header::new(dialog).title(question.title.clone()).description(tr(question.says, cx))).child(body)
@@ -264,11 +260,7 @@ impl SnoozeForm {
 
     fn choice(&self, cx: &App) -> Custom {
         let said = |field: &Entity<InputState>| field.read(cx).value().trim().to_string();
-        if self.timed {
-            Custom::Duration { amount: said(&self.amount).parse().unwrap_or(f64::NAN), unit: self.unit }
-        } else {
-            Custom::Date { date: said(&self.date), time: said(&self.time) }
-        }
+        if self.timed { Custom::Duration { amount: said(&self.amount).parse().unwrap_or(f64::NAN), unit: self.unit } } else { Custom::Date { date: said(&self.date), time: said(&self.time) } }
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -374,18 +366,14 @@ impl Render for SnoozeForm {
         };
         let options = dialog.clone();
         let buttons = footer()
-            .child(
-                div().mr_auto().child(Button::new("options").variant(Variant::Ghost).icon("settings-2", 16.).label(tr("Edit snooze options", cx)).on_click(move |_, window, cx| {
-                    options.close(window, cx);
-                    nav::go(Go::Page(Page::Settings(None)), window, cx);
-                })),
-            )
+            .child(div().mr_auto().child(Button::new("options").variant(Variant::Ghost).icon("settings-2", 16.).label(tr("Edit snooze options", cx)).on_click(move |_, window, cx| {
+                options.close(window, cx);
+                nav::go(Go::Page(Page::Settings(None)), window, cx);
+            })))
             .child(cancel(&dialog, cx))
             .child(Button::new("snooze").label(tr("Snooze", cx)).on_click(cx.listener(|form, _, window, cx| form.submit(window, cx))));
         let fields = body().child(modes).child(row).children(error(self.error, cx));
-        div()
-            .child(Header::new(&dialog).title(tr("Custom snooze", cx)).description(tr("Choose when snoozed threads return to your inbox.", cx)))
-            .child(dialog::body().child(fields).child(buttons))
+        div().child(Header::new(&dialog).title(tr("Custom snooze", cx)).description(tr("Choose when snoozed threads return to your inbox.", cx))).child(dialog::body().child(fields).child(buttons))
     }
 }
 
@@ -527,8 +515,7 @@ impl Render for GroupForm {
         let names = div().flex().items_end().gap(px(8.)).child(field(&self.icon, "Group icon", window, cx).w(px(48.)).text_center()).child(field(&self.name, "Group name", window, cx).flex_1());
         let colors = GROUP_COLORS.map(|(name, _)| self.color_choice(name, window, cx));
         let colors = div().id("colors").role(Role::RadioGroup).aria_label(tr("Group color", cx)).flex().flex_wrap().gap(px(6.)).children(colors);
-        let (title, says, does) =
-            if edits { ("Edit group", "Change the group's name, icon, and color.", "Save") } else { ("Add to group", "Threads stay in their current lists.", "Create group") };
+        let (title, says, does) = if edits { ("Edit group", "Change the group's name, icon, and color.", "Save") } else { ("Add to group", "Threads stay in their current lists.", "Create group") };
         let buttons = footer().child(cancel(&dialog, cx)).child(Button::new("save").label(tr(does, cx)).on_click(cx.listener(|form, _, window, cx| form.submit(window, cx))));
         let fields = body().children(groups).child(names).child(colors).children(error(self.error, cx));
         div().child(Header::new(&dialog).title(tr(title, cx)).description(tr(says, cx))).child(dialog::body().child(fields).child(buttons))
@@ -588,9 +575,8 @@ impl Render for MoveForm {
         } else {
             picks("projects", Role::RadioGroup, tr("Projects", cx), choices).into_any_element()
         };
-        let buttons = footer()
-            .child(cancel(&dialog, cx))
-            .child(Button::new("move").disabled(self.picked.is_none()).label(tr("Move", cx)).on_click(cx.listener(|form, _, window, cx| form.submit(window, cx))));
+        let buttons =
+            footer().child(cancel(&dialog, cx)).child(Button::new("move").disabled(self.picked.is_none()).label(tr("Move", cx)).on_click(cx.listener(|form, _, window, cx| form.submit(window, cx))));
         div()
             .child(Header::new(&dialog).title(tr("Move to project", cx)).description(tr("The thread keeps its history and runs its next turn in the project you pick.", cx)))
             .child(dialog::body().child(body().child(list)).child(buttons))

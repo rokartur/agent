@@ -468,12 +468,9 @@ mod tests {
         let presets = presets();
         let active = About { runs: true, can_force_stop: true, ..idle(&presets) };
         assert!(has(&active.row_menu(), &Act::ForceStop) && has(&active.title_menu(), &Act::ForceStop));
-        for about in [
-            About { runs: false, ..active.clone() },
-            About { can_force_stop: false, ..active.clone() },
-            About { can_operate: false, ..active.clone() },
-            About { archived: true, ..active.clone() },
-        ] {
+        for about in
+            [About { runs: false, ..active.clone() }, About { can_force_stop: false, ..active.clone() }, About { can_operate: false, ..active.clone() }, About { archived: true, ..active.clone() }]
+        {
             assert!(!has(&about.row_menu(), &Act::ForceStop));
         }
     }
@@ -570,7 +567,19 @@ mod tests {
         let back = About { popped_out: true, pinned: true, settled: true, snoozed: true, auto_settles: false, ..open(&presets) }.title_menu();
         assert_eq!(labels(&back)[..6], ["Return to main window", "Find in thread", "New thread on feature/x", "Unpin thread", "Un-settle thread", "Wake thread"]);
         assert_eq!(settles(&back)[1].1, Some(true));
-        let bare = About { can_find: false, can_pop_out: false, can_rename: false, can_snooze: false, branch: None, never_ran: true, can_move: false, can_continue_elsewhere: false, can_turn_into_project: false, has_project: false, ..open(&presets) };
+        let bare = About {
+            can_find: false,
+            can_pop_out: false,
+            can_rename: false,
+            can_snooze: false,
+            branch: None,
+            never_ran: true,
+            can_move: false,
+            can_continue_elsewhere: false,
+            can_turn_into_project: false,
+            has_project: false,
+            ..open(&presets)
+        };
         let menu = bare.title_menu();
         assert_eq!(labels(&menu), ["Pin thread", "Settle thread", "Snooze", "Rename thread", "Auto-settle behavior", "Copy link", "Copy other", "Archive thread", "Delete"]);
         assert_eq!(enabled(&menu).len(), 7);

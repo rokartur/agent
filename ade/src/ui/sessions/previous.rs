@@ -6,8 +6,9 @@ use std::rc::Rc;
 
 use ade_core::event::Event;
 use ade_host::ipc::previous::{PreviousHistory, PreviousRole, previous_history};
+use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Global, Role, ScrollbarAxis, SharedString, Subscription, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, Context, Global, Role, SharedString, Subscription, Window, div, px, relative};
 
 use crate::look::{look, mono_family, text};
 use crate::query::{self, Held};
@@ -213,9 +214,7 @@ fn show_changes(history: Rc<PreviousHistory>, window: &mut Window, cx: &mut App)
             .when(cut, |body| body.child(div().id("cut").role(Role::Status).child("Some changes could not be displayed.")))
             .child(code)
             .child(div().flex().justify_end().child(Button::new("done").size_of(Size::Sm).label("Done").on_click(move |_, window, cx| done.close(window, cx))));
-        div()
-            .child(Header::new(dialog).title("Previous changes").description("Read-only changes saved before the new conversation."))
-            .child(dialog::body().child(body))
+        div().child(Header::new(dialog).title("Previous changes").description("Read-only changes saved before the new conversation.")).child(dialog::body().child(body))
     })
     .w(px(800.))
     .max_w(relative(0.94))

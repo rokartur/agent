@@ -9,10 +9,10 @@ use gpui_kit::{App, Context, Div, Role, SharedString, Task, Window, base, div, p
 use super::{Sidebar, Sidebars};
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
+use crate::query;
 use crate::ui::icons::icon;
 use crate::ui::kit::{focus_ring, focus_visible, tooltip};
 use crate::ui::{data, keys};
-use crate::query;
 
 /// How long an undo is offered, and a discarded draft waits for it before its session is deleted.
 pub const LASTS: Duration = Duration::from_millis(5000);

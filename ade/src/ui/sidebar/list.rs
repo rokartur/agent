@@ -94,7 +94,13 @@ fn estimate(item: &Item, prefs: &Prefs) -> f32 {
     match item {
         Item::Row(row) if row.shelf == Shelf::Drafts => 54.,
         Item::Row(row) if row.group.is_some() => 50.,
-        Item::Row(row) if row.folder.is_some() => if prefs.multiline { 50. } else { 32. },
+        Item::Row(row) if row.folder.is_some() => {
+            if prefs.multiline {
+                50.
+            } else {
+                32.
+            }
+        }
         Item::Row(_) => 54.,
         Item::Divider => 9.,
         Item::Boundary { .. } | Item::Shelf { .. } => 32.,
@@ -162,7 +168,13 @@ impl Sidebar {
         let end = start + self.height_of(at);
         let (top, view) = (-f32::from(self.list.handle.offset().y), self.list.view);
         if view > 0. {
-            let to = if start < top { start } else if end > top + view { end - view } else { top };
+            let to = if start < top {
+                start
+            } else if end > top + view {
+                end - view
+            } else {
+                top
+            };
             self.list.handle.set_offset(point(px(0.), px(-to)));
         }
         self.list.focus(&key, cx).focus(window, cx);

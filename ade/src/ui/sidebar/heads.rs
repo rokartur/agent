@@ -14,9 +14,9 @@ use super::prefs::{ProjectSort, key};
 use super::row::{drags, edge};
 use crate::i18n::{tr, tr_with};
 use crate::look::{fade, look, mix_srgb, radius, text};
+use crate::ui::bots;
 use crate::ui::icons::icon;
 use crate::ui::kit::{context_menu, focus_ring, focus_visible, tabular, tooltip};
-use crate::ui::bots;
 
 /// A line that folds something: it has the keyboard, and what a drag over it shows.
 fn head(name: &str, focus: &FocusHandle, window: &Window, cx: &App) -> base::Button {
@@ -93,32 +93,26 @@ impl Sidebar {
             .rounded(radius::SM)
             .text_color(look.text_muted)
             .opacity(if shown { 1. } else { 0. })
-            .hover(move |button| button.text_color(foreground).when_some(over, |button, over| button.bg(over)))
+            .hover(move |button| over.into_iter().fold(button.text_color(foreground), |button, over| button.bg(over)))
             .child(icon(glyph, 14.))
             .children(ring);
-        div().id((name, 1)).flex().flex_none().child(tooltip::tip(button, label))
+        div().id((name, 1usize)).flex().flex_none().child(tooltip::tip(button, label))
     }
 
     /// A line that is a button over the whole of it, with a second one at its end.
     fn heading(&mut self, item: &str, cx: &mut Context<Self>) -> (Stateful<Div>, bool) {
         let shown = self.list.hovered.as_deref() == Some(item);
         let name = item.to_string();
-        let line = div()
-            .id(ElementId::Name(format!("{item}:line").into()))
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .h(px(30.))
-            .pr(px(4.))
-            .rounded(radius::MD)
-            .on_hover(cx.listener(move |sidebar, over: &bool, _, cx| {
+        let line = div().id(ElementId::Name(format!("{item}:line").into())).flex().items_center().gap(px(4.)).h(px(30.)).pr(px(4.)).rounded(radius::MD).on_hover(cx.listener(
+            move |sidebar, over: &bool, _, cx| {
                 if *over {
                     sidebar.list.hovered = Some(name.clone());
                 } else if sidebar.list.hovered.as_deref() == Some(&name) {
                     sidebar.list.hovered = None;
                 }
                 cx.notify();
-            }));
+            },
+        ));
         (line, shown)
     }
 

@@ -9,12 +9,12 @@ use gpui_kit::component::input as kit;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Empty, Entity, Focusable as _, Hsla, KeyDownEvent, MouseButton, Pixels, Render, Role, SharedString, Stateful, Subscription, Window,
-    base, div, px,
+    AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Empty, Entity, Focusable as _, Hsla, KeyDownEvent, MouseButton, Pixels, Render, Role, SharedString, Stateful, Subscription,
+    Window, base, div, px,
 };
 
 use super::layout::{self, Layout};
-use super::marks::{Tones, ago, agent_mark, project_mark, sign, status_glyph, status_label};
+use super::marks::{Tones, agent_mark, ago, project_mark, sign, status_glyph, status_label};
 use super::menu::Place;
 use super::model::{self, Dragged, RowItem, Shelf, Sweep, Thread};
 use super::{Carried, Sidebar, snooze};
@@ -145,7 +145,7 @@ impl Sidebar {
     /// A plain click opens; Command-click picks a row, Shift-click the rows from the last picked.
     fn clicked(&mut self, id: &str, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = event.modifiers();
-        self.chose(id, modifiers.secondary(), modifiers.shift, window, cx);
+        self.chose(id, modifiers.secondary(cx), modifiers.shift, window, cx);
     }
 
     fn chose(&mut self, id: &str, one: bool, range: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -164,8 +164,8 @@ impl Sidebar {
             return;
         }
         match event.keystroke.key.as_str() {
-            "enter" if modifiers.secondary() && !modifiers.shift => nav::go(nav::Go::Lane { session: id.into(), replace: None }, window, cx),
-            "enter" | "space" if modifiers.secondary() || modifiers.shift => self.chose(id, modifiers.secondary(), modifiers.shift, window, cx),
+            "enter" if modifiers.secondary(cx) && !modifiers.shift => nav::go(nav::Go::Lane { session: id.into(), replace: None }, window, cx),
+            "enter" | "space" if modifiers.secondary(cx) || modifiers.shift => self.chose(id, modifiers.secondary(cx), modifiers.shift, window, cx),
             "f2" if renames && !modifiers.modified() => self.start_rename(id, window, cx),
             _ if context_menu::asked_by(event) => self.open_row_menu(id, Place::Under(self.list.bounds(key)), window, cx),
             _ => return,
@@ -206,7 +206,18 @@ impl Sidebar {
     }
 
     /// A button of a row. With `sweep` a press on it can go over more rows.
-    fn control(&self, id: &str, name: &'static str, label: SharedString, glyph: AnyElement, tone: Option<Hsla>, sweep: Option<Sweep>, act: fn(&mut Sidebar, &str, &mut Window, &mut Context<Sidebar>), window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn control(
+        &self,
+        id: &str,
+        name: &'static str,
+        label: SharedString,
+        glyph: AnyElement,
+        tone: Option<Hsla>,
+        sweep: Option<Sweep>,
+        act: fn(&mut Sidebar, &str, &mut Window, &mut Context<Sidebar>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let focus = window.use_keyed_state(SharedString::from(format!("{name}:{id}")), cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., -2., cx));
         let look = look(cx);
@@ -231,7 +242,7 @@ impl Sidebar {
             .child(glyph)
             .children(ring);
         // The press is the button's: it neither opens the row nor drags it.
-        let wrap = div().id((name, 1)).flex().flex_none().on_mouse_down(
+        let wrap = div().id((name, 1usize)).flex().flex_none().on_mouse_down(
             MouseButton::Left,
             cx.listener(move |sidebar, _, window, cx| {
                 cx.stop_propagation();
@@ -293,7 +304,8 @@ impl Sidebar {
     fn title_field(&self, renaming: &Renaming, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let line = if renaming.field.focus_handle(cx).is_focused(window) { look.foreground } else { look.border_strong };
-        let inside = kit::Input::new(&renaming.field).appearance(false).bordered(false).focus_bordered(false).aria_label(tr("Thread title", cx)).p_0().h(px(20.)).text_size(px(14.)).line_height(px(20.));
+        let inside =
+            kit::Input::new(&renaming.field).appearance(false).bordered(false).focus_bordered(false).aria_label(tr("Thread title", cx)).p_0().h(px(20.)).text_size(px(14.)).line_height(px(20.));
         let field = text(div().id("title"), 500, 14., 20.).flex_1().min_w_0().h(px(20.)).px(px(4.)).rounded(radius::SM).bg(look.surface).text_color(look.foreground).shadow(edge(line));
         let escape = cx.listener(|sidebar, event: &KeyDownEvent, window, cx| {
             if event.keystroke.key == "escape" {
@@ -317,7 +329,12 @@ impl Sidebar {
         let picked = self.picked.contains(&id) || drawing.swept.contains(&id);
         let target = self.target.as_deref() == Some(key);
         let unsent = draft || thread.info.as_ref().is_some_and(|info| info.view.draft);
-        let tint = item.group.as_ref().filter(|_| self.facts.prefs.group_tint).and_then(|group| self.facts.prefs.groups.iter().find(|each| each.id == *group)).and_then(|group| super::marks::group_color(group.color.as_deref()?));
+        let tint = item
+            .group
+            .as_ref()
+            .filter(|_| self.facts.prefs.group_tint)
+            .and_then(|group| self.facts.prefs.groups.iter().find(|each| each.id == *group))
+            .and_then(|group| super::marks::group_color(group.color.as_deref()?));
 
         let (rest, over) = match (current, picked, tint) {
             (true, ..) => (Some(tones.active), tones.active),
@@ -488,7 +505,8 @@ impl Sidebar {
         });
         let host = view.and_then(|view| view.host.clone());
         let beside = |id: &'static str, glyph: &'static str, name: &str, wide: bool| {
-            let place = div().id(id).flex().items_center().gap(px(6.)).min_w_0().overflow_hidden().child(icon(glyph, 14.).text_color(muted)).children(wide.then(|| div().truncate().child(name.to_string())));
+            let place =
+                div().id(id).flex().items_center().gap(px(6.)).min_w_0().overflow_hidden().child(icon(glyph, 14.).text_color(muted)).children(wide.then(|| div().truncate().child(name.to_string())));
             tooltip::tip(place, name.to_string().into()).into_any_element()
         };
         let name = [if woke { "Woke" } else { status_label(row.status) }, &row.title, &time, &context].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");

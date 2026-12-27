@@ -170,7 +170,8 @@ impl Sidebar {
         let tools = (!archived).then(|| {
             let pin = icon_button("pin-selected", if pinned { "Unpin selected" } else { "Pin selected" }, "pin", false, window, cx)
                 .on_click(cx.listener(move |sidebar, _, window, cx| if pinned { sidebar.unpin(ids(sidebar), window, cx) } else { sidebar.pin(ids(sidebar), window, cx) }));
-            let snooze = icon_button("snooze-selected", "Snooze selected", "clock", false, window, cx).on_click(cx.listener(move |sidebar, _, window, cx| sidebar.ask_snooze(ids(sidebar), window, cx)));
+            let snooze =
+                icon_button("snooze-selected", "Snooze selected", "clock", false, window, cx).on_click(cx.listener(move |sidebar, _, window, cx| sidebar.ask_snooze(ids(sidebar), window, cx)));
             let settle = icon_button("settle-selected", if settled { "Un-settle selected" } else { "Settle selected" }, "check", false, window, cx)
                 .on_click(cx.listener(move |sidebar, _, window, cx| if settled { sidebar.unsettle(ids(sidebar), window, cx) } else { sidebar.settle(ids(sidebar), window, cx) }));
             [pin, snooze, settle]
