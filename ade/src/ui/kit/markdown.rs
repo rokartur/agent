@@ -834,9 +834,7 @@ impl Element for Lazy {
     fn request_layout(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, Option<AnyElement>) {
         let seen = window.with_element_state(id.expect("it has an id"), |seen: Option<Seen>, _| (seen.unwrap_or_default(), seen.unwrap_or_default()));
         if seen.out && !selectable::selecting(window, cx) {
-            let mut style = Style::default();
-            style.size = size(relative(1.).into(), seen.height.into());
-            style.flex_shrink = 0.;
+            let style = Style { size: size(relative(1.).into(), seen.height.into()), flex_shrink: 0., ..Style::default() };
             return (window.request_layout(style, [], cx), None);
         }
         let mut block = (self.build.take().expect("it is built once"))(window, cx);

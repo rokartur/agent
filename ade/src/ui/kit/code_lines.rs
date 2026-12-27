@@ -234,7 +234,7 @@ impl Kept {
         self.follow(rows, metrics, window);
         let widths = self.widths.as_mut().expect("follow made it");
         *self.widest.get_or_insert_with(|| {
-            let texts = (0..rows.count()).flat_map(|row| (0..metrics.sides).filter_map(move |side| Some((row, side))));
+            let texts = (0..rows.count()).flat_map(|row| (0..metrics.sides).map(move |side| (row, side)));
             let widest = texts.filter_map(|(row, side)| rows.text(row, side)).fold(px(0.), |widest, text| {
                 let width = if text.contains('\t') { widths.sum(&untabbed(text), metrics, window) } else { widths.sum(text, metrics, window) };
                 widest.max(width)
@@ -494,7 +494,7 @@ impl Element for CodeLines {
             if side.side + 1 < metrics.sides {
                 window.paint_quad(fill(Bounds::new(point(bounds.right() - px(1.), bounds.top()), size(px(1.), bounds.size.height)), metrics.rule));
             }
-            let clip = (metrics.sides > 1).then(|| ContentMask { bounds, ..Default::default() });
+            let clip = (metrics.sides > 1).then(|| ContentMask { bounds });
             window.with_content_mask(clip, |window| {
                 for part in &mut side.parts {
                     for (bounds, color, radius) in &part.marks {
@@ -558,12 +558,12 @@ impl CodeLines {
         let (places_down, gutters, down) = (places.clone(), gutters.clone(), press.clone());
         // Before the text's own handler, which would start to select it.
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if phase.capture() && event.button == MouseButton::Left && gutters.iter().any(|gutter| gutter.is_hovered(window)) {
-                if let Some((row, side)) = at(&places_down, event.position) {
-                    down(Press::Down { shift: event.modifiers.shift }, row, side, window, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
+            if phase.capture() && event.button == MouseButton::Left && gutters.iter().any(|gutter| gutter.is_hovered(window))
+                && let Some((row, side)) = at(&places_down, event.position)
+            {
+                down(Press::Down { shift: event.modifiers.shift }, row, side, window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
             }
         });
         let own = own.clone();

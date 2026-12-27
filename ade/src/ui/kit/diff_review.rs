@@ -34,6 +34,8 @@ const STEP: usize = 20;
 /// How long a deleted comment can be brought back.
 const UNDO: Duration = Duration::from_secs(6);
 
+pub type Picks = fn(&File) -> bool;
+
 pub struct Options {
     /// Comments only: nothing is accepted or rejected.
     pub read_only: bool,
@@ -87,7 +89,7 @@ pub struct Slots {
     pub above: Option<Slot>,
     pub strip: Option<Strip>,
     /// Which files show something else than their changes, as a picture's two versions, and what.
-    pub instead: Option<(fn(&File) -> bool, Strip)>,
+    pub instead: Option<(Picks, Strip)>,
 }
 
 /// What is shown over the lines from outside.
@@ -524,7 +526,10 @@ impl DiffReview {
         let file = self.files[at].clone();
         let id: SharedString = format!("{}:{name}", file.id).into();
         let (split, this) = (self.layout == View::Split, self.this.clone());
-        self.blocks.entry(id.clone()).or_insert_with(|| Rc::new(Block::of_gap(this, id, file, at, gap, from, count, split))).clone()
+        self.blocks.entry(id.clone()).or_insert_with(|| {
+            let rows = file.unchanged(gap, from, count);
+            Rc::new(Block::of_gap(this, id, file, at, rows, split))
+        }).clone()
     }
 
     fn build(&mut self) -> Vec<Item> {
@@ -958,7 +963,7 @@ impl DiffReview {
     /// The line of a block the keyboard is at: where it was last, or its first changed one.
     fn line_at(&self, block: &Block) -> (Column, usize) {
         let kept = self.lines.get(&block.id).copied().filter(|(column, row)| *row < block.len() && (*column == Column::Unified) != block.split());
-        kept.unwrap_or_else(|| block.first_change)
+        kept.unwrap_or(block.first_change)
     }
 
     fn line_handle(&mut self, block: &SharedString, cx: &mut Context<DiffReview>) -> FocusHandle {

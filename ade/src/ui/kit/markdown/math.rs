@@ -197,7 +197,7 @@ fn paint(layout: &Layout, origin: Point<Pixels>, em: Pixels, color: Hsla, window
                 }
                 let mask = Bounds::new(at(clip.x, clip.y), size(em * clip.width as f32, em * clip.height as f32));
                 if let Ok(path) = path.build() {
-                    window.with_content_mask(Some(gpui_kit::ContentMask { bounds: mask, ..Default::default() }), |window| window.paint_path(path, own(color)));
+                    window.with_content_mask(Some(gpui_kit::ContentMask { bounds: mask }), |window| window.paint_path(path, own(color)));
                 }
             }
             Item::Line { from, to, thickness, color } => {
