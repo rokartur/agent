@@ -28,6 +28,9 @@ use crate::ui::kit::switch::Switch;
 use crate::ui::settings::forms::{Confirm, confirm};
 use crate::ui::settings::layout::{Combo, Group, Row, Section, advanced, inert, press};
 
+/// What the way back to the default is called, and how it goes.
+type Reset = (&'static str, fn(&mut Preferences));
+
 pub const PROFILES_ROW: &str = "browser-profiles";
 const VIEWPORT_ROW: &str = "browser-default-viewport";
 const ZOOM_ROW: &str = "browser-default-zoom";
@@ -153,7 +156,7 @@ pub fn settings_page(read_only: bool, window: &mut Window, cx: &mut App) -> AnyE
         if read_only { inert(ElementId::Name(format!("{id} inert").into()), reason.clone(), title.clone(), control, window, cx).into_any_element() } else { control }
     };
     // One of the rows with a list of choices or a switch, and its way back to the default.
-    let row = |id: &'static str, title: &'static str, words: &'static str, reset: Option<(&'static str, fn(&mut Preferences))>, control: AnyElement, window: &mut Window, cx: &mut App| {
+    let row = |id: &'static str, title: &'static str, words: &'static str, reset: Option<Reset>, control: AnyElement, window: &mut Window, cx: &mut App| {
         let title = tr(title, cx);
         let control = guard(id, &title, control, window, cx);
         let row = Row::new(title).id(id).description(tr(words, cx)).control(control);

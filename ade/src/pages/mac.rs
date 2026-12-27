@@ -281,27 +281,7 @@ define_class!(
         }
     }
 
-    /// Why a load failed, by the name every agent and developer knows from Chromium; WebKit's words, in the system's
-/// language, for the rest.
-fn reason(error: &NSError) -> String {
-    let name = match error.code() {
-        _ if error.domain().to_string() != "NSURLErrorDomain" => "",
-        -1001 => "TIMED_OUT",
-        -1003 | -1006 => "NAME_NOT_RESOLVED",
-        -1004 => "CONNECTION_REFUSED",
-        -1005 => "CONNECTION_CLOSED",
-        -1007 => "TOO_MANY_REDIRECTS",
-        -1009 => "INTERNET_DISCONNECTED",
-        -1011 | -1017 => "INVALID_RESPONSE",
-        -1200 => "SSL_PROTOCOL_ERROR",
-        -1201 | -1204 => "CERT_DATE_INVALID",
-        -1202 | -1203 => "CERT_AUTHORITY_INVALID",
-        _ => "",
-    };
-    if name.is_empty() { error.localizedDescription().to_string() } else { format!("net::ERR_{name}") }
-}
-
-impl Delegate {
+    impl Delegate {
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
         fn observed(&self, key: Option<&NSString>, _object: Option<&AnyObject>, _change: Option<&NSDictionary<NSString, AnyObject>>, _context: *mut c_void) {
             let (Some(key), Some(view)) = (key, self.ivars().view.load()) else { return };
@@ -358,6 +338,26 @@ fn address(view: &WKWebView) -> Option<Url> {
 }
 
 /// A load another one replaced, one the user stopped, or one a delegate of ours refused.
+/// Why a load failed, by the name every agent and developer knows from Chromium; WebKit's words, in the system's
+/// language, for the rest.
+fn reason(error: &NSError) -> String {
+    let name = match error.code() {
+        _ if error.domain().to_string() != "NSURLErrorDomain" => "",
+        -1001 => "TIMED_OUT",
+        -1003 | -1006 => "NAME_NOT_RESOLVED",
+        -1004 => "CONNECTION_REFUSED",
+        -1005 => "CONNECTION_CLOSED",
+        -1007 => "TOO_MANY_REDIRECTS",
+        -1009 => "INTERNET_DISCONNECTED",
+        -1011 | -1017 => "INVALID_RESPONSE",
+        -1200 => "SSL_PROTOCOL_ERROR",
+        -1201 | -1204 => "CERT_DATE_INVALID",
+        -1202 | -1203 => "CERT_AUTHORITY_INVALID",
+        _ => "",
+    };
+    if name.is_empty() { error.localizedDescription().to_string() } else { format!("net::ERR_{name}") }
+}
+
 fn is_cancelled(error: &NSError) -> bool {
     let domain = error.domain().to_string();
     (domain == "NSURLErrorDomain" && error.code() == -999) || (domain == "WebKitErrorDomain" && error.code() == 102)
