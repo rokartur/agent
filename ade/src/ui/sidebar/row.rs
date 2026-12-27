@@ -316,9 +316,19 @@ impl Sidebar {
         let focused = renaming.field.focus_handle(cx).is_focused(window);
         let line = if focused { look.foreground } else { look.border_strong };
         let ring = focused.then(|| focus_ring(radius::SM, 0., 1., cx));
-        let inside =
-            kit::Input::new(&renaming.field).appearance(false).bordered(false).focus_bordered(false).aria_label(tr("Thread title", cx)).p_0().h_auto().text_size(px(14.)).line_height(px(20.));
-        let field = text(div().id("title").data("class", "sb-rename"), 500, 14., 20.).flex().items_center().flex_1().min_w_0().h(px(20.)).px(px(4.)).rounded(radius::SM).bg(look.surface).text_color(look.foreground).shadow(edge(line)).relative();
+        let inside = kit::Input::new(&renaming.field).appearance(false).bordered(false).focus_bordered(false).aria_label(tr("Thread title", cx)).p_0().h_auto().text_size(px(14.)).line_height(px(20.));
+        let field = text(div().id("title").data("class", "sb-rename"), 500, 14., 20.)
+            .flex()
+            .items_center()
+            .flex_1()
+            .min_w_0()
+            .h(px(20.))
+            .px(px(4.))
+            .rounded(radius::SM)
+            .bg(look.surface)
+            .text_color(look.foreground)
+            .shadow(edge(line))
+            .relative();
         let escape = cx.listener(|sidebar, event: &KeyDownEvent, window, cx| {
             if event.keystroke.key == "escape" {
                 cx.stop_propagation();

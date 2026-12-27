@@ -294,7 +294,8 @@ impl Editor {
         let this = cx.entity();
         let switch = |id: &'static str, label: &'static str, on: bool, off: bool, set: fn(&mut ScriptInput, bool)| {
             let this = this.clone();
-            let switch = Switch::new(id, on).label(label).flex_initial().min_w_0().text_center().disabled(off).on_change(move |on, _, cx| this.update(cx, |editor, cx| editor.edit(|form| set(form, on), cx)));
+            let switch =
+                Switch::new(id, on).label(label).flex_initial().min_w_0().text_center().disabled(off).on_change(move |on, _, cx| this.update(cx, |editor, cx| editor.edit(|form| set(form, on), cx)));
             small(div())
                 .flex()
                 .items_center()
@@ -311,7 +312,8 @@ impl Editor {
         };
         let command = Textarea::new(&draft.command.state, "Command").labelled().error(error(Field::Command)).disabled(busy);
         let command = text(mono(command, cx), 400, 12., 16.);
-        let url = Input::new(&draft.preview.state, "Preview URL (optional)").labelled().description("Open this URL in the preview when this action runs.").error(error(Field::PreviewUrl)).disabled(locked);
+        let url =
+            Input::new(&draft.preview.state, "Preview URL (optional)").labelled().description("Open this URL in the preview when this action runs.").error(error(Field::PreviewUrl)).disabled(locked);
         let cancel = small_button("form-cancel", "Cancel", Variant::Ghost).disabled(busy).on_click(cx.listener(|editor, _, _, cx| {
             let dirty = editor.dirty();
             match &mut editor.flow {
@@ -363,9 +365,8 @@ impl Editor {
     fn icons(&self, chosen: &str, disabled: bool, cx: &mut Context<Editor>) -> impl IntoElement + use<> {
         let label = ICONS.iter().find(|(id, _)| *id == chosen).map_or("Play", |(_, label)| label);
         let (this, chosen) = (cx.entity(), chosen.to_string());
-        Popover::new("icons")
-            .trigger(move |trigger| small_button("icon", label, Variant::Secondary).name(format!("Choose icon, now {label}")).disabled(disabled).track_focus(&trigger.focus))
-            .content(move |_, window, cx| {
+        Popover::new("icons").trigger(move |trigger| small_button("icon", label, Variant::Secondary).name(format!("Choose icon, now {label}")).disabled(disabled).track_focus(&trigger.focus)).content(
+            move |_, window, cx| {
                 let border = look(cx).border;
                 let tiles: Vec<_> = ICONS
                     .iter()
@@ -382,7 +383,8 @@ impl Editor {
                     })
                     .collect();
                 list("Icons", div().grid().grid_cols(3).gap(px(8.)), tiles)
-            })
+            },
+        )
     }
 
     /// The text that will be written, what it does, and the button that writes it.
@@ -628,7 +630,8 @@ impl Render for ProjectSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<ProjectSettings>) -> impl IntoElement {
         let Some(snapshot) = self.snapshot.data(cx).cloned() else { return div().child(unread(&self.snapshot, cx)) };
         let actions = section("Actions").children(snapshot.write_blocked.clone().map(|blocked| alert("blocked", blocked, cx))).child(self.editor.clone());
-        let mut own = section("Scripts that run by themselves").child(small(div()).text_color(look(cx).text_secondary).child("Approving covers exactly the text shown. Change one byte and you are asked again."));
+        let mut own = section("Scripts that run by themselves")
+            .child(small(div()).text_color(look(cx).text_secondary).child("Approving covers exactly the text shown. Change one byte and you are asked again."));
         if let Some((project, held)) = &self.approvals {
             own = own.children(held.error(cx).cloned().map(|error| alert("approvals-failed", error, cx))).children(held.data(cx).map(|scripts| approvals_view(project, scripts, cx)));
         }

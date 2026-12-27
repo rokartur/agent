@@ -93,6 +93,9 @@ function footprint(root: number) {
 /** What the app's own process holds alive: every view, model and picture is an entity of the engine. */
 export const entities = (app: NativeApp) => app.request<number>("entities");
 
+/** The entities of each type, by which a leak has a name. */
+export const entityTypes = (app: NativeApp) => app.request<Record<string, number>>("entity types");
+
 /** Idle CPU is measured over a wall-clock interval, normalized to one CPU. RSS includes shared pages. */
 export async function idle(app: NativeApp, root: number, cycles: number) {
   await delay(700);

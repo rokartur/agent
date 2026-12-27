@@ -1346,6 +1346,8 @@ test("/agents creates and edits a subagent the next turn can start, and skips an
   await submit(page, "/agents new reviewer ");
   const editor = dialog(page, "Edit subagent");
   const field = editor.getByRole("textbox", { name: "Document" });
+  // The file is there once its editor is.
+  await expect(field).toBeVisible();
   await expect(field).toHaveValue(readFileSync(file, "utf8"));
   const text = "---\nname: reviewer\ndescription: Reads pear diffs\ntools: Read\n---\nReview the pears.\n";
   await field.fill(text);

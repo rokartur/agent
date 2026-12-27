@@ -21,7 +21,7 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
   (`gpui-fast/src/text_system/line_wrapper.rs`);
 - `App::cover_text` paints over parts of every line of text, for Broadcast mode
   (`gpui-fast/src/text_system/covered.rs`, `line.rs`);
-- `App::entity_count` counts what is alive (`gpui-fast/src/app.rs`);
+- `App::entity_count` counts what is alive, `App::entity_types` by type in a debug build (`gpui-fast/src/app.rs`);
 - `App::on_render_failure` draws something else for a view whose `render` panics (`gpui-fast/src/render_guard.rs`);
 - `.backdrop_blur(radius, saturation)` blurs what lies under an element, `backdrop-filter`, and its shadow is cut out
   where the element stands (`gpui-fast/src/fast/backdrop.rs`, `src/style.rs`, `src/window.rs`,

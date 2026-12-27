@@ -17,7 +17,7 @@ import {
 } from "./app";
 import type { Page } from "@playwright/test";
 import type { App as NativeApp } from "./gpui/app";
-import { entities, idle, running, tree } from "./stability-metrics";
+import { entities, entityTypes, idle, running, tree } from "./stability-metrics";
 
 type App = Awaited<ReturnType<Launch>>;
 
@@ -169,6 +169,7 @@ if (process.env.ADE_TEST_CYCLES !== undefined) {
     const { app, cwd, home } = await start(launch);
     const samples: Awaited<ReturnType<typeof idle>>[] = [];
     const notifications: Awaited<ReturnType<typeof filesAndPreview>>[] = [];
+    let first: Record<string, number> | undefined;
     const warmup = 2;
     const interval = Math.ceil(count / 5);
     try {
@@ -181,6 +182,10 @@ if (process.env.ADE_TEST_CYCLES !== undefined) {
         const sample = await idle(native(app), app.process.pid!, cycles);
         samples.push(sample);
         console.log("App stability", JSON.stringify(sample));
+        const types = await entityTypes(native(app));
+        first ??= types;
+        const more = Object.entries(types).filter(([name, alive]) => alive > (first![name] ?? 0));
+        if (more.length) console.log("More than at first", JSON.stringify(Object.fromEntries(more)));
         await expect.poll(() => entities(native(app))).toBeLessThanOrEqual(samples[0]!.entities);
         expect(sample.children).toBeLessThanOrEqual(samples[0]!.children);
         expect(sample.mainFds).toBeLessThanOrEqual(samples[0]!.mainFds + 4);

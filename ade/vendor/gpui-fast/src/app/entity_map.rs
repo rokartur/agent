@@ -2,7 +2,7 @@
 use crate::{App, AppContext, GpuiBorrow, VisualContext, Window, seal::Sealed};
 use anyhow::{Context as _, Result};
 use derive_more::{Deref, DerefMut};
-#[cfg(any(test, gpui_leak_detection))]
+#[cfg(any(test, debug_assertions, gpui_leak_detection))]
 use gpui_util::collections::FxHashMap;
 use gpui_util::collections::FxHashSet;
 use parking_lot::{RwLock, RwLockUpgradableReadGuard};
@@ -57,6 +57,9 @@ impl Display for EntityId {
 
 pub(crate) struct EntityMap {
     entities: SecondaryMap<EntityId, Box<dyn Any>>,
+    /// Agent's addition: the names of the types that had an entity, for `App::entity_types`.
+    #[cfg(debug_assertions)]
+    names: FxHashMap<TypeId, &'static str>,
     accessed_entities: RefCell<AccessedEntities>,
     pub(crate) access_log: crate::fast::dependencies::EntityAccessLog,
     pub(crate) ref_counts: Arc<RwLock<EntityRefCounts>>,
@@ -101,6 +104,8 @@ impl EntityMap {
     pub(super) fn new() -> Self {
         Self {
             entities: SecondaryMap::new(),
+            #[cfg(debug_assertions)]
+            names: FxHashMap::default(),
             accessed_entities: RefCell::new(AccessedEntities {
                 frame: FxHashSet::default(),
                 scopes: Vec::new(),
@@ -162,8 +167,21 @@ impl EntityMap {
         crate::fast::dependencies::note_access(self, slot.entity_id);
 
         let handle = slot.0;
+        #[cfg(debug_assertions)]
+        self.names.insert(TypeId::of::<T>(), type_name::<T>());
         self.entities.insert(handle.entity_id, Box::new(entity));
         handle
+    }
+
+    /// Agent's addition: how many entities of each type are alive.
+    #[cfg(debug_assertions)]
+    pub(super) fn types(&self) -> std::collections::BTreeMap<&'static str, usize> {
+        let mut types = std::collections::BTreeMap::new();
+        for (_, entity) in self.entities.iter() {
+            let id = (**entity).type_id();
+            *types.entry(self.names.get(&id).copied().unwrap_or("?")).or_default() += 1;
+        }
+        types
     }
 
     /// Move an entity to the stack.
