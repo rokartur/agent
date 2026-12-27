@@ -26,8 +26,10 @@ pub(super) use self::parts::{GROUPS, NextGroup, PreviousGroup, bind_groups, scro
 pub use self::parts::{Close, Desk, Run, Wait};
 pub use self::plugin_setting::field as plugin_field;
 use super::plugins::{Plugins, account_labels};
+use crate::ui::automations::session_workflows;
 use crate::ui::kit::dialog::{self, Dialog, Handle, Header};
 use crate::ui::kit::overlay::{Initial, Reason};
+use crate::ui::providers::session_accounts::{Ran, SessionAccounts};
 
 /// How wide most of the dialogs are.
 const WIDTH: f32 = 672.;
@@ -212,7 +214,7 @@ impl Replies {
             let closed = self.closed(cx);
             let session = self.desk.session.to_string();
             let own = if key.0 == Kind::Workflows {
-                session_workflows::open(session, (*panel.reply).clone(), closed, window, cx)
+                session_workflows::open(session, panel.reply, panel.first.as_deref(), closed, window, cx)
             } else {
                 let plugins = Plugins::of(&session, cx);
                 let accounts = nature::accounts(&panel.reply).into_iter().map(|(command, provider, name)| (command, account_labels(plugins.read(cx).list(cx), &provider, &name).join(" · ")));
