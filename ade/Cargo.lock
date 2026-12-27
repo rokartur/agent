@@ -3563,6 +3563,7 @@ name = "gpui-kit"
 version = "1.1.0"
 source = "git+https://github.com/rokartur/gpui-kit?rev=263028c3af6903e4bbbef33f21b81803584c3218#263028c3af6903e4bbbef33f21b81803584c3218"
 dependencies = [
+ "anyhow",
  "gpui",
  "gpui-base",
  "gpui-component",
@@ -3572,6 +3573,12 @@ dependencies = [
  "gpui-kit-assets",
  "gpui-pre-macros",
  "gpui_platform",
+ "image",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "serde_json",
+ "smol",
+ "windows 0.62.2",
 ]
 
 [[package]]

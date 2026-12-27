@@ -67,7 +67,7 @@ use crate::shell::AppHandle;
 /// other launch, the user's included, does what it does whatever its environment holds.
 pub const HARNESS: &str = "--harness";
 
-pub(crate) fn harness() -> bool {
+pub fn harness() -> bool {
     std::env::args().any(|arg| arg == HARNESS)
 }
 

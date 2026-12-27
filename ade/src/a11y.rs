@@ -5,6 +5,9 @@ use gpui_kit::App;
 /// Sets the app's reduced motion from the system's now and on each change of it; kit spinners, shimmers and
 /// transitions then rest on one frame.
 pub fn follow_reduced_motion(cx: &mut App) {
+    if ade_host::harness() && std::env::var_os("ADE_REDUCED_MOTION").is_some() {
+        return cx.set_reduce_motion(true);
+    }
     cx.set_reduce_motion(system_reduces_motion());
     #[cfg(any(target_os = "macos", windows))]
     {

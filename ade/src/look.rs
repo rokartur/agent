@@ -204,6 +204,15 @@ pub fn install(choice: Choice, window: &mut Window, cx: &mut App) {
         // A caret that blinks forever draws the composer twice a second, which alone breaks the idle CPU budget.
         Theme::update(cx, |theme| theme.cursor_blink = CursorBlink::blinking(Duration::from_millis(500)).with_idle_timeout(Duration::from_secs(10)));
         paint(choice, is_dark(window.appearance()), FALLBACK_ACCENT.into(), cx);
+        // The driver's `appearance` switches the kit's theme alone.
+        #[cfg(feature = "driver")]
+        cx.observe_global::<Theme>(|cx| {
+            let (dark, look) = (Theme::global(cx).is_dark(), look(cx));
+            if dark != look.dark {
+                paint(look.choice.clone(), dark, look.accent_text.clone(), cx);
+            }
+        })
+        .detach();
     }
     window.set_rem_size(rem(cx));
     read_accent(cx);

@@ -18,6 +18,10 @@ version.workspace = true
 edition.workspace = true
 publish = false
 
+[features]
+# The kit's driver, for the end to end tests: input, queries and pictures over a socket, in debug builds only.
+driver = ["gpui-kit/driver"]
+
 [dependencies]
 # x11: Linux gets X11 beside the kit's Wayland, so a window opens under Xvfb in CI and on X11 desktops; macOS links neither.
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "speech", "x11"] }
