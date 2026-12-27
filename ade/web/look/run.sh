@@ -3,7 +3,7 @@
 # LOOK=pieces a component of look/pieces. Pictures land in $LOOK_OUT.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export LOOK_OUT=${LOOK_OUT:-/tmp/ade-gpui-look} LOOK_SCENES=${2:-} LOOK_PORT=${LOOK_PORT:-29700}
+export ADE_CDP=1 LOOK_OUT=${LOOK_OUT:-/tmp/ade-gpui-look} LOOK_SCENES=${2:-} LOOK_PORT=${LOOK_PORT:-29700}
 [[ -n "$LOOK_SCENES" ]] || unset LOOK_SCENES
 [[ -d node_modules/@playwright ]] || bun install --frozen-lockfile
 export ADE_APP=${ADE_APP:-/Volumes/Kingston/ade-gpui-reference/Agent.app/Contents/MacOS/ade-tauri} ADE_E2E_PORT=${ADE_E2E_PORT:-29710}

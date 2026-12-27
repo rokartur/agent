@@ -1,0 +1,640 @@
+// A window of the native app with the part of Playwright's Page and Locator the tests use.
+import type { App, Shown } from "./app";
+import {
+  byRole,
+  byText,
+  containsText,
+  type Match,
+  matches,
+  Node,
+  outline,
+  read,
+  type RoleOptions,
+  select,
+  Unsupported,
+} from "./tree";
+
+const MAC = process.platform === "darwin";
+const PATIENCE = 30_000;
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+type Timeout = { timeout?: number };
+type Click = Timeout & {
+  button?: "left" | "right" | "middle";
+  modifiers?: string[];
+  position?: { x: number; y: number };
+  clickCount?: number;
+  force?: boolean;
+  noWaitAfter?: boolean;
+  delay?: number;
+  trial?: boolean;
+};
+type Filter = { hasText?: Match; hasNotText?: Match; has?: Locator; hasNot?: Locator; visible?: boolean };
+
+const KEYS: Record<string, string> = {
+  arrowup: "up",
+  arrowdown: "down",
+  arrowleft: "left",
+  arrowright: "right",
+  " ": "space",
+  esc: "escape",
+  return: "enter",
+};
+const MODIFIERS: Record<string, string> = {
+  control: "ctrl",
+  ctrl: "ctrl",
+  alt: "alt",
+  option: "alt",
+  shift: "shift",
+  meta: MAC ? "cmd" : "win",
+  controlormeta: MAC ? "cmd" : "ctrl",
+};
+
+/** `Shift+ArrowDown` as gpui writes it, `shift-down`. */
+function keystroke(key: string) {
+  const parts = key === "+" ? ["+"] : key.split(/\+(?=.)/);
+  const last = parts.pop()!;
+  const modifiers = parts.map((part) => {
+    const known = MODIFIERS[part.toLowerCase()];
+    if (!known) throw new Error(`no modifier ${part}`);
+    return known;
+  });
+  // A capital letter is the letter with Shift, as the page's keyboard has it.
+  if (/^[A-Z]$/.test(last) && !modifiers.includes("shift")) modifiers.push("shift");
+  const code = /^(?:Key([A-Z])|Digit(\d))$/.exec(last);
+  const name = (code?.[1] ?? code?.[2] ?? last).toLowerCase();
+  return [...modifiers, KEYS[name] ?? name].join("-");
+}
+
+const line = (text: string) => JSON.stringify(text);
+
+export class Keyboard {
+  private readonly held = new Set<string>();
+
+  constructor(private readonly page: Page) {}
+
+  async press(key: string, options: { delay?: number } = {}) {
+    const stroke = keystroke(key);
+    const held = [...this.held].filter((modifier) => !stroke.split("-").slice(0, -1).includes(modifier));
+    await this.page.input(`key ${[...held, stroke].join("-")}`);
+    if (options.delay) await pause(options.delay);
+  }
+
+  async type(text: string, options: { delay?: number } = {}) {
+    for (const char of text) {
+      await this.page.input(`type ${line(char)}`);
+      if (options.delay) await pause(options.delay);
+    }
+  }
+
+  async insertText(text: string) {
+    await this.page.request("insert", { text });
+  }
+
+  async down(key: string) {
+    const modifier = MODIFIERS[key.toLowerCase()];
+    if (modifier) this.held.add(modifier);
+    else await this.press(key);
+  }
+
+  async up(key: string) {
+    this.held.delete(MODIFIERS[key.toLowerCase()]);
+  }
+
+  get mods() {
+    return [...this.held];
+  }
+}
+
+export class Mouse {
+  private at = { x: 0, y: 0 };
+
+  constructor(private readonly page: Page) {}
+
+  private mods(more: string[] = []) {
+    const mods = [...new Set([...this.page.keyboard.mods, ...more.map((one) => MODIFIERS[one.toLowerCase()])])];
+    return mods.length ? ` mods=${mods.join(",")}` : "";
+  }
+
+  async move(x: number, y: number, options: { steps?: number } = {}) {
+    const steps = options.steps ?? 1;
+    const from = this.at;
+    for (let step = 1; step <= steps; step++)
+      await this.page.input(`move ${from.x + ((x - from.x) * step) / steps} ${from.y + ((y - from.y) * step) / steps}`);
+    this.at = { x, y };
+  }
+
+  async down(options: { button?: string } = {}) {
+    await this.page.input(`down ${this.at.x} ${this.at.y} ${options.button ?? "left"}${this.mods()}`);
+  }
+
+  async up(options: { button?: string } = {}) {
+    await this.page.input(`up ${this.at.x} ${this.at.y} ${options.button ?? "left"}${this.mods()}`);
+  }
+
+  async click(x: number, y: number, options: Click = {}) {
+    this.at = { x, y };
+    const count = options.clickCount ? ` count=${options.clickCount}` : "";
+    await this.page.input(`click ${x} ${y} ${options.button ?? "left"}${count}${this.mods(options.modifiers)}`);
+  }
+
+  async dblclick(x: number, y: number) {
+    await this.click(x, y, { clickCount: 2 });
+  }
+
+  /** The page's wheel: down is positive. */
+  async wheel(dx: number, dy: number) {
+    await this.page.input(`scroll ${this.at.x} ${this.at.y} ${-dx} ${-dy}`);
+  }
+}
+
+type Find = (root: Node) => Node[];
+
+abstract class Queries {
+  protected abstract from(find: (scope: Node) => Node[], what: string): Locator;
+
+  getByRole(role: string, options: RoleOptions = {}) {
+    const { name, ...rest } = options;
+    const told = Object.entries(rest).map(([key, value]) => `, ${key}: ${String(value)}`);
+    return this.from((scope) => byRole(scope, role, options), `getByRole(${line(role)}${name === undefined ? "" : `, name: ${String(name)}`}${told.join("")})`);
+  }
+
+  getByText(text: Match, options: { exact?: boolean } = {}) {
+    return this.from((scope) => byText(scope, text, options.exact), `getByText(${String(text)})`);
+  }
+
+  getByLabel(text: Match, options: { exact?: boolean } = {}) {
+    return this.from((scope) => [...scope.within()].filter((node) => node.raw.label !== undefined && matches(node.raw.label, text, options.exact)), `getByLabel(${String(text)})`);
+  }
+
+  getByPlaceholder(text: Match, options: { exact?: boolean } = {}) {
+    return this.from(
+      (scope) => [...scope.within()].filter((node) => node.raw.placeholder !== undefined && matches(node.raw.placeholder, text, options.exact)),
+      `getByPlaceholder(${String(text)})`,
+    );
+  }
+
+  getByTitle(text: Match, options: { exact?: boolean } = {}) {
+    return this.getByLabel(text, options);
+  }
+
+  getByAltText(text: Match, options: { exact?: boolean } = {}) {
+    return this.from((scope) => byRole(scope, "img", { name: text, exact: options.exact }), `getByAltText(${String(text)})`);
+  }
+
+  getByTestId(id: Match) {
+    return this.from(
+      (scope) => (typeof id === "string" ? select(scope, `[data-testid=${line(id)}]`) : [...scope.within()].filter((node) => node.raw.id !== undefined && matches(node.raw.id, id))),
+      `getByTestId(${String(id)})`,
+    );
+  }
+
+  locator(selector: string | Locator, options: Filter = {}): Locator {
+    const found =
+      typeof selector === "string"
+        ? this.from((scope) => select(scope, selector), `locator(${line(selector)})`)
+        : this.from((scope) => selector.find(scope), selector.what);
+    return Object.keys(options).length ? found.filter(options) : found;
+  }
+
+  frameLocator(selector: string): Locator {
+    throw new Unsupported(`a frame of the page (${selector}) is a system web view in the app`);
+  }
+}
+
+export class Locator extends Queries {
+  constructor(
+    readonly owner: Page,
+    readonly find: Find,
+    readonly what: string,
+  ) {
+    super();
+  }
+
+  toString() {
+    return this.what;
+  }
+
+  page() {
+    return this.owner;
+  }
+
+  protected from(find: Find, what: string) {
+    return new Locator(
+      this.owner,
+      (root) => {
+        const scopes = this.find(root);
+        const found = new Set(scopes.flatMap(find));
+        return scopes.length > 1 ? [...root.within()].filter((node) => found.has(node)) : [...found];
+      },
+      `${this.what}.${what}`,
+    );
+  }
+
+  private also(change: (nodes: Node[], root: Node) => Node[], what: string) {
+    return new Locator(this.owner, (root) => change(this.find(root), root), `${this.what}.${what}`);
+  }
+
+  filter(options: Filter) {
+    return this.also(
+      (nodes) =>
+        nodes.filter(
+          (node) =>
+            (options.hasText === undefined || containsText(node, options.hasText)) &&
+            (options.hasNotText === undefined || !containsText(node, options.hasNotText)) &&
+            (options.has === undefined || options.has.find(node).length > 0) &&
+            (options.hasNot === undefined || options.hasNot.find(node).length === 0) &&
+            (options.visible === undefined || node.visible === options.visible),
+        ),
+      `filter(${JSON.stringify({ ...options, has: options.has?.what, hasNot: options.hasNot?.what, hasText: options.hasText && String(options.hasText) })})`,
+    );
+  }
+
+  first() {
+    return this.also((nodes) => nodes.slice(0, 1), "first()");
+  }
+
+  last() {
+    return this.also((nodes) => nodes.slice(-1), "last()");
+  }
+
+  nth(at: number) {
+    return this.also((nodes) => (at < 0 ? nodes.slice(at).slice(0, 1) : nodes.slice(at, at + 1)), `nth(${at})`);
+  }
+
+  and(other: Locator) {
+    return this.also((nodes, root) => {
+      const others = new Set(other.find(root));
+      return nodes.filter((node) => others.has(node));
+    }, `and(${other.what})`);
+  }
+
+  or(other: Locator) {
+    return this.also((nodes, root) => {
+      const both = new Set([...nodes, ...other.find(root)]);
+      return [...root.within()].filter((node) => both.has(node));
+    }, `or(${other.what})`);
+  }
+
+  async nodes(): Promise<Node[]> {
+    return this.find(await this.owner.tree());
+  }
+
+  /** The one element it names; several are an error, as Playwright has it. */
+  async one(): Promise<Node | null> {
+    const nodes = await this.nodes();
+    if (nodes.length > 1) throw new Error(`strict mode violation: ${this.what} resolved to ${nodes.length} elements`);
+    return nodes[0] ?? null;
+  }
+
+  private async ready(options: Timeout, wanted: (node: Node) => string | null): Promise<Node> {
+    const until = Date.now() + (options.timeout ?? this.owner.patience);
+    for (let last = "no such element"; ; ) {
+      const node = await this.one();
+      const missing = node ? wanted(node) : "no such element";
+      if (node && missing === null) return node;
+      last = missing ?? last;
+      if (Date.now() > until) throw new Error(`${this.what}: ${last}\n\n${await this.owner.outline()}`);
+      await pause(60);
+    }
+  }
+
+  /** The point of it to press, scrolled into view and at rest. */
+  private async point(options: Click): Promise<{ x: number; y: number }> {
+    const until = Date.now() + (options.timeout ?? this.owner.patience);
+    let before = "";
+    for (let turn = 0; ; turn++) {
+      const node = await this.ready({ timeout: Math.max(0, until - Date.now()) }, (node) =>
+        !node.visible ? "it is not visible" : options.force || !node.disabled ? null : "it is disabled",
+      );
+      const shows = node.visibleBox;
+      const box = String(node.raw.box);
+      if (!shows) {
+        if (Date.now() > until) throw new Error(`${this.what}: it cannot be scrolled into view\n\n${await this.owner.outline()}`);
+        await this.owner.reveal(node);
+      } else if (box === before || options.force) {
+        if (options.position) return { x: node.raw.box[0] + options.position.x, y: node.raw.box[1] + options.position.y };
+        return { x: shows[0] + shows[2] / 2, y: shows[1] + shows[3] / 2 };
+      }
+      before = box;
+      if (turn) await pause(30);
+    }
+  }
+
+  async click(options: Click = {}) {
+    const { x, y } = await this.point(options);
+    if (!options.trial) await this.owner.mouse.click(x, y, options);
+  }
+
+  async dblclick(options: Click = {}) {
+    await this.click({ ...options, clickCount: 2 });
+  }
+
+  async hover(options: Click = {}) {
+    const { x, y } = await this.point({ ...options, force: true });
+    await this.owner.mouse.move(x, y);
+  }
+
+  async focus(options: Timeout = {}) {
+    const node = await this.ready(options, () => null);
+    await this.owner.request("focus", { node: node.index });
+  }
+
+  async blur() {
+    await this.owner.keyboard.press("Escape");
+  }
+
+  async press(key: string, options: Timeout & { delay?: number } = {}) {
+    const node = await this.ready(options, () => null);
+    if (!node.raw.focused && ![...node.within()].some((inner) => inner.raw.focused)) await this.focusIn(node);
+    await this.owner.keyboard.press(key, options);
+  }
+
+  private async focusIn(node: Node) {
+    const taking = node.raw.focusable ? node : [...node.within()].find((inner) => inner.raw.focusable);
+    if (!taking) throw new Error(`${this.what} does not take the focus`);
+    await this.owner.request("focus", { node: taking.index });
+  }
+
+  async pressSequentially(text: string, options: Timeout & { delay?: number } = {}) {
+    await this.focusIn(await this.ready(options, () => null));
+    await this.owner.keyboard.type(text, options);
+  }
+
+  async type(text: string, options: Timeout & { delay?: number } = {}) {
+    await this.pressSequentially(text, options);
+  }
+
+  async fill(text: string, options: Timeout = {}) {
+    const node = await this.ready(options, (node) => (!node.visible ? "it is not visible" : node.disabled ? "it is disabled" : null));
+    await this.focusIn(node);
+    await this.owner.keyboard.press("ControlOrMeta+a");
+    if (text) await this.owner.request("insert", { text });
+    else await this.owner.keyboard.press("Backspace");
+  }
+
+  async clear(options: Timeout = {}) {
+    await this.fill("", options);
+  }
+
+  async check(options: Click = {}) {
+    await this.setChecked(true, options);
+  }
+
+  async uncheck(options: Click = {}) {
+    await this.setChecked(false, options);
+  }
+
+  async setChecked(on: boolean, options: Click = {}) {
+    const node = await this.ready(options, () => null);
+    if ((node.checked === "true") !== on) await this.click(options);
+  }
+
+  async dragTo(target: Locator) {
+    const from = await this.point({});
+    const to = await target.point({});
+    await this.owner.input(`drag ${from.x} ${from.y} to ${to.x} ${to.y}`);
+  }
+
+  async scrollIntoViewIfNeeded(options: Timeout = {}) {
+    await this.point({ ...options, force: true });
+  }
+
+  async count() {
+    return (await this.nodes()).length;
+  }
+
+  async all() {
+    return (await this.nodes()).map((_, at) => this.nth(at));
+  }
+
+  async isVisible() {
+    return (await this.one())?.visible ?? false;
+  }
+
+  async isHidden() {
+    return !(await this.isVisible());
+  }
+
+  async isEnabled(options: Timeout = {}) {
+    return !(await this.ready(options, () => null)).disabled;
+  }
+
+  async isDisabled(options: Timeout = {}) {
+    return !(await this.isEnabled(options));
+  }
+
+  async isChecked(options: Timeout = {}) {
+    return (await this.ready(options, () => null)).checked === "true";
+  }
+
+  async textContent(options: Timeout = {}) {
+    return (await this.ready(options, () => null)).text;
+  }
+
+  async innerText(options: Timeout = {}) {
+    return (await this.ready(options, () => null)).spaced;
+  }
+
+  async allTextContents() {
+    return (await this.nodes()).map((node) => node.text);
+  }
+
+  async allInnerTexts() {
+    return (await this.nodes()).map((node) => node.spaced);
+  }
+
+  async inputValue(options: Timeout = {}) {
+    return (await this.ready(options, () => null)).raw.value ?? "";
+  }
+
+  async getAttribute(name: string, options: Timeout = {}) {
+    return (await this.ready(options, () => null)).attribute(name);
+  }
+
+  async boundingBox(options: Timeout = {}) {
+    const [x, y, width, height] = (await this.ready(options, () => null)).raw.box;
+    return { x, y, width, height };
+  }
+
+  async ariaSnapshot() {
+    return outline(await this.ready({}, () => null));
+  }
+
+  async screenshot(options: { path?: string } = {}) {
+    return this.owner.screenshot(options);
+  }
+
+  async waitFor(options: Timeout & { state?: "visible" | "hidden" | "attached" | "detached" } = {}) {
+    const state = options.state ?? "visible";
+    const until = Date.now() + (options.timeout ?? this.owner.patience);
+    for (;;) {
+      const node = await this.one();
+      if (state === "visible" ? node?.visible : state === "attached" ? node : state === "hidden" ? !node?.visible : !node) return;
+      if (Date.now() > until) throw new Error(`${this.what} did not become ${state}\n\n${await this.owner.outline()}`);
+      await pause(60);
+    }
+  }
+
+  evaluate(): Promise<never> {
+    return Promise.reject(new Unsupported(`${this.what}.evaluate: the app runs no scripts`));
+  }
+
+  evaluateAll(): Promise<never> {
+    return this.evaluate();
+  }
+
+  dispatchEvent(): Promise<never> {
+    return Promise.reject(new Unsupported(`${this.what}.dispatchEvent: the app has no DOM events`));
+  }
+
+  setInputFiles(): Promise<never> {
+    return Promise.reject(new Unsupported(`${this.what}.setInputFiles: the app opens the system's chooser`));
+  }
+}
+
+export class Page extends Queries {
+  readonly keyboard = new Keyboard(this);
+  readonly mouse = new Mouse(this);
+  patience = PATIENCE;
+
+  constructor(
+    readonly app: App,
+    readonly label = "main",
+  ) {
+    super();
+  }
+
+  protected from(find: Find, what: string) {
+    return new Locator(this, find, what);
+  }
+
+  request<T>(op: string, fields: Record<string, unknown> = {}) {
+    return this.app.request<T>(op, { window: this.label, ...fields });
+  }
+
+  async input(command: string) {
+    await this.request("input", { line: command });
+  }
+
+  async tree() {
+    return read(await this.request<Shown>("tree"));
+  }
+
+  async outline() {
+    return outline(await this.tree().catch(() => new Node({ parent: null, box: [0, 0, 0, 0], clip: [0, 0, 0, 0], text: "the app closed" }, -1, { size: [0, 0], title: "", active: false, nodes: [] })));
+  }
+
+  /** Turns the wheel over what clips `node`, toward it. */
+  async reveal(node: Node) {
+    const { box, clip } = node.raw;
+    const [width, height] = node.shown.size;
+    // The place it is cut by may itself be scrolled away: then what holds that comes first.
+    let area = [...clip];
+    for (let outer = node.parent; outer && (area[2] <= 0 || area[3] <= 0); outer = outer.parent) area = [...outer.raw.clip];
+    const x = Math.min(Math.max(area[0] + area[2] / 2, 1), width - 1);
+    const y = Math.min(Math.max(area[1] + area[3] / 2, 1), height - 1);
+    const along = (start: number, size: number, from: number, room: number) =>
+      start < from ? start - from - 8 : start + Math.min(size, room) > from + room ? start + Math.min(size, room) - from - room + 8 : 0;
+    await this.input(`scroll ${x} ${y} ${-along(box[0], box[2], area[0], area[2])} ${-along(box[1], box[3], area[1], area[3])}`);
+  }
+
+  invoke<T = unknown>(command: string, args: Record<string, unknown> = {}) {
+    return this.request<T>("invoke", { command, args });
+  }
+
+  /** What the page kept in `localStorage`. */
+  storage(key: string, value?: string | false) {
+    return this.request<string | null>("storage", { key, value });
+  }
+
+  clipboard(text?: string) {
+    return this.request<string | null>("clipboard", { text });
+  }
+
+  async show(route: string) {
+    await this.request("page", { page: route });
+  }
+
+  async title() {
+    return (await this.tree()).shown.title;
+  }
+
+  async screenshot(options: { path?: string } = {}) {
+    if (!options.path) throw new Unsupported("a screenshot of the app needs a path");
+    await this.input(`screenshot ${line(options.path)}`);
+    return Buffer.alloc(0);
+  }
+
+  viewportSize() {
+    throw new Unsupported("ask setViewportSize");
+  }
+
+  async setViewportSize({ width, height }: { width: number; height: number }) {
+    await this.input(`resize ${width} ${height}`);
+  }
+
+  async emulateMedia({ colorScheme }: { colorScheme?: "light" | "dark" | null; reducedMotion?: unknown }) {
+    if (colorScheme) await this.input(`appearance ${colorScheme}`);
+  }
+
+  waitForTimeout(ms: number) {
+    return pause(ms);
+  }
+
+  async waitForSelector(selector: string, options: Timeout & { state?: "visible" | "hidden" | "attached" | "detached" } = {}) {
+    await this.locator(selector).waitFor(options);
+  }
+
+  async bringToFront() {}
+
+  isClosed() {
+    return this.app.ended;
+  }
+
+  setDefaultTimeout(ms: number) {
+    this.patience = ms;
+  }
+
+  // What the page told of itself has no counterpart: the app's errors are in its output.
+  on() {
+    return this;
+  }
+
+  off() {
+    return this;
+  }
+
+  once() {
+    return this;
+  }
+
+  /** The other windows of the app. */
+  async windows() {
+    return (await this.app.request<string[]>("windows")).map((label) => new Page(this.app, label));
+  }
+
+  evaluate(): Promise<never> {
+    return Promise.reject(new Unsupported("page.evaluate: the app runs no scripts"));
+  }
+
+  evaluateHandle(): Promise<never> {
+    return this.evaluate();
+  }
+
+  waitForFunction(): Promise<never> {
+    return this.evaluate();
+  }
+
+  addInitScript(): Promise<never> {
+    return this.evaluate();
+  }
+
+  context(): never {
+    throw new Unsupported("page.context: the app has no browser");
+  }
+
+  url(): never {
+    throw new Unsupported("page.url: the app has no address");
+  }
+}
