@@ -220,7 +220,7 @@ pub struct Composer {
     pub(super) lost_retry: Option<(String, usize)>,
     pub(super) lost_stash: Option<SharedString>,
     pub(super) destination: Option<Destination>,
-    folder_note: Option<(SharedString, #[allow(dead_code)] Task<()>)>,
+    folder_note: Option<(SharedString, Task<()>)>,
 
     // Sending.
     pub(super) sending: bool,
@@ -251,7 +251,7 @@ pub struct Composer {
     pub(super) exit_until: Option<Instant>,
     pub(super) feedback: Option<Entity<super::commands::Feedback>>,
     pub(super) dangerous: Option<(ConfigOption, String, dialog::Handle)>,
-    pub(super) background: Option<(Entity<Background>, #[allow(dead_code)] Subscription)>,
+    pub(super) background: Option<(Entity<Background>, Subscription)>,
 
     // The picture.
     /// The draft takes a row of its own, until the field is empty again.
@@ -1172,7 +1172,8 @@ impl Composer {
     /// The pickers and dictation in the footer of a question that is answered in writing.
     fn answer_controls(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (pill, button, error) = self.dictation.update(cx, |dictation, cx| (dictation.pill(cx), dictation.button(false, cx), dictation.error(cx)));
-        div().flex().min_w_0().items_center().gap(px(4.)).child(self.pickers.clone()).children(error).children(pill).children(button).into_any_element()
+        let phase = self.dictation.read(cx).phase_name(cx);
+        div().id("answer-controls").data("voice", phase).flex().min_w_0().items_center().gap(px(4.)).child(self.pickers.clone()).children(error).children(pill).children(button).into_any_element()
     }
 
     fn add_menu(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1364,7 +1365,7 @@ impl Composer {
             vec![parts::collapsed(value, placeholder, &self.around.known, primary, expand, cx)]
         } else {
             let measured = this.clone();
-            let field = div().id("message").relative().w_full().min_w_0().child(self.field.clone()).on_prepaint(move |bounds, window, cx| {
+            let field = div().id("message").data("slot", "prompt-input-body").relative().w_full().min_w_0().child(self.field.clone()).on_prepaint(move |bounds, window, cx| {
                 let tall = bounds.size.height > ONE_LINE;
                 let _ = measured.update(cx, |this, cx| {
                     if this.tall != tall {
@@ -1402,7 +1403,8 @@ impl Composer {
                 actions.push(parts::setting("provider-settings", "circle-alert", label, |window, cx| nav::go(Go::Page(Page::Settings(Some("Providers".into()))), window, cx), cx));
             }
             let voice = if answering { None } else { self.dictation.update(cx, |dictation, cx| dictation.button(true, cx)) };
-            let group = div().flex().flex_none().items_center().rounded(px(12.)).bg(fade(look(cx).foreground, 0.07)).children(voice).children(primary);
+            let phase = self.dictation.read(cx).phase_name(cx);
+            let group = div().id("send-group").data("voice", phase).flex().flex_none().items_center().rounded(px(12.)).bg(fade(look(cx).foreground, 0.07)).children(voice).children(primary);
             let actions = div().flex().flex_none().items_center().gap(px(8.)).children(actions).child(group);
             let add = self.add_menu(cx);
             let over = over.map(|over| text(div(), 400, 12., 16.).id("too-long").role(Role::Alert).px(px(12.)).pt(px(4.)).text_color(look(cx).danger).child(SharedString::from(over)).into_any_element());

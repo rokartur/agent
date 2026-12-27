@@ -154,6 +154,8 @@ pub fn context_usage((used, limit): (u64, u64), cost: Option<f64>, cx: &App) -> 
             let row = || div().flex().items_baseline().justify_between().gap(px(12.)).font_features(tabular());
             let left = limit.saturating_sub(used);
             text(div(), 400, 14., 20.)
+                .id("usage")
+                .data("slot", "prompt-input-context")
                 .flex()
                 .flex_col()
                 .gap(px(8.))

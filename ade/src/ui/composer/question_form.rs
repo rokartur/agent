@@ -941,7 +941,7 @@ impl QuestionForm {
             .px(px(4.))
             .pt(px(4.))
             .child(left)
-            .children(controls.map(|controls| div().flex().items_center().gap(px(4.)).child(controls)))
+            .children(controls.map(|controls| div().id("controls").data("question-controls", "").flex().items_center().gap(px(4.)).child(controls)))
             .when(index > 0, |row| row.child(Button::new("previous").size_of(Size::Sm).variant(Variant::Secondary).label("Previous").disabled(busy).on_click(cx.listener(move |this, _, window, cx| this.show(index - 1, window, cx)))))
             .when(self.answerable() && !reviewing, |row| {
                 let shown = if primary.starts_with("Submit answer") { "Submit" } else { primary };
@@ -1096,8 +1096,16 @@ impl Render for QuestionForm {
         } else {
             card = card.children(answer);
         }
+        let (reviewing, many) = (self.reviewing(cx), self.asked.questions.len() > 1);
+        let shown = if reviewing { "review".to_string() } else { self.question(cx).map(|question| question.id.clone()).unwrap_or_default() };
+        let place = many.then(|| {
+            let words = if reviewing { "Review your answers".into() } else { format!("Question {} of {}", self.answers.read(cx).index + 1, self.asked.questions.len()) };
+            div().id("place").role(Role::Status).absolute().size(px(1.)).overflow_hidden().opacity(0.).child(words)
+        });
         div()
             .id("question-form")
+            .data("question-form", "")
+            .data("question", shown)
             .track_focus(&self.focus)
             .role(Role::Region)
             .aria_label("Question from the agent")
@@ -1107,6 +1115,8 @@ impl Render for QuestionForm {
             .w(relative(1.))
             .text_color(look(cx).foreground)
             .when(custom, |form| form.on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| this.drop_files(dropped, cx))))
+            .relative()
+            .children(place)
             .child(div().flex().flex_col().when(boxed, |card| card.mb(px(8.))).child(card))
             .children(entry)
     }

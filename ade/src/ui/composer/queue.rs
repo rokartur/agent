@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use gpui_kit::{App, AppContext as _, Entity, Global};
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Entry<F> {
     pub id: u64,
     pub text: String,
@@ -21,6 +21,12 @@ pub struct Entry<F> {
     pub shell: bool,
     /// Why the last try to send it failed.
     pub error: Option<String>,
+}
+
+impl<F> Default for Entry<F> {
+    fn default() -> Entry<F> {
+        Entry { id: 0, text: String::new(), files: Vec::new(), shell: false, error: None }
+    }
 }
 
 /// The draft an edit displaced: it comes back when the edit ends.
