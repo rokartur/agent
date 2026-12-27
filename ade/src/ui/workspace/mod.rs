@@ -645,10 +645,10 @@ impl Workspace {
             file: self.file.clone(),
         };
         if *self.shown.read(cx) != next {
-            self.shown.update(cx, |shown, cx| {
-                *shown = next;
-                cx.notify();
-            });
+            // A window that draws keeps what is notified from those who observe it: they hear it after the frame.
+            self.shown.update(cx, |shown, _| *shown = next);
+            let shown = self.shown.clone();
+            cx.defer(move |cx| shown.update(cx, |_, cx| cx.notify()));
         }
         self.tell_keys(window, cx);
         let reader = self.tabs.get("chat").and_then(|open| open.status.as_ref()).and_then(|status| status.read(cx).reader.clone()).filter(|_| prefs::get(cx).screen_reader_window_title);
