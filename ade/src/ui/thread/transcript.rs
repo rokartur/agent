@@ -1025,7 +1025,9 @@ impl Transcript {
             .shadow(crate::look::raised())
             .when(self.can.cite && current, |bar| {
                 let (label, name) = if long { ("Shorten selection", "Selection is too long to cite") } else { ("Cite", "Cite selection in composer") };
-                bar.child(controls::bar_button("cite", "paperclip", label, name, long, cx, cx.listener(|this, _, _, cx| drop(this.cite_selection(cx)))))
+                bar.child(controls::bar_button("cite", "paperclip", label, name, long, cx, cx.listener(|this, _, _, cx| {
+                    this.cite_selection(cx);
+                })))
             })
             .when(self.can.side_chat && current, |bar| {
                 let ask = cx.listener(|this: &mut Transcript, _, _, cx| {

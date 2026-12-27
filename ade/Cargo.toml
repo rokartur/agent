@@ -127,8 +127,6 @@ webkit2gtk = { version = "3.1", features = ["v2_40"] }
 # The versions wry has.
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Media_Speech", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
-# The update's signature check (update.rs); one crate, without its key generation.
-ed25519-compact = { version = "2.6", default-features = false, features = ["std"] }
 
 [build-dependencies]
 # The Windows program's icon; gpui embeds its manifest with the same crate.
@@ -173,3 +171,5 @@ ttf-parser = { opt-level = 3 }
 resvg = { opt-level = 3 }
 # Its build script picks Zig's ReleaseFast only without debug info; in Debug, parsing 6,000 lines takes about 5 s.
 libghostty-vt-sys = { opt-level = 3, debug = false }
+# Its marks of the blocks with a sound have eight bits, and those of the upper eight of 16 are meant to fall on them.
+opus-decoder = { overflow-checks = false }

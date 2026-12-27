@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::input::{self, InputEvent, TextDecoration, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, FontFeatures, HighlightStyle, Hsla, Keystroke, MouseButton, Pixels, Role, ScrollDelta,
-    ScrollEvent, SharedString, StrikethroughStyle, Subscription, UnderlineStyle, Window, canvas, div, fill, point, px, size,
+    AnyElement, App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, FontFeatures, HighlightStyle, Hsla, Keystroke, MouseButton, Pixels, Role,
+    ScrollDelta, ScrollEvent, SharedString, StrikethroughStyle, Subscription, UnderlineStyle, Window, canvas, div, fill, point, px, size,
 };
 
 use super::attachments::{Sized, Source};
@@ -111,8 +111,6 @@ pub enum FieldEvent {
     Report(SharedString),
 }
 
-/// Whether a menu over the field took the key.
-type MenuKey = Rc<dyn Fn(&Keystroke, &mut Window, &mut App) -> bool>;
 /// Whether pasted text went elsewhere, as a key goes to its own dialog.
 type PasteText = Rc<dyn Fn(&str, &mut Window, &mut App) -> bool>;
 
@@ -128,7 +126,6 @@ pub struct Field {
     recalled: Option<history::Position>,
     /// The thread's sent prompts, read when an arrow asks for them.
     prompts: Option<Rc<dyn Fn(&App) -> Vec<history::Entry>>>,
-    menu: Option<MenuKey>,
     paste: Option<PasteText>,
     language: Entity<LanguagePicker>,
     /// The text the decorations were made for, and whether they were.
@@ -161,8 +158,12 @@ impl Focusable for Field {
 
 impl Field {
     pub fn new(session: &str, draft: &str, window: &mut Window, cx: &mut Context<Field>) -> Field {
-        let draft = SharedString::from(draft.to_string());
-        let state = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 9).placeholder(tr(PLACEHOLDER, cx)).default_value(draft));
+        let state = cx.new(|cx| {
+            let mut state = TextareaState::new(window, cx).auto_grow(1, 9).placeholder(tr(PLACEHOLDER, cx)).default_value(draft.to_string());
+            // Writing goes on where the draft ends.
+            state.set_selected_range(draft.len()..draft.len(), cx);
+            state
+        });
         let heard = cx.subscribe_in(&state, window, |this: &mut Field, _, event, window, cx| {
             if let InputEvent::Change = event {
                 this.changed(window, cx);
@@ -194,7 +195,6 @@ impl Field {
             chord: None,
             recalled: None,
             prompts: None,
-            menu: None,
             paste: None,
             language,
             drawn: None,
@@ -217,9 +217,10 @@ impl Field {
         self.prompts = Some(Rc::new(prompts));
     }
 
-    /// `takes` hears a key before the field while a menu is open over it.
-    pub fn menu(&mut self, takes: impl Fn(&Keystroke, &mut Window, &mut App) -> bool + 'static) {
-        self.menu = Some(Rc::new(takes));
+    /// Whether a menu over the field may have a key before the field: in NORMAL mode the message is not being typed, and
+    /// an input method that composes has every key.
+    pub fn leads_menus(&self, cx: &App) -> bool {
+        !self.around.disabled && !self.state.read(cx).is_composing() && !(self.around.vim && self.vim.normal)
     }
 
     pub fn on_paste(&mut self, takes: impl Fn(&str, &mut Window, &mut App) -> bool + 'static) {
@@ -295,19 +296,9 @@ impl Field {
 
     // --- Keys ------------------------------------------------------------------------------------------------------
 
-    /// What a key does in the field while it has the focus; false leaves it to the engine's own.
-    pub fn press(field: &Entity<Field>, stroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
-        let menu = {
-            let this = field.read(cx);
-            let closed = this.around.disabled || this.state.read(cx).is_composing() || this.around.vim && this.vim.normal;
-            this.menu.clone().filter(|_| !closed)
-        };
-        // An open menu has the keys that steer it; it reads and writes the field itself. In NORMAL mode the message is no
-        // longer being typed.
-        menu.is_some_and(|menu| menu(stroke, window, cx)) || field.update(cx, |field, cx| field.key(stroke, window, cx))
-    }
-
-    fn key(&mut self, stroke: &Keystroke, window: &mut Window, cx: &mut Context<Field>) -> bool {
+    /// What a key does in the field while it has the focus, once no menu over it took it; false leaves it to the
+    /// engine's own.
+    pub fn key(&mut self, stroke: &Keystroke, window: &mut Window, cx: &mut Context<Field>) -> bool {
         // While an input method composes, every key is its own.
         if self.around.disabled || self.state.read(cx).is_composing() {
             return false;
@@ -467,7 +458,11 @@ impl Field {
         }
         if stroke.key == "tab" && !held.alt && !held.platform && !held.control {
             // The engine would indent with it: here it leaves the field.
-            if held.shift { window.focus_prev(cx) } else { window.focus_next(cx) }
+            if held.shift {
+                window.focus_prev(cx)
+            } else {
+                window.focus_next(cx)
+            }
             return true;
         }
 
@@ -522,21 +517,20 @@ impl Field {
     // --- The clipboard ---------------------------------------------------------------------------------------------
 
     /// Whether the paste is not the engine's to write.
-    fn pasted(&mut self, item: &ClipboardItem, window: &mut Window, cx: &mut Context<Field>) -> bool {
+    fn pasted(this: &Entity<Field>, item: &ClipboardItem, window: &mut Window, cx: &mut App) -> bool {
         let files = super::question_form::files_in(item);
         let plain = item.text().unwrap_or_default();
         if !files.is_empty() {
-            cx.emit(FieldEvent::Files(files));
+            this.update(cx, |_, cx| cx.emit(FieldEvent::Files(files)));
             return true;
         }
-        if self.paste.clone().is_some_and(|takes| takes(&plain, window, cx)) {
-            return true;
-        }
-        self.paste_text(&plain, window, cx)
+        // Not from inside the field: what is not a key goes back into it at once.
+        let takes = this.read(cx).paste.clone();
+        takes.is_some_and(|takes| takes(&plain, window, cx)) || this.update(cx, |field, cx| field.paste_text(&plain, window, cx))
     }
 
     /// Writes pasted text by the composer's rules; false for a short one, which is the engine's to write.
-    pub fn paste_text(&mut self, plain: &str, window: &mut Window, cx: &mut Context<Field>) -> bool {
+    fn paste_text(&mut self, plain: &str, window: &mut Window, cx: &mut Context<Field>) -> bool {
         let (value, selection) = self.text(cx);
         let disposition = {
             let pastes = self.pastes.borrow();
@@ -676,7 +670,7 @@ impl Field {
         let state = self.state.read(cx);
         let end = state.value().len();
         let (first, last) = (state.range_to_bounds(&(0..0))?, state.range_to_bounds(&(end..end))?);
-        Some(last.top() - first.top() > LINE / 2.)
+        Some(last.top() - first.top() > letters(cx).1 / 2.)
     }
 }
 
@@ -798,7 +792,7 @@ impl Render for Field {
             .aria_label("Message")
             .h_auto()
             .p(PAD)
-            .on_paste(move |item, window, cx| field.update(cx, |field, cx| field.pasted(item, window, cx)).unwrap_or(false));
+            .on_paste(move |item, window, cx| field.upgrade().is_some_and(|field| Field::pasted(&field, item, window, cx)));
         let suggestion = ghost.clone().map(|ghost| {
             let words: Vec<SharedString> = ghost.split_inclusive(' ').map(|word| word.to_string().into()).collect();
             let key = text(div(), 500, 11., 18.)
@@ -844,6 +838,8 @@ impl Render for Field {
         // In UTF-16 units, as a page counts them; only the end to end tests ask.
         let units = |at: usize| if window.is_inspected() { value[..at].encode_utf16().count() } else { 0 };
         let editor = div()
+            .data("field", "")
+            .data("slot", "prompt-input-textarea")
             .data("selection", format_args!("{} {}", units(selection.start), units(selection.end)))
             .when(rich, |editor| editor.data("rich", ""))
             .relative()
@@ -885,9 +881,7 @@ impl Render for Field {
             .child(div().w_full().max_h(MOST).overflow_hidden().child(area))
             .child(div().absolute().size_full().when(rich, |strokes| strokes.data("class", "composer-highlight")).child(strokes.size_full()))
             .child(wheel.absolute().size_full())
-            .children(fence.map(|_| {
-                div().absolute().top_0().right_0().rounded(radius::MD).bg(look.surface_raised).shadow(vec![super::outline(look.composer_outline)]).child(self.language.clone())
-            }))
+            .children(fence.map(|_| div().absolute().top_0().right_0().rounded(radius::MD).bg(look.surface_raised).shadow(vec![super::outline(look.composer_outline)]).child(self.language.clone())))
             .children(suggestion);
         let preview = paste.filter(|_| window.viewport_size().height > px(480.)).map(|paste| paste_preview(&paste, cx));
         let mode = self.around.vim.then(|| {

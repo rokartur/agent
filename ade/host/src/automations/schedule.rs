@@ -122,6 +122,7 @@ mod tests {
     use crate::automations::model::{Encoding, Signature};
 
     /// 2026-06-01 00:00 UTC, a Monday.
+    #[cfg(unix)]
     const MONDAY: u64 = 1_780_272_000_000;
 
     /// Sets the zone the fixed times are read in. Every test that sets one sets the same, so they can share a process.
