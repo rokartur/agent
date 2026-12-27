@@ -328,7 +328,7 @@ impl Level {
 /// An open menu with its submenus: the row the pointer or the keys are on at each depth.
 pub(super) struct Tree {
     popup: WeakEntity<Popup>,
-    dress: Dress,
+    pub(super) dress: Dress,
     /// What a screen reader calls the menu, where it is not named by what opens it.
     pub name: Option<SharedString>,
     session: usize,
@@ -800,7 +800,7 @@ fn shortcut(keys: SharedString, wide: bool) -> gpui_kit::Div {
 }
 
 /// `.popup`: 60 % of the time in for the fade, and 70 % of it out.
-const MOTION: Motion = Motion { enter: Duration::from_millis(87), exit: Duration::from_millis(61), slide: Duration::ZERO, from: 0., to: 0. };
+pub(super) const MOTION: Motion = Motion { enter: Duration::from_millis(87), exit: Duration::from_millis(61), slide: Duration::ZERO, from: 0., to: 0. };
 const DROPDOWN: Motion = Motion { enter: duration::FAST, exit: duration::INSTANT, slide: duration::CONSIDERED, from: 5., to: 2.5 };
 
 /// A menu and the control that opens it.

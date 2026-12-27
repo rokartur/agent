@@ -698,7 +698,9 @@ impl Sessions {
             })
         });
         let error = self.error.clone().or_else(|| self.list.error(cx).cloned()).map(|error| alert(error, cx));
-        let status = text(div(), 400, 12., 16.).id("status").role(Role::Status).min_h(px(16.)).text_color(look(cx).text_secondary).child(self.status(rows.len(), cx));
+        let says = self.status(rows.len(), cx);
+        // Without a word it takes no room, only its gap.
+        let status = text(div(), 400, 12., 16.).id("status").role(Role::Status).text_color(look(cx).text_secondary).when(!says.is_empty(), |status| status.child(says));
         let height = (rows.len() as f32 * ROW).min(f32::from(window.viewport_size().height) * 0.42);
         let count = rows.len();
         let list =

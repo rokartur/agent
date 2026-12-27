@@ -164,7 +164,7 @@ impl Sidebar {
             .py(px(4.))
             .rounded(radius::MD)
             .bg(look(cx).surface_muted)
-            .child(div().flex_1().min_w_0().child(count));
+            .child(div().flex_grow_1().flex_shrink_0().whitespace_nowrap().child(count));
         // In the bar's smaller text the tools are a little less high than in the footer.
         let small = |button: base::Button| button.h(px(32.5)).pt(px(6.));
         let tools = (!archived).then(|| {
