@@ -466,7 +466,8 @@ impl CommandPalette {
                     .on_click(cx.listener(move |this, _, window, cx| this.choose(index, window, cx)))
             });
         if self.rows == Rows::Lines {
-            let line = item.description.clone().unwrap_or_default();
+            // Blanks run together, as in a page: the indentation of a line of code does not move it.
+            let line = item.description.iter().flat_map(|line| line.split_whitespace()).collect::<Vec<_>>().join(" ");
             let marks = marked(&line, query).map(|range| (range, HighlightStyle { color: Some(rgb(0x000000).into()), background_color: Some(rgb(0xffff00).into()), ..HighlightStyle::default() }));
             return row
                 .child(text(div(), 400, 14., 20.).min_w_0().truncate().child(item.label.clone()))
