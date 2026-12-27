@@ -143,7 +143,7 @@ struct Recorder {
     failure: SharedString,
 }
 
-fn stop(recorder: &Entity<Recorder>, window: &mut Window, cx: &mut App) {
+fn stop(recorder: &Entity<Recorder>, cx: &mut App) {
     if recorder.read(cx).keys.is_none() {
         return;
     }
@@ -166,12 +166,12 @@ fn stop(recorder: &Entity<Recorder>, window: &mut Window, cx: &mut App) {
 fn record(recorder: &Entity<Recorder>, focus: &FocusHandle, window: &mut Window, cx: &mut App) {
     focus.focus(window, cx);
     let heard = recorder.downgrade();
-    let keys = keys::record(window, cx, move |recorded, window, cx| {
+    let keys = keys::record(window, cx, move |recorded, _, cx| {
         // Every other key is no part of the shortcut and runs nothing.
         if recorded == Recorded::Cancelled
             && let Some(recorder) = heard.upgrade()
         {
-            window.defer(cx, move |window, cx| stop(&recorder, window, cx));
+            cx.defer(move |cx| stop(&recorder, cx));
         }
     });
     recorder.update(cx, |recorder, cx| {
@@ -194,7 +194,7 @@ fn record(recorder: &Entity<Recorder>, focus: &FocusHandle, window: &mut Window,
     .detach();
 }
 
-fn pressed(recorder: &Entity<Recorder>, window: &mut Window, cx: &mut App) {
+fn pressed(recorder: &Entity<Recorder>, cx: &mut App) {
     if !recorder.read(cx).armed {
         return;
     }
@@ -202,7 +202,7 @@ fn pressed(recorder: &Entity<Recorder>, window: &mut Window, cx: &mut App) {
     let second = first.and_then(|first| down.contains(&first).then(|| down.iter().find(|key| **key != first)).flatten());
     if let (Some(first), Some(second)) = (first, second) {
         change(cx, |kept| kept.snap_shot_shortcut = vec![first.into(), (*second).into()]);
-        return stop(recorder, window, cx);
+        return stop(recorder, cx);
     }
     recorder.update(cx, |recorder, cx| {
         recorder.first = down.first().copied();
@@ -229,13 +229,13 @@ pub(super) fn rows(_: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyEleme
     };
     if recording && !focus.is_focused(window) {
         let recorder = recorder.clone();
-        window.defer(cx, move |window, cx| stop(&recorder, window, cx));
+        cx.defer(move |cx| stop(&recorder, cx));
     }
     let work = Work::of("configure", window, cx);
     let (busy, error) = (work.read(cx).busy, work.read(cx).error.clone());
     let configure = {
         let (work, recorder) = (work.clone(), recorder.clone());
-        move |edit: Box<dyn FnOnce(&mut Snapshots)>, window: &mut Window, cx: &mut App| {
+        move |edit: Box<dyn FnOnce(&mut Snapshots)>, _: &mut Window, cx: &mut App| {
             recorder.update(cx, |recorder, _| recorder.failure = SharedString::default());
             let next = change(cx, edit);
             let watched = watch(if next.snap_shot_enabled { next.snap_shot_shortcut } else { Vec::new() }, cx);
@@ -267,13 +267,13 @@ pub(super) fn rows(_: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyEleme
     let held = focus.clone();
     let button = Button::new("record").variant(Variant::Secondary).size_of(Size::Sm).track_focus(&focus).name(tr("Record snapshot shortcut", cx)).label(label).disabled(busy).on_click(move |_, window, cx| {
         if toggle.read(cx).keys.is_some() {
-            stop(&toggle, window, cx);
+            stop(&toggle, cx);
         } else {
             record(&toggle, &held, window, cx);
         }
     });
     let listener = recorder.clone();
-    let button = div().child(button).on_modifiers_changed(move |_, window, cx| pressed(&listener, window, cx));
+    let button = div().child(button).on_modifiers_changed(move |_, _, cx| pressed(&listener, cx));
     let reset = Button::new("reset").variant(Variant::Ghost).size_of(Size::Sm).label(tr("Reset shortcut", cx)).disabled(busy || recording);
     let reset = reset.on_click(move |_, window, cx| configure(Box::new(|kept| kept.snap_shot_shortcut = Snapshots::default().snap_shot_shortcut), window, cx));
     let words = if recording && armed { "Hold two modifier keys together. Press Escape to cancel." } else { "Arrows indicate the left and right sides of the keyboard." };
