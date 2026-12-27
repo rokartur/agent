@@ -1,8 +1,10 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { chromium } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { expect, invoke, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
+import { App as NativeApp } from "./gpui/app";
+import { Page as NativePage } from "./gpui/page";
 
 test.skip(process.platform === "win32", "Isolated agents use POSIX launchers.");
 const programs = [
@@ -303,8 +305,7 @@ test("AGT-41: an app that Launch Services starts takes PATH and variables from t
   test.setTimeout(120_000);
   const f = fixture(),
     copy = join(f.home, "Orchard.app"),
-    plist = join(copy, "Contents", "Info.plist"),
-    said = join(f.home, "stderr");
+    plist = join(copy, "Contents", "Info.plist");
   // The copy has a name of its own and claims no links or files: the computer's defaults stay as they are.
   execFileSync("/bin/cp", ["-cR", join(process.env.ADE_APP!, "..", "..", ".."), copy]);
   const entitlements = join(f.home, "entitlements.plist");
@@ -337,6 +338,7 @@ test("AGT-41: an app that Launch Services starts takes PATH and variables from t
     SHELL: "/bin/zsh",
     ADE_ONBOARDING: "off",
     ADE_ALL_PROVIDERS: "on",
+    ADE_E2E_LISTEN: String(port),
   };
   const pids = () =>
     spawnSync("/usr/bin/pgrep", ["-f", join(copy, "Contents", "MacOS")], { encoding: "utf8" })
@@ -348,27 +350,14 @@ test("AGT-41: an app that Launch Services starts takes PATH and variables from t
       [
         "-n",
         "-g",
-        "--stderr",
-        said,
         ...Object.entries(env).flatMap(([name, value]) => ["--env", `${name}=${value}`]),
         copy,
-        "--args",
-        `--remote-debugging-port=${port}`,
       ],
       // What this test runs with must not be what the app finds.
       { env: { HOME: process.env.HOME!, PATH: "/usr/bin:/bin" } },
     );
-    const announced = () =>
-      existsSync(said) ? /^DevTools listening on (ws:\S+)/m.exec(readFileSync(said, "utf8"))?.[1] : undefined;
-    await expect.poll(announced, { timeout: 40_000 }).toMatch(new RegExp(`^ws://127\\.0\\.0\\.1:${port}/`));
-    const browser = await chromium.connectOverCDP(announced()!);
-    const main = () =>
-      browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((page) => /tauri(\.localhost|:\/\/localhost)\/(index\.html)?([?#]|$)/.test(page.url()));
-    await expect.poll(() => !!main(), { timeout: 30_000 }).toBe(true);
-    const page = main()!;
+    const browser = await NativeApp.connect(port, () => true, 40_000);
+    const page = new NativePage(browser) as unknown as Page;
     await page.locator('[data-session="first"]').waitFor();
     // Started by launchd in /, so nothing here comes from the shell that runs the tests.
     const [pid] = pids();
@@ -382,7 +371,7 @@ test("AGT-41: an app that Launch Services starts takes PATH and variables from t
       expect.objectContaining({ name: "gemini", method: "session/prompt", tag: "from the login shell", cwd: f.home }),
     );
     await invoke(page, "quit").catch(() => {});
-    await browser.close();
+    browser.close();
     await expect.poll(pids, { timeout: 30_000 }).toEqual([]);
   } finally {
     for (const pid of pids()) spawnSync("/bin/kill", ["-9", pid]);
