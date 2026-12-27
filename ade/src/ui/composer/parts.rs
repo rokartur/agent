@@ -226,6 +226,7 @@ pub fn todos(entries: &[PlanEntry], open: bool, toggle: Act, window: &Window, cx
             };
             div()
                 .id(("todo", at))
+                .role(Role::ListItem)
                 .aria_label(SharedString::from(format!("{} {}", entry.status, entry.content)))
                 .flex()
                 .items_start()
@@ -234,7 +235,7 @@ pub fn todos(entries: &[PlanEntry], open: bool, toggle: Act, window: &Window, cx
                 .child(div().flex_none().pt(px(2.)).child(icon(glyph, 16.)))
                 .child(div().min_w_0().child(entry.content.clone()))
         });
-        div().id("todo-list").max_h(share_of_window(0.2, 144., window)).overflow_y_scroll().px(px(8.)).children(rows)
+        div().id("todo-list").role(Role::List).max_h(share_of_window(0.2, 144., window)).overflow_y_scroll().px(px(8.)).children(rows)
     });
     Some(text(div(), 400, 13., 20.).id("tasks").data("slot", "composer-todos").mx(px(12.)).mb(px(4.)).text_color(look.text_secondary).child(summary).children(list).into_any_element())
 }

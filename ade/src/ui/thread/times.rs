@@ -51,8 +51,8 @@ pub fn working_for(ms: u64) -> String {
 /// Token counts as 950, 14k, 1.2M.
 pub fn count(tokens: u64) -> String {
     match tokens {
-        ..1_000 => tokens.to_string(),
-        ..999_500 => format!("{}k", (tokens as f64 / 1_000.).round()),
+        0..=999 => tokens.to_string(),
+        1_000..=999_499 => format!("{}k", (tokens as f64 / 1_000.).round()),
         _ => format!("{:.1}M", tokens as f64 / 1e6),
     }
 }

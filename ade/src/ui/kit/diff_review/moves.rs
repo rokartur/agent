@@ -55,7 +55,8 @@ impl Sway {
         let shown = if self.folds && self.opens { self.over(CONTENT, now) } else { share };
         let height = self.height.clone();
         let measure = canvas(move |bounds, _, _| height.set(bounds.size.height), |_, (), _, _| {}).absolute().top_0().left_0().size_full();
-        let content = div().relative().flex().flex_col().w_full().opacity(shown).when(self.folds, |content| content.top(px(4. * (shown - 1.)))).children(rows).when(whole, |content| content.child(measure));
+        let content =
+            div().relative().flex().flex_col().w_full().opacity(shown).when(self.folds, |content| content.top(px(4. * (shown - 1.)))).children(rows).when(whole, |content| content.child(measure));
         div().w_full().h(self.height.get() * share).overflow_hidden().child(content)
     }
 }

@@ -37,6 +37,8 @@ use crate::ui::kit::{dialog, focus_ring, focus_visible, label, overlay, tabular}
 /// How long a single choice shows as picked before the form moves on, as in T3 Code.
 const ADVANCE: Duration = Duration::from_millis(200);
 const MAC: bool = cfg!(target_os = "macos");
+/// The rows of the options stick out this far on their left, so that what is in them lines up with the question.
+const BESIDE: Pixels = px(6.);
 
 const NOT_SENT: &str = "Your answer was not sent.";
 const NOT_DISMISSED: &str = "The question was not dismissed.";
@@ -136,6 +138,8 @@ pub struct QuestionForm {
     focus: FocusHandle,
     heading: FocusHandle,
     options: Vec<FocusHandle>,
+    /// The option that had the focus in the last frame.
+    stood: Option<usize>,
     field: Option<(usize, Field, Subscription)>,
     /// What the empty answer box says, and the width its rows were broken for.
     hint: &'static str,
@@ -207,6 +211,7 @@ impl QuestionForm {
             secrets: BTreeMap::new(),
             focus: cx.focus_handle(),
             heading: cx.focus_handle(),
+            stood: None,
             options: Vec::new(),
             field: None,
             hint: "",
@@ -845,11 +850,11 @@ impl QuestionForm {
             rows.push(div().pt(px(2.)).text_color(color).child(Markdown::new("context", context.clone())).into_any_element());
         }
         if let Some(question) = &question {
-            let heading = text(div(), 400, 14., 22.75).id("heading").track_focus(&self.heading).pt(px(2.)).text_color(body);
+            let heading = text(div(), 400, 14., 22.75).id("heading").track_focus(&self.heading).pt(px(2.)).pl(BESIDE).text_color(body);
             rows.push(heading.child(Markdown::new(("question", index), question.text.clone())).into_any_element());
         }
         if reviewing {
-            rows.push(text(div(), 400, 14., 20.).id("heading").track_focus(&self.heading).pt(px(2.)).text_color(body).child("Review your answers").into_any_element());
+            rows.push(text(div(), 400, 14., 20.).id("heading").track_focus(&self.heading).pt(px(2.)).pl(BESIDE).text_color(body).child("Review your answers").into_any_element());
             let list = self.asked.questions.iter().enumerate().map(|(at, question)| {
                 let summary = question.summary(&self.draft(question, cx));
                 let said: Vec<String> = Some(summary).filter(|summary| !summary.is_empty()).into_iter().chain(self.answers.read(cx).files_of(at).map(|file| file.sized.name.clone())).collect();
@@ -857,14 +862,14 @@ impl QuestionForm {
                 div().child(text(div(), 400, 12., 16.).text_color(secondary).child(question.header.clone())).child(text(div(), 400, 14., 20.).data("tag", "dd").text_color(body).child(said))
             });
             let list: Vec<_> = list.collect();
-            rows.push(div().flex().flex_col().gap(px(6.)).mt(px(6.)).mb(px(6.)).children(list).into_any_element());
+            rows.push(div().flex().flex_col().gap(px(6.)).mt(px(6.)).mb(px(6.)).pl(BESIDE).children(list).into_any_element());
             for (at, label) in ["Submit answers", "Cancel"].into_iter().enumerate() {
                 rows.push(self.option(at, label.into(), None, text(div(), 500, 14., 20.).child(label), in_text, window, cx));
             }
         }
         if !self.answerable() {
             let words = format!("This question has fields Agent cannot show: {}. Decline it, or answer it where the agent runs.", self.asked.unsupported.join(", "));
-            rows.push(text(div(), 400, 14., 20.).id("unsupported").role(Role::Alert).pt(px(6.)).text_color(body).child(words).into_any_element());
+            rows.push(text(div(), 400, 14., 20.).id("unsupported").role(Role::Alert).pt(px(6.)).pl(BESIDE).text_color(body).child(words).into_any_element());
         }
         if let Some(question) = question.as_ref().filter(|question| self.answerable() && !question.choices.is_empty()) {
             let draft = self.draft(question, cx);
@@ -885,11 +890,10 @@ impl QuestionForm {
                 rows.push(self.option(at, choice.label.clone().into(), checked, content, in_text, window, cx));
             }
             if let Some(error) = self.errors.get(&index).filter(|_| question.typed.is_none()) {
-                rows.push(text(div(), 400, 12., 16.).id("error").role(Role::Alert).pt(px(4.)).text_color(Self::danger(cx)).child(error.clone()).into_any_element());
+                rows.push(text(div(), 400, 12., 16.).id("error").role(Role::Alert).pt(px(4.)).pl(BESIDE).text_color(Self::danger(cx)).child(error.clone()).into_any_element());
             }
         }
         let tall = px(384.).min(window.viewport_size().height * 0.4);
-        // The rows stick out 6 px on their left, so that their text lines up with the question's.
         let area = ScrollArea::new(("options", index), gpui_kit::base::ScrollbarAxis::Vertical, pill::ground(cx))
             .name("Question and its options")
             .track_scroll(&self.scroll)
@@ -1018,7 +1022,8 @@ impl QuestionForm {
             })
             .when(self.answerable() && !reviewing, |row| {
                 let shown = if primary.starts_with("Submit answer") { "Submit" } else { primary };
-                let button = Button::new("submit").size_of(Size::Sm).name(primary).child(shown).border_0().rounded_full().bg(front).text_color(back).disabled(busy || blocked || incomplete);
+                let button =
+                    Button::new("submit").size_of(Size::Sm).name(primary).child(shown).border_0().px(px(12.)).rounded_full().bg(front).text_color(back).disabled(busy || blocked || incomplete);
                 row.child(button.on_click(cx.listener(move |this, _, window, cx| this.advance(last, window, cx))))
             })
             .when(editor && self.stops, |row| {
@@ -1096,6 +1101,14 @@ fn shortcut(digit: usize, modified: bool, cx: &App) -> Div {
 
 impl Render for QuestionForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // An option that takes the focus comes into sight, as in a browser.
+        let stands = self.options.iter().position(|option| option.is_focused(window));
+        if stands != self.stood {
+            self.stood = stands;
+            if let Some(at) = stands.filter(|at| !self.option_shows(*at)) {
+                self.scroll.scroll_to_item(self.option_child(at));
+            }
+        }
         let answers = self.answers.read(cx);
         let (index, collapsed, count) = (answers.index, answers.collapsed, self.asked.questions.len());
         if let Some(next) = self.next.take() {

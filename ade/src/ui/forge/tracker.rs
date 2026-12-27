@@ -132,7 +132,13 @@ impl TrackerPage {
                 div()
                     .flex()
                     .gap(px(8.))
-                    .child(Button::new("file").variant(Variant::Secondary).label(tr("File issue", cx)).disabled(filing.sending.is_some() || empty).on_click(cx.listener(|page, _, window, cx| page.file(window, cx))))
+                    .child(
+                        Button::new("file")
+                            .variant(Variant::Secondary)
+                            .label(tr("File issue", cx))
+                            .disabled(filing.sending.is_some() || empty)
+                            .on_click(cx.listener(|page, _, window, cx| page.file(window, cx))),
+                    )
                     .child(Button::new("cancel").variant(Variant::Ghost).label(tr("Cancel", cx)).on_click(cx.listener(|page, _, _, cx| {
                         page.filing = None;
                         cx.notify();
@@ -273,7 +279,9 @@ impl Render for Issue {
         let issue = self.tracker.issue(&raw);
         let linear = matches!(self.tracker, Tracker::Linear(_));
         let states = self.states.data(cx).and_then(|states| states.as_array().cloned()).unwrap_or_default();
-        let choices = [Choice::new("", if issue.state.is_empty() { "Move to…".into() } else { issue.state.clone() })].into_iter().chain(states.iter().map(|state| Choice::new(text(state, "id").to_string(), text(state, "name").to_string())));
+        let choices = [Choice::new("", if issue.state.is_empty() { "Move to…".into() } else { issue.state.clone() })]
+            .into_iter()
+            .chain(states.iter().map(|state| Choice::new(text(state, "id").to_string(), text(state, "name").to_string())));
         let move_to = {
             let this = cx.weak_entity();
             move |to: &SharedString, window: &mut Window, cx: &mut App| {
@@ -313,7 +321,12 @@ impl Render for Issue {
                             .child(heading(&issue.title))
                             .child(pick("state", if linear { "State" } else { "Transition" }, "", choices, move_to))
                             .when(is_web(&issue.url), |header| {
-                                header.child(Button::new("open").variant(Variant::Ghost).label(tr(if linear { "Open in Linear" } else { "Open in Jira" }, cx)).on_click(move |_, window, cx| data::open_link(&session, &url, window, cx)))
+                                header.child(
+                                    Button::new("open")
+                                        .variant(Variant::Ghost)
+                                        .label(tr(if linear { "Open in Linear" } else { "Open in Jira" }, cx))
+                                        .on_click(move |_, window, cx| data::open_link(&session, &url, window, cx)),
+                                )
                             }),
                     )
                     .child(xs(div()).text_color(look.text_secondary).child(about))

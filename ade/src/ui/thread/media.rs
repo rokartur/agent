@@ -184,7 +184,7 @@ enum Playing {
     Idle,
     Loading,
     Ready,
-    Playing,
+    Running,
     Paused,
     Error,
 }
@@ -301,7 +301,7 @@ impl Attachment {
     fn toggle(&mut self, window: &mut Window, cx: &mut Context<Attachment>) {
         match self.player.state {
             Playing::Loading => {}
-            Playing::Playing => self.pause(cx),
+            Playing::Running => self.pause(cx),
             Playing::Ready | Playing::Paused => self.play(self.player.position, window, cx),
             Playing::Idle | Playing::Error => self.load(window, cx),
         }
@@ -346,12 +346,12 @@ impl Attachment {
             self.player.state = Playing::Error;
             return cx.notify();
         }
-        (self.player.state, self.player.position) = (Playing::Playing, from);
+        (self.player.state, self.player.position) = (Playing::Running, from);
         self.player.task = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(FRAME).await;
                 let plays = this.update_in(cx, |this, window, cx| {
-                    let Some(sound) = this.player.sound.as_ref().filter(|_| this.player.state == Playing::Playing) else { return false };
+                    let Some(sound) = this.player.sound.as_ref().filter(|_| this.player.state == Playing::Running) else { return false };
                     let plays = sound.is_playing();
                     this.player.position = if plays { sound.position() } else { 0. };
                     if !plays {
@@ -376,7 +376,7 @@ impl Attachment {
     }
 
     fn pause(&mut self, cx: &mut Context<Attachment>) {
-        if let Some(sound) = self.player.sound.as_mut().filter(|_| self.player.state == Playing::Playing) {
+        if let Some(sound) = self.player.sound.as_mut().filter(|_| self.player.state == Playing::Running) {
             sound.pause();
             self.player.position = sound.position();
             self.player.state = Playing::Paused;
@@ -387,7 +387,7 @@ impl Attachment {
     fn seek(&mut self, to: f64, window: &mut Window, cx: &mut Context<Attachment>) {
         let to = to.clamp(0., self.player.duration);
         match self.player.state {
-            Playing::Playing => self.play(to, window, cx),
+            Playing::Running => self.play(to, window, cx),
             Playing::Ready | Playing::Paused => {
                 (self.player.state, self.player.position) = (Playing::Paused, to);
                 cx.notify();
@@ -412,7 +412,7 @@ impl Attachment {
 
     fn draw_player(&self, cx: &mut Context<Attachment>) -> AnyElement {
         let player = &self.player;
-        let (loading, playing, loaded) = (player.state == Playing::Loading, player.state == Playing::Playing, player.duration > 0.);
+        let (loading, playing, loaded) = (player.state == Playing::Loading, player.state == Playing::Running, player.duration > 0.);
         let look = look(cx);
         let (foreground, secondary, surface, raised) = (look.foreground, look.text_secondary, look.surface, look.surface_raised);
         let played = if loaded { player.position / player.duration } else { 0. };

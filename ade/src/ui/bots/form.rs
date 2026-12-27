@@ -136,7 +136,7 @@ impl BotForm {
         let saved = ctx.view(cx).and_then(|view| view.bots.iter().find(|bot| Some(&bot.id) == id.as_ref()).cloned());
         let bot = saved.clone().unwrap_or_else(|| Bot { project: project.unwrap_or_default(), avatar: any_avatar(), ..super::new_bot() });
         query::refresh_on("device-state", "devices", cx);
-        let agents = query::query("agents-on-path", |app| async move { agents_on_path(app.state()).await }, cx);
+        let agents = query::fresh("agents-on-path", |app| async move { agents_on_path(app.state()).await }, cx);
         let (projects, devices) = (data::projects(cx), query::query("devices", ade_host::devices::device_state, cx));
         let mut _changes = vec![query::watch(&agents, cx), query::watch(&projects, cx), query::watch(&devices, cx)];
 
@@ -210,7 +210,7 @@ impl BotForm {
             self.shared = None;
         } else if self.shared.as_ref().is_none_or(|(of, ..)| *of != project) {
             let of = project.clone();
-            let held = query::query(format!("shared-bots/{project}"), move |app| bots_shared(app, of.clone()), cx);
+            let held = query::fresh(format!("shared-bots/{project}"), move |app| bots_shared(app, of.clone()), cx);
             let watched = query::watch(&held, cx);
             self.shared = Some((project, held, watched));
         }

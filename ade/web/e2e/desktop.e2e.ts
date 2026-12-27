@@ -22,6 +22,7 @@ import { dirname, join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, pageTargets, seedIndex, test } from "./app";
 import { nativePages, openBrowser, serve } from "./browser-helpers";
+import type { Page as NativePage } from "./gpui/page";
 import {
   chat,
   cliState,
@@ -430,11 +431,8 @@ test("WIN-08: on macOS and Windows a middle click pastes neither the selection n
   });
   await composer(page).fill("selected words");
   await composer(page).selectText();
-  const selection = await composer(page).evaluate((node: HTMLTextAreaElement) => [
-    node.selectionStart,
-    node.selectionEnd,
-  ]);
-  expect(selection).toEqual([0, "selected words".length]);
+  await page.keyboard.press("ControlOrMeta+c");
+  await expect.poll(() => (page as unknown as NativePage).clipboard()).toBe("selected words");
   await composer(page).click({ button: "middle" });
   await page.waitForTimeout(500);
   await expect(composer(page)).toHaveValue("selected words");

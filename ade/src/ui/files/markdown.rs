@@ -215,6 +215,7 @@ impl DocumentView {
                 let count = if cell.kind == CellKind::Code { format!("[{}]", cell.count.map_or(" ".to_string(), |count| count.to_string())) } else { String::new() };
                 let code = |line: String| text(div(), 400, 12., 16.).font_family(mono.clone()).child(rows::words(line, "\n\n").said());
                 let source = ScrollArea::plain("source", ScrollbarAxis::Horizontal)
+                    .wide()
                     .flex_1()
                     .rounded(radius::MD)
                     .border_1()

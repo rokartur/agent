@@ -143,3 +143,20 @@ fn a_used_ticket_takes_its_code_off_the_page(cx: &mut TestAppContext) {
     cx.run_until_parked();
     see(window, cx, |window, _| assert!(!shows(window, "copy-link") && !shows(window, "copy-code") && shows(window, "done")));
 }
+
+#[gpui_kit::test]
+fn a_message_that_waits_cancels_a_move_the_agent_suggested(cx: &mut TestAppContext) {
+    use crate::ui::composer::attachments::Attachment;
+    use crate::ui::composer::queue::{Entry, queue_of};
+    crate::host::tests::host(cx, |_| {});
+    cx.update(crate::live::install);
+    let (window, _) = open(cx, |window, cx| super::handoff_view::MoveProposal::offered("orchard", window, cx));
+    see(window, cx, |window, _| assert!(shows(window, "choose")));
+    cx.update(|cx| {
+        queue_of::<Attachment>("orchard", cx).update(cx, |queue, cx| {
+            queue.enqueue(Entry { id: 1, text: "One more thing".into(), ..Entry::default() });
+            cx.notify();
+        });
+    });
+    see(window, cx, |window, _| assert!(!shows(window, "choose") && !shows(window, "decline")));
+}

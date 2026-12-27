@@ -1631,7 +1631,7 @@ impl Composer {
         let thread = &self.conversation.read(cx).shown.thread;
         let (usage, cost) = (thread.usage.filter(|(_, size)| *size > 0), thread.cost);
         let picks = !facts.config.is_empty() || !self.agents(cx).is_empty() || usage.is_some();
-        if !picks && permissions.is_none() && !(row && facts.info.is_some()) {
+        if !picks && permissions.is_none() && workspace.is_none() {
             return None;
         }
         // A composer at rest hides the pickers and keeps the edge of their row.
@@ -1762,7 +1762,8 @@ impl Render for Composer {
             .children((asks || approvals).then_some(Asks))
             .children(above)
             .children(exits)
-            .child(div().relative().flex().flex_none().flex_col().gap(px(8.)).children(ground).children(form).children(tray))
+            // While the answer has the field's place nothing stands here, and an empty box would still take a gap.
+            .children(form.map(|form| div().relative().flex().flex_none().flex_col().gap(px(8.)).children(ground).child(form).children(tray)))
             .children(self.background.as_ref().map(|(rows, _)| rows.clone()))
             .child(self.menu.clone())
             .child(self.paths.clone())

@@ -841,8 +841,14 @@ impl Render for Field {
             )
         };
         let this = cx.entity().downgrade();
+        let scrolled = self.state.clone();
         let wheel = canvas(
-            |bounds, window, _| window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal),
+            move |bounds, window, cx| {
+                let state = scrolled.read(cx);
+                let room = px(state.content_height_f64() as f32) - state.input_bounds().size.height;
+                window.inspects_scroll(state.scroll_offset(), point(px(0.), room.max(px(0.))));
+                window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal)
+            },
             move |_, hitbox, window, _| {
                 window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture && hitbox.is_hovered(window) && this.update(cx, |field, cx| field.wheel(event, cx)).unwrap_or(false) {

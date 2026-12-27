@@ -158,7 +158,7 @@ test("WIN-12: Use Custom Frontend… takes a build folder with index.html after 
   await trust.click();
   await expect(picker(page)).toHaveCount(0);
 
-  // The frontend is drawn over the window, in a frame that may run scripts and nothing more of the window.
+  // The frontend is drawn over the window, in a web view of its own: see the SECURITY scenario.
   await expect(layer(page)).toBeVisible();
   await expect(layer(page).locator("header")).toContainText(build);
   await expect.poll(() => shows(page), SOON).toBe("first build");
@@ -170,11 +170,6 @@ test("WIN-12: Use Custom Frontend… takes a build folder with index.html after 
   });
   expect(state.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
   await expect(page.locator(FRAME)).toHaveAttribute("src", state.url!);
-  await expect(page.locator(FRAME)).toHaveAttribute(
-    "sandbox",
-    "allow-scripts allow-same-origin allow-forms allow-modals",
-  );
-  await expect(page.locator(FRAME)).toHaveAttribute("referrerpolicy", "no-referrer");
   expect(savedFrontend(home)).toEqual({ kind: "directory", directory: build });
   // View names what is loaded, in a row that does nothing, and offers the way back.
   await expect.poll(() => frontendRows(page)).toEqual([USE_ROW, `View › ${build} (disabled)`, RESTORE_ROW]);

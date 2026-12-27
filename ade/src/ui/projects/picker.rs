@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, KeyDownEvent, SharedString, Subscription, Window, div, px, relative};
 
 use super::Intent;
-use super::raw::{Text, alert, check, footer, listbox, mono, note, option, pre, row, small, small_button, status};
+use super::raw::{Text, alert, check, footer, listbox, mono, note, option, paragraph, pre, row, small, small_button, status};
 use super::script_form::visible_script;
 use super::worktrees::{
     Choice, Remembered, available_modes, cycle_mode, filter_refs, initial_choice, locked_reason, missing, mode_label, relative_time, remember, remembered, reuse_previous, script_to_approve, short_hash,
@@ -430,7 +430,7 @@ impl Render for Picker {
             }
             inner = inner.children(held.data(cx).map(|plan| plan_summary(plan, cx)));
         }
-        inner = inner.child(note("Your original conversation keeps its draft. The new session starts with a copy of the draft and attachments.", cx));
+        inner = inner.child(paragraph("Your original conversation keeps its draft. The new session starts with a copy of the draft and attachments.", cx));
 
         let cancel = small_button("cancel", "Cancel", Variant::Ghost).disabled(self.busy).on_click(cx.listener(|picker, _, window, cx| {
             if let Some(handle) = picker.handle.clone() {

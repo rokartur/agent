@@ -15,6 +15,7 @@ use crate::look::{duration, fade, look, radius};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::menu::{self, Menu};
+use crate::ui::kit::sideways::Sideways;
 
 const PAD: (Pixels, Pixels) = (px(14.), px(9.));
 /// Room for the copy button over the last head.
@@ -59,7 +60,7 @@ pub fn table(draw: &mut Draw, table: &Rc<Table>, face: &Type, window: &mut Windo
                 .rounded(radius::PANEL)
                 .border_1()
                 .border_color(border)
-                .child(div().id("scroll").overflow_x_scroll().role(gpui_kit::Role::Region).aria_label("Table").flex().child(div().id("table").role(gpui_kit::Role::Table).flex_grow(1.).flex_shrink(0.).child(Grid { cells: Rc::new(RefCell::new(rows)) }))),
+                .child(Sideways(div().id("scroll").overflow_x_scroll().role(gpui_kit::Role::Region).aria_label("Table").flex().child(div().id("table").role(gpui_kit::Role::Table).flex_grow(1.).flex_shrink(0.).child(Grid { cells: Rc::new(RefCell::new(rows)) })))),
         )
         .child(copy(table.clone(), group, window, cx))
         .into_any_element()

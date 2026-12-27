@@ -3,6 +3,7 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
@@ -15,6 +16,8 @@ type Failure = Rc<dyn Fn(EntityId, SharedString, &mut Window, &mut App) -> AnyEl
 pub(crate) struct RenderFailure(Option<Failure>);
 
 thread_local! {
+    /// The views that failed with their panic's message, until they are retried.
+    static FAILED: RefCell<HashMap<EntityId, SharedString>> = RefCell::default();
     static GUARDED: Cell<usize> = const { Cell::new(0) };
     /// The entities being updated when a render inside a guard panicked, to put back.
     static LEASED: RefCell<Vec<(EntityId, Box<dyn Any>)>> = const { RefCell::new(Vec::new()) };
@@ -33,15 +36,25 @@ pub(crate) fn keep_lease(id: EntityId, entity: Box<dyn Any>) {
 }
 
 impl App {
-    /// Draws `show` in place of a view whose `render` panicked, given the view and the panic's message. Notifying the view
-    /// renders it anew. It covers what `render` itself does, not the layout and paint of what it returned.
+    /// Draws `show` in place of a view whose `render` panicked, given the view and the panic's message. The view is
+    /// not rendered again before [`App::retry_render`]. It covers what `render` itself does, not the layout and paint of
+    /// what it returned.
     pub fn on_render_failure(&mut self, show: impl Fn(EntityId, SharedString, &mut Window, &mut App) -> AnyElement + 'static) {
         self.render_failure = RenderFailure(Some(Rc::new(show)));
+    }
+
+    /// Renders a view whose `render` panicked anew.
+    pub fn retry_render(&mut self, view: EntityId) {
+        FAILED.with_borrow_mut(|failed| failed.remove(&view));
+        self.notify(view);
     }
 }
 
 pub(crate) fn guarded(id: EntityId, window: &mut Window, cx: &mut App, render: impl FnOnce(&mut Window, &mut App) -> AnyElement) -> AnyElement {
     let Some(show) = cx.render_failure.0.clone() else { return render(window, cx) };
+    if let Some(said) = FAILED.with_borrow(|failed| failed.get(&id).cloned()) {
+        return show(id, said, window, cx);
+    }
     let (ids, texts) = (window.element_id_stack.len(), window.text_style_stack.clone());
     let (rems, images) = (window.rem_size_override_stack.len(), window.image_cache_stack.len());
     let (updates, scopes) = (cx.pending_updates, cx.entities.access_scopes());
@@ -63,6 +76,8 @@ pub(crate) fn guarded(id: EntityId, window: &mut Window, cx: &mut App, render: i
             cx.entities.put_back(id, entity);
         }
         let said = panic.downcast_ref::<&str>().map(|text| SharedString::from(*text)).or_else(|| panic.downcast_ref::<String>().map(SharedString::from));
-        show(id, said.unwrap_or_default(), window, cx)
+        let said = said.unwrap_or_default();
+        FAILED.with_borrow_mut(|failed| failed.insert(id, said.clone()));
+        show(id, said, window, cx)
     })
 }
