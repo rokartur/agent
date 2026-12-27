@@ -138,11 +138,18 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             );
         }
         Some("files") => {
-            // As the system drags them in: over the window, then dropped at the point.
+            // As the system drags them in: over the window, then dropped at the point. `drag` stops halfway, without
+            // paths the drag leaves the window again.
             let paths: Vec<std::path::PathBuf> = arg(&request, "paths").unwrap_or_default();
             let (x, y) = arg(&request, "at").unwrap_or_default();
             let position = point(px(x), px(y));
-            let steps = [FileDropEvent::Entered { position, paths: ExternalPaths(paths.into()) }, FileDropEvent::Pending { position }, FileDropEvent::Submit { position }];
+            let mut steps = vec![FileDropEvent::Exited];
+            if !paths.is_empty() {
+                steps = vec![FileDropEvent::Entered { position, paths: ExternalPaths(paths.into()) }, FileDropEvent::Pending { position }];
+                if request["drag"] != true {
+                    steps.push(FileDropEvent::Submit { position });
+                }
+            }
             reply(in_window(&label, cx, |window, cx| {
                 for step in steps {
                     window.dispatch_event(PlatformInput::FileDrop(step), cx);
