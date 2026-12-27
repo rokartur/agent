@@ -314,9 +314,13 @@ async function launchNative(
     child.once("error", () => resolve(null));
   });
   const app = await NativeApp.connect(port, () => child.exitCode === null && child.signalCode === null).catch(
-    (error: unknown) => {
+    async (error: unknown) => {
+      // What ended it, if it ended by itself.
+      await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 500))]);
+      const ended = child.signalCode ?? child.exitCode;
       child.kill("SIGKILL");
-      throw error;
+      if (ended === null) throw error;
+      throw new Error(`the app ended as it started (${ended})`, { cause: error });
     },
   );
   const native = new NativePage(app);

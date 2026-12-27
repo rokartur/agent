@@ -24,6 +24,7 @@ use crate::look::{look, radius, text};
 use crate::prefs;
 use crate::ui::icons::icon;
 use crate::ui::kit::scroll_area::{Kind, Scrollbars};
+use crate::ui::kit::sideways::Sideways;
 use crate::ui::nav::DiffRequest;
 use crate::ui::voice::read_aloud::{self, Reader};
 use crate::query::Held;
@@ -1050,7 +1051,7 @@ impl Transcript {
             let line = SharedString::from(format!("* {} · Only in this tab", command.command));
             let head = text(super::controls::plain_button("command", line.clone()), 400, 14., 20.).data("tag", "summary").aria_expanded(open).cursor_pointer().child(line).on_click(cx.listener(|this, _, _, cx| this.toggle(i64::MIN, None, cx)));
             let output = open.then(|| {
-                div().id("output").data("tag", "pre").mt(px(8.)).max_h(px(240.)).overflow_scroll().font(look.mono.clone()).text_size(px(12.)).line_height(px(20.)).child(super::prose::plain(command.text.clone()))
+                Sideways(div().id("output").data("tag", "pre").mt(px(8.)).max_h(px(240.)).overflow_scroll().font(look.mono.clone()).text_size(px(12.)).line_height(px(20.)).child(super::prose::plain(command.text.clone())))
             });
             div().data("tag", "details").mx_auto().w_full().max_w(LANE).px(px(12.)).py(px(8.)).text_color(look.text_secondary).child(head).children(output)
         });

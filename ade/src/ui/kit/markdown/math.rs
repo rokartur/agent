@@ -246,7 +246,7 @@ pub fn display(id: impl Into<gpui_kit::ElementId>, formula: &Formula, text: Pixe
         .child(canvas(move |bounds, window, _| (own, window.exact_bounds(bounds)), move |_, (formula, bounds), window, cx| formula.paint(bounds.origin + point(px(0.), up), text, color, window, cx)).size_full());
     let line = selectable::whole(formula.copied(), "\n\n", selection, line);
     // The web sets it as a paragraph with KaTeX's margin of one em over and under it.
-    frame
+    let frame = frame
         .id(id)
         .data("tex", &formula.tex)
         .data("display", "")
@@ -255,8 +255,8 @@ pub fn display(id: impl Into<gpui_kit::ElementId>, formula: &Formula, text: Pixe
         .flex()
         .child(line)
         .role(gpui_kit::Role::Math)
-        .aria_label(formula.tex.clone())
-        .into_any_element()
+        .aria_label(formula.tex.clone());
+    crate::ui::kit::sideways::Sideways(frame).into_any_element()
 }
 
 /// KaTeX's faces all claim to be regular and upright, so each is a family of its own here. CoreText takes "Bold" and
