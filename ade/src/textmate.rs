@@ -368,7 +368,8 @@ impl Engine {
         let parts: Vec<&str> = scope.split('.').collect();
         for end in 1..=parts.len() {
             let target = parts[..end].join(".");
-            let mut into: Vec<_> = engine.scopes.iter().map(|(scope, name)| (*scope, *name)).filter(|(_, name)| index[*name]["inject"].as_array().is_some_and(|all| all.iter().any(|scope| *scope == *target))).collect();
+            let mut into: Vec<_> =
+                engine.scopes.iter().map(|(scope, name)| (*scope, *name)).filter(|(_, name)| index[*name]["inject"].as_array().is_some_and(|all| all.iter().any(|scope| *scope == *target))).collect();
             into.sort();
             for (scope, _) in into {
                 let Some(repository) = engine.external(scope, None) else { continue };
@@ -762,7 +763,18 @@ impl Engine {
             } else {
                 let name = self.name(rule, false, text, &captures);
                 let scopes = self.push_scopes(&stack.content, name);
-                let mut pushed = Frame { parent: Some(stack.clone()), rule, row: self.row, enter: at, anchor, ends_line: whole.end == text.len(), end: None, name: scopes.clone(), content: scopes, depth: stack.depth + 1 };
+                let mut pushed = Frame {
+                    parent: Some(stack.clone()),
+                    rule,
+                    row: self.row,
+                    enter: at,
+                    anchor,
+                    ends_line: whole.end == text.len(),
+                    end: None,
+                    name: scopes.clone(),
+                    content: scopes,
+                    depth: stack.depth + 1,
+                };
                 let closing = match self.rules[rule].as_ref().expect("built").kind {
                     Kind::Begin { end, .. } => Some(end),
                     Kind::While { check, .. } => Some(check),
@@ -826,7 +838,18 @@ impl Engine {
                 let name = self.push_scopes(&stack.content, name);
                 let content = self.name(capture, true, text, groups);
                 let content = self.push_scopes(&name, content);
-                let frame = Frame { parent: Some(Arc::new(stack.with_content(&stack.content))), rule, row: self.row, enter: group.start, anchor: None, ends_line: false, end: None, name, content, depth: stack.depth + 1 };
+                let frame = Frame {
+                    parent: Some(Arc::new(stack.with_content(&stack.content))),
+                    rule,
+                    row: self.row,
+                    enter: group.start,
+                    anchor: None,
+                    ends_line: false,
+                    end: None,
+                    name,
+                    content,
+                    depth: stack.depth + 1,
+                };
                 let outer = self.text;
                 self.tokenize(&text[..group.end], first && group.start == 0, group.start, Arc::new(frame), out, false, until);
                 self.text = outer;
@@ -843,7 +866,18 @@ impl Engine {
 
 impl Frame {
     fn with_content(&self, content: &Arc<Scopes>) -> Self {
-        Self { parent: self.parent.clone(), rule: self.rule, row: self.row, enter: self.enter, anchor: self.anchor, ends_line: self.ends_line, end: self.end.clone(), name: self.name.clone(), content: content.clone(), depth: self.depth }
+        Self {
+            parent: self.parent.clone(),
+            rule: self.rule,
+            row: self.row,
+            enter: self.enter,
+            anchor: self.anchor,
+            ends_line: self.ends_line,
+            end: self.end.clone(),
+            name: self.name.clone(),
+            content: content.clone(),
+            depth: self.depth,
+        }
     }
 }
 
