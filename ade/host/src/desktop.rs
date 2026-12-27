@@ -53,8 +53,8 @@ const ZOOM_MAX: f64 = 8.5;
 const RELOAD_GRACE: Duration = Duration::from_millis(1500);
 /// How long the page has to take a "Paste as Text" from the menu before the paste happens without it.
 const PASTE_GRACE: Duration = Duration::from_millis(400);
-/// What only the end-to-end harness may set. It counts in the harness's own mode alone, a launch with
-/// `--remote-debugging-port=` that `main` opens to CDP; any other launch ignores these variables.
+/// What only the end-to-end harness may set. It counts in the harness's own mode alone, a launch with `--harness`; any
+/// other launch ignores these variables.
 #[derive(Debug, Default, PartialEq)]
 struct Harness {
     /// `ADE_DESKTOP_FAKE_PLATFORM`: the platform the page is told, so the tests can drive another platform's paths.
@@ -67,9 +67,9 @@ struct Harness {
     /// `ADE_DESKTOP_FAKE_CLI`: a file to stand for the CLI bundled with the app.
     #[cfg(unix)]
     cli: Option<PathBuf>,
-    /// The harness's own mode, and its argument.
+    /// The harness's own mode.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
-    port: Option<String>,
+    on: bool,
     /// `ADE_DESKTOP_REGISTER_LINKS=on`: `agent://` links are registered as a user's launch does, for the test's own user.
     /// A link then starts the app in the harness's mode too.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -77,9 +77,9 @@ struct Harness {
 }
 
 fn harness(args: impl IntoIterator<Item = String>, var: impl Fn(&str) -> Option<String>) -> Harness {
-    let Some(port) = args.into_iter().find(|arg| arg.strip_prefix("--remote-debugging-port=").is_some_and(|port| port.parse::<u16>().is_ok())) else {
+    if !args.into_iter().any(|arg| arg == crate::HARNESS) {
         return Harness::default();
-    };
+    }
     Harness {
         platform: var("ADE_DESKTOP_FAKE_PLATFORM").and_then(|name| Platform::named(&name)),
         primary_paste: var("ADE_DESKTOP_FAKE_PRIMARY_PASTE").and_then(|value| match value.as_str() {
@@ -90,7 +90,7 @@ fn harness(args: impl IntoIterator<Item = String>, var: impl Fn(&str) -> Option<
         counted_paste: var("ADE_DESKTOP_FAKE_PASTE").is_some_and(|value| value == "count"),
         #[cfg(unix)]
         cli: var("ADE_DESKTOP_FAKE_CLI").filter(|path| !path.is_empty()).map(PathBuf::from),
-        port: Some(port),
+        on: true,
         register_links: var("ADE_DESKTOP_REGISTER_LINKS").is_some_and(|value| value == "on"),
     }
 }
@@ -99,10 +99,7 @@ fn harness(args: impl IntoIterator<Item = String>, var: impl Fn(&str) -> Option<
 /// that did not ask, and a developer's build, which would take the links from the installed app.
 #[cfg(any(not(target_os = "macos"), test))]
 fn link_args(harness: &Harness, debug: bool) -> Option<Vec<String>> {
-    match &harness.port {
-        Some(port) => harness.register_links.then(|| vec![port.clone()]),
-        None => (!debug).then(Vec::new),
-    }
+    if harness.on { harness.register_links.then(|| vec![crate::HARNESS.to_string()]) } else { (!debug).then(Vec::new) }
 }
 
 /// Where the app runs, read once at launch.
@@ -686,30 +683,30 @@ mod tests {
         };
         let args = |args: &[&str]| args.iter().map(ToString::to_string).collect::<Vec<_>>();
         assert_eq!(harness(args(&[]), set), Harness::default(), "a user's launch never reads them");
-        assert_eq!(harness(args(&["--remote-debugging-port=nope", "/abs"]), set), Harness::default());
-        let read = harness(args(&["--remote-debugging-port=9333"]), set);
+        assert_eq!(harness(args(&["--harness=no", "/abs"]), set), Harness::default());
+        let read = harness(args(&["--harness"]), set);
         assert_eq!((read.platform, read.primary_paste, read.counted_paste), (Some(Platform::Linux), Some(false), true));
         #[cfg(unix)]
         assert_eq!(read.cli, Some(PathBuf::from("/tmp/fixture/agent")));
         // The harness without the variables, or with values that mean nothing, runs as the app does.
-        let plain = || Harness { port: Some("--remote-debugging-port=9333".into()), ..Harness::default() };
-        assert_eq!(harness(args(&["--remote-debugging-port=9333"]), |_| None), plain());
-        assert_eq!(harness(args(&["--remote-debugging-port=9333"]), |name| Some(if name.ends_with("CLI") { String::new() } else { "maybe".to_string() })), plain());
+        let plain = || Harness { on: true, ..Harness::default() };
+        assert_eq!(harness(args(&["--harness"]), |_| None), plain());
+        assert_eq!(harness(args(&["--harness"]), |name| Some(if name.ends_with("CLI") { String::new() } else { "maybe".to_string() })), plain());
     }
 
     #[test]
     fn a_users_launch_registers_links_and_a_test_or_a_developers_build_does_not() {
         assert_eq!(link_args(&Harness::default(), false), Some(Vec::new()));
         assert_eq!(link_args(&Harness::default(), true), None);
-        let test = |on| Harness { port: Some("--remote-debugging-port=9333".into()), register_links: on, ..Harness::default() };
+        let test = |on| Harness { on: true, register_links: on, ..Harness::default() };
         assert_eq!(link_args(&test(false), false), None);
-        assert_eq!(link_args(&test(true), true), Some(vec!["--remote-debugging-port=9333".to_string()]));
+        assert_eq!(link_args(&test(true), true), Some(vec!["--harness".to_string()]));
     }
 
     #[test]
     fn a_launch_opens_its_folders_as_projects_and_keeps_its_links_for_the_page() {
         let cwd = Path::new(if cfg!(windows) { r"C:\home\me" } else { "/home/me" });
-        let args = ["--remote-debugging-port=9333", "agent://new?prompt=fix+it", "project"].map(String::from);
+        let args = ["--harness", "agent://new?prompt=fix+it", "project"].map(String::from);
         assert_eq!(projects(&args, cwd), vec![Opened::Project { dir: cwd.join("project").to_string_lossy().into_owned() }]);
         assert_eq!(projects(&args[..2], cwd), Vec::new(), "a link is no folder");
     }
