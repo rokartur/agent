@@ -557,7 +557,7 @@ impl Items {
             .when(hosts, |header| {
                 header
                     .children(self.filters(all, cx))
-                    .child(div().flex().flex_1().min_w(px(192.)).child(Input::new(&self.search, tr("Filter", cx)).flex_1()))
+                    .child(div().flex_1().min_w(px(192.)).child(Input::new(&self.search, tr("Filter", cx))))
                     .when(files, |header| header.child(Button::new("new-issue").variant(Variant::Ghost).label(tr("New issue", cx)).on_click(cx.listener(|page, _, window, cx| page.toggle_filing(window, cx)))))
                     .child(Button::new("refresh").variant(Variant::Ghost).label(tr("Refresh", cx)).on_click(cx.listener(|page, _, _, cx| page.list.update(cx, |list, cx| list.refetch(cx)))))
             })

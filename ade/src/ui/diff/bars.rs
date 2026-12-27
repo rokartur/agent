@@ -95,7 +95,7 @@ impl Diff {
             tip(div().id("place").max_w(px(176.)).truncate().text_color(look.text_muted).child(format!("{}{line}", found.file)), found.file.clone())
         });
         let step = |id: &'static str, name: &'static str, image: &str, forward: bool| quiet(id).name(name).icon(image, 14.).disabled(none).on_click(cx.listener(move |diff, _: &ClickEvent, _, cx| diff.step(forward, cx)));
-        let field = xs(Input::new(&self.query, "Search diff lines")).min_w_0().flex_1().h(px(26.)).min_h(px(26.)).rounded(radius::SM).border_1().border_color(look.border).bg(look.background).px(px(8.)).py(px(4.));
+        let field = xs(Input::new(&self.query, "Search diff lines")).h(px(26.)).min_h(px(26.)).rounded(radius::SM).border_1().border_color(look.border).bg(look.background).px(px(8.)).py(px(4.));
         let leave = cx.listener(|diff, event: &KeyDownEvent, window, cx| {
             if event.keystroke.key == "escape" {
                 cx.stop_propagation();
@@ -117,7 +117,7 @@ impl Diff {
             .px(px(12.))
             .py(px(6.))
             .child(icon("search", 14.).flex_none().text_color(look.text_muted))
-            .child(div().flex().flex_1().min_w_0().child(field))
+            .child(div().flex_1().min_w_0().child(field))
             .child(div().id("counter").role(Role::Status).aria_label(counter.clone()).flex_none().text_color(look.text_secondary).child(counter))
             .children(place)
             .child(step("previous", "Previous match", "chevron-up", false))
