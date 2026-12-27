@@ -295,7 +295,7 @@ fn fields(preset: &Preset, change: Rc<dyn Fn(Preset, &mut App)>, window: &mut Wi
             let (minutes, (name, size)) = (*minutes, unit(*minutes));
             let set = change.clone();
             let amount = number_field("amount", "Amount".into(), minutes / size, 1..=LONGEST / size, move |amount, _, cx| set(Preset::After { minutes: amount * size }, cx), window, cx);
-            let units = [("minutes", "Minutes"), ("hours", "Hours"), ("days", "Days")].map(|(value, label)| Choice::new(value, label)).to_vec();
+            let units = [("minutes", "Minutes"), ("hours", "Hours"), ("days", "Days")].map(|(value, label)| Choice::new(value, label)).into();
             let units = native_select("unit", "Unit", name, units, move |value, _, cx| {
                 let next = match &**value {
                     "days" => 1440,

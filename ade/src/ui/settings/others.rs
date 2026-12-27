@@ -1,12 +1,14 @@
 //! What other areas draw of the settings. Each function stands until its area has the page, and then calls it: the
 //! settings keep the navigation, the search, the scopes and the way to a single row.
 
+use std::rc::Rc;
+
+use ade_host::thread::Transcript;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Empty, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Empty, Entity, Window, div, px};
 
 use super::Place;
-use super::layout::embedded;
 use crate::ui::unbuilt::note;
 
 fn wait(name: &str, cx: &App) -> AnyElement {
@@ -25,8 +27,20 @@ pub(super) fn agent_defaults(area: &'static str, _locked: bool, _: &Place, _: &m
     wait(&format!("agent defaults of {area}"), cx)
 }
 
-pub(super) fn projects(title: SharedString, _: &Place, _: &mut Window, cx: &mut App) -> Vec<AnyElement> {
-    vec![embedded(title, wait("projects", cx))]
+/// The editor of what a thread's row in the sidebar shows and where (`sidebar-layout-editor.tsx`), under the
+/// appearance page.
+pub(super) fn thread_row_layout(_: &mut Window, cx: &mut App) -> AnyElement {
+    wait("thread row layout", cx)
+}
+
+/// The way to the welcome page that lists every project found (`ImportProjectsSetting`): `onboarding::settings`.
+pub(super) fn import_projects(_: &mut Window, cx: &mut App) -> AnyElement {
+    wait("import projects", cx)
+}
+
+/// The scripts and the settings of a project (`ProjectSettings`): `projects::settings_page`.
+pub(super) fn project_scripts(_project: &str, _: &mut Window, cx: &mut App) -> AnyElement {
+    wait("project scripts", cx)
 }
 
 /// The popover that picks and orders the items of the thread details (`thread-details-items.tsx`).
@@ -59,7 +73,8 @@ pub(super) fn secret_source(_: &Entity<InputState>, _: &mut Window, _: &mut App)
     None
 }
 
-/// The stored rows of an archived session, read-only (`archived-conversation.tsx`).
-pub(super) fn archived_conversation(_id: &str, _: &mut Window, _: &mut App) -> Option<AnyElement> {
+/// The stored rows of an archived session, read-only: `ThreadView` of `LiveThread::stored`, without rows that are pages,
+/// links that open nothing. None for a session without rows.
+pub(super) fn archived_conversation(_id: &str, _records: Rc<Transcript>, _: &mut Window, _: &mut App) -> Option<AnyElement> {
     None
 }

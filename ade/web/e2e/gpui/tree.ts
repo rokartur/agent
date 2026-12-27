@@ -35,6 +35,8 @@ const ARIA: Record<string, string> = {
   Unknown: "generic",
 };
 
+const FIELDS = new Set(["textbox", "combobox", "searchbox", "spinbutton"]);
+
 const plain = (text: string) => text.replace(/[\s\u200b]+/g, " ").trim();
 
 export type Match = string | RegExp;
@@ -132,12 +134,32 @@ export class Node {
     return this.raw.toggled ?? (this.raw.selected === undefined ? undefined : String(this.raw.selected));
   }
 
+  /** The box around a text field that says what the kit's own field has no way to: `.data("field", "")`. */
+  private get fieldBox(): Raw | undefined {
+    if (!FIELDS.has(this.role)) return undefined;
+    for (let node = this.parent; node; node = node.parent) if (node.raw.data?.field !== undefined) return node.raw;
+    return undefined;
+  }
+
+  get description() {
+    const box = this.fieldBox;
+    return this.raw.description ?? (box?.description || box?.data?.description);
+  }
+
+  /** What a field holds: the value of a choice, which is not what it shows, or its text. */
+  get value(): string {
+    return this.raw.data?.value ?? this.raw.value ?? "";
+  }
+
   /** The attributes the page's elements had for what the accessibility node says. */
   attribute(name: string): string | null {
     const { raw } = this;
     const text = (value: unknown) => (value === undefined ? null : String(value));
     const given = raw.data?.[name.replace(/^data-/, "")];
     if (given !== undefined) return given;
+    if (this.index < 0) return this.shown.look?.attributes[name] ?? null;
+    const box = this.fieldBox?.data;
+    if (name.startsWith("aria-") && box && box[name] !== undefined) return box[name];
     switch (name) {
       case "id":
       case "data-testid":
@@ -148,7 +170,7 @@ export class Node {
       case "title":
         return text(raw.label);
       case "aria-description":
-        return text(raw.description);
+        return text(this.description);
       case "aria-expanded":
         return text(raw.expanded);
       case "aria-selected":
@@ -190,6 +212,8 @@ export class Node {
         return raw.role === "PasswordInput" ? "password" : null;
       case "placeholder":
         return text(raw.placeholder);
+      case "type":
+        return raw.role === "PasswordInput" ? "password" : this.role === "textbox" ? "text" : null;
       case "readonly":
       case "aria-readonly":
         return text(raw.readonly);
@@ -227,6 +251,9 @@ export function read(shown: Shown): Node {
 
 type Simple = (node: Node) => boolean;
 type Step = { combinator: " " | ">" | "+" | "~"; test: Simple };
+
+// No role is only theirs: the app names them, `.data("tag", "summary")`, as it can any other element.
+const NAMED = ["summary", "details", "dl", "dt", "dd"];
 
 const TAGS: Record<string, string[]> = {
   a: ["link"],
@@ -281,9 +308,9 @@ function compound(text: string): Simple {
       )
         continue;
       else {
-        const roles = TAGS[tag];
+        const roles = TAGS[tag] ?? (NAMED.includes(tag) ? [] : null);
         if (!roles) throw new Unsupported(`the app has no <${tag}> (${text})`);
-        tests.push((node) => node.raw.data?.tag === tag || roles.includes(node.role));
+        tests.push((node) => (node.raw.data?.tag ? node.raw.data.tag === tag : roles.includes(node.role)));
       }
     } else if ((found = take(/^[.#]((?:\\.|[\w-])+)/))) {
       const hash = found[0][0] === "#";
@@ -377,6 +404,7 @@ function steps(selector: string): Step[] {
 
 export function select(scope: Node, selector: string): Node[] {
   const text = selector.startsWith("css=") ? selector.slice(4) : selector;
+  if (text === "html" || text === "body") return [scope];
   if (text === "..") return scope.parent ? [scope.parent] : [];
   if (/^(xpath=|\/\/|\.\.)/.test(text)) throw new Unsupported(`the app has no XPath (${selector})`);
   const all = [...scope.within()];

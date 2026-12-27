@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use ade_core::sidebar::View;
 use ade_host::sidebar::file_sessions;
+use ade_host::thread::session_records;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Window, div, px};
 
@@ -66,6 +67,7 @@ pub(super) fn rows(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
             let (preview, id) = (preview.clone(), row.id.clone());
             let label = tr(if shown { "Close preview" } else { "Preview" }, cx);
             Button::new("preview").variant(Variant::Ghost).size_of(Size::Sm).label(label).on_click(move |_, _, cx| {
+                query::invalidate(&records_key(&id), cx);
                 preview.update(cx, |preview, cx| {
                     *preview = (preview.as_ref() != Some(&id)).then(|| id.clone());
                     cx.notify();
@@ -93,9 +95,22 @@ pub(super) fn rows(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     error.into_iter().chain([list.into_any_element()]).collect()
 }
 
+fn records_key(id: &str) -> String {
+    format!("archive-preview {id}")
+}
+
 /// The stored rows alone: a preview starts no process and shows no app of an archived session.
 fn archived(id: &str, window: &mut Window, cx: &mut App) -> AnyElement {
-    let conversation = others::archived_conversation(id, window, cx);
+    let of = id.to_owned();
+    let records = query::blocking(records_key(id), move |app| session_records(app.state(), app.state(), of.clone()), cx);
+    follow(&records, window, cx);
+    if let Some(error) = records.error(cx).cloned() {
+        return problem(error, cx).into_any_element();
+    }
+    let Some(records) = records.data(cx).cloned() else {
+        return waiting(tr("Loading…", cx), window, cx);
+    };
+    let conversation = others::archived_conversation(id, records, window, cx);
     let words = tr("This thread is archived and read-only. Unarchive it to continue.", cx);
     div()
         .id("archived conversation")

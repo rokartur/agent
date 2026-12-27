@@ -234,7 +234,7 @@ fn adding(adding: &Entity<Option<Adding>>, window: &mut Window, cx: &mut App) ->
     let busy = work.read(cx).busy;
     let types = {
         let (adding, base, key) = (adding.clone(), base.clone(), key.clone());
-        choose("Generator type", &kind, KINDS.map(|kind| Choice::new(kind, kind)).to_vec(), busy, move |kind, window, cx| {
+        choose("Generator type", &kind, KINDS.map(|kind| Choice::new(kind, kind)).into(), busy, move |kind, window, cx| {
             adding.update(cx, |adding, cx| {
                 *adding = Some(Adding { kind });
                 cx.notify();

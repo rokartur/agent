@@ -12,7 +12,7 @@ use std::time::Duration;
 use ade_host::background::{self as host_background, BackgroundState, Schedule, Values};
 use gpui_kit::component::input::{Escape, InputEvent};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Subscription, Task, Toggled, Window, div, px};
 
 use super::Place;
 pub use super::background_model::paused;
@@ -368,7 +368,7 @@ pub fn keep_awake_button(running: usize, window: &mut Window, cx: &mut App) -> O
         .p(px(6.))
         .text_color(rest)
         .hover(move |style| style.bg(over).text_color(over_text))
-        .aria_pressed(awake.enabled)
+        .aria_toggled(if awake.enabled { Toggled::True } else { Toggled::False })
         .when(!awake.enabled, |button| button.opacity(0.5))
         .on_hover(|over, _, cx| {
             if *over {

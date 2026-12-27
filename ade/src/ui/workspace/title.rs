@@ -14,6 +14,7 @@ use super::{Issue, Workspace, project_of};
 use crate::i18n::tr;
 use crate::look::{TITLE_HEIGHT, color, fade, look, radius, raised, shadow, text};
 use crate::prefs;
+use crate::ui::appearance::backdrop;
 use crate::ui::dock::layout::Region;
 use crate::ui::dock::view::Drag;
 use crate::ui::icons::icon;
@@ -393,8 +394,9 @@ impl Workspace {
     }
 
     /// The chat without a session: a choice of threads, or how to begin.
-    pub fn home(&self, cx: &mut Context<Self>) -> AnyElement {
-        let page = div().size_full().flex().items_center().justify_center();
+    pub fn home(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let behind = backdrop::behind(backdrop::HOME, px(0.), window, cx);
+        let page = div().relative().size_full().flex().items_center().justify_center();
         let look_ = look(cx);
         let muted = look_.text_muted;
         if !self.list.is_empty() {
@@ -426,7 +428,7 @@ impl Workspace {
             .on_click(cx.listener(|workspace, _, window, cx| workspace.start_in(String::new(), None, window, cx)));
         let title = text(div().text_color(look_.window_heading), 600, 30., 36.).child(tr("What should we work on?", cx));
         let line = text(div().mt(px(4.)).text_color(muted), 400, 14., 20.).child(tr("Add a project, or start without one.", cx));
-        page.child(div().id("home").role(gpui_kit::Role::Region).aria_label(tr("Home", cx)).flex().flex_col().items_center().child(title).child(line).child(div().flex().mt(px(24.)).gap(px(8.)).child(add).child(start))).into_any_element()
+        page.children(behind).child(div().id("home").relative().role(gpui_kit::Role::Region).aria_label(tr("Home", cx)).flex().flex_col().items_center().child(title).child(line).child(div().flex().mt(px(24.)).gap(px(8.)).child(add).child(start))).into_any_element()
     }
 
     /// What went wrong with the window, at its bottom, with a way to try again.

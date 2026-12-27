@@ -76,7 +76,7 @@ const ELEMENT: Record<string, Matcher> = {
 function matcher(name: string, args: unknown[]): ((nodes: Node[]) => Check) | null {
   switch (name) {
     case "toHaveValue":
-      return single((node) => value(node.raw.value ?? "", args[0]));
+      return single((node) => value(node.value, args[0]));
     case "toBeChecked": {
       const { checked = true } = (args[0] as { checked?: boolean }) ?? {};
       return single((node) => ({ pass: (node.checked === "true") === checked, got: node.checked ?? "no state" }));
@@ -90,12 +90,14 @@ function matcher(name: string, args: unknown[]): ((nodes: Node[]) => Check) | nu
       );
     case "toHaveId":
       return single((node) => value(node.raw.id, args[0]));
+    case "toHaveClass":
+      return single((node) => value(node.raw.data?.class ?? "", args[0]));
     case "toHaveRole":
       return single((node) => value(node.role, args[0]));
     case "toHaveAccessibleName":
       return single((node) => value(node.name || node.raw.label || "", args[0]));
     case "toHaveAccessibleDescription":
-      return single((node) => value(node.raw.description ?? "", args[0]));
+      return single((node) => value(node.description ?? "", args[0]));
     case "toBeInViewport": {
       const { ratio } = (args[0] as { ratio?: number }) ?? {};
       return single((node) => {

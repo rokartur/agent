@@ -114,6 +114,16 @@ export class Element {
     return among[among.indexOf(this) - 1] ?? null;
   }
 
+  /** What the page wrote on its root element, where the app has a look for all of it. */
+  get style() {
+    const variables = this.node.index < 0 ? this.node.shown.look?.variables : undefined;
+    if (!variables) throw new Unsupported("the app has no styles of an element: compare what it draws");
+    return strict("a style", {
+      getPropertyValue: (name: string) => variables[name] ?? "",
+      fontSize: variables["font-size"],
+    });
+  }
+
   getAttribute(name: string) {
     return this.node.attribute(name);
   }
@@ -195,6 +205,9 @@ export class Element {
 
   focus() {
     this.look.do(() => this.look.page.request("focus", { node: this.node.index }));
+  }
+  blur() {
+    this.look.do(() => this.look.page.request("blur"));
   }
   click() {
     const box = this.node.visibleBox;
@@ -294,9 +307,7 @@ export async function run(
       });
       return 0;
     },
-    getComputedStyle() {
-      throw new Unsupported("the app has no computed styles: compare what it draws");
-    },
+    getComputedStyle: (element: Element) => element.style,
     StorageEvent: class {
       constructor(readonly type: string) {}
     },

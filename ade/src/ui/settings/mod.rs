@@ -15,6 +15,7 @@ mod body;
 mod bots;
 mod catalog;
 pub mod chat;
+pub mod codex_visual;
 mod device;
 mod fields;
 pub mod forms;
@@ -22,14 +23,18 @@ mod general;
 pub mod generators;
 pub mod hosts;
 pub mod inheritance;
-pub mod keybindings;
 mod labs;
 pub mod layout;
 pub mod limits;
 mod nav;
 pub mod nav_model;
+pub mod memory;
+mod messages;
 mod others;
+#[cfg(test)]
+mod page_tests;
 pub mod policy;
+mod projects;
 pub mod routes;
 mod scopes;
 pub mod search;
@@ -404,7 +409,7 @@ impl SettingsPage {
     fn pressed(&mut self, event: &KeyDownEvent, owns_escape: bool, window: &mut Window, cx: &mut Context<Self>) {
         let keys = &event.keystroke;
         let typing = window.context_stack().iter().any(|context| context.contains("Input"));
-        let find = keys.key == "f" && keys.modifiers.secondary() && !keys.modifiers.shift && !keys.modifiers.alt;
+        let find = keys.key == "f" && keys.modifiers.secondary(cx) && !keys.modifiers.shift && !keys.modifiers.alt;
         if find || (keys.key == "/" && !keys.modifiers.modified() && !typing) {
             self.focus_search(window, cx);
             return cx.stop_propagation();
@@ -439,7 +444,7 @@ impl SettingsPage {
             .text_color(muted)
             .child(div().flex_none().child(tr("Settings", cx)))
             .child(nav::chevron(cx))
-            .child(div().min_w_0().truncate().text_color(strong).child(tr(&section.title, cx)));
+            .child(div().id("settings-breadcrumb-current").min_w_0().truncate().text_color(strong).child(tr(&section.title, cx)));
         div()
             .flex()
             .h(px(48.))

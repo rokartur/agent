@@ -901,9 +901,12 @@ impl Workspace {
     }
 
     fn save_and_quit(&mut self, cx: &mut Context<Self>) {
-        let saved = drafts::flush(cx);
         cx.spawn(async move |this, cx| {
-            let saved = saved.await;
+            // Not before this window is free: the document it edits asks about its edits in it.
+            if !cx.update(super::settings::memory::can_leave) {
+                return;
+            }
+            let saved = cx.update(drafts::flush).await;
             let _ = this.update(cx, |workspace, cx| match saved {
                 Ok(()) => ade_host::window::quit(&host::app(cx)),
                 Err(error) => {

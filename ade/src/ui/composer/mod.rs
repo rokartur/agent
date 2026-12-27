@@ -4,6 +4,7 @@
 use super::unbuilt::unbuilt;
 
 pub mod attachments;
+pub mod background;
 pub mod citations;
 pub mod history;
 pub mod layout;

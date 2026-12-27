@@ -18,7 +18,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::host;
+use crate::{host, look};
 
 /// The port to listen on.
 const PORT: &str = "ADE_E2E_LISTEN";
@@ -131,12 +131,35 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
                 focus.ok_or_else(|| String::from("it does not take the focus")).map(|focus| focus.focus(window, cx))
             }).and_then(|focused| focused).map(|()| Value::Null));
         }
+        Some("blur") => reply(in_window(&label, cx, |window, cx| {
+            window.blur(cx);
+            Value::Null
+        })),
+        Some("media") => {
+            // What the system asks for, as `emulateMedia` of a page said it: what is left out stays.
+            let mut system = cx.try_global::<look::Emulated>().copied().unwrap_or_default();
+            system.dark = request["dark"].as_bool().or(system.dark);
+            system.more_contrast = request["contrast"].as_bool().or(system.more_contrast);
+            cx.set_global(system);
+            if let Some(reduce) = request["reducedMotion"].as_bool() {
+                cx.set_reduce_motion(reduce);
+            }
+            crate::ui::appearance::refresh(cx);
+            let choice = look::look(cx).choice.clone();
+            look::choose(choice, cx);
+            reply(Ok(Value::Null));
+        }
         Some("clipboard") => {
             if let Some(text) = request["text"].as_str() {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
             }
             reply(Ok(json!(cx.read_from_clipboard().and_then(|item| item.text()))));
         }
+        // The next chooser of files answers with these.
+        Some("files") => reply(arg(&request, "paths").map(|paths| {
+            cx.set_global(host::Chosen(Some(paths)));
+            Value::Null
+        })),
         Some("storage") => {
             let key = request["key"].as_str().unwrap_or_default();
             match &request["value"] {
@@ -255,7 +278,8 @@ fn tree(window: &Window, cx: &App) -> Value {
         })
         .collect();
     let size = window.viewport_size();
-    json!({ "size": [f32::from(size.width), f32::from(size.height)], "title": window.window_title(), "active": window.is_window_active(), "scale": window.scale_factor() * crate::look::look(cx).zoom, "nodes": nodes })
+    let (marks, variables) = crate::ui::appearance::told(cx);
+    json!({ "size": [f32::from(size.width), f32::from(size.height)], "title": window.window_title(), "active": window.is_window_active(), "scale": window.scale_factor() * look::look(cx).zoom, "look": { "attributes": marks, "variables": variables }, "nodes": nodes })
 }
 
 /// An argument of a command by the name the page gave it; one left out is `null`.

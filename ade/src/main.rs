@@ -35,10 +35,7 @@ use crate::ui::workspace::Workspace;
 fn main() {
     let started = Instant::now();
     #[cfg(target_os = "macos")]
-    {
-        ade_core::terminal::prepare_pty();
-        antialias();
-    }
+    ade_core::terminal::prepare_pty();
     let args: Vec<String> = std::env::args().collect();
     if let Some(code) = ade_host::command(&args) {
         exit(code);
@@ -50,6 +47,10 @@ fn main() {
         unsafe { std::env::set_var("HOME", home.path()) };
     }
     let root = ade_host::root();
+    #[cfg(target_os = "macos")]
+    if ui::appearance::smooths(&root) {
+        antialias();
+    }
     let store = match ade_host::prepare(&root, &args, bench) {
         Ok(store) => Ok(store),
         Err(Refused::Elsewhere) => return,
@@ -76,6 +77,7 @@ fn main() {
         a11y::follow_reduced_motion(cx);
         storage::install((!bench).then_some(root.as_path()), cx);
         prefs::install(cx);
+        ui::appearance::install(cx);
         query::install(cx);
         ui::kit::install(cx);
         host::install(host.clone(), requests, cx);
@@ -144,9 +146,11 @@ fn start(host: &shell::AppHandle, root: &std::path::Path, store: Store, args: &[
     i18n::install(language, cx);
     i18n::tell_host(cx);
     live::install(cx);
+    ui::settings::install(cx);
+    ui::appearance::follow(cx);
+    ui::settings::memory::bind(cx);
     #[cfg(feature = "driver")]
     e2e::listen(cx);
-    ui::settings::install(cx);
     host::set_menu(cx);
     // The login item starts Agent for its work alone; the Dock or a second launch shows the window.
     open_main(!args.iter().any(|arg| arg == ade_host::background::stay::FLAG), cx);
@@ -186,7 +190,7 @@ fn open_main(show: bool, cx: &mut App) {
     }
     let options = WindowOptions { show, focus: show, ..window_options(cx) };
     gpui_kit::open_window(options, cx, |window, cx| {
-        look::install(look::Choice::default(), window, cx);
+        look::install(ui::appearance::choice(cx), window, cx);
         host::opened("main", window, cx);
         cx.new(|cx| Workspace::new(window, cx))
     })
