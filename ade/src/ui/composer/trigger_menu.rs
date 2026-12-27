@@ -25,6 +25,7 @@ use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
+use crate::ui::bots::bots_to_ask;
 use crate::ui::data;
 use crate::ui::icons::icon;
 use crate::ui::kit::overlay::{Align, Initial, Side};
@@ -51,6 +52,8 @@ pub struct Offer {
     /// Whether the `/` menu lists the skills too.
     pub show_skills: bool,
     pub hidden_skills: Vec<String>,
+    /// A session that leaves no trace asks no bots.
+    pub traceless: bool,
     /// Another menu has the field, as `/workspace add` has for its folders, or it takes no text now.
     pub suspended: bool,
 }
@@ -316,7 +319,9 @@ impl TriggerMenu {
         let sessions = sessions.map(|session| Named { id: session.id.clone(), label: session.title.clone(), more: session.project.clone() }).collect();
         let projects = data::projects(cx).data(cx).cloned();
         let projects = projects.iter().flat_map(|list| list.iter()).map(|project| Named { id: project.path.clone(), label: project.name.clone(), more: String::new() }).collect();
-        MentionSources { files, side_chats, sessions, projects, models: models::mentions(&self.offer.config, &self.offer.agent), environments, bots: Vec::new() }
+        let bots = bots_to_ask(&self.session, self.offer.traceless, cx).bots;
+        let bots = bots.into_iter().map(|bot| Named { id: bot.id, label: bot.name, more: bot.role }).collect();
+        MentionSources { files, side_chats, sessions, projects, models: models::mentions(&self.offer.config, &self.offer.agent), environments, bots }
     }
 
     fn list(&self, trigger: &Trigger, value: &str, cx: &mut Context<Self>) -> Shown {

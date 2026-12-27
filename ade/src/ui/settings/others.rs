@@ -40,6 +40,7 @@ pub(super) fn page(place: &Place, window: &mut Window, cx: &mut App) -> AnyEleme
             let manage = move |window: &mut Window, cx: &mut App| scroll_to_top(list.bounds(), window, cx);
             both(clients, window.use_keyed_state("external mcp", cx, |window, cx| ExternalMcpSettings::new(manage, window, cx)))
         }
+        "voice" => crate::ui::voice::settings_page(place.chat_project.as_deref(), window, cx),
         section => wait(section, cx),
     }
 }

@@ -185,6 +185,12 @@ struct Sidebars(HashMap<WindowId, WeakEntity<Sidebar>>);
 
 impl Global for Sidebars {}
 
+/// The thread below `id` in the list of the window, for a message sent with "and go to the next".
+pub fn next_after(id: &str, window: &Window, cx: &App) -> Option<String> {
+    let sidebar = cx.try_global::<Sidebars>()?.0.get(&window.window_handle().window_id())?.upgrade()?;
+    sidebar.read(cx).after(id, cx)
+}
+
 const REPOSITORIES: &str = "sidebar-repositories";
 const GENERATORS: &str = "text-generators";
 const HIDDEN: &str = "projects/hidden";

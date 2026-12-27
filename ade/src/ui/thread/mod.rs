@@ -33,7 +33,7 @@ mod now;
 pub mod permission;
 pub mod plugins;
 mod prompt_link;
-mod prose;
+pub mod prose;
 mod rail;
 pub mod reply;
 mod rewind;

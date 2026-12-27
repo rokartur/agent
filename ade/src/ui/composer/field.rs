@@ -198,9 +198,8 @@ impl Field {
 
     /// Says what the composer knows now.
     pub fn around(&mut self, around: Around, window: &mut Window, cx: &mut Context<Field>) {
-        // The words of a suggestion are painted in its place.
-        let ghost = around.suggestion.is_some() && around.files.is_empty() && !around.working && !around.editing && !around.request;
-        let placeholder = if ghost { SharedString::default() } else { around.placeholder.clone().unwrap_or_else(|| tr(PLACEHOLDER, cx)) };
+        let ghost = around.files.is_empty() && !around.working && !around.editing && !around.request;
+        let placeholder = around.suggestion.clone().filter(|_| ghost).or_else(|| around.placeholder.clone()).unwrap_or_else(|| tr(PLACEHOLDER, cx));
         self.state.update(cx, |state, cx| state.set_placeholder(placeholder, window, cx));
         self.around = around;
         self.draw(cx);
@@ -769,7 +768,7 @@ impl Render for Field {
             .p(PAD)
             .on_paste(move |item, window, cx| field.update(cx, |field, cx| field.pasted(item, window, cx)).unwrap_or(false));
         let suggestion = ghost.clone().map(|ghost| {
-            let words: Vec<AnyElement> = ghost.split_inclusive(' ').map(|word| div().child(SharedString::from(word.to_string())).into_any_element()).collect();
+            let words: Vec<SharedString> = ghost.split_inclusive(' ').map(|word| word.to_string().into()).collect();
             let key = text(div(), 500, 11., 18.)
                 .px(px(5.))
                 .border_1()
@@ -796,7 +795,9 @@ impl Render for Field {
                 })
                 .on_click(cx.listener(move |this, _, window, cx| this.accept(ghost.clone(), window, cx)))
                 .child(key);
-            div().absolute().inset_0().overflow_hidden().p(PAD).flex().flex_wrap().content_start().text_color(look.text_muted).children(words).child(take)
+            // The field shows the words as its placeholder: here they only push the key to their end.
+            let words = words.into_iter().map(|word| div().opacity(0.).child(word));
+            div().absolute().inset_0().overflow_hidden().p(PAD).flex().flex_wrap().content_start().children(words).child(take)
         });
         let empty = value.is_empty();
         let context = {
@@ -845,7 +846,6 @@ impl Render for Field {
                 }),
             )
             .child(grounds.absolute().size_full())
-            // The words of the suggestion are painted over the field, so that the key can follow them.
             .child(div().w_full().max_h(MOST).overflow_hidden().child(area))
             .child(strokes.absolute().size_full())
             .child(wheel.absolute().size_full())

@@ -8,7 +8,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, SharedString, Subscription, Window};
 use serde_json::json;
 
-use super::generator_choice;
 use super::parts::{alert, ask_again, button, choose, heading, section, small, status};
 use crate::host;
 use crate::i18n::tr;
@@ -16,6 +15,7 @@ use crate::query::{self, Held};
 use crate::storage;
 use crate::ui::kit::input::Input;
 use crate::ui::kit::switch::Switch;
+use crate::ui::settings::generators;
 use crate::ui::voice::prefs::{self, DEFAULT_CLEANUP};
 use crate::ui::voice::settings_model::Choice;
 
@@ -156,7 +156,7 @@ impl Render for Cleanup {
             .child(button("find", tr("Find local Ollama models", cx)).w_full().disabled(finding).on_click(cx.listener(|this, _, _, cx| this.find(cx))))
             .children(unfound.map(|error| alert("unfound", error, cx)))
             .children(found.as_ref().is_some_and(|found| found.is_empty()).then(|| status("none", tr("No local GGUF models found.", cx))))
-            .children(generator_choice(window, cx))
+            .children(generators::choice(generators::Task::Voice, window, cx))
             .child(choose("model", tr("Cleanup model", cx), if model.is_empty() { "off".to_string() } else { model.clone() }, choices, |value, _, cx| {
                 let model = if value == "off" { String::new() } else { value.to_string() };
                 prefs::change(|prefs| prefs.cleanup_model = Some(model), cx);
