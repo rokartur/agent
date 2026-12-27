@@ -106,14 +106,12 @@ impl Strip {
     /// The part that scrolls, for the options and the pill in it; `list` is the row itself.
     pub fn view(&self, id: &ElementId, list: Div) -> Stateful<Div> {
         let (scroll, seen) = (self.scroll.clone(), self.scroll.bounds().size.width);
-        div()
-            .id(part(id, "view"))
+        super::sideways::keeps(div().id(part(id, "view")), &self.scroll)
             .relative()
             .min_w_0()
             .rounded(radius::PANEL)
             .overflow_x_scroll()
             .restrict_scroll_to_axis()
-            .track_scroll(&self.scroll)
             // The engine scrolls to the end of this child, and not of what goes past it in turn.
             .child(list.flex_none().w(self.whole))
             // What is in sight follows from the width, which the first drawing has yet to find.

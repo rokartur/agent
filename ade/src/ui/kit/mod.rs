@@ -38,6 +38,7 @@ pub mod selectable;
 pub mod skeleton;
 #[cfg(test)]
 mod small_controls_tests;
+pub mod sideways;
 pub mod split_bar;
 pub mod streaming;
 mod strip;

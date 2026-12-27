@@ -446,13 +446,13 @@ impl RenderOnce for ScrollArea {
         area.style().allow_concurrent_scroll = Some(true);
         area.style().restrict_scroll_to_axis = Some(!axis.is_both() && (kind == Kind::System || axis.has_vertical()));
         root.child(
-            area.track_focus(&focus.tab_stop(stop))
+            super::sideways::keeps(area, &handle)
+                .track_focus(&focus.tab_stop(stop))
                 .when_some(name, |area, name| area.role(role).aria_label(name))
                 .when_some(cells, |area, (rows, columns)| area.aria_row_count(rows).aria_column_count(columns))
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
-                .track_scroll(&handle)
                 .when(axis.has_vertical(), |area| area.overflow_y_scroll())
                 .when(axis.has_horizontal(), |area| area.overflow_x_scroll())
                 .on_key_down(move |event, window, cx| {

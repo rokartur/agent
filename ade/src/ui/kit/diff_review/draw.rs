@@ -29,7 +29,7 @@ use crate::ui::kit::scroll_area::{Kind, ScrollArea, Scrollbars};
 use crate::ui::kit::selectable::selectable;
 use crate::ui::kit::text_shimmer::TextShimmer;
 use crate::ui::kit::tooltip::{Tooltip, tip};
-use crate::ui::kit::{focus_ring, focus_visible, motion, tabular};
+use crate::ui::kit::{focus_ring, focus_visible, motion, sideways, tabular};
 
 pub const LINE: Pixels = px(24.);
 /// Of a file's header and of a change's.
@@ -553,7 +553,7 @@ impl DiffReview {
             if edge {
                 ScrollArea::plain("scroll", ScrollbarAxis::Horizontal).wide().track_scroll(scroll).child(row).into_any_element()
             } else {
-                let mut area = div().id("scroll").flex().overflow_x_scroll().track_scroll(scroll).child(row);
+                let mut area = sideways::keeps(div().id("scroll"), scroll).flex().overflow_x_scroll().child(row);
                 area.style().restrict_scroll_to_axis = Some(true);
                 area.into_any_element()
             }

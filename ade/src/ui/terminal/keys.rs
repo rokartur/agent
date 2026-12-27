@@ -116,7 +116,8 @@ impl Keys {
         let Some((key, unshifted)) = key_of(&keystroke.key) else { return (None, Vec::new()) };
         // Windows reports AltGr (the right Alt) as Ctrl+Alt: AltGr+A types `ą` on the Polish layout.
         let alt_gr = modifiers.control && modifiers.alt;
-        let text = keystroke.key_char.clone().filter(|text| !modifiers.control || (alt_gr && *text != keystroke.key));
+        // Enter and Tab type no text of their own: with one, Shift would count as spent on it.
+        let text = keystroke.key_char.clone().filter(|text| !text.contains(char::is_control) && (!modifiers.control || (alt_gr && *text != keystroke.key)));
         let mods = if alt_gr && text.is_some() { Modifiers { control: false, alt: false, ..modifiers } } else { modifiers };
         let mut consumed = key::Mods::empty();
         if text.is_some() && modifiers.shift {
@@ -280,6 +281,7 @@ mod tests {
         assert_eq!(typed(&mut keys, &vt, "alt-enter", None), Typed::Send(b"\x1b\r".into()));
         vt.vt_write(b"\x1b[?1h\x1b[>1u");
         assert_eq!(typed(&mut keys, &vt, "shift-enter", None), Typed::Send(b"\x1b[13;2u".into()));
+        assert_eq!(typed(&mut keys, &vt, "shift-enter", Some("\n")), Typed::Send(b"\x1b[13;2u".into()));
         assert_eq!(typed(&mut keys, &vt, "ctrl-i", None), Typed::Send(b"\x1b[105;5u".into()));
     }
 

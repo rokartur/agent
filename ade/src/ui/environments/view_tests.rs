@@ -149,6 +149,7 @@ fn a_message_that_waits_cancels_a_move_the_agent_suggested(cx: &mut TestAppConte
     use crate::ui::composer::attachments::Attachment;
     use crate::ui::composer::queue::{Entry, queue_of};
     crate::host::tests::host(cx, |_| {});
+    cx.update(crate::live::install);
     let (window, _) = open(cx, |window, cx| super::handoff_view::MoveProposal::offered("orchard", window, cx));
     see(window, cx, |window, _| assert!(shows(window, "choose")));
     cx.update(|cx| {
