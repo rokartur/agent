@@ -317,7 +317,7 @@ impl Details {
             // The machine's row has the button while it shows.
             Item::OpenIn if visible.contains(&Item::Environment) => None,
             Item::OpenIn => self.open_in(info, remote, false, window, cx),
-            Item::Workspace => (!remote && (!info.pristine || info.cwd != info.project && info.branch.is_none())).then(|| projects::workspace_controls(info, window, cx)),
+            Item::Workspace => (!remote && (!info.pristine || info.cwd != info.project && info.branch.is_none())).then(|| projects::actions::details_row(info, window, cx)).flatten(),
             Item::Scripts if remote => None,
             Item::Scripts => Some(self.scripts(info, cx)),
             Item::Branch => {

@@ -224,6 +224,10 @@ impl Thread {
             }),
             cx.observe_in(&sessions, window, |this, _, window, cx| this.follow(window, cx)),
             cx.observe(&shown, |_, _, cx| cx.notify()),
+            cx.observe(&*crate::ui::projects::toasts::clones(cx), |this, _, cx| {
+                this.tell(cx);
+                cx.notify();
+            }),
             cx.subscribe_in(&transcript, window, |this, _, act, window, cx| this.act(act.clone(), window, cx)),
             cx.subscribe_in(&ground, window, |this, _, told: &Told, window, cx| this.told(told.clone(), window, cx)),
             cx.observe_window_activation(window, |this, window, cx| {

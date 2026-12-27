@@ -8,6 +8,9 @@ use ade_host::window::SessionInfo;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, App, Pixels, SharedString, Window};
 
+use crate::ui::automations::{model, session_workflows};
+use crate::ui::projects::{job::Progress, toasts};
+
 /// A clone of the project that has not finished: what it says, and what can be done about it (`cloneBannerFor`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clone {
@@ -24,13 +27,27 @@ pub struct Clone {
 }
 
 /// Projects: the clone of `project` when it is not done.
-pub fn clone(_project: &str, _: &mut App) -> Option<Clone> {
-    None
+pub fn clone(project: &str, cx: &mut App) -> Option<Clone> {
+    let clones = toasts::clones(cx);
+    let clone = clones.data(cx)?.iter().find(|clone| clone.path == project)?;
+    let banner = toasts::banner(clone)?;
+    let running = banner.tone == toasts::Tone::Progress;
+    Some(Clone {
+        path: clone.path.clone(),
+        started_at: clone.started_at,
+        title: banner.title.into(),
+        description: banner.description.into(),
+        failed: banner.tone == toasts::Tone::Error,
+        running,
+        cancels: banner.cancels,
+        reason: (!running).then(|| "Repository not cloned".into()),
+    })
 }
 
 /// Projects: how far the worktree of a new session is (`WorktreeProgress`).
-pub fn worktree_progress(_session: &str, _: &mut Window, _: &mut App) -> Option<AnyElement> {
-    None
+pub fn worktree_progress(session: &str, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let progress = window.use_keyed_state(SharedString::from(format!("worktree progress {session}")), cx, |_, cx| Progress::new(session.into(), cx));
+    Some(progress.into_any_element())
 }
 
 /// Computers: the offer to go on with the session on another computer (`MoveProposal`).
@@ -133,8 +150,8 @@ pub fn changes(_session: &str, _: &mut Window, _: &mut App) -> Option<AnyView> {
 }
 
 /// Projects: "Other repositories", for a session that can take in more of them.
-pub fn repositories(_session: &SessionInfo, _: &mut Window, _: &mut App) -> Option<AnyElement> {
-    None
+pub fn repositories(session: &SessionInfo, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    crate::ui::projects::actions::repositories_row(session, window, cx)
 }
 
 /// Whose color the bar of a usage row has.
@@ -197,13 +214,13 @@ pub fn provider_mark(_provider: &str, _size: f32, _: &App) -> Option<AnyElement>
 }
 
 /// Automations: when a task runs, "Every 2 hours" (`describeTrigger`).
-pub fn trigger(_trigger: &Trigger) -> Option<String> {
-    None
+pub fn trigger(trigger: &Trigger) -> Option<String> {
+    Some(model::describe_trigger(trigger))
 }
 
 /// Automations: "in 5 min" (`relativeTime`).
-pub fn relative_time(_at: u64, _now: u64) -> Option<String> {
-    None
+pub fn relative_time(at: u64, now: u64) -> Option<String> {
+    Some(model::relative_time(at, now))
 }
 
 /// Sidebar: the mark of a session's state (`StatusGlyph`).
@@ -211,10 +228,9 @@ pub fn status_glyph(_status: ade_core::sidebar::Status, _: &App) -> Option<AnyEl
     None
 }
 
-/// Projects: the live workflows of a session, in a dialog of their own (`SessionWorkflowsPanel`). Without it the answer
-/// shows as its text and choices.
-pub fn workflows(_desk: &super::reply::Desk, _panel: &super::reply::Panel, _: &mut Window, _: &mut App) -> Option<crate::ui::kit::dialog::Handle> {
-    None
+/// Projects: the live workflows of a session, in a dialog of their own (`SessionWorkflowsPanel`).
+pub fn workflows(desk: &super::reply::Desk, panel: &super::reply::Panel, window: &mut Window, cx: &mut App) -> Option<crate::ui::kit::dialog::Handle> {
+    Some(session_workflows::open(desk.session.to_string(), panel.reply.clone(), panel.first.as_deref(), window, cx))
 }
 
 /// Usage: the accounts of a session's agent, in a dialog of their own (`SessionAccounts`).

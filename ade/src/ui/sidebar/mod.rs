@@ -15,7 +15,7 @@ mod identity;
 mod layout;
 mod layout_editor;
 mod list;
-mod marks;
+pub mod marks;
 mod menu;
 mod menus;
 mod model;
