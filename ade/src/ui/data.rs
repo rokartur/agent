@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use ade_core::sidebar::View;
 use ade_host::projects::projects as project_entries;
@@ -59,7 +60,7 @@ pub fn views(cx: &mut App) -> Held<views::ViewsState> {
 
 pub fn actions(project: &str, cx: &mut App) -> Held<ActionsView> {
     let of = project.to_string();
-    query::query(format!("{ACTIONS}{project}"), move |app| ade_host::worktrees::worktree_actions(app, of.clone()), cx)
+    query::query(format!("{ACTIONS}{project}"), move |app| ade_host::worktrees::worktree_actions(app, of.clone()), cx).fresh_for(Duration::from_secs(10), cx)
 }
 
 /// Whether the session's folder is on this computer and belongs to a project: scripts, worktrees and Git work there.

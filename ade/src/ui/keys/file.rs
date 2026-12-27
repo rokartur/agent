@@ -23,7 +23,7 @@ fn read(app: &AppHandle) -> KeyFile {
 /// keybindings.json, read once and again after every change the host tells of.
 pub fn held(cx: &mut App) -> query::Held<KeyFile> {
     query::refresh_on("keybindings-changed", KEY, cx);
-    query::blocking(KEY, |app| Ok(read(&app)), cx)
+    query::blocking(KEY, |app| Ok(read(&app)), cx).fresh_for(query::ALWAYS, cx)
 }
 
 /// Where the file is, once it was read.

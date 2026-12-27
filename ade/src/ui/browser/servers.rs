@@ -51,7 +51,7 @@ impl Servers {
                 async move { browser_servers(app.state(), id).await }
             },
             cx,
-        );
+        ).fresh_for(Duration::from_secs(5), cx);
         let changes = query::watch(&held, cx);
         let again = cx.spawn(async move |_, cx| {
             loop {

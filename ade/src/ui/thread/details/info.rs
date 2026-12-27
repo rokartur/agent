@@ -88,7 +88,7 @@ impl Servers {
                 async move { browser_servers(app.state(), id).await }
             },
             cx,
-        );
+        ).fresh_for(Duration::from_secs(5), cx);
         let watched = query::watch(&held, cx);
         let poll = poll(&held, Duration::from_secs(5), cx);
         Servers { session: session.into(), held, picked: None, shown: SERVERS_SHOWN, stopping: false, issue: None, lists, _poll: poll, _watched: watched }
@@ -366,7 +366,7 @@ fn concerns(task: &Automation, session: &str, project: &str) -> bool {
 impl Automations {
     pub fn new(session: &str, project: &str, lists: Lists, cx: &mut Context<Automations>) -> Automations {
         query::refresh_on("automations", AUTOMATIONS, cx);
-        let held = query::query(format!("{AUTOMATIONS}view"), ade_host::automations::automations_view, cx);
+        let held = query::query(format!("{AUTOMATIONS}view"), ade_host::automations::automations_view, cx).fresh_for(Duration::from_secs(10), cx);
         let watched = query::watch(&held, cx);
         let poll = poll(&held, Duration::from_secs(30), cx);
         Automations { session: session.into(), project: project.into(), held, changing: false, lists, _poll: poll, _watched: watched }
@@ -533,7 +533,7 @@ pub struct Load {
 
 impl Load {
     pub fn new(cx: &mut Context<Load>) -> Load {
-        let held = query::query("thread-machine-load", |_| thread_machine_load(), cx);
+        let held = query::query("thread-machine-load", |_| thread_machine_load(), cx).fresh_for(Duration::from_secs(5), cx);
         let pressure = pressure::local(cx);
         let watched = [query::watch(&held, cx), cx.observe(&pressure, |_, _, cx| cx.notify())];
         let poll = poll(&held, Duration::from_secs(5), cx);

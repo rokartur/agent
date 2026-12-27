@@ -69,7 +69,7 @@ pub fn level_meter(levels: &[f32], cx: &App) -> AnyElement {
 
 /// Whether voice input can run at all on this device.
 pub fn available(cx: &mut App) -> Held<bool> {
-    query::blocking(AVAILABLE, |app| Ok(ade_host::speech::dictation_available(app.clone(), app.state())), cx)
+    query::blocking(AVAILABLE, |app| Ok(ade_host::speech::dictation_available(app.clone(), app.state())), cx).fresh_for(Duration::from_secs(10), cx)
 }
 
 pub fn status(cx: &mut App) -> Held<VoiceStatus> {

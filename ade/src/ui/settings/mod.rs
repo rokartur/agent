@@ -47,6 +47,7 @@ mod threads;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
+use std::time::Duration;
 
 use ade_host::linked_hosts::LinkedHostsView;
 use ade_host::settings::{SettingField, SettingsView, reset_project_overrides, set_setting, set_setting_text, settings_view};
@@ -314,7 +315,7 @@ impl SettingsPage {
                 let of = of.clone();
                 async move { ade_host::tool_settings::tool_settings_view(of).await.map(|view| view.mcp.errors.len()) }
             };
-            let held = query::query(format!("tool-settings/errors/{}", project.as_deref().unwrap_or_default()), ask, cx);
+            let held = query::query(format!("tool-settings/errors/{}", project.as_deref().unwrap_or_default()), ask, cx).fresh_for(Duration::from_secs(30), cx);
             let watch = query::watch(&held, cx);
             self.mcp = Some((project, held, watch));
         }
