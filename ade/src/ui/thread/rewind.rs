@@ -172,7 +172,9 @@ pub fn ask(
     window: &mut Window,
     cx: &mut App,
 ) -> Handle {
-    let (restore, stop, prompt): (Rc<dyn Fn(RewindScope, &mut Window, &mut App)>, Rc<dyn Fn(&mut Window, &mut App)>, SharedString) = (Rc::new(restore), Rc::new(stop), prompt.into());
+    let restore: Rc<dyn Fn(RewindScope, &mut Window, &mut App)> = Rc::new(restore);
+    let stop: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(stop);
+    let prompt: SharedString = prompt.into();
     let (shown, stops) = (progress.clone(), stop.clone());
     // The dialog is drawn by its window's root, which does not know of it.
     cx.observe(&progress, |_, cx| cx.refresh_windows()).detach();
