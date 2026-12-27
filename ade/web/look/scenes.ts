@@ -101,6 +101,19 @@ const at = (...gpui: string[]): Scene => ({
   },
 });
 
+/** The sidebar over `seed` after these buttons are clicked by name, and `after` them the same pointer steps in both. */
+const clicked = (seed: Scene["seed"], names: string[], ...after: string[]): Scene => ({
+  seed,
+  gpui: [...names.flatMap((name) => [`click label:"${name}"`, "wait 400"]), ...after],
+  web: async (page) => {
+    for (const name of names) {
+      await page.getByRole("button", { name, exact: true }).first().click();
+      await page.waitForTimeout(400);
+    }
+    await at(...after).web!(page);
+  },
+});
+
 /** Threads in every state a row has, in three projects and a group, and the device's `prefs`. */
 const bar =
   (prefs: Record<string, unknown> = {}, more: object[] = []) =>
@@ -148,6 +161,10 @@ export const SCENES: Record<string, Scene> = {
   narrow: { ...at(), size: [640, 700] },
   sheet: { ...at(), size: [900, 700] },
   bar: { ...at(), seed: bar() },
+  bar_attention: clicked(bar(), ["Sort by attention"]),
+  bar_scope: clicked(bar(), ["Project scope"]),
+  bar_bell: clicked(bar(), ["Notifications, 2 waiting"]),
+  bar_group: clicked(bar(), ["Sort by attention", "Group actions for Launch"]),
   bar_boring: { ...at(), seed: bar({ boringSidebarEnabled: true, boringSidebarMultilineRows: true, sidebarThreadGroupTint: true }) },
   bar_spaces: {
     ...at(),
