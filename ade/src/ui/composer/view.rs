@@ -4,8 +4,8 @@
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
-use std::time::Instant;
 use std::time::Duration;
+use std::time::Instant;
 
 use ade_core::event::{Command, ConfigOption};
 use ade_host::branches::Relations;
@@ -675,14 +675,17 @@ impl Composer {
         let links = value.contains("://session/") || value.contains("://threads/");
         if mentions && self.lists.files.is_none() {
             let of = id.clone();
-            self.lists.files = Some(query::query(
-                format!("composer/{id}/files"),
-                move |app| {
-                    let of = of.clone();
-                    async move { ade_host::thread::session_files(app.state(), of).await }
-                },
-                cx,
-            ).fresh_for(Duration::from_secs(60), cx));
+            self.lists.files = Some(
+                query::query(
+                    format!("composer/{id}/files"),
+                    move |app| {
+                        let of = of.clone();
+                        async move { ade_host::thread::session_files(app.state(), of).await }
+                    },
+                    cx,
+                )
+                .fresh_for(Duration::from_secs(60), cx),
+            );
             self.lists.machines = Some(query::blocking("composer/machines", |app| ade_host::environments::environments_view(app.state(), app.state()), cx).fresh_for(Duration::from_secs(30), cx));
         }
         if (mentions || links) && self.lists.relations.is_none() {
