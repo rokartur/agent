@@ -633,7 +633,7 @@ export class Locator extends Queries {
   }
 
   async innerText(options: Timeout = {}) {
-    return (await this.ready(options, () => null)).spaced;
+    return (await this.ready(options, () => null)).inner;
   }
 
   async allTextContents() {
@@ -641,7 +641,7 @@ export class Locator extends Queries {
   }
 
   async allInnerTexts() {
-    return (await this.nodes()).map((node) => node.spaced);
+    return (await this.nodes()).map((node) => node.inner);
   }
 
   async inputValue(options: Timeout = {}) {

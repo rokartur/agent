@@ -101,6 +101,11 @@ export class Node {
     );
   }
 
+  /** What `innerText` was: a `pre` keeps its lines and tabs. */
+  get inner(): string {
+    return this.raw.data?.tag === "pre" ? this.texts.join("") : this.spaced;
+  }
+
   private leaves(): Node[] {
     if (this.raw.text !== undefined) return [this];
     return this.children.flatMap((child) => (child.raw.data?.again === undefined ? child.leaves() : []));
