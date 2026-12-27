@@ -33,8 +33,11 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
   its others, as an `!important` rule is (`gpui-fast/src/fast/decoration.rs`, `src/style.rs`, `src/elements/div.rs`);
 - `TextSystem::set_thickens_glyphs` turns the smoothing that thickens glyphs on macOS on and off while the app runs
   (`gpui-fast-apple/src/fast/text_system.rs`, `src/text_system.rs`);
+- the font feature `kern` 0 turns kerning off, which Core Text does only for an attribute of the text
+  (`gpui-fast-apple/src/text_system.rs`);
+- a text's line height is not rounded to a whole pixel (`gpui-fast/src/style.rs`);
 - a line of text ends where Blink ends it, not after a path's slash (`gpui-fast/src/text_system/line_breaks.rs`,
-  `line_wrapper.rs`);
+  `line_wrapper.rs`), and in centered text the blank it ends with hangs outside (`line.rs`);
 - `Window::set_interface_scale` draws a window's interface larger or smaller than the platform's pixels, as a browser
   zooms a page; places and events are turned over where they pass between the two (`gpui-fast/src/fast/scaled.rs`,
   `src/fast/misc/reentrant_window.rs`, `src/window.rs`, `src/platform.rs`, `src/fast/beyond_window`);

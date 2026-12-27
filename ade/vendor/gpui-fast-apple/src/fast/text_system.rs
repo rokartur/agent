@@ -107,6 +107,22 @@ mod tests {
         assert_eq!(shape(24.), larger);
     }
 
+    /// Agent's addition: with the feature `kern` off every letter is as wide as alone.
+    #[test]
+    fn letters_are_not_kerned_once_asked_not_to() {
+        let fonts = AppleTextSystem::new();
+        let mut plain = font("Helvetica");
+        let width = |font| {
+            let font_id = fonts.font_id(&font).unwrap();
+            fonts.layout_line("AVAWAY", px(100.), &[FontRun { font_id, len: 6 }]).width
+        };
+        let kerned = width(plain.clone());
+        plain.features = gpui::FontFeatures::new([(gpui::FontFeatureTag::new(*b"kern").unwrap(), 0)]);
+        // 0.667 em each, and 0.944 of the W.
+        let own = px(100. * (5. * 0.667 + 0.944));
+        assert!((width(plain) - own).abs() < px(0.5) && kerned < own - px(10.), "{kerned:?} {own:?}");
+    }
+
     /// Agent's addition: glyphs thicken or keep their weight from one frame to the next, light and dark ones.
     #[cfg(target_os = "macos")]
     #[test]

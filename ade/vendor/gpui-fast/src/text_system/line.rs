@@ -145,6 +145,7 @@ impl ShapedLine {
     ) -> Result<()> {
         paint_line(
             origin,
+            &self.text,
             &self.layout,
             line_height,
             align,
@@ -173,6 +174,7 @@ impl ShapedLine {
         }
         paint_line_background(
             origin,
+            &self.text,
             &self.layout,
             line_height,
             align,
@@ -401,6 +403,7 @@ impl LineLayout {
     ) -> Result<()> {
         paint_line(
             origin,
+            "",
             self,
             line_height,
             align,
@@ -432,6 +435,7 @@ impl LineLayout {
         }
         paint_line_background(
             origin,
+            "",
             self,
             line_height,
             align,
@@ -477,6 +481,7 @@ impl WrappedLine {
 
         paint_line(
             origin,
+            &self.text,
             &self.layout.unwrapped_layout,
             line_height,
             align,
@@ -520,6 +525,7 @@ impl WrappedLine {
         }
         paint_line_background(
             origin,
+            &self.text,
             &self.layout.unwrapped_layout,
             line_height,
             align,
@@ -535,6 +541,7 @@ impl WrappedLine {
 
 fn paint_line(
     origin: Point<Pixels>,
+    text: &str,
     layout: &LineLayout,
     line_height: Pixels,
     align: TextAlign,
@@ -583,6 +590,7 @@ fn paint_line(
                 align_width.unwrap_or(layout.width),
                 px(0.0),
                 &align,
+                text,
                 layout,
                 wraps.peek(),
             ),
@@ -609,6 +617,7 @@ fn paint_line(
                         align_width.unwrap_or(layout.width),
                         glyph.position.x,
                         &align,
+                        text,
                         layout,
                         wraps.peek(),
                     );
@@ -798,6 +807,7 @@ fn paint_line(
             align_width.unwrap_or(layout.width),
             last_line_start,
             &align,
+            text,
             layout,
             None,
         ) + (layout.width - last_line_start);
@@ -897,6 +907,7 @@ fn has_background(decoration_runs: &[DecorationRun]) -> bool {
 
 pub(super) fn paint_line_background(
     origin: Point<Pixels>,
+    text: &str,
     layout: &LineLayout,
     line_height: Pixels,
     align: TextAlign,
@@ -927,6 +938,7 @@ pub(super) fn paint_line_background(
                 align_width.unwrap_or(layout.width),
                 px(0.0),
                 &align,
+                text,
                 layout,
                 wraps.peek(),
             ),
@@ -973,6 +985,7 @@ pub(super) fn paint_line_background(
                         align_width.unwrap_or(layout.width),
                         glyph.position.x,
                         &align,
+                        text,
                         layout,
                         wraps.peek(),
                     );
@@ -1058,11 +1071,24 @@ fn aligned_origin_x(
     align_width: Pixels,
     last_glyph_x: Pixels,
     align: &TextAlign,
+    text: &str,
     layout: &LineLayout,
     wrap_boundary: Option<&&WrapBoundary>,
 ) -> Pixels {
     let end_of_line = if let Some(WrapBoundary { run_ix, glyph_ix }) = wrap_boundary {
-        layout.runs[*run_ix].glyphs[*glyph_ix].position.x
+        // Agent's change: the blanks a line was wrapped at hang past its end, as in a browser, and move nothing.
+        let mut before = layout.runs[..=*run_ix].iter().enumerate().rev().flat_map(|(ix, run)| {
+            let end = if ix == *run_ix { *glyph_ix } else { run.glyphs.len() };
+            run.glyphs[..end].iter().rev()
+        });
+        let mut end = layout.runs[*run_ix].glyphs[*glyph_ix].position.x;
+        while *align != TextAlign::Left
+            && let Some(glyph) = before.next()
+            && text.as_bytes().get(glyph.index) == Some(&b' ')
+        {
+            end = glyph.position.x;
+        }
+        end
     } else {
         layout.width
     };
@@ -1398,6 +1424,7 @@ mod tests {
                 let mut strokes = Vec::new();
                 paint_line(
                     origin,
+                    "",
                     &wrapped.unwrapped_layout,
                     line_height,
                     TextAlign::Left,
@@ -1492,6 +1519,16 @@ mod tests {
                 (TextAlign::Center, 8., 16.),
                 (TextAlign::Right, 16., 32.),
             ] {
+                // Agent's change: a blank the line was wrapped at hangs.
+                let layout = underline_test_line("abc ef", &[plain.clone()], false, window).layout;
+                let start = aligned_origin_x(origin, align_width, px(0.), &align, "abc ef", &layout, Some(&&WrapBoundary { run_ix: 0, glyph_ix: 4 }));
+                let hangs = match align {
+                    TextAlign::Left => 0.,
+                    TextAlign::Center => 4.,
+                    TextAlign::Right => 8.,
+                };
+                assert_eq!(start, origin.x + px(first_line_start + hangs));
+
                 let first_line_start = origin.x + px(first_line_start);
                 let last_line_start = origin.x + px(last_line_start);
                 for spans_wrap in [true, false] {
@@ -1532,6 +1569,7 @@ mod tests {
                     let mut strokes = Vec::new();
                     paint_line(
                         origin,
+                        "",
                         &wrapped.unwrapped_layout,
                         line_height,
                         align,
@@ -1991,6 +2029,7 @@ mod tests {
                 window.next_frame.scene.clear();
                 paint_line(
                     origin,
+                    "",
                     &layout,
                     px(20.),
                     TextAlign::Left,

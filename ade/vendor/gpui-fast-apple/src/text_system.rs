@@ -26,7 +26,9 @@ use core_text::{
         kCTFontWidthTrait,
     },
     line::CTLine,
-    string_attributes::{kCTFontAttributeName, kCTParagraphStyleAttributeName},
+    string_attributes::{
+        kCTFontAttributeName, kCTKernAttributeName, kCTParagraphStyleAttributeName,
+    },
 };
 use font_kit::{
     font::Font as FontKitFont,
@@ -153,6 +155,8 @@ struct AppleTextSystemState {
     /// keeps the fonts it sets instead of making a fresh one for each run of each line.
     sized_fonts: FxHashMap<(FontId, u32), CTFont>,
     italics: crate::fast::synthetic_italic::Italics,
+    /// Agent's addition: the fonts loaded with the feature `kern` off, which Core Text heeds only as an attribute of the text.
+    unkerned: FxHashSet<FontId>,
     fast_sized_fonts: crate::fast::text_system::SizedFonts,
     missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
 }
@@ -175,6 +179,7 @@ impl AppleTextSystem {
             tab_paragraph_styles: FxHashMap::default(),
             sized_fonts: FxHashMap::default(),
             italics: crate::fast::synthetic_italic::Italics::default(),
+            unkerned: FxHashSet::default(),
             fast_sized_fonts: crate::fast::text_system::SizedFonts::default(),
             missing_glyph_sink: None,
         }))
@@ -445,6 +450,9 @@ impl AppleTextSystemState {
             }
             let font_id = FontId(self.fonts.len());
             font_ids.push(font_id);
+            if features.tag_value_list().iter().any(|(tag, value)| tag.as_ref() == "kern" && *value == 0) {
+                self.unkerned.insert(font_id);
+            }
             self.font_ids_by_postscript_name
                 .insert(postscript_name, font_id);
             self.face_info.push(font_face_info(&font));
@@ -703,6 +711,9 @@ impl AppleTextSystemState {
                             self.sized_font(run.font_id, font_size)
                         },
                     );
+                }
+                if self.unkerned.contains(&run.font_id) {
+                    unsafe { string.set_attribute(cf_range, kCTKernAttributeName, &CFNumber::from(0.)) };
                 }
                 // Files often start with a byte order mark, which draws nothing, so a run of just
                 // that mark at the start of the line doesn't take the exact size from the text
