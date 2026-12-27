@@ -9,9 +9,10 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, Render, Role, SharedString, Stateful, Subscription, Window, base, div, px};
 use jiff::Zoned;
+use serde::Serialize;
 
 use super::dialogs::{sized_field, steps};
-use super::prefs::{ENTRIES, Entry, Prefs, key, set};
+use super::prefs::{ENTRIES, Prefs, key, set};
 use super::snooze::{self, DAYS, Day, MAX_MINUTES, MAX_PRESETS, Preset, UNITS, Unit};
 use crate::i18n::{tr, tr_with};
 use crate::look::{fade, look, radius, text};
@@ -222,8 +223,11 @@ impl Rows {
                 cx,
             ),
             self.flag("Auto-settle merged threads", "Settle a thread when its pull request merges or closes.", prefs.auto_settle_on_merge, key::AUTO_SETTLE_ON_MERGE, cx),
-            self.row("Snooze options", "Choices in every snooze menu, listed soonest first. Weekdays mean the next one after today.", back, div(), cx)
-                .child(self.presets(&prefs.snooze_presets, window, cx)),
+            self.row("Snooze options", "Choices in every snooze menu, listed soonest first. Weekdays mean the next one after today.", back, div(), cx).child(self.presets(
+                &prefs.snooze_presets,
+                window,
+                cx,
+            )),
         ]);
         rows
     }
@@ -244,9 +248,7 @@ impl Rows {
             key::BORING,
             cx,
         );
-        let lines = prefs
-            .boring
-            .then(|| self.flag("Two-line folder rows", "Show folder threads on two lines: the title, then the machine and the agent.", prefs.multiline, key::MULTILINE, cx));
+        let lines = prefs.boring.then(|| self.flag("Two-line folder rows", "Show folder threads on two lines: the title, then the machine and the agent.", prefs.multiline, key::MULTILINE, cx));
         let groups = self.flag(
             "Thread groups",
             "In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
@@ -254,9 +256,7 @@ impl Rows {
             key::GROUPS_ENABLED,
             cx,
         );
-        let tint = prefs
-            .groups_enabled
-            .then(|| self.flag("Group color background", "Tint a thread group and its threads with the group's icon color.", prefs.group_tint, key::GROUP_TINT, cx));
+        let tint = prefs.groups_enabled.then(|| self.flag("Group color background", "Tint a thread group and its threads with the group's icon color.", prefs.group_tint, key::GROUP_TINT, cx));
         [Some(folders), lines, Some(groups), tint].into_iter().flatten().collect()
     }
 
@@ -439,7 +439,7 @@ impl Render for Navigation {
     }
 }
 
-fn store(hidden: &[Entry], cx: &mut App) {
+fn store(hidden: &(impl Serialize + ?Sized), cx: &mut App) {
     set(key::HIDDEN_NAVIGATION, hidden, cx);
 }
 

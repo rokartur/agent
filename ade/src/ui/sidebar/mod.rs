@@ -3,7 +3,6 @@
 //! and keys ask; the other files draw.
 
 mod actions;
-mod card;
 mod dialogs;
 mod facts;
 mod filters;
@@ -46,9 +45,9 @@ use jiff::Zoned;
 use serde_json::Value;
 
 use self::facts::{Facts, Keep, core_view, has_filter};
+pub use self::layout_editor::LayoutEditor;
 use self::model::{Asked, Checkout, Dragged, Item, partition, threads};
 use self::prefs::Prefs;
-pub use self::layout_editor::LayoutEditor;
 pub use self::settings::{Navigation, Part, Rows};
 pub use self::undo::{Undo, offer};
 use super::keys::Command;

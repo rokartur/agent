@@ -21,7 +21,6 @@ use crate::host;
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::data;
-use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::checkbox::Checkbox;
 use crate::ui::kit::dialog::{self, Dialog, Handle, Header};

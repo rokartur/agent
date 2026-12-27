@@ -40,7 +40,7 @@ pub struct Scroll {
     pub current: Option<String>,
     /// The line under the pointer.
     pub hovered: Option<String>,
-    handle: ScrollHandle,
+    pub handle: ScrollHandle,
     /// The heights of the lines that were drawn, by their keys.
     heights: HashMap<String, f32>,
     focus: HashMap<String, FocusHandle>,
