@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Tests for ade/scripts/sign-tauri-update.py and for package-tauri.sh, which signs with it.
+"""Tests for ade/scripts/sign-update.py and for package.sh, which signs with it.
 
-    python3 ade/scripts/sign-tauri-update_test.py                  # all tests
-    python3 ade/scripts/sign-tauri-update_test.py -k PackageScript # one group
+    python3 ade/scripts/sign-update_test.py                  # all tests
+    python3 ade/scripts/sign-update_test.py -k PackageScript # one group
 
 Every key is made for one test and goes with its temporary directory; no real key is read. The script signs only
 with RELEASE_KEY of the tree it sits in, so a test that signs runs a copy in a temporary tree whose manifest.rs trusts
@@ -10,8 +10,8 @@ the test's key. ADE_UPDATES_OPENSSL names an OpenSSL 3 or later for the byte-for
 `openssl` on PATH, then /opt/homebrew/bin/openssl): without one those tests are skipped and say so; with
 ADE_UPDATES_OPENSSL set they fail instead.
 
-PackageScriptTest runs package-tauri.sh on a fake build with PATH holding only shims: each records its environment and
-arguments, then runs the real program. No program but the signer may see the key, and a copy of package-tauri.sh that
+PackageScriptTest runs package.sh on a fake build with PATH holding only shims: each records its environment and
+arguments, then runs the real program. No program but the signer may see the key, and a copy of package.sh that
 keeps the key in its environment shows the check would catch it.
 """
 
@@ -37,8 +37,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # no __pycache__ next to the scripts
 HERE = Path(__file__).resolve().parent
-SCRIPT = HERE / "sign-tauri-update.py"
-RUST_SOURCE = HERE.parent / "tauri" / "src" / "updates" / "manifest.rs"
+SCRIPT = HERE / "sign-update.py"
+RUST_SOURCE = HERE.parent / "host" / "src" / "updates" / "manifest.rs"
 
 
 def load(path: Path, name: str):
@@ -49,7 +49,7 @@ def load(path: Path, name: str):
     return module
 
 
-signer = load(SCRIPT, "sign_tauri_update")
+signer = load(SCRIPT, "sign_update")
 
 # RFC 8032 section 7.1: secret key, public key, message, signature.
 VECTORS = [
@@ -165,7 +165,7 @@ def run(*command, **options) -> subprocess.CompletedProcess:
 
 
 class Tree:
-    """A copy of the script in a tree whose tauri/src/updates/manifest.rs trusts a key made for the test."""
+    """A copy of the script in a tree whose host/src/updates/manifest.rs trusts a key made for the test."""
 
     def __init__(self, base: Path, scripts: tuple[str, ...] = ()) -> None:
         self.seed = secrets.token_bytes(32)
@@ -173,25 +173,25 @@ class Tree:
         self.key = pem(der_v1(self.seed))
         self.root = base / f"tree-{self.public.hex()[:12]}"
         (self.root / "ade" / "scripts").mkdir(parents=True)
-        (self.root / "ade" / "tauri" / "src" / "updates").mkdir(parents=True)
-        for name in ("sign-tauri-update.py", *scripts):
+        (self.root / "ade" / "host" / "src" / "updates").mkdir(parents=True)
+        for name in ("sign-update.py", *scripts):
             shutil.copy2(HERE / name, self.root / "ade" / "scripts" / name)
-        (self.root / "ade" / "tauri" / "src" / "updates" / "manifest.rs").write_text(
+        (self.root / "ade" / "host" / "src" / "updates" / "manifest.rs").write_text(
             f'pub const RELEASE_KEY: &str = "{b64(self.public)}";\n'
         )
-        self.script = self.root / "ade" / "scripts" / "sign-tauri-update.py"
-        self.module = load(self.script, f"sign_tauri_update_{self.public.hex()[:12]}")
+        self.script = self.root / "ade" / "scripts" / "sign-update.py"
+        self.module = load(self.script, f"sign_update_{self.public.hex()[:12]}")
 
     def run(self, *args, key: bytes = b"") -> subprocess.CompletedProcess:
         return run(sys.executable, "-I", self.script, *args, input=key)
 
 
 def make_folder(base: Path, name: str = "ADE") -> Path:
-    """A folder shaped like the CEF build's: the binary, libcef, nested locales, a space and a non-ASCII name."""
+    """A folder with all a package may hold: the binary, a library, nested folders, a space and a non-ASCII name."""
     folder = base / name
     (folder / "locales").mkdir(parents=True)
     (folder / "ade-tauri").write_bytes(b"new binary")
-    (folder / "libcef.so").write_bytes(bytes(range(256)) * 400)
+    (folder / "library.so").write_bytes(bytes(range(256)) * 400)
     (folder / "locales" / "en-US.pak").write_bytes(b"strings")
     (folder / "locales" / "name with space.pak").write_bytes(b"spaced")
     (folder / "locales" / "é.pak").write_bytes(b"accent")
@@ -386,7 +386,7 @@ class SignTest(TempTest):
             [
                 "ade-tauri",
                 "empty",
-                "libcef.so",
+                "library.so",
                 "locales/en-US.pak",
                 "locales/name with space.pak",
                 "locales/update-manifest",
@@ -422,7 +422,7 @@ class SignTest(TempTest):
     def test_the_repository_script_signs_with_no_key_but_release_key(self) -> None:
         tree = Tree(self.base)
         folder = make_folder(self.base)
-        for command in (["sign", folder, "--version", "0.1.150", "--target", "windows-x86_64"], ["sign-file", folder / "libcef.so"]):
+        for command in (["sign", folder, "--version", "0.1.150", "--target", "windows-x86_64"], ["sign-file", folder / "library.so"]):
             result = run(sys.executable, "-I", SCRIPT, *command, input=tree.key)
             self.assertEqual(result.returncode, 1, result.stderr)
             error = result.stderr.decode()
@@ -430,7 +430,7 @@ class SignTest(TempTest):
             self.assertIn("nothing was signed", error)
             for mark in secret_marks(tree.key):
                 self.assertNotIn(mark, error)
-        self.assertEqual(sorted(path.name for path in folder.iterdir()), ["ade-tauri", "empty", "libcef.so", "locales"])
+        self.assertEqual(sorted(path.name for path in folder.iterdir()), ["ade-tauri", "empty", "library.so", "locales"])
 
     def test_a_folder_agent_would_refuse_is_not_signed(self) -> None:
         tree = Tree(self.base)
@@ -445,7 +445,7 @@ class SignTest(TempTest):
             (folder / "update-manifest").mkdir()
 
         def manifest_link(folder: Path) -> None:
-            os.symlink(folder / "libcef.so", folder / "update-manifest")
+            os.symlink(folder / "library.so", folder / "update-manifest")
 
         cases = {
             "a link": (link, "'locales/link' in"),
@@ -592,7 +592,7 @@ class VerifyTest(TempTest):
         self.assertEqual(other.run("sign", resigned, "--version", "0.1.150", "--target", "linux-x86_64", key=other.key).returncode, 0)
         cases = {
             "an added file": ({**signed, "ADE/extra.so": b"planted"}, "'extra.so' in"),
-            "a missing file": (without("ADE/libcef.so"), "'libcef.so' from the signed manifest is missing"),
+            "a missing file": (without("ADE/library.so"), "'library.so' from the signed manifest is missing"),
             "a changed file": ({**signed, "ADE/locales/en-US.pak": b"strinGs"}, "'locales/en-US.pak' in"),
             "another key": (members(resigned), "is not signed by the key Agent trusts"),
             "a file beside ADE": ({**signed, "other.txt": b"x"}, "holds 'other.txt' beside ADE/"),
@@ -613,7 +613,7 @@ class VerifyTest(TempTest):
         symlink = tarfile.TarInfo("ADE/locales/link")
         symlink.type, symlink.linkname = tarfile.SYMTYPE, "/etc/passwd"
         hardlink = tarfile.TarInfo("ADE/hard")
-        hardlink.type, hardlink.linkname = tarfile.LNKTYPE, "ADE/libcef.so"
+        hardlink.type, hardlink.linkname = tarfile.LNKTYPE, "ADE/library.so"
         pipe = tarfile.TarInfo("ADE/pipe")
         pipe.type = tarfile.FIFOTYPE
         for info, reason in ((symlink, "is a link"), (hardlink, "is a link"), (pipe, "is a special file")):
@@ -621,8 +621,8 @@ class VerifyTest(TempTest):
         link = zipfile.ZipInfo("ADE/locales/link")
         link.create_system, link.external_attr = 3, (stat.S_IFLNK | 0o777) << 16
         self.refused(write_zip(self.base / "link.zip", self.signed, ((link, "/etc/passwd"),)), "is a link")
-        twice = zipfile.ZipInfo("ADE/libcef.so")
-        self.refused(write_zip(self.base / "twice.zip", self.signed, ((twice, b"other"),)), "holds 'libcef.so' twice")
+        twice = zipfile.ZipInfo("ADE/library.so")
+        self.refused(write_zip(self.base / "twice.zip", self.signed, ((twice, b"other"),)), "holds 'library.so' twice")
         backslash = {name.replace("ADE/locales/", "ADE\\locales\\"): data for name, data in self.signed.items()}
         self.assertTrue(self.check(write_zip(self.base / "backslash.zip", backslash)).startswith("ok   "), "Windows' tar splits on \\")
 
@@ -643,12 +643,10 @@ SHIMMED = ("bash", "dirname", "rm", "mkdir", "mktemp", "mv", "cp", "tar", "gzip"
 
 @unittest.skipIf(os.name == "nt" or not all(shutil.which(name, path="/usr/bin:/bin") for name in SHIMMED), "needs a Unix shell and its tools")
 class PackageScriptTest(TempTest):
-    """package-tauri.sh on a fake build for Linux, Windows cross from this machine and Windows in Git Bash."""
-
-    CEF = re.search(r"^cef_build=(.+)$", (HERE / "package-tauri.sh").read_text(), re.MULTILINE)[1]
+    """package.sh on a fake build for Linux, Windows cross from this machine and Windows in Git Bash."""
 
     def sandbox(self, platform: str, python: str = "python3") -> tuple[Tree, Path]:
-        tree = Tree(self.base, ("package-tauri.sh", "size.sh"))
+        tree = Tree(self.base, ("package.sh", "size.sh"))
         ade = tree.root / "ade"
         home, bin, log = tree.root / "home", tree.root / "bin", tree.root / "log"
         for path in (home, bin, log):
@@ -668,49 +666,35 @@ class PackageScriptTest(TempTest):
         for name in SHIMMED:
             shim(name, f'exec {shutil.which(name, path="/usr/bin:/bin")} "$@"')
         shim("sha256sum", f'exec {shutil.which("sha256sum")} "$@"')
-        shim("xz", f'exec {shutil.which("xz")} "$@"')
-        shim("curl", f'while [ "$1" != -o ]; do shift; done; exec cp "{tree.root}/cef.tar.xz" "$2"')
         shim(python, f'exec {sys.executable} "$@"')
         shim("uname", {"linux": "echo Linux", "cross": "echo Darwin", "mingw": "echo MINGW64_NT-10.0-20348"}[platform])
         shim(
             "cargo",
             'case " $* " in\n'
-            f'  *" pkgid "*) echo "path+file://{ade}/tauri#ade-tauri@0.1.150" ;;\n'
+            f'  *" pkgid "*) echo "path+file://{ade}#ade@0.1.150" ;;\n'
             '  *) echo "unexpected cargo $*" >&2; exit 1 ;;\n'
             "esac",
         )
-        shim("strip", "exit 0")
-        if platform == "mingw":
-            shim("cygpath", 'echo "$HOME/AppData/Local"')
         shim("7z", f'shift 3; exec {shutil.which("zip", path="/usr/bin:/bin")} -q -X -9 -r "$1" "$2"')
 
-        def payload(dir: Path, names: dict[str, bytes]) -> None:
-            for name, data in names.items():
-                (dir / name).parent.mkdir(parents=True, exist_ok=True)
-                (dir / name).write_bytes(data)
-
-        build = {"CMakeLists.txt": b"x", "include/cef.h": b"x", "Resources/locales/en-US.pak": b"strings"}
-        windows = {**build, **{f"Release/{name}": b"x" for name in ("libcef.dll", "chrome_elf.dll", "bootstrap.exe", "bootstrapc.exe", "libcef.lib")}}
-        if platform == "linux":
-            payload(home / ".cache/tauri-cef" / self.CEF / "linux64", {**build, "Release/libcef.so": b"so", "Release/chrome-sandbox": b"sandbox", "Resources/locales/name with space.pak": b"spaced"})
-            payload(ade / "target/release", {"ade-tauri": b"linux binary"})
-        elif platform == "cross":
-            payload(home / "Library/Caches/tauri-cef" / self.CEF / "windows64", windows)
-            payload(ade / "target/x86_64-pc-windows-msvc/release", {"ade-tauri.exe": b"windows binary"})
-        else:
-            payload(home / "AppData/Local/tauri-cef" / self.CEF / "windows64", windows)
-            payload(ade / "target/release", {"ade-tauri.exe": b"windows binary"})
+        release, binary = {
+            "linux": ("target/release", "ade"),
+            "cross": ("target/x86_64-pc-windows-msvc/release", "ade.exe"),
+            "mingw": ("target/release", "ade.exe"),
+        }[platform]
+        (ade / release).mkdir(parents=True)
+        (ade / release / binary).write_bytes(b"binary")
+        (ade / "web/dist").mkdir(parents=True)
+        (ade / "web/dist/mobile.html").write_bytes(b"page")
         return tree, log
 
     def package(self, tree: Tree, platform: str, key: bytes | None, script: Path | None = None, trace: bool = False) -> subprocess.CompletedProcess:
         env = {"PATH": str(tree.root / "bin"), "HOME": str(tree.root / "home"), "SHIM_LOG": str(tree.root / "log"), "COPYFILE_DISABLE": "1", "LC_ALL": "C", "SHIM_MARK": "seen by every program"}
-        if platform == "mingw":
-            env["LOCALAPPDATA"] = "C:\\Users\\runneradmin\\AppData\\Local"
         if key is not None:
             env["ADE_UPDATE_SIGNING_KEY"] = key.decode("ascii")
         args = ["--target", "x86_64-pc-windows-msvc"] if platform == "cross" else []
         bash = ["/bin/bash", "-x"] if trace else ["/bin/bash"]
-        return run(*bash, script or tree.root / "ade/scripts/package-tauri.sh", *args, env=env, cwd=tree.root, text=True)
+        return run(*bash, script or tree.root / "ade/scripts/package.sh", *args, env=env, cwd=tree.root, text=True)
 
     def leaks(self, log: Path, key: bytes) -> list[str]:
         records = sorted(log.glob("*.env"))
@@ -734,11 +718,11 @@ class PackageScriptTest(TempTest):
         tree, log = self.sandbox("linux")
         result = self.package(tree, "linux", tree.key)
         self.assertEqual(result.returncode, 0, result.stderr)
-        dist = tree.root / "ade/dist/tauri"
+        dist = tree.root / "ade/dist"
         archive = dist / "ADE-linux-x86_64.tar.gz"
         self.assertEqual(
             self.archive_names(archive),
-            ["ADE", "ADE/ade-tauri", "ADE/chrome-sandbox", "ADE/libcef.so", "ADE/locales", "ADE/locales/en-US.pak", "ADE/locales/name with space.pak", "ADE/update-manifest", "ADE/update-manifest.sig"],
+            ["ADE", "ADE/ade-tauri", "ADE/update-manifest", "ADE/update-manifest.sig", "ADE/web", "ADE/web/mobile.html"],
         )
         self.assertIn("version 0.1.150\ntarget linux-x86_64\n", (dist / "ADE/update-manifest").read_text())
         self.assertTrue(tree.module.verify_package(archive, "0.1.150", "linux-x86_64", None).startswith("ok   "))
@@ -747,17 +731,17 @@ class PackageScriptTest(TempTest):
         self.assertIn("ok   ", result.stdout)
         self.assertEqual(self.leaks(log, tree.key), [])
         signer_calls = [call for call in self.calls(log, "python3") if call[:1] != ["-c"]]
-        self.assertEqual([call[:2] for call in signer_calls], [["scripts/sign-tauri-update.py", "sign"], ["scripts/sign-tauri-update.py", "verify"]])
+        self.assertEqual([call[:2] for call in signer_calls], [["scripts/sign-update.py", "sign"], ["scripts/sign-update.py", "verify"]])
         self.assertFalse((dist / "ADE-linux-x86_64.tar.gz.sig").exists(), "only the Windows zip has a detached signature")
         for mark in secret_marks(tree.key):
             self.assertNotIn(mark, result.stdout + result.stderr)
 
     def test_the_check_would_catch_a_key_left_in_the_environment(self) -> None:
         tree, log = self.sandbox("linux")
-        script = tree.root / "ade/scripts/package-tauri.sh"
+        script = tree.root / "ade/scripts/package.sh"
         text = script.read_text()
         self.assertIn("unset ADE_UPDATE_SIGNING_KEY\n", text)
-        leaky = script.with_name("package-tauri-leaky.sh")
+        leaky = script.with_name("package-leaky.sh")
         leaky.write_text(text.replace("unset ADE_UPDATE_SIGNING_KEY\n", ":\n"))
         result = self.package(tree, "linux", tree.key, leaky)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -765,7 +749,7 @@ class PackageScriptTest(TempTest):
 
     def test_a_traced_run_prints_no_key_and_the_check_would_see_one(self) -> None:
         tree, _ = self.sandbox("linux")
-        script = tree.root / "ade/scripts/package-tauri.sh"
+        script = tree.root / "ade/scripts/package.sh"
         result = self.package(tree, "linux", tree.key, trace=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("+ set -euo pipefail", result.stderr, "bash -x traced the start")
@@ -773,7 +757,7 @@ class PackageScriptTest(TempTest):
             self.assertNotIn(mark, result.stdout + result.stderr)
         text = script.read_text()
         self.assertIn("{ set +x; } 2> /dev/null\n", text)
-        traced = script.with_name("package-tauri-traced.sh")
+        traced = script.with_name("package-traced.sh")
         traced.write_text(text.replace("{ set +x; } 2> /dev/null\n", ":\n"))
         leaked = self.package(tree, "linux", tree.key, traced, trace=True)
         self.assertEqual(leaked.returncode, 0, leaked.stderr)
@@ -783,36 +767,15 @@ class PackageScriptTest(TempTest):
         tree, log = self.sandbox("linux")
         result = self.package(tree, "linux", None)
         self.assertEqual(result.returncode, 0, result.stderr)
-        archive = tree.root / "ade/dist/tauri/ADE-linux-x86_64.tar.gz"
+        archive = tree.root / "ade/dist/ADE-linux-x86_64.tar.gz"
         self.assertEqual(
             self.archive_names(archive),
-            ["ADE", "ADE/ade-tauri", "ADE/chrome-sandbox", "ADE/libcef.so", "ADE/locales", "ADE/locales/en-US.pak", "ADE/locales/name with space.pak"],
+            ["ADE", "ADE/ade-tauri", "ADE/web", "ADE/web/mobile.html"],
         )
         self.assertEqual(self.calls(log, "python3"), [], "no Python without a key")
-        self.assertEqual(self.calls(log, "cargo"), [], "no version to sign")
         self.assertIn("download_mb", result.stdout)
         with self.assertRaises(tree.module.Refusal):
             tree.module.verify_package(archive, "0.1.150", "linux-x86_64", None)
-
-    def test_cef_is_downloaded_once_and_only_with_its_checksum(self) -> None:
-        tree, log = self.sandbox("linux")
-        script = tree.root / "ade/scripts/package-tauri.sh"
-        archive = tree.root / "ade/dist/tauri/ADE-linux-x86_64.tar.gz"
-        cached = tree.root / "home/.cache/tauri-cef" / self.CEF / "linux64"
-        with tarfile.open(tree.root / "cef.tar.xz", "w:xz") as download:
-            download.add(cached, "cef_binary")
-        shutil.rmtree(cached)
-        refused = self.package(tree, "linux", None)
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("did NOT match", refused.stderr)
-        self.assertFalse(cached.exists() or archive.exists())
-        checksum = hashlib.sha256((tree.root / "cef.tar.xz").read_bytes()).hexdigest()
-        script.write_text(re.sub(r"(?<=fetch_cef linux64 )\w+", checksum, script.read_text()))
-        for _ in range(2):
-            result = self.package(tree, "linux", None)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("ADE/locales/name with space.pak", self.archive_names(archive))
-        self.assertEqual(len(self.calls(log, "curl")), 2, "the refused archive and the kept one")
 
     def test_a_key_agent_does_not_trust_stops_before_the_archive(self) -> None:
         tree, log = self.sandbox("linux")
@@ -820,7 +783,7 @@ class PackageScriptTest(TempTest):
         result = self.package(tree, "linux", stranger)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("but Agent trusts", result.stderr)
-        dist = tree.root / "ade/dist/tauri"
+        dist = tree.root / "ade/dist"
         self.assertFalse((dist / "ADE-linux-x86_64.tar.gz").exists())
         self.assertFalse((dist / "ADE/update-manifest").exists())
         self.assertEqual(self.leaks(log, stranger), [])
@@ -831,11 +794,11 @@ class PackageScriptTest(TempTest):
         tree, log = self.sandbox("cross")
         result = self.package(tree, "cross", tree.key)
         self.assertEqual(result.returncode, 0, result.stderr)
-        dist = tree.root / "ade/dist/tauri"
+        dist = tree.root / "ade/dist"
         archive = dist / "ADE-windows-x86_64.zip"
         self.assertEqual(
             self.archive_names(archive),
-            ["ADE", "ADE/ade-tauri.exe", "ADE/chrome_elf.dll", "ADE/libcef.dll", "ADE/locales", "ADE/locales/en-US.pak", "ADE/update-manifest", "ADE/update-manifest.sig"],
+            ["ADE", "ADE/ade-tauri.exe", "ADE/update-manifest", "ADE/update-manifest.sig", "ADE/web", "ADE/web/mobile.html"],
         )
         detached = dist / "ADE-windows-x86_64.zip.sig"
         self.assertTrue(tree.module.verify_package(archive, "0.1.150", "windows-x86_64", detached).endswith("verifies"))
@@ -847,10 +810,10 @@ class PackageScriptTest(TempTest):
         tree, log = self.sandbox("cross")
         result = self.package(tree, "cross", None)
         self.assertEqual(result.returncode, 0, result.stderr)
-        dist = tree.root / "ade/dist/tauri"
+        dist = tree.root / "ade/dist"
         self.assertEqual(
             self.archive_names(dist / "ADE-windows-x86_64.zip"),
-            ["ADE", "ADE/ade-tauri.exe", "ADE/chrome_elf.dll", "ADE/libcef.dll", "ADE/locales", "ADE/locales/en-US.pak"],
+            ["ADE", "ADE/ade-tauri.exe", "ADE/web", "ADE/web/mobile.html"],
         )
         self.assertFalse((dist / "ADE-windows-x86_64.zip.sig").exists())
         self.assertEqual(self.calls(log, "python3"), [])
@@ -859,7 +822,7 @@ class PackageScriptTest(TempTest):
         tree, log = self.sandbox("mingw", python="python")
         result = self.package(tree, "mingw", tree.key)
         self.assertEqual(result.returncode, 0, result.stderr)
-        dist = tree.root / "ade/dist/tauri"
+        dist = tree.root / "ade/dist"
         detached = dist / "ADE-windows-x86_64.zip.sig"
         self.assertTrue(tree.module.verify_package(dist / "ADE-windows-x86_64.zip", "0.1.150", "windows-x86_64", detached).endswith("verifies"))
         self.assertEqual([call[1] for call in self.calls(log, "python") if call[:1] != ["-c"]], ["sign", "verify", "sign-file"])
