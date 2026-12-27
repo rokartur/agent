@@ -10,8 +10,11 @@ pub mod prefs;
 pub mod read_aloud;
 pub mod reading;
 pub mod recorder;
+pub mod settings;
 pub mod settings_model;
 pub mod sound;
+
+pub use settings::settings_page;
 
 fn regex(source: &str) -> onig::Regex {
     onig::Regex::new(source).unwrap_or_else(|error| panic!("{source}: {error}"))

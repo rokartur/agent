@@ -40,7 +40,8 @@ pub mod speaker;
 pub mod transcriber;
 pub mod voices;
 mod whisper;
-pub use keys::KeySource;
+pub use keys::{CloudProvider, CloudVoice, KeySource};
+pub use sign_in::{SignIn, SignInStatus};
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -53,7 +54,7 @@ use crate::shell::{AppHandle, State};
 
 use ade_core::store::Store;
 use away::ENVIRONMENT;
-use cloud::Provider;
+pub use cloud::{CloudModel, Provider};
 
 /// How long `dictation_available` trusts its last answer. Answering looks for tools on `PATH` and, with the Apple
 /// engine, asks `tccd` over XPC, so the composer's button never pays for it on every render.
