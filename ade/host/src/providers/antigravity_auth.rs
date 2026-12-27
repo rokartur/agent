@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use crate::shell::State;
 
 pub(crate) mod context;
-pub(crate) mod usage;
+pub mod usage;
 
 const NAME: &str = "Antigravity";
 const ID: &str = "antigravity";

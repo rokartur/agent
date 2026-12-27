@@ -1,0 +1,461 @@
+//! How the interface looks: the colors, fonts and sizes every view reads, as the web interface's variables had them. A
+//! view takes a color as `look(cx).text_muted`, `var(--text-muted)` in the web's CSS, and mixes it with `mix`,
+//! `mix_srgb` and `fade`. The appearance settings write `Choice`; the kit's own controls take their theme from here.
+
+pub mod color;
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+pub use color::{fade, mix, mix_srgb};
+use gpui_kit::component::input::CursorBlink;
+use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, ThemeSet};
+use gpui_kit::{App, BoxShadow, Font, FontFallbacks, FontFeatures, FontWeight, Global, Hsla, Pixels, SharedString, Window, WindowAppearance, point, px};
+
+macro_rules! tokens {
+    ($($field:ident: $variable:literal,)*) => {
+        /// Every color variable of the interface.
+        #[derive(Clone, Debug, PartialEq)]
+        pub struct Tokens {
+            $(pub $field: Hsla,)*
+        }
+
+        impl Tokens {
+            /// The variables by name, and the text of each.
+            fn read(value: &dyn Fn(&str) -> Option<String>) -> Tokens {
+                let read = |name: &str| color::hsla(color::parse(&format!("var({name})"), value).unwrap_or_default());
+                Tokens { $($field: read($variable),)* }
+            }
+        }
+
+        #[cfg(test)]
+        const NAMES: &[&str] = &[$($variable,)*];
+    };
+}
+
+tokens! {
+    background: "--background",
+    surface: "--surface",
+    surface_raised: "--surface-raised",
+    surface_muted: "--surface-muted",
+    surface_pressed: "--surface-pressed",
+    surface_thumb: "--surface-thumb",
+    foreground: "--foreground",
+    text_secondary: "--text-secondary",
+    text_muted: "--text-muted",
+    border: "--border",
+    border_subtle: "--border-subtle",
+    border_strong: "--border-strong",
+    accent: "--accent",
+    accent_strong: "--accent-strong",
+    accent_subtle: "--accent-subtle",
+    accent_foreground: "--accent-foreground",
+    ring: "--ring",
+    control_on: "--control-on",
+    control_glyph: "--control-glyph",
+    control_track: "--control-track",
+    control_track_hover: "--control-track-hover",
+    control_surface: "--control-surface",
+    control_thumb: "--control-thumb",
+    control_thumb_on: "--control-thumb-on",
+    control_on_subtle: "--control-on-subtle",
+    control_fill: "--control-fill",
+    tone_teal: "--tone-teal",
+    tone_sky: "--tone-sky",
+    tone_orchid: "--tone-orchid",
+    tone_violet: "--tone-violet",
+    tone_rose: "--tone-rose",
+    tone_amber: "--tone-amber",
+    tone_green: "--tone-green",
+    success: "--success",
+    warning: "--warning",
+    danger: "--danger",
+    info: "--info",
+    series_1: "--series-1",
+    series_2: "--series-2",
+    series_3: "--series-3",
+    series_4: "--series-4",
+    syntax_string: "--syntax-string",
+    syntax_number: "--syntax-number",
+    syntax_keyword: "--syntax-keyword",
+    syntax_type: "--syntax-type",
+    syntax_function: "--syntax-function",
+    syntax_property: "--syntax-property",
+    activity_ring_1: "--activity-ring-1",
+    activity_ring_2: "--activity-ring-2",
+    activity_ring_3: "--activity-ring-3",
+    composer_outline: "--composer-outline",
+    details_surface: "--details-surface",
+    window_heading: "--window-heading",
+    window_primary: "--window-primary",
+    window_secondary: "--window-secondary",
+    focus_outline: "--focus-outline",
+    selection: "--selection",
+    composer_stop: "--composer-stop",
+}
+
+const LIGHT: &str = include_str!("look/light.css");
+const DARK: &str = include_str!("look/dark.css");
+
+/// libadwaita's blue, for a Linux desktop whose portal names no accent.
+const FALLBACK_ACCENT: &str = "#3584e4";
+
+/// Inter 4.1 at the two weights the interface has, JetBrains Mono 2.304; each OFL with its license beside it. macOS
+/// draws the interface in its own font.
+const FONTS: [&[u8]; 3] = [
+    include_bytes!("../assets/fonts/inter/Inter-Regular.ttf"),
+    include_bytes!("../assets/fonts/inter/Inter-Medium.ttf"),
+    include_bytes!("../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
+];
+
+/// What the appearance settings decide; the default is a new installation's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice {
+    /// None follows the system.
+    pub dark: Option<bool>,
+    /// Variables a theme or the contrast setting writes over the sheet's, per mode: `--name` and a CSS color.
+    pub light: BTreeMap<String, String>,
+    pub darks: BTreeMap<String, String>,
+    pub sans: Vec<String>,
+    pub mono: Vec<String>,
+    pub composer: Vec<String>,
+    pub terminal: Vec<String>,
+    /// The size a rem is, 16 by default.
+    pub interface_size: f32,
+    pub prompt_size: f32,
+    pub code_size: f32,
+    pub terminal_size: f32,
+    /// How much of a floating surface is paint, 0.4 to 1.
+    pub glass: f32,
+    pub panel_animation: Duration,
+    pub reduced_motion: bool,
+    pub high_contrast: bool,
+    pub chat_width: ChatWidth,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChatWidth {
+    #[default]
+    Comfortable,
+    Wide,
+    Full,
+}
+
+impl Default for Choice {
+    fn default() -> Self {
+        Choice {
+            dark: None,
+            light: BTreeMap::new(),
+            darks: BTreeMap::new(),
+            sans: Vec::new(),
+            mono: Vec::new(),
+            composer: Vec::new(),
+            terminal: Vec::new(),
+            interface_size: 16.,
+            prompt_size: 14.,
+            code_size: 13.,
+            terminal_size: 12.,
+            glass: 0.8,
+            panel_animation: Duration::ZERO,
+            reduced_motion: false,
+            high_contrast: false,
+            chat_width: ChatWidth::Comfortable,
+        }
+    }
+}
+
+pub struct Look {
+    pub tokens: Tokens,
+    pub dark: bool,
+    pub choice: Choice,
+    /// The system's accent.
+    pub system_accent: Hsla,
+    /// The system asks for less motion, or the setting does.
+    pub reduced_motion: bool,
+    pub sans: Font,
+    pub mono: Font,
+    pub composer: Font,
+    pub terminal: Font,
+    accent_text: String,
+    /// The View menu's size of the whole interface, 1 is the actual one.
+    zoom: f32,
+}
+
+impl Global for Look {}
+
+impl std::ops::Deref for Look {
+    type Target = Tokens;
+
+    fn deref(&self) -> &Tokens {
+        &self.tokens
+    }
+}
+
+pub fn look(cx: &App) -> &Look {
+    cx.global::<Look>()
+}
+
+/// Loads the fonts, reads the system and paints `choice`; call it in each new window, whose appearance it follows.
+pub fn install(choice: Choice, window: &mut Window, cx: &mut App) {
+    if !cx.has_global::<Look>() {
+        cx.text_system().add_fonts(FONTS.map(Cow::Borrowed).to_vec()).expect("the bundled fonts load");
+        // A caret that blinks forever draws the composer twice a second, which alone breaks the idle CPU budget.
+        Theme::update(cx, |theme| theme.cursor_blink = CursorBlink::blinking(Duration::from_millis(500)).with_idle_timeout(Duration::from_secs(10)));
+        paint(choice, is_dark(window.appearance()), FALLBACK_ACCENT.into(), cx);
+    }
+    window.set_rem_size(rem(cx));
+    read_accent(cx);
+    window
+        .observe_window_appearance(|window, cx| {
+            let look = look(cx);
+            let (choice, accent) = (look.choice.clone(), look.accent_text.clone());
+            paint(choice, is_dark(window.appearance()), accent, cx);
+            // macOS has an accent per appearance.
+            read_accent(cx);
+        })
+        .detach();
+}
+
+fn is_dark(appearance: WindowAppearance) -> bool {
+    matches!(appearance, WindowAppearance::Dark | WindowAppearance::VibrantDark)
+}
+
+/// Asks the system for its accent, off the main thread, and paints with it.
+fn read_accent(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let Some(accent) = ade_host::system_accent().await else { return };
+        cx.update(|cx| {
+            let look = look(cx);
+            if look.accent_text != accent {
+                paint(look.choice.clone(), system_dark(cx), accent, cx);
+            }
+        });
+    })
+    .detach();
+}
+
+fn system_dark(cx: &App) -> bool {
+    is_dark(cx.window_appearance())
+}
+
+/// Paints every window with `choice`.
+pub fn choose(choice: Choice, cx: &mut App) {
+    let accent = look(cx).accent_text.clone();
+    paint(choice, system_dark(cx), accent, cx);
+    resize(cx);
+}
+
+/// Shows the whole interface at `scale`, 1 is the actual size.
+pub fn zoom(scale: f32, cx: &mut App) {
+    cx.global_mut::<Look>().zoom = scale;
+    resize(cx);
+}
+
+fn rem(cx: &App) -> Pixels {
+    let look = look(cx);
+    px(look.choice.interface_size * look.zoom)
+}
+
+fn resize(cx: &mut App) {
+    let rem = rem(cx);
+    for window in cx.windows() {
+        let _ = window.update(cx, |_, window, _| {
+            window.set_rem_size(rem);
+            window.refresh();
+        });
+    }
+}
+
+/// `sheet`'s variables with `over` in place of theirs.
+fn variables<'a>(sheet: &'a str, over: &'a BTreeMap<String, String>, accent: &'a str) -> impl Fn(&str) -> Option<String> + 'a {
+    let sheet: BTreeMap<&str, &str> = sheet.lines().filter_map(|line| line.trim_end_matches(';').split_once(": ")).collect();
+    move |name| {
+        let text = over.get(name).map(String::as_str).or_else(|| sheet.get(name).copied());
+        if name == "--system-accent" { Some(accent.into()) } else { text.map(|text| text.replace("ACCENT", accent)) }
+    }
+}
+
+fn paint(choice: Choice, system_dark: bool, accent: String, cx: &mut App) {
+    let dark = choice.dark.unwrap_or(system_dark);
+    let (sheet, over) = if dark { (DARK, &choice.darks) } else { (LIGHT, &choice.light) };
+    let mut tokens = Tokens::read(&variables(sheet, over, &accent));
+    if choice.high_contrast {
+        tokens.focus_outline = tokens.foreground;
+    }
+    let look = Look {
+        dark,
+        system_accent: color::hsla(color::parse(&accent, &|_| None).unwrap_or_default()),
+        reduced_motion: choice.reduced_motion || cx.reduce_motion(),
+        sans: font(&choice.sans, SANS),
+        mono: font(&choice.mono, MONO),
+        composer: font(if choice.composer.is_empty() { &choice.sans } else { &choice.composer }, SANS),
+        terminal: font(if choice.terminal.is_empty() { &choice.mono } else { &choice.terminal }, MONO),
+        tokens,
+        choice,
+        accent_text: accent,
+        zoom: cx.try_global::<Look>().map_or(1., |look| look.zoom),
+    };
+    dress_kit(&look, cx);
+    cx.set_global(look);
+    cx.refresh_windows();
+}
+
+/// `-apple-system` on macOS, then what the web's stack names.
+const SANS: &[&str] = if cfg!(target_os = "macos") { &[".SystemUIFont", "Inter"] } else if cfg!(windows) { &["Inter", "Segoe UI"] } else { &["Inter", "sans-serif"] };
+const MONO: &[&str] = if cfg!(target_os = "macos") { &["JetBrains Mono", "Menlo"] } else if cfg!(windows) { &["JetBrains Mono", "Consolas"] } else { &["JetBrains Mono", "monospace"] };
+
+/// The first family of `chosen` and `fallback`, with the others behind it for what it has no glyph for.
+fn font(chosen: &[String], fallback: &[&str]) -> Font {
+    let mut families: Vec<String> = chosen.iter().cloned().chain(fallback.iter().map(|family| family.to_string())).collect();
+    let family = families.remove(0);
+    Font { family: family.into(), features: FontFeatures::default(), fallbacks: Some(FontFallbacks::from_fonts(families)), weight: FontWeight::NORMAL, style: Default::default() }
+}
+
+/// The kit's own controls in the same colors: a theme of its own form for each mode, made from the tokens.
+fn dress_kit(look: &Look, cx: &mut App) {
+    let json = include_str!("../assets/theme.json");
+    let variables = |name: &str| -> Hsla {
+        let tokens = &look.tokens;
+        match name {
+            "background" | "tab.active.background" => tokens.background,
+            "popover.background" | "list.background" | "list.even.background" => tokens.surface_raised,
+            "secondary.background" | "button.background" | "button.secondary.background" | "button.danger.background" => tokens.surface,
+            "sidebar.background" | "title_bar.background" => tokens.surface,
+            "border" | "list.active.border" | "sidebar.border" | "title_bar.border" | "window.border" => tokens.border,
+            "input.border" | "scrollbar.thumb.background" => tokens.border_strong,
+            "ring" => tokens.focus_outline,
+            "selection.background" => tokens.selection,
+            "muted.background" | "accent.background" | "list.hover.background" | "list.active.background" | "list.head.background" | "secondary.hover.background" => tokens.surface_muted,
+            "button.hover.background" | "button.secondary.hover.background" | "button.danger.hover.background" | "sidebar.accent.background" | "skeleton.background" => tokens.surface_muted,
+            "tab_bar.segmented.background" => tokens.surface_muted,
+            "muted.foreground" | "tab.foreground" | "scrollbar.thumb.hover.background" => tokens.text_muted,
+            "secondary.foreground" | "link.hover" => tokens.text_secondary,
+            "primary.background" | "button.primary.background" | "sidebar.primary.background" | "slider.background" | "progress.bar.background" => tokens.accent,
+            "primary.hover.background" | "button.primary.hover.background" | "primary.active.background" | "button.primary.active.background" => tokens.accent_strong,
+            "primary.foreground" | "button.primary.foreground" | "sidebar.primary.foreground" => tokens.accent_foreground,
+            "secondary.active.background" | "button.active.background" | "button.secondary.active.background" | "button.danger.active.background" => tokens.surface_pressed,
+            "danger.background" | "button.danger.foreground" => tokens.danger,
+            "warning.background" => tokens.warning,
+            "success.background" => tokens.success,
+            "info.background" => tokens.info,
+            "danger.foreground" | "warning.foreground" | "success.foreground" | "info.foreground" => tokens.background,
+            "switch.background" => tokens.control_track,
+            "switch.thumb.background" | "slider.thumb.background" => tokens.control_thumb,
+            "scrollbar.background" | "tab_bar.background" | "tab.background" => gpui_kit::transparent_black(),
+            "overlay" => fade(gpui_kit::black(), 0.32),
+            _ => tokens.foreground,
+        }
+    };
+    let mut set: serde_json::Value = serde_json::from_str(json).expect("assets/theme.json parses");
+    for theme in set["themes"].as_array_mut().into_iter().flatten() {
+        theme["font.family"] = look.sans.family.to_string().into();
+        theme["mono_font.family"] = look.mono.family.to_string().into();
+        for (name, value) in theme["colors"].as_object_mut().into_iter().flatten() {
+            *value = color::hex(color::of(variables(name))).into();
+        }
+    }
+    let set: ThemeSet = serde_json::from_value(set).expect("the kit's theme parses");
+    let theme = Theme::global_mut(cx);
+    for config in set.themes {
+        let config: Rc<ThemeConfig> = Rc::new(config);
+        if config.mode.is_dark() { theme.dark_theme = config } else { theme.light_theme = config }
+    }
+    Theme::change(if look.dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
+}
+
+/// One layer of a CSS `box-shadow`: black at `alpha`.
+pub fn shadow(alpha: f32, y: f32, blur: f32, spread: f32) -> BoxShadow {
+    // `blur` is the CSS one; GPUI's shader takes the gaussian's deviation, half of it.
+    BoxShadow { color: gpui_kit::hsla(0., 0., 0., alpha), offset: point(px(0.), px(y)), blur_radius: px(blur / 2.), spread_radius: px(spread), inset: false }
+}
+
+/// `--shadow-resting`: a surface at rest.
+pub fn resting() -> Vec<BoxShadow> {
+    vec![shadow(0.1, 1., 3., 0.), shadow(0.1, 1., 2., -1.)]
+}
+
+/// `--shadow-raised`: menus and popovers.
+pub fn raised() -> Vec<BoxShadow> {
+    vec![shadow(0.1, 10., 15., -3.), shadow(0.1, 4., 6., -4.)]
+}
+
+/// `--shadow-floating`: dialogs and sheets.
+pub fn floating() -> Vec<BoxShadow> {
+    vec![shadow(0.1, 20., 25., -5.), shadow(0.1, 8., 10., -6.)]
+}
+
+/// The radii of @rokartur/ui 6.2.0 and Tailwind, at a rem of 16 px.
+pub mod radius {
+    use gpui_kit::{Pixels, px};
+
+    pub const SM: Pixels = px(4.);
+    pub const MD: Pixels = px(6.);
+    pub const LG: Pixels = px(8.);
+    pub const XL: Pixels = px(12.);
+    pub const XL2: Pixels = px(16.);
+    pub const CONTROL: Pixels = px(12.96);
+    pub const PANEL: Pixels = px(15.84);
+    pub const SURFACE: Pixels = px(18.72);
+}
+
+/// The durations of @rokartur/ui.
+pub mod duration {
+    use std::time::Duration;
+
+    pub const INSTANT: Duration = Duration::from_millis(75);
+    pub const EXIT: Duration = Duration::from_millis(105);
+    pub const FAST: Duration = Duration::from_millis(110);
+    pub const STANDARD: Duration = Duration::from_millis(145);
+    pub const LAYOUT: Duration = Duration::from_millis(200);
+    pub const CONSIDERED: Duration = Duration::from_millis(240);
+}
+
+/// A CSS `font` shorthand: weight, size and line height in px.
+pub fn text<E: gpui_kit::Styled>(element: E, weight: u16, size: f32, line: f32) -> E {
+    element.font_weight(FontWeight(f32::from(weight))).text_size(px(size)).line_height(px(line))
+}
+
+/// The family of code, for an element.
+pub fn mono_family(cx: &App) -> SharedString {
+    look(cx).mono.family.clone()
+}
+
+/// The height of a pane's title bar, `--title-height`.
+pub const TITLE_HEIGHT: Pixels = px(52.);
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+    use gpui_kit::component::ActiveTheme as _;
+
+    use super::*;
+
+    #[test]
+    fn both_sheets_name_every_token_and_only_colors() {
+        for sheet in [LIGHT, DARK] {
+            let none = BTreeMap::new();
+            let value = variables(sheet, &none, "#0a84ff");
+            for name in NAMES {
+                assert!(color::parse(&format!("var({name})"), &value).is_some(), "{name}");
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_themes_colors_replace_the_sheets_and_reach_the_kit(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let darks = BTreeMap::from([("--background".to_string(), "#002b36".to_string()), ("--accent".into(), "ACCENT".into())]);
+            paint(Choice { dark: Some(true), darks, ..Choice::default() }, false, "#0a84ff".into(), cx);
+            assert_eq!(color::hex(color::of(look(cx).background)), "#002b36ff");
+            assert_eq!(color::hex(color::of(look(cx).system_accent)), "#0a84ffff");
+            assert_eq!(color::hex(color::of(look(cx).tokens.accent)), "#0a84ffff");
+            assert_eq!(cx.theme().background, look(cx).background);
+            assert!(cx.theme().is_dark());
+            paint(Choice::default(), false, "#0a84ff".into(), cx);
+            assert_eq!(color::hex(color::of(look(cx).background)), "#fcfcfcff");
+        });
+    }
+}

@@ -13,7 +13,7 @@ pub(crate) mod scan;
 mod star;
 mod state;
 mod types;
-mod view;
+pub mod view;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

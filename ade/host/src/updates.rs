@@ -12,7 +12,7 @@
 //! could change what it checks (`tools.rs`).
 
 mod channel;
-mod cli;
+pub mod cli;
 mod feed;
 mod install;
 mod manifest;

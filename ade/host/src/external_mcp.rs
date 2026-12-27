@@ -29,7 +29,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 mod tools;
-mod webhooks;
+pub mod webhooks;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};

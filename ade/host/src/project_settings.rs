@@ -11,7 +11,7 @@ mod diff;
 mod edit;
 mod json;
 pub mod model;
-mod service;
+pub mod service;
 mod write;
 
 #[cfg(test)]

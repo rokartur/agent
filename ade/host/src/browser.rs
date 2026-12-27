@@ -16,7 +16,7 @@ pub mod import;
 pub(crate) mod page;
 mod pick;
 mod policy;
-pub(crate) mod preview;
+pub mod preview;
 mod profile;
 pub mod recording;
 mod scripts;

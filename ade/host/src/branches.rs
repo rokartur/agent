@@ -10,7 +10,7 @@
 //! transcript, and nothing here writes one.
 
 mod copy;
-mod served;
+pub mod served;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

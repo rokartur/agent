@@ -8,7 +8,7 @@
 //! that one takes the bots' MCP server.
 
 mod computer;
-mod engine;
+pub mod engine;
 mod importer;
 pub mod mcp;
 mod tools;

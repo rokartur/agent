@@ -1,0 +1,449 @@
+//! The window's side of the host (`ade_host::shell`): it answers what the host asks of a window, passes on what the
+//! host says, and tells it which windows are open. A view reaches the host with `app(cx)` and hears it with `on`.
+
+use std::collections::BTreeMap;
+use std::future::Future;
+
+use ade_host::desktop::menu::{Action as MenuAction, Item, Native};
+use ade_host::shell::{AppHandle, Edit, Event, Request, State, WindowAct, WindowState, task};
+use ade_host::{desktop, notice};
+use gpui_kit::component::input;
+use gpui_kit::{
+    Action, AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, Global, KeyBinding, Menu, MenuItem, OsAction, PathPromptOptions, SharedString, Subscription, SystemMenuType, SystemNotification,
+    Task, Window, actions,
+};
+use serde::de::DeserializeOwned;
+
+/// Emits every event of the host.
+pub struct Shell {
+    app: AppHandle,
+    windows: BTreeMap<String, AnyWindowHandle>,
+    /// `None` until the host's launch has an answer to quitting.
+    leaving: bool,
+}
+
+impl EventEmitter<Event> for Shell {}
+
+struct Shared(Entity<Shell>);
+
+impl Global for Shared {}
+
+/// The window menu's own items, by the host's name of the action.
+#[derive(Clone, PartialEq, Debug, serde::Deserialize, schemars::JsonSchema, Action)]
+#[action(namespace = host)]
+pub struct MenuItemChosen(pub String);
+
+actions!(host, [About, Hide, HideOthers, ShowAll, Quit, Minimize, ZoomWindow, BringAllToFront, PasteAsText, StartSpeaking, StopSpeaking]);
+
+pub fn app(cx: &App) -> AppHandle {
+    cx.global::<Shared>().0.read(cx).app.clone()
+}
+
+/// The host's state of type `T`.
+pub fn state<T: Send + Sync + 'static>(cx: &App) -> State<'static, T> {
+    app(cx).state()
+}
+
+/// Takes `requests` from now on, for as long as the app runs.
+pub fn install(app: AppHandle, requests: async_channel::Receiver<Request>, cx: &mut App) {
+    let shell = cx.new(|_| Shell { app, windows: BTreeMap::new(), leaving: false });
+    cx.set_global(Shared(shell));
+    cx.spawn(async move |cx| {
+        while let Ok(request) = requests.recv().await {
+            cx.update(|cx| serve(request, cx));
+        }
+    })
+    .detach();
+    cx.on_system_notification_response(|response, cx| notice::clicked(&crate::host::app(cx), &response.tag));
+    cx.on_app_quit(|cx| {
+        ade_host::stop(&crate::host::app(cx));
+        async {}
+    })
+    .detach();
+    bind_menu(cx);
+}
+
+/// Calls `heard` with the payload of each event `name` of the host for this window. One that `T` cannot read is said
+/// in the log and passed over.
+pub fn on<T: DeserializeOwned, V: 'static>(name: &'static str, cx: &mut Context<V>, mut heard: impl FnMut(&mut V, T, &mut Context<V>) + 'static) -> Subscription {
+    let shell = cx.global::<Shared>().0.clone();
+    cx.subscribe(&shell, move |view, _, event: &Event, cx| {
+        if event.name != name {
+            return;
+        }
+        match serde_json::from_value(event.payload.clone()) {
+            Ok(payload) => heard(view, payload, cx),
+            Err(error) => eprintln!("ade: {name}: {error}"),
+        }
+    })
+}
+
+/// `on` for a view that acts on its window, and hears only what is for that window or for all.
+pub fn on_in<T: DeserializeOwned, V: 'static>(name: &'static str, window: &mut Window, cx: &mut Context<V>, mut heard: impl FnMut(&mut V, T, &mut Window, &mut Context<V>) + 'static) -> Subscription {
+    let shell = cx.global::<Shared>().0.clone();
+    let label = label(window, cx);
+    cx.subscribe_in(&shell, window, move |view, _, event: &Event, window, cx| {
+        if event.name != name || event.window.as_ref().is_some_and(|window| *window != label) {
+            return;
+        }
+        match serde_json::from_value(event.payload.clone()) {
+            Ok(payload) => heard(view, payload, window, cx),
+            Err(error) => eprintln!("ade: {name}: {error}"),
+        }
+    })
+}
+
+/// Runs a call that waits, off the main thread: `call(app, |app| async move { ipc::send_prompt(app, …).await }, cx)`.
+pub fn call<T: Send + 'static, F: Future<Output = T> + Send + 'static>(work: impl FnOnce(AppHandle) -> F + Send + 'static, cx: &App) -> Task<T> {
+    let running = task::spawn(work(app(cx)));
+    cx.background_spawn(async move { running.await.unwrap_or_else(|error| panic!("a host call ended early: {error}")) })
+}
+
+/// Runs a call that reads the disk or waits for a lock, off the main thread.
+pub fn blocking<T: Send + 'static>(work: impl FnOnce(AppHandle) -> T + Send + 'static, cx: &App) -> Task<T> {
+    let app = app(cx);
+    let running = task::spawn_blocking(move || work(app));
+    cx.background_spawn(async move { running.await.unwrap_or_else(|error| panic!("a host call ended early: {error}")) })
+}
+
+/// Enters `window` as `label` and keeps the host told of its focus and size.
+pub fn opened(label: &str, window: &mut Window, cx: &mut App) {
+    let shell = cx.global::<Shared>().0.clone();
+    let handle = window.window_handle();
+    let app = shell.update(cx, |shell, _| {
+        shell.windows.insert(label.into(), handle);
+        shell.app.clone()
+    });
+    app.opened(label, state_of(window));
+    let (name, told) = (label.to_string(), app.clone());
+    // Kept by the callback below, which lives as long as the window.
+    let watcher = cx.new(|cx| Watcher {
+        _changes: {
+            let (activated, resized) = ((label.to_string(), app.clone()), (label.to_string(), app));
+            [
+                cx.observe_window_activation(window, move |_, window, _| activated.1.opened(&activated.0, state_of(window))),
+                cx.observe_window_bounds(window, move |_, window, _| resized.1.opened(&resized.0, state_of(window))),
+            ]
+        },
+    });
+    let name = label.to_string();
+    window.on_window_should_close(cx, move |window, cx| {
+        let _ = &watcher;
+        may_close(&name, window, cx)
+    });
+    let (name, id) = (label.to_string(), handle.window_id());
+    cx.on_window_closed(move |cx, closed| {
+        if closed != id {
+            return;
+        }
+        let shell = cx.global::<Shared>().0.clone();
+        if shell.update(cx, |shell, _| shell.windows.remove(&name)).is_some() {
+            ade_host::window_closed(&crate::host::app(cx), &name);
+        }
+    })
+    .detach();
+}
+
+fn state_of(window: &Window) -> WindowState {
+    WindowState { focused: window.is_window_active(), fullscreen: window.is_fullscreen() }
+}
+
+struct Watcher {
+    _changes: [Subscription; 2],
+}
+
+/// The label `window` was opened under.
+pub fn label(window: &Window, cx: &App) -> String {
+    let id = window.window_handle().window_id();
+    let shell = cx.global::<Shared>().0.read(cx);
+    shell.windows.iter().find(|(_, handle)| handle.window_id() == id).map_or_else(|| "main".into(), |(label, _)| label.clone())
+}
+
+/// This window as the host's commands take their caller.
+pub fn caller(window: &Window, cx: &App) -> ade_host::shell::Window {
+    app(cx).caller(&label(window, cx))
+}
+
+pub fn window(label: &str, cx: &App) -> Option<AnyWindowHandle> {
+    cx.global::<Shared>().0.read(cx).windows.get(label).copied()
+}
+
+fn serve(request: Request, cx: &mut App) {
+    match request {
+        Request::Run(run) => run(),
+        Request::Event(event) => {
+            crate::query::heard(&event, cx);
+            let shell = cx.global::<Shared>().0.clone();
+            shell.update(cx, |_, cx| cx.emit(event));
+        }
+        Request::Window(label, act) => {
+            let Some(handle) = window(&label, cx) else { return };
+            // In the next turn: the window may be the one that asked.
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| perform(act, window, cx));
+            });
+        }
+        Request::Badge(count) => set_badge(count),
+        Request::Notify { key, title, body } => {
+            #[cfg(all(target_os = "macos", not(test)))]
+            ade_core::badge::allow();
+            cx.show_system_notification(SystemNotification { tag: key.into(), title: title.into(), body: body.into(), actions: Vec::new() });
+        }
+        Request::Menu => set_menu(cx),
+        Request::Pick { folder, start, answer, .. } => {
+            // shortcut: gpui's chooser opens where the last one was; pass `start` once it takes a folder.
+            let _ = start;
+            let picked = cx.prompt_for_paths(PathPromptOptions { files: !folder, directories: folder, multiple: false, prompt: None });
+            cx.background_spawn(async move {
+                let picked = match picked.await {
+                    Ok(Ok(paths)) => Ok(paths.and_then(|paths| paths.into_iter().next())),
+                    Ok(Err(error)) => Err(error.to_string()),
+                    Err(_) => Ok(None),
+                };
+                let _ = answer.send(picked).await;
+            })
+            .detach();
+        }
+        Request::Page(spec, answer) => crate::pages::open(*spec, answer, cx),
+        Request::View(label, act) => crate::pages::act(&label, act, cx),
+        Request::ForgetProfile(folder) => crate::pages::forget_profile(&folder),
+        Request::Exit(code) => {
+            let shell = cx.global::<Shared>().0.clone();
+            shell.update(cx, |shell, _| shell.leaving = true);
+            if code == 0 {
+                cx.quit();
+            } else {
+                ade_host::stop(&app(cx));
+                std::process::exit(code);
+            }
+        }
+    }
+}
+
+/// The size of the whole interface, set by the View menu; `look` multiplies it into the rem.
+fn perform(act: WindowAct, window: &mut Window, cx: &mut App) {
+    match act {
+        WindowAct::Raise => {
+            cx.activate(true);
+            window.activate_window();
+        }
+        WindowAct::Focus => window.activate_window(),
+        WindowAct::Hide => {
+            #[cfg(target_os = "macos")]
+            cx.hide();
+            #[cfg(not(target_os = "macos"))]
+            window.minimize_window();
+        }
+        WindowAct::Close => window.remove_window(),
+        WindowAct::Minimize => window.minimize_window(),
+        WindowAct::Fullscreen(on) => {
+            if window.is_fullscreen() != on {
+                window.toggle_fullscreen();
+            }
+        }
+        WindowAct::Zoom(scale) => crate::look::zoom(scale as f32, cx),
+        WindowAct::Reload => {
+            crate::query::invalidate("", cx);
+            window.refresh();
+        }
+        WindowAct::Edit(edit) => window.dispatch_action(edit_action(edit), cx),
+        WindowAct::Menu(..) => window.dispatch_action(Box::new(crate::ui::OpenApplicationMenu), cx),
+    }
+}
+
+fn edit_action(edit: Edit) -> Box<dyn Action> {
+    match edit {
+        Edit::Undo => Box::new(input::Undo),
+        Edit::Redo => Box::new(input::Redo),
+        Edit::Cut => Box::new(input::Cut),
+        Edit::Copy => Box::new(input::Copy),
+        Edit::Paste => Box::new(input::Paste),
+        Edit::PasteAndMatchStyle => Box::new(PasteAsText),
+        Edit::Delete => Box::new(input::Delete),
+        Edit::SelectAll => Box::new(input::SelectAll),
+    }
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+fn set_badge(count: Option<u32>) {
+    let app = objc2_app_kit::NSApplication::sharedApplication(objc2_foundation::MainThreadMarker::new().expect("gpui runs on the main thread"));
+    let label = count.filter(|count| *count > 0).map(|count| objc2_foundation::NSString::from_str(&count.to_string()));
+    app.dockTile().setBadgeLabel(label.as_deref());
+}
+
+#[cfg(not(all(target_os = "macos", not(test))))]
+fn set_badge(_: Option<u32>) {}
+
+/// Tauri's accelerator, `CmdOrCtrl+Shift+V`, as gpui writes a keystroke.
+fn keystroke(accelerator: &str) -> String {
+    let parts: Vec<String> = accelerator
+        .split('+')
+        .map(|part| match part {
+            "CmdOrCtrl" => if cfg!(target_os = "macos") { "cmd" } else { "ctrl" }.into(),
+            "Command" => "cmd".into(),
+            part => part.to_lowercase(),
+        })
+        .collect();
+    parts.join("-")
+}
+
+fn menu_items(items: Vec<Item>, keys: &mut Vec<(String, MenuItemChosen)>) -> Vec<MenuItem> {
+    items
+        .into_iter()
+        .map(|item| match item {
+            Item::Separator => MenuItem::Separator,
+            Item::Submenu { text, items } => MenuItem::submenu(Menu::new(text).items(menu_items(items, keys))),
+            Item::Label(text) => MenuItem::action(text, gpui_kit::NoAction).disabled(true),
+            Item::Action { action, text, accelerator } => {
+                let chosen = MenuItemChosen(action.name().into());
+                if let Some(accelerator) = accelerator {
+                    keys.push((keystroke(accelerator), chosen.clone()));
+                }
+                MenuItem::action(text, chosen)
+            }
+            Item::Native { role, text } => native(role, text),
+        })
+        .collect()
+}
+
+fn native(role: Native, text: String) -> MenuItem {
+    match role {
+        Native::About => MenuItem::action(text, About),
+        Native::Services => MenuItem::os_submenu(text, SystemMenuType::Services),
+        Native::Hide => MenuItem::action(text, Hide),
+        Native::HideOthers => MenuItem::action(text, HideOthers),
+        Native::ShowAll => MenuItem::action(text, ShowAll),
+        Native::Quit => MenuItem::action(text, Quit),
+        Native::Undo => MenuItem::os_action(text, input::Undo, OsAction::Undo),
+        Native::Redo => MenuItem::os_action(text, input::Redo, OsAction::Redo),
+        Native::Cut => MenuItem::os_action(text, input::Cut, OsAction::Cut),
+        Native::Copy => MenuItem::os_action(text, input::Copy, OsAction::Copy),
+        Native::Paste => MenuItem::os_action(text, input::Paste, OsAction::Paste),
+        Native::Delete => MenuItem::action(text, input::Delete),
+        Native::SelectAll => MenuItem::os_action(text, input::SelectAll, OsAction::SelectAll),
+        Native::StartSpeaking => MenuItem::action(text, StartSpeaking),
+        Native::StopSpeaking => MenuItem::action(text, StopSpeaking),
+        Native::Minimize => MenuItem::action(text, Minimize),
+        Native::Zoom => MenuItem::action(text, ZoomWindow),
+        Native::BringAllToFront => MenuItem::action(text, BringAllToFront),
+    }
+}
+
+/// Builds the menu bar from the host's, in the window's language. Its keys are bound with it.
+pub fn set_menu(cx: &mut App) {
+    let mut keys = Vec::new();
+    let menus: Vec<Menu> = desktop::application_menu(&app(cx)).into_iter().map(|top| Menu::new(SharedString::from(top.text)).items(menu_items(top.items, &mut keys))).collect();
+    let keys: Vec<KeyBinding> = keys.into_iter().filter_map(|(key, chosen)| KeyBinding::load(&key, Box::new(chosen), None, false, None, cx).ok()).collect();
+    cx.bind_keys(keys);
+    cx.set_menus(menus);
+}
+
+fn bind_menu(cx: &mut App) {
+    cx.on_action(|MenuItemChosen(name): &MenuItemChosen, cx| {
+        if let Some(action) = MenuAction::ALL.into_iter().find(|action| action.name() == name) {
+            desktop::menu_event(&app(cx), action);
+        }
+    });
+    cx.on_action(|_: &Hide, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.on_action(|_: &Quit, cx| quit(cx));
+    cx.on_action(|_: &Minimize, cx| in_window(cx, |window, _| window.minimize_window()));
+    cx.on_action(|_: &ZoomWindow, cx| in_window(cx, |window, _| window.zoom_window()));
+    cx.on_action(|_: &BringAllToFront, cx| cx.activate(true));
+    cx.on_action(|_: &About, _| about());
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([KeyBinding::new("cmd-h", Hide, None), KeyBinding::new("alt-cmd-h", HideOthers, None), KeyBinding::new("cmd-q", Quit, None), KeyBinding::new("cmd-m", Minimize, None)]);
+}
+
+fn in_window(cx: &mut App, act: impl FnOnce(&mut Window, &mut App) + 'static) {
+    cx.defer(|cx| {
+        if let Some(window) = cx.active_window() {
+            let _ = window.update(cx, |_, window, cx| act(window, cx));
+        }
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn about() {
+    let app = objc2_app_kit::NSApplication::sharedApplication(objc2_foundation::MainThreadMarker::new().expect("gpui runs on the main thread"));
+    app.orderFrontStandardAboutPanel(None);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn about() {}
+
+/// Quits, unless a turn runs: then the main window asks first, with the overlay of `ui::quit`.
+pub fn quit(cx: &mut App) {
+    match ade_host::quitting(&app(cx)) {
+        ade_host::Leave::Now | ade_host::Leave::Hide => cx.quit(),
+        ade_host::Leave::Ask => {
+            let _ = app(cx).emit_to("main", "quit", ());
+        }
+    }
+}
+
+/// The user closes `window`: whether it may go. A main window whose work goes on only hides.
+fn may_close(label: &str, window: &mut Window, cx: &mut App) -> bool {
+    if label != "main" || cx.global::<Shared>().0.read(cx).leaving {
+        return true;
+    }
+    match ade_host::closing(&app(cx)) {
+        ade_host::Leave::Now => {
+            cx.quit();
+            true
+        }
+        ade_host::Leave::Hide => {
+            perform(WindowAct::Hide, window, cx);
+            false
+        }
+        ade_host::Leave::Ask => {
+            let _ = app(cx).emit_to("main", "quit", ());
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use gpui_kit::TestAppContext;
+
+    use super::*;
+
+    /// The app over a host with no state but what `ready` puts there, for a view's test.
+    pub fn host(cx: &mut TestAppContext, ready: impl FnOnce(&AppHandle)) -> AppHandle {
+        let (app, requests) = ade_host::shell::app();
+        ready(&app);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::storage::install(None, cx);
+            crate::prefs::install(cx);
+            crate::query::install(cx);
+            install(app.clone(), requests, cx);
+        });
+        app
+    }
+
+    struct Listener {
+        heard: Vec<u32>,
+        _events: Subscription,
+    }
+
+    #[gpui_kit::test]
+    async fn a_view_hears_the_events_it_names(cx: &mut TestAppContext) {
+        let app = host(cx, |_| {});
+        let listener = cx.new(|cx| Listener { heard: Vec::new(), _events: on("count", cx, |this: &mut Listener, count: u32, _| this.heard.push(count)) });
+        app.emit("count", 1).unwrap();
+        app.emit("other", 2).unwrap();
+        app.emit("count", "no number").unwrap();
+        app.emit("count", 3).unwrap();
+        cx.run_until_parked();
+        assert_eq!(listener.read_with(cx, |listener, _| listener.heard.clone()), [1, 3]);
+    }
+
+    #[test]
+    fn an_accelerator_reads_as_a_keystroke() {
+        let first = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+        assert_eq!([keystroke("CmdOrCtrl+Shift+V"), keystroke("CmdOrCtrl+-"), keystroke("Ctrl+Command+F"), keystroke("F11")], [format!("{first}-shift-v"), format!("{first}--"), "ctrl-cmd-f".into(), "f11".into()]);
+    }
+}

@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 mod cleanup;
-pub(crate) mod finish;
+pub mod finish;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 

@@ -7,14 +7,14 @@
 mod device_accounts;
 mod files;
 mod found;
-pub(crate) mod gateway;
+pub mod gateway;
 mod hooks;
 mod mcp;
-pub(crate) mod mcp_login;
+pub mod mcp_login;
 mod mcp_secrets;
-pub(crate) mod mcp_switches;
+pub mod mcp_switches;
 mod plugins;
-pub(crate) mod provider_skills;
+pub mod provider_skills;
 mod routing;
 mod sha256;
 mod skills;

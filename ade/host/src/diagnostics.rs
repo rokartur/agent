@@ -15,7 +15,7 @@ mod files;
 mod http;
 mod logs;
 mod otlp;
-pub(crate) mod pressure;
+pub mod pressure;
 pub(crate) mod process;
 mod scrub;
 mod telemetry;

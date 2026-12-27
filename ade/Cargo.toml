@@ -22,6 +22,7 @@ publish = false
 # x11: Linux gets X11 beside the kit's Wayland, so a window opens under Xvfb in CI and on X11 desktops; macOS links neither.
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "speech", "x11"] }
 ade-core = { path = "core" }
+ade-host = { path = "host" }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -35,6 +36,13 @@ rust-i18n = "4.2.4"
 gpui-webview = { version = "=1.1.0", default-features = false, features = ["gpui-fast"] }
 wry = "0.58"
 percent-encoding = "2"
+# The kit derives an action with data through its schema.
+schemars = "1"
+jiff = "0.2"
+dirs = "7"
+tempfile = "3"
+# Reads the page's localStorage of the versions on Chromium, once.
+rusty-leveldb = "4"
 libghostty-vt.workspace = true
 
 # Reduced motion, the echo bench's native key events, the bare

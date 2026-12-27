@@ -17,7 +17,7 @@
 //! Another module serves more of the listener through `mount`, with this one's admission, tokens and scopes.
 
 mod address;
-mod api;
+pub mod api;
 pub(crate) mod backend;
 mod extensions;
 pub(crate) mod http;

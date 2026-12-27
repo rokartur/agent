@@ -3,7 +3,7 @@
 //! scripts and sessions stay with the window that opens it. The work is in the submodules; these are the commands.
 
 mod browse;
-mod clone;
+pub mod clone;
 mod create;
 mod github;
 mod paths;

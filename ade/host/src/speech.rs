@@ -29,7 +29,7 @@ mod inputs;
 mod keys;
 mod models;
 mod native;
-mod pcm;
+pub mod pcm;
 // On macOS `ade-voice` runs it, and the app only talks to it.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod engine;

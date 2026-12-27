@@ -12,28 +12,28 @@ mod catalog;
 pub(crate) fn gateway_cli() -> Option<std::path::PathBuf> {
     catalog::locate("agent").filter(|p| p.is_absolute())
 }
-pub(crate) mod chatgpt;
+pub mod chatgpt;
 pub(crate) mod config;
-pub(crate) mod defaults;
+pub mod defaults;
 mod failover;
-pub(crate) mod maintenance;
+pub mod maintenance;
 pub(crate) mod models;
-pub(crate) mod recovery;
+pub mod recovery;
 pub(crate) use failover::{follow_codex_login, remember_prior_limit};
-pub(crate) mod acp_login;
-pub(crate) mod antigravity;
-pub(crate) mod antigravity_auth;
-pub(crate) mod fx;
-pub(crate) mod grok;
+pub mod acp_login;
+pub mod antigravity;
+pub mod antigravity_auth;
+pub mod fx;
+pub mod grok;
 pub mod history;
-pub(crate) mod muse;
-pub(crate) mod opencode;
-pub(crate) mod pi;
+pub mod muse;
+pub mod opencode;
+pub mod pi;
 pub(crate) mod probe;
 pub(crate) use probe::credit_target;
-pub(crate) mod profile;
-pub(crate) mod registry;
-pub(crate) mod setup;
+pub mod profile;
+pub mod registry;
+pub mod setup;
 
 use std::collections::HashMap;
 use std::sync::Mutex;

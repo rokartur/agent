@@ -15,7 +15,7 @@ mod git;
 mod github_app;
 mod gitlab;
 mod guide;
-mod host;
+pub mod host;
 pub(crate) mod issue_links;
 mod pr;
 mod push_hooks;
@@ -29,7 +29,7 @@ mod issue_tests;
 mod stack;
 #[cfg(all(test, unix))]
 mod tests;
-pub(crate) mod text;
+pub mod text;
 mod tracker;
 mod watch;
 
