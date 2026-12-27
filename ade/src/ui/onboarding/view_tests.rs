@@ -6,7 +6,7 @@ use std::time::Duration;
 use ade_host::onboarding::ProjectScan;
 use gpui_kit::base::{Root, TestSupportExt as _};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, ElementId, SharedString, TestAppContext, size};
+use gpui_kit::{AnyWindowHandle, ElementId, Modifiers, SharedString, TestAppContext, VisualTestContext, point, size};
 
 use super::model::tests::{DAY, NOW, candidate};
 use super::projects::Projects;
@@ -29,6 +29,7 @@ pub fn until(cx: &mut TestAppContext, what: impl Fn(&App) -> bool) {
 }
 
 pub fn open<V: Render>(cx: &mut TestAppContext, build: impl FnOnce(&mut Window, &mut Context<V>) -> V) -> (AnyWindowHandle, Entity<V>) {
+    cx.update(crate::ui::kit::install);
     let mut shown = None;
     let window = cx.open_window(size(px(800.), px(900.)), |window, cx| {
         look::install(Choice { reduced_motion: true, ..Choice::default() }, window, cx);
@@ -68,12 +69,12 @@ fn found_projects_are_listed_by_repository_and_picked(cx: &mut TestAppContext) {
         projects
     });
     until(cx, |cx| found.data(cx).is_some());
-    cx.update_window(window, |_, window, cx| {
+    let on_box = cx.update_window(window, |_, window, cx| {
         projects.update(cx, |projects, cx| projects.select(["/w/app".to_string(), "/w/lib".to_string()].into(), false, cx));
         window.render_frame(cx);
         let of = |key: &'static str, name: &'static str| part(&ElementId::from(SharedString::from(key)), name);
         // Newest first, a repository with several checkouts open, folders outside Git folded.
-        assert!(window.find(of("github.com/example/app", "all")).bounds().top() > window.within("/w/lib").find("pick").bounds().top());
+        assert!(window.find(of("remote:github.com/example/app", "all")).bounds().top() > window.within("/w/lib").find("pick").bounds().top());
         assert_eq!(window.within("/w/lib").find("pick").checked(), Some(true));
         assert_eq!(window.within("/w/app").find("pick").checked(), Some(true));
         assert_eq!(window.within("/w/app-review").find("pick").checked(), Some(false));
@@ -83,7 +84,12 @@ fn found_projects_are_listed_by_repository_and_picked(cx: &mut TestAppContext) {
         // The box and its row each turn a project once.
         window.within("/w/app-review").click("pick", cx);
         assert_eq!(projects.read(cx).picked(cx).0, 3);
-        window.within("/w/app-review").click("path", cx);
+        window.within("/w/app-review").find("pick").bounds().center()
+    })
+    .unwrap();
+    VisualTestContext::from_window(window, cx).simulate_click(point(on_box.x + px(80.), on_box.y), Modifiers::default());
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
         assert_eq!(projects.read(cx).picked(cx).0, 2);
         window.click("select-none", cx);
         assert_eq!(projects.read(cx).picked(cx).0, 0);
