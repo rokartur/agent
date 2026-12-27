@@ -258,7 +258,7 @@ fn routing_list(order: bool, data: &Value, off: bool, window: &mut Window, cx: &
     let sort = order.then(|| {
         let at = SORTS.iter().position(|(value, _)| data["sort"] == *value).unwrap_or(0);
         let control = SegmentedControl::new("sort", "Provider sort", SORTS.map(|(_, label)| SharedString::from(label)), at);
-        div().flex().child(control.on_choose(|at, _, cx| save(RoutingEdit::Sort { value: SORTS[at].0.into() }, cx)))
+        control.on_choose(|at, _, cx| save(RoutingEdit::Sort { value: SORTS[at].0.into() }, cx))
     });
     let tabs = labels.into_iter().enumerate().map(|(at, label)| {
         let (enter, chosen) = (enter.clone(), second == (at == 1));

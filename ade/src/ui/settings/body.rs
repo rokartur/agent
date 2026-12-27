@@ -125,6 +125,7 @@ impl SettingsPage {
             }
         };
         let name: SharedString = format!("settings page {}", section.id).into();
+        let anchor: SharedString = format!("settings-page-{}", section.id).into();
         let gutter = px(frame.gutter);
         if section.fill {
             let top = (alert.is_some() || !strip.is_empty()).then(|| centered().flex_none().gap(px(8.)).pt(px(24.)).px(gutter).children(alert).children(strip));
@@ -139,11 +140,11 @@ impl SettingsPage {
                 .flex_1()
                 .flex_col()
                 .children(top)
-                .child(div().id("body").track_focus(&self.body).flex().min_w_0().min_h_0().flex_1().flex_col().children(own))
+                .child(div().id(anchor).track_focus(&self.body).flex().min_w_0().min_h_0().flex_1().flex_col().children(own))
                 .children(bottom)
                 .into_any_element();
         }
-        let column = centered().id("body").track_focus(&self.body).gap(px(32.)).pt(px(24.)).pb(px(48.)).px(gutter).children(alert).children(strip).children(notes).children(generated).children(own);
+        let column = centered().id(anchor).track_focus(&self.body).gap(px(32.)).pt(px(24.)).pb(px(48.)).px(gutter).children(alert).children(strip).children(notes).children(generated).children(own);
         ScrollArea::plain(name, ScrollbarAxis::Vertical).track_scroll(&self.scroll).flex_1().child(column).into_any_element()
     }
 

@@ -160,7 +160,7 @@ pub fn diff_preview(id: impl Into<ElementId>, path: Option<&str>, lines: &[DiffL
         text(plain_button("more", label.clone()), 400, 12., 16.).self_start().px(px(8.)).py(px(2.)).font(look.sans.clone()).text_color(look.text_secondary).hover(move |button| button.text_color(foreground)).child(label).on_click(more)
     });
     // The lines are as wide as the widest, so that a colour goes on past the edge as the view moves over.
-    let body = Sideways(div().id("lines").overflow_x_scroll().child(div().flex().flex_col().min_w_full().flex_none().children(rows)));
+    let body = Sideways(div().id("lines").flex().overflow_x_scroll().child(div().flex().flex_col().min_w_full().flex_none().children(rows)));
     text(div(), 400, 12., 16.).id(id).flex().flex_col().min_w_0().overflow_hidden().rounded(radius::MD).bg(look.surface_muted).font_family(mono_family(cx)).child(head).child(body).children(more).into_any_element()
 }
 
@@ -330,7 +330,7 @@ impl Transcript {
         } else {
             "Command failed"
         };
-        let state = text(div(), 400, 12., 16.).text_color(if call.failed() { look.danger } else { look.text_secondary }).child(plain(words));
+        let state = text(div(), 400, 12., 16.).text_color(if call.failed() { look.danger } else { look.text_secondary }).child(plain(words).pretty());
         div().id(("shell", ix)).data("shell-result", &call.status).child(state).child(self.draw_call(row, 1000 + ix, call, window, cx)).into_any_element()
     }
 }

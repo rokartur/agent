@@ -127,14 +127,15 @@ impl KillRing {
     }
 }
 
-/// Option with `letter`, Shift left out. macOS types `symbol` with it on most layouts; where it types a character of the
-/// language, as `ó` on the Polish one or `₺` on the Turkish, the character stays text.
+/// Option with `letter`, or with Shift too for `Shift+P`, and nothing else. macOS types `symbol` with it on most layouts;
+/// where it types a character of the language, as `ó` on the Polish one or `₺` on the Turkish, the character stays text.
 pub fn is_option_key(key: &Keystroke, letter: &str, symbol: &str) -> bool {
     let held = &key.modifiers;
+    let (shift, letter) = letter.strip_prefix("Shift+").map_or((false, letter), |letter| (true, letter));
     held.alt
         && !held.control
         && !held.platform
-        && !held.shift
+        && held.shift == shift
         && key.key.eq_ignore_ascii_case(letter)
         && (!MAC || key.key_char.as_deref().is_none_or(|typed| typed == symbol || typed.eq_ignore_ascii_case(letter)))
 }
@@ -232,6 +233,8 @@ mod tests {
             }
         }
         assert!(!is_option_key(&press("alt-shift-p"), "p", "π"));
+        assert!(is_option_key(&press("alt-shift-p"), "Shift+P", "∏"));
+        assert!(!is_option_key(&press("alt-p"), "Shift+P", "∏"));
     }
 
     #[test]

@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Subscription, Window, div, px};
 use serde::{Deserialize, Serialize};
 
-use super::raw::{Details, Text, check, note, select, small, small_button, status};
+use super::raw::{Details, Text, check, note, paragraph, select, small, small_button, status};
 use crate::host;
 use crate::query::{self, Held};
 use crate::ui::kit::button::Variant;
@@ -258,7 +258,7 @@ impl CleanupRules {
                 .child(toggle("unchanged", "No commits since creation", editor.rules.worktree_unchanged, |rules, on| rules.worktree_unchanged = on))
                 .child(line("Keep when", keep.into_any_element()));
         }
-        fields = fields.child(note("Rules select candidates for review. Active or shared checkouts are always kept. Final deletion also checks for ignored files and local changes.", cx));
+        fields = fields.child(paragraph("Rules select candidates for review. Active or shared checkouts are always kept. Final deletion also checks for ignored files and local changes.", cx));
         fields = if editor.of.locked {
             fields.children(crate::ui::settings::policy::managed_by(window, cx))
         } else {

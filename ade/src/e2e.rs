@@ -138,10 +138,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             let (app, command, args) = (host::app(cx), request["command"].as_str().unwrap_or_default().to_string(), request["args"].clone());
             if command == "quit" {
                 reply(Ok(Value::Null));
-                // As the page's own command did, it asks nothing, also while a turn runs.
-                if !ade_host::window::working(app.state()) {
-                    return cx.defer(host::quit);
-                }
+                // As the page's own command did, it asks nothing, also while a turn runs or a document is being edited.
                 let saved = crate::ui::drafts::flush(cx);
                 return cx
                     .spawn(async move |_| {
@@ -151,6 +148,10 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
                         ade_host::window::quit(&app);
                     })
                     .detach();
+            }
+            // The window of a store that cannot be read has nothing the commands could work on.
+            if app.try_state::<Mutex<ade_core::store::Store>>().is_none() {
+                return reply(Err(format!("{command} needs a store that can be read")));
             }
             let running = task::spawn(async move { commands::invoke(app, &label, &command, args).await });
             cx.background_spawn(async move { reply(running.await.unwrap_or_else(|error| Err(format!("the command ended early: {error}")))) }).detach();
@@ -370,14 +371,28 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             FAILS.set(request["view"].as_str().map(|view| (view.to_string(), request["message"].as_str().unwrap_or_default().to_string())));
             reply(Ok(Value::Null));
         }
-        Some("reload") => reply(in_window(&label, cx, |window, cx| {
-            window.replace_root(cx, |window, cx| {
-                let workspace = cx.new(|cx| crate::ui::workspace::Workspace::new(window, cx));
-                gpui_kit::component::Root::new(workspace, window, cx)
+        Some("reload") => {
+            // The old view goes first: what the new one shares with it, like an open thread, is read again as well.
+            let emptied = in_window(&label, cx, |window, cx| {
+                window.replace_root(cx, |window, cx| {
+                    let none = cx.new(|_| gpui_kit::EmptyView);
+                    gpui_kit::component::Root::new(none, window, cx)
+                });
             });
-            cx.defer(|cx| crate::query::invalidate("", cx));
-            Value::Null
-        })),
+            if let Err(error) = emptied {
+                return reply(Err(error));
+            }
+            cx.defer(move |cx| {
+                reply(in_window(&label, cx, |window, cx| {
+                    window.replace_root(cx, |window, cx| {
+                        let workspace = cx.new(|cx| crate::ui::workspace::Workspace::new(window, cx));
+                        gpui_kit::component::Root::new(workspace, window, cx)
+                    });
+                    cx.defer(|cx| crate::query::invalidate("", cx));
+                    Value::Null
+                }));
+            });
+        }
         // As the close button of its title bar.
         Some("stored") => reply(Ok(json!(crate::storage::all(cx)))),
         Some("page") => {
@@ -546,7 +561,7 @@ fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
 /// pixels; the View menu's zoom gave the page fewer, as it does here.
 fn grown(cx: &App) -> f32 {
     // The window of a store that cannot be read has no look.
-    cx.try_global::<look::Look>().map_or(1., |look| look.choice.interface_size / 16.)
+    cx.try_global::<look::Look>().map_or(1., |_| look::scale(cx))
 }
 
 /// `line` with the numbers that stand in it as places, the two after its first word and after `to`, in the interface's

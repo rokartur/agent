@@ -8,6 +8,7 @@
 #   bench.sh "<command>"      any other command, in ade/
 # Lands go first, then checks. The errors are printed; the whole log is look/.out/bench.log of the checkout.
 set -uo pipefail
+. "$(dirname "$0")/alive.sh"
 cd "$(git rev-parse --show-toplevel)" || exit 1
 top=$PWD area=$(git branch --show-current)
 area=${area#t3/ade-gpui-}

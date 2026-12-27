@@ -263,7 +263,13 @@ impl Thread {
                 }
             }),
             cx.observe_in(&sessions, window, |this, _, window, cx| this.follow(window, cx)),
-            cx.observe(&shown, |_, _, cx| cx.notify()),
+            cx.observe(&shown, |this, shown, cx| {
+                let shown = shown.read(cx);
+                // A sheet lies over the chat only: another thread may stand in it.
+                let covered = shown.covered && (shown.page.is_some() || shown.session.as_ref() == Some(&this.id));
+                this.transcript.update(cx, |transcript, cx| transcript.cover(covered, cx));
+                cx.notify();
+            }),
             cx.subscribe_in(&transcript, window, |this, _, act, window, cx| this.act(act.clone(), window, cx)),
             cx.subscribe_in(&ground, window, |this, _, told: &Told, window, cx| this.told(told.clone(), window, cx)),
             cx.observe_window_activation(window, |this, window, cx| {
@@ -1250,7 +1256,7 @@ impl Thread {
             .mx_auto()
             .mb(px(18.))
             .w(width)
-            .child(text(div(), 400, 30., 36.).id("question").role(Role::Heading).aria_level(1).w_full().text_center().child("What should we work on?"))
+            .child(text(div(), 400, 30., 36.).id("question").role(Role::Heading).aria_level(1).w_full().text_center().child(crate::ui::kit::label::Label::new("What should we work on?").tracking(-0.025).balance()))
             .child(project)
             .into_any_element()
     }

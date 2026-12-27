@@ -380,7 +380,7 @@ export const SCENES: Record<string, Scene> = {
   bar_nothing: { ...at("click 166 26", "wait 400", "type nothing like it", "wait 800"), seed: bar(), area: BAR },
   bar_filters: { ...clicked(bar(), ["Filters"]), area: BAR },
   bar_archived: { ...clicked(bar(), ["Show archived"]), area: BAR },
-  bar_narrow: { ...clicked(bar(), ["Toggle main sidebar"]), size: [640, 700] },
+  bar_narrow: { ...at("click 104 26", "wait 500"), seed: bar(), size: [640, 700] },
   bar_cli: command("ade::OpenCliSession"),
   bar_import: clicked(bar(), ["Import Claude Code or Codex history"], "wait 1500"),
   ...FILES,
@@ -450,10 +450,11 @@ export const SCENES: Record<string, Scene> = {
   projects: command("ade::ShowProjects"),
   projects_worktrees: command("ade::ShowProjects", {
     web: async (page) => {
+      await scrolls(9000).web(page);
       await page.getByText("Worktrees and script approvals").click();
       await page.waitForTimeout(1_000);
     },
-    gpui: ['click "label:Worktrees and script approvals"', "wait 1000"],
+    gpui: [...scrolls(9000).gpui, 'click "label:Worktrees and script approvals"', "wait 1000"],
   }),
   add_project: command("ade::AddProject"),
   add_project_folder: command("ade::AddProject", {

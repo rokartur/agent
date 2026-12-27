@@ -316,7 +316,9 @@ impl WorkflowsPage {
                 .children(ring)
         });
         let buttons: Vec<_> = buttons.collect();
-        div().id("workflow-tabs").role(Role::TabList).aria_label("Workflows").flex().gap(px(4.)).border_b_1().border_color(border).children(buttons)
+        // The line of the chosen tab covers the list's, which as a border would be drawn over it.
+        let line = div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(border);
+        div().id("workflow-tabs").role(Role::TabList).aria_label("Workflows").relative().flex().gap(px(4.)).pb(px(1.)).child(line).children(buttons)
     }
 
     /// A run of the list; the selected one comes into view when a key moved to it.
@@ -718,11 +720,13 @@ impl Render for WorkflowsPage {
             .aria_label("Workflows")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|page, event, window, cx| page.key(event, window, cx)))
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .bg(look(cx).background)
             .child(ScrollArea::plain("page", ScrollbarAxis::Vertical).track_scroll(&self.scroll).flex_1().child(column))
+            .children(focus_visible(&self.focus, window).then(|| focus_ring(radius::MD, 0., 1., cx)))
     }
 }
 

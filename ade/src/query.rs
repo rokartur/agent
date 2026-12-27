@@ -139,6 +139,18 @@ fn forget(cx: &mut App) {
     });
 }
 
+/// `query` for a view that opens and must not show what an earlier one left: an answer that is there already is shown
+/// and asked for again.
+pub fn fresh<T: Send + 'static, F: Future<Output = Result<T, String>> + Send + 'static>(key: impl Into<String>, fetch: impl Fn(AppHandle) -> F + 'static, cx: &mut App) -> Held<T> {
+    let held = query(key, fetch, cx);
+    held.update(cx, |query, cx| {
+        if !query.loading {
+            query.refetch(cx);
+        }
+    });
+    held
+}
+
 /// Asks again for every answer whose key starts with `prefix`; those no view shows are forgotten.
 pub fn invalidate(prefix: &str, cx: &mut App) {
     let cache = cx.global_mut::<Cache>();
@@ -232,6 +244,22 @@ mod tests {
             std::thread::sleep(Duration::from_millis(4));
         }
         panic!("it never came");
+    }
+
+    #[gpui_kit::test]
+    async fn a_view_that_opens_asks_again_for_what_an_earlier_one_left(cx: &mut TestAppContext) {
+        let _app = crate::host::tests::host(cx, |_| {});
+        let calls = Arc::new(AtomicUsize::new(0));
+        let ask = |cx: &mut App| {
+            let calls = calls.clone();
+            fresh("opened/a", move |_| std::future::ready(Ok(calls.fetch_add(1, Ordering::SeqCst))), cx)
+        };
+        let first = cx.update(|cx| ask(cx));
+        until(cx, |cx| first.data(cx).is_some()).await;
+        assert_eq!(cx.update(|cx| **first.data(cx).unwrap()), 0);
+        let second = cx.update(|cx| ask(cx));
+        assert_eq!(cx.update(|cx| second.data(cx).map(|count| **count)), Some(0), "what was there is shown meanwhile");
+        until(cx, |cx| second.data(cx).is_some_and(|count| **count == 1)).await;
     }
 
     #[gpui_kit::test]

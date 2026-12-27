@@ -10,10 +10,10 @@ use crate::prefs;
 use crate::ui::dock::layout::{Id, Region, Zone, tab_key, terminal};
 use crate::ui::dock::selection::{self, Close};
 use crate::ui::keys::Command;
+use crate::ui::kit::dialog;
 use crate::ui::nav::{Forge, OpenFile, Page};
 use crate::ui::navigation::is_scratch;
 use crate::ui::projects::Intent;
-use crate::ui::kit::dialog;
 use crate::ui::tabs::{Area, Ask};
 use crate::ui::{data, environments, files, keys, palette, projects, sessions, settings};
 
@@ -142,7 +142,11 @@ impl Workspace {
             "ade::ShowFiles" => self.edit(|panes| panes.show(Tab::Files), cx),
             "ade::OpenFavoriteEditor" => self.open_editor(window, cx),
             "ade::ReviewChanges" => {
-                let shown = self.panes.as_ref().and_then(|panes| panes.group_of("diff")).filter(|(region, group)| matches!(region, Region::Right | Region::Bottom) && self.is_open(*region) && group.shown() == Some(&Tab::Diff));
+                let shown = self
+                    .panes
+                    .as_ref()
+                    .and_then(|panes| panes.group_of("diff"))
+                    .filter(|(region, group)| matches!(region, Region::Right | Region::Bottom) && self.is_open(*region) && group.shown() == Some(&Tab::Diff));
                 match shown.map(|(region, _)| region) {
                     Some(region) => self.toggle_dock(region, cx),
                     None => self.edit(|panes| panes.show(Tab::Diff), cx),
@@ -173,7 +177,11 @@ impl Workspace {
 
     /// Shows the browser, or closes the dock it shows in.
     fn toggle_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self.panes.as_ref().and_then(|panes| panes.group_of("browser")).filter(|(region, group)| *region != Region::Center && self.is_open(*region) && matches!(group.shown(), Some(Tab::Browser { .. })));
+        let shown = self
+            .panes
+            .as_ref()
+            .and_then(|panes| panes.group_of("browser"))
+            .filter(|(region, group)| *region != Region::Center && self.is_open(*region) && matches!(group.shown(), Some(Tab::Browser { .. })));
         match shown.map(|(region, _)| region) {
             Some(region) => {
                 self.maximized &= region != Region::Right;

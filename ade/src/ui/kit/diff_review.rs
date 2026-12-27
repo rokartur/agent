@@ -21,8 +21,8 @@ use std::time::Duration;
 use gpui_kit::component::input::{self, InputEvent, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, KeyDownEvent, ListAlignment, ListOffset, ListState, Pixels, ScrollHandle, SharedString, Subscription, Task,
-    WeakEntity, Window, px,
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, KeyDownEvent, ListAlignment, ListOffset, ListState, Pixels, ScrollHandle, SharedString,
+    Subscription, Task, WeakEntity, Window, px,
 };
 
 use super::code_lines::{Press, Spot};
@@ -348,7 +348,7 @@ impl Focusable for DiffReview {
 
 impl DiffReview {
     pub fn new(options: Options, cx: &mut Context<DiffReview>) -> DiffReview {
-        let list = ListState::new(0, ListAlignment::Top, px(400.));
+        let list = ListState::new(0, ListAlignment::Top, draw::OVERDRAW);
         let this = cx.weak_entity();
         list.set_scroll_handler(move |_, _, cx| {
             let this = this.clone();

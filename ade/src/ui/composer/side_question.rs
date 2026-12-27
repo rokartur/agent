@@ -35,7 +35,6 @@ pub struct SideQuestion {
     revision: u64,
     follow: Entity<InputState>,
     words: (FocusHandle, ScrollHandle),
-    focus: FocusHandle,
     dialog: Option<Handle>,
     /// Puts an answer into the draft.
     insert: Tell,
@@ -79,7 +78,6 @@ impl SideQuestion {
             revision: 0,
             follow,
             words: (cx.focus_handle(), ScrollHandle::new()),
-            focus: cx.focus_handle(),
             dialog: None,
             insert,
             report,
@@ -228,7 +226,7 @@ impl SideQuestion {
 
     /// The keys of the terminal's panel, wherever the focus is in the dialog.
     fn key(&mut self, stroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.focus.contains_focused(window, cx) || self.follow.read(cx).is_composing() {
+        if !self.dialog.as_ref().is_some_and(|dialog| dialog.contains_focused(window, cx)) || self.follow.read(cx).is_composing() {
             return false;
         }
         let modifiers = stroke.modifiers;
@@ -289,7 +287,6 @@ impl Render for SideQuestion {
         text(div(), 400, 14., 20.)
             .id("side-question")
             .key_context("SideQuestion")
-            .track_focus(&self.focus)
             .flex()
             .flex_col()
             .gap(px(12.))

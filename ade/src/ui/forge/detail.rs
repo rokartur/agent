@@ -299,7 +299,16 @@ impl Detail {
 
     /// A field whose text becomes an action.
     #[allow(clippy::too_many_arguments)]
-    pub fn field(&self, id: impl Into<gpui_kit::ElementId>, label: impl Into<SharedString>, initial: &str, action: &'static str, make: impl Fn(String) -> ForgeAction + 'static, window: &mut Window, cx: &mut Context<Detail>) -> AnyElement {
+    pub fn field(
+        &self,
+        id: impl Into<gpui_kit::ElementId>,
+        label: impl Into<SharedString>,
+        initial: &str,
+        action: &'static str,
+        make: impl Fn(String) -> ForgeAction + 'static,
+        window: &mut Window,
+        cx: &mut Context<Detail>,
+    ) -> AnyElement {
         let this = cx.weak_entity();
         let busy = self.busy(cx);
         let send = move |text: String, taken: parts::Taken, window: &mut Window, cx: &mut App| {
@@ -411,7 +420,11 @@ impl Detail {
         offer(pulls && !closed && can(shown, "draft") && flag("isDraft"), "Ready for review", ForgeAction::Ready);
         offer(pulls && !closed && can(shown, "draft") && !flag("isDraft"), "Convert to draft", ForgeAction::Draft);
         offer(pulls && !closed && shown.auto_merge && can(shown, "auto_merge"), "Remove from queue", ForgeAction::DisableAutoMerge);
-        offer(pulls && fork && can(shown, "maintainer_edits"), if maintained { "Disallow edits from maintainers" } else { "Allow edits from maintainers" }, ForgeAction::MaintainerEdits { allow: !maintained });
+        offer(
+            pulls && fork && can(shown, "maintainer_edits"),
+            if maintained { "Disallow edits from maintainers" } else { "Allow edits from maintainers" },
+            ForgeAction::MaintainerEdits { allow: !maintained },
+        );
         offer(pulls && fork && can(shown, "approve_workflows"), "Approve workflows to run", ForgeAction::ApproveWorkflows);
         offer(!closed && can(shown, "close"), "Close", ForgeAction::Close { reason: String::new() });
         offer(!pulls && !closed && can(shown, "close") && shown.provider == "github", "Close as not planned", ForgeAction::Close { reason: "not planned".into() });
@@ -520,7 +533,13 @@ impl Detail {
 
     fn tabs(&self, shown: &ForgeItem, window: &mut Window, cx: &mut Context<Detail>) -> AnyElement {
         let guides = self.settings.data(cx).is_some_and(|settings| settings.review_guides);
-        let tabs = [("summary", "Summary", View::Summary, true), ("timeline", "Timeline", View::Timeline, true), ("code", "Code", View::Code, true), ("artifacts", "Artifacts", View::Artifacts, !shown.artifacts.is_empty()), ("guide", "Guide", View::Guide, guides)];
+        let tabs = [
+            ("summary", "Summary", View::Summary, true),
+            ("timeline", "Timeline", View::Timeline, true),
+            ("code", "Code", View::Code, true),
+            ("artifacts", "Artifacts", View::Artifacts, !shown.artifacts.is_empty()),
+            ("guide", "Guide", View::Guide, guides),
+        ];
         let mut shown = Vec::new();
         for (id, label, view, there) in tabs {
             let this = cx.weak_entity();
@@ -581,17 +600,6 @@ impl Render for Detail {
                 View::Guide => self.guide(&shown, stale, window, cx),
             });
         }
-        div()
-            .id("detail")
-            .role(Role::Article)
-            .aria_label(format!("#{}", self.number))
-            .flex()
-            .min_h_0()
-            .min_w_0()
-            .flex_1()
-            .flex_col()
-            .gap(px(12.))
-            .children(rows)
-            .into_any_element()
+        div().id("detail").role(Role::Article).aria_label(format!("#{}", self.number)).flex().min_h_0().min_w_0().flex_1().flex_col().gap(px(12.)).children(rows).into_any_element()
     }
 }
