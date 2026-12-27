@@ -16,8 +16,7 @@ pub(crate) use files::rfc3339_ms;
 pub mod credits;
 pub mod quota;
 
-use access::UsageAgent;
-pub use access::{UsageAccess, UsageAccessInput};
+pub use access::{UsageAccess, UsageAccessAgent, UsageAccessChoice, UsageAccessInput, UsageAccessState, UsageAgent};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, BufReader};

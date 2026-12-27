@@ -1,8 +1,8 @@
 // The states both interfaces are shown in. `web` drives the web interface to it over CDP; `gpui` is lines for the kit's
 // driver (docs/driver.md in rokartur/gpui-kit). Both start on the same home, at 1100×780 and 2x.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import type { Page } from "@playwright/test";
 import { seedIndex, seedSession } from "../e2e/app";
 
@@ -11,6 +11,8 @@ export type Scene = {
   web?: (page: Page) => Promise<void>;
   gpui?: string[];
   size?: [width: number, height: number];
+  /** More of the launch's environment, for the home it was seeded in. */
+  env?: (home: string) => Record<string, string>;
   /** What `localStorage` holds before the interface reads it. */
   storage?: Record<string, string>;
 };
@@ -100,6 +102,44 @@ const at = (...gpui: string[]): Scene => ({
   },
 });
 
+/** The first run with `fakes` in place of the agents' programs, and nothing else of them on PATH. */
+const firstRun = (fakes: Record<string, string>, ...gpui: string[]): Scene => ({
+  ...at(...gpui),
+  seed: (home) => {
+    const bin = join(home, "fake-bin");
+    mkdirSync(bin);
+    for (const [name, body] of Object.entries(fakes)) {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(bin, name), 0o755);
+    }
+    const app = join(home, "code", "app");
+    mkdirSync(app, { recursive: true });
+    execFileSync("git", ["init", "-q", app]);
+    execFileSync("git", ["-C", app, "remote", "add", "origin", "https://github.com/example/app.git"]);
+    const notes = join(home, "notes");
+    mkdirSync(notes);
+    for (const cwd of [app, notes]) {
+      const dir = join(home, ".claude", "projects", cwd.replace(/[^A-Za-z0-9]/g, "-"));
+      mkdirSync(dir, { recursive: true });
+      const [sessionId, timestamp] = ["0f1e2d3c-0000-4000-8000-000000000001", new Date(Date.now() - 90 * 60_000).toISOString()];
+      const message = { role: "user", content: "A prompt" };
+      writeFileSync(join(dir, `${sessionId}.jsonl`), JSON.stringify({ type: "user", sessionId, cwd, timestamp, message }) + "\n");
+    }
+  },
+  env: (home) => ({
+    ADE_ONBOARDING: "on",
+    PATH: [join(home, "fake-bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter),
+  }),
+});
+const CLAUDE = {
+  claude: `case "$1 $2" in
+"--version "*) echo "2.1.0 (Claude Code)" ;;
+"auth status") echo '{"loggedIn": true, "authMethod": "claude.ai"}' ;;
+*) exit 2 ;;
+esac`,
+  "claude-agent-acp": `echo "claude-agent-acp 0.5.0"`,
+};
+
 export const SCENES: Record<string, Scene> = {
   empty: { seed: () => {} },
   thread: { seed: work },
@@ -110,4 +150,8 @@ export const SCENES: Record<string, Scene> = {
   title: at("click 440 26 count=2"),
   narrow: { ...at(), size: [640, 700] },
   sheet: { ...at(), size: [900, 700] },
+  // The first run: nothing installed, then one agent ready.
+  welcome: firstRun({}),
+  welcome_narrow: { ...firstRun({}), size: [560, 700] },
+  welcome_ready: firstRun(CLAUDE),
 };

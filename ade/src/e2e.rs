@@ -127,6 +127,10 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             let page = match request["page"].as_str().unwrap_or("/") {
                 "/" => crate::ui::nav::Go::Panes,
                 route if route.starts_with("/settings") => crate::ui::nav::Go::Page(crate::ui::nav::Page::Settings(Some(route.into()))),
+                route if route.starts_with("/welcome") => {
+                    let review = route.contains("review=1");
+                    return reply(in_window(&label, cx, |window, cx| crate::ui::onboarding::open(review, None, window, cx)).map(|()| Value::Null));
+                }
                 route => return reply(Err(format!("no page {route}"))),
             };
             reply(in_window(&label, cx, |window, cx| crate::ui::nav::go(page, window, cx)).map(|()| Value::Null));

@@ -29,7 +29,6 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, point, px, size};
 
-use crate::ui::workspace::Workspace;
 
 fn main() {
     let started = Instant::now();
@@ -186,7 +185,7 @@ fn open_main(show: bool, cx: &mut App) {
     gpui_kit::open_window(options, cx, |window, cx| {
         look::install(look::Choice::default(), window, cx);
         host::opened("main", window, cx);
-        cx.new(|cx| Workspace::new(window, cx))
+        cx.new(|cx| ui::onboarding::FirstRun::new(window, cx))
     })
     .detach_and_log_err(cx);
 }

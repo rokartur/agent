@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::askpass::{Askpass, Kind};
 
@@ -18,7 +18,7 @@ const JOBS_KEPT: usize = 20;
 const EVENTS_KEPT: usize = 2000;
 const LINE_LIMIT: usize = 4000;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum JobUpdate {
     Line {
@@ -43,7 +43,7 @@ pub enum JobUpdate {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct JobEvent {
     pub job: String,
     pub seq: u64,
