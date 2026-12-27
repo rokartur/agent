@@ -76,6 +76,9 @@ type Slot = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 /// Draws over a file, or over one of its changes; `bool` is whether the file is open.
 type Strip = Rc<dyn Fn(&Rc<File>, Option<usize>, bool, &mut Window, &mut App) -> AnyElement>;
 
+/// Draws beside the field of a comment, as a microphone.
+type Beside = Rc<dyn Fn(&Entity<TextareaState>, &mut Window, &mut App) -> Option<AnyElement>>;
+
 /// What the caller draws in the review's places.
 #[derive(Clone, Default)]
 pub struct Slots {

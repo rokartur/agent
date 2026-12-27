@@ -8,25 +8,25 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use crate::shell::AppHandle;
 
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Confirmation {
-    path: String,
-    branch: String,
-    revision: String,
-    risk: Vec<String>,
-    ignored: Vec<String>,
-    cleanup: Option<String>,
+    pub path: String,
+    pub branch: String,
+    pub revision: String,
+    pub risk: Vec<String>,
+    pub ignored: Vec<String>,
+    pub cleanup: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Finished {
     #[serde(flatten)]
-    snapshot: Confirmation,
-    repo: String,
-    file: Option<String>,
-    removed: bool,
-    threads: usize,
-    notice: Option<String>,
+    pub snapshot: Confirmation,
+    pub repo: String,
+    pub file: Option<String>,
+    pub removed: bool,
+    pub threads: usize,
+    pub notice: Option<String>,
 }
 
 fn local(meta: &SessionMeta) -> bool {

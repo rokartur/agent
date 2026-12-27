@@ -574,6 +574,17 @@ export async function poppedTab(
   count: number,
 ) {
   let id = "";
+  const native = natives.get(port);
+  if (native) {
+    await expect
+      .poll(async () => {
+        const windows = await native.windows();
+        id = windows.find(({ label }) => label !== "main")?.label ?? "";
+        return { count: windows.length, ready: !!id };
+      })
+      .toEqual({ count, ready: true });
+    return id;
+  }
   await expect
     .poll(async () => {
       const pages = await pageTargets(port);

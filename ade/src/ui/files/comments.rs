@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use ade_host::review::{ReviewComment, review_prompt};
-use gpui_kit::{App, Global};
+use gpui_kit::{App, Context, Global, Subscription};
 
 /// The scope of comments made in the Files tab: the uncommitted changes of the session's own checkout.
 pub const SCOPE: &str = "git:uncommitted:";
@@ -31,7 +31,11 @@ pub struct Comment {
     pub at: Anchor,
     /// On a line the change takes away.
     pub removed: bool,
+    /// Its first line is one the change takes away.
+    pub from_removed: bool,
     pub text: String,
+    /// When it was written, in milliseconds since 1970.
+    pub made: i64,
 }
 
 impl Comment {
@@ -83,7 +87,19 @@ pub fn scopes(session: &str, cx: &App) -> Vec<Key> {
 pub fn add(key: Key, at: Anchor, removed: bool, text: &str, cx: &mut App) {
     let store = cx.default_global::<Store>();
     store.last += 1;
-    store.drafts.entry(key).or_default().push(Comment { id: store.last, at, removed, text: text.trim().into() });
+    store.drafts.entry(key).or_default().push(Comment { id: store.last, at, removed, from_removed: removed, text: text.trim().into(), made: jiff::Timestamp::now().as_millisecond() });
+}
+
+/// An id for a comment another view made.
+pub fn new_id(cx: &mut App) -> u64 {
+    let store = cx.default_global::<Store>();
+    store.last += 1;
+    store.last
+}
+
+/// Calls `changed` whenever a comment came, went or was sent.
+pub fn observe<V: 'static>(cx: &mut Context<V>, changed: impl FnMut(&mut V, &mut Context<V>) + 'static) -> Subscription {
+    cx.observe_global::<Store>(changed)
 }
 
 pub fn remove(key: &Key, comment: &Comment, cx: &mut App) {

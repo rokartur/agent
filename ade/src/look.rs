@@ -178,6 +178,7 @@ impl Default for Choice {
     }
 }
 
+#[derive(Clone)]
 pub struct Look {
     pub tokens: Tokens,
     pub dark: bool,

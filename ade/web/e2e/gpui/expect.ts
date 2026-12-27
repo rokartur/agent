@@ -88,6 +88,13 @@ function matcher(name: string, args: unknown[]): ((nodes: Node[]) => Check) | nu
           typeof args[1] === "object" && !(args[1] instanceof RegExp) ? undefined : args[1],
         ),
       );
+    case "toHaveJSProperty":
+      // The one the tests ask for: how wide the pixels of a picture are.
+      if (args[0] !== "naturalWidth") return null;
+      return single((node) => {
+        const width = node.attribute("natural-width");
+        return { pass: width === String(args[1]), got: width };
+      });
     case "toHaveId":
       return single((node) => value(node.raw.id, args[0]));
     case "toHaveRole":

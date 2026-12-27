@@ -7,6 +7,7 @@ import type { Page } from "@playwright/test";
 import { seedIndex, seedSession } from "../e2e/app";
 import { threadScenes } from "./scenes-thread";
 import { seedPrefs } from "../e2e/sidebar-helpers";
+import { REVIEW } from "./review-scenes";
 import { FILES } from "./files";
 
 export type Scene = {
@@ -18,6 +19,8 @@ export type Scene = {
   env?: Record<string, string> | ((home: string) => Record<string, string>);
   /** What `localStorage` holds before the interface reads it. */
   storage?: Record<string, string>;
+  /** What the app finds in its environment. */
+  env?: (home: string) => Record<string, string>;
 };
 
 export const environment = ({ env = {} }: Scene, home: string) => (typeof env === "function" ? env(home) : env);
@@ -319,6 +322,7 @@ export const SCENES: Record<string, Scene> = {
   bar_filters: clicked(bar(), ["Filters"]),
   bar_archived: clicked(bar(), ["Show archived"]),
   bar_import: clicked(bar(), ["Import Claude Code or Codex history"], "wait 1500"),
+  ...REVIEW,
   ...FILES,
   browser: command("ade::OpenBrowser"),
   browser_menu: command("ade::OpenBrowser", press("button", "More browser actions")),

@@ -170,6 +170,13 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             }
             reply(Ok(json!(crate::storage::get(key, cx))));
         }
+        // As the close button of its title bar.
+        Some("close") => reply(in_window(&label, cx, |window, cx| {
+            if host::may_close(&label, window, cx) {
+                window.remove_window();
+            }
+            Value::Null
+        })),
         Some("stored") => reply(Ok(json!(crate::storage::all(cx)))),
         Some("page") => {
             let page = match request["page"].as_str().unwrap_or("/") {

@@ -458,7 +458,6 @@ pub fn quit(cx: &mut App) {
     }
 }
 
-/// The user closes `window`: whether it may go. A main window whose work goes on only hides.
 /// What the window's close button does.
 #[cfg(feature = "driver")]
 pub fn press_close(label: &str, window: &mut Window, cx: &mut App) {
@@ -467,7 +466,8 @@ pub fn press_close(label: &str, window: &mut Window, cx: &mut App) {
     }
 }
 
-fn may_close(label: &str, window: &mut Window, cx: &mut App) -> bool {
+/// The user closes `window`: whether it may go. A main window whose work goes on only hides.
+pub fn may_close(label: &str, window: &mut Window, cx: &mut App) -> bool {
     if label != "main" || cx.global::<Shared>().0.read(cx).leaving {
         return true;
     }

@@ -5,6 +5,24 @@ import { type Node, select, Unsupported } from "./tree";
 
 type Doing = () => Promise<unknown>;
 
+/** What is marked in a text, as the page's `CSS.highlights` had it. */
+class Highlight {
+  constructor(
+    private readonly look: Look,
+    private readonly node: Node,
+  ) {}
+
+  toString() {
+    return this.node.raw.data?.said ?? "";
+  }
+  get startContainer() {
+    return { parentElement: this.look.element(this.node.parent!) };
+  }
+  getBoundingClientRect() {
+    return this.look.element(this.node).getBoundingClientRect();
+  }
+}
+
 /** One script's look at the window. What it changes is done in the app before its result comes back. */
 class Look {
   readonly elements = new Map<Node, Element>();
@@ -73,6 +91,10 @@ export class Element {
   }
   get value() {
     return this.node.raw.value ?? "";
+  }
+  /** Of a picture's own pixels, 0 while it has none. */
+  get naturalWidth() {
+    return Number(this.getAttribute("natural-width") ?? 0);
   }
   get disabled() {
     return this.node.disabled;
@@ -278,12 +300,19 @@ export async function run(
       return over.length ? look.element(over.at(-1)!) : null;
     },
   });
+  const highlights = {
+    get(name: string) {
+      const found = select(look.root, `[data-highlight=${JSON.stringify(name)}]`);
+      return found.length ? new Set(found.map((node) => new Highlight(look, node))) : undefined;
+    },
+  };
   const internals = { invoke: (command: string, args?: Record<string, unknown>) => page.invoke(command, args) };
   const globals: Record<string, unknown> = {
     localStorage,
     // The app keeps nothing for one session of a page.
     sessionStorage: {},
     document,
+    CSS: { highlights, escape: (text: string) => text.replace(/[^\w-]/g, "\\$&") },
     innerWidth: size[0],
     innerHeight: size[1],
     devicePixelRatio: 2,
