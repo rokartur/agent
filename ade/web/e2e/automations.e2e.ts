@@ -68,7 +68,7 @@ test("a task made on its page is kept under the app's data folder and runs in a 
   await settings.getByRole("button", { name: "New task" }).click();
   const dialog = app.page.getByRole("dialog", { name: "New task" });
   await dialog.getByRole("button", { name: "Add task" }).click();
-  await expect(dialog.locator('[aria-hidden="true"]').filter({ hasText: "Give the task a name." })).toBeVisible();
+  await expect(dialog.getByText("Give the task a name.")).toBeVisible();
   await dialog.getByLabel("Name").fill("Morning check");
   await dialog.getByLabel("Prompt").fill("Say what changed since yesterday.");
   await dialog.getByRole("button", { name: "Mon", exact: true }).click();
@@ -172,7 +172,7 @@ test("CMD-91 the next run of a task moves once or is skipped, a past time is ref
   const time = dialog.getByLabel(/^New time/);
   await time.fill("2020-01-01T09:00");
   await dialog.getByRole("button", { name: "Postpone", exact: true }).click();
-  await expect(dialog.locator('[aria-hidden="true"]').filter({ hasText: "Pick a time in the future." })).toBeVisible();
+  await expect(dialog.getByText("Pick a time in the future.")).toBeVisible();
   expect((await task()).next_run_at, "a refused time changes nothing").toBe(first);
   // Two hours after the scheduled run, as a clock on this computer shows it.
   const moved = first + 7_200_000;
@@ -217,7 +217,7 @@ test("the webhook listener is off until its switch is turned, answers on 127.0.0
   await dialog.getByRole("combobox", { name: "Runs" }).click();
   await app.page.getByRole("option", { name: "Webhook" }).click();
   await expect(
-    dialog.locator('[aria-hidden="true"]').filter({ hasText: "Filled from each request: body.ref, body.pusher." }),
+    dialog.getByText("Filled from each request: body.ref, body.pusher."),
   ).toBeVisible();
   await dialog.getByRole("button", { name: "Add task" }).click();
   await expect(dialog).toHaveCount(0);
@@ -313,7 +313,7 @@ test("a workflow is saved, started and listed once Labs turns workflows on", asy
   await editor.getByLabel("Name").fill("Initial name");
   await expect(code).toHaveValue(/name: "Initial name"/);
   await editor.getByLabel("Name").fill("Nightly triage");
-  await expect(editor.locator('[aria-hidden="true"]').filter({ hasText: "Saved as nightly-triage.js" })).toBeVisible();
+  await expect(editor.getByText("Saved as nightly-triage.js")).toBeVisible();
   await expect(code).toHaveValue(/name: "Nightly triage"/);
   const ownCode = (await code.inputValue()) + "\n// Keep this edit.";
   await code.fill(ownCode);

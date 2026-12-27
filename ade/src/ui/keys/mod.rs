@@ -75,6 +75,8 @@ struct Keys {
     windows: HashMap<WindowId, WindowKeys>,
     /// The press being dispatched, or the last one.
     now: Press,
+    /// It went to a command or to a view that `take`s its keys.
+    taken: bool,
 }
 
 impl Global for Keys {}
@@ -121,7 +123,7 @@ fn start(cx: &mut App) {
     let file = file::held(cx);
     let states = [false, true].map(|navigation| Rc::new(file::state(None, commands::context(MAC, navigation))));
     cx.observe(&file, |_, cx| changed(cx)).detach();
-    cx.set_global(Keys { file, read: None, states, windows: HashMap::new(), now: Press::default() });
+    cx.set_global(Keys { file, read: None, states, windows: HashMap::new(), now: Press::default(), taken: false });
     cx.intercept_keystrokes(heard).detach();
     cx.on_window_closed(|cx, id| drop(cx.global_mut::<Keys>().windows.remove(&id))).detach();
     press::listen();
@@ -243,6 +245,27 @@ pub fn pressing(command: &str, cx: &App) -> bool {
     first.is_some_and(|stroke| cx.global::<Keys>().now.matches(&stroke))
 }
 
+/// The key press being dispatched is the view's: nothing else gets it. A view whose keys come before those of the text
+/// field in it hears them through `cx.intercept_keystrokes`, which calls every view in turn, so each asks `taken` first.
+pub fn take(cx: &mut App) {
+    if cx.has_global::<Keys>() {
+        cx.global_mut::<Keys>().taken = true;
+        // What is deferred runs once the press has been dispatched.
+        cx.defer(|cx| cx.global_mut::<Keys>().taken = false);
+    }
+    cx.stop_propagation();
+}
+
+/// Whether the key press being dispatched is a command's or another view's already.
+pub fn taken(cx: &App) -> bool {
+    cx.try_global::<Keys>().is_some_and(|keys| keys.taken)
+}
+
+/// Whether the key press being dispatched repeats a key that is held down.
+pub fn held(cx: &App) -> bool {
+    cx.try_global::<Keys>().is_some_and(|keys| keys.now.held)
+}
+
 /// Whether the application menu's action comes from a key press the keymap knew and left to the focused view, which the
 /// menu must not run then.
 pub fn left_to_the_view() -> bool {
@@ -303,11 +326,11 @@ fn heard(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         if let Some(recorded) = recorded(&press) {
             // Tab moves on to the next control as it always does.
             if press.place != "tab" || recorded != Recorded::Cancelled {
-                cx.stop_propagation();
+                take(cx);
             }
             heard(recorded, window, cx);
         } else {
-            cx.stop_propagation();
+            take(cx);
         }
         return;
     }
@@ -316,7 +339,7 @@ fn heard(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     // Off macOS Ctrl+C is copy, and the engine does not tell whether a field has a selection.
     let copies = !MAC && keyboard.focus.is_in(&["Input"]);
     if backs_out(&press, &keyboard.focus) && !copies && !TextSelection::has_selection(window, cx) {
-        cx.stop_propagation();
+        take(cx);
         if !press.held {
             window.defer(cx, |window, cx| {
                 window.dispatch_keystroke(Keystroke::parse("escape").expect("escape is a key"), cx);
@@ -328,7 +351,7 @@ fn heard(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         Decision::Unknown | Decision::Skipped => {}
         Decision::Left => press::leave(),
         Decision::Taken(command) => {
-            cx.stop_propagation();
+            take(cx);
             if let Some(command) = command {
                 nav::go(Go::Command(command), window, cx);
             }

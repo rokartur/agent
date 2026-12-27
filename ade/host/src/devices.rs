@@ -21,9 +21,9 @@ mod config;
 mod control;
 mod discover;
 mod exec;
-mod frame;
+pub mod frame;
 pub mod mcp;
-mod model;
+pub mod model;
 mod ssh;
 mod stream;
 

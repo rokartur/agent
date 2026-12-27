@@ -115,10 +115,9 @@ test("/workflows shows phase progress, pauses with P, stops with X and resumes u
     await expect(run.getByRole("button", { name: "Stop agent Inspect pears" })).toBeVisible();
     await run.getByRole("button", { name: "Stop workflow", exact: true }).press("x");
     await expect(run).toContainText("stopped");
-    const token = run.locator("code");
-    await expect(token).toHaveText(/^[a-zA-Z0-9_-]+$/);
-    const resumeFromRunId = await token.innerText();
-    await expect(run).toContainText("resumeFromRunId");
+    const relaunch = /resumeFromRunId ([a-zA-Z0-9_-]+) to reuse finished agents/;
+    await expect(run).toContainText(relaunch);
+    const resumeFromRunId = relaunch.exec(await run.innerText())![1]!;
     await expect(run.getByRole("button", { name: /^Stop / })).toHaveCount(0);
     second.release();
     await panel.getByRole("button", { name: "Done", exact: true }).click();

@@ -137,6 +137,8 @@ pub struct Choice {
     pub reduced_motion: bool,
     pub high_contrast: bool,
     pub chat_width: ChatWidth,
+    /// How wide an agent's HTML answer is.
+    pub html_preview_width: ChatWidth,
     /// Every conversation has one width of the right panel.
     pub shared_panel_width: bool,
 }
@@ -170,11 +172,13 @@ impl Default for Choice {
             reduced_motion: false,
             high_contrast: false,
             chat_width: ChatWidth::Comfortable,
+            html_preview_width: ChatWidth::Comfortable,
             shared_panel_width: false,
         }
     }
 }
 
+#[derive(Clone)]
 pub struct Look {
     pub tokens: Tokens,
     pub dark: bool,
@@ -191,7 +195,7 @@ pub struct Look {
     pub terminal: Font,
     accent_text: String,
     /// The View menu's size of the whole interface, 1 is the actual one.
-    zoom: f32,
+    pub zoom: f32,
 }
 
 impl Global for Look {}

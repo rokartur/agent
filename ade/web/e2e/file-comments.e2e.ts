@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, readSession, seedIndex, test, type Launch } from "./app";
+import { EDITOR } from "./editor";
 
 async function setup(launch: Launch) {
   const home = newHome();
@@ -91,7 +92,7 @@ test("comments in the source editor follow the selected lines, support cancellat
   const { app, page, files, cwd, md, messages, showFiles } = await setup(launch);
   await showFiles();
   await files.getByRole("treeitem", { name: /notes\.md/ }).click();
-  const editor = files.locator(".cm-content");
+  const editor = files.locator(EDITOR);
   await editor.focus();
   await page.keyboard.press("ControlOrMeta+Home");
   await page.keyboard.press("ArrowDown");

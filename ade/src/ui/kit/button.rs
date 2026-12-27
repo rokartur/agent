@@ -44,6 +44,9 @@ pub struct Button {
     hover: StyleRefinement,
     focus: Option<FocusHandle>,
     tip: Option<SharedString>,
+    pressed: Option<bool>,
+    expanded: Option<bool>,
+    data: Vec<(&'static str, String)>,
     click: Option<Click>,
     finish: Option<Finish>,
 }
@@ -64,6 +67,9 @@ impl Button {
             hover: StyleRefinement::default(),
             focus: None,
             tip: None,
+            pressed: None,
+            expanded: None,
+            data: Vec::new(),
             click: None,
             finish: None,
         }
@@ -125,9 +131,23 @@ impl Button {
         self
     }
 
-    /// The last word on the drawn button: its state for a screen reader, or names the tests know it by.
-    pub fn finish(mut self, build: impl FnOnce(base::Button) -> base::Button + 'static) -> Button {
-        self.finish = Some(Box::new(build));
+    /// Whether it is on, for one that turns something on and off, `aria-pressed`.
+    pub fn pressed(mut self, pressed: bool) -> Button {
+        self.pressed = Some(pressed);
+        self
+    }
+
+    /// Whether what it opens is open, `aria-expanded`.
+    pub fn expanded(mut self, expanded: bool) -> Button {
+        self.expanded = Some(expanded);
+        self
+    }
+
+    /// A name for the end to end tests, as `InteractiveElement::data`.
+    pub fn data(mut self, name: &'static str, value: impl std::fmt::Display) -> Button {
+        if cfg!(debug_assertions) {
+            self.data.push((name, value.to_string()));
+        }
         self
     }
 
@@ -208,8 +228,9 @@ impl RenderOnce for Button {
             })
             .active(move |style| style.bg(pressed).text_color(hover.1))
             .when_some(self.label, |button, label| button.accessibility_label(label))
-            .when_some(self.finish, |button, finish| finish(button))
-            .when_some(self.tip.clone(), |button, tip| button.data("title", tip))
+            .when_some(self.pressed, |button, pressed| button.aria_toggled(if pressed { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False }))
+            .when_some(self.expanded, |button, expanded| button.aria_expanded(expanded))
+            .map(|button| self.data.into_iter().fold(button, |button, (name, value)| button.data(name, value)))
             .when_some(self.tip, |button, tip| super::tooltip::Tooltip::text(tip).focus(&focus).on(button))
             .when_some(self.click.filter(|_| !self.loading), |button, click| button.on_click(move |event, window, cx| click(event, window, cx)))
             .child(

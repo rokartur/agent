@@ -687,7 +687,7 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
         })
         .aria_label(item.name.clone())
         .when_some(item.checked, |row, checked| row.aria_toggled(if checked { Toggled::True } else { Toggled::False }))
-        .when(submenu.is_some(), |row| row.aria_expanded(open))
+        .when(submenu.is_some(), |row| row.aria_expanded(open).data("aria-haspopup", "menu"))
         .when_some(item.value, |row, value| row.data("value", value))
         .track_focus(&focus)
         .relative()

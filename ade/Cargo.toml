@@ -32,33 +32,66 @@ libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 # preserve_order: keybindings.json keeps its entries in the order the user has them.
 serde_json = { version = "1", features = ["preserve_order"] }
+# The settings' search finds "Créer" by "creer", and the speech dictionary compares its words in one spelling.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 base64 = "0.23"
 async-channel = "2"
 async-lock = "3"
 # Code's colors: Shiki's TextMate grammars, whose expressions are written for Oniguruma (src/textmate.rs).
 onig = { version = "6.5.3", default-features = false }
 flate2 = "1"
+# Previews of files: protected documents, the parts of Office files, databases, checksums of ZIP entries, pictures and
+# drawings. Each is already in the tree of the host, gpui or a plist.
+aes = "0.9"
+crc32fast = "1"
+icu_normalizer = "2"
+image = { version = "0.25", default-features = false, features = ["png"] }
+html5ever = "0.27"
+markdown = "1"
+markup5ever_rcdom = "0.3"
+quick-xml = "0.41"
+ring = "0.17"
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "hooks", "serialize"] }
+url = "2"
+# Diagrams of Mermaid files, parsed and laid out here; Zed draws its own with it. The default features leave out ELK (EPL).
+merman = "0.14"
+# Formulas set by KaTeX's rules, with its fonts (MIT, the fonts OFL).
+katex-native = "0.1.1"
+# Mermaid diagrams, parsed and laid out here; Zed draws its own with it. The default features leave out ELK (EPL).
+merman = "0.14"
+# Where a line of text may end, as the engine reads it.
+icu_segmenter = "2.4"
+unicode-segmentation = "1"
 notify = "9"
+# Cuts the part of a page's screenshot a comment is on, draws the backdrop of an empty chat, reads the window's icon on X11.
+image = { version = "0.25", default-features = false, features = ["png"] }
 # The kit's own strings use it, so one set_locale switches both.
 rust-i18n = "4.2.4"
 # The browser tab, HTML renders and design mode: the system WKWebView, created only while one shows.
 gpui-webview = { version = "=1.1.0", default-features = false, features = ["gpui-fast"] }
 wry = "0.58"
 percent-encoding = "2"
+url = "2"
 unicode-segmentation = "1"
 # The settings' search finds "Język" as "jezyk".
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+# Folder names: Finder stores them decomposed, and Tab must not cut one inside a character (ui/projects/sources.rs).
+# Finder stores file names decomposed, a search finds "Créer" by "creer", and no text is cut inside a character.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico"] }
 regex = "1"
 # The kit derives an action with data through its schema.
 schemars = "1"
 jiff = "0.2"
+# Reads the HTML an agent answered with, to leave out what runs or loads.
+html5ever = "0.40"
 dirs = "7"
 tempfile = "3"
+# Makes an attached picture small enough for the agents; on Linux also the window's icon on X11.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+# The sidebar's grain, and the window's icon on X11.
 # Reads the page's localStorage of the versions on Chromium, once.
 rusty-leveldb = "4"
 libghostty-vt.workspace = true
-# The backdrop of an empty chat, and the window's icon on X11.
-image = { version = "0.25", default-features = false, features = ["png"] }
 
 # Reduced motion, the echo bench's native key events, the bare
 # binary's Dock icon, the Dock badge, its notification permission and notification sounds, design mode's screenshot;
@@ -66,14 +99,27 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSBitmapImageRep", "NSApplication", "NSColor", "NSColorSampler", "NSColorSpace", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSWindow", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSApplication", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSWindow", "NSWorkspace", "block2", "objc2-core-foundation", "objc2-core-graphics", "NSAlert", "NSButton", "NSColor", "NSColorSampler", "NSColorSpace", "NSControl", "NSOpenPanel", "NSPanel", "NSSavePanel", "NSTextField", "NSView"] }
+# An attachment's sound and a reply read aloud.
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "bitflags", "AVAudioBuffer", "AVAudioFile", "AVAudioFormat", "AVAudioPlayer", "AVAudioTypes", "AVSpeechSynthesis"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDate", "NSDateFormatter", "NSDictionary", "NSError", "NSFormatter", "NSGeometry", "NSLocale", "NSNotification", "NSObject", "NSOperation", "NSString", "NSTimeZone", "NSURL", "NSUserDefaults", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSRange", "NSString", "NSURL", "NSUserDefaults", "NSValue", "NSDate", "NSDateFormatter", "NSFormatter", "NSLocale", "NSTimeZone", "bitflags", "NSArray", "NSEnumerator", "NSHTTPCookie", "NSJSONSerialization", "NSKeyValueObserving", "NSObjCRuntime", "NSProcessInfo", "NSSet", "NSURLRequest", "NSURLResponse", "NSUUID"] }
 # Design mode's screenshot of the picked element, from the page itself.
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKSnapshotConfiguration"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKSnapshotConfiguration", "WKBackForwardList", "WKBackForwardListItem", "WKContentWorld", "WKFrameInfo", "WKHTTPCookieStore", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKOpenPanelParameters", "WKPreferences", "WKScriptMessage", "WKScriptMessageHandler", "WKSecurityOrigin", "WKUIDelegate", "WKUserContentController", "WKUserScript", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKWindowFeatures"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter"] }
 
+# The web pages (src/pages/mac.rs).
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEvent", "CGEventTypes", "CGImage"] }
+[target.'cfg(target_os = "linux")'.dependencies]
+# The versions wry has.
+gtk = "0.19"
+javascriptcore-rs = "2.1"
+soup = { package = "soup3", version = "0.9" }
+webkit2gtk = { version = "3.1", features = ["v2_40"] }
 [target.'cfg(target_os = "windows")'.dependencies]
+# The versions wry has.
+webview2-com = "0.39"
+windows = "0.62"
 # The update's signature check (update.rs); one crate, without its key generation.
 ed25519-compact = { version = "2.6", default-features = false, features = ["std"] }
 

@@ -6,9 +6,14 @@ use std::rc::Rc;
 use ade_host::thread::Transcript;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Empty, Entity, Window, div, px};
+use gpui_kit::{AnyElement, App, Empty, Entity, SharedString, Window, div, px};
 
 use super::Place;
+use super::layout::scroll_to_top;
+use crate::ui::environments::client_access::ClientAccessSettings;
+use crate::ui::environments::external_mcp::ExternalMcpSettings;
+use crate::ui::environments::linked::LinkedHostsSettings;
+use crate::ui::environments::EnvironmentsSettings;
 use crate::ui::unbuilt::note;
 use crate::ui::{diagnostics, providers, tools};
 
@@ -20,11 +25,8 @@ fn wait(name: &str, cx: &App) -> AnyElement {
 /// tools, diagnostics, diagnostics-details, secrets and browser, by `place.section`.
 pub(super) fn page(place: &Place, window: &mut Window, cx: &mut App) -> AnyElement {
     match place.section.as_ref() {
-        "diagnostics" => diagnostics::settings_page(place, window, cx),
-        "diagnostics-details" => diagnostics::details_page(window, cx),
-        "providers" => providers::settings_page(place, window, cx),
-        "secrets" => providers::secrets::settings_page(window, cx),
-        "tools" => tools::settings_page(place, window, cx),
+        "browser" => crate::ui::browser::settings_page(place.project.is_some(), window, cx),
+        "devices" => crate::ui::device::settings_page(window, cx),
         section => wait(section, cx),
     }
 }
@@ -42,8 +44,8 @@ pub(super) fn thread_row_layout(_: &mut Window, cx: &mut App) -> AnyElement {
 }
 
 /// The way to the welcome page that lists every project found (`ImportProjectsSetting`): `onboarding::settings`.
-pub(super) fn import_projects(_: &mut Window, cx: &mut App) -> AnyElement {
-    wait("import projects", cx)
+pub(super) fn import_projects(window: &mut Window, cx: &mut App) -> AnyElement {
+    crate::ui::onboarding::import_projects_setting(window, cx).into_any_element()
 }
 
 /// The scripts and the settings of a project (`ProjectSettings`): `projects::settings_page`.
@@ -62,13 +64,13 @@ pub(super) fn limit_recovery(_: &Place, window: &mut Window, cx: &mut App) -> Ve
 }
 
 /// The version, the channel and the updates (`update-settings.tsx`).
-pub(super) fn update_settings(_: &Place, _: &mut Window, cx: &mut App) -> AnyElement {
-    wait("updates", cx)
+pub(super) fn update_settings(_: &Place, window: &mut Window, cx: &mut App) -> AnyElement {
+    crate::ui::desktop::updates::about::section(window, cx)
 }
 
 /// Shows the welcome again (`onboarding-settings.tsx`).
-pub(super) fn welcome_page(_: &Place, _: &mut Window, cx: &mut App) -> AnyElement {
-    wait("welcome", cx)
+pub(super) fn welcome_page(_: &Place, window: &mut Window, cx: &mut App) -> AnyElement {
+    crate::ui::onboarding::welcome_page_setting(window, cx).into_any_element()
 }
 
 /// The switch and the choices of workflows (`session-workflows.tsx`).

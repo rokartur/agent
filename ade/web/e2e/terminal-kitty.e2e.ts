@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, newHome, poppedTab, seedIndex, test, withPopup } from "./app";
+import { compose, expect, newHome, poppedTab, seedIndex, test, withPopup } from "./app";
 
 // Writes every byte the terminal sends to `keys`. The protocol goes on with the file `on` and off with `off`.
 const PROGRAM =
@@ -45,12 +45,10 @@ test("TERM-09: a program that asks for the kitty keyboard gets every chord, and 
   await page.keyboard.up("ArrowUp");
   await expectSent("\x1b[A\x1b[1;1:2A\x1b[1;1:3A");
 
-  const input = await page.context().newCDPSession(page);
-  await input.send("Input.imeSetComposition", { text: "´", selectionStart: 1, selectionEnd: 1 });
-  await input.send("Input.insertText", { text: "é" });
-  await input.send("Input.imeSetComposition", { text: "하", selectionStart: 1, selectionEnd: 1 });
-  await input.send("Input.insertText", { text: "한" });
-  await input.detach();
+  await compose(page, "´");
+  await compose(page, "é", true);
+  await compose(page, "하");
+  await compose(page, "한", true);
   await expectSent("é한");
   if (mac) {
     // Option types on a Mac: Option+S on the Polish layout.

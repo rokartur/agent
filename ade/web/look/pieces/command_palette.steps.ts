@@ -30,7 +30,7 @@ export default {
         await field(page, "Search the files...").click();
         await page.keyboard.type("kit");
       },
-      gpui: ["click 800 212", "type kit"],
+      gpui: ["click 800 200", "type kit"],
     },
   },
 } satisfies Steps;

@@ -404,6 +404,7 @@ impl KeysPage {
         };
         let key = text(base::Button::new((ElementId::from(id.clone()), "key")), 400, 14., 20.)
             .track_focus(&focus)
+            .data("keybinding-capture", "")
             .accessibility_label(label)
             .disabled(off)
             .relative()
@@ -494,7 +495,7 @@ impl KeysPage {
         let controls = div().children(menu).children(self.key_control(&row.id, &row.command, name, &draft, dirty, blocked, off, window, cx).into_iter().flatten());
         let line = self.layout(row.id.clone(), texts, controls, window).group(row.id.clone()).track_focus(&focus.tab_stop(false)).role(Role::Group).aria_label(row.title.clone());
         // A link of the settings names the command.
-        anchor(div(), format!("keybinding-{}", row.command), window, cx).child(line).into_any_element()
+        anchor(div(), format!("keybinding-{}", row.command), window, cx).data("keybinding-row", &row.command).child(line).into_any_element()
     }
 
     fn new_row(&mut self, command: &Command, off: bool, window: &mut Window, cx: &mut Context<KeysPage>) -> AnyElement {
@@ -576,7 +577,7 @@ impl KeysPage {
         let look = look(cx);
         let strong = look.border_strong;
         let narrow = window.viewport_size().width < px(640.);
-        let field = text(Field::new(&self.search).appearance(false).bordered(false).focus_bordered(false).aria_label(name), 400, 14., 20.).h_auto().p_0();
+        let field = text(Field::new(&self.search).appearance(false).bordered(false).focus_bordered(false).role(Role::SearchInput).aria_label(name), 400, 14., 20.).h_auto().p_0();
         let search = div()
             .id("search")
             .relative()
@@ -683,7 +684,8 @@ impl Render for KeysPage {
             .into_iter()
             .map(|of| {
                 let rows: Vec<_> = of.rows.iter().map(|row| self.key_row(row, off, window, cx)).collect();
-                section(of.title, tr(of.title, cx), None, window, cx).child(group(rows, cx))
+                let id = of.title.split(' ').next().unwrap_or_default().to_lowercase();
+                section(format!("keybindings-{id}"), tr(of.title, cx), None, window, cx).child(group(rows, cx))
             })
             .collect();
 
