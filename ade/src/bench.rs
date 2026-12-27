@@ -131,8 +131,18 @@ fn mark(name: &str) {
 
 /// `--bench-start`: prints the milliseconds to the first frame on screen and quits.
 pub fn first_frame(started: Instant, cx: &mut App) {
-    cx.defer(move |cx| {
-        let Some(window) = host::window("main", cx) else { std::process::exit(1) };
+    cx.spawn(async move |cx| {
+        // macOS has the window by now; elsewhere it comes a little later.
+        let window = loop {
+            if let Some(window) = cx.update(|cx| host::window("main", cx)) {
+                break window;
+            }
+            if started.elapsed() > Duration::from_secs(60) {
+                eprintln!("ade: the main window never opened");
+                std::process::exit(1);
+            }
+            cx.background_executor().timer(Duration::from_millis(1)).await;
+        };
         let _ = window.update(cx, |_, window, _| {
             // Runs as the second frame begins, so the first was presented.
             window.on_next_frame(move |_, cx| {
@@ -140,7 +150,8 @@ pub fn first_frame(started: Instant, cx: &mut App) {
                 host::end(cx);
             });
         });
-    });
+    })
+    .detach();
 }
 
 /// Runs the bench in `window` and ends the app.
