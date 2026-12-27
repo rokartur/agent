@@ -659,7 +659,7 @@ impl Render for Sidebar {
         let border = look(cx).border;
         // The notes stand over the list, or scroll with it between the bots and the projects.
         let (above, head) = match head {
-            Some(head) => (Vec::new(), Some(div().flex().flex_col().child(head).child(div().h(px(1.)).m(px(8.)).bg(border)).children(notes).into_any_element())),
+            Some(head) => (Vec::new(), Some(div().flex().flex_col().child(head).children(notes).into_any_element())),
             None => (notes, None),
         };
         let list = self.list_view(head, window, cx);
