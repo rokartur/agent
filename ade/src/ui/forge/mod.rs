@@ -11,7 +11,7 @@ mod links_model;
 mod model;
 mod new_issue;
 mod page;
-mod parts;
+pub(super) mod parts;
 mod settings;
 mod summary;
 mod talk;

@@ -1,13 +1,18 @@
 //! The review of changes: the diff, comments, staging and commits (`diff-*.ts*`, `review-*.ts*`, `recorded-diff.tsx`).
 
+mod bars;
 mod changes;
+mod commit;
+mod files;
+mod finish;
+mod image;
 mod kind;
+mod model;
+mod parts;
+mod recorded;
+mod request;
+mod view;
 pub mod voice;
 
 pub use self::changes::ThreadChanges;
-use super::unbuilt::unbuilt;
-
-unbuilt!(
-    /// The changes of a session's folder. `own` is the panel of one conversation, else the tab that follows the chat.
-    Diff(session: String, own: bool)
-);
+pub use self::view::Diff;
