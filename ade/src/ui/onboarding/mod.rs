@@ -21,6 +21,7 @@ use super::data;
 use super::environments::client_access::{self, PairReview};
 use super::kit::toast_stack::{self, Stays, Toast};
 use super::nav::{Go, Page, go};
+use super::quit::Quit;
 use super::workspace::Workspace;
 use super::workspace::controls::drags_window;
 use crate::host;
@@ -69,6 +70,8 @@ pub struct FirstRun {
     asked: Option<(bool, Option<String>)>,
     /// The owner reads a pairing a command asked for: a second command never replaces it.
     reviews: bool,
+    /// Asks before Agent quits until the workspace, which has its own, is there.
+    quit: Option<Entity<Quit>>,
     _hears: [Subscription; 2],
 }
 
@@ -89,7 +92,7 @@ impl FirstRun {
             let gate = cx.weak_entity();
             client_access::review(asked, move |_, cx| drop(gate.update(cx, |gate, _| gate.reviews = false)), window, cx);
         });
-        let mut gate = FirstRun { state, shows: Shows::Waiting, workspace: None, asked: None, reviews: false, _hears: [hears, pairs] };
+        let mut gate = FirstRun { state, shows: Shows::Waiting, workspace: None, asked: None, reviews: false, quit: Some(cx.new(|cx| Quit::new(window, cx))), _hears: [hears, pairs] };
         gate.decide(window, cx);
         gate
     }
@@ -124,6 +127,7 @@ impl FirstRun {
 
     fn enter(&mut self, window: &mut Window, cx: &mut Context<FirstRun>) {
         self.shows = Shows::Workspace;
+        self.quit = None;
         self.workspace.get_or_insert_with(|| cx.new(|cx| Workspace::new(window, cx)));
         cx.notify();
     }
@@ -206,7 +210,8 @@ impl Render for FirstRun {
                 }
             },
         };
-        super::root(cx).relative().child(page).child(toast_stack::stack(window, cx)).into_any_element()
+        let quit = self.quit.clone().or_else(|| Some(self.workspace.as_ref()?.read(cx).quit.clone()));
+        super::root(cx).relative().child(page).child(toast_stack::stack(window, cx)).children(quit).into_any_element()
     }
 }
 

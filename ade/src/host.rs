@@ -68,6 +68,8 @@ pub fn install(app: AppHandle, requests: async_channel::Receiver<Request>, cx: &
     })
     .detach();
     bind_menu(cx);
+    #[cfg(all(target_os = "macos", not(test)))]
+    answer_termination(cx);
 }
 
 /// Calls `heard` with the payload of each event `name` of the host for this window. One that `T` cannot read is said
@@ -217,10 +219,8 @@ fn serve(request: Request, cx: &mut App) {
         Request::View(label, act) => crate::pages::act(&label, act, cx),
         Request::ForgetProfile(folder) => crate::pages::forget_profile(&folder),
         Request::Exit(code) => {
-            let shell = cx.global::<Shared>().0.clone();
-            shell.update(cx, |shell, _| shell.leaving = true);
             if code == 0 {
-                cx.quit();
+                end(cx);
             } else {
                 ade_host::stop(&app(cx));
                 std::process::exit(code);
@@ -439,20 +439,61 @@ fn runs(cx: &App) -> bool {
     app(cx).try_state::<ade_host::Launch>().is_some()
 }
 
-/// Quits, unless a turn runs: then the main window asks first, with the overlay of `ui::quit`.
+/// The app ends now, whatever is open or not saved.
+fn end(cx: &mut App) {
+    let shell = cx.global::<Shared>().0.clone();
+    shell.update(cx, |shell, _| shell.leaving = true);
+    ade_host::window::exiting();
+    cx.quit();
+}
+
+/// Quits once what the user wrote is saved. While a turn runs the main window asks first, with the overlay of `ui::quit`.
 pub fn quit(cx: &mut App) {
-    if !runs(cx) {
-        return cx.quit();
+    if !runs(cx) || window("main", cx).is_none() {
+        return end(cx);
     }
-    match ade_host::quitting(&app(cx)) {
-        // Once the window that asked is free again: a document it edits asks about its edits there.
-        ade_host::Leave::Now | ade_host::Leave::Hide => cx.defer(|cx| {
-            if crate::ui::settings::memory::can_leave(cx) {
-                cx.quit();
-            }
-        }),
-        ade_host::Leave::Ask => {
-            let _ = app(cx).emit_to("main", "quit", ());
+    let asks = ade_host::quitting(&app(cx)) == ade_host::Leave::Ask;
+    let _ = app(cx).emit_to("main", if asks { "quit" } else { "quit-menu" }, ());
+}
+
+/// The Dock, a logout or another app asks this one to end: whether it may at once. Else it asks its user or saves
+/// first, and ends by itself.
+#[cfg(target_os = "macos")]
+fn may_end(cx: &mut App) -> bool {
+    if cx.global::<Shared>().0.read(cx).leaving || !runs(cx) || window("main", cx).is_none() {
+        return true;
+    }
+    if !crate::ui::drafts::pending(cx) && !ade_host::window::working(app(cx).state()) && crate::ui::settings::memory::can_leave(cx) {
+        ade_host::window::exiting();
+        return true;
+    }
+    quit(cx);
+    false
+}
+
+/// gpui's delegate has no `applicationShouldTerminate:`, so AppKit would end the app without a question.
+#[cfg(all(target_os = "macos", not(test)))]
+fn answer_termination(cx: &App) {
+    use std::cell::OnceCell;
+
+    use objc2::ffi::class_addMethod;
+    use objc2::runtime::{AnyObject, Imp, Sel};
+    use objc2::{msg_send, sel};
+    thread_local!(static APP: OnceCell<gpui_kit::AsyncApp> = const { OnceCell::new() });
+    extern "C-unwind" fn should_terminate(_: &AnyObject, _: Sel, _: *mut AnyObject) -> usize {
+        // NSTerminateNow is 1, NSTerminateCancel 0.
+        APP.with(|app| app.get().is_none_or(|app| app.clone().update(may_end))) as usize
+    }
+    APP.with(|app| drop(app.set(cx.to_async())));
+    let application = objc2_app_kit::NSApplication::sharedApplication(objc2_foundation::MainThreadMarker::new().expect("gpui runs on the main thread"));
+    // SAFETY: the method has the signature AppKit calls it with (an NSUInteger for the sender), and is added to the class
+    // of gpui's delegate on the thread that calls it.
+    unsafe {
+        let delegate: *mut AnyObject = msg_send![&application, delegate];
+        if let Some(delegate) = delegate.as_ref() {
+            let class = std::ptr::from_ref(delegate.class()).cast_mut();
+            let method: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> usize = should_terminate;
+            class_addMethod(class, sel!(applicationShouldTerminate:), std::mem::transmute::<_, Imp>(method), c"Q@:@".as_ptr());
         }
     }
 }
@@ -471,9 +512,10 @@ pub fn may_close(label: &str, window: &mut Window, cx: &mut App) -> bool {
         return true;
     }
     match ade_host::closing(&app(cx)) {
+        // The window goes with the app, once what it holds is saved.
         ade_host::Leave::Now => {
-            cx.quit();
-            true
+            quit(cx);
+            false
         }
         ade_host::Leave::Hide => {
             perform(WindowAct::Hide, window, cx);

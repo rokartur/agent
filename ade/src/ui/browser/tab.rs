@@ -733,7 +733,7 @@ impl Browser {
             let said = tr("Open the browser from a session to attach to its message.", cx);
             return self.fail(said, cx);
         };
-        super::attach(&session, files, window, cx);
+        super::attach(&session, files, cx);
         self.attached = done.into();
         self._notice = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(NOTICE).await;

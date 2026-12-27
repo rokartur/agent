@@ -15,7 +15,7 @@ use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::nav::{self, Go, Shown};
 use crate::ui::tabs::{self, Ask, TabView};
-use crate::ui::{data, desktop, drafts, projects, thread};
+use crate::ui::{data, desktop, drafts, keys, projects, thread};
 use crate::{host, query};
 
 impl Workspace {
@@ -154,6 +154,11 @@ impl PopOut {
         let list = data::sessions(cx);
         query::watch(&list, cx).detach();
         desktop::hears_paste(window, cx).detach();
+        // The other commands are the main window's; a tab that is no conversation has none.
+        let own = |id: &str| matches!(id, "ade::PopOutTab" | "ade::ThreadDetails" | "ade::TogglePanel" | "terminal::ToggleTerminal" | "ade::ReviewChanges" | "ade::PickModel") || id.starts_with("modelPicker.");
+        let conversation = matches!(tab, Tab::Chat | Tab::Lane { .. });
+        let others: Vec<_> = keys::commands(cx).iter().map(|spec| spec.id.clone()).filter(|id| !conversation || !own(id)).collect();
+        keys::skip(window, others, cx);
         // Nobody else is told of a window that is gone.
         cx.on_release(|pop, cx| {
             let tab = pop.tab.clone();

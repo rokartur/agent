@@ -27,7 +27,7 @@ use super::nav::{self, After, DiffRequest, Forge, Go, Insert, OpenFile, Page, Sh
 use super::navigation::{self, COMPACT, Details, SHEET, Visits, is_scratch};
 use super::quit::Quit;
 use super::tabs::{self, Ask, Status, TabContent, TabView};
-use super::{bots, browser, data, desktop, device, drafts, forge, onboarding, projects, settings, sidebar, terminal, thread, usage};
+use super::{bots, browser, data, desktop, device, drafts, forge, keys, onboarding, projects, settings, sidebar, terminal, thread, usage};
 use crate::query::{self, Held};
 use crate::{host, prefs};
 
@@ -84,6 +84,8 @@ pub struct Workspace {
     notices: Entity<super::activity::Notices>,
     badge: Option<usize>,
     details_setting: Held<(bool, bool)>,
+    /// The rows of every thread, for whether a turn runs in the chat.
+    rows: Held<ade_host::sidebar::Listing>,
     scripts: Option<(String, Held<ActionsView>)>,
     /// None until the sessions are known.
     pub panes: Option<Panes>,
@@ -192,12 +194,14 @@ impl Workspace {
         let layout = ade_host::window::layout(host::app(cx).state());
         let writer = cx.new(|_| drafts::Writer::new(layout, |layout: &Layout, _, cx| host::blocking({ let layout = layout.clone(); move |app| ade_host::window::save_layout(app.state(), layout) }, cx)));
         let (sessions, activity, details_setting) = (data::sessions(cx), data::activity(cx), details_setting(cx));
+        let rows = data::sidebar(ade_core::sidebar::View::default(), cx);
         let (width, open) = navigation::sidebar(f32::from(window.viewport_size().width), cx);
         let quit = cx.new(|cx| Quit::new(window, cx));
         let changes = vec![
             query::watch(&sessions, cx),
             query::watch(&activity, cx),
             query::watch(&details_setting, cx),
+            query::watch(&rows, cx),
             crate::live::on_every(cx, |_, updates, cx| stale(updates.iter().map(|update| &update.record.event), cx)),
             cx.subscribe(&writer, |workspace, _, drafts::Failed(error), cx| {
                 if workspace.issue.is_none() {
@@ -205,7 +209,10 @@ impl Workspace {
                     cx.notify();
                 }
             }),
-            cx.subscribe(&quit, |workspace, _, _: &super::quit::Leave, cx| workspace.save_and_quit(cx)),
+            cx.subscribe(&quit, |workspace, _, super::quit::Failed(said), cx| {
+                workspace.issue = Some(Issue::Quit(said.clone().into()));
+                cx.notify();
+            }),
             cx.observe_window_bounds(window, |workspace, window, cx| {
                 let viewport = f32::from(window.viewport_size().width);
                 workspace.width = navigation::clamp_sidebar(workspace.width, viewport);
@@ -230,6 +237,7 @@ impl Workspace {
             notices: cx.new(|cx| super::activity::Notices::new(window, cx)),
             badge: None,
             details_setting,
+            rows,
             scripts: None,
             panes: None,
             writer,
@@ -575,6 +583,33 @@ impl Workspace {
         }
     }
 
+    /// Whether a turn runs in the chat, or waits for its user.
+    pub fn working(&self, cx: &gpui_kit::App) -> bool {
+        use ade_core::sidebar::Status::{NeedsYou, Starting, Working};
+        let Some(chat) = self.chat() else { return false };
+        let row = self.rows.data(cx).and_then(|listing| listing.groups.iter().flat_map(|group| &group.rows).find(|row| row.id == chat.id));
+        row.is_some_and(|row| matches!(row.status, Working | Starting | NeedsYou))
+    }
+
+    /// Says to the keymap what only the window knows, and which commands it has no use for now.
+    fn tell_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = self.page.as_ref().map(|open| &open.page);
+        let (settings, usage) = (matches!(page, Some(Page::Settings(_))), matches!(page, Some(Page::Usage)));
+        let terminal = self.panes.as_ref().is_some_and(|panes| panes.shown_groups().iter().any(|group| matches!(group.shown(), Some(Tab::Terminal { .. }))));
+        let values = [
+            ("usagePageOpen", usage),
+            ("rightPanelOpen", self.is_open(Region::Right)),
+            ("multipleThreads", self.list.len() > 1),
+            ("draftThreadRoute", self.chat().is_some_and(|chat| chat.pristine)),
+            ("terminalOpen", terminal),
+            ("turnRunning", self.working(cx)),
+        ];
+        keys::values(window, values, cx);
+        let pops_out = self.chat().is_some_and(|chat| Self::thread_windows(cx) || self.away.iter().any(|away| away.owner.as_ref() == Some(&chat.id)));
+        let skipped = [("ade::Quit", true), ("ade::PopOutTab", !pops_out), ("ade::FindInThread", settings), ("ade::UndoThreadChange", settings || usage)];
+        keys::skip(window, skipped.into_iter().filter(|(_, skipped)| *skipped).map(|(command, _)| command), cx);
+    }
+
     /// Says where the window stands: to its views, in its title and on the Dock.
     fn tell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut terminals: HashMap<String, usize> = HashMap::new();
@@ -611,6 +646,7 @@ impl Workspace {
                 cx.notify();
             });
         }
+        self.tell_keys(window, cx);
         let reader = self.tabs.get("chat").and_then(|open| open.status.as_ref()).and_then(|status| status.read(cx).reader.clone()).filter(|_| prefs::get(cx).screen_reader_window_title);
         let title = match self.chat() {
             Some(chat) => format!("{}{} - Agent", chat.title, reader.map(|reader| format!(" ({reader})")).unwrap_or_default()),
@@ -914,24 +950,6 @@ impl Workspace {
         focus.focus(window, cx);
         self.page = Some(OpenPage { page, view, focus });
         cx.notify();
-    }
-
-    fn save_and_quit(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            // Not before this window is free: the document it edits asks about its edits in it.
-            if !cx.update(super::settings::memory::can_leave) {
-                return;
-            }
-            let saved = cx.update(drafts::flush).await;
-            let _ = this.update(cx, |workspace, cx| match saved {
-                Ok(()) => ade_host::window::quit(&host::app(cx)),
-                Err(error) => {
-                    workspace.issue = Some(Issue::Quit(format!("Agent stayed open because saving failed. {error}").into()));
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 
     fn save_now(&mut self, cx: &mut Context<Self>) {
