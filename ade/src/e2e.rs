@@ -15,7 +15,7 @@ use ade_host::shell::{Channel, task};
 use gpui_kit::driver::Session;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Keystroke, Modifiers, ModifiersChangedEvent, PinchEvent, PlatformInput, TouchPhase, Window, point, px};
+use gpui_kit::{AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, PinchEvent, PlatformInput, TouchPhase, Window, point, px};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -199,6 +199,15 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         Some("clipboard") => {
             if let Some(text) = request["text"].as_str() {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
+            }
+            if let Some(path) = request["image"].as_str() {
+                match std::fs::read(path) {
+                    Ok(bytes) => cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, bytes))),
+                    Err(error) => return reply(Err(error.to_string())),
+                }
+            }
+            if let Some(path) = request["file"].as_str() {
+                copy_file(path);
             }
             reply(Ok(json!(cx.read_from_clipboard().and_then(|item| item.text()))));
         }
@@ -410,3 +419,17 @@ fn arg<T: DeserializeOwned>(args: &Value, name: &str) -> Result<T, String> {
 fn answer<T: Serialize>(value: T) -> Result<Value, String> {
     serde_json::to_value(value).map_err(|error| error.to_string())
 }
+
+/// Puts a file on the clipboard as Finder copies it: the engine only reads such an entry.
+#[cfg(target_os = "macos")]
+fn copy_file(path: &str) {
+    use objc2::runtime::ProtocolObject;
+    use objc2_app_kit::NSPasteboard;
+    use objc2_foundation::{NSArray, NSString, NSURL};
+    let clipboard = NSPasteboard::generalPasteboard();
+    clipboard.clearContents();
+    clipboard.writeObjects(&NSArray::from_retained_slice(&[ProtocolObject::from_retained(NSURL::fileURLWithPath(&NSString::from_str(path)))]));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn copy_file(_: &str) {}
