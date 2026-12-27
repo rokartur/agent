@@ -175,7 +175,7 @@ impl FileEditor {
                 host::call(
                     move |app| async move {
                         let text = read_text_file(app.state(), session.clone(), path.clone()).await?;
-                        Ok((text, read_editor_draft(app.state(), session, path).await?))
+                        Ok::<_, String>((text, read_editor_draft(app.state(), session, path).await?))
                     },
                     cx,
                 )
@@ -668,8 +668,8 @@ impl FileEditor {
                 }
                 if let Some(line) = editor.line_height() {
                     let line = f64::from(f32::from(line));
-                    let shown = editor.presentation().display_map().offset_to_display_row(at, false) as f64;
-                    let height = f64::from(f32::from(editor.presentation().input_bounds().size.height));
+                    let shown = editor.display_map().offset_to_display_row(at, false) as f64;
+                    let height = f64::from(f32::from(editor.input_bounds().size.height));
                     let most = (editor.content_height_f64() - height).max(0.);
                     editor.set_scroll_y_f64(-((shown + 0.5) * line - height / 2.).clamp(0., most), cx);
                 }

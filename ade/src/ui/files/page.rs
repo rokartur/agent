@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use ade_host::file_preview::{PreviewStat, preview_stat};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, EventEmitter, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{App, Context, Entity, EventEmitter, FocusHandle, Focusable, Role, SharedString, Subscription, Task, Window, div, px};
 use gpui_webview::WebView;
 use wry::http::{Request, Response};
 
@@ -16,6 +16,7 @@ use super::markdown::decode;
 use super::view::{Load, Preview, Source, failure, load, waiting};
 use crate::i18n::tr;
 use crate::look::{look, text};
+use crate::ui::tabs::TabContent;
 
 /// Before every byte of the file, also of one with a malformed head.
 const POLICY: &str = "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:";
@@ -389,7 +390,8 @@ pub struct Document {
     path: String,
     /// The view, or why there is none.
     view: Load<Entity<HtmlView>>,
-    seen: Option<(u64, Option<u64>)>,
+    seen: Option<(u64, Option<f64>)>,
+    focus: FocusHandle,
     _reading: Task<()>,
     _watch: super::watch::Watch,
 }
@@ -397,7 +399,7 @@ pub struct Document {
 impl Document {
     pub fn new(session: String, path: String, window: &mut Window, cx: &mut Context<Document>) -> Document {
         let watch = super::watch::Watch::new(&session, window, cx, |document: &mut Document, window, cx| document.read(window, cx));
-        let mut document = Document { session, path, view: Load::new(cx), seen: None, _reading: Task::ready(()), _watch: watch };
+        let mut document = Document { session, path, view: Load::new(cx), seen: None, focus: cx.focus_handle(), _reading: Task::ready(()), _watch: watch };
         document.read(window, cx);
         document
     }
@@ -432,10 +434,18 @@ impl Document {
         if let Load::Ready(view) = &self.view {
             return view.update(cx, |view, cx| view.reload(stat, window, cx));
         }
-        let file = Source { session: self.session.clone(), stat, open: Rc::new(|_, _, _| ()), focus: cx.focus_handle() };
+        let file = Source { session: self.session.clone(), stat, open: Rc::new(|_, _, _| ()), focus: self.focus.clone() };
         self.view = Load::Ready(cx.new(|cx| HtmlView::new(file, cx)));
     }
 }
+
+impl Focusable for Document {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl TabContent for Document {}
 
 impl Render for Document {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Document>) -> impl IntoElement {
@@ -444,7 +454,8 @@ impl Render for Document {
             Load::Failed(error) => failure(error.clone(), cx),
             Load::Ready(view) => div().size_full().child(view.clone()).into_any_element(),
         };
-        div().size_full().child(content)
+        let ready = matches!(self.view, Load::Ready(_));
+        div().size_full().when(!ready, |frame| frame.track_focus(&self.focus)).child(content)
     }
 }
 

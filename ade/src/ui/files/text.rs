@@ -259,7 +259,7 @@ impl TextView {
                     let to = (from + (width / advance).ceil() as usize + 1).min(shown.len());
                     marked.retain_mut(|(range, _)| {
                         *range = range.start.clamp(from, to) - from..range.end.clamp(from, to) - from;
-                        !range.is_empty()
+                        range.start < range.end
                     });
                     (shown, before) = (shown[from..to].to_string(), from as f32 * advance);
                 }

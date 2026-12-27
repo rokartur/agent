@@ -433,7 +433,7 @@ impl ArchiveView {
                     .child(icon("chevron-left", 14.))
                     .children(ring),
             )
-            .child(tooltip::tip(div().id("current").flex_1().min_w_0().truncate().child(current.clone()), current))
+            .child(tooltip::tip(div().id("current").flex_1().min_w_0().truncate().child(current.clone()), SharedString::from(current)))
             .child(
                 div()
                     .id("size")
@@ -549,8 +549,8 @@ fn row(row: &Row, index: usize, ringed: bool, view: gpui_kit::WeakEntity<Archive
         .border_b_1()
         .border_color(border)
         .hover(move |style| style.bg(over))
-        .child(tooltip::tip(name, title))
-        .child(tabular(div()).w(px(80.)).px(px(12.)).text_right().whitespace_nowrap().text_color(secondary).child(preview_size(entry.size)))
+        .child(tooltip::tip(name, SharedString::from(title)))
+        .child(div().font_features(tabular()).w(px(80.)).px(px(12.)).text_right().whitespace_nowrap().text_color(secondary).child(preview_size(entry.size)))
         .child(div().w(px(112.)).px(px(12.)).text_right().whitespace_nowrap().text_color(secondary).child(date(entry.modified, cx)))
         .into_any_element()
 }

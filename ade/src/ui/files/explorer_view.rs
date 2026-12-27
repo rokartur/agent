@@ -12,7 +12,7 @@ use ade_host::files::import_files;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
-use gpui_kit::{
+use gpui_kit::{AnimationExt as _, 
     AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Div, DragMoveEvent, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Render, Role, SharedString, Stateful,
     Subscription, Task, WeakEntity, Window, base, div, point, px, size,
 };

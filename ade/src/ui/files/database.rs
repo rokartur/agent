@@ -64,7 +64,7 @@ impl Database {
     }
 
     /// A table made to be slow stops after a while.
-    fn limit(&self) -> Result<(), Refusal> {
+    fn limit(&mut self) -> Result<(), Refusal> {
         let until = Instant::now() + Duration::from_secs(15);
         self.db.progress_handler(10_000, Some(move || Instant::now() > until)).map_err(|_| UNREADABLE)
     }
@@ -95,7 +95,7 @@ impl Database {
         Ok(tables)
     }
 
-    pub fn page(&self, table: usize, page: u64) -> Result<Rows, Refusal> {
+    pub fn page(&mut self, table: usize, page: u64) -> Result<Rows, Refusal> {
         let entry = self.tables.get(table).filter(|entry| page.saturating_mul(PAGE) < entry.count.max(1)).ok_or("This page is unavailable.")?;
         self.limit()?;
         let source = quoted(&entry.name)?;

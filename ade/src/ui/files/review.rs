@@ -245,7 +245,7 @@ pub fn blocks(at: &Anchor, current: usize, count: usize, go: impl Fn(usize, &mut
         .items_center()
         .gap(px(4.))
         .child(previous)
-        .child(tabular(div()).text_color(look(cx).text_secondary).child(line))
+        .child(div().font_features(tabular()).text_color(look(cx).text_secondary).child(line))
         .child(next)
         .into_any_element()
 }
@@ -306,7 +306,7 @@ fn group(index: usize, key: Key, cx: &App) -> impl IntoElement + use<> {
                 .rounded(px(4.))
                 .bg(back)
                 .px(px(4.))
-                .child(tooltip::tip(words, comment.text.clone()))
+                .child(tooltip::tip(words, SharedString::from(comment.text.clone())))
                 .child(
                     div()
                         .id("remove")

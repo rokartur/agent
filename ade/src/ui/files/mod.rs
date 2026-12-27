@@ -2,6 +2,7 @@
 //! `annotate*.ts*`).
 
 mod annotate;
+mod annotate_view;
 mod archive;
 mod binary;
 mod columns;
@@ -37,6 +38,7 @@ mod password;
 mod pdf;
 mod pdf_view;
 pub mod ports;
+mod ports_view;
 mod recovery;
 mod remote;
 pub mod review;
@@ -50,7 +52,9 @@ mod zip;
 
 use gpui_kit::{AnyElement, App, Task, Window};
 
+pub use self::annotate_view::annotate;
 pub use self::page::Document;
+pub use self::ports_view::{Port, Ports, forward_ports, forwarded};
 pub use self::tab::{Files, listing};
 use super::nav::OpenFile;
 
