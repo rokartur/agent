@@ -663,8 +663,18 @@ impl BotForm {
             })
             .child(quiet(format!("{warns} Each look uses tokens."), cx))
             .child(Input::new(&self.at_once, "Jobs at once").labelled().muted(look(cx).text_secondary).description("More wait in the queue."))
-            .child(Input::new(&self.daily_tokens, "Tokens in 24 hours").labelled().muted(look(cx).text_secondary).description("Once its jobs used them, the next one waits. A scheduled run is reported as failed."))
-            .child(Input::new(&self.daily_cost, "Dollars in 24 hours").labelled().muted(look(cx).text_secondary).description("Counts what the agent prices its requests at. One that names no price is not held back by it."))
+            .child(
+                Input::new(&self.daily_tokens, "Tokens in 24 hours")
+                    .labelled()
+                    .muted(look(cx).text_secondary)
+                    .description("Once its jobs used them, the next one waits. A scheduled run is reported as failed."),
+            )
+            .child(
+                Input::new(&self.daily_cost, "Dollars in 24 hours")
+                    .labelled()
+                    .muted(look(cx).text_secondary)
+                    .description("Counts what the agent prices its requests at. One that names no price is not held back by it."),
+            )
             .child(notify)
             .into_any_element()
     }
@@ -789,9 +799,7 @@ impl Render for BotForm {
         let place = self.place(&view, window, cx);
         let back = self.saved.as_ref().map(|saved| saved.id.clone());
         let options = is_unfolded("more-options", window, cx).then(|| [self.agent(cx), self.work(cx), self.access(cx), self.computer(cx)]);
-        let more = details("more-options", "More options", 20., window, cx, move |_, _| {
-            div().flex().flex_col().gap(px(20.)).children(options.into_iter().flatten()).into_any_element()
-        });
+        let more = details("more-options", "More options", 20., window, cx, move |_, _| div().flex().flex_col().gap(px(20.)).children(options.into_iter().flatten()).into_any_element());
         let pair = div()
             .flex()
             .flex_wrap()
@@ -807,7 +815,11 @@ impl Render for BotForm {
             .gap(px(20.))
             .pb(px(32.))
             .child(fieldset("Profile").child(figure).child(pair))
-            .child(fieldset("Job").children(starts).child(Textarea::new(&self.instructions, "Instructions").labelled().muted(look(cx).text_secondary).description("Sent with the first prompt of every session, with its memory.")))
+            .child(
+                fieldset("Job")
+                    .children(starts)
+                    .child(Textarea::new(&self.instructions, "Instructions").labelled().muted(look(cx).text_secondary).description("Sent with the first prompt of every session, with its memory.")),
+            )
             .child(place)
             .child(more)
             .child(

@@ -10,8 +10,8 @@ use ade_host::bots::View;
 use gpui_kit::base::{Align, ElementExt as _, Placement, Positioner, TOP_PRIORITY};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, BoxShadow, Canvas, Context, Div, ElementId, Entity, FocusHandle, Global, Hsla, PathBuilder, Pixels, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window, canvas,
-    deferred, div, point, px, rgb, white,
+    AnyElement, App, Bounds, BoxShadow, Canvas, Context, Div, ElementId, Entity, FocusHandle, Global, Hsla, PathBuilder, Pixels, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window,
+    canvas, deferred, div, point, px, rgb, white,
 };
 
 use super::figure::Figure;
