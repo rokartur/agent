@@ -19,7 +19,7 @@ use gpui_kit::{
 };
 
 pub use super::markdown::prose;
-use super::overlay::Initial;
+pub use super::overlay::Initial;
 use super::overlay::{CONTEXT, Close, Kind, Layer, Motion, Reason, give_back, listen, returning};
 use super::{focus_ring, focus_visible};
 use crate::look::{duration, fade, floating, look, radius, text};

@@ -55,7 +55,7 @@ fn fold(id: ElementId, name: String, open: bool, window: &mut Window, cx: &mut A
 }
 
 /// The face of who wrote a comment: their picture, or their initials until there is one that can be shown.
-fn portrait(author: &Author, window: &mut Window, cx: &mut App) -> impl IntoElement {
+fn portrait(author: &Author, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     let (border, muted) = (look(cx).border, look(cx).surface_muted);
     let initials: String = author.name.split_whitespace().take(2).filter_map(|part| part.chars().next()).flat_map(char::to_uppercase).collect();
     let source = author.image.as_deref().and_then(image_source);
@@ -460,8 +460,9 @@ impl DiffReview {
     }
 
     fn hunk_actions(&self, file: &Rc<File>, hunk: &Hunk, decision: Option<Decision>, window: &mut Window, cx: &mut Context<DiffReview>) -> AnyElement {
-        let act = |decision| {
-            let id = hunk.id.clone();
+        let id = hunk.id.clone();
+        let act = move |decision, cx: &Context<DiffReview>| {
+            let id = id.clone();
             Self::click(cx, move |this, _, cx| this.decide_hunk(&id, decision, cx))
         };
         let actions = div().flex().flex_none().items_center().gap(px(4.));
@@ -480,19 +481,19 @@ impl DiffReview {
                         .child(sign)
                         .on_click(show),
                 )
-                .child(Button::new("undo").variant(Variant::Ghost).size_of(Size::Sm).icon("undo-2", 16.).label("Undo").on_click(act(None)))
+                .child(Button::new("undo").variant(Variant::Ghost).size_of(Size::Sm).icon("undo-2", 16.).label("Undo").on_click(act(None, cx)))
                 .into_any_element();
         }
         let labels = labels(file);
         let accept = if file.stale { "Changed on disk, review it first" } else { labels.accept };
         let button = |id: &'static str, variant, glyph, label: &'static str| Button::new(id).variant(variant).size_of(Size::Sm).icon(glyph, 16.).label(label);
         actions
-            .child(keyed("reject", labels.reject, Some("x"), button("reject-hunk", Variant::Ghost, "close", labels.reject).disabled(file.streaming).on_click(act(Some(Decision::Rejected)))))
+            .child(keyed("reject", labels.reject, Some("x"), button("reject-hunk", Variant::Ghost, "close", labels.reject).disabled(file.streaming).on_click(act(Some(Decision::Rejected), cx))))
             .child(keyed(
                 "accept",
                 accept,
                 (!file.stale).then_some("y"),
-                button("accept-hunk", Variant::Secondary, "check", labels.accept).disabled(file.streaming || file.stale).on_click(act(Some(Decision::Accepted))),
+                button("accept-hunk", Variant::Secondary, "check", labels.accept).disabled(file.streaming || file.stale).on_click(act(Some(Decision::Accepted), cx)),
             ))
             .into_any_element()
     }
@@ -527,16 +528,17 @@ impl DiffReview {
             let (this, block) = (cx.weak_entity(), block.clone());
             lines = lines.on_press(move |press, row, side, window, cx| drop(this.update(cx, |this, cx| this.press(&block, press, row, side, window, cx))));
         }
-        let look = look(cx);
+        let look = look(cx).clone();
         let (decided, ground) = (self.decided(&block).is_some(), ground(&block, cx));
         let place: SharedString = format!("{}:{}", block.id, range.start).into();
         let inside = if metrics.wrap {
             lines.into_any_element()
         } else {
+            let edge = self.edge(&block, range.end);
             let scroll = self.scrolls.entry((block.id.clone(), if self.options.bare { range.start / CHUNK } else { 0 })).or_default();
             let row = div().flex().min_w_full().child(lines);
             // What stands between two edges scrolls as one; the last part of it has the bar.
-            if self.edge(&block, range.end) {
+            if edge {
                 ScrollArea::plain("scroll", ScrollbarAxis::Horizontal).track_scroll(scroll).child(row).into_any_element()
             } else {
                 let mut area = div().id("scroll").overflow_x_scroll().track_scroll(scroll).child(row);
@@ -578,7 +580,7 @@ impl DiffReview {
         let title = if left.len() > 1 { format!("{} comments on {range}", left.len()) } else { format!("Comment on {range}") };
         let open = !self.folded.contains(&first.id);
         let (key, name) = (first.id.clone(), format!("{} {}", if open { "Collapse" } else { "Expand" }, title.to_lowercase()));
-        let high: Rc<Cell<Pixels>> = window.use_keyed_state((ElementId::from(SharedString::from(first.id.clone())), "height"), cx, |_, _| Rc::default()).read(cx).clone();
+        let high: Rc<Cell<Pixels>> = window.use_keyed_state((ElementId::from(SharedString::from(first.id.clone())), "height"), cx, |_, _| Rc::<Cell<Pixels>>::default()).read(cx).clone();
         let last = high.clone();
         let toggle = Self::click(cx, move |this, _, cx| {
             let opens = this.folded.remove(&key);
@@ -592,7 +594,7 @@ impl DiffReview {
             cx.notify();
         });
         let sign = fold((ElementId::from(SharedString::from(first.id.clone())), "fold").into(), name, open, window, cx);
-        let look = look(cx);
+        let look = look(cx).clone();
         let metrics = self.metrics(&block, &(0..0), cx);
         let head = text(div(), 400, 12., 16.)
             .flex()
@@ -637,7 +639,7 @@ impl DiffReview {
             return row.child(small(cx).flex().items_center().gap(px(4.)).px(px(12.)).py(px(6.)).child("Comment deleted ·").child(div().my(px(-4.)).child(undo)));
         }
         let avatar = portrait(&comment.author, window, cx);
-        let look = look(cx);
+        let look = look(cx).clone();
         let when = ago(comment.created_at, jiff::Timestamp::now());
         let said = div()
             .min_w_0()
@@ -735,7 +737,7 @@ impl DiffReview {
     fn nodes(&self, nodes: &[Node], depth: usize, rows: &mut Vec<AnyElement>, window: &mut Window, cx: &mut Context<DiffReview>) {
         let active = self.top_file.as_ref().or_else(|| self.files.first().map(|file| &file.id));
         for node in nodes {
-            let look = look(cx);
+            let look = look(cx).clone();
             let (hover, press) = (look.surface_muted, look.surface_pressed);
             let row = |id: SharedString, name: SharedString, left: f32, back: Option<Hsla>| {
                 base::Button::new(id)

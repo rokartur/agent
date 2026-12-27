@@ -309,7 +309,7 @@ fn host_status(host: &HostField, cx: &App) -> (AnyElement, SharedString) {
 }
 
 /// A switch or a choice the computers hold different values of: nothing is chosen until one is chosen for all.
-fn mixed_select(field: &SettingField, title: SharedString, set: Rc<dyn Fn(Option<Value>, &mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
+fn mixed_select(field: &SettingField, title: SharedString, set: Rc<dyn Fn(Option<Value>, &mut Window, &mut App)>, _: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     let switch = field.kind == FieldKind::Switch;
     let choices =
         if switch { vec![Choice::new("true", tr("On", cx)), Choice::new("false", tr("Off", cx))] } else { field.choices.iter().map(|choice| Choice::new(choice.clone(), choice.clone())).collect() };
