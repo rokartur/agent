@@ -1,6 +1,7 @@
 //! What this computer, and the linked ones whose sessions are open, run short of: a warning in the sidebar that says
 //! what to do about it, offers to stop an agent that takes much, and can be put away for a while.
 
+use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -14,7 +15,6 @@ use super::parts::now;
 use super::pressure_model::{self as model, Hidden, Hiding, Warning};
 use crate::i18n::tr;
 use crate::look::{fade, look, radius, text};
-use crate::ui::data;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::overlay::Popup;
@@ -98,16 +98,38 @@ fn explain(kind: PressureKind) -> &'static str {
     }
 }
 
-type Stop = Rc<dyn Fn(&str, &str, &mut Window, &mut App)>;
+/// Force stops the turn, the second, of a session; whoever shows the warnings asks first.
+pub type Stop = Rc<dyn Fn(String, String, &mut Window, &mut App)>;
+
+/// The sessions on this computer whose agents use much of it.
+pub fn pressed_sessions(cx: &App) -> Vec<String> {
+    let local = cx.try_global::<Kept>().and_then(|kept| kept.local.as_ref()?.upgrade());
+    local.and_then(|local| local.read(cx).pressure.clone()).map(|pressure| pressure.agents.iter().map(|agent| agent.session.clone()).collect()).unwrap_or_default()
+}
+
+/// The sign that this computer or a linked one runs low, with what helps; None while all is well. `titles` names the
+/// sessions the caller knows.
+pub fn host_warnings(titles: &dyn Fn(&str) -> Option<String>, stop: Stop, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let warnings = window.use_keyed_state("host warnings", cx, |_, cx| HostWarnings::new(cx));
+    let known = warnings.read(cx).local.read(cx).pressure.clone();
+    let titles = known.iter().flat_map(|pressure| &pressure.agents).filter_map(|agent| Some((agent.session.clone(), titles(&agent.session)?.into()))).collect();
+    let any = warnings.update(cx, |warnings, cx| {
+        (warnings.titles, warnings.stop) = (titles, Some(stop));
+        warnings.read(cx)
+    });
+    any.then(|| warnings.into_any_element())
+}
 
 /// The warning's button in the sidebar. Nothing shows while nothing is short.
-pub struct HostWarnings {
+struct HostWarnings {
     local: Entity<Local>,
     linked: Vec<Warning>,
     hidden: Vec<Hidden>,
+    /// Those neither well nor put away.
+    shown: Vec<Warning>,
     open: bool,
-    /// Stops the agent of a session in the turn it was seen in.
-    stop: Stop,
+    titles: HashMap<String, SharedString>,
+    stop: Option<Stop>,
     /// Draws again when a hidden notice is due.
     due: Option<(u64, Task<()>)>,
     _beat: Task<()>,
@@ -119,7 +141,7 @@ fn stored(cx: &App) -> Vec<Hidden> {
 }
 
 impl HostWarnings {
-    pub fn new(stop: impl Fn(&str, &str, &mut Window, &mut App) + 'static, cx: &mut Context<HostWarnings>) -> HostWarnings {
+    fn new(cx: &mut Context<HostWarnings>) -> HostWarnings {
         let local = local(cx);
         let _changes = [
             cx.observe(&local, |_, _, cx| cx.notify()),
@@ -141,7 +163,18 @@ impl HostWarnings {
                 cx.background_executor().timer(BEAT).await;
             }
         });
-        HostWarnings { local, linked: Vec::new(), hidden: stored(cx), open: false, stop: Rc::new(stop), due: None, _beat, _changes }
+        HostWarnings { local, linked: Vec::new(), hidden: stored(cx), shown: Vec::new(), open: false, titles: HashMap::new(), stop: None, due: None, _beat, _changes }
+    }
+
+    /// Looks at what is short now, and says whether there is anything to show.
+    fn read(&mut self, cx: &mut Context<HostWarnings>) -> bool {
+        let here = self.local.read(cx).pressure.as_ref().map(|pressure| Warning { host: "local".into(), label: tr("This computer", cx).into(), pressure: pressure.as_ref().clone() });
+        let reports: Vec<Warning> = here.into_iter().chain(self.linked.iter().cloned()).collect();
+        let at = now();
+        self.shown = model::visible(&reports, &self.hidden, at);
+        self.wait(at, cx);
+        self.open &= !self.shown.is_empty();
+        !self.shown.is_empty()
     }
 
     fn hide(&mut self, shown: &[Warning], choice: Hiding, cx: &mut Context<HostWarnings>) {
@@ -205,12 +238,14 @@ fn agent(at: usize, agent: PressureAgent, name: SharedString, warnings: WeakEnti
         }) else {
             return;
         };
-        stop(&agent.session, &agent.turn, window, cx);
+        if let Some(stop) = stop {
+            stop(agent.session.clone(), agent.turn.clone(), window, cx);
+        }
     });
     div().flex().items_center().gap(px(8.)).child(words).child(stop)
 }
 
-fn report(warning: &Warning, warnings: &WeakEntity<HostWarnings>, cx: &mut App) -> AnyElement {
+fn report(warning: &Warning, titles: &HashMap<String, SharedString>, warnings: &WeakEntity<HostWarnings>, cx: &mut App) -> AnyElement {
     let secondary = look(cx).text_secondary;
     let notices = warning.pressure.notices.iter().map(|notice| {
         let words = text(div(), 400, 12., 16.).text_color(secondary).child(tr(explain(notice.kind), cx));
@@ -221,8 +256,8 @@ fn report(warning: &Warning, warnings: &WeakEntity<HostWarnings>, cx: &mut App) 
     let helps = warning.pressure.notices.iter().any(|notice| matches!(notice.kind, PressureKind::Memory | PressureKind::Cpu));
     let mut agents = Vec::new();
     for (at, of) in warning.pressure.agents.iter().enumerate().filter(|_| helps) {
-        if let Some(session) = data::session(&of.session, cx) {
-            agents.push(agent(at, of.clone(), session.title.into(), warnings.clone(), cx));
+        if let Some(title) = titles.get(&of.session) {
+            agents.push(agent(at, of.clone(), title.clone(), warnings.clone(), cx));
         }
     }
     let name = text(div(), 400, 12., 16.).truncate().text_color(secondary).child(warning.label.clone());
@@ -232,15 +267,7 @@ fn report(warning: &Warning, warnings: &WeakEntity<HostWarnings>, cx: &mut App) 
 
 impl Render for HostWarnings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<HostWarnings>) -> impl IntoElement {
-        let here = self.local.read(cx).pressure.as_ref().map(|pressure| Warning { host: "local".into(), label: tr("This computer", cx).into(), pressure: pressure.as_ref().clone() });
-        let reports: Vec<Warning> = here.into_iter().chain(self.linked.iter().cloned()).collect();
-        let at = now();
-        let shown = model::visible(&reports, &self.hidden, at);
-        self.wait(at, cx);
-        if shown.is_empty() {
-            self.open = false;
-            return div();
-        }
+        let shown = self.shown.clone();
         let label = shown.iter().map(|warning| {
             let kinds: Vec<SharedString> = warning.pressure.notices.iter().map(|notice| tr(title(notice.kind), cx)).collect();
             format!("{} · {}", warning.label, kinds.join(", "))
@@ -249,6 +276,7 @@ impl Render for HostWarnings {
         let (warning, over) = (look(cx).warning, look(cx).surface_muted);
         let trigger = press("host-pressure", label.clone(), radius::MD, 1., window, cx).p(px(6.)).text_color(warning).hover(move |style| style.bg(over)).child(icon("triangle-alert", 16.));
         let (page, change) = (cx.weak_entity(), cx.weak_entity());
+        let titles = self.titles.clone();
         let popover = Popover::new("host-warnings")
             .open(self.open)
             .on_change(move |open, _, cx| {
@@ -259,7 +287,7 @@ impl Render for HostWarnings {
             })
             .trigger(move |at| Tooltip::text(label).on(trigger.track_focus(&at.focus)))
             .content(move |_: &Entity<Popup>, window, cx| {
-                let reports: Vec<AnyElement> = shown.iter().map(|warning| report(warning, &page, cx)).collect();
+                let reports: Vec<AnyElement> = shown.iter().map(|warning| report(warning, &titles, &page, cx)).collect();
                 let choices = [(Hiding::UntilClear, "clear", "Until it clears"), (Hiding::Hour, "hour", "For 1 hour"), (Hiding::Tomorrow, "tomorrow", "Until tomorrow")];
                 let lasting = model::can_hide_until_clear(&shown);
                 let choices = choices.into_iter().filter(|(choice, ..)| lasting || *choice != Hiding::UntilClear).map(|(choice, id, label)| {

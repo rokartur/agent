@@ -17,6 +17,7 @@ pub mod triage;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Window};
 
+pub use pressure::{Stop, host_warnings, pressed_sessions};
 pub use settings::settings_page;
 
 /// Settings → Diagnostics → Processes and traces. It scrolls by itself.
