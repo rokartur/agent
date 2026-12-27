@@ -44,6 +44,8 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
 - with nothing focused, keys and modifier changes go to the element with the key context `Body`, as a page's go to its
   body, not to the root of the tree above it (`gpui-fast/src/window.rs`, `src/key_dispatch.rs`);
 - `Window::inspect` records what a frame drew, and `.data(name, value)` names an element there, for the end to end tests (`gpui-fast/src/window/inspected.rs`,
-  `src/element.rs`, `src/elements/div.rs`, `src/fast/text.rs`).
+  `src/element.rs`, `src/elements/div.rs`, `src/fast/text.rs`);
+- it builds without its feature `test-support` too (`gpui-fast/src/elements/div.rs`, `src/window/inspected.rs`,
+  `src/fast/misc/idle_frame_power.rs`).
 
 For a new version: copy the crates again, carry these over, and run `LOOK=pieces ade/web/look/run.sh both type_scale`.
