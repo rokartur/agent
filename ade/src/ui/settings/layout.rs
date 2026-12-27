@@ -75,6 +75,8 @@ pub fn hairline(cx: &App) -> gpui_kit::Hsla {
 
 struct Anchor {
     bounds: Bounds<Pixels>,
+    /// Of a section its title is brought to the middle, as it may be taller than the view.
+    section: bool,
     /// What the scrollers around it leave of the window.
     seen: Bounds<Pixels>,
     focus: FocusHandle,
@@ -153,7 +155,11 @@ pub(super) fn find(id: &str, since: Instant, last: bool, window: &Window, cx: &m
         let view = scroll.bounds();
         anchor.seen.left() >= view.left() - px(1.) && anchor.seen.right() <= view.right() + px(1.) && anchor.seen.top() >= view.top() - px(1.) && anchor.seen.bottom() <= view.bottom() + px(1.)
     });
-    Some(Found { scroll: scroll.cloned(), bounds: anchor.bounds, focus: anchor.focus.clone() })
+    let mut bounds = anchor.bounds;
+    if anchor.section {
+        bounds.size.height = bounds.size.height.min(px(28.));
+    }
+    Some(Found { scroll: scroll.cloned(), bounds, focus: anchor.focus.clone() })
 }
 
 /// The row the focus is in, for the way back to it.
@@ -188,16 +194,23 @@ fn pulsing(id: &SharedString, focus: &FocusHandle, window: &mut Window, cx: &mut
 pub fn anchor(element: Div, id: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let id = id.into();
     let focus = window.use_keyed_state(ElementId::Name(format!("{id} focus").into()), cx, |_, cx| cx.focus_handle()).read(cx).clone();
-    anchored(element, id, &focus, true, window, cx)
+    anchored(element, id, &focus, false, true, window, cx)
 }
 
-fn anchored(element: Div, id: SharedString, focus: &FocusHandle, lights: bool, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+/// The same for a section, whose title comes to the middle of the page.
+pub fn section_anchor(element: Div, id: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let id = id.into();
+    let focus = window.use_keyed_state(ElementId::Name(format!("{id} focus").into()), cx, |_, cx| cx.focus_handle()).read(cx).clone();
+    anchored(element, id, &focus, true, true, window, cx)
+}
+
+fn anchored(element: Div, id: SharedString, focus: &FocusHandle, section: bool, lights: bool, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let light = if lights { pulsing(&id, focus, window, cx) } else { None };
     let (name, handle) = (id.clone(), focus.clone());
     let lit = light.is_some();
     element.id(ElementId::Name(id)).when(lit, |element| element.data("class", "settings-search-target-pulse")).relative().track_focus(focus).children(light).on_prepaint(move |bounds, window, cx| {
         let (seen, drawn) = (window.content_mask().bounds, cx.background_executor().now());
-        page(window, cx).anchors.insert(name, Anchor { bounds, seen, focus: handle, drawn });
+        page(window, cx).anchors.insert(name, Anchor { bounds, section, seen, focus: handle, drawn });
     })
 }
 
@@ -317,7 +330,7 @@ impl RenderOnce for Section {
         });
         let body = div().flex().flex_col().gap(px(10.)).children(head).children(self.children);
         match self.id {
-            Some(id) => anchored(body, id, &focus, false, window, cx),
+            Some(id) => anchored(body, id, &focus, true, false, window, cx),
             None => body.id(ElementId::Name(name)),
         }
         .role(if self.region { Role::Region } else { Role::Group })
@@ -539,7 +552,7 @@ impl RenderOnce for Row {
         let main = div().flex().map(|main| if frame.beside { main.items_center().gap(px(32.)) } else { main.flex_col().gap(px(12.)) }).child(words).children(control);
         let more = self.roomy || !self.children.is_empty();
         let row = div().group(hover).px(px(frame.inset)).pt(px(12.)).pb(px(if more { 4. } else { 12. })).child(main).when(more, |row| row.child(div().pt(px(12.)).pb(px(8.)).children(self.children)));
-        let row = if self.linked { anchored(row, self.id, &focus, true, window, cx) } else { row.id(ElementId::Name(self.id)).track_focus(&focus) };
+        let row = if self.linked { anchored(row, self.id, &focus, false, true, window, cx) } else { row.id(ElementId::Name(self.id)).track_focus(&focus) };
         let row = row.data("slot", "settings-row").role(Role::Group);
         // The control has the title for its name: a group of the same name would only say it twice.
         match self.says {
