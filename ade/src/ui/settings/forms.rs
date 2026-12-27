@@ -13,7 +13,10 @@ use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{Dialog, Header, body};
 use crate::ui::kit::input::{Input, InputState};
 
-type Submit = Rc<dyn Fn(String, &mut Window, &mut App)>;
+pub type Submit = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
+/// What a button of a form does.
+pub type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The focus starts at `focus`, once: a form that comes into a dialog takes it in its first frame.
 pub fn starts_at(focus: &FocusHandle, window: &mut Window, cx: &mut App) {

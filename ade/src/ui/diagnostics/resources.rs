@@ -96,8 +96,15 @@ fn metric(label: &str, value: String, cx: &App) -> Div {
 
 fn aggregate_card(label: &str, accent: Hsla, of: &ResourceAggregate, format: &Format, room: Room, cx: &App) -> Div {
     let look = look(cx);
-    let pill = mono(tiny(400), cx).rounded(radius::MD).bg(fade(look.surface_muted, 0.55)).px(px(6.)).py(px(2.)).text_color(fade(look.text_muted, 0.7)).child(Label::new(model::processes(of.process_count, cx)));
-    let metrics = [("CPU", format.cpu(of.cpu_percent)), ("Memory", format.bytes(of.resident_bytes as f64)), ("Read", format.rate(of.io_read_per_second)), ("Write", format.rate(of.io_write_per_second))];
+    let pill = mono(tiny(400), cx)
+        .rounded(radius::MD)
+        .bg(fade(look.surface_muted, 0.55))
+        .px(px(6.))
+        .py(px(2.))
+        .text_color(fade(look.text_muted, 0.7))
+        .child(Label::new(model::processes(of.process_count, cx)));
+    let metrics =
+        [("CPU", format.cpu(of.cpu_percent)), ("Memory", format.bytes(of.resident_bytes as f64)), ("Read", format.rate(of.io_read_per_second)), ("Write", format.rate(of.io_write_per_second))];
     div()
         .relative()
         .min_w_0()
@@ -143,7 +150,13 @@ pub fn monitor(snapshot: &Read<ResourceSnapshot>, refresh: Act, window: &mut Win
             detail: data.map(|data| tr_with("{backend} backend · {desktop} desktop", &[("backend", &data.groups.backend.process_count), ("desktop", &data.groups.desktop.process_count)], cx)),
             tone: Tone::Default,
         },
-        IconStat { glyph: "hard-drive", label: "Read throughput", value: throughput(all.map(|all| all.io_read_per_second)), detail: observed(totals.as_ref().and_then(|totals| totals.io_read_bytes)), tone: Tone::Default },
+        IconStat {
+            glyph: "hard-drive",
+            label: "Read throughput",
+            value: throughput(all.map(|all| all.io_read_per_second)),
+            detail: observed(totals.as_ref().and_then(|totals| totals.io_read_bytes)),
+            tone: Tone::Default,
+        },
         IconStat {
             glyph: "database",
             label: "Write throughput",
@@ -185,7 +198,16 @@ pub fn monitor(snapshot: &Read<ResourceSnapshot>, refresh: Act, window: &mut Win
                 .child(tiny(400).text_color(fade(look.text_muted, 0.7)).child(caps(tr("Agent system footprint", cx))))
                 .child(div().mt(px(4.)).max_w(px(576.)).child(prose(tr("Live counters for the app, its agents, its terminals and its window processes.", cx), 12., 19.5, look.text_muted).pretty())),
         )
-        .child(tiny(400).flex().min_w_0().items_center().gap(px(8.)).text_color(fade(look.text_muted, 0.65)).child(div().size(px(6.)).rounded_full().bg(if live { look.success } else { fade(look.text_muted, 0.55) })).child(div().min_w_0().child(pace)));
+        .child(
+            tiny(400)
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap(px(8.))
+                .text_color(fade(look.text_muted, 0.65))
+                .child(div().size(px(6.)).rounded_full().bg(if live { look.success } else { fade(look.text_muted, 0.55) }))
+                .child(div().min_w_0().child(pace)),
+        );
     let columns = if room.lg {
         3
     } else if room.sm {
@@ -213,7 +235,13 @@ pub fn monitor(snapshot: &Read<ResourceSnapshot>, refresh: Act, window: &mut Win
     let sampled = last_sample("monitor-sample", data.map(|data| data.read_at), window, cx);
     let refresh = {
         let tip = tr("Refresh telemetry snapshot", cx);
-        let button = super::parts::MicroButton { tip, large: false, spinning: snapshot.pending, disabled: snapshot.pending, ..super::parts::MicroButton::new("refresh-telemetry", "refresh-cw", tr("Refresh resource telemetry", cx)) };
+        let button = super::parts::MicroButton {
+            tip,
+            large: false,
+            spinning: snapshot.pending,
+            disabled: snapshot.pending,
+            ..super::parts::MicroButton::new("refresh-telemetry", "refresh-cw", tr("Refresh resource telemetry", cx))
+        };
         button.build(window, cx).on_click(move |_, window, cx| refresh(window, cx))
     };
     Section::new(tr("Resource monitor", cx))
@@ -263,10 +291,12 @@ pub fn host(snapshot: &Read<ResourceSnapshot>, retrying: bool, retry: Act, windo
                 Some(false) => "Disabled",
             };
             let limit = host.cpu_speed_limit_percent;
-            div()
-                .child(detail("Power source", model::power_source_label(host.power_source.as_deref(), cx), false, cx))
-                .child(detail("Low power mode", tr(low, cx), false, cx))
-                .child(detail("CPU speed limit", limit.map_or(tr("Unknown", cx), |limit| format!("{}%", format.fixed(limit.into(), 0)).into()), limit.is_some_and(|limit| limit < 80), cx))
+            div().child(detail("Power source", model::power_source_label(host.power_source.as_deref(), cx), false, cx)).child(detail("Low power mode", tr(low, cx), false, cx)).child(detail(
+                "CPU speed limit",
+                limit.map_or(tr("Unknown", cx), |limit| format!("{}%", format.fixed(limit.into(), 0)).into()),
+                limit.is_some_and(|limit| limit < 80),
+                cx,
+            ))
         }
         None => {
             let title = if data.is_some() { "Host power signals unavailable" } else { "Waiting for host state." };
@@ -274,7 +304,16 @@ pub fn host(snapshot: &Read<ResourceSnapshot>, retrying: bool, retry: Act, windo
                 let words = tr("This system does not report its power source or CPU speed limit. Process telemetry remains fully active.", cx);
                 text(div(), 400, 11., 17.875).mt(px(6.)).max_w(px(384.)).text_color(fade(look.text_muted, 0.7)).child(words)
             });
-            div().rounded(radius::XL).border_1().border_dashed().border_color(fade(look.border, 0.7)).bg(fade(look.surface_muted, 0.2)).px(px(16.)).py(px(20.)).child(text(div(), 500, 14., 20.).child(tr(title, cx))).children(about)
+            div()
+                .rounded(radius::XL)
+                .border_1()
+                .border_dashed()
+                .border_color(fade(look.border, 0.7))
+                .bg(fade(look.surface_muted, 0.2))
+                .px(px(16.))
+                .py(px(20.))
+                .child(text(div(), 500, 14., 20.).child(tr(title, cx)))
+                .children(about)
         }
     };
     let health = match data.map(|data| &data.health) {
@@ -334,7 +373,19 @@ fn chart(buckets: &[HistoryBucket], room: Room, cx: &App) -> Div {
             .child(bar(model::bar_height(bucket.io_write_bytes as f64, io, 1.), fade(look.warning, 0.8)));
         tip.on(bars)
     });
-    let plot = div().flex().h(px(128.)).items_end().gap(px(4.)).overflow_hidden().rounded(radius::LG).border_1().border_color(fade(look.border, 0.4)).bg(fade(look.surface_muted, 0.08)).px(px(8.)).pt(px(12.)).pb(px(8.));
+    let plot = div()
+        .flex()
+        .h(px(128.))
+        .items_end()
+        .gap(px(4.))
+        .overflow_hidden()
+        .rounded(radius::LG)
+        .border_1()
+        .border_color(fade(look.border, 0.4))
+        .bg(fade(look.surface_muted, 0.08))
+        .px(px(8.))
+        .pt(px(12.))
+        .pb(px(8.));
     div()
         .px(px(room.inset))
         .py(px(16.))

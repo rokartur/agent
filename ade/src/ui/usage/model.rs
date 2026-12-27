@@ -4,7 +4,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use ade_host::usage::{UsageAccessAgent, UsageAccessChoice, UsageAccessState, UsageAgent, UsageBucket, UsageLimitGroup, UsageLimitWindow, UsagePricingStatus, UsageSessionRow, UsageSource, UsageStatus, UsageSummary, UsageTokens};
+use ade_host::usage::{
+    UsageAccessAgent, UsageAccessChoice, UsageAccessState, UsageAgent, UsageBucket, UsageLimitGroup, UsageLimitWindow, UsagePricingStatus, UsageSessionRow, UsageSource, UsageStatus, UsageSummary,
+    UsageTokens,
+};
 use gpui_kit::App;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -948,7 +951,10 @@ mod tests {
     fn keys_pick_the_view_and_the_period() {
         let key = |keys: &'static str, days, metric| shortcut(&Keystroke::parse(keys).unwrap(), days, metric);
         use Metric::*;
-        assert_eq!([key("2", 30, Cost), key("3", 30, Cost), key("c", 30, Limits), key("t", 30, Cost), key("l", 30, Cost)], [Tokens, Limits, Cost, Tokens, Limits].map(|metric| Some(Shortcut::Metric(metric))));
+        assert_eq!(
+            [key("2", 30, Cost), key("3", 30, Cost), key("c", 30, Limits), key("t", 30, Cost), key("l", 30, Cost)],
+            [Tokens, Limits, Cost, Tokens, Limits].map(|metric| Some(Shortcut::Metric(metric)))
+        );
         assert_eq!([key("[", 30, Cost), key("]", 30, Cost)], [Some(Shortcut::Window(7)), Some(Shortcut::Window(90))]);
         assert_eq!([key("[", 1, Cost), key("]", 90, Tokens), key("]", 30, Limits), key("shift-l", 30, Cost), key("alt-1", 30, Cost)], [None; 5]);
         assert_eq!([key("r", 30, Cost), key("escape", 30, Cost)], [Some(Shortcut::Refresh), Some(Shortcut::Close)]);

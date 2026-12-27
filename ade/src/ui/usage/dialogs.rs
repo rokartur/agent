@@ -13,6 +13,7 @@ use super::chart::Chart;
 use super::format;
 use super::model::{Aliases, ModelTotals, Prices, Rates, parse_rate, provider_label, resolve_aliases};
 use super::parts::{action, quiet, small};
+use crate::ui::settings::forms::Act;
 use crate::look::{look, mix, text};
 use crate::ui::kit::badge::{self, Badge};
 use crate::ui::kit::button::{Button, Variant};
@@ -56,7 +57,7 @@ pub fn stat(label: &'static str, value: String, cx: &App) -> impl IntoElement + 
 pub struct ModelView {
     pub model: ModelTotals,
     pub chart: Chart,
-    pub set_price: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub set_price: Act,
 }
 
 pub fn model(view: ModelView, dialog: &Handle, window: &Window, cx: &mut App) -> impl IntoElement + use<> {

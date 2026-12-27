@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use super::parts::{Told, failed, field, put, read, reference, ruled, small, start, status, text_in};
 use super::secrets;
+use crate::ui::settings::forms::Act;
 use crate::host;
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::input::Input;
@@ -65,7 +66,7 @@ fn valid(method: &Method, keys: &BTreeMap<String, String>, locked: bool) -> bool
     method.kind != "env_var" || (!locked && !method.vars.is_empty() && method.vars.iter().all(given))
 }
 
-pub fn login(id: &str, locked: bool, on_terminal: OnTerminal, refresh: Rc<dyn Fn(&mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn login(id: &str, locked: bool, on_terminal: OnTerminal, refresh: Act, window: &mut Window, cx: &mut App) -> AnyElement {
     let of = id.to_string();
     let asked = window.use_keyed_state("consent", cx, move |_, cx: &mut Context<Asked>| {
         let _asks = host::on("acp-login-consent", cx, move |asked: &mut Asked, consent: Consent, cx| {
@@ -147,7 +148,18 @@ fn forget(asked: &Entity<Asked>, cx: &mut App) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn form(id: &str, method: Method, locked: bool, told: &Entity<Told>, chosen: &Entity<Option<Method>>, asked: &Entity<Asked>, on_terminal: OnTerminal, refresh: Rc<dyn Fn(&mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn form(
+    id: &str,
+    method: Method,
+    locked: bool,
+    told: &Entity<Told>,
+    chosen: &Entity<Option<Method>>,
+    asked: &Entity<Asked>,
+    on_terminal: OnTerminal,
+    refresh: Act,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let mut rows = vec![div().child("Signing in stops local sessions using this command. Their history stays available.").into_any_element()];
     let mut keys = BTreeMap::new();
     if method.kind == "env_var" {

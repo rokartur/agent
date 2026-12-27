@@ -12,8 +12,8 @@ use ade_host::providers::fx::provider_fx_update;
 use ade_host::providers::grok::provider_grok_switch;
 use ade_host::providers::setup::{provider_codex_key_login, provider_install_command};
 use ade_host::providers::{
-    AuthAction, ModelSource, ProviderChange, ProviderEntry, ProviderStatus, ProvidersView, RunPath, SessionLimits, TerminalCommand, provider_auth_command, provider_change, provider_status, providers_view,
-    session_limits, session_switch_account,
+    AuthAction, ModelSource, ProviderChange, ProviderEntry, ProviderStatus, ProvidersView, RunPath, SessionLimits, TerminalCommand, provider_auth_command, provider_change, provider_status,
+    providers_view, session_limits, session_switch_account,
 };
 use ade_host::shell::AppHandle;
 use gpui_kit::prelude::*;
@@ -27,6 +27,7 @@ use super::detail::{REGISTRY, Shown, mark};
 use super::model::{VIRTUAL_FROM, health, move_index, offered_providers, row_status, session_link, shown_account};
 use super::parts::{muted, quiet, read, small, status, titled};
 use super::{accounts, acp_login, add, antigravity, failover, forms, grok, history, maintenance, opencode, preferences, registry};
+use crate::host;
 use crate::look::{fade, look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
@@ -39,7 +40,6 @@ use crate::ui::settings::background::{repeat_while_idle, schedule};
 use crate::ui::settings::{generators, policy};
 use crate::ui::usage::plan::usage_button;
 use crate::ui::usage::quota::UsageProviders;
-use crate::host;
 
 pub const PROVIDERS: &str = "providers";
 /// A row's height in the list, T3's `min-h-18`.
@@ -422,7 +422,11 @@ impl Providers {
                 let checked = page.recheck(&id, &account, false, false, cx);
                 cx.spawn(async move |page, cx| {
                     let _ = checked.await;
-                    let _ = page.update(cx, |page, cx| if id == "antigravity" { page.sync_thread(cx) });
+                    let _ = page.update(cx, |page, cx| {
+                        if id == "antigravity" {
+                            page.sync_thread(cx)
+                        }
+                    });
                 })
                 .detach();
             });
@@ -652,11 +656,21 @@ impl Providers {
             cx.notify();
         }));
         let confirm = asks.then(|| Button::new("confirm fx").label("Confirm update").disabled(off).on_click(cx.listener(|page, _, window, cx| page.update_fx(window, cx))));
-        div().flex().flex_col().gap(px(8.)).border_t_1().border_color(look(cx).border).py(px(12.)).child(muted(words, cx)).child(div().flex().gap(px(8.)).child(ask).children(confirm)).into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .border_t_1()
+            .border_color(look(cx).border)
+            .py(px(12.))
+            .child(muted(words, cx))
+            .child(div().flex().gap(px(8.)).child(ask).children(confirm))
+            .into_any_element()
     }
 
     // --- The list -------------------------------------------------------------------------------------------------
 
+    #[allow(clippy::too_many_arguments)]
     fn list(&mut self, providers: &[ProviderEntry], selected: &str, locked: bool, adds: bool, beside: bool, window: &mut Window, cx: &mut Context<Providers>) -> AnyElement {
         let rows: Vec<AnyElement> = providers.iter().enumerate().map(|(at, entry)| self.row(at, entry, entry.id == selected, locked, window, cx)).collect();
         let (border, ground, over, secondary) = (fade(look(cx).border, 0.6), fade(look(cx).surface_muted, 0.3), fade(look(cx).foreground, 0.04), look(cx).text_secondary);
@@ -672,7 +686,11 @@ impl Providers {
             page.pick(order[to].clone(), cx);
         });
         let list = div().id("providers list").role(Role::List).aria_label("Providers").on_key_down(keys).children(rows);
-        let list = if providers.len() >= VIRTUAL_FROM { ScrollArea::plain("providers scroll", gpui_kit::base::ScrollbarAxis::Vertical).max_h(px(640.)).child(list).into_any_element() } else { list.into_any_element() };
+        let list = if providers.len() >= VIRTUAL_FROM {
+            ScrollArea::plain("providers scroll", gpui_kit::base::ScrollbarAxis::Vertical).max_h(px(640.)).child(list).into_any_element()
+        } else {
+            list.into_any_element()
+        };
         let add = adds.then(|| {
             let focus = window.use_keyed_state("add focus", cx, |_, cx| cx.focus_handle()).read(cx).clone();
             let shown = focus_visible(&focus, window).then(|| fade(look(cx).foreground, 0.06));
@@ -932,7 +950,14 @@ impl Providers {
             self.detail(&shown, own, window, cx)
         });
         let (border, ground) = (fade(look(cx).border, 0.6), look(cx).surface);
-        let both = div().rounded(radius::XL).border_1().border_color(border).bg(ground).when(beside, |both| both.flex()).child(list).child(div().min_w_0().when(beside, |detail| detail.flex_1()).child(detail));
+        let both = div()
+            .rounded(radius::XL)
+            .border_1()
+            .border_color(border)
+            .bg(ground)
+            .when(beside, |both| both.flex())
+            .child(list)
+            .child(div().min_w_0().when(beside, |detail| detail.flex_1()).child(detail));
         Some(both.into_any_element())
     }
 }

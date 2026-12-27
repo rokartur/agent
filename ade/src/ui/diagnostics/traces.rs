@@ -12,7 +12,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, FontWeight, Role, SharedString, Window, div, px, relative};
 
 use super::model::{self, Format, PENDING, Tone};
-use super::parts::{Kind, MicroButton, Room, Row, Table, ago, column, cut, empty_rows, expandable, last_checked, mono, number, problem, problems, refresh_button, signal_actions, small, stat, stats, trace_id_cell};
+use super::parts::{
+    Kind, MicroButton, Room, Row, Table, ago, column, cut, empty_rows, expandable, last_checked, mono, number, problem, problems, refresh_button, signal_actions, small, stat, stats, trace_id_cell,
+};
 use super::resources::{Act, Processes, Read, figure, figure_in, tall, tree_name, window_selector};
 use crate::i18n::{tr, tr_with};
 use crate::look::{fade, look, radius};

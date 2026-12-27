@@ -149,7 +149,8 @@ impl DiagnosticsSettings {
             return section.child(Group::new().child(waiting(self.about.error(cx).cloned(), "Reading this install…", cx))).into_any_element();
         };
         let policy = self.view.data(cx).map(|view| view.diagnostics.policy.clone());
-        let facts = [("Version", Some(about.version.clone())), ("System", Some(about.os.clone())), ("Policy", policy), ("Log", Some(about.log_path.clone())), ("Traces", Some(about.trace_path.clone()))];
+        let facts =
+            [("Version", Some(about.version.clone())), ("System", Some(about.os.clone())), ("Policy", policy), ("Log", Some(about.log_path.clone())), ("Traces", Some(about.trace_path.clone()))];
         let facts = facts.into_iter().filter_map(|(label, value)| Some((label, value?)));
         let commands = [("Triage", about.triage_command.clone()), ("Traces", about.trace_summary_command.clone()), ("Feedback", about.feedback_list_command.clone())];
         let facts = facts.map(|(label, value)| fact(label, value, false, window, cx)).collect::<Vec<_>>();
@@ -224,9 +225,14 @@ impl Render for DiagnosticsSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<DiagnosticsSettings>) -> impl IntoElement {
         let feedback = self.feedback(window, cx);
         let place = self.place.clone();
-        let view = Button::new("open diagnostics").size_of(Size::Sm).variant(Variant::Secondary).label(tr("View diagnostics", cx)).on_click(move |_, window, cx| place.open("diagnostics-details", window, cx));
+        let view = Button::new("open diagnostics")
+            .size_of(Size::Sm)
+            .variant(Variant::Secondary)
+            .label(tr("View diagnostics", cx))
+            .on_click(move |_, window, cx| place.open("diagnostics-details", window, cx));
         let details = Row::new(tr("Diagnostics", cx)).id("view-diagnostics").description(tr("Inspect processes, resource use, and logs on this machine.", cx)).control(view);
-        let start = Button::new("start-triage").size_of(Size::Sm).variant(Variant::Primary).label(tr("Triage", cx)).loading(self.starting).on_click(cx.listener(|page, _, window, cx| page.triage(window, cx)));
+        let start =
+            Button::new("start-triage").size_of(Size::Sm).variant(Variant::Primary).label(tr("Triage", cx)).loading(self.starting).on_click(cx.listener(|page, _, window, cx| page.triage(window, cx)));
         let words = tr("Starts a session that reads Agent's log and works out what went wrong. You describe the problem and pick the agent first: nothing is sent before you do.", cx);
         let triage = Row::new(tr("Triage Agent", cx)).id("triage").description(words).control(start);
         let rows = Group::new().children(feedback).child(details).child(triage);

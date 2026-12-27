@@ -240,7 +240,13 @@ impl TelemetryExport {
         };
         let input = self.fields[at].input.clone();
         let words = text(div(), 500, 14., 20.).id(("label", at)).text_color(strong).child(title.clone()).on_click(move |_, window, cx| input.focus_handle(cx).focus(window, cx));
-        let head = div().flex().items_center().justify_between().gap(px(12.)).child(div().flex().items_center().gap(px(6.)).child(div().size(px(6.)).flex_none().rounded_full().bg(color)).child(words)).child(status);
+        let head = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .child(div().flex().items_center().gap(px(6.)).child(div().size(px(6.)).flex_none().rounded_full().bg(color)).child(words))
+            .child(status);
         let of = url.clone();
         let test = Button::new(("test", at))
             .variant(Variant::Secondary)
@@ -260,7 +266,15 @@ impl TelemetryExport {
             };
             text(div(), 400, 12., 16.).flex().flex_wrap().gap_x(px(4.)).text_color(muted).child(words).children(variable.map(|variable| mono(div(), cx).child(variable)))
         });
-        let block = div().id(("signal", at)).data("signal", signal.name()).flex().flex_col().gap(px(6.)).child(head).child(div().flex().gap(px(8.)).child(div().min_w_0().flex_1().child(field)).child(test)).children(runs);
+        let block = div()
+            .id(("signal", at))
+            .data("signal", signal.name())
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(head)
+            .child(div().flex().gap(px(8.)).child(div().min_w_0().flex_1().child(field)).child(test))
+            .children(runs);
         Some(block.into_any_element())
     }
 
