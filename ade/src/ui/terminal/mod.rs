@@ -34,7 +34,7 @@ use libghostty_vt::point::{Coordinate, Point as Cell};
 use libghostty_vt::screen::Screen;
 use libghostty_vt::terminal::ScrollViewport;
 
-pub use program::{Prepared, Start, Started, prepare};
+pub use program::{Prepared, Program, Start, Started, prepare, prepare_own};
 pub use settle::settle;
 pub use sign_in::sign_in;
 
@@ -195,6 +195,10 @@ impl Terminal {
         };
         terminal.tell_status(cx);
         terminal
+    }
+
+    pub fn program(&self) -> &Entity<Program> {
+        &self.program
     }
 
     /// The conversation is starting or ending its agent: its buttons wait.

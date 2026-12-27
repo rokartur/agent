@@ -3,6 +3,7 @@
 # drifts during the run hits both builds. A/A first gives the noise floor: scripts/bench.sh main main.
 # Needs a logged-in GUI session with the screen unlocked: scripts/bench.sh main HEAD
 # For uncommitted builds: scripts/bench.sh --packages /absolute/A.app /absolute/B.app
+# A ref from before ADR 0011 builds with its own scripts: package it there and use --packages.
 # B is checked against the budgets of ADR 0008: exit 1 when a median is over its limit.
 # ADE_BENCH_ENV_A and ADE_BENCH_ENV_B set variables for one side. ADE_BENCH_ENV_B=ADE_BENCH_SLOW_FRAME_MS=25 slows B's
 # frames to see a budget fail; a burn shorter than one frame (16.7 ms at 60 Hz) hides inside it.
@@ -27,11 +28,9 @@ build() {
     local ref=$1 name=$2
     mkdir "$work/src-$name"
     git archive "$ref" . | tar -x -C "$work/src-$name"
-    (target=$PWD/target && cd "$work/src-$name/web" && bun install --frozen-lockfile --silent && bun run icons >/dev/null &&
-        CARGO_TARGET_DIR="$target" bun run tauri build --bundles app -- --locked --quiet)
-    local product
-    product=$(jq -er '.productName' "$work/src-$name/tauri/tauri.conf.json")
-    cp -R "target/release/bundle/macos/$product.app" "$work/ADE-$name.app"
+    (target=$PWD/target && cd "$work/src-$name" && (cd web && bun install --frozen-lockfile --silent && bun run build >/dev/null) &&
+        ln -s "$target" target && cargo build --release --locked --quiet -p ade -p ade-host --bins && scripts/package.sh >/dev/null)
+    mv "$work/src-$name/dist/Agent.app" "$work/ADE-$name.app"
 }
 
 record() {

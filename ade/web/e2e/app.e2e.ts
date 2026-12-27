@@ -61,14 +61,18 @@ test("a link opened with the workspace mounted leaves the prompt in a new draft 
 });
 
 test("8 fake agent sessions stream every chunk to the window", async ({ launch, home }) => {
-  const { page, quit } = await launch(home, { ADE_FAKE_CHUNKS: String(FAKE_CHUNKS), ADE_FAKE_RATE: "1000" }, { args: ["--bench-streams"] });
+  const env = { ADE_FAKE_CHUNKS: String(FAKE_CHUNKS), ADE_FAKE_RATE: "1000" };
+  const { page, quit } = await launch(home, env, { args: ["--bench-streams"] });
+  type Records = { records: { event: { type: string } }[] };
+  const chunks = async () => {
+    const sessions = (await invoke(page, "sessions")) as { id: string }[];
+    const read = sessions.map(({ id }) => invoke(page, "session_records", { id }) as Promise<Records>);
+    return (await Promise.all(read)).map(({ records }) => records.filter((row) => row.event.type === "agent_text").length);
+  };
   try {
-    await expect(page.getByRole("status")).toHaveText(/^done in \d+ ms$/, { timeout: 30_000 });
-    const sessions = page.getByRole("region", { name: /^session \d+$/ });
-    await expect(sessions).toHaveCount(8);
-    for (const session of await sessions.all()) {
-      await expect(session.getByRole("heading", { level: 2 })).toHaveText(new RegExp(`: ${FAKE_CHUNKS} chunks$`));
-    }
+    await expect.poll(chunks, { timeout: 30_000 }).toEqual(Array(8).fill(FAKE_CHUNKS));
+    // Each stands in a transcript of its own.
+    await expect(page.getByText("stream", { exact: true })).toHaveCount(8);
   } finally {
     await quit();
   }

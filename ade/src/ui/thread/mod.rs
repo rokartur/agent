@@ -5,9 +5,11 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Window};
 
+pub use conversation::conversation;
 pub use details::Details;
 pub use session::{Overview, Thread, none_active};
 pub use subagents::Subagents;
+pub use transcript::Transcript;
 
 mod agents;
 pub mod calls;
@@ -67,23 +69,13 @@ pub fn hover_card(element: impl IntoElement, session: &ade_host::window::Session
     card::hovered("session-hover", element, card::of(session))
 }
 
-/// The transcript alone of a session that runs, whose links open nothing.
-pub fn streaming(conversation: gpui_kit::Entity<conversation::Conversation>, window: &mut Window, cx: &mut App) -> gpui_kit::AnyView {
-    let shown = cx.new(|cx| {
-        let mut transcript = transcript::Transcript::new(conversation, window, cx);
-        transcript.on_link = std::rc::Rc::new(|_: &str, _: bool, _: &mut Window, _: &mut App| {});
-        transcript
-    });
-    shown.into()
-}
-
 /// The conversation of an archived session, read-only: its links open nothing. None for a session without rows.
 pub fn archived(id: &str, records: std::rc::Rc<ade_host::thread::Transcript>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let key = gpui_kit::SharedString::from(format!("archived {id}"));
     let shown = window.use_keyed_state(key, cx, |window, cx| {
         let conversation = conversation::stored(id, &records, cx);
         let mut transcript = transcript::Transcript::new(conversation, window, cx);
-        (transcript.tool_calls, transcript.on_link) = (records.tool_calls, std::rc::Rc::new(|_: &str, _: bool, _: &mut Window, _: &mut App| {}));
+        (transcript.tool_calls, transcript.on_link) = (records.tool_calls, std::rc::Rc::new(|_, _, _, _| {}));
         transcript.sync(cx);
         transcript
     });
