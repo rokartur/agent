@@ -390,6 +390,7 @@ impl Element for CodeLines {
     }
 
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, state: &mut Self::RequestLayoutState, window: &mut Window, cx: &mut App) -> Seen {
+        let bounds = window.exact_bounds(bounds);
         let (rows, metrics) = (self.rows.clone(), self.metrics.clone());
         let (count, range) = (rows.count(), self.range.clone());
         let laid = state.borrow_mut().lay(&rows, &metrics, bounds.size.width, window);

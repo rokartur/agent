@@ -243,7 +243,7 @@ pub fn display(id: impl Into<gpui_kit::ElementId>, formula: &Formula, text: Pixe
         .w(width)
         .flex_none()
         .mx_auto()
-        .child(canvas(move |bounds, _, _| (own, bounds), move |_, (formula, bounds), window, cx| formula.paint(bounds.origin + point(px(0.), up), text, color, window, cx)).size_full());
+        .child(canvas(move |bounds, window, _| (own, window.exact_bounds(bounds)), move |_, (formula, bounds), window, cx| formula.paint(bounds.origin + point(px(0.), up), text, color, window, cx)).size_full());
     let line = selectable::whole(formula.copied(), "\n\n", selection, line);
     // The web sets it as a paragraph with KaTeX's margin of one em over and under it.
     frame

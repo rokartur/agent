@@ -17,8 +17,7 @@ use crate::{
     AbsoluteLength, App, Bounds, DefiniteLength, Edges, GridTemplate, Length, Pixels, Point, Size,
     Style, Window, size,
     util::{
-        ceil_to_device_pixel, round_half_toward_zero, round_stroke_to_device_pixel,
-        round_to_device_pixel,
+        ceil_to_device_pixel, round_stroke_to_device_pixel,
     },
 };
 use gpui_util::collections::FxHashSet;
@@ -390,11 +389,8 @@ impl TaffyLayoutEngine {
     // snapped independently, but the raw content-box origin can carry a
     // 1dp residual into descendants.
 
-    /// Agent's addition: where `layout_bounds` found the node before its edges were snapped, in device pixels.
-    pub(crate) fn unsnapped_origin(&self, id: LayoutId) -> Option<Point<f32>> {
-        self.absolute_outer_origins.get(&id).copied()
-    }
-
+    /// Agent's change: the exact bounds, between two pixels where layout put them. Upstream snaps them here;
+    /// `Window::layout_bounds` does it, once the offset of what the node stands in is added.
     pub fn layout_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {
         if let Some(layout) = self.absolute_layout_bounds.get(&id).cloned() {
             return layout;
@@ -420,13 +416,8 @@ impl TaffyLayoutEngine {
         self.absolute_outer_origins
             .insert(id, absolute_outer_origin);
 
-        let absolute_far = absolute_outer_origin + Point::from(Size::from(layout_size));
-        let snapped_bounds = Bounds::from_corners(
-            absolute_outer_origin.map(round_half_toward_zero),
-            absolute_far.map(round_half_toward_zero),
-        );
-
-        let bounds = (snapped_bounds / scale_factor).map(Pixels);
+        let bounds = Bounds::new(absolute_outer_origin, Size::from(layout_size));
+        let bounds = (bounds / scale_factor).map(Pixels);
         self.absolute_layout_bounds.insert(id, bounds);
         bounds
     }

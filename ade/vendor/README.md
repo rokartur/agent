@@ -5,13 +5,19 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
 
 - text stands on the pixel row Blink gives it (`gpui-fast/src/text_system/line.rs`,
   `src/fast/glyphs.rs`), and halves of a pixel round up as there (`src/util.rs`);
-- layout keeps fractions of a pixel, to 1/64, and text starts between two pixels where they put it; boxes still snap to
-  whole ones when painted (`src/util.rs`, `src/fast/taffy.rs`, `src/fast/text.rs`, `src/window.rs`);
+- layout keeps fractions of a pixel, to 1/64, through the whole tree, nested roots such as a list's rows too; only what
+  is painted snaps to whole pixels. An element is still given its snapped bounds, and one that lays out children of its
+  own takes the exact ones from `Window::exact_bounds` (`src/util.rs`, `src/window.rs`, `src/element.rs`,
+  `src/fast/taffy.rs`, `text.rs`, `retained.rs`, `splice.rs`, `src/elements/list.rs`, `uniform_list.rs`,
+  `container_query.rs`);
+- `ListState::set_item_heights` says how high each row of a list will about be before it is drawn, and a jump past the
+  end over such rows is laid out back from the end (`src/elements/list.rs`, `src/fast/list_height_hint.rs`);
 - weight 500 of a macOS font is its medium face, not the regular one and 500 and 600 of the
   system font weigh exactly that (`gpui-fast-apple/src/fast/font_traits.rs`);
 - `.transition_colors(duration)` on an element with an id moves its background, border, text color and opacity to a new
   value, as a CSS `transition` does (`gpui-fast/src/fast/transitions.rs`, `src/elements/div.rs`);
-- text cut with an ellipsis keeps at least its first character, as `text-overflow` does
+- text cut with an ellipsis keeps at least its first character and all others that fit, blanks and signs too, as
+  `text-overflow` does
   (`gpui-fast/src/text_system/line_wrapper.rs`);
 - `App::cover_text` paints over parts of every line of text, for Broadcast mode
   (`gpui-fast/src/text_system/covered.rs`, `line.rs`);
