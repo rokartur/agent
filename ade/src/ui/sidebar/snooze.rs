@@ -248,13 +248,11 @@ pub enum Custom {
         amount: f64,
         unit: Unit,
     },
-    Indefinite,
 }
 
 /// The wake of the dialog's choice, or the error it shows.
 pub fn custom_until(choice: &Custom, now: &Zoned) -> Result<String, &'static str> {
     match choice {
-        Custom::Indefinite => Ok(INDEFINITE.into()),
         Custom::Duration { amount, unit } => {
             const WRONG: &str = "Enter a positive duration.";
             if !amount.is_finite() || *amount <= 0. {
@@ -379,7 +377,6 @@ pub mod tests {
         assert_eq!(wait(f64::NAN, Unit::Hours), Err("Enter a positive duration."));
         assert_eq!(wait(1e300, Unit::Days), Err("Enter a positive duration."));
         assert_eq!(wait(90., Unit::Minutes).as_deref(), Ok("2026-12-16T10:30:00.000Z"));
-        assert_eq!(custom_until(&Custom::Indefinite, &now()).as_deref(), Ok(INDEFINITE));
     }
 
     #[test]

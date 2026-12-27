@@ -36,7 +36,6 @@ use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
 
 pub use banner::usage_limit;
 pub use defaults::agent_defaults;
-pub use detail::mark;
 pub use maintenance::update_known;
 pub use mcp::{card as mcp_sign_in_card, sign_in as mcp_sign_in};
 pub use recovery::settings as limit_recovery;

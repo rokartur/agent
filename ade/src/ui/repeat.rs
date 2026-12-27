@@ -110,16 +110,9 @@ pub fn every<V: 'static>(interval: Duration, cx: &mut Context<V>, run: impl Fn(&
     Repeat { _reader: reader, _resumes: Some(resumes), _task: task }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Probe {
-    GitFetch,
-    HealthCheck,
-}
-
-/// How long work that follows the profile waits between runs, None while it should not run or nothing is known yet.
-pub fn wait(schedule: Option<Schedule>, probe: Probe) -> Option<Duration> {
-    let schedule = schedule?;
-    let seconds = if probe == Probe::GitFetch { schedule.git_fetch_seconds } else { schedule.health_check_seconds };
+/// How long a pull waits between runs, None while it should not run or nothing is known yet.
+pub fn wait(schedule: Option<Schedule>) -> Option<Duration> {
+    let seconds = schedule?.git_fetch_seconds;
     (seconds > 0).then(|| Duration::from_secs(u64::from(seconds)))
 }
 
@@ -135,9 +128,9 @@ pub fn failure_delay(failures: u32, interval: Duration) -> Duration {
 /// Repeats `task`, which answers whether it worked, on the profile's interval. It starts only while `free` says that
 /// nothing the user started runs there and no turn runs; one that may not start is skipped, not made up for. The next
 /// wait begins when a run ends, so two never overlap.
-pub fn on_profile<V: 'static>(probe: Probe, minimum: Duration, cx: &mut Context<V>, free: impl Fn(&V, &App) -> bool + 'static, task: impl Fn(&mut V, &mut Context<V>) -> Task<bool> + 'static) -> Repeat {
+pub fn on_profile<V: 'static>(minimum: Duration, cx: &mut Context<V>, free: impl Fn(&V, &App) -> bool + 'static, task: impl Fn(&mut V, &mut Context<V>) -> Task<bool> + 'static) -> Repeat {
     let reader = reader(cx);
-    let every = move |reader: &Entity<Reader>, cx: &App| wait(reader.read(cx).schedule, probe);
+    let every = move |reader: &Entity<Reader>, cx: &App| wait(reader.read(cx).schedule);
     let was = Cell::new(every(&reader, cx));
     let (tell, changed) = async_channel::bounded(1);
     let changes = cx.observe(&reader, move |_, reader, cx| {
@@ -191,10 +184,9 @@ mod tests {
 
     #[test]
     fn work_on_the_profile_waits_its_interval_and_not_at_all_while_it_is_off_or_unknown() {
-        assert_eq!(wait(Some(schedule(30, 300, Pause::No)), Probe::GitFetch), Some(Duration::from_secs(30)));
-        assert_eq!(wait(Some(schedule(0, 900, Pause::No)), Probe::HealthCheck), Some(Duration::from_secs(900)));
-        assert_eq!(wait(Some(schedule(0, 900, Pause::No)), Probe::GitFetch), None);
-        assert_eq!(wait(None, Probe::GitFetch), None);
+        assert_eq!(wait(Some(schedule(30, 300, Pause::No))), Some(Duration::from_secs(30)));
+        assert_eq!(wait(Some(schedule(0, 900, Pause::No))), None);
+        assert_eq!(wait(None), None);
     }
 
     #[test]

@@ -15,8 +15,6 @@ pub const PROTOCOL_VERSION: &str = "2026-01-26";
 const SCHEME: &str = "ui://";
 /// The frame URL's query parameter with the window's color scheme, which the app paints with before it asks.
 pub const COLOR_SCHEME_PARAM: &str = "ade-color-scheme";
-pub const DOCUMENT_MESSAGE: &str = "ade-mcp-app-document";
-
 const MIN_HEIGHT: f64 = 80.;
 pub const DEFAULT_HEIGHT: f64 = 320.;
 pub const MAX_HEIGHT: f64 = 2000.;
@@ -335,7 +333,7 @@ mod tests {
     fn the_policy_comes_first_and_the_bootstraps_before_any_script_of_the_app() {
         let page = document("<!DOCTYPE html><html><head><script>app()</script></head><body>x</body></html>", None, "proof-1");
         assert!(page.starts_with("<!DOCTYPE html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src"));
-        let places: Vec<usize> = [DOCUMENT_MESSAGE, "document.cookie", COLOR_SCHEME_PARAM, "app()"].iter().map(|text| page.find(text).unwrap()).collect();
+        let places: Vec<usize> = ["ade-mcp-app-document", "document.cookie", COLOR_SCHEME_PARAM, "app()"].iter().map(|text| page.find(text).unwrap()).collect();
         assert!(places.is_sorted(), "{places:?}");
         assert!(page.contains("proof:\"proof-1\""));
     }

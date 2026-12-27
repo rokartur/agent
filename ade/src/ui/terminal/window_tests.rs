@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use ade_core::store::Store;
 use ade_host::providers::TerminalCommand;
 use ade_host::term::Terminals;
-use gpui_kit::base::{Root, TestSupportExt as _};
+use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Empty, TestAppContext, size};
 

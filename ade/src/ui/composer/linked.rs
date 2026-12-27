@@ -1,7 +1,6 @@
 //! What a prompt link brings to its session's composer (`LinkedPromptInbox` of `desktop-linked-prompt.tsx`): the prompt
 //! goes into the draft, at once or after a question, and the model it asks for is picked when the agent offers it.
 
-use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Subscription, Window};
 
 use super::view::Composer;

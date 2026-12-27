@@ -293,13 +293,6 @@ fn terminal_label(quote: &str) -> Option<&str> {
     (number(first) && number(last)).then_some(label)
 }
 
-/// The selected text of a terminal as a quote: it stays with the draft when the session changes and its shell closes.
-/// Every line is quoted, blank ones and those that begin with a slash too.
-pub fn terminal_quote(selected: &str, first: usize, last: usize) -> String {
-    let lines = if first == last { format!("line {first}") } else { format!("lines {first}–{last}") };
-    super::citations::quote_markdown(&format!("Terminal output ({lines}):\n{selected}"))
-}
-
 pub fn terminal_row(draft: &str, remove: Act<Range<usize>>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     if !draft.contains("> Terminal output (") {
         return None;
@@ -326,13 +319,14 @@ pub fn terminal_row(draft: &str, remove: Act<Range<usize>>, window: &mut Window,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::terminal::context::{Selected, quote};
 
     #[test]
     fn a_terminal_quote_is_known_again() {
-        let quote = terminal_quote("$ ls\n\n/help", 3, 5);
-        assert_eq!(quote_blocks(&quote).len(), 1);
-        assert_eq!(terminal_label(&quote), Some("Terminal output (lines 3–5)"));
-        assert_eq!(terminal_label(&terminal_quote("ok", 7, 7)), Some("Terminal output (line 7)"));
+        let quoted = quote(&Selected { text: "$ ls\n\n/help".into(), first: 3, last: 5 });
+        assert_eq!(quote_blocks(&quoted).len(), 1);
+        assert_eq!(terminal_label(&quoted), Some("Terminal output (lines 3–5)"));
+        assert_eq!(terminal_label(&quote(&Selected { text: "ok".into(), first: 7, last: 7 })), Some("Terminal output (line 7)"));
         assert_eq!(terminal_label("> Terminal output (of today):\n> x"), None);
         assert_eq!(terminal_label("> Something else:\n> x"), None);
     }

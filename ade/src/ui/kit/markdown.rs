@@ -5,7 +5,6 @@
 //! its own block; a block out of view is a box of its last height.
 
 mod flow;
-pub mod links;
 mod math;
 mod parse;
 mod segment;

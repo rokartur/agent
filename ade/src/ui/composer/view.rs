@@ -1169,7 +1169,7 @@ impl Composer {
         }
         if self.live(cx) && stroke.key == "b" && only(held.control) {
             if !repeated {
-                self.to_background(cx);
+                self.send_to_background(cx);
             }
             return true;
         }
@@ -1545,7 +1545,7 @@ impl Composer {
             if live && send::is_text(value, count) {
                 let act = |action| {
                     let this = this.clone();
-                    move |window: &mut Window, cx: &mut App| drop(this.update(cx, |this, cx| this.into_turn(action, window, cx)))
+                    move |window: &mut Window, cx: &mut App| drop(this.update(cx, |this, cx| this.join_turn(action, window, cx)))
                 };
                 actions.extend(mid_turn(self.mid_turn, act(ade_host::ipc::SessionAction::Queue), act(ade_host::ipc::SessionAction::Steer), cx));
             }
@@ -1710,7 +1710,7 @@ fn branch_menu(mut commands: Vec<Command>, served: bool) -> Vec<Command> {
     ];
     let own = own.into_iter().filter(|(name, ..)| !served || *name != "btw");
     let own: Vec<Command> =
-        own.map(|(name, description, hint, waits)| Command { name: name.into(), description: description.into(), hint: hint.into(), wait_for_turn: Some(waits), ..Command::default() }).collect();
+        own.map(|(name, description, hint, waits)| Command { name: name.into(), description: description.into(), hint: hint.into(), wait_for_turn: Some(waits) }).collect();
     commands.retain(|command| !own.iter().any(|own| own.name == command.name));
     commands.extend(own);
     commands

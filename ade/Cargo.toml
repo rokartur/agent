@@ -19,6 +19,11 @@ version.workspace = true
 edition.workspace = true
 publish = false
 
+[lints.clippy]
+# A view's draw takes what it draws, and what it holds of the engine's types has long names.
+too_many_arguments = "allow"
+type_complexity = "allow"
+
 [features]
 # The kit's driver, for the end to end tests: input, queries and pictures over a socket, in debug builds only.
 driver = ["gpui-kit/driver"]

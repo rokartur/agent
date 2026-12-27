@@ -146,6 +146,8 @@ impl Styled for Item {
     }
 }
 
+// A menu is built when it opens and holds a few of them.
+#[allow(clippy::large_enum_variant)]
 enum Row {
     Item(Item),
     Submenu(Item, Build),

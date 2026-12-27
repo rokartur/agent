@@ -750,7 +750,7 @@ impl Column {
 
     fn resize(&mut self, width: f32, cx: &mut Context<Column>) {
         self.preferred = width.min(most(self.room)).max(LEAST).round();
-        crate::storage::set(WIDTH, &self.preferred.to_string(), cx);
+        crate::storage::set(WIDTH, self.preferred.to_string(), cx);
         cx.notify();
     }
 }

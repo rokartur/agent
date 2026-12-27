@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use ade_host::linked_hosts::{Access, Forgotten, InboundView, InvitationView, LinkResult, LinkView, LinkedHostsView, Outcome, Pr, RequestState, RequestView, Status, There, normalize_address};
+use ade_host::linked_hosts::{Forgotten, InboundView, InvitationView, LinkResult, LinkView, LinkedHostsView, Outcome, Pr, RequestState, RequestView, Status, There, normalize_address};
 use serde_json::Value;
 
 use crate::ui::environments::model::WEIGHTS;
@@ -358,6 +358,8 @@ pub mod tests {
     use ade_host::linked_hosts::{InvitationTicket, Linked, RouteView, Sharing};
     use serde_json::json;
 
+    use ade_host::linked_hosts::Access;
+
     use super::*;
 
     pub const NOW: u64 = 1_800_000_000_000;
@@ -405,19 +407,6 @@ pub mod tests {
 
     pub fn invitation() -> InvitationView {
         InvitationView { id: "p1".into(), label: "Laptop".into(), access: Access::Ask, pr: Pr::Off, settings: false, expires: NOW + 4 * MINUTE }
-    }
-
-    pub fn ticket() -> InvitationTicket {
-        InvitationTicket {
-            id: "p1".into(),
-            code: "WXYZ-2345-6789".into(),
-            label: "Laptop".into(),
-            access: Access::Ask,
-            pr: Pr::Off,
-            settings: false,
-            addresses: vec!["https://desk.example.ts.net".into()],
-            expires: NOW + 5 * MINUTE,
-        }
     }
 
     pub fn request() -> RequestView {

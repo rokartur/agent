@@ -137,6 +137,7 @@ impl Window {
         drawn
     }
 
+    #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
     pub(crate) fn inspects_data(&mut self, data: &[(&'static str, String)]) {
         if let Some(node) = self.inspection.open.last().and_then(|index| self.inspection.nodes.get_mut(*index)) {
             node.data = data.to_vec();

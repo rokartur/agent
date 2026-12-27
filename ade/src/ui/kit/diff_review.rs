@@ -31,7 +31,7 @@ use crate::highlight::Highlighted;
 use crate::look::look;
 use block::Block;
 pub use model::{
-    Author, Column, DiffComment, DiffFile, File, Hunk, Lines, Match, Row, RowKind, Side, Status, Target, View, find, is_test_file, occurrences, parse_git_patch, parse_patch, plural, relocate,
+    Author, Column, DiffComment, DiffFile, File, Hunk, Lines, Match, Row, Side, Status, Target, View, find, is_test_file, parse_git_patch, parse_patch, plural, relocate,
 };
 use model::{Edge, Gap, files, gaps, positions, target};
 use moves::{Sway, Turn};
@@ -130,13 +130,6 @@ pub struct Marks {
 pub enum Event {
     Comments(Vec<DiffComment>),
     View(View),
-    /// The file at the top of the list.
-    File(SharedString),
-    /// These changes were decided, or put back.
-    Decided {
-        changes: Vec<SharedString>,
-        decision: Option<Decision>,
-    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -153,10 +146,8 @@ enum Progress {
     Done(Decision),
 }
 
-struct Undo {
-    before: Vec<(SharedString, Option<Decision>)>,
-    label: String,
-}
+/// What the changes one press decided were before it.
+type Undo = Vec<(SharedString, Option<Decision>)>;
 
 /// Lines chosen in a block to comment on, from the one where that began to the one it reached.
 #[derive(Clone, Debug, PartialEq)]
@@ -499,7 +490,6 @@ impl DiffReview {
     /// Brings a file to the top of the list.
     pub fn select_file(&mut self, id: &SharedString, cx: &mut Context<DiffReview>) {
         let Some(file) = self.files.iter().find(|file| file.id == *id).cloned() else { return };
-        self.top_file = Some(id.clone());
         let units = file.units();
         self.current = units.iter().find(|unit| !self.decisions.contains_key(*unit)).or(units.first()).cloned();
         self.goal = Some(Goal::File(id.clone()));
@@ -804,7 +794,7 @@ impl DiffReview {
                 let place = self.items.iter().enumerate().find_map(|(at, item)| {
                     let Item::Lines(block, range) = item else { return None };
                     let row = (block.file.id == file).then(|| block.find(side, line)).flatten()?.1;
-                    range.contains(&row).then(|| (at, self.into_lines(block, range, row)))
+                    range.contains(&row).then(|| (at, self.lines_down(block, range, row)))
                 });
                 if let Some((item_ix, into)) = place {
                     self.list.scroll_to(self.above(item_ix, into, under, cx));
@@ -814,7 +804,7 @@ impl DiffReview {
                 let at = find(&|item| matches!(item, Item::Lines(own, range) if own.id == block && range.contains(&row)));
                 let Some((item_ix, Item::Lines(block, range))) = at.map(|at| (at, &self.items[at])) else { return };
                 // Lines that wrap are not counted here: the row is then a little under the place it is brought to.
-                let into = self.into_lines(block, range, row);
+                let into = self.lines_down(block, range, row);
                 let place = self.list.bounds_for_item(item_ix).map(|bounds| bounds.top() + into);
                 let seen = place.is_some_and(|place| place >= view.top() + px(80.) && place + draw::LINE <= view.bottom());
                 if !seen {
@@ -833,7 +823,7 @@ impl DiffReview {
     }
 
     /// How far down an entry one of its rows is, while none of them wraps.
-    fn into_lines(&self, block: &Block, range: &Range<usize>, row: usize) -> Pixels {
+    fn lines_down(&self, block: &Block, range: &Range<usize>, row: usize) -> Pixels {
         let pad = if self.edge(block, range.start) { px(4.) } else { px(0.) };
         pad + draw::LINE * (row - range.start) as f32
     }
@@ -858,10 +848,10 @@ impl DiffReview {
         let over = |at: &usize| self.list.bounds_for_item(*at).is_some_and(|bounds| bounds.top() <= view.center().y);
         let (at, block, range) = (top..self.items.len()).take_while(over).filter_map(|at| if let Item::Lines(block, range) = &self.items[at] { Some((at, block, range)) } else { None }).last()?;
         let start = self.list.bounds_for_item(at)?.top();
-        let down = (view.center().y - start - self.into_lines(block, range, range.start)) / draw::LINE;
+        let down = (view.center().y - start - self.lines_down(block, range, range.start)) / draw::LINE;
         let row = (range.start + down.max(0.) as usize).min(range.end.checked_sub(1)?);
         let (side, line) = block.columns().find_map(|column| positions(block.row(row, column)?, column).last())?;
-        Some(Goal::KeepLine { file: block.file.id.clone(), side, line, under: start + self.into_lines(block, range, row) - view.top() })
+        Some(Goal::KeepLine { file: block.file.id.clone(), side, line, under: start + self.lines_down(block, range, row) - view.top() })
     }
 
     fn scrolled(&mut self, cx: &mut Context<DiffReview>) {
@@ -871,10 +861,8 @@ impl DiffReview {
         let view = self.list.viewport_bounds().top();
         let near = |at: &usize| self.list.bounds_for_item(*at).is_some_and(|bounds| bounds.top() - view <= px(8.));
         let last = (top..self.items.len()).take_while(|at| *at == top || near(at)).last();
-        let file = last.and_then(|at| self.items[at].place()).map(|(file, _)| self.files[file].id.clone());
-        if let Some(file) = file.filter(|file| self.top_file.as_ref() != Some(file)) {
-            self.top_file = Some(file.clone());
-            cx.emit(Event::File(file));
+        if let Some((file, _)) = last.and_then(|at| self.items[at].place()) {
+            self.top_file = Some(self.files[file].id.clone());
         }
         cx.notify();
     }
@@ -942,7 +930,7 @@ impl DiffReview {
     }
 
     /// Decides what of `ids` is ready for it, or with None puts it back into the review.
-    fn decide(&mut self, ids: Vec<SharedString>, decision: Option<Decision>, what: Option<String>, cx: &mut Context<DiffReview>) {
+    fn decide(&mut self, ids: Vec<SharedString>, decision: Option<Decision>, cx: &mut Context<DiffReview>) {
         let ready: HashMap<SharedString, bool> = self.units().map(|(file, unit)| (unit, !file.streaming && !(file.stale && decision == Some(Decision::Accepted)))).collect();
         let changes: Vec<_> = ids.into_iter().filter(|id| ready.get(id) == Some(&true) && self.decisions.get(id).copied() != decision).collect();
         if changes.is_empty() {
@@ -960,54 +948,40 @@ impl DiffReview {
         // A file whose last change was decided folds, and one that is open to review again unfolds.
         let decided: HashSet<_> = changes.iter().filter_map(|id| self.unit(id)).map(|(_, file)| file.id.clone()).collect();
         self.open.retain(|id, _| !decided.contains(id));
-        if let Some(decision) = decision {
-            let verb = if decision == Decision::Accepted { "Accepted" } else { "Rejected" };
-            let label = format!("{verb} {}", what.unwrap_or_else(|| plural(changes.len(), "change")));
-            self.history.push(Undo { before, label });
+        if decision.is_some() {
+            self.history.push(before);
             let extra = self.history.len().saturating_sub(50);
             self.history.drain(..extra);
         }
-        cx.emit(Event::Decided { changes, decision });
         self.redraw(cx);
     }
 
     fn decide_hunk(&mut self, id: &SharedString, decision: Option<Decision>, cx: &mut Context<DiffReview>) {
-        let Some((_, file)) = self.unit(id) else { return };
-        self.decide(vec![id.clone()], decision, Some(format!("a change in {}", file.path)), cx);
+        self.decide(vec![id.clone()], decision, cx);
     }
 
     fn decide_file(&mut self, file: &Rc<File>, decision: Option<Decision>, cx: &mut Context<DiffReview>) {
         let ids = file.units().into_iter().filter(|unit| decision.is_none() || !self.decisions.contains_key(unit)).collect();
-        self.decide(ids, decision, Some(file.path.to_string()), cx);
+        self.decide(ids, decision, cx);
     }
 
     pub fn decide_all(&mut self, decision: Decision, cx: &mut Context<DiffReview>) {
         let ids = self.units().map(|(_, unit)| unit).filter(|unit| !self.decisions.contains_key(unit)).collect();
-        self.decide(ids, Some(decision), None, cx);
+        self.decide(ids, Some(decision), cx);
     }
 
     pub fn undo(&mut self, cx: &mut Context<DiffReview>) {
-        let Some(Undo { before, .. }) = self.history.pop() else { return };
-        let mut back: HashMap<Option<Decision>, Vec<SharedString>> = HashMap::new();
+        let Some(before) = self.history.pop() else { return };
         self.current = before.first().map(|(id, _)| id.clone());
         for (id, decision) in before {
             match decision {
                 Some(decision) => self.decisions.insert(id.clone(), decision),
                 None => self.decisions.remove(&id),
             };
-            back.entry(decision).or_default().push(id);
         }
         self.moves = true;
-        for (decision, changes) in back {
-            cx.emit(Event::Decided { changes, decision });
-        }
         self.goal = self.current.clone().map(Goal::Hunk);
         self.redraw(cx);
-    }
-
-    /// What `undo` would take back.
-    pub fn undo_label(&self) -> Option<&str> {
-        self.history.last().map(|undo| undo.label.as_str())
     }
 
     /// The next change to decide from `from` on, around the end, or the one beside it when all are decided.

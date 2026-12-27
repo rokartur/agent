@@ -10,8 +10,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, Global};
 use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use super::attachments::MediaKind;
-use super::attachments::{Attachment, LIMITS, Sized, check, media_kind};
+use super::attachments::{Attachment, LIMITS, Sized, check};
 use super::pasted_keys::names_saved_key;
 use crate::storage;
 
@@ -218,10 +217,6 @@ impl Stash {
         self.files.contains_key(id) && self.list.iter().any(|entry| entry.id == id && now.saturating_sub(entry.at) < FILE_LIFETIME)
     }
 
-    /// Whether the entry carries a picture, for the glyph of its row.
-    pub fn is_image(entry: &Entry) -> bool {
-        entry.files.first().is_some_and(|file| media_kind(&file.name, &file.kind) == MediaKind::Image)
-    }
 }
 
 #[cfg(test)]

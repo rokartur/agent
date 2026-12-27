@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 use ade_host::forge::host::PROVIDERS;
 use ade_host::forge::{ForgeSettings, Provider};
 use ade_host::project_sources::BrowseEntry;
-use ade_host::project_sources::clone::{Phase, Snapshot, Stage};
+use ade_host::project_sources::clone::{Snapshot, Stage};
 use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed};
 use onig::Regex;
 use unicode_segmentation::UnicodeSegmentation as _;
@@ -680,15 +680,6 @@ pub fn clone_name(snapshot: &Snapshot) -> String {
     })
 }
 
-/// Why a session in this project cannot start yet.
-pub fn clone_block(phase: Option<Phase>) -> Option<&'static str> {
-    match phase? {
-        Phase::Done => None,
-        Phase::Running => Some("Cloning repository"),
-        Phase::Failed | Phase::Cancelled => Some("Repository not cloned"),
-    }
-}
-
 /// Where a project comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -1033,7 +1024,7 @@ mod tests {
             path: "/tmp/x/demo".into(),
             remote_url: String::new(),
             repository: None,
-            phase: Phase::Running,
+            phase: ade_host::project_sources::clone::Phase::Running,
             stage: Stage::Receiving,
             percent: Some(42),
             detail: Some("1.2 MiB | 600 KiB/s".into()),
@@ -1055,14 +1046,6 @@ mod tests {
     fn a_clone_is_named_after_its_repository_else_its_folder() {
         assert_eq!(clone_name(&snapshot()), "demo");
         assert_eq!(clone_name(&Snapshot { repository: Some("octo/demo".into()), ..snapshot() }), "octo/demo");
-    }
-
-    #[test]
-    fn a_session_waits_for_its_clone() {
-        assert_eq!(clone_block(Some(Phase::Running)), Some("Cloning repository"));
-        assert_eq!(clone_block(Some(Phase::Failed)), Some("Repository not cloned"));
-        assert_eq!(clone_block(Some(Phase::Cancelled)), Some("Repository not cloned"));
-        assert_eq!((clone_block(Some(Phase::Done)), clone_block(None)), (None, None));
     }
 
     #[test]

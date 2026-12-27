@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use gpui_kit::{App, BoxShadow, Hsla, Styled, Window, px};
 
-use crate::look::{fade, look, radius};
+use crate::look::{look, radius};
 
 pub mod actions;
 pub mod answers;

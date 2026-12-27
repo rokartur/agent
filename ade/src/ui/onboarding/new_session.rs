@@ -3,7 +3,7 @@
 
 use ade_host::projects::ProjectEntry;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Focusable as _, SharedString, Window, px};
+use gpui_kit::{App, Focusable as _, Window, px};
 
 use super::model::{NewSessionEntry, new_session_entries};
 use crate::query::Held;
@@ -53,7 +53,7 @@ pub fn choose_project(window: &mut Window, cx: &mut App) {
             Event::Choose(id) if id == LOADING => {}
             Event::Choose(id) if id == FAILED => list.update(cx, |list, cx| list.refetch(cx)),
             Event::Choose(id) => {
-                let Some(entry) = entries(&list, cx).into_iter().find(|entry| *id == SharedString::from(entry.id.clone())) else { return };
+                let Some(entry) = entries(&list, cx).into_iter().find(|entry| id.as_ref() == entry.id) else { return };
                 handle.close(window, cx);
                 go(Go::New { project: Some(entry.path), command: None }, window, cx);
             }

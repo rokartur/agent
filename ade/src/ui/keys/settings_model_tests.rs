@@ -140,7 +140,7 @@ fn input(command: &str, key: &str, when: &str) -> Input {
 fn save_writes_the_key_0_1_138_reads_and_unassign_reset_and_remove_follow_t3_code() {
     let fresh = KeyState::read(None, linux());
     let sidebar = row(&fresh, "ade::ToggleSidebar");
-    assert_eq!(sidebar.save(&fresh, linux(), &input("ade::ToggleSidebar", "mod+shift+u", "")), Ok(json!({ "ade::ToggleSidebar": "ctrl-shift-u" })));
+    assert_eq!(rules::upsert(&fresh, linux(), &input("ade::ToggleSidebar", "mod+shift+u", ""), sidebar.rule.as_ref()), Ok(json!({ "ade::ToggleSidebar": "ctrl-shift-u" })));
     assert_eq!(sidebar.unassign(&fresh, linux()), Ok(json!({ "ade::ToggleSidebar": null })));
     let changed = state(r#"{"ade::ToggleSidebar": "ctrl-shift-u"}"#);
     let mine = row(&changed, "ade::ToggleSidebar");
@@ -158,7 +158,7 @@ fn in_t3_codes_array_a_reset_puts_the_default_in_place_of_one_of_several_rules()
     );
     assert_eq!(usage[1].remove(&state, linux()), Ok(json!([{ "key": "mod+e", "command": "ade::ShowUsage" }])));
     // A new rule for a command with none.
-    let Ok(Value::Array(saved)) = row(&state, "ade::JumpPalette").save(&state, linux(), &input("ade::JumpPalette", "mod+shift+j", "!terminalFocus")) else { panic!("not an array") };
+    let Ok(Value::Array(saved)) = rules::upsert(&state, linux(), &input("ade::JumpPalette", "mod+shift+j", "!terminalFocus"), None) else { panic!("not an array") };
     assert!(saved.contains(&json!({ "key": "mod+shift+j", "command": "ade::JumpPalette", "when": "!terminalFocus" })));
 }
 

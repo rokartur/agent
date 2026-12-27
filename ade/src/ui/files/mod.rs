@@ -40,7 +40,7 @@ mod password;
 mod pdf;
 mod pdf_view;
 pub mod ports;
-mod ports_view;
+pub mod ports_view;
 mod recovery;
 mod remote;
 pub mod review;
@@ -61,8 +61,8 @@ pub use self::annotate_view::annotate;
 pub use self::page::Document;
 #[cfg(feature = "driver")]
 pub use self::page::Pages;
-pub use self::ports_view::{Port, Ports, forward_ports, forwarded};
-pub use self::tab::{Files, listing};
+pub use self::ports_view::{Ports, forward_ports, forwarded};
+pub use self::tab::Files;
 use super::nav::OpenFile;
 
 /// Opens the folder, or `file` in it, in the editor the user prefers; false without one that can.

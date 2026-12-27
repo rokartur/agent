@@ -70,15 +70,6 @@ pub fn loopback_port(href: &str) -> Option<u16> {
     }
 }
 
-/// What a click on `href` opens, or None when it opens nothing. An anchor stays in the reply.
-pub fn click_target(href: &str) -> Option<String> {
-    match link_kind(href) {
-        LinkKind::Blocked | LinkKind::Anchor => None,
-        LinkKind::Web => Some(web_url(href)),
-        _ => Some(href.trim().into()),
-    }
-}
-
 /// The web links of plain command output, which keeps all punctuation: where each starts, and its address. They match
 /// the terminal's `split_link` boundaries.
 pub fn panel_links(text: &str) -> Vec<(usize, &str)> {
@@ -130,14 +121,6 @@ mod tests {
         ] {
             assert_eq!(link_kind(href), kind, "{href}");
         }
-    }
-
-    #[test]
-    fn a_click_opens_a_relative_path_as_written_for_the_host_to_resolve_in_the_sessions_folder() {
-        assert_eq!(click_target("src/main.rs:42").as_deref(), Some("src/main.rs:42"));
-        assert_eq!(click_target("//example.com/x").as_deref(), Some("https://example.com/x"));
-        assert_eq!(click_target("ade://session/s1").as_deref(), Some("ade://session/s1"));
-        assert_eq!((click_target("javascript:alert(1)"), click_target("#usage")), (None, None));
     }
 
     #[test]

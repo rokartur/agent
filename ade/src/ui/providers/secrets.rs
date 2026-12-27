@@ -32,13 +32,6 @@ fn settings(cx: &mut App) -> Held<Settings> {
     query::query(KEY, |app| async move { read(secret_provider(app, json!({"action": "read"})).await?) }, cx)
 }
 
-/// Whether the settings have the page at all.
-pub fn offered(window: &mut Window, cx: &mut App) -> bool {
-    let held = settings(cx);
-    follow(&held, window, cx);
-    held.data(cx).is_some_and(|settings| settings.enabled)
-}
-
 fn ask(request: Value, cx: &App) -> Task<Result<Value, String>> {
     host::call(move |app| secret_provider(app, request), cx)
 }

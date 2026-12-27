@@ -163,16 +163,6 @@ pub fn transfer_state(transfer: Option<&ThreadTransfer>) -> Option<TransferState
     }
 }
 
-/// Why the composer is closed while the thread has moved or is moving away, None while it is open.
-pub fn send_block(transfer: Option<&ThreadTransfer>) -> Option<String> {
-    match transfer_state(transfer)? {
-        TransferState::Moved(destination) => Some(format!("Continues on {}", destination.host)),
-        TransferState::Pending(host) => Some(format!("Moving to {host}")),
-        TransferState::Unreadable => Some("Transfer state unreadable".into()),
-        TransferState::Limited(_) => None,
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     /// This window does not control the session.
@@ -675,8 +665,6 @@ mod tests {
         assert_eq!(transfer_state(Some(&pending("studio"))), Some(TransferState::Pending("studio".into())));
         assert_eq!(transfer_state(Some(&pending("unavailable"))), Some(TransferState::Unreadable));
         assert_eq!(transfer_state(Some(&limited("ask"))), Some(TransferState::Limited("ask".into())));
-        let blocks = [gone, pending("studio"), pending("unavailable"), limited("ask")].map(|transfer| send_block(Some(&transfer)));
-        assert_eq!(blocks, [Some("Continues on studio".into()), Some("Moving to studio".into()), Some("Transfer state unreadable".into()), None]);
     }
 
     #[test]

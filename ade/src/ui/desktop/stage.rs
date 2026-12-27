@@ -34,12 +34,12 @@ impl Render for Page {
 }
 
 /// Opens the window with `sessions`; `ready` puts more into the host, and `view` is what the window holds.
-pub fn stage<'a>(
-    cx: &'a mut TestAppContext,
+pub fn stage(
+    cx: &mut TestAppContext,
     sessions: Vec<SessionInfo>,
     ready: impl FnOnce(&AppHandle, &std::path::Path),
     view: impl FnOnce(&mut Window, &mut App) -> Option<AnyView>,
-) -> (Stage, &'a mut VisualTestContext) {
+) -> (Stage, &mut VisualTestContext) {
     // The host answers from threads of its own.
     cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();

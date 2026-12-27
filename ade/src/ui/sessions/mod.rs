@@ -2,7 +2,6 @@
 //! attach to one that runs (`cli-sessions.tsx`).
 
 mod model;
-pub mod previous;
 pub mod queue;
 
 use std::rc::Rc;

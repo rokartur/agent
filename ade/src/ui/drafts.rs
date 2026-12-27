@@ -35,6 +35,7 @@ pub fn flush(cx: &mut App) -> Task<Result<(), String>> {
 }
 
 /// Whether something is not saved yet.
+#[cfg(all(target_os = "macos", not(test)))]
 pub fn pending(cx: &App) -> bool {
     cx.try_global::<Pending>().is_some_and(|pending| !pending.0.is_empty())
 }

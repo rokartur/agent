@@ -6,7 +6,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, ElementId, Global, Image, ImageFormat, ImageSource, ImgResourceLoader, ObjectFit, Role, SharedString, Window, div, img, px, relative};
+use gpui_kit::{Animation, AnimationExt as _, App, ElementId, Global, Image, ImageFormat, ImageSource, ImgResourceLoader, ObjectFit, Role, SharedString, Window, div, img, px, relative};
 
 use super::attachments::{MediaKind, Sized, Source, media_kind, mime_for};
 use crate::look::{duration, fade, look, radius, text};
@@ -112,12 +112,6 @@ impl FileCard {
 
     pub fn picture(mut self, picture: Option<ImageSource>) -> FileCard {
         self.picture = picture;
-        self
-    }
-
-    /// What stands in the picture's place.
-    pub fn icon(mut self, name: &'static str) -> FileCard {
-        self.icon = name;
         self
     }
 

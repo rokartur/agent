@@ -41,7 +41,6 @@ struct Text {
     patch: Vec<Numbered>,
     colors: Entity<Highlighted>,
     first: usize,
-    numbers: bool,
     marked: HashSet<usize>,
     /// Of a line's number, and where the gutter starts and ends.
     digits: Pixels,
@@ -200,7 +199,7 @@ impl State {
             (false, false) => px(0.),
         };
         self.copy = after;
-        self.text = Some(Rc::new(Text { code, lines, patch, colors, first, numbers: source.numbers, marked: source.marked.iter().copied().collect(), digits, start: source.start, gutter }));
+        self.text = Some(Rc::new(Text { code, lines, patch, colors, first, marked: source.marked.iter().copied().collect(), digits, start: source.start, gutter }));
         self.source = Some(source);
     }
 }

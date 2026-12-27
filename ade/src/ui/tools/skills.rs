@@ -13,7 +13,7 @@ use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Focusable as _, Role, SharedString, Task, Window, div, px};
 
-use super::layout::{Confirm, Row, about, code, controls, facts, group, iconed, note, section, small, state_badge, target};
+use super::layout::{Confirm, Row, about, controls, facts, group, iconed, note, section, small, state_badge, target};
 use super::model::{counted, matches_skill, plain_name, skill_state};
 use super::page::Tools;
 use super::{provider_skills, visibility};

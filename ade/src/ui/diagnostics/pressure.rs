@@ -14,7 +14,7 @@ use gpui_kit::{AnyElement, App, Context, Div, Entity, Global, Role, SharedString
 use super::parts::now;
 use super::pressure_model::{self as model, Hidden, Hiding, Warning};
 use crate::i18n::tr;
-use crate::look::{fade, look, radius, text};
+use crate::look::{look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::overlay::Popup;
@@ -22,7 +22,7 @@ use crate::ui::kit::popover::Popover;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::settings::layout::press;
-use crate::{host, query, storage};
+use crate::{host, storage};
 
 const BEAT: Duration = Duration::from_secs(5);
 

@@ -27,7 +27,6 @@ use super::workspace::controls::drags_window;
 use crate::host;
 use crate::query::{self, Held};
 
-pub use model::age_label;
 pub use new_session::choose_project;
 pub use settings::{import_projects_setting, welcome_page_setting};
 

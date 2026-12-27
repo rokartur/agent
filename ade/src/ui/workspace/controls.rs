@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::base;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Div, MouseButton, Pixels, SharedString, Stateful, Window, WindowControlArea, px};
+use gpui_kit::{App, ClickEvent, Div, MouseButton, Pixels, Stateful, Window, WindowControlArea, px};
 
 use crate::look::{fade, look, radius};
 use crate::ui::icons::icon;
@@ -109,14 +109,3 @@ pub fn drags_window(bar: Stateful<Div>) -> Stateful<Div> {
         })
 }
 
-/// The keys of `Tool`s and titles, for a menu item: its text and its icon.
-#[derive(Clone)]
-pub struct Entry {
-    pub label: &'static str,
-    pub icon: &'static str,
-    pub choose: Rc<dyn Fn(&mut Window, &mut App)>,
-}
-
-pub fn words(text: &'static str, cx: &App) -> SharedString {
-    crate::i18n::tr(text, cx)
-}

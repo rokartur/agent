@@ -3,13 +3,13 @@
 
 use std::time::Duration;
 
-use ade_core::workspace::plan::{BranchPreview, ExistingWorktree, Mode, Options, Pick, Plan, RefChoice, RefKind, ScriptPlan};
+use ade_core::workspace::plan::{BranchPreview, ExistingWorktree, Mode, Options, Plan, RefChoice, RefKind, ScriptPlan};
 use ade_host::window::SessionInfo;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::scroll::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, KeyDownEvent, SharedString, Subscription, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, KeyDownEvent, SharedString, Subscription, Window, div, px, relative};
 
 use super::Intent;
 use super::raw::{Text, alert, check, footer, listbox, mono, note, option, paragraph, pre, row, small, small_button, status};

@@ -18,7 +18,7 @@ use super::script_form::visible_script;
 use super::worktrees::{by_hand, primary_action};
 use crate::host;
 use crate::i18n::tr;
-use crate::look::{duration, fade, look, mix, radius, text};
+use crate::look::{duration, fade, look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::browser::ServersStatus;
 use crate::ui::icons::icon;

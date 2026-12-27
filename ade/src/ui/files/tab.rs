@@ -92,7 +92,7 @@ impl Route {
 
 enum Content {
     None,
-    Editor(Entity<FileEditor>, Subscription),
+    Editor(Entity<FileEditor>, #[expect(dead_code, reason = "it hears the editor's close")] Subscription),
     Text(Entity<TextView>),
     Preview(Rc<dyn Handle>),
 }

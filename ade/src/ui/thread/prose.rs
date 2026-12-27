@@ -253,12 +253,6 @@ fn styles(range: Range<usize>, runs: &[(Range<usize>, HighlightStyle)], of: &Tex
 }
 
 impl Words {
-    /// What parts it from the text before it in a copy.
-    pub fn after(mut self, before: &'static str) -> Words {
-        self.before = before;
-        self
-    }
-
     /// `text-wrap: pretty`, as every `<p>` has it.
     pub fn pretty(mut self) -> Words {
         self.even = Some(Rc::default());

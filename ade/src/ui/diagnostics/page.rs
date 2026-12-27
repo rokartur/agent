@@ -288,7 +288,7 @@ fn refetch<T: Send + 'static>(held: &Held<T>) -> Act {
 
 impl Render for DiagnosticsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<DiagnosticsPage>) -> impl IntoElement {
-        let room = Room::of(window, cx);
+        let room = Room::of(window);
         layout::scrolls(&self.scroll, window, cx);
         let (snapshot, traced) = (read(&self.snapshot, cx), read(&self.traces, cx));
         let (timeline, history) = (self.timeline.read(cx), self.history.read(cx));

@@ -17,7 +17,6 @@ use super::link::{self, Target, file_link};
 use super::notebook::{self, CellKind, Notebook, Output};
 use super::view::{Find, Found, Load, Preview, Source, frame, load, mark, read};
 use super::{image, outside, review, rows};
-use crate::i18n::tr;
 use crate::look::{look, mono_family, radius, text};
 use crate::ui::kit::markdown::{DrawPicture, Markdown, Places};
 use crate::ui::kit::scroll_area::ScrollArea;

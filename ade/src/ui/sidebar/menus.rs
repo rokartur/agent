@@ -291,7 +291,7 @@ impl About<'_> {
         self.can_move.then(|| node(Act::MoveWorkspace, "Move to project…").disabled(self.runs))
     }
 
-    fn into_project(&self) -> Option<Node> {
+    fn as_project(&self) -> Option<Node> {
         self.can_turn_into_project.then(|| node(Act::TurnIntoProject, "Turn into project").disabled(self.runs))
     }
 
@@ -329,7 +329,7 @@ impl About<'_> {
             organize.push(self.choose_group());
             organize.extend(self.grouped.then(|| node(Act::Ungroup, "Remove from group")));
         }
-        organize.extend(self.move_workspace().into_iter().chain(self.into_project()));
+        organize.extend(self.move_workspace().into_iter().chain(self.as_project()));
         let mut edit = vec![node(Act::Rename, "Rename…").disabled(self.generating_title)];
         edit.extend(self.generate_title());
         edit.extend(submenu(node(Act::Organize, "Organize"), organize));
@@ -374,7 +374,7 @@ impl About<'_> {
         nodes.extend(self.move_workspace());
         nodes.extend(self.elsewhere());
         nodes.extend(self.give_to_bot());
-        nodes.extend(self.into_project());
+        nodes.extend(self.as_project());
         let choice = |on: bool, label| Node { checked: Some(self.auto_settles == on), ..node(Act::AutoSettle(on), label) };
         nodes.push(node(Act::AutoSettles, "Auto-settle behavior").children(vec![choice(true, "Follow settings"), choice(false, "Never")]));
         let mut copy = self.copy();

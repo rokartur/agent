@@ -3,7 +3,7 @@
 
 use ade_core::event::{Event, Record};
 
-use super::rows::{Body, LiveThread, Row};
+use super::rows::{Body, LiveThread};
 use crate::prefs::Announcements;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,11 +95,6 @@ pub fn detail(records: &[Record], level: Announcements, pending: &mut String) ->
         }
     }
     spoken.join(". ")
-}
-
-/// Whether the row waits for the person: it says so in its place while its form is over the composer.
-pub fn is_request(row: &Row) -> bool {
-    matches!(row.body, Body::Permission(_) | Body::Question(_))
 }
 
 #[cfg(test)]

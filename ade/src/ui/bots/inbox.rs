@@ -19,7 +19,7 @@ use crate::look::{look, radius};
 use crate::query::{self, Held};
 use crate::ui::composer::question_form::{QuestionForm, Request, Send, to_host};
 use crate::ui::kit::badge::{Badge, Tone};
-use crate::ui::kit::button::{Size, Variant};
+use crate::ui::kit::button::Variant;
 use crate::ui::kit::part;
 use crate::ui::kit::scroll_area::{Kind as Bars, Scrollbars};
 use crate::ui::kit::segmented_control::SegmentedControl;

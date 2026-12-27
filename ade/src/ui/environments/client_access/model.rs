@@ -394,9 +394,9 @@ pub mod tests {
     fn a_network_is_suggested_only_when_there_is_no_choice_to_make() {
         let on = |network: &str, software| NetworkAddressView { network: network.into(), software, ..lan() };
         let (home, office, vpn) = (lan(), on("10.0.0.0/24", false), on("10.8.0.0/16", true));
-        assert_eq!(suggested_networks(&[home.clone(), vpn.clone()]), [home.network.clone()]);
-        assert_eq!(suggested_networks(&[home.clone(), lan()]), [home.network.clone()], "two addresses on one network");
-        assert_eq!(suggested_networks(std::slice::from_ref(&vpn)), [vpn.network.clone()]);
+        assert_eq!(suggested_networks(&[home.clone(), vpn.clone()]), std::slice::from_ref(&home.network));
+        assert_eq!(suggested_networks(&[home.clone(), lan()]), std::slice::from_ref(&home.network), "two addresses on one network");
+        assert_eq!(suggested_networks(std::slice::from_ref(&vpn)), std::slice::from_ref(&vpn.network));
         assert!(suggested_networks(&[home, office]).is_empty(), "the owner chooses");
         assert!(suggested_networks(&[vpn, on("192.168.64.0/24", true)]).is_empty());
         assert!(suggested_networks(&[]).is_empty());

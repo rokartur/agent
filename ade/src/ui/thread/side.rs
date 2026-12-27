@@ -69,14 +69,6 @@ pub fn preference(cx: &App) -> Place {
     if stored(cx).get("sideThreadOpenTarget") == Some(&json!("main")) { Place::Main } else { Place::Panel }
 }
 
-/// For the settings' row. The fields a newer version wrote stay.
-pub fn set_preference(place: Place, cx: &mut App) {
-    let mut fields = stored(cx);
-    fields.insert("version".into(), 1.into());
-    fields.insert("sideThreadOpenTarget".into(), if place == Place::Main { "main" } else { "panel" }.into());
-    storage::save(PREFS_KEY, &fields, cx);
-}
-
 /// The question of a `/btw` or `/side` prompt, whose command is the whole first word: empty for the bare command.
 pub fn side_question(text: &str) -> Option<&str> {
     let rest = text.strip_prefix("/btw").or_else(|| text.strip_prefix("/side"))?;
@@ -449,9 +441,8 @@ mod tests {
             assert_eq!(preference(cx), Place::Panel);
             storage::set(PREFS_KEY, r#"{"version":3,"sideThreadOpenTarget":"window","width":4}"#, cx);
             assert_eq!(preference(cx), Place::Panel);
-            set_preference(Place::Main, cx);
+            storage::set(PREFS_KEY, r#"{"version":1,"sideThreadOpenTarget":"main","width":4}"#, cx);
             assert_eq!(preference(cx), Place::Main);
-            assert_eq!(storage::load::<Value>(PREFS_KEY, cx).unwrap(), json!({"version": 1, "sideThreadOpenTarget": "main", "width": 4}));
             storage::set(PREFS_KEY, "not json", cx);
             assert_eq!(preference(cx), Place::Panel);
         });

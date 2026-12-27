@@ -13,7 +13,7 @@ use ade_host::sidebar::views;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, Entity, Focusable as _, FontWeight, Role, SharedString, Stateful, Subscription, Task, Window, div, px};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::data;
 use super::model::is_web;
@@ -248,7 +248,7 @@ impl SourceControl {
     }
 
     fn toggle_git_actions(&mut self, on: bool, window: &mut Window, cx: &mut Context<SourceControl>) {
-        let mut items = self.views.data(cx).and_then(|views| views.prefs["threadDetailsItems"].as_object().cloned()).unwrap_or_else(Map::new);
+        let mut items = self.views.data(cx).and_then(|views| views.prefs["threadDetailsItems"].as_object().cloned()).unwrap_or_default();
         items.insert("gitActions".into(), json!(on));
         let saving = host::blocking(move |app| views::sidebar_views_set_pref(app.state(), "threadDetailsItems".into(), Value::Object(items)), cx);
         cx.spawn_in(window, async move |_, cx| {

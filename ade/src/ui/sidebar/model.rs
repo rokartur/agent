@@ -147,10 +147,6 @@ impl Thread {
         self.kept().and_then(|kept| kept.snoozed_until.as_deref()).map_or(NEVER, |until| millis(&until.into()).unwrap_or(NEVER))
     }
 
-    pub fn environment(&self) -> &str {
-        self.info.as_ref().and_then(|info| info.view.host.as_deref()).unwrap_or(LOCAL)
-    }
-
     /// It and every row under it.
     pub fn each<'a>(self: &'a Rc<Thread>, visit: &mut impl FnMut(&'a Rc<Thread>)) {
         visit(self);
@@ -1231,11 +1227,6 @@ pub fn pick(picked: &[String], current: Option<&str>, order: &[String], id: &str
     next
 }
 
-/// The threads of the scope's projects on the computers that are shown.
-pub fn in_scope(thread: &Thread, prefs: &Prefs) -> bool {
-    (prefs.project_scope.is_empty() || prefs.project_scope.contains(&thread.row.project)) && !prefs.hidden_environments.iter().any(|hidden| hidden == thread.environment())
-}
-
 /// Neither rule settles a thread that runs, waits, or was told never to.
 pub fn may_settle(thread: &Thread) -> bool {
     !thread.row.archived
@@ -1269,11 +1260,6 @@ pub fn auto_settle<'a>(rows: impl IntoIterator<Item = &'a Rc<Thread>>, prefs: &P
 pub fn all_closed(numbers: &[u64], read: &[(u64, String)]) -> bool {
     let closed = |number: &u64| read.iter().any(|(read, state)| read == number && ["closed", "merged"].contains(&state.to_lowercase().as_str()));
     !numbers.is_empty() && numbers.iter().all(closed)
-}
-
-/// Whether New thread asks for the project: unless Shift takes the open thread's, or there is no choice.
-pub fn asks_project(open: bool, projects: usize, here: bool) -> bool {
-    projects > 0 && (!open || projects > 1 && !here)
 }
 
 #[cfg(test)]

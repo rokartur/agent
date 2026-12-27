@@ -392,11 +392,6 @@ pub fn tail(path: &str) -> &str {
     path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-/// The id the keybinding and the palette use for an action: `script.<id>.run`, as in T3 Code.
-pub fn action_command(action: &Action) -> String {
-    format!("script.{}.run", action.id)
-}
-
 /// The actions run by hand: the ones that run on their own are neither in the palette nor the first of the menu.
 pub fn by_hand(action: &Action) -> bool {
     !action.run_on_worktree_create && !action.run_on_settle
@@ -701,6 +696,5 @@ mod tests {
         assert_eq!(id(&[stop.clone(), setup.clone()]).as_deref(), Some("setup"));
         assert_eq!((id(std::slice::from_ref(&stop)), id(&[])), (None, None));
         assert_eq!([&action("dev"), &setup, &stop].map(by_hand), [true, false, false]);
-        assert_eq!(action_command(&action("x")), "script.x.run");
     }
 }

@@ -382,7 +382,6 @@ impl Diff {
                 let layout = if *view == View::Split { DiffLayout::Split } else { DiffLayout::Stacked };
                 prefs::change(cx, |prefs| prefs.diff_layout = layout);
             }
-            _ => {}
         }
     }
 

@@ -324,10 +324,6 @@ fn renamed(data: &[u8], family: &str) -> Vec<u8> {
 }
 
 impl Formula {
-    pub fn size(&self, text: Pixels, window: &Window) -> Size<Pixels> {
-        let (up, down) = self.extent(text, window);
-        size(self.width(text), up + down)
-    }
 }
 
 #[cfg(test)]
