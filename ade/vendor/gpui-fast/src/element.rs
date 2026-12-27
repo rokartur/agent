@@ -116,6 +116,13 @@ pub trait Element: 'static + Sized {
         None
     }
 
+    /// Agent's change: what the end to end tests know this element by, see [`InteractiveElement::data`].
+    ///
+    /// [`InteractiveElement::data`]: crate::InteractiveElement::data
+    fn inspected_data(&self) -> &[(&'static str, String)] {
+        &[]
+    }
+
     /// Write accessibility properties to the given node.
     /// Called only when `a11y_role()` returns `Some`.
     ///
@@ -493,7 +500,8 @@ impl<E: Element> Drawable<E> {
 
                 // Agent's change: for the end to end tests, see `window/inspected.rs`.
                 let role = window.inspection.on.then(|| self.element.a11y_role());
-                let inspected = role.flatten().is_some() || (role.is_some() && global_id.is_some());
+                let inspected = role.flatten().is_some()
+                    || (role.is_some() && (global_id.is_some() || !self.element.inspected_data().is_empty()));
                 if inspected {
                     let node = role.flatten().map(|role| {
                         let mut node = accesskit::Node::new(role);
@@ -501,7 +509,7 @@ impl<E: Element> Drawable<E> {
                         node
                     });
                     let id = self.element.id().map(|id| id.to_string());
-                    window.inspection_opens(id, node, bounds);
+                    window.inspection_opens(id, node, self.element.inspected_data().to_vec(), bounds);
                 }
 
                 let node_id = window.next_frame.dispatch_tree.push_node();
