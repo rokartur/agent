@@ -81,7 +81,7 @@ impl RenderOnce for Round {
         let focus = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let look = look(cx);
         let hint = mix(look.background, 0.58, look.foreground);
-        let ring = focus_visible(&focus, window).then(|| focus_ring(px(16.), 1., 1., cx));
+        let ring = focus_visible(&focus, window).then(|| focus_ring(px(12.), 1., 1., cx));
         let off = self.click.is_none() && self.look == Face::Night;
         let round = div()
             .id(self.id)
@@ -95,7 +95,7 @@ impl RenderOnce for Round {
             .size(px(32.))
             .items_center()
             .justify_center()
-            .rounded_full()
+            .rounded(px(12.))
             .border_1()
             .border_color(transparent_black());
         let round = match self.look {

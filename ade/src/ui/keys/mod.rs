@@ -258,6 +258,12 @@ pub fn take(cx: &mut App) {
     cx.stop_propagation();
 }
 
+/// Whether an input method still has the key. The engine says so of any key without a character; Enter and Tab may come
+/// without one and are whole.
+pub fn composing(stroke: &Keystroke) -> bool {
+    !matches!(stroke.key.as_str(), "enter" | "tab") && stroke.is_ime_in_progress()
+}
+
 /// Whether the key press being dispatched is a command's or another view's already.
 pub fn taken(cx: &App) -> bool {
     cx.try_global::<Keys>().is_some_and(|keys| keys.taken)

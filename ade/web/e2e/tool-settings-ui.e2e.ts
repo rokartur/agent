@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./gpui/axe";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, seedIndex, test } from "./app";
@@ -68,12 +68,7 @@ test("the Tools page shows the files, hides secrets and writes what is switched"
 
   await region.getByRole("heading", { name: "Plugins" }).scrollIntoViewIfNeeded();
   const axe = await new AxeBuilder({ page }).setLegacyMode().include('[aria-label="Tools"]').analyze();
-  expect(
-    axe.violations.map(
-      (violation) =>
-        `${violation.id}: ${violation.nodes.map((node) => [node.target.join(" "), node.html, node.failureSummary].join(" ")).join(", ")}`,
-    ),
-  ).toEqual([]);
+  expect(axe.violations).toEqual([]);
   await page.keyboard.press("Escape");
   await expect(region).toBeHidden();
   await app.quit();

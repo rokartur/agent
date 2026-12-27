@@ -3,7 +3,7 @@
 
 use ade_host::providers::SessionLimits;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Window, div, px};
+use gpui_kit::{App, Role, Window, div, px};
 
 use super::parts::mark;
 use crate::host;
@@ -51,6 +51,7 @@ fn plan_label(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     let element = text(div(), 400, 12., 16.)
         .id("chatgpt-plan")
         .track_focus(&focus.clone().tab_stop(true))
+        .role(Role::Group)
         .aria_label(label.clone())
         .aria_description(notice.clone())
         .relative()

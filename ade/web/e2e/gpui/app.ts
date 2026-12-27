@@ -39,6 +39,7 @@ export type Raw = {
   level?: number;
   place?: number;
   of?: number;
+  rows?: number;
 };
 
 /** What the page had on its root element: the marks and the variables of the appearance the window is painted with. */

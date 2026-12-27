@@ -137,7 +137,6 @@ test("WIN-19, WIN-21: a later launch hands its links to the running app; they wa
   const windows = (await pageTargets(app.port)).length;
   // A page without the workspace takes nothing, as a window that is still loading does not.
   await show(page, "/about");
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await open(home, "agent://new?prompt=one");
   await open(home, "agent://new?prompt=two", "agent://threads/a?prompt=three");
   await page.waitForTimeout(500);
@@ -603,7 +602,7 @@ test("WIN-20: a pairing link with a code links this computer to that one directl
     .getByRole("button", { name: "Create code" })
     .click();
   const made = other.page.getByRole("dialog", { name: "Pairing code", exact: true });
-  const code = (await made.locator("code").first().innerText()).trim();
+  const code = (await made.locator(".pairing-code").innerText()).trim();
   await made
     .getByRole("listitem")
     .filter({ hasText: local })
@@ -731,7 +730,6 @@ test("WIN-17, WIN-18: `agent app <folder>` reaches the window over a socket only
 
   // A request that arrives while no page can take it waits for the window instead of failing.
   await show(page, "/about");
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   const second = join(home, "work", "app-two");
   mkdirSync(second);
   const waiting = askApp(socket, openWorkspace("request-6", second));

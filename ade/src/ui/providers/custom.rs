@@ -29,8 +29,8 @@ struct Provider {
 #[derive(Deserialize)]
 struct Model {
     id: String,
-    context_window: u64,
-    max_tokens: u64,
+    context_window: String,
+    max_tokens: String,
 }
 
 const EXAMPLE: &str = r#"{

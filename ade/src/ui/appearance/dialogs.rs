@@ -313,7 +313,7 @@ impl Importing {
 pub(super) fn import(page: Page, window: &mut Window, cx: &mut App) {
     let state = cx.new(|cx| Importing::new(page, window, cx));
     let wide = width(608., window);
-    Dialog::new(move |dialog, _, cx| state.update(cx, |state, cx| state.draw(dialog, cx))).name("Import a theme").w(wide).open(window, cx);
+    Dialog::of(&state, |state, dialog, _, cx| state.draw(dialog, cx)).name("Import a theme").w(wide).open(window, cx);
 }
 
 // ---- export ----

@@ -311,7 +311,7 @@ abstract class Queries {
     return this.from(
       (scope) =>
         [...scope.within()].filter(({ raw }) =>
-          [raw.label, raw.description].some((said) => said !== undefined && matches(said, text, options.exact)),
+          [raw.label, raw.description, raw.data?.title].some((said) => said !== undefined && matches(said, text, options.exact)),
         ),
       `getByTitle(${String(text)})`,
     );
@@ -662,6 +662,11 @@ export class Locator extends Queries {
   async boundingBox(options: Timeout = {}) {
     const [x, y, width, height] = (await this.ready(options, () => null)).raw.box;
     return { x, y, width, height };
+  }
+
+  /** Everything it is made of, for a test that looks for what must not be there. */
+  innerHTML() {
+    return this.ariaSnapshot();
   }
 
   async ariaSnapshot() {

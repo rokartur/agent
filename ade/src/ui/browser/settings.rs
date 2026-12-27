@@ -26,7 +26,7 @@ use crate::ui::kit::menu::{Align, Item, Items, Menu};
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::switch::Switch;
 use crate::ui::settings::forms::{Confirm, confirm};
-use crate::ui::settings::layout::{Group, Row, Section, advanced, inert, press};
+use crate::ui::settings::layout::{Combo, Group, Row, Section, advanced, inert, press};
 
 pub const PROFILES_ROW: &str = "browser-profiles";
 const VIEWPORT_ROW: &str = "browser-default-viewport";
@@ -186,7 +186,7 @@ pub fn settings_page(read_only: bool, window: &mut Window, cx: &mut App) -> AnyE
         "Open links in",
         "Where to open web links from the terminal.",
         preferences.links_inside.then_some(("Reset open links in to default", |preferences| preferences.links_inside = false)),
-        links.into_any_element(),
+        Combo(links).into_any_element(),
         window,
         cx,
     );
@@ -203,7 +203,7 @@ pub fn settings_page(read_only: bool, window: &mut Window, cx: &mut App) -> AnyE
         "Search engine",
         "What the address bar searches when you type something that isn't a URL.",
         changed.then_some(("Reset search engine to default", |preferences| (preferences.engine, preferences.custom_search) = (Engine::DuckDuckGo, String::new()))),
-        engine.into_any_element(),
+        Combo(engine).into_any_element(),
         window,
         cx,
     );
@@ -217,6 +217,8 @@ pub fn settings_page(read_only: bool, window: &mut Window, cx: &mut App) -> AnyE
             disabled: false,
         };
         let field = draft(field, |typed, _, cx| prefs::change(cx, |preferences| preferences.custom_search = typed.trim().into()), window, cx);
+        // The width a page gives a field that says none.
+        let field = div().w_full().min_w(px(180.)).child(field).into_any_element();
         let row = row("browser-custom-search-url", "Custom search URL", "Use %s where the search terms go.", None, field, window, cx);
         let usable = is_search_template(&preferences.custom_search);
         row.status((!usable).then(|| tr("Enter an http or https URL containing %s. Searches use DuckDuckGo until then.", cx)))
@@ -251,7 +253,7 @@ pub fn settings_page(read_only: bool, window: &mut Window, cx: &mut App) -> AnyE
                 "Default browser zoom",
                 "Page zoom applied to new browser tabs.",
                 (preferences.zoom != 1.).then_some(("Reset default browser zoom to default", |preferences| preferences.zoom = 1.)),
-                zoom.into_any_element(),
+                Combo(zoom).into_any_element(),
                 window,
                 cx,
             );
@@ -268,16 +270,16 @@ pub fn settings_page(read_only: bool, window: &mut Window, cx: &mut App) -> AnyE
                 "Default browser appearance",
                 "The color scheme pages are told to prefer. System follows your OS setting.",
                 (preferences.appearance != Appearance::System).then_some(("Reset default browser appearance to default", |preferences| preferences.appearance = Appearance::System)),
-                appearance.into_any_element(),
+                Combo(appearance).into_any_element(),
                 window,
                 cx,
             );
-            vec![size.into_any_element(), zoom.into_any_element(), appearance.into_any_element()]
+            vec![Group::new().child(size).child(zoom).child(appearance).into_any_element()]
         },
         window,
         cx,
     );
-    Section::new(tr("Browsing", cx)).id("browser").child(rows).child(Group::new().child(fold)).into_any_element()
+    Section::new(tr("Browsing", cx)).id("browser").child(rows).child(fold).into_any_element()
 }
 
 /// Draws the page again whenever the preferences change, in another window too.
@@ -318,7 +320,7 @@ fn viewport_control(viewport: Viewport, window: &mut Window, cx: &mut App) -> An
             .on_click(|_, _, cx| prefs::change(cx, |preferences| preferences.viewport = rotated(preferences.viewport)));
         [width.into_any_element(), height.into_any_element(), turn.into_any_element()]
     });
-    div().flex().flex_wrap().items_center().justify_end().gap(px(8.)).child(select).children(sized.into_iter().flatten()).into_any_element()
+    div().flex().flex_wrap().items_center().justify_end().gap(px(8.)).child(Combo(select)).children(sized.into_iter().flatten()).into_any_element()
 }
 
 /// What the row of the profiles keeps while the page is shown.
@@ -467,7 +469,10 @@ impl RenderOnce for More {
         press("more", self.name, radius::MD, 0., window, cx)
             .track_focus(&self.trigger.focus)
             .disabled(self.disabled)
-            .p(px(6.))
+            // As high as a line of text around it, with the icon on its baseline.
+            .px(px(6.))
+            .pt(px(8.))
+            .pb(px(12.))
             .text_color(secondary)
             .when(!self.disabled, |button| button.hover(move |style| style.bg(over).text_color(strong)))
             .child(icon("ellipsis-vertical", 16.))

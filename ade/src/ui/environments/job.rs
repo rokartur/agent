@@ -92,7 +92,7 @@ fn ask(plan: Plan, action: Entity<HostAction>, window: &mut Window, cx: &mut App
     let content = move |dialog: &Handle, _: &mut Window, _: &mut App| {
         let steps = plan.effects.iter().enumerate().map(|(index, effect)| {
             let number = div().flex_none().w(px(20.)).text_right().child(format!("{}.\u{a0}", index + 1));
-            div().id(index).role(Role::ListItem).flex().child(number).child(div().flex_1().min_w_0().child(effect.clone()))
+            div().id(("effect", index)).role(Role::ListItem).flex().child(number).child(div().flex_1().min_w_0().child(effect.clone()))
         });
         let (cancel, run, action, plan_run) = (dialog.clone(), dialog.clone(), action.clone(), plan.clone());
         let (variant, label) = if plan.danger { (Variant::Danger, "Stop accepting") } else { (Variant::Primary, "Continue") };
@@ -150,8 +150,7 @@ impl Follow {
 pub fn show_job(job: String, title: String, closed: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
     let follow = cx.new(|cx| Follow::new(job.clone(), cx));
     let view = cx.new(|cx| JobView::new(job, title.clone().into(), follow.clone(), window, cx));
-    let content = move |dialog: &Handle, window: &mut Window, cx: &mut App| view.update(cx, |view, cx| view.content(dialog, window, cx));
-    wide(Dialog::new(content), 40., window)
+    wide(Dialog::of(&view, |view, dialog, window, cx| view.content(dialog, window, cx)), 40., window)
         .name(title)
         .on_ask(move |_, _, cx| follow.read(cx).state.end.is_some())
         .on_close(closed)

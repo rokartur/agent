@@ -282,7 +282,12 @@ pub fn accounts(locked: bool, installed: bool, changed: Rc<dyn Fn(&mut App)>, wi
         let name = account_provider(&provider).to_string();
         let of = Of { rows: &rows, limits: limits.as_ref(), locked, busy, now, save: &save, asked: &remove, reread: &reread };
         let drawn = window.with_id(SharedString::from(provider.clone()), |window| {
-            rows.iter().enumerate().map(|(at, account)| row(at, account, found.get(&(account.provider.as_str(), account.name.as_str())).copied(), &of, window, cx)).collect::<Vec<_>>()
+            let draw = |(at, account): (usize, &Account)| {
+                let usage = found.get(&(account.provider.as_str(), account.name.as_str())).copied();
+                // Each account has a line of its own to drag.
+                window.with_id(SharedString::from(account.name.clone()), |window| row(at, account, usage, &of, window, cx))
+            };
+            rows.iter().enumerate().map(draw).collect::<Vec<_>>()
         });
         groups.push(
             div()

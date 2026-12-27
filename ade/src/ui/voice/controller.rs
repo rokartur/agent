@@ -435,6 +435,11 @@ impl Voice {
     /// Something was let go: a press that was held, or any press in the mode that only holds, ends its recording. macOS
     /// may leave out a letter's key-up while Command is down, so any modifier of the chord counts too.
     pub fn released(&mut self, release: Release, cx: &mut Context<Voice>) {
+        self.released_at(release, cx.background_executor().now(), cx);
+    }
+
+    /// The same for one who only looks at the keys now and then: `down` is when they were last seen down.
+    pub fn released_at(&mut self, release: Release, down: Instant, cx: &mut Context<Voice>) {
         let Some(press) = &self.press else { return };
         let ends = match release {
             Release::Key(up) => up.key == press.key.key,
@@ -444,7 +449,7 @@ impl Voice {
         if !ends {
             return;
         }
-        let held = prefs::get(cx).shortcut_mode == ShortcutMode::Hold || cx.background_executor().now().saturating_duration_since(press.since) >= HOLD;
+        let held = prefs::get(cx).shortcut_mode == ShortcutMode::Hold || down.saturating_duration_since(press.since) >= HOLD;
         let mine = press.session == self.session;
         self.press = None;
         if held && mine {
@@ -872,6 +877,15 @@ pub mod tests {
         cx.executor().advance_clock(HOLD);
         voice.update(cx, |voice, cx| voice.released(Release::Modifiers(Modifiers::command()), cx));
         assert_eq!(microphone.log.borrow().last().unwrap(), "stop");
+        voice.update(cx, |voice, cx| voice.cancel(cx));
+        // Looked at late, a short press is still short.
+        press(cx);
+        microphone.started();
+        cx.run_until_parked();
+        let down = cx.executor().now();
+        cx.executor().advance_clock(HOLD);
+        voice.update(cx, |voice, cx| voice.released_at(Release::Modifiers(Modifiers::none()), down, cx));
+        assert!(voice.read_with(cx, |voice, _| voice.active() && !voice.stopping));
     }
 
     #[gpui_kit::test]

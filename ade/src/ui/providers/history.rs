@@ -98,7 +98,7 @@ fn list(of: Of, window: &mut Window, cx: &mut App) -> AnyElement {
     let rows = rows.unwrap_or_default();
     // Another reading starts at the top.
     let view = window.with_id(lists, |window| {
-        long_list("native", rows.len(), 56., 256., |at, _, cx| row(at, &rows[at], confirm.as_ref() == Some(&rows[at].id), busy, &listed, &of, cx), window, cx)
+        long_list("native", Role::List, rows.len(), 56., 256., |at, _, cx| row(at, &rows[at], confirm.as_ref() == Some(&rows[at].id), busy, &listed, &of, cx), window, cx)
     });
     div()
         .flex()

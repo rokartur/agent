@@ -107,6 +107,20 @@ pub struct Providers {
     _clock: Task<()>,
 }
 
+/// The provider a change is about, when it is one that is there.
+fn changed(made: &ProviderChange) -> Option<String> {
+    match made {
+        ProviderChange::Enable { id, .. }
+        | ProviderChange::AddAccount { id, .. }
+        | ProviderChange::RemoveAccount { id, .. }
+        | ProviderChange::DefaultAccount { id, .. }
+        | ProviderChange::MoveAccount { id, .. }
+        | ProviderChange::SetEnv { id, .. }
+        | ProviderChange::RemoveEnv { id, .. } => Some(id.clone()),
+        ProviderChange::AddCustom { .. } | ProviderChange::RemoveCustom { .. } | ProviderChange::Failover { .. } => None,
+    }
+}
+
 fn now() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }
@@ -308,32 +322,26 @@ impl Providers {
 
     /// Makes the change; what comes back is why it was refused.
     fn apply(&mut self, made: ProviderChange, cx: &mut Context<Providers>) -> Task<Result<(), String>> {
-        let id = match &made {
-            ProviderChange::Enable { id, .. }
-            | ProviderChange::AddAccount { id, .. }
-            | ProviderChange::RemoveAccount { id, .. }
-            | ProviderChange::DefaultAccount { id, .. }
-            | ProviderChange::MoveAccount { id, .. }
-            | ProviderChange::SetEnv { id, .. }
-            | ProviderChange::RemoveEnv { id, .. } => Some(id.clone()),
-            ProviderChange::AddCustom { .. } | ProviderChange::RemoveCustom { .. } | ProviderChange::Failover { .. } => None,
-        };
+        let id = changed(&made);
         let answer = host::blocking(move |app| provider_change(app.state(), app.state(), made), cx);
         cx.spawn(async move |page, cx| {
             let view = answer.await?;
-            let _ = page.update(cx, |page, cx| {
-                query::set(PROVIDERS, view, cx);
-                // The host forgot the provider's statuses, and a session's accounts may have changed.
-                if let Some(id) = &id {
-                    query::invalidate(&format!("provider-status/{id}/"), cx);
-                }
-                query::invalidate("session-limits", cx);
-                if id.as_deref() == Some("antigravity") {
-                    page.sync_thread(cx);
-                }
-            });
+            let _ = page.update(cx, |page, cx| page.applied(id, view, cx));
             Ok(())
         })
+    }
+
+    /// Shows what the host answered to a change of the provider `id`.
+    fn applied(&mut self, id: Option<String>, view: ProvidersView, cx: &mut Context<Providers>) {
+        query::set(PROVIDERS, view, cx);
+        // The host forgot the provider's statuses, and a session's accounts may have changed.
+        if let Some(id) = &id {
+            query::invalidate(&format!("provider-status/{id}/"), cx);
+        }
+        query::invalidate("session-limits", cx);
+        if id.as_deref() == Some("antigravity") {
+            self.sync_thread(cx);
+        }
     }
 
     pub(super) fn change(&mut self, made: ProviderChange, cx: &mut Context<Providers>) {
@@ -347,14 +355,18 @@ impl Providers {
 
     /// `change`, with what follows once it is written.
     pub(super) fn change_then(&mut self, made: ProviderChange, window: &mut Window, cx: &mut Context<Providers>, done: impl FnOnce(&mut Window, &mut App) + 'static) {
-        let applied = self.apply(made, cx);
+        let id = changed(&made);
+        let answer = host::blocking(move |app| provider_change(app.state(), app.state(), made), cx);
         cx.spawn_in(window, async move |page, cx| {
-            let failure = applied.await.err().unwrap_or_default();
-            let _ = page.update_in(cx, |page, window, cx| {
-                if failure.is_empty() {
+            let answer = answer.await;
+            let _ = page.update_in(cx, |page, window, cx| match answer {
+                Ok(view) => {
+                    // In the frame that shows the change: a field is empty before the next name goes in.
+                    page.applied(id, view, cx);
+                    page.failed(String::new(), cx);
                     window.defer(cx, done);
                 }
-                page.failed(failure, cx);
+                Err(failure) => page.failed(failure, cx),
             });
         })
         .detach();
@@ -748,7 +760,9 @@ impl Providers {
             .role(Role::ListItem)
             .aria_selected(selected)
             .flex()
-            .min_h(px(ROW))
+            // The line under it comes on top.
+            .min_h(px(ROW + 1.))
+            .when(at == 0, |row| row.rounded_tl(px(11.)).when(self.room < BESIDE, |row| row.rounded_tr(px(11.))))
             .items_center()
             .gap(px(12.))
             .px(px(self.inset(window)))
@@ -809,7 +823,7 @@ impl Render for Providers {
             .items_center()
             .gap(px(8.))
             .px(px(inset))
-            .child(titled(text(div(), 600, 16., 24.), "Providers", 2))
+            .child(titled(text(div(), 400, 16., 24.), "Providers", 2))
             .children(count)
             .child(div().flex_1())
             .child(refresh);
@@ -868,6 +882,7 @@ impl Render for Providers {
         });
         div()
             .id("providers")
+            .data("owns", "providers")
             .role(Role::Region)
             .aria_label("Providers")
             .track_focus(&self.focus)

@@ -39,6 +39,7 @@ pub struct Button {
     size: Size,
     disabled: bool,
     loading: bool,
+    name: Option<SharedString>,
     label: Option<SharedString>,
     children: Vec<AnyElement>,
     style: StyleRefinement,
@@ -63,6 +64,7 @@ impl Button {
             size: Size::default(),
             disabled: false,
             loading: false,
+            name: None,
             label: None,
             children: Vec::new(),
             style: StyleRefinement::default(),
@@ -88,7 +90,7 @@ impl Button {
         self
     }
 
-    /// Its text, which is also its name.
+    /// Its text, which is also its name where `name` gives no other.
     pub fn label(mut self, label: impl Into<SharedString>) -> Button {
         let label = label.into();
         self.children.push(label.clone().into_any_element());
@@ -98,7 +100,7 @@ impl Button {
 
     /// Its name for a screen reader and the driver, `aria-label`.
     pub fn name(mut self, name: impl Into<SharedString>) -> Button {
-        self.label = Some(name.into());
+        self.name = Some(name.into());
         self
     }
 
@@ -243,7 +245,7 @@ impl RenderOnce for Button {
                 style
             })
             .active(move |style| style.bg(pressed).text_color(hover.1))
-            .when_some(self.label, |button, label| button.accessibility_label(label))
+            .when_some(self.name.or(self.label), |button, name| button.accessibility_label(name))
             .when_some(self.pressed, |button, pressed| button.aria_toggled(if pressed { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False }))
             .when_some(self.expanded, |button, expanded| button.aria_expanded(expanded))
             .when(!self.data.is_empty(), |button| button.child(super::known_by(self.data)))

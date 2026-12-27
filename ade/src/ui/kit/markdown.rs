@@ -61,8 +61,9 @@ impl RenderOnce for Prose {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = ElementId::Name(self.text.clone());
         let content = window.use_keyed_state(id.clone(), cx, |_, _| Content::plain(&self.text)).read(cx).clone();
-        // A dialog and a page have fonts of their own.
-        let look = Type { font: window.text_style().font(), size: px(self.size), line: px(self.line), color: self.color, even: self.even, ..Type::plain(cx) };
+        // The family of what it stands in: a dialog's is not the window's.
+        let font = Font { weight: FontWeight::NORMAL, ..window.text_style().font() };
+        let look = Type { font, size: px(self.size), line: px(self.line), color: self.color, even: self.even, ..Type::plain(cx) };
         div().id(id).min_w_0().child(flow("lines", content, look, ""))
     }
 }
