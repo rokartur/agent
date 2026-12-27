@@ -1,6 +1,16 @@
 //! The app among other apps: links that open it, what it copies and pastes, window pictures, updates
 //! (`desktop-*.ts*`, `window-snapshot*.tsx`, `snapshot-*.ts`, `update-*.ts*`, system notifications).
 
+mod alt_tap;
+mod copy;
+pub mod linked;
+mod links;
+pub mod notifications;
+pub mod prompt_link;
+pub mod snapshots;
+pub mod star;
+pub mod updates;
+
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Empty, Window};
 

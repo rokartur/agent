@@ -44,6 +44,9 @@ rust-i18n = "4.2.4"
 gpui-webview = { version = "=1.1.0", default-features = false, features = ["gpui-fast"] }
 wry = "0.58"
 percent-encoding = "2"
+url = "2"
+# Quick open: macOS stores file names decomposed.
+icu_normalizer = "2"
 # The kit derives an action with data through its schema.
 schemars = "1"
 jiff = "0.2"

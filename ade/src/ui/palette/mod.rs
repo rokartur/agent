@@ -1,5 +1,8 @@
 //! The command palette and what it searches (`palette*.ts*`, `quick-open.ts`).
 
+mod model;
+mod quick_open;
+
 use gpui_kit::{App, Window};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
