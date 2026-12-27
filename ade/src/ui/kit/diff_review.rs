@@ -708,7 +708,7 @@ impl DiffReview {
         let turned = self.tick(window, cx);
         if std::mem::take(&mut self.changed) || turned {
             let settled = self.build();
-            let keys: Vec<_> = settled.iter().map(|item| self.key(item)).collect();
+            let keys: Vec<_> = settled.iter().map(|item| self.name_of(item)).collect();
             if std::mem::take(&mut self.moves) && !self.options.bare && !look(cx).reduced_motion && pane > px(0.) {
                 self.turn(&settled, &keys, cx);
             }

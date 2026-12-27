@@ -211,6 +211,7 @@ fn marker(open: bool, size: f32, foot: f32) -> impl IntoElement {
             path.line_to(b);
             path.line_to(c);
             path.close();
+            let color = window.text_style().color;
             if let Ok(path) = path.build() {
                 window.paint_path(path, color);
             }

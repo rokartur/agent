@@ -82,7 +82,7 @@ fn runs(count: usize, chosen: impl Fn(usize) -> bool, cut: impl Fn(usize) -> boo
 
 impl DiffReview {
     /// What an entry is called as long as it stands for the same thing, whatever else changes.
-    pub(super) fn key(&self, item: &Item) -> SharedString {
+    pub(super) fn name_of(&self, item: &Item) -> SharedString {
         let id = |file: &usize| &self.files[*file].id;
         match item {
             Item::Strip(file, hunk) => format!("{}:strip-{hunk:?}", id(file)).into(),

@@ -56,7 +56,7 @@ fn fold(id: ElementId, name: String, open: bool, window: &mut Window, cx: &mut A
 
 /// The face of who wrote a comment: their picture, or their initials until there is one that can be shown.
 fn portrait(author: &Author, window: &mut Window, cx: &mut App) -> impl IntoElement {
-    let look = look(cx);
+    let (border, muted) = (look(cx).border, look(cx).surface_muted);
     let initials: String = author.name.split_whitespace().take(2).filter_map(|part| part.chars().next()).flat_map(char::to_uppercase).collect();
     let source = author.image.as_deref().and_then(image_source);
     // One that is there already shows at once, and one that was waited for fades in.
@@ -76,8 +76,8 @@ fn portrait(author: &Author, window: &mut Window, cx: &mut App) -> impl IntoElem
         .justify_center()
         .rounded_full()
         .border_1()
-        .border_color(look.border)
-        .bg(look.surface_muted);
+        .border_color(border)
+        .bg(muted);
     match source.filter(|_| loaded != Some(false)) {
         Some(source) => {
             let picture = img(source).size_full().rounded_full().object_fit(ObjectFit::Cover);

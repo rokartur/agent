@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 
-use gpui_kit::component::Icon;
+pub use gpui_kit::component::Icon;
 use gpui_kit::{AssetSource, Result, SharedString, Styled as _, px};
 
 pub struct Icons;

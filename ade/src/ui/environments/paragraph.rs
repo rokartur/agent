@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectedPart, InspectorElementId, IntoElement, LayoutId, Pixels, SharedString, Style, TextStyle, WhiteSpace, Window, point, px,
+    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectedPart, InspectorElementId, LayoutId, Pixels, SharedString, Style, TextStyle, WhiteSpace, Window, point, px,
     size,
 };
 
@@ -44,14 +44,6 @@ fn lines(text: &str, room: f32, size: f32, style: Even, width: impl Fn(Range<usi
     lines.push(start..text.len());
     even(&mut lines, &places, room, size, style, width);
     lines
-}
-
-impl IntoElement for Paragraph {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for Paragraph {
