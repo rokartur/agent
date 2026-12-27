@@ -10,6 +10,8 @@ mod chart;
 mod dialogs;
 pub mod format;
 mod limits;
+#[cfg(test)]
+mod page_tests;
 pub mod model;
 pub mod parts;
 pub mod plan;
