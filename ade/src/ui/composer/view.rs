@@ -750,7 +750,9 @@ impl Composer {
         let known = self.known(&value, cx);
         let known = if *self.around.known == known { self.around.known.clone() } else { Rc::new(known) };
         let cli = facts.state.served.then(|| self.conversation.read(cx).shown.thread.transcript.clone()).flatten();
+        let own = [(facts.state.served, "CliHistory"), (facts.state.served && facts.has("worktree"), "CliWorktree"), (self.live(cx), "CliTurn")];
         let around = Around {
+            contexts: own.into_iter().filter_map(|(is, name)| is.then_some(name)).collect(),
             rich,
             known,
             placeholder: facts.state.missing_agent.then(|| tr("Enable a provider in Settings to send a message", cx)),
