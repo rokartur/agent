@@ -369,40 +369,29 @@ mod tests {
 
     use super::*;
 
+    /// What `Intl.DateTimeFormat` said in the web interface, by CLDR 49. macOS has forms of its own for some.
     #[test]
     fn days_read_as_each_language_writes_them() {
-        let day = jiff::civil::date(2026, 12, 28);
-        let of = |tag: &str| ["EEE", "MMMd", "yMMMd", "EEEMMMd"].map(|template| written(day, template, tag));
-        assert_eq!(of("en-US"), ["Mon", "Dec 28", "Dec 28, 2026", "Mon, Dec 28"]);
-        assert_eq!(of("pl"), ["pon.", "28 gru", "28 gru 2026", "pon., 28 gru"]);
-        assert_eq!(of("de"), ["Mo", "28. Dez.", "28. Dez. 2026", "Mo., 28. Dez."]);
-        assert_eq!(of("ja"), ["月", "12月28日", "2026年12月28日", "12月28日(月)"]);
-    }
-
-    /// The Mac's own formats are what the other systems have to match, but for the comma after a weekday, which
-    /// releases of macOS put and leave out in German.
-    #[cfg(target_os = "macos")]
-    #[gpui_kit::test]
-    fn days_read_the_same_on_every_system(cx: &mut gpui_kit::TestAppContext) {
-        let mut other = Vec::new();
-        cx.update(|cx| {
-            for tag in LANGUAGES.iter().map(|(code, _)| *code).chain(["en-US", "en-GB", "pl-PL", "de-DE"]) {
-                cx.set_global(Language { chosen: tag.into(), locale: tag.into(), formats: tag.into(), catalog: Default::default() });
-                for at in 0..12 {
-                    let day = jiff::civil::date(2026, at + 1, 3 + 2 * at);
-                    let zoned = day.at(12, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
-                    for template in ["EEE", "MMMd", "yMMMd", "EEEMMMd"] {
-                        let system = date(&zoned, template, cx).replace(['\u{202f}', '\u{a0}'], " ");
-                        let ours = written(day, template, tag);
-                        let comma = |text: &str| if tag.starts_with("de") { text.replacen(',', "", 1) } else { text.into() };
-                        if comma(&ours) != comma(&system) {
-                            other.push(format!("{tag} {template}: {ours} is {system}"));
-                        }
-                    }
-                }
-            }
-        });
-        assert!(other.is_empty(), "{other:#?}");
+        for (tag, month, said) in [
+            ("en-US", 9, ["Sat", "Sep 19", "Sep 19, 2026", "Sat, Sep 19"]),
+            ("en-GB", 3, ["Sat", "7 Mar", "7 Mar 2026", "Sat 7 Mar"]),
+            ("en-GB", 9, ["Sat", "19 Sept", "19 Sept 2026", "Sat 19 Sept"]),
+            ("de", 3, ["Sa", "7. März", "7. März 2026", "Sa., 7. März"]),
+            ("de", 9, ["Sa", "19. Sept.", "19. Sept. 2026", "Sa., 19. Sept."]),
+            ("es", 9, ["sáb", "19 sept", "19 sept 2026", "sáb, 19 sept"]),
+            ("fr", 9, ["sam.", "19 sept.", "19 sept. 2026", "sam. 19 sept."]),
+            ("ja", 9, ["土", "9月19日", "2026年9月19日", "9月19日(土)"]),
+            ("ko", 9, ["토", "9월 19일", "2026년 9월 19일", "9월 19일 (토)"]),
+            ("pl", 9, ["sob.", "19 wrz", "19 wrz 2026", "sob., 19 wrz"]),
+            ("pt-BR", 9, ["sáb.", "19 de set.", "19 de set. de 2026", "sáb., 19 de set."]),
+            ("ru", 3, ["сб", "7 мар.", "7 мар. 2026 г.", "сб, 7 мар."]),
+            ("ru", 9, ["сб", "19 сент.", "19 сент. 2026 г.", "сб, 19 сент."]),
+            ("sv", 9, ["lör", "19 sep.", "19 sep. 2026", "lör 19 sep."]),
+            ("zh", 9, ["周六", "9月19日", "2026年9月19日", "9月19日周六"]),
+        ] {
+            let day = jiff::civil::date(2026, month, 1 + 2 * month);
+            assert_eq!(["EEE", "MMMd", "yMMMd", "EEEMMMd"].map(|template| written(day, template, tag)), said, "{tag}");
+        }
     }
 
     #[test]
