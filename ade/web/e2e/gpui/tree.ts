@@ -66,6 +66,8 @@ export class Node {
   /** The texts in it, joined as the page's `textContent` was, and with spaces between separate ones. */
   get texts(): string[] {
     if (this.raw.text !== undefined) return [this.raw.text];
+    // An editor draws its lines itself: its text is its value, as the page's was its content.
+    if (this.raw.role === "MultilineTextInput") return [this.raw.value ?? ""];
     return this.children.flatMap((child) => child.texts);
   }
 
@@ -143,6 +145,10 @@ export class Node {
         return text(raw.id);
       case "role":
         return this.role || null;
+      case "aria-multiline":
+        return raw.role === "MultilineTextInput" ? "true" : null;
+      case "contenteditable":
+        return this.role === "textbox" && !raw.readonly ? "true" : null;
       case "aria-label":
       case "title":
         return text(raw.label);
