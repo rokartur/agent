@@ -12,7 +12,7 @@ use super::attachments::Attachment;
 use super::chips::prompt_text;
 use super::mentions::Known;
 use crate::i18n::{tr, tr_with};
-use crate::look::{duration, fade, look, radius, text};
+use crate::look::{fade, look, radius, text};
 use crate::ui::desktop::capture::{Mode, record_title};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
@@ -302,7 +302,6 @@ pub fn drop_zone(session: &str, cx: &App) -> AnyElement {
         .justify_center()
         .bg(fade(look.background, 0.8))
         .opacity(0.)
-        .transition_opacity(duration::STANDARD)
         .drag_over::<ExternalPaths>(|style, _, _, _| style.opacity(1.))
         .on_drop(move |dropped: &ExternalPaths, window, cx| super::attach(&id, dropped.paths().to_vec(), window, cx))
         .child(card)

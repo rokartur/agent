@@ -234,7 +234,7 @@ impl Settings {
         let focus = self.first(cx).unwrap_or_else(|| self.body.clone());
         focus.focus(window, cx);
         if self.naming.is_some() {
-            self.name.update(cx, |name, cx| name.select_all(&field::SelectAll, window, cx));
+            self.name.update(cx, |name, cx| name.select_all(window, cx));
         }
     }
 
@@ -691,7 +691,7 @@ impl Render for Settings {
                     self.summary(window, cx).into_any_element()
                 } else {
                     let draw = cx.processor(move |this: &mut Settings, at: usize, _, cx| this.draw(at, busy, cx));
-                    let rows = self.rows.draw("rows", "Settings", 0., high * 0.42, inner(WIDTH, window), draw).flex_shrink().h(high * 0.42).when(self.shown.is_empty(), |rows| rows.child("No matches."));
+                    let rows = self.rows.draw("rows", "Settings", 0., high * 0.42, inner(WIDTH, window), draw).flex_shrink(1.).h(high * 0.42).when(self.shown.is_empty(), |rows| rows.child("No matches."));
                     let help: Option<SharedString> = if self.list.is_some() {
                         Some("Shift + ↑ / ↓ to move · Tab to switch lists".into())
                     } else if editing {

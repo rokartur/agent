@@ -59,7 +59,8 @@ pub(super) fn rows(place: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyE
         None => None,
     }
     .or_else(|| super::view(None, cx).data(cx).cloned());
-    let enter_sends = view.and_then(|view| view.pages.iter().flat_map(|page| &page.fields).find(|field| field.path == ["enter_sends"]).map(|field| field.value.clone())).is_none_or(|value| value != false);
+    let enter_sends =
+        view.and_then(|view| view.pages.iter().flat_map(|page| &page.fields).find(|field| field.path == ["enter_sends"]).map(|field| field.value.clone())).is_none_or(|value| value != false);
     let mut body = vec![
         Section::new(tr("Composer", cx)).id("composer").child(Group::new().children(composer(enter_sends, window, cx))).into_any_element(),
         Section::new(tr("Follow-ups", cx)).id("follow-ups").child(Group::new().child(follow_ups(enter_sends, cx))).into_any_element(),
@@ -116,11 +117,8 @@ fn composer(enter_sends: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElem
     let chosen = prefs::get(cx).send_shortcut;
     let title = tr("Send shortcut", cx);
     let with = |source: &str| tr_with(source, &[("modifier", &MODIFIER)], cx);
-    let options = vec![
-        (SendShortcut::Enter, "Enter".into()),
-        (SendShortcut::ModEnterMultiline, with("{modifier} + Enter for multiline prompts")),
-        (SendShortcut::ModEnter, with("{modifier} + Enter always")),
-    ];
+    let options =
+        vec![(SendShortcut::Enter, "Enter".into()), (SendShortcut::ModEnterMultiline, with("{modifier} + Enter for multiline prompts")), (SendShortcut::ModEnter, with("{modifier} + Enter always"))];
     let choice = select(title.clone(), shortcut(chosen, enter_sends), options, false, |value, cx| prefs::change(cx, |prefs| prefs.send_shortcut = Some(value)));
     let row = Row::new(title).id("send-shortcut").description(tr("Choose when Enter sends a prompt or inserts a new line.", cx)).control(choice);
     let row = if chosen.is_some() { row.reset(tr("Reset send shortcut to default", cx), |_, cx| prefs::change(cx, |prefs| prefs.send_shortcut = None)) } else { row };
@@ -131,11 +129,9 @@ fn composer(enter_sends: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElem
 fn follow_ups(enter_sends: bool, cx: &mut App) -> AnyElement {
     let now = prefs::get(cx).clone();
     let alternate = match shortcut(now.send_shortcut, enter_sends) {
-        SendShortcut::ModEnterMultiline => tr_with(
-            "Press {modifier} + Enter for single-line prompts or {modifier} + Shift + Enter for multiline prompts to do the opposite for one message.",
-            &[("modifier", &MODIFIER)],
-            cx,
-        ),
+        SendShortcut::ModEnterMultiline => {
+            tr_with("Press {modifier} + Enter for single-line prompts or {modifier} + Shift + Enter for multiline prompts to do the opposite for one message.", &[("modifier", &MODIFIER)], cx)
+        }
         shortcut => {
             let keys = format!("{MODIFIER}{}", if shortcut == SendShortcut::Enter { " + Enter" } else { " + Shift + Enter" });
             tr_with("Press {keys} to do the opposite for one message.", &[("keys", &keys)], cx)
@@ -176,6 +172,9 @@ mod tests {
 
     #[test]
     fn enter_follows_the_project_until_the_device_chooses() {
-        assert_eq!([shortcut(None, true), shortcut(None, false), shortcut(Some(SendShortcut::ModEnterMultiline), true)], [SendShortcut::Enter, SendShortcut::ModEnter, SendShortcut::ModEnterMultiline]);
+        assert_eq!(
+            [shortcut(None, true), shortcut(None, false), shortcut(Some(SendShortcut::ModEnterMultiline), true)],
+            [SendShortcut::Enter, SendShortcut::ModEnter, SendShortcut::ModEnterMultiline]
+        );
     }
 }

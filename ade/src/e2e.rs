@@ -4,6 +4,7 @@
 
 mod commands;
 mod input;
+pub mod voice;
 
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -15,7 +16,7 @@ use ade_host::shell::{Channel, task};
 use gpui_kit::driver::Session;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Keystroke, Modifiers, ModifiersChangedEvent, PinchEvent, PlatformInput, TouchPhase, Window, point, px};
+use gpui_kit::{AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, PinchEvent, PlatformInput, TouchPhase, Window, point, px};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -197,6 +198,8 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             window.blur(cx);
             Value::Null
         })),
+        Some("heard") => reply(Ok(json!(HEARD.lock().unwrap().get(request["channel"].as_str().unwrap_or_default())))),
+        Some("voice") => reply(Ok(voice::run(&request))),
         Some("media") => {
             // What the system asks for, as `emulateMedia` of a page said it: what is left out stays.
             let mut system = cx.try_global::<look::Emulated>().copied().unwrap_or_default();
@@ -215,7 +218,41 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             if let Some(text) = request["text"].as_str() {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
             }
+            if let Some(path) = request["image"].as_str() {
+                match std::fs::read(path) {
+                    Ok(bytes) => cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, bytes))),
+                    Err(error) => return reply(Err(error.to_string())),
+                }
+            }
+            if let Some(path) = request["file"].as_str() {
+                copy_file(path);
+            }
             reply(Ok(json!(cx.read_from_clipboard().and_then(|item| item.text()))));
+        }
+        // What was read aloud, unheard; `hangs` has the output hang, or go on.
+        Some("sounds") => {
+            if let Some(hangs) = request["hangs"].as_bool() {
+                crate::ui::voice::sound::heard::hang(hangs);
+            }
+            reply(Ok(crate::ui::voice::sound::heard::all()));
+        }
+        // The size of a copied picture, as the head of a PNG has it.
+        Some("picture") => {
+            let entries = cx.read_from_clipboard().map(ClipboardItem::into_entries);
+            let bytes = entries.into_iter().flatten().find_map(|entry| match entry {
+                gpui_kit::ClipboardEntry::Image(image) => image.bytes.get(16..24).map(<[u8]>::to_vec),
+                _ => None,
+            });
+            let side = |bytes: &[u8]| bytes.iter().fold(0_u32, |side, byte| side << 8 | u32::from(*byte));
+            reply(Ok(json!(bytes.map(|bytes| [side(&bytes[..4]), side(&bytes[4..])]))));
+        }
+        // The text that is selected in the window.
+        Some("selected") => reply(in_window(&label, cx, |window, cx| json!(gpui_kit::base::TextSelection::selected_text(window, cx)))),
+        // What the Dock shows on the app's icon.
+        #[cfg(target_os = "macos")]
+        Some("badge") => {
+            let app = objc2_app_kit::NSApplication::sharedApplication(objc2_foundation::MainThreadMarker::new().expect("gpui runs on the main thread"));
+            reply(Ok(json!(app.dockTile().badgeLabel().and_then(|label| label.to_string().parse::<u32>().ok()).unwrap_or(0))));
         }
         // The next chooser of files answers with these.
         Some("choose") => reply(arg(&request, "paths").map(|paths| {
@@ -231,6 +268,15 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             }
             reply(Ok(json!(crate::storage::get(key, cx))));
         }
+        // A page read again: the view starts anew from what is stored, and asks for everything again.
+        Some("reload") => reply(in_window(&label, cx, |window, cx| {
+            window.replace_root(cx, |window, cx| {
+                let workspace = cx.new(|cx| crate::ui::workspace::Workspace::new(window, cx));
+                gpui_kit::component::Root::new(workspace, window, cx)
+            });
+            cx.defer(|cx| crate::query::invalidate("", cx));
+            Value::Null
+        })),
         // As the close button of its title bar.
         Some("stored") => reply(Ok(json!(crate::storage::all(cx)))),
         Some("page") => {
@@ -425,3 +471,28 @@ fn arg<T: DeserializeOwned>(args: &Value, name: &str) -> Result<T, String> {
 fn answer<T: Serialize>(value: T) -> Result<Value, String> {
     serde_json::to_value(value).map_err(|error| error.to_string())
 }
+
+/// What came through each channel a test opened, under the name the test gave it.
+static HEARD: std::sync::Mutex<std::collections::BTreeMap<String, Vec<Value>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn heard<T: Serialize + 'static>(args: &Value) -> Channel<T> {
+    let name = args["channel"].as_str().unwrap_or_default().to_string();
+    Channel::new(move |event| {
+        HEARD.lock().unwrap().entry(name.clone()).or_default().extend(serde_json::to_value(event));
+        true
+    })
+}
+
+/// Puts a file on the clipboard as Finder copies it: the engine only reads such an entry.
+#[cfg(target_os = "macos")]
+fn copy_file(path: &str) {
+    use objc2::runtime::ProtocolObject;
+    use objc2_app_kit::NSPasteboard;
+    use objc2_foundation::{NSArray, NSString, NSURL};
+    let clipboard = NSPasteboard::generalPasteboard();
+    clipboard.clearContents();
+    clipboard.writeObjects(&NSArray::from_retained_slice(&[ProtocolObject::from_retained(NSURL::fileURLWithPath(&NSString::from_str(path)))]));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn copy_file(_: &str) {}

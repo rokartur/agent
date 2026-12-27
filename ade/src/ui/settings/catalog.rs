@@ -257,26 +257,50 @@ pub const BUILT_IN: &[Fixed] = &[
 pub const OWN: &[Fixed] = &[
     section("diagnostics", "Diagnostics", More, "wrench").device().aliases(&["maintenance"]).rows(&[
         row("agent-feedback", "Agent feedback", &["report bug problem agent team send feedback agents tools automatic when i ask"]),
-        row("view-diagnostics", "Diagnostics", &["logs traces processes resource history failures spans cpu memory", "Live Processes", "Latest Failures", "Most Common Failures", "Slowest Spans", "Top Span Names", "Resource monitor", "Host & collection", "Resource timeline", "Live process tree", "Instrumented application I/O"]),
+        row(
+            "view-diagnostics",
+            "Diagnostics",
+            &[
+                "logs traces processes resource history failures spans cpu memory",
+                "Live Processes",
+                "Latest Failures",
+                "Most Common Failures",
+                "Slowest Spans",
+                "Top Span Names",
+                "Resource monitor",
+                "Host & collection",
+                "Resource timeline",
+                "Live process tree",
+                "Instrumented application I/O",
+            ],
+        ),
         row("triage", "Triage", &["log version policy troubleshooting support"]),
         row("doctor-database", "Database", &["doctor store index sessions transcripts copies storage disk size check"]),
         row("doctor-repairs", "Repairs", &["doctor repair fix reclaim index space restrict permissions restore sessions delete copies"]),
         row("doctor-accounts", "Accounts", &["doctor check accounts providers login agent cli"]),
     ]),
-    section("diagnostics-details", "Processes and traces", More, "activity").device().parent("diagnostics").fill().rows(&[
-        row("telemetry-export", "OpenTelemetry export", &["OTel OTLP telemetry export endpoints logs traces metrics Grafana"]),
-    ]),
+    section("diagnostics-details", "Processes and traces", More, "activity").device().parent("diagnostics").fill().rows(&[row(
+        "telemetry-export",
+        "OpenTelemetry export",
+        &["OTel OTLP telemetry export endpoints logs traces metrics Grafana"],
+    )]),
     section("background", "Background activity", More, "activity").device().after("diagnostics").rows(&[
-        row("background-activity", "Background activity", &["balanced performance battery saver advanced git fetch provider health refresh host power monitor idle policy", "custom profile pause locked low power battery interval"]),
+        row(
+            "background-activity",
+            "Background activity",
+            &["balanced performance battery saver advanced git fetch provider health refresh host power monitor idle policy", "custom profile pause locked low power battery interval"],
+        ),
         row("git-fetch-interval", "Git fetch interval", &["automatic remote branch refresh background credentials security keys seconds off"]).at("background-activity"),
         row("keep-awake-while-agents-work", "Keep awake while agents work", &["caffeinate sleep prevent stay awake power laptop lid inhibit"]),
         row("continue-threads-after-server-update", "Continue threads after restarts", &["resume running active interrupted work restart reboot machine crash desktop update automatically"]),
         row("keep-working-without-the-window", "Keep working after the window closes", &["background hide close window bots routines scheduled tasks tray"]),
         row("start-agent-at-login", "Start Agent at login", &["autostart launch startup boot login item background"]),
     ]),
-    section("keybindings", "Keybindings", Preferences, "keyboard").device().after("notifications").aliases(&["shortcuts", "Shortcuts", "keyboard-shortcuts", "Keyboard shortcuts", "keys"]).rows(&[
-        row("keybindings", "Keybindings", &["keyboard shortcuts hotkeys commands bindings json"]),
-    ]),
+    section("keybindings", "Keybindings", Preferences, "keyboard")
+        .device()
+        .after("notifications")
+        .aliases(&["shortcuts", "Shortcuts", "keyboard-shortcuts", "Keyboard shortcuts", "keys"])
+        .rows(&[row("keybindings", "Keybindings", &["keyboard shortcuts hotkeys commands bindings json"])]),
     section("browser", "Browser", Agents, "globe").after("threads").generated("Browser").rows(&[
         row("browser-profiles", "Browser profiles", &["Browsing"]),
         row("browser-floating-preview", "Floating browser preview", &["Picture-in-Picture agent pages"]),
@@ -300,7 +324,7 @@ pub const SNAPSHOTS: Fixed = section("snap-shot", "SnapShots", Preferences, "cam
     row("snap-shot-animations", "Animate snapshots", &["snapShotAnimations"]),
 ]);
 
-pub const SECRETS: Fixed = section("secrets", "Secrets", Agents, "key-round").device().after("providers").rows(&[
-    row("secret-providers", "Secret providers", &["1Password", "op://", "Service Account", "Connect"]),
-    row("secret-providers-add", "Add secret provider", &["1Password CLI"]),
-]);
+pub const SECRETS: Fixed = section("secrets", "Secrets", Agents, "key-round")
+    .device()
+    .after("providers")
+    .rows(&[row("secret-providers", "Secret providers", &["1Password", "op://", "Service Account", "Connect"]), row("secret-providers-add", "Add secret provider", &["1Password CLI"])]);

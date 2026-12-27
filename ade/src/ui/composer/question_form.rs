@@ -833,7 +833,7 @@ impl QuestionForm {
                 let summary = question.summary(&self.draft(question, cx));
                 let said: Vec<String> = Some(summary).filter(|summary| !summary.is_empty()).into_iter().chain(self.answers.read(cx).files_of(at).map(|file| file.sized.name.clone())).collect();
                 let said = if said.is_empty() { "Not answered".to_string() } else { said.join(", ") };
-                div().child(text(div(), 400, 12., 16.).text_color(secondary).child(question.header.clone())).child(text(div(), 400, 14., 20.).text_color(body).child(said))
+                div().child(text(div(), 400, 12., 16.).text_color(secondary).child(question.header.clone())).child(text(div(), 400, 14., 20.).data("tag", "dd").text_color(body).child(said))
             });
             let list: Vec<_> = list.collect();
             rows.push(div().flex().flex_col().gap(px(6.)).mt(px(6.)).mb(px(6.)).children(list).into_any_element());

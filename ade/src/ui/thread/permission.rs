@@ -235,7 +235,7 @@ impl PermissionCard {
                     .label(label)
                     .disabled(self.busy)
                     .track_focus(&self.rows[at])
-                    .flex_grow()
+                    .flex_grow(1.)
                     .min_h(px(28.))
                     .rounded(px(10.))
                     .border_1()

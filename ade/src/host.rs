@@ -440,7 +440,7 @@ fn runs(cx: &App) -> bool {
 }
 
 /// The app ends now, whatever is open or not saved.
-fn end(cx: &mut App) {
+pub fn end(cx: &mut App) {
     let shell = cx.global::<Shared>().0.clone();
     shell.update(cx, |shell, _| shell.leaving = true);
     ade_host::window::exiting();

@@ -5,9 +5,11 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Window};
 
+pub use conversation::conversation;
 pub use details::Details;
 pub use session::{Overview, Thread, none_active};
 pub use subagents::Subagents;
+pub use transcript::Transcript;
 
 mod agents;
 pub mod calls;
@@ -73,7 +75,7 @@ pub fn archived(id: &str, records: std::rc::Rc<ade_host::thread::Transcript>, wi
     let shown = window.use_keyed_state(key, cx, |window, cx| {
         let conversation = conversation::stored(id, &records, cx);
         let mut transcript = transcript::Transcript::new(conversation, window, cx);
-        (transcript.tool_calls, transcript.on_link) = (records.tool_calls, std::rc::Rc::new(|_, _, _, _| {}));
+        (transcript.tool_calls, transcript.on_link) = (records.tool_calls, std::rc::Rc::new(|_: &str, _: bool, _: &mut Window, _: &mut App| {}));
         transcript.sync(cx);
         transcript
     });

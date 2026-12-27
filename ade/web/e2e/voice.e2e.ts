@@ -2,13 +2,15 @@
 // CMD-20, SET-14 and SET-15; VO-09; RA-01…RA-06). Everything is made up. The engine is the fake of
 // ADE_FAKE_DICTATION; the models are a few bytes in the test's own home; "curl" is a shell script in the folder of
 // ADE_MEDIA_TOOLS that writes down what it was asked and fetches nothing (under the fake the app runs no other curl,
-// so no test reaches the network); the voice that reads aloud is an object in the page that makes no sound. `/voice`
+// so no test reaches the network); the voice that reads aloud is `src/e2e/voice.rs`, which makes no sound. `/voice`
 // is voice-command.e2e.ts, the mic button dictation.e2e.ts, `/voice settings` voice-settings.e2e.ts.
 import { createHash } from "node:crypto";
 import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, invoke, newHome, seedIndex, seedSession, test } from "./app";
+import type { Page as Native } from "./gpui/page";
+import { wordIn } from "./reading";
 import { addMenu, attached, fakeTools, removeFakeTools, storedBlobs } from "./media-fixtures";
 
 test.afterEach(removeFakeTools);
@@ -532,89 +534,20 @@ const REPLY = [
 const SPOKEN = "Result\n\nThe build passes now.\n\nRun it again tomorrow.";
 const CODE_ONLY = "```sh\ncargo build\n```";
 
-type Said = { text: string; rate: number };
-type FakeVoice = {
-  spoken: Said[];
-  paused: boolean;
-  cancels: number;
-  word(index: number, length: number): void;
-  end(): void;
-};
+type Said = { text: string; rate: number; voice: string | null };
+const voiceOp = (page: Page, request: Record<string, unknown> = {}) =>
+  (page as unknown as Native).request<{ spoken: Said[]; paused: boolean; cancels: number }>("voice", request);
 
-/** Replaces the window's synthesizer with one that makes no sound: it notes what it is asked to say, and a test tells
+/** Puts a voice that makes no sound in the place of the system's: it notes what it is asked to say, and a test tells
  * it when a word is reached and when the utterance ends. Installed before anything is read. */
-async function installFakeVoice(page: Page) {
-  await page.evaluate(() => {
-    type Utterance = {
-      text: string;
-      rate: number;
-      onstart?: () => void;
-      onboundary?: (event: { name: string; charIndex: number; charLength: number }) => void;
-      onend?: () => void;
-    };
-    let current: Utterance | null = null;
-    const fake = {
-      spoken: [] as { text: string; rate: number }[],
-      paused: false,
-      cancels: 0,
-      word(index: number, length: number) {
-        current?.onboundary?.({ name: "word", charIndex: index, charLength: length });
-      },
-      end() {
-        const ended = current;
-        current = null;
-        ended?.onend?.();
-      },
-    };
-    Object.defineProperty(window, "SpeechSynthesisUtterance", {
-      configurable: true,
-      value: class {
-        rate = 1;
-        text: string;
-        constructor(text: string) {
-          this.text = text;
-        }
-      },
-    });
-    Object.defineProperty(window, "speechSynthesis", {
-      configurable: true,
-      value: {
-        speak(utterance: Utterance) {
-          current = utterance;
-          fake.spoken.push({ text: utterance.text, rate: utterance.rate });
-          queueMicrotask(() => utterance.onstart?.());
-        },
-        cancel() {
-          fake.cancels += 1;
-          current = null;
-        },
-        pause() {
-          fake.paused = true;
-        },
-        resume() {
-          fake.paused = false;
-        },
-      },
-    });
-    Object.assign(window, { __fakeVoice: fake });
-  });
-}
-
+const installFakeVoice = (page: Page) => voiceOp(page, { does: "install" });
 /** What the fake voice was asked so far. */
-const voiceOf = (page: Page) =>
-  page.evaluate(() => {
-    const fake = (window as unknown as { __fakeVoice: FakeVoice }).__fakeVoice;
-    return { spoken: fake.spoken, paused: fake.paused, cancels: fake.cancels };
-  });
+const voiceOf = (page: Page) => voiceOp(page);
 /** The fake voice reaches the word at `index` of what it says. */
 const reachWord = (page: Page, index: number, length: number) =>
-  page.evaluate(([at, size]) => (window as unknown as { __fakeVoice: FakeVoice }).__fakeVoice.word(at, size), [
-    index,
-    length,
-  ] as const);
+  voiceOp(page, { does: "word", at: index, length });
 /** The fake voice reaches the end of what it says. */
-const endVoice = (page: Page) =>
-  page.evaluate(() => (window as unknown as { __fakeVoice: FakeVoice }).__fakeVoice.end());
+const endVoice = (page: Page) => voiceOp(page, { does: "end" });
 
 test("a reply is read aloud without its code, with pause, speed and stop in the bar above the composer", async ({
   launch,
@@ -637,7 +570,7 @@ test("a reply is read aloud without its code, with pause, speed and stop in the 
   await installFakeVoice(page);
   const bar = page.getByRole("toolbar", { name: "Read aloud" });
   const reply = replies.first();
-  const said = async () => (await voiceOf(page)).spoken;
+  const said = async () => (await voiceOf(page)).spoken.map(({ text, rate }) => ({ text, rate }));
 
   // A reply that is code alone has nothing to say while code is skipped: no voice starts and the row says why.
   await replies.last().hover();
@@ -728,31 +661,28 @@ test("VOX-09: seek in the spoken reply, stop following on user scroll, return to
     const back = bar.getByRole("button", { name: "Return to word" });
     const first = reply.getByText(lines[0], { exact: true });
     const last = reply.getByText(lines.at(-1)!, { exact: true });
-    const current = () => page.evaluate(() => Array.from(CSS.highlights.get("read-aloud") ?? [], (r) => r.toString()));
+    const marked = page.locator('[data-highlight="read-aloud"]');
+    const current = () =>
+      marked.evaluateAll((words) => words.map((word) => word.getAttribute("data-said")));
     await last.scrollIntoViewIfNeeded();
     await last.hover();
     await reply.getByRole("button", { name: "Read aloud" }).click();
     await expect(first).toBeInViewport();
     await reachWord(page, 10, 1);
     await expect.poll(current).toEqual(["0"]);
-    const point = await first.evaluate((p) => {
-      const r = document.createRange(),
-        t = p.firstChild!;
-      r.setStart(t, 12);
-      r.setEnd(t, 20);
-      const rect = r.getBoundingClientRect();
-      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-    });
+    const point = await wordIn(first, "contains");
     await page.mouse.click(point.x, point.y);
     await expect.poll(async () => (await voiceOf(page)).spoken.at(-1)?.text).toMatch(/^contains several words/);
     await page.mouse.wheel(0, 1200);
     await expect(back).toBeVisible();
     await expect(first).not.toBeInViewport();
     await reachWord(page, 9, 7);
-    await expect.poll(current).toEqual(["several"]);
+    // The reply is not drawn up there: the bar says the word, and it is marked once the reply is back at it.
+    await expect(bar.locator("span.truncate")).toHaveText("several");
     await expect(first).not.toBeInViewport();
     await back.click();
     await expect(first).toBeInViewport();
+    await expect.poll(current).toEqual(["several"]);
     await expect(back).toHaveCount(0);
     const { cancels } = await voiceOf(page);
     await reply.getByRole("link", { name: "Switch sessions" }).click();
@@ -780,13 +710,8 @@ test("VOX-09: Read from here omits fenced code and starts with the selected word
   try {
     await installFakeVoice(page);
     const reply = page.getByTestId("chat").locator('[data-row="text"]');
-    await reply.getByText("The build passes now.").evaluate((p) => {
-      const range = document.createRange();
-      range.setStart(p.firstChild!, 4);
-      range.setEnd(p.firstChild!, 9);
-      getSelection()!.removeAllRanges();
-      getSelection()!.addRange(range);
-    });
+    const place = await wordIn(reply.getByText("The build passes now."), "build");
+    await page.mouse.dblclick(place.x, place.y);
     await page.getByRole("button", { name: "Read from here" }).click();
     await expect
       .poll(async () => (await voiceOf(page)).spoken.at(-1)?.text)
@@ -1388,20 +1313,7 @@ test("VOX-10/11: local system voice selection and non-Latin words without native
   try {
     await expect(page.getByTestId("chat").locator('[data-row="text"]')).toHaveCount(1);
     await installFakeVoice(page);
-    await page.evaluate(() => {
-      const synth = window.speechSynthesis;
-      Object.assign(synth, {
-        getVoices: () => [
-          { name: "Online", lang: "en", voiceURI: "online", localService: false },
-          { name: "Fixture", lang: "ar", voiceURI: "device-1", localService: true },
-        ],
-      });
-      const speak = synth.speak.bind(synth);
-      synth.speak = (utterance) => {
-        document.body.dataset.voice = utterance.voice?.voiceURI;
-        speak(utterance);
-      };
-    });
+    await voiceOp(page, { voices: [["device-1", "Fixture", "ar"]] });
     const settings = await openVoicePage(page);
     const voice = settings.getByRole("combobox", { name: "System voice" });
     await voice.click();
@@ -1412,16 +1324,14 @@ test("VOX-10/11: local system voice selection and non-Latin words without native
     const reply = page.getByTestId("chat").locator('[data-row="text"]');
     await reply.hover();
     await reply.getByRole("button", { name: "Read aloud" }).click();
-    await expect(page.locator("body")).toHaveAttribute("data-voice", "device-1");
+    await expect.poll(async () => (await voiceOf(page)).spoken.at(-1)?.voice).toBe("device-1");
     const caption = page.getByRole("toolbar", { name: "Read aloud" }).locator("span.truncate");
     await expect(caption).toHaveText("بكم");
     await reachWord(page, 0, 5);
     await expect(caption).toHaveText("مرحبا");
     await reply.hover();
     await reply.getByRole("button", { name: "Stop reading", exact: true }).click();
-    await page.evaluate(() => {
-      window.speechSynthesis.getVoices = () => [];
-    });
+    await voiceOp(page, { voices: [] });
     await openVoicePage(page);
     await expect(voice).toContainText("Voice unavailable");
     await expect(

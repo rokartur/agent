@@ -552,7 +552,8 @@ impl Render for Details {
             let single = group_of(run[0]).is_none();
             let blocks: Vec<_> = run.into_iter().map(|item| (item, self.draw(item, &info, &chosen, &visible, window, cx))).collect();
             let shows = blocks.iter().any(|(item, content)| content.is_some() && !self.empty.contains(item));
-            let divided = shows && !std::mem::replace(&mut nothing, nothing && !shows);
+            let divided = shows && !nothing;
+            nothing &= !shows;
             let blocks: Vec<_> = blocks
                 .into_iter()
                 .map(|(item, content)| {

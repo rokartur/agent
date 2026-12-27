@@ -109,7 +109,14 @@ impl Page<'_> {
             .map(|pattern| {
                 let says = tr_with("Remove {pattern} from {list}", &[("pattern", &pattern), ("list", &title)], cx);
                 let taken = pattern.clone();
-                removable(pattern, tr("Remove", cx), says, self.blocked(field), move |_, cx| save(PART, RoutingEdit::Exclusion { key: field.into(), pattern: taken.clone(), remove: true }, |_| {}, cx).detach(), cx)
+                removable(
+                    pattern,
+                    tr("Remove", cx),
+                    says,
+                    self.blocked(field),
+                    move |_, cx| save(PART, RoutingEdit::Exclusion { key: field.into(), pattern: taken.clone(), remove: true }, |_| {}, cx).detach(),
+                    cx,
+                )
             })
             .collect();
         Row::new(title).description(tr("Add one absolute or project-relative glob at a time. Imports are included.", cx)).child(form).children(rows).into_any_element()

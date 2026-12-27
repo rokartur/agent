@@ -84,9 +84,8 @@ pub(super) fn restore_defaults(window: &mut Window, cx: &mut App) -> AnyElement 
     let (over, strong, muted) = (look(cx).surface_muted, look(cx).foreground, look(cx).text_muted);
     let names = changed.iter().map(|name| tr(name, cx).to_string()).collect::<Vec<_>>().join(", ");
     let words = tr_with("This will reset: {settings}.", &[("settings", &names)], cx);
-    let trigger = move |label: SharedString, button: gpui_kit::base::Button| {
-        text(button, 500, 12., 16.).h(px(28.)).gap(px(6.)).px(px(8.)).text_color(muted).child(icon("rotate-ccw", 14.)).child(label)
-    };
+    let trigger =
+        move |label: SharedString, button: gpui_kit::base::Button| text(button, 500, 12., 16.).h(px(28.)).gap(px(6.)).px(px(8.)).text_color(muted).child(icon("rotate-ccw", 14.)).child(label);
     if changed.is_empty() {
         return trigger(label.clone(), press("restore", label, radius::MD, 1., window, cx)).disabled(true).opacity(0.5).into_any_element();
     }
@@ -108,20 +107,14 @@ pub(super) fn restore_defaults(window: &mut Window, cx: &mut App) -> AnyElement 
                 .gap(px(8.))
                 .child(text(div(), 500, 14., 20.).child(tr("Restore default settings?", cx)))
                 .child(text(div(), 400, 12., 16.).text_color(look(cx).text_muted).child(words))
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap(px(8.))
-                        .pt(px(4.))
-                        .child(Button::new("cancel").variant(Variant::Ghost).size_of(Size::Sm).label(tr("Cancel", cx)).on_click(close))
-                        .child(Button::new("restore all").size_of(Size::Sm).label(tr("Restore defaults", cx)).on_click(move |event, window, cx| {
-                            done(event, window, cx);
-                            prefs::change(cx, prefs::restore);
-                            storage::remove(super::chat::OPEN_TARGET_KEY, cx);
-                            super::sidebar::restore(cx);
-                        })),
-                )
+                .child(div().flex().justify_end().gap(px(8.)).pt(px(4.)).child(Button::new("cancel").variant(Variant::Ghost).size_of(Size::Sm).label(tr("Cancel", cx)).on_click(close)).child(
+                    Button::new("restore all").size_of(Size::Sm).label(tr("Restore defaults", cx)).on_click(move |event, window, cx| {
+                        done(event, window, cx);
+                        prefs::change(cx, prefs::restore);
+                        storage::remove(super::chat::OPEN_TARGET_KEY, cx);
+                        super::sidebar::restore(cx);
+                    }),
+                ))
         })
         .into_any_element()
 }

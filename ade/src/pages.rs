@@ -227,7 +227,7 @@ pub fn list(cx: &App) -> Vec<serde_json::Value> {
         .map(|(label, page)| {
             let view = page.view.read(cx);
             #[cfg(target_os = "macos")]
-            let (process, inspected, zoom) = webkit::Native::facts(&*page.engine);
+            let (process, inspected, zoom) = page.engine.facts();
             #[cfg(not(target_os = "macos"))]
             let (process, inspected, zoom) = (0, false, page.zoom * page.metrics.map_or(1., |metrics| metrics.scale));
             serde_json::json!({

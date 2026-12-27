@@ -779,6 +779,11 @@ export class Page extends Queries {
     return this.request<string | null>("clipboard", { text });
   }
 
+  /** Copies a file as the system's file manager does, or the picture in it. */
+  copyFile(path: string, as: "file" | "image" = "file") {
+    return this.request("clipboard", { [as]: path });
+  }
+
   async show(route: string) {
     await this.request("page", { page: route });
   }
@@ -840,6 +845,11 @@ export class Page extends Queries {
   }
 
   async bringToFront() {}
+
+  /** The main window's view starts anew, from what the app stored. */
+  async reload() {
+    await this.request("reload");
+  }
 
   isClosed() {
     return this.app.ended;

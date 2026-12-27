@@ -352,7 +352,7 @@ impl Setup {
             let command = command.await;
             let _ = cx.update(|window, cx| match command {
                 Ok(command) => {
-                    let closed = move |window: &mut Window, cx: &mut gpui_kit::App| {
+                    let closed = move |_: bool, window: &mut Window, cx: &mut gpui_kit::App| {
                         let id = id.clone();
                         let _ = this.update(cx, |_, cx| cx.spawn_in(window, async move |this, cx| refresh(&this, &id, cx).await).detach());
                     };

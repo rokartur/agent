@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeTools, removeFakeTools } from "./media-fixtures";
+import { LINE, chosen, copies, selected, wheelLines } from "./reading";
 import { chat, dialog, input, openSource, replies, submit } from "./serve-command-fixture";
 import { expect, test, type Shared } from "./serve-fixture";
 
@@ -28,26 +29,15 @@ async function longReply(shared: Shared) {
 
 test("MOUSE-01: wheel lines, jump, word, paragraph, edge drag and copy on release", async ({ shared }) => {
   const { page, log, offset, remaining, field } = await longReply(shared);
-  const lineCount = await log.evaluate((e) => {
-    const start = e.scrollTop;
-    e.dispatchEvent(new WheelEvent("wheel", { deltaY: -1, deltaMode: 1, bubbles: true, cancelable: true }));
-    return (start - e.scrollTop) / parseFloat(getComputedStyle(e).lineHeight);
-  });
-  expect(Math.abs(lineCount - 6)).toBeLessThan(0.1);
+  const start = await offset();
+  await wheelLines(log, -1);
+  await expect.poll(async () => Math.abs((start - (await offset())) / LINE - 6)).toBeLessThan(0.1);
   await page.getByRole("button", { name: "Scroll to bottom" }).click();
   await expect.poll(remaining).toBeLessThan(2);
   await log.press("Home");
   await expect.poll(offset).toBe(0);
-  await page.evaluate(() => {
-    Object.defineProperty(navigator.clipboard, "writeText", {
-      configurable: true,
-      value: async (text: string) => {
-        document.documentElement.dataset.lastCopied = text;
-      },
-    });
-  });
-  const copied = () => page.evaluate(() => document.documentElement.dataset.lastCopied?.trim() ?? "");
-  const selected = () => page.evaluate(() => document.getSelection()?.toString().trim() ?? "");
+  const copied = await copies(page);
+  const selected = () => chosen(page);
   const first = log.getByText("Apricot harvest number 0.", { exact: true });
   await first.dblclick({ position: { x: 4, y: 7 } });
   await expect.poll(selected).toBe("Apricot");
@@ -113,7 +103,7 @@ test("NAV-03: thread keys scroll only the focused transcript, preserving the edi
   await log.press("End");
   await expect.poll(remaining).toBeLessThan(2);
   await field.fill("one\ntwo\nthree");
-  const caret = () => field.evaluate((node: HTMLTextAreaElement) => node.selectionStart);
+  const caret = () => selected(field).then(([from]) => from);
   await field.press("Home");
   await expect.poll(caret).toBe(8);
   await field.press("ArrowUp");

@@ -285,7 +285,7 @@ pub fn customize(items: &Entity<Items>, settings: bool, cx: &App) -> Popover {
         .p(px(8.))
 }
 
-fn list(items: &Entity<Items>, window: &mut Window, cx: &mut App) -> impl IntoElement {
+fn list(items: &Entity<Items>, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     let chosen = items.read(cx).chosen(cx);
     let (muted, surface) = (look(cx).surface_muted, look(cx).surface);
     let order = chosen.order.clone();

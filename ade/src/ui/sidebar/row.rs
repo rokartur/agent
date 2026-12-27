@@ -9,8 +9,8 @@ use gpui_kit::component::input as kit;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Empty, Entity, Focusable as _, Hsla, KeyDownEvent, MouseButton, Pixels, Point, Render, Role, SharedString, Stateful, Subscription, Toggled,
-    Window, base, div, px,
+    AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Empty, Entity, Focusable as _, Hsla, KeyDownEvent, MouseButton, Pixels, Point, Render, Role, SharedString, Stateful, Subscription,
+    Toggled, Window, base, div, px,
 };
 
 use super::layout::{self, Layout};
@@ -308,17 +308,19 @@ impl Sidebar {
 
     fn title_field(&self, renaming: &Renaming, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
-        let line = if renaming.field.focus_handle(cx).is_focused(window) { look.foreground } else { look.border_strong };
+        let focused = renaming.field.focus_handle(cx).is_focused(window);
+        let line = if focused { look.foreground } else { look.border_strong };
+        let ring = focused.then(|| focus_ring(radius::SM, 0., 1., cx));
         let inside =
             kit::Input::new(&renaming.field).appearance(false).bordered(false).focus_bordered(false).aria_label(tr("Thread title", cx)).p_0().h(px(20.)).text_size(px(14.)).line_height(px(20.));
-        let field = text(div().id("title"), 500, 14., 20.).flex_1().min_w_0().h(px(20.)).px(px(4.)).rounded(radius::SM).bg(look.surface).text_color(look.foreground).shadow(edge(line));
+        let field = text(div().id("title"), 500, 14., 20.).flex_1().min_w_0().h(px(20.)).px(px(4.)).rounded(radius::SM).bg(look.surface).text_color(look.foreground).shadow(edge(line)).relative();
         let escape = cx.listener(|sidebar, event: &KeyDownEvent, window, cx| {
             if event.keystroke.key == "escape" {
                 cx.stop_propagation();
                 sidebar.finish_rename(false, true, window, cx);
             }
         });
-        field.capture_key_down(escape).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, _, cx| cx.stop_propagation()).child(inside).into_any_element()
+        field.capture_key_down(escape).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, _, cx| cx.stop_propagation()).child(inside).children(ring).into_any_element()
     }
 
     /// What every row is: a button that opens its thread, with a menu, keys, a drag and the colors of its state.
@@ -434,7 +436,7 @@ impl Sidebar {
             .child(div().flex().flex_none().items_center().justify_center().size(px(14.)).text_color(look.warning).child(icon("pencil", 12.)))
             .child(text(div(), 400, 14., 20.).flex_1().min_w(px(48.)).truncate().data("class", "sb-title").text_color(look.text_secondary).child(label))
             .child(self.slot(None, controls, drawing.tones.label));
-        let below = meta(drawing.tones.label).child(mark).child(div().min_w_0().truncate().child(thread.row.project_label.clone()));
+        let below = meta(drawing.tones.label).pl(px(20.)).child(mark).child(div().min_w_0().truncate().child(thread.row.project_label.clone()));
         let row = self.surface(item, key, name, drawing, window, cx).data("testid", "sidebar-draft-row").px(px(10.)).py(px(6.)).child(top).child(below);
         div().relative().py(px(2.)).child(row).into_any_element()
     }
@@ -505,7 +507,7 @@ impl Sidebar {
             Some(field) => field,
             None => {
                 let title = text(div(), if recede.is_some() { 400 } else { 500 }, size, 20.).data("class", "sb-title").flex_1().min_w(px(48.)).text_color(title_color);
-                if wraps { title.line_clamp(2) } else { title.truncate() }.child(row.title.clone()).into_any_element()
+                if wraps { title.line_clamp(2).text_ellipsis() } else { title.truncate() }.child(row.title.clone()).into_any_element()
             }
         };
         let review = kept.and_then(|kept| kept.pull_request.as_ref()).map(|review| {

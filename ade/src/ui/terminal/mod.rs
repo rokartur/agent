@@ -34,7 +34,7 @@ use libghostty_vt::point::{Coordinate, Point as Cell};
 use libghostty_vt::screen::Screen;
 use libghostty_vt::terminal::ScrollViewport;
 
-pub use program::{Prepared, Start, Started, prepare};
+pub use program::{Prepared, Program, Start, Started, prepare, prepare_own};
 pub use settle::settle;
 pub use sign_in::sign_in;
 
@@ -43,7 +43,6 @@ use self::find::{Find, FindBar};
 use self::grid::{Grid, Marks, Picture};
 use self::keys::{Keys, Own, Typed};
 use self::mouse::Mouse;
-use self::program::Program;
 use self::search::Matches;
 use super::kit::button::{Button, Size, Variant};
 use super::kit::context_menu;
@@ -195,6 +194,10 @@ impl Terminal {
         };
         terminal.tell_status(cx);
         terminal
+    }
+
+    pub fn program(&self) -> &Entity<Program> {
+        &self.program
     }
 
     /// The conversation is starting or ending its agent: its buttons wait.

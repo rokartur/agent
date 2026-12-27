@@ -283,7 +283,7 @@ pub async fn invoke(app: AppHandle, label: &str, command: &str, args: Value) -> 
         "session_switch_account" => answer(ade_host::providers::session_switch_account(app.clone(), arg(&args, "id")?, arg(&args, "account")?).map_err(|error| error.to_string())?),
         "dictation_available" => answer(ade_host::speech::dictation_available(app.clone(), app.state())),
         "voice_status" => answer(ade_host::speech::voice_status(app.clone(), app.state())),
-        "dictation_start" => answer(ade_host::speech::dictation_start(app.clone(), app.state(), Channel::new(|_| true), arg(&args, "options")?).map_err(|error| error.to_string())?),
+        "dictation_start" => answer(ade_host::speech::dictation_start(app.clone(), app.state(), super::heard(&args), arg(&args, "options")?).map_err(|error| error.to_string())?),
         "dictation_stop" => answer(ade_host::speech::dictation_stop(app.state())),
         "dictation_cancel" => answer(ade_host::speech::dictation_cancel(app.state())),
         "dictation_audio" => answer(ade_host::speech::dictation_audio(app.state()).map_err(|error| error.to_string())?),

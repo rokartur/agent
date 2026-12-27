@@ -27,6 +27,7 @@ use crate::ui::kit::overlay::Popup;
 use crate::ui::kit::popover::Popover;
 use crate::ui::kit::tooltip::tip;
 use crate::ui::nav::{Go, go, shown};
+use crate::ui::browser::ServersStatus;
 use crate::ui::terminal::{self, Prepared};
 use crate::ui::{data, environments};
 
@@ -176,7 +177,9 @@ pub fn controls(session: &SessionInfo, window: &mut Window, cx: &mut App) -> Any
         let (id, project) = (session.id.clone(), session.project.clone());
         bare("other-repositories", "Other repositories…", window, cx).child("Other repositories…").on_click(move |_, window, cx| other_repositories(id.clone(), project.clone(), window, cx))
     });
-    div().flex().min_w_0().mr_auto().items_center().gap(px(4.)).child(branch_menu(branch, choose)).child(elsewhere).children(others).children(menu(session, window, cx)).into_any_element()
+    let of = session.id.clone();
+    let servers = window.use_keyed_state(ElementId::from(SharedString::from(format!("servers-{of}"))), cx, |window, cx| ServersStatus::new(of, window, cx));
+    div().flex().min_w_0().mr_auto().items_center().gap(px(4.)).child(branch_menu(branch, choose)).child(elsewhere).child(servers).children(others).children(menu(session, window, cx)).into_any_element()
 }
 
 /// Whether the session works in a folder over several repositories, to which another can be added.

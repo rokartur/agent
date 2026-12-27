@@ -13,6 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Global, SharedString, Subscription, Task};
 
 use crate::host;
+use crate::ui::settings::memory;
 
 /// The update states the host owns: the first read, each event, and what a command returns, each kept only when its
 /// revision is newer than the one shown. A command's answer can arrive after an event it came before, and must not take
@@ -94,8 +95,12 @@ pub fn cancel(cx: &mut App) -> Task<Result<UpdateState, String>> {
     run(|app| async move { Ok(updates::update_cancel(app.state())) }, cx)
 }
 
-/// Installs the download and quits; the new version starts once this one has exited.
+/// Installs the download and quits; the new version starts once this one has exited. A memory document with changes
+/// that are not saved holds it back.
 pub fn install(cx: &mut App) -> Task<Result<UpdateState, String>> {
+    if !memory::can_leave(cx) {
+        return Task::ready(Err(memory::RESTART_CANCELLED.into()));
+    }
     run(|app| async move { updates::update_install(app.clone(), app.state()).await }, cx)
 }
 

@@ -84,7 +84,8 @@ fn said(words: impl Into<SharedString>) -> gpui_kit::Stateful<gpui_kit::Div> {
 
 /// A label with its choice at the end of the line.
 fn choose(label: &'static str, now: &str, options: Vec<Choice>, disabled: bool, change: impl Fn(String, &mut Window, &mut App) + 'static) -> AnyElement {
-    let select = Select::new(label, label, now.to_string()).options(options).disabled(disabled).max_w(px(320.)).gap(px(4.)).px(px(8.)).on_change(move |value, window, cx| change(value.to_string(), window, cx));
+    let select =
+        Select::new(label, label, now.to_string()).options(options).disabled(disabled).max_w(px(320.)).gap(px(4.)).px(px(8.)).on_change(move |value, window, cx| change(value.to_string(), window, cx));
     text(div(), 400, 14., 20.).flex().flex_wrap().items_center().justify_between().gap(px(8.)).child(label).child(select).into_any_element()
 }
 
@@ -289,12 +290,13 @@ pub fn fold(window: &mut Window, cx: &mut App) -> AnyElement {
     let shown = *open.read(cx);
     let button = press("text generators", "Text generators", px(4.), 1., window, cx);
     // The triangle of a `<details>`.
-    let summary = text(button, 500, 14., 20.).gap(px(6.)).aria_expanded(shown).child(icon(if shown { "chevron-down" } else { "chevron-right" }, 12.)).child("Text generators").on_click(move |_, _, cx| {
-        open.update(cx, |open, cx| {
-            *open = !*open;
-            cx.notify();
-        })
-    });
+    let summary =
+        text(button, 500, 14., 20.).gap(px(6.)).aria_expanded(shown).child(icon(if shown { "chevron-down" } else { "chevron-right" }, 12.)).child("Text generators").on_click(move |_, _, cx| {
+            open.update(cx, |open, cx| {
+                *open = !*open;
+                cx.notify();
+            })
+        });
     let inset = super::layout::Frame::of(window, cx).inset;
     let held = generators(None, cx);
     follow(&held, window, cx);
@@ -307,7 +309,12 @@ pub fn fold(window: &mut Window, cx: &mut App) -> AnyElement {
                 body.extend(policy::managed_by(window, cx));
             } else {
                 body.extend(choice(Task::Default, window, cx));
-                body.extend(data.items.iter().map(|item| window.with_id(SharedString::from(item.id.clone()), |window| div().id(SharedString::from(item.id.clone())).child(entry(item, window, cx)).into_any_element())).collect::<Vec<_>>());
+                body.extend(
+                    data.items
+                        .iter()
+                        .map(|item| window.with_id(SharedString::from(item.id.clone()), |window| div().id(SharedString::from(item.id.clone())).child(entry(item, window, cx)).into_any_element()))
+                        .collect::<Vec<_>>(),
+                );
                 body.push(if new.read(cx).is_some() {
                     adding(&new, window, cx)
                 } else {

@@ -74,22 +74,20 @@ pub(super) fn navigation_entries(window: &mut Window, cx: &mut App) -> AnyElemen
         let button = glyph_button("show all", "undo-2", 14., "Show all navigation entries", window, cx).on_click(|_, _, cx| prefs::set(key::HIDDEN_NAVIGATION, Vec::<Entry>::new(), cx));
         Tooltip::text("Show all navigation entries").on(button)
     });
-    let menu = dropdown_menu("navigation entries")
-        .trigger(move |trigger| Bordered { label: summary, trigger })
-        .content(move |items, _, cx| {
-            let hidden = prefs::prefs(cx).hidden_navigation;
-            items.items(prefs::ENTRIES.map(|entry| {
-                let (shown, hidden) = (!hidden.contains(&entry), hidden.clone());
-                Item::new(entry.label()).checked(shown).stays_open().on_select(move |_, cx| {
-                    let mut next = hidden.clone();
-                    next.retain(|each| *each != entry);
-                    if shown {
-                        next.push(entry);
-                    }
-                    prefs::set(key::HIDDEN_NAVIGATION, next, cx);
-                })
-            }))
-        });
+    let menu = dropdown_menu("navigation entries").trigger(move |trigger| Bordered { label: summary, trigger }).content(move |items, _, cx| {
+        let hidden = prefs::prefs(cx).hidden_navigation;
+        items.items(prefs::ENTRIES.map(|entry| {
+            let (shown, hidden) = (!hidden.contains(&entry), hidden.clone());
+            Item::new(entry.label()).checked(shown).stays_open().on_select(move |_, cx| {
+                let mut next = hidden.clone();
+                next.retain(|each| *each != entry);
+                if shown {
+                    next.push(entry);
+                }
+                prefs::set(key::HIDDEN_NAVIGATION, next, cx);
+            })
+        }))
+    });
     div().flex().items_center().gap(px(8.)).children(reset).child(menu).into_any_element()
 }
 
@@ -279,16 +277,24 @@ fn fields(preset: &Preset, change: Rc<dyn Fn(Preset, &mut App)>, window: &mut Wi
     };
     let choices = std::iter::once(Choice::new("after", "After")).chain(snooze::DAYS.map(|day| Choice::new(day.value(), day.name()))).collect();
     let (now, choose) = (preset.clone(), change.clone());
-    let when = native_select("when", "When", when, choices, move |value, _, cx| {
-        let day = snooze::DAYS.into_iter().find(|day: &Day| day.value() == **value);
-        let next = match (day, &now) {
-            (None, Preset::After { minutes }) => Preset::After { minutes: *minutes },
-            (None, Preset::At { .. }) => Preset::After { minutes: 60 },
-            (Some(day), Preset::At { time, .. }) => Preset::At { day, time: time.clone() },
-            (Some(day), Preset::After { .. }) => Preset::At { day, time: "09:00".into() },
-        };
-        choose(next, cx);
-    }, window, cx);
+    let when = native_select(
+        "when",
+        "When",
+        when,
+        choices,
+        move |value, _, cx| {
+            let day = snooze::DAYS.into_iter().find(|day: &Day| day.value() == **value);
+            let next = match (day, &now) {
+                (None, Preset::After { minutes }) => Preset::After { minutes: *minutes },
+                (None, Preset::At { .. }) => Preset::After { minutes: 60 },
+                (Some(day), Preset::At { time, .. }) => Preset::At { day, time: time.clone() },
+                (Some(day), Preset::After { .. }) => Preset::At { day, time: "09:00".into() },
+            };
+            choose(next, cx);
+        },
+        window,
+        cx,
+    );
     let row = div().flex().flex_wrap().items_center().gap(px(8.)).child(when);
     match preset {
         Preset::After { minutes } => {
@@ -296,25 +302,41 @@ fn fields(preset: &Preset, change: Rc<dyn Fn(Preset, &mut App)>, window: &mut Wi
             let set = change.clone();
             let amount = number_field("amount", "Amount".into(), minutes / size, 1..=LONGEST / size, move |amount, _, cx| set(Preset::After { minutes: amount * size }, cx), window, cx);
             let units = [("minutes", "Minutes"), ("hours", "Hours"), ("days", "Days")].map(|(value, label)| Choice::new(value, label)).into();
-            let units = native_select("unit", "Unit", name, units, move |value, _, cx| {
-                let next = match &**value {
-                    "days" => 1440,
-                    "hours" => 60,
-                    _ => 1,
-                };
-                change(Preset::After { minutes: (minutes / size * next).min(LONGEST) }, cx);
-            }, window, cx);
+            let units = native_select(
+                "unit",
+                "Unit",
+                name,
+                units,
+                move |value, _, cx| {
+                    let next = match &**value {
+                        "days" => 1440,
+                        "hours" => 60,
+                        _ => 1,
+                    };
+                    change(Preset::After { minutes: (minutes / size * next).min(LONGEST) }, cx);
+                },
+                window,
+                cx,
+            );
             row.child(amount).child(units).into_any_element()
         }
         Preset::At { day, time } => {
             let day = *day;
-            let field = text_field("time", "Time".into(), time.clone().into(), 80., move |typed, _, cx| match time_of(typed) {
-                Some(time) => {
-                    change(Preset::At { day, time }, cx);
-                    true
-                }
-                None => false,
-            }, window, cx);
+            let field = text_field(
+                "time",
+                "Time".into(),
+                time.clone().into(),
+                80.,
+                move |typed, _, cx| match time_of(typed) {
+                    Some(time) => {
+                        change(Preset::At { day, time }, cx);
+                        true
+                    }
+                    None => false,
+                },
+                window,
+                cx,
+            );
             row.child(described("at", cx)).child(field).into_any_element()
         }
     }

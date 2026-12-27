@@ -12,10 +12,10 @@ use super::Place;
 use super::generators::{self, Task};
 use super::layout::scroll_to_top;
 use crate::ui::automations::tasks::OpenSession;
+use crate::ui::environments::EnvironmentsSettings;
 use crate::ui::environments::client_access::ClientAccessSettings;
 use crate::ui::environments::external_mcp::ExternalMcpSettings;
 use crate::ui::environments::linked::LinkedHostsSettings;
-use crate::ui::environments::EnvironmentsSettings;
 use crate::ui::forge::{Extras, SourceControl};
 use crate::ui::sidebar::LayoutEditor;
 use crate::ui::thread::details::items::{Items, customize};
@@ -31,7 +31,8 @@ pub(super) fn page(place: &Place, window: &mut Window, cx: &mut App) -> AnyEleme
         "connections" => {
             // A session starts on another computer in the chat's project.
             let project = place.chat_project.clone();
-            let environments = window.use_keyed_state(SharedString::from(format!("environments/{}", project.as_deref().unwrap_or_default())), cx, |window, cx| EnvironmentsSettings::new(project, window, cx));
+            let environments =
+                window.use_keyed_state(SharedString::from(format!("environments/{}", project.as_deref().unwrap_or_default())), cx, |window, cx| EnvironmentsSettings::new(project, window, cx));
             both(environments, window.use_keyed_state("linked hosts", cx, LinkedHostsSettings::new))
         }
         "access" => {

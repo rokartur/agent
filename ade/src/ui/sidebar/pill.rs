@@ -237,8 +237,7 @@ impl Sidebar {
         cx.spawn(async move |this, cx| {
             let done = async {
                 saved.await?;
-                let installed = this.update(cx, |_, cx| host::call(|app: AppHandle| async move { updates::update_install(app.clone(), app.state()).await }, cx)).map_err(|error| error.to_string())?;
-                installed.await.map(drop)
+                cx.update(desktop::updates::install).await.map(drop)
             };
             if let Err(error) = done.await {
                 let _ = this.update(cx, |sidebar, cx| {

@@ -73,7 +73,12 @@ pub struct Line {
 
 /// A field and its button. `ready` says whether what is typed can be saved, and `valid` whether it may stand there.
 pub fn line(
-    line: Line, valid: impl Fn(&str) -> bool, ready: impl Fn(&str) -> bool, save: impl Fn(String, &Entity<Draft>, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App,
+    line: Line,
+    valid: impl Fn(&str) -> bool,
+    ready: impl Fn(&str) -> bool,
+    save: impl Fn(String, &Entity<Draft>, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let draft = Draft::of(&line.id, &line.stored, line.placeholder, window, cx);
     let typed = Draft::text(&draft, cx);

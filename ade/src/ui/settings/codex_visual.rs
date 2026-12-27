@@ -9,9 +9,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Window};
 
 use super::layout::{Group, Row, Section, Work, follow, note, problem};
+use crate::host;
 use crate::i18n::tr;
 use crate::query;
-use crate::host;
 use crate::ui::kit::button::{Button, Size, Variant};
 
 pub fn section(project: &str, window: &mut Window, cx: &mut App) -> AnyElement {
