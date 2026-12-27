@@ -122,7 +122,7 @@ fn paste_as_text_types_the_clipboard_into_the_field_with_the_focus(cx: &mut Test
             Some(cx.new(|_| Writes(state)).into())
         },
     );
-    cx.write_to_clipboard(ClipboardItem::new_string("a <b> c".into()));
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("a <b> c".into()));
     cx.dispatch_action(PasteAsText);
     cx.run_until_parked();
     assert_eq!(cx.update(|_, cx| field.unwrap().read(cx).value().to_string()), "a <b> c", "{:?}", said(cx));

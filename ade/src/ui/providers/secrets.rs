@@ -10,7 +10,6 @@ use serde_json::{Value, json};
 
 use super::parts::{Told, alert, put, quiet, read, small, status, title};
 use crate::host;
-use crate::i18n::tr;
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::kit::button::Variant;
@@ -171,7 +170,7 @@ fn verify(value: &str, mode: &str, window: &mut Window, cx: &mut App) -> AnyElem
         .items_center()
         .gap(px(8.))
         .child(check)
-        .children(passed.read(cx).then(|| div().id("verified").role(Role::Status).child(tr("Reference verified", cx))))
+        .children(passed.read(cx).then(|| div().id("verified").role(Role::Status).child("Reference verified")))
         .children((!error.is_empty()).then(|| div().id("refused").role(Role::Alert).child(error)))
         .children(unlock)
         .into_any_element()

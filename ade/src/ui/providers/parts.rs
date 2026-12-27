@@ -18,6 +18,7 @@ use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::textarea::TextareaState;
 use crate::ui::settings::forms::Draft;
 use crate::ui::settings::layout::press;
+use crate::ui::tools::layout::prose;
 
 /// What the host answered with, as the type that reads it.
 pub fn read<T: DeserializeOwned>(answer: serde_json::Value) -> Result<T, String> {
@@ -96,6 +97,11 @@ pub fn card(rows: Vec<AnyElement>, cx: &App) -> Div {
 /// A line of 12 px in the secondary colour.
 pub fn quiet(words: impl Into<SharedString>, cx: &App) -> Div {
     text(div(), 400, 12., 16.).text_color(look(cx).text_secondary).child(words.into())
+}
+
+/// The same with code between backticks.
+pub fn quiet_code(words: impl Into<SharedString>, cx: &App) -> Div {
+    text(div(), 400, 12., 16.).text_color(look(cx).text_secondary).child(prose(words))
 }
 
 /// The same a shade weaker.

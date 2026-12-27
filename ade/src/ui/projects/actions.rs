@@ -139,7 +139,7 @@ impl Render for Question {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(super::raw::sentence("Review the command first. It will run with your permissions in ", &self.session.cwd, ".", cx))
+            .child(super::raw::with_path("Review the command first. It will run with your permissions in ", &self.session.cwd, ".", cx))
             .child(script)
             .children(preview)
             .children(self.problem.clone().map(|problem| alert("problem", problem, cx)))

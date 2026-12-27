@@ -100,5 +100,5 @@ pub fn section(tools: &Tools, names: &[String], window: &mut Window, cx: &mut Ap
     }
     let words = "Hide skills by exact name in new Claude Code, Codex and OpenCode sessions. A project can override the device default.";
     let rows = group(rows, cx);
-    titled("tools-provider-skills", "Agent skill access", cx).description(about(words, cx)).child(rows).into_any_element()
+    titled("tools-provider-skills", "Agent skill access").description(about(words, cx)).child(rows).into_any_element()
 }

@@ -132,7 +132,7 @@ impl Doctor {
         }
         let words = tr("Agent's store: the index of projects and sessions, each session's transcript, and the copies kept next to them. The check only reads it.", cx);
         let again = small("check-again", tr("Check again", cx), Variant::Ghost).loading(self.report.read(cx).loading).on_click(cx.listener(|doctor, _, _, cx| doctor.check(cx)));
-        section("doctor-database", "Database", cx).description(about(words, cx)).action(again).child(group(rows, cx)).into_any_element()
+        section("doctor-database", tr("Database", cx)).description(about(words, cx)).action(again).child(group(rows, cx)).into_any_element()
     }
 
     fn repairs(&self, report: &Report, window: &mut Window, cx: &mut Context<Doctor>) -> AnyElement {
@@ -175,7 +175,7 @@ impl Doctor {
             rows.push(row(at, repair, cx).badge(Some(state_badge(("closed", at), tr("Needs Agent closed", cx), Tone::Neutral))).status(Some(status)).control(button).into_any_element());
         }
         let words = tr("Each repair copies what it changes first. Repairs of index.log run only while Agent is closed, from a terminal.", cx);
-        section("doctor-repairs", "Repairs", cx).description(about(words, cx)).child(group(rows, cx)).into_any_element()
+        section("doctor-repairs", tr("Repairs", cx)).description(about(words, cx)).child(group(rows, cx)).into_any_element()
     }
 
     fn accounts(&self, providers: &[String], cx: &mut Context<Doctor>) -> AnyElement {
@@ -212,7 +212,7 @@ impl Doctor {
             .children(error)
             .children(lines);
         let words = tr("Runs agent doctor from the Agent CLI: each saved account is checked and answers in one line. It runs only when you ask.", cx);
-        section("doctor-accounts", "Accounts", cx).description(about(words, cx)).child(group(vec![row.into_any_element()], cx)).into_any_element()
+        section("doctor-accounts", tr("Accounts", cx)).description(about(words, cx)).child(group(vec![row.into_any_element()], cx)).into_any_element()
     }
 }
 

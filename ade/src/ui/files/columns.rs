@@ -5,6 +5,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Font, FontWeight, Pixels, Role, SharedString, TextRun, Window, div, px};
 
+use crate::ui::kit::selectable::words;
 
 /// The columns of a table `room` wide, as an HTML table lays them out: each between its longest word and its longest
 /// text, and what is left over in the proportion of the texts.

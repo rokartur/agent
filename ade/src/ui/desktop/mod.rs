@@ -261,7 +261,7 @@ impl Desktop {
         };
         if !with_context {
             match copy::prompt_link(&draft.text, &LinkContext::default()) {
-                Ok(link) if clipboard::copy(link, cx) => {}
+                Ok(link) if clipboard::copy(&link, cx) => {}
                 Ok(_) => drop(show(failed(NOT_TAKEN.into()), window, cx)),
                 Err(error) => drop(show(failed(error), window, cx)),
             }

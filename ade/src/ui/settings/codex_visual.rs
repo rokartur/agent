@@ -39,5 +39,5 @@ pub fn section(project: &str, window: &mut Window, cx: &mut App) -> AnyElement {
         rows.push(Row::new(("account", index), tr("Display HTML in chat", cx)).description(name).control(revoke).into_any_element());
     }
     let words = tr("Revoking approval makes Codex ask again the next time it displays HTML in this project.", cx);
-    layout::section("tools-codex-visual", "Codex project approvals", cx).description(about(words, cx)).child(group(rows, cx)).into_any_element()
+    layout::section("tools-codex-visual", tr("Codex project approvals", cx)).description(about(words, cx)).child(group(rows, cx)).into_any_element()
 }

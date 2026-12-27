@@ -24,6 +24,8 @@ use crate::ui::settings::layout::{Frame, NAVIGATION, RAIL, problem};
 pub(super) struct Editor {
     pub theme: String,
     page: WeakEntity<AppearancePage>,
+    /// How the interface looked when it opened.
+    pub opened: Mode,
     mode: Mode,
     saved: Palette,
     draft: Palette,
@@ -86,6 +88,7 @@ impl Editor {
         let editor = Editor {
             theme,
             page,
+            opened: now,
             mode,
             draft: saved.clone(),
             saved,

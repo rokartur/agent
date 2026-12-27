@@ -87,7 +87,7 @@ fn installed(tools: &Tools, view: &SkillsView, shown: &[&SkillRow], search: &Ent
     }
     let field = div().w(px(224.)).child(Input::new(&search.read(cx).input.clone(), "Search skills").search());
     let rows = group(rows, cx);
-    section("tools-skills", "Skills", cx).description(about(words, cx)).action(field).child(rows).into_any_element()
+    section("tools-skills", "Skills").description(about(words, cx)).action(field).child(rows).into_any_element()
 }
 
 fn repo(tools: &Tools, view: &SkillsView, source: &str) -> AnyElement {
@@ -148,7 +148,7 @@ fn profiles(tools: &Tools, view: &SkillsView, window: &mut Window, cx: &mut App)
     }));
     let words = "A profile is a set of skills and repos. A skill a profile holds loads only while one of its profiles is active; a skill no profile holds loads unless hidden.";
     let rows = group(rows, cx);
-    section("tools-skill-profiles", "Skill profiles", cx).description(about(words, cx)).child(rows).into_any_element()
+    section("tools-skill-profiles", "Skill profiles").description(about(words, cx)).child(rows).into_any_element()
 }
 
 fn new_profile(tools: &Tools, view: &SkillsView, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -380,5 +380,5 @@ fn suggestions(scope: Option<&SessionInfo>, view: &SkillsView, query: &str, wind
         rows.push(Row::new(SharedString::from(format!("suggestion {name}")), name).description(words).control(controls(buttons)).into_any_element());
     }
     let rows = group(rows, cx);
-    section("tools-skill-suggestions", "Skill suggestions", cx).description(about(words, cx)).child(rows).into_any_element()
+    section("tools-skill-suggestions", "Skill suggestions").description(about(words, cx)).child(rows).into_any_element()
 }

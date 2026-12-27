@@ -13,7 +13,7 @@ use gpui_kit::{AnyElement, App, Context, Div, Entity, FontWeight, HighlightStyle
 
 use super::icon::IconPicker;
 use super::inventory::{approvals, approvals_view};
-use super::raw::{Area, Text, alert, footer, heading, list, mono, note, paragraph, pre, row, sentence, small, small_button, status};
+use super::raw::{Area, Text, alert, footer, heading, list, mono, note, paragraph, pre, row, sentence, small, small_button, status, with_path};
 use super::script_form::{Edit, Field, Form, ICONS, Problem, approval_note, basic_reason, diff_mark, needs_fresh_review, review_button, sort_effects, source_note};
 use super::worktrees::tail;
 use crate::host;
@@ -667,7 +667,7 @@ fn sources(snapshot: &Snapshot, cx: &App) -> Div {
         .flex()
         .flex_col()
         .gap(px(12.))
-        .child(small(div()).text_color(look.text_secondary).child(sentence(before, &snapshot.folder, "", cx)))
+        .child(small(div()).text_color(look.text_secondary).child(with_path(before, &snapshot.folder, "", cx)))
         .child(list("Files", div().flex().flex_col().gap(px(8.)), rows))
         .children(warnings)
 }

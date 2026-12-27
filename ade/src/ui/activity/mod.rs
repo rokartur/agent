@@ -7,6 +7,7 @@ use std::rc::Rc;
 use ade_core::activity::{Entry, Kind};
 use ade_core::sidebar::Filed;
 use ade_host::sidebar as host_sidebar;
+use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::component::input as field;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -21,6 +22,7 @@ use super::kit::button::{Button, Size, Variant};
 use super::kit::empty_state::EmptyState;
 use super::kit::kbd::Kbd;
 use super::kit::markdown::Markdown;
+use super::kit::scroll_area::ScrollArea;
 use super::kit::search_field::SearchField;
 use super::kit::select::{Choice, Select};
 use super::nav::{self, Go};
@@ -509,7 +511,7 @@ impl ActivityPage {
         } else {
             Markdown::new(ElementId::Name(format!("reply {}", entry.id).into()), entry.reply.clone()).into_any_element()
         };
-        let reply = div().id("reply").min_h_0().flex_1().overflow_y_scroll().track_scroll(&self.reply).p(px(16.)).child(reply);
+        let reply = ScrollArea::plain("reply", ScrollbarAxis::Vertical).track_scroll(&self.reply).flex_1().child(div().p(px(16.)).child(reply));
         div().id("article").role(Role::Article).aria_label(entry.title.clone()).flex().flex_1().min_w_0().flex_col().child(bar).child(reply).into_any_element()
     }
 }

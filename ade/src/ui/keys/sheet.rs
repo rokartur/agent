@@ -10,7 +10,7 @@ use super::settings::pretty;
 use super::{Command, MAC, Recorded, Recording, file};
 use crate::look::{look, radius, text};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
-use crate::ui::kit::scroll_area::{Kind, Scrollbars};
+use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::tooltip;
 use crate::ui::kit::{focus_ring, focus_visible, known_by};
 
@@ -100,8 +100,8 @@ impl Render for Sheet {
         let rows: Vec<_> = super::commands(cx).iter().map(|spec| self.row(&spec.id, &spec.title, window, cx).into_any_element()).collect();
         let look = look(cx);
         let error = (!self.error.is_empty()).then(|| div().id("error").role(Role::Alert).aria_label(self.error.clone()).mb(px(8.)).text_color(look.danger).child(pretty(&self.error)));
-        let list = div().id("list").role(Role::List).max_h(window.viewport_size().height * 0.6).overflow_y_scroll().track_scroll(&self.scroll).children(rows);
-        div().children(error).child(div().relative().child(list).child(Scrollbars::new("scrollbars", &self.scroll, ScrollbarAxis::Vertical, Kind::System)))
+        let list = div().id("list").role(Role::List).children(rows);
+        div().children(error).child(ScrollArea::plain("scroll", ScrollbarAxis::Vertical).track_scroll(&self.scroll).max_h(window.viewport_size().height * 0.6).child(list))
     }
 }
 

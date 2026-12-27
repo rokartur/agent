@@ -105,15 +105,22 @@ pub fn ghost(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button
 pub struct Column {
     pub title: SharedString,
     pub right: bool,
+    /// Its figures are all of one width, `tabular-nums`.
+    pub even: bool,
 }
 
 pub fn column(title: impl Into<SharedString>) -> Column {
-    Column { title: title.into(), right: true }
+    Column { title: title.into(), right: true, even: true }
 }
 
 impl Column {
     pub fn left(mut self) -> Column {
         self.right = false;
+        self.uneven()
+    }
+
+    pub fn uneven(mut self) -> Column {
+        self.even = false;
         self
     }
 }
@@ -174,17 +181,22 @@ impl RenderOnce for Table {
             }
         };
         let code = look(cx).mono.clone();
-        let font = |mono: bool, window: &Window| gpui_kit::Font { features: tabular(), ..if mono { code.clone() } else { window.text_style().font() } };
+        let font = |mono: bool, even: bool, window: &Window| {
+            let font = if mono { code.clone() } else { window.text_style().font() };
+            if even { gpui_kit::Font { features: tabular(), ..font } } else { font }
+        };
         let color = look(cx).foreground;
-        let measure =
-            |text: &SharedString, size: f32, mono: bool, window: &Window| f32::from(label::width(text.clone(), 0., &label::styled(window, font(mono, window), 400, size, color), window)).ceil();
+        // The browser lays out in 64ths of a pixel.
+        let measure = |text: &SharedString, size: f32, font: gpui_kit::Font, window: &Window| {
+            (f32::from(label::width(text.clone(), 0., &label::styled(window, font, 400, size, color), window)) * 64.).ceil() / 64.
+        };
         let natural: Vec<f32> = self
             .columns
             .iter()
             .enumerate()
             .map(|(at, column)| {
-                let head = measure(&column.title, 12., false, window);
-                let widest = self.rows.iter().map(|row| measure(&row[at].text, 14., row[at].mono, window) + if row[at].mark.is_some() { MARK } else { 0. });
+                let head = measure(&column.title, 12., font(false, false, window), window);
+                let widest = self.rows.iter().map(|row| measure(&row[at].text, 14., font(row[at].mono, column.even, window), window) + if row[at].mark.is_some() { MARK } else { 0. });
                 widest.fold(head, f32::max) + around(at)
             })
             .collect();
@@ -219,7 +231,7 @@ impl RenderOnce for Table {
                 .children(cells.into_iter().enumerate().map(|(at, of)| {
                     let mark = of.mark.map(|provider| mark(&provider, 16., cx));
                     cell(at, self.columns[at].right)
-                        .font_features(tabular())
+                        .when(self.columns[at].even, |cell| cell.font_features(tabular()))
                         .text_color(if of.strong { look.foreground } else { look.text_secondary })
                         .when(of.mono, |cell| cell.font_family(look.mono.family.clone()))
                         .children(mark)

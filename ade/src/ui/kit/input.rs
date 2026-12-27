@@ -12,7 +12,7 @@ use std::ops::RangeInclusive;
 
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, Edges, Entity, EntityId, FocusHandle, Focusable as _, Hsla, SharedString, Stateful, StyleRefinement, Window, div, px, transparent_black};
+use gpui_kit::{AnyElement, App, Div, Edges, Entity, EntityId, FocusHandle, Focusable as _, Hsla, SharedString, Stateful, StyleRefinement, Window, div, px, transparent_black};
 pub use kit::{InputContentType, InputState};
 
 use super::focus_ring;
@@ -32,6 +32,8 @@ pub(super) struct Field {
     pub invalid: bool,
     pub disabled: bool,
     pub read_only: bool,
+    /// What lies over its box, such as the corner that drags it higher.
+    pub over: Option<AnyElement>,
     pub style: StyleRefinement,
 }
 
@@ -219,7 +221,7 @@ pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32
         .transition_colors(duration::STANDARD)
         .when(!invalid && !field.disabled, |outside| outside.hover(move |style| style.border_color(strong)));
     outside.style().refine(&StyleRefinement { padding: Default::default(), text: Default::default(), ..field.style });
-    let outside = outside.child(inside).when(focused, |outside| outside.child(focus_ring(corners, 1., 1., cx)));
+    let outside = outside.child(inside).children(field.over).when(focused, |outside| outside.child(focus_ring(corners, 1., 1., cx)));
     let label = field.label_shown.then(|| {
         let focus = focus.clone();
         text(div(), 500, 14., 20.).id("label").mb(px(6.)).on_click(move |_, window, cx| focus.focus(window, cx)).child(field.label)

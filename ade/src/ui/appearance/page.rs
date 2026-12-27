@@ -440,6 +440,11 @@ impl Render for AppearancePage {
             self.editor = None;
             self.opener.take().unwrap_or_else(|| self.heading.clone()).focus(window, cx);
         }
+        // Another appearance of the system opens it anew, on the colors of that one.
+        let opened = self.editor.as_ref().map(|editor| (editor.read(cx).opened, editor.read(cx).theme.clone()));
+        if let Some((_, theme)) = opened.filter(|(mode, _)| *mode != appearance(cx).effective.mode) {
+            cx.defer_in(window, move |page, window, cx| page.edit(Some(theme), window, cx));
+        }
         layout::scrolls(&self.scroll, window, cx);
         let frame = Frame::of(window, cx);
         let room = (frame.page - if frame.narrow { RAIL } else { NAVIGATION } - 32.).min(BODY) - 2.;

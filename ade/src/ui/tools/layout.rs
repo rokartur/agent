@@ -7,7 +7,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Role, SharedString, Task, Window, div};
 
 use crate::look::page::{px, text};
-use crate::i18n::tr;
 use crate::look::{fade, look, mono_family, radius};
 use crate::ui::kit::badge::{Badge, Tone};
 use crate::ui::kit::button::{Button, Size, Variant};
@@ -19,8 +18,8 @@ use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::settings::layout::{Frame, Section};
 
 /// A titled section over `group(…)`.
-pub fn section(id: &'static str, title: &str, cx: &App) -> Section {
-    Section::new(tr(title, cx)).id(id).region().fixed()
+pub fn section(id: &'static str, title: impl Into<SharedString>) -> Section {
+    Section::new(title).id(id).region().fixed()
 }
 
 /// The line under a section's title.
@@ -116,6 +115,8 @@ impl RenderOnce for Row {
             .flex_col()
             .flex_1()
             .min_w_0()
+            // The room beside a control stays when there is none.
+            .when(frame.beside && self.control.is_none(), |words| words.pr(px(32.)))
             .gap(px(4.))
             .child(title)
             .children(self.description.map(|line| text(div(), 400, 12., 18.).max_w(px(672.)).text_color(secondary).child(parted("\n")).child(line)))
@@ -237,7 +238,7 @@ impl Confirm {
                 .justify_end()
                 .gap(px(8.))
                 .pt(px(4.))
-                .child(Button::new("cancel").variant(Variant::Ghost).label(tr("Cancel", cx)).disabled(busy).on_click(move |_, window, cx| cancel.close(window, cx)))
+                .child(Button::new("cancel").variant(Variant::Ghost).label("Cancel").disabled(busy).on_click(move |_, window, cx| cancel.close(window, cx)))
                 .child(Button::new("confirm").variant(if self.danger { Variant::Danger } else { Variant::Primary }).label(self.label.clone()).loading(busy).on_click(confirm));
             let header = Header::new(dialog).title(self.title.clone());
             let header = match &self.description {

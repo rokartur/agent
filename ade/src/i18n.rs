@@ -57,6 +57,8 @@ pub struct Language {
     pub locale: String,
     /// The tag dates and numbers format with: the system's own regional tag in system mode.
     pub formats: String,
+    /// What `Settings.language` says.
+    settings: ade_core::store::Language,
     catalog: Rc<Catalog>,
 }
 
@@ -110,12 +112,23 @@ pub fn install(settings: ade_core::store::Language, cx: &mut App) {
         && now.locale == locale
         && now.formats == formats
     {
-        cx.global_mut::<Language>().chosen = chosen;
+        let now = cx.global_mut::<Language>();
+        (now.chosen, now.settings) = (chosen, settings);
         return;
     }
     rust_i18n::set_locale(locale);
-    cx.set_global(Language { chosen, locale: locale.into(), formats, catalog: Rc::new(catalog(locale)) });
+    cx.set_global(Language { chosen, locale: locale.into(), formats, settings, catalog: Rc::new(catalog(locale)) });
     cx.refresh_windows();
+}
+
+/// The window is in front again: the system's language may be another by now.
+pub fn returned(cx: &mut App) {
+    let Some(now) = cx.try_global::<Language>() else { return };
+    let (settings, before) = (now.settings, now.locale.clone());
+    install(settings, cx);
+    if cx.global::<Language>().locale != before {
+        tell_host(cx);
+    }
 }
 
 /// What the language row shows as chosen: "system" or a locale code.
