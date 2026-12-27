@@ -2,7 +2,9 @@
 
 use std::cell::Cell;
 use std::collections::HashSet;
+use std::sync::Mutex;
 
+use ade_core::store::Store;
 use ade_host::providers::TerminalCommand;
 use ade_host::term::Terminals;
 use gpui_kit::base::{Root, TestSupportExt as _};
@@ -13,10 +15,12 @@ use super::*;
 use crate::host::tests::host;
 use crate::look::{self, Choice};
 
-/// An empty window of the app named "main".
-fn window(cx: &mut TestAppContext) -> AnyWindowHandle {
+/// An empty window over a host with a throwaway home.
+fn window(cx: &mut TestAppContext) -> (AnyWindowHandle, tempfile::TempDir) {
     cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
     host(cx, |app| {
+        app.manage(Mutex::new(Store::open(root.path()).unwrap()));
         app.manage(Terminals::default());
     });
     cx.update(ui::kit::install);
@@ -25,7 +29,7 @@ fn window(cx: &mut TestAppContext) -> AnyWindowHandle {
         let view = cx.new(|_| Empty);
         Root::new(view, window, cx)
     });
-    window.into()
+    (window.into(), root)
 }
 
 /// What program `id` wrote on its screen.
@@ -62,7 +66,7 @@ const ONE_KEY: &str = r#"stty -icanon -echo min 1; echo ready; k=$(dd bs=1 count
 
 #[gpui_kit::test]
 fn a_prepared_command_runs_once_and_hears_what_is_typed(cx: &mut TestAppContext) {
-    let handle = window(cx);
+    let (handle, _root) = window(cx);
     let started = Rc::new(Cell::new(0));
     let counts = started.clone();
     let shown = cx
@@ -113,7 +117,7 @@ fn a_prepared_command_runs_once_and_hears_what_is_typed(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn escape_goes_to_the_program_of_a_sign_in_and_done_says_it_succeeded(cx: &mut TestAppContext) {
-    let handle = window(cx);
+    let (handle, _root) = window(cx);
     let closed = Rc::new(Cell::new(None));
     let says = closed.clone();
     cx.update_window(handle, |_, window, cx| {
