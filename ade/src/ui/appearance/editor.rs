@@ -8,15 +8,17 @@ use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Hsla, Role, SharedString, Subscription, WeakEntity, Window, div, px};
 
-use super::controls::{Lines, aside, card, chip, chip_color, choice, columns, plain_row, words};
+use super::controls::{Lines, aside, card, chip, chip_color, choice, columns, plain_row, toggle, words};
+use super::css::{self, Cleaned};
 use super::model::Settings;
 use super::page::AppearancePage;
 use super::themes::{Mode, Palette, TOKENS, Theme, is_color};
-use super::{appearance, change};
+use super::{Appearance, appearance, change, page_of};
 use crate::i18n::tr;
 use crate::look::{color, look, radius, text};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::{Input, InputState};
+use crate::ui::kit::textarea::{Textarea, TextareaState};
 use crate::ui::settings::layout::{Frame, NAVIGATION, RAIL, problem};
 
 pub(super) struct Editor {
@@ -29,6 +31,11 @@ pub(super) struct Editor {
     /// What each color was as the editor opened, for the field that sets none.
     inherited: BTreeMap<&'static str, String>,
     error: SharedString,
+    css: Entity<TextareaState>,
+    /// What of the CSS typed so far is kept, and what the page says of it.
+    cleaned: Cleaned,
+    note: Option<String>,
+    _typed: Subscription,
     picking: bool,
     /// The color picked off the screen, and the tokens that are it.
     picked: Option<(SharedString, BTreeSet<&'static str>)>,
@@ -68,7 +75,32 @@ impl Editor {
             .collect();
         let heading = cx.focus_handle();
         heading.focus(window, cx);
-        let editor = Editor { theme, page, mode, draft: saved.clone(), saved, inputs, inherited: inherited(cx), error: SharedString::default(), picking: false, picked: None, heading };
+        let written = known.css.clone().unwrap_or_default();
+        let css = cx.new(|cx| TextareaState::new(window, cx).placeholder(":root { --radius-md: 2px; }").default_value(written.clone()));
+        let typed = cx.subscribe(&css, |editor: &mut Editor, css, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                (editor.cleaned, editor.note) = read_css(&css.read(cx).value(), cx);
+                cx.notify();
+            }
+        });
+        let (cleaned, note) = read_css(&written, cx);
+        let editor = Editor {
+            theme,
+            page,
+            mode,
+            draft: saved.clone(),
+            saved,
+            inputs,
+            inherited: inherited(cx),
+            error: SharedString::default(),
+            css,
+            cleaned,
+            note,
+            _typed: typed,
+            picking: false,
+            picked: None,
+            heading,
+        };
         editor.show(cx);
         editor
     }
@@ -139,6 +171,65 @@ impl Editor {
                 cx.notify();
             }
         }
+    }
+
+    fn save_css(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (id, written) = (self.theme.clone(), self.css.read(cx).value().to_string());
+        match change(cx, |store| store.save_css(&id, &written)) {
+            Ok(left_out) => {
+                self.error = SharedString::default();
+                let text = css::sanitize(&written).css;
+                self.css.update(cx, |css, cx| css.set_value(text, window, cx));
+                let left_out = if left_out > 0 { format!("; {} left out", css::items(left_out)) } else { String::new() };
+                let on = if appearance(cx).shown.allow_custom_css { "." } else { ", and off until you allow custom CSS." };
+                let page = self.page.clone();
+                // The page holds this editor, and is drawing it.
+                cx.defer(move |cx| drop(page.update(cx, |page, cx| page.say(format!("CSS saved{left_out}{on}"), cx))));
+            }
+            Err(error) => self.error = error.into(),
+        }
+        cx.notify();
+    }
+
+    /// The field of the theme's CSS, what of it is left out and what of it does not apply.
+    fn css(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let row = plain_row(true);
+        let note = self.note.clone().map(|note| aside(note, cx).id("css note").role(Role::Note));
+        if !theme.own() {
+            let words = if theme.published {
+                tr("The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.", cx)
+            } else {
+                "A built-in theme has no CSS of its own. Save a copy of the colors, then edit the copy to add CSS.".into()
+            };
+            return row.child(text(div(), 400, 14., 20.).text_color(look(cx).text_secondary).child(words)).children(note).into_any_element();
+        }
+        let (removed, empty) = (&self.cleaned.removed, self.css.read(cx).value().is_empty());
+        let about = match removed.len() {
+            0 if empty => "Selectors such as :root[data-theme=dark] work.".to_string(),
+            0 => "Nothing will be left out.".into(),
+            count => format!("{} will be left out.", css::items(count)),
+        };
+        let look = look(cx);
+        let field = Textarea::new(&self.css, "CSS of this theme")
+            .labelled()
+            .description(about)
+            .w_full()
+            .h(px(160.))
+            .p(px(10.))
+            .rounded(radius::LG)
+            .border_color(look.border_strong)
+            .bg(look.background)
+            .font(look.mono.clone());
+        let left = (!removed.is_empty()).then(|| {
+            let items = removed.iter().take(12).enumerate().map(|(at, item)| {
+                let words = if item.text.is_empty() { item.reason.label().to_string() } else { format!("{}: {}", item.reason.label(), item.text) };
+                div().id(at).role(Role::ListItem).aria_label(words.clone()).flex().gap(px(8.)).pl(px(8.)).child("•").child(div().min_w_0().flex_1().child(words))
+            });
+            text(div(), 400, 12., 16.).text_color(look.text_secondary).id("left out").role(Role::List).aria_label("Left out of the CSS").children(items)
+        });
+        let off = (!appearance(cx).shown.allow_custom_css && !empty).then(|| aside("Saved CSS stays off until custom CSS is allowed.", cx).self_center());
+        let save = Button::new("save css").variant(Variant::Secondary).size_of(Size::Sm).label("Save CSS").on_click(cx.listener(|editor, _, window, cx| editor.save_css(window, cx)));
+        row.child(text(field, 400, 12., 18.)).children(left).children(note).child(div().flex().gap(px(8.)).child(save).children(off)).into_any_element()
     }
 
     #[cfg(target_os = "macos")]
@@ -290,24 +381,30 @@ impl Render for Editor {
                 Button::new("reset").variant(Variant::Ghost).label("Reset to saved").disabled(!changed).on_click(cx.listener(|editor, _, window, cx| editor.write(editor.saved.clone(), window, cx))),
             )
             .child(Button::new("cancel").variant(Variant::Ghost).label("Cancel").on_click(cx.listener(|editor, _, window, cx| editor.close(None, window, cx))));
-        let css = words("Custom CSS", css_words(&theme), cx);
+        let key = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
+        let about_css = format!(
+            "Off until you allow it. It cannot load anything from outside the app, and text it would make unreadable is corrected. If the interface becomes hard to use, press {key}+Alt+A to turn it off."
+        );
+        let allow = toggle("Allow custom CSS", appearance(cx).shown.allow_custom_css, |on, settings| settings.allow_custom_css = on);
+        let allow = plain_row(false).child(words("Custom CSS", about_css, cx)).child(allow);
+        let css = self.css(&theme, cx);
         let lines = Lines::default()
             .row(plain_row(true).child(head).child(aside(about, cx)).children(picked))
             .other(palette)
             .other(div().px(px(16.)).children((!self.error.is_empty()).then(|| problem(self.error.clone(), cx).pb(px(8.)))))
             .other(buttons)
-            .row(plain_row(false).child(css));
+            .row(allow)
+            .row(css);
         card(lines, cx).id("theme editor").data("testid", "theme-editor").role(Role::Group).aria_label(title)
     }
 }
 
-/// What the page says of a theme's CSS, which only a web page can use.
-fn css_words(theme: &Theme) -> &'static str {
-    if theme.css.is_some() {
-        "This theme carries CSS. It is kept and exported with the theme, and not applied: this version of Agent is not a web page."
-    } else {
-        "Not available: this version of Agent is not a web page. CSS a theme brings is kept and exported with it."
-    }
+/// What of `text` is kept as CSS, and what is to be said of the part that does not apply.
+fn read_css(text: &str, cx: &App) -> (Cleaned, Option<String>) {
+    let Appearance { shown, effective, .. } = appearance(cx);
+    let cleaned = css::sanitize(text);
+    let note = css::applied(&cleaned.css, &page_of(shown, effective, effective.mode)).note();
+    (cleaned, note)
 }
 
 /// The system's magnifier, which gives the color under it without asking for any permission.

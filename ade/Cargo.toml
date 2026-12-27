@@ -46,6 +46,8 @@ flate2 = "1"
 aes = "0.9"
 crc32fast = "1"
 html5ever = "0.27"
+# The CSS of a theme, of which the variables on the root apply.
+cssparser = "0.38"
 markdown = "1"
 markup5ever_rcdom = "0.3"
 quick-xml = "0.41"
