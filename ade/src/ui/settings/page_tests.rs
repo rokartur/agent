@@ -47,7 +47,7 @@ fn the_search_goes_to_a_row_of_another_page(cx: &mut TestAppContext) {
     let (_home, page, cx) = open(None, cx);
     settle(cx);
     page.update_in(cx, |page, window, cx| page.focus_search(window, cx));
-    cx.simulate_input("panel animation");
+    cx.simulate_input("separate fonts");
     settle(cx);
     cx.simulate_keystrokes("enter");
     stage::until(cx, "the page of the row", |cx| section(&page, cx) == "appearance");

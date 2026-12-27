@@ -284,7 +284,8 @@ impl KeysPage {
             .py(px(12.))
             .flex()
             .map(|row| if wide { row.items_center().gap(px(32.)) } else { row.flex_col().gap(px(12.)) })
-            .child(texts.flex().flex_col().gap(px(4.)).min_w_0().when(wide, |texts| texts.flex_1()))
+            // The controls of a new row take a second line before its condition is squeezed away.
+            .child(texts.flex().flex_col().gap(px(4.)).min_w_0().when(wide, |texts| texts.flex_1().min_w(px(140.))))
             .child(controls.flex().flex_wrap().min_w_0().items_center().gap(px(8.)).map(|controls| if wide { controls.justify_end() } else { controls.w_full() }))
     }
 
