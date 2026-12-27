@@ -271,6 +271,7 @@ impl Workspace {
             .track_focus(&focus)
             .accessibility_label(crate::i18n::tr_with("Thread actions for {title}", &[("title", &name)], cx))
             .a11y_synthetic_children(|node| node.parent_node().set_has_popup(gpui_kit::accesskit::HasPopup::Menu))
+            .child(crate::ui::kit::known_by([("aria-haspopup", "menu".to_string())]))
             .group("thread-title")
             .relative()
             .flex()

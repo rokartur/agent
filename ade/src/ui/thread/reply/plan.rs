@@ -205,7 +205,7 @@ impl Page for Plan {
 impl Render for Plan {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Plan>) -> impl IntoElement {
         let (busy, ready, high) = (self.busy(cx), self.step == Step::Plan, window.viewport_size().height);
-        let words = ready.then(|| pane("plan", false, &self.words.0, &self.words.1, window, cx, mono(cx).line_height(px(16.)).child(selectable("plan-text", plain(self.reply.text.clone())))).min_h(px(32.)));
+        let words = ready.then(|| pane("plan", false, &self.words.0, &self.words.1, window, cx, mono(cx).data("tag", "pre").line_height(px(16.)).child(selectable("plan-text", plain(self.reply.text.clone())))).min_h(px(32.)));
         let rows: Vec<Button> = match self.step {
             Step::Plan => ACTIONS
                 .iter()
