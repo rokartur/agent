@@ -273,7 +273,7 @@ pub fn customize(items: &Entity<Items>, settings: bool, cx: &App) -> Popover {
         .align(Align::End)
         .trigger(move |trigger| {
             if settings {
-                return Button::new("customize").variant(Variant::Ghost).name("Customize thread details").disabled(!ready).track_focus(&trigger.focus).label("Customize").into_any_element();
+                return Button::new("customize").variant(Variant::Ghost).disabled(!ready).track_focus(&trigger.focus).label("Customize").name("Customize thread details").into_any_element();
             }
             let button = action("customize", "Customize thread details", hover).flex_none().text_color(secondary).disabled(!ready).track_focus(&trigger.focus);
             crate::ui::kit::tooltip::tip(button.child(icon("settings-2", 16.)), "Customize".into()).into_any_element()

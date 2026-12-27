@@ -162,7 +162,7 @@ pub fn start(what: Start, cx: &mut App) -> Task<Result<Option<String>, String>> 
         let started = async {
             saved.await?;
             #[cfg(feature = "driver")]
-            crate::e2e::start_waits(cx).await;
+            crate::e2e::START.waits(cx).await;
             cx.update(|cx| host::call(move |app| begin(app, what, list), cx)).await
         }
         .await;

@@ -284,9 +284,10 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
     let look = look(cx);
     let viewport = window.viewport_size();
     let (escape, beside) = (handle.clone(), handle.clone());
+    let name = shown.dialog.names.as_ref().map(|names| names(cx)).or_else(|| shown.name.clone().or(shown.title.clone()));
     let mut panel = text(popup(cx), 400, 14., 20.)
         .id("dialog")
-        .when(shown.dialog.alert, |panel| panel.role(Role::AlertDialog))
+        .when(shown.dialog.alert, |panel| panel.role(Role::AlertDialog).when_some(name.clone(), |panel, name| panel.aria_label(name)))
         .key_context(CONTEXT)
         .when(shown.dialog.own.is_none(), |panel| panel.track_focus(&shown.panel))
         .on_action(move |_: &Close, window, cx| escape.ask(Reason::Escape, window, cx))
@@ -327,7 +328,7 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
         },
     );
     let mut layer = base::Dialog::new(cx).stacked_layer(shown.id, index, top).focus_handle(shown.focus.clone()).close_on_escape(false).close_on_backdrop_press(false);
-    if let Some(name) = shown.dialog.names.as_ref().map(|names| names(cx)).or_else(|| shown.name.clone().or(shown.title.clone())) {
+    if let Some(name) = name {
         layer = layer.accessibility_label(name);
     }
     layer

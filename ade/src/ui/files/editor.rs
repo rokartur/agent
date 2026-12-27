@@ -794,7 +794,7 @@ impl FileEditor {
 }
 
 /// Tells the end to end tests the lines that show with the words in them, and what is selected, as the elements of the
-/// web's editor did.
+/// web's editor did. A frame tells of its elements before it paints them.
 fn told(editor: &EditorState, bounds: Bounds<Pixels>, window: &mut Window) {
     if !window.is_inspected() {
         return;
@@ -876,8 +876,7 @@ impl Render for FileEditor {
             let (state, line) = (open.editor.clone(), size + 7.);
             let high = rows as f32 * line + 2. * TOP;
             let rest = canvas(
-                |_, _, _| (),
-                move |bounds, (), window, cx| {
+                move |bounds, window, cx| {
                     let now = state.read(cx).display_map().display_row_count();
                     let high = now as f32 * line + 2. * TOP;
                     window.inspects_scroll(state.read(cx).scroll_offset(), point(px(0.), (px(high) - bounds.size.height).max(px(0.))));
@@ -887,9 +886,10 @@ impl Render for FileEditor {
                         cx.defer(move |cx| state.update(cx, |_, cx| cx.notify()));
                     }
                 },
+                |_, (), _, _| {},
             );
             let state = open.editor.clone();
-            let lines = canvas(|_, _, _| (), move |bounds, (), window, cx| told(state.read(cx), bounds, window)).absolute().inset_0();
+            let lines = canvas(move |bounds, window, cx| told(state.read(cx), bounds, window), |_, (), _, _| {}).absolute().inset_0();
             let editor = div().data("class", "cm-editor cm-content").relative().h_full().ml(px(-left)).mr(px(-RIGHT)).child(editor).child(lines);
             let text = div().data("class", "overflow-auto").relative().size_full().overflow_hidden().child(editor).child(rest.absolute().inset_0());
             // The panels stand right under the text, or at the end of the view when it is longer.

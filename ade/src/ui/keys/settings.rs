@@ -248,6 +248,12 @@ fn section(id: impl Into<ElementId>, title: SharedString, description: Option<Sh
 }
 
 /// The space at both sides of a row and a head, more from 40 rem of the window on.
+/// Whether a row of a page of this width has its controls beside its texts: by what its padding and the line around its
+/// group leave of it.
+fn is_wide(page: Pixels, window: &Window) -> bool {
+    page - inset(window) * 2. - px(2.) >= WIDE
+}
+
 fn inset(window: &Window) -> Pixels {
     if window.viewport_size().width >= px(640.) { px(16.) } else { px(12.) }
 }
@@ -277,7 +283,7 @@ fn title(text_: impl Into<SharedString>) -> Div {
 impl KeysPage {
     /// `.settings-row`: its texts, and its controls beside them, or under them in a narrow column.
     fn layout(&self, id: impl Into<ElementId>, texts: Div, controls: Div, window: &Window) -> Stateful<Div> {
-        let wide = self.width >= WIDE;
+        let wide = is_wide(self.width, window);
         div()
             .id(id)
             .px(inset(window))
@@ -675,9 +681,9 @@ impl Render for KeysPage {
 
         let page = cx.weak_entity();
         let measure = canvas(
-            move |bounds, _, cx| {
+            move |bounds, window, cx| {
                 let _ = page.update(cx, |page, cx| {
-                    if (page.width >= WIDE) != (bounds.size.width >= WIDE) {
+                    if is_wide(page.width, window) != is_wide(bounds.size.width, window) {
                         cx.notify();
                     }
                     page.width = bounds.size.width;

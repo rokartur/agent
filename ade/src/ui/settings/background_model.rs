@@ -66,6 +66,11 @@ impl Interval {
         tr_with(self.description, &[("min", &self.min), ("max", &self.max)], cx)
     }
 
+    /// What the up and down keys stay in.
+    pub fn range(&self) -> std::ops::RangeInclusive<f64> {
+        (if self.off { 0. } else { self.min.into() })..=self.max.into()
+    }
+
     /// What the page says under a value it will not save.
     pub fn error(&self, cx: &App) -> SharedString {
         let words = if self.off { "Not saved. Enter 0 or a whole number from {min} to {max}." } else { "Not saved. Enter a whole number from {min} to {max}." };

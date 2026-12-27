@@ -587,7 +587,7 @@ impl Transcript {
             .children(retry)
             .children(time);
         let words = text(div(), 400, 14., 22.75).ml(px(30.)).py(px(4.)).text_color(fade(foreground, 0.8)).child(plain(message.to_string()));
-        div().id("banner").role(Role::Alert).aria_label("Activity").a11y_synthetic_children(|node| node.parent_node().set_live(Live::Polite)).p(px(2.)).child(document("text", div().child(head).child(words), self.marks(ix), None, cx)).into_any_element()
+        div().id("banner").data("aria-live", "polite").role(Role::Alert).aria_label("Activity").a11y_synthetic_children(|node| node.parent_node().set_live(Live::Polite)).p(px(2.)).child(document("text", div().child(head).child(words), self.marks(ix), None, cx)).into_any_element()
     }
 
     /// A turn's head, as T3 Code's: "Working for" while it runs, then how long it took and how it ended, which folds the
