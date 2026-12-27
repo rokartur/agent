@@ -1226,6 +1226,22 @@ fn small(id: &'static str, label: impl Into<SharedString>, variant: Variant) -> 
     Button::new(id).variant(variant).size_of(Size::Sm).label(label)
 }
 
+/// Where the last line of `words` begins, set at 14 px in `room`.
+fn last_line(words: &str, room: Pixels, window: &Window) -> usize {
+    let mut start = words.rfind('\n').map_or(0, |at| at + 1);
+    let rest = SharedString::from(words[start..].to_string());
+    let line = window.text_system().shape_line(rest.clone(), px(14.), &[window.text_style().to_run(rest.len())], None);
+    let (from, mut fits) = (start, start);
+    for place in crate::ui::kit::typeset::breaks(&rest) {
+        let end = rest[..place].trim_end().len();
+        if fits > start && line.x_for_index(end) - line.x_for_index(start - from) > room {
+            start = fits;
+        }
+        fits = from + place;
+    }
+    start
+}
+
 impl Thread {
     /// "What should we work on?" over the project's name.
     fn welcome(&self, width: Pixels, window: &mut Window, cx: &mut Context<Thread>) -> AnyElement {
@@ -1295,13 +1311,17 @@ impl Thread {
         Some(section.into_any_element())
     }
 
-    fn alerts(&self, banner: bool, cx: &mut Context<Thread>) -> Vec<AnyElement> {
+    fn alerts(&self, banner: bool, wide: Pixels, window: &Window, cx: &mut Context<Thread>) -> Vec<AnyElement> {
         let mut alerts = Vec::new();
         let look = look(cx);
         let line = |id: &'static str| text(div(), 400, 14., 20.).id(id).flex_none().role(Role::Alert).px(px(16.)).py(px(8.)).text_color(look.danger);
         if let Some(error) = self.warm.error.clone().filter(|_| self.left.is_none() && !self.offline(cx) && !self.missing_agent() && !self.blocked() && !banner) {
             let retry = small("warm-again", "Retry", Variant::Ghost).on_click(cx.listener(|this, _, window, cx| this.warm(true, window, cx)));
-            alerts.push(line("warm-error").flex().flex_wrap().items_center().gap(px(4.)).child(div().min_w_0().child(error)).child(retry).into_any_element());
+            // The button stands in the text, after its last word.
+            let last = last_line(&error, wide - px(32.), window);
+            let words = SharedString::from(error[last..].to_string());
+            let end = div().flex().flex_wrap().items_center().gap_x(px(4.)).child(div().min_w_0().child(words)).child(retry);
+            alerts.push(line("warm-error").children((last > 0).then(|| div().child(SharedString::from(error[..last].trim_end().to_string())))).child(end).into_any_element());
         }
         if self.rewind.is_none() && !self.problem.is_empty() {
             alerts.push(line("problem").child(self.problem.clone()).into_any_element());
@@ -1583,7 +1603,7 @@ impl Render for Thread {
         top.push(live_region("said", self.said.ended * 8 + self.said.status as usize, self.said.text.into()).into_any_element());
         top.push(live_region("turn-detail", self.spoken.0, self.spoken.1.clone()).into_any_element());
         top.extend(self.setup(window, cx));
-        top.extend(self.alerts(clone.is_some(), cx));
+        top.extend(self.alerts(clone.is_some(), wide, window, cx));
         if let Some(session) = &session {
             if transferred(session) {
                 top.push(slot(self.handoff(session, window, cx).into_any_element()).into_any_element());
