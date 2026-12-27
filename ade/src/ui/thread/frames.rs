@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use ade_host::local_page::{LocalPages, mcp_app_document, mcp_app_page, mcp_app_release, random_id};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Hsla, KeyDownEvent, Pixels, Role, SharedString, Size, Subscription, Task, WeakEntity, Window, canvas, deferred, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent, Pixels, Role, SharedString, Size, Subscription, Task, WeakEntity, Window, canvas, deferred, div, px};
 use gpui_webview::WebView;
 use serde_json::{Value, json};
 
@@ -356,6 +356,8 @@ pub struct AppFrame {
     /// The size of the frame and its bar.
     size: Rc<Cell<Size<Pixels>>>,
     told: Value,
+    /// The whole-window frame: Escape ends it from its bar too, not only from inside the app.
+    face: FocusHandle,
     _starting: Option<Task<()>>,
 }
 
@@ -376,6 +378,7 @@ impl AppFrame {
             saved: None,
             size: Rc::default(),
             told: Value::Null,
+            face: cx.focus_handle(),
             _starting: None,
         };
         this.start(window, cx);
@@ -732,6 +735,9 @@ impl AppFrame {
                 // Full screen only follows a click.
                 if !full || clicked {
                     self.set_full(full, cx);
+                    if full {
+                        window.focus(&self.face, cx);
+                    }
                 }
                 Task::ready(Ok(json!({"mode": if self.full { "fullscreen" } else { "inline" }})))
             }
@@ -860,7 +866,7 @@ impl Render for AppFrame {
                 this.set_full(false, cx);
             }
         });
-        let face = face.role(Role::Dialog).aria_label(title).size_full().occlude().bg(look.background).on_key_down(keys);
+        let face = face.role(Role::Dialog).aria_label(title).size_full().occlude().bg(look.background).track_focus(&self.face).on_key_down(keys);
         deferred(gpui_kit::anchored().position(gpui_kit::point(px(0.), px(0.))).child(FullWindow(face.into_any_element()))).with_priority(2).into_any_element()
     }
 }

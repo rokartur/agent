@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, invoke, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
+import { still } from "./reading";
 import { chat, input, submit } from "./serve-command-fixture";
 
 const session = (cwd: string, command: string[]) => ({ id: "t", title: "Pears", updated: 1, cwd, command });
@@ -17,10 +18,7 @@ test("CHAT-20: Escape respects draft, search and menu, and the Stop button also 
   await expect(stop).toBeVisible();
   await page.getByRole("button", { name: header }).click();
   await expect(page.getByRole("menuitem", { name: "Rename thread" })).toBeVisible();
-  await page.getByRole("menu").evaluate(async (menu) => {
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    await Promise.allSettled(menu.getAnimations().map((animation) => animation.finished));
-  });
+  await still(page.getByRole("menu"));
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menuitem", { name: "Rename thread" })).toHaveCount(0);
   await expect(stop).toBeVisible();

@@ -217,6 +217,12 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             }
             reply(Ok(json!(cx.read_from_clipboard().and_then(|item| item.text()))));
         }
+        // What the Dock shows on the app's icon.
+        #[cfg(target_os = "macos")]
+        Some("badge") => {
+            let app = objc2_app_kit::NSApplication::sharedApplication(objc2_foundation::MainThreadMarker::new().expect("gpui runs on the main thread"));
+            reply(Ok(json!(app.dockTile().badgeLabel().and_then(|label| label.to_string().parse::<u32>().ok()).unwrap_or(0))));
+        }
         // The next chooser of files answers with these.
         Some("choose") => reply(arg(&request, "paths").map(|paths| {
             cx.set_global(host::Chosen(Some(paths)));

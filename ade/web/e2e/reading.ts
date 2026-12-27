@@ -73,6 +73,34 @@ export async function paste(field: Locator, text: string) {
   await page.keyboard.press("ControlOrMeta+V");
 }
 
+/** The color `place` is drawn in: of what it paints often, the one that differs most from the ground at its corner. */
+export async function inkOf(place: Locator) {
+  const drawn = await picture(place.page());
+  const { x, y, width, height } = (await place.boundingBox())!;
+  const ground = drawn.at(x + 0.25, y + 0.25);
+  const far = (color: readonly number[]) => color.reduce((sum, part, i) => sum + Math.abs(part - ground[i]!), 0);
+  const often = drawn.colors([x, y, width, height]).filter(([, count]) => count >= 4);
+  return often.reduce((most, [color]) => (far(color) > far(most) ? color : most), ground).join(", ");
+}
+
+/** Waits until `place` moves no more. */
+export async function still(place: Locator) {
+  let last = "";
+  await expect
+    .poll(
+      async () => {
+        const before = last;
+        last = JSON.stringify(await place.boundingBox());
+        return last === before;
+      },
+      { intervals: [60] },
+    )
+    .toBe(true);
+}
+
+/** The number on the app's icon in the Dock. */
+export const badge = (page: Page) => (page as unknown as Native).request<number>("badge");
+
 /** The hues, in twelfths of the circle, `place` is written in beside its greys. */
 export async function hues(place: Locator) {
   const drawn = await picture(place.page());

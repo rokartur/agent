@@ -80,8 +80,6 @@ pub struct Workspace {
     /// The list as it was last drawn.
     list: Rc<Vec<SessionInfo>>,
     activity: Held<Vec<Entry>>,
-    /// Tells of sessions in the background.
-    notices: Entity<super::activity::Notices>,
     badge: Option<usize>,
     details_setting: Held<(bool, bool)>,
     scripts: Option<(String, Held<ActionsView>)>,
@@ -227,7 +225,6 @@ impl Workspace {
             sessions,
             list: Rc::default(),
             activity,
-            notices: cx.new(|cx| super::activity::Notices::new(window, cx)),
             badge: None,
             details_setting,
             scripts: None,
@@ -1252,6 +1249,6 @@ impl Render for Workspace {
         }
         let listener = self.swipe_listener(cx);
         let toasts = crate::ui::kit::toast_stack::stack(window, cx);
-        self.window(root.child(listener).child(self.notices.clone()), window, cx).child(toasts)
+        self.window(root.child(listener), window, cx).child(toasts)
     }
 }

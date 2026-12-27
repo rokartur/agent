@@ -284,8 +284,9 @@ fn gone(title: &'static str, window: &mut Window, cx: &mut App) {
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Desktop>) -> impl IntoElement {
         // The engine has no live regions yet: the line stands in the tree as the status it is.
-        let said = (!self.said.is_empty()).then(|| div().id("background-announcement").role(Role::Status).aria_label(self.said.clone()).absolute().size(px(1.)));
-        div().absolute().top_0().left_0().children(said).children(hotkey::flight(window, cx))
+        let said = div().id("background-announcement").absolute().size(px(1.)).when(!self.said.is_empty(), |line| line.role(Role::Status).aria_label(self.said.clone()));
+        let said = said.data("background-announcement", "").child(super::thread::session::undrawn(self.said.to_string()));
+        div().absolute().top_0().left_0().child(said).children(hotkey::flight(window, cx))
     }
 }
 
