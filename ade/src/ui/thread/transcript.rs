@@ -1054,9 +1054,13 @@ impl Render for Transcript {
             self.sync(cx);
             self.list.remeasure();
         }
-        let me = cx.weak_entity();
+        let (me, scrolled) = (cx.weak_entity(), self.list.clone());
         let settle = canvas(
-            |_, _, _| {},
+            move |_, window, _| {
+                if window.is_inspected() {
+                    window.inspects_scroll(scrolled.scroll_px_offset_for_scrollbar(), scrolled.max_offset_for_scrollbar());
+                }
+            },
             move |_, _, window, cx| {
                 // The list has its places now; what follows from them is drawn in the next frame.
                 window.defer(cx, move |_, cx| drop(me.update(cx, |this, cx| this.settle(cx))));
