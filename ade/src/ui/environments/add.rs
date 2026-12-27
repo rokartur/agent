@@ -172,11 +172,7 @@ impl Add {
                 .items_center()
                 .gap(px(8.))
                 .child(div().flex_1().min_w_0().flex().child(truncated(device.name.clone())).child(beside(note(about, cx)).ml(px(8.))))
-                .child(
-                    small(("add", index), Variant::Ghost, "Add")
-                        .disabled(self.saving)
-                        .on_click(cx.listener(move |this, _, window, cx| this.keep(name.clone(), window, cx))),
-                )
+                .child(small(("add", index), Variant::Ghost, "Add").disabled(self.saving).on_click(cx.listener(move |this, _, window, cx| this.keep(name.clone(), window, cx))))
         });
         let rows: Vec<_> = rows.collect();
         let hint = "A computer signed in to your tailnet as you, running agent's listener. Your online computers are listed by themselves; adding one keeps it in the list while it is offline.";

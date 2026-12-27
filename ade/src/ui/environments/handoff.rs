@@ -182,13 +182,36 @@ pub enum Step {
     Listing,
     Pick(Offer),
     /// `/move <host>` or `/move normal` is out; the session's question comes next.
-    Asking { host: String, normal: bool },
-    Confirm { host: String, normal: bool, question: Question },
-    Moving { host: String, normal: bool },
-    Moved { text: String, destination: MoveDestination },
-    Missing { host: String, text: String, problem: bool },
-    Pending { host: String, text: String },
-    Failed { host: Option<String>, text: String },
+    Asking {
+        host: String,
+        normal: bool,
+    },
+    Confirm {
+        host: String,
+        normal: bool,
+        question: Question,
+    },
+    Moving {
+        host: String,
+        normal: bool,
+    },
+    Moved {
+        text: String,
+        destination: MoveDestination,
+    },
+    Missing {
+        host: String,
+        text: String,
+        problem: bool,
+    },
+    Pending {
+        host: String,
+        text: String,
+    },
+    Failed {
+        host: Option<String>,
+        text: String,
+    },
     /// An answer with only words: a move that did not complete, or a thread made normal.
     Done(String),
     Continues(MoveDestination),
@@ -261,8 +284,14 @@ impl From<Options> for HandoffOptions {
 #[derive(Clone, Debug)]
 enum Out {
     List,
-    Ask { host: String, normal: bool },
-    Finish { host: String, normal: bool },
+    Ask {
+        host: String,
+        normal: bool,
+    },
+    Finish {
+        host: String,
+        normal: bool,
+    },
     /// Gives a ticket back, and then shows this, or stays as it is.
     Release(Option<Step>),
 }
@@ -599,8 +628,7 @@ mod tests {
         assert_eq!(confirmation_of(&ask()), Some(question));
         assert_eq!(confirmation_of(&ask_as("Add project and move", 12)).unwrap().accept.command, "/move confirm 12");
         // Anything else is not a confirmation the window may answer.
-        let others: [&[&str]; 4] =
-            [&["/move confirm 7"], &["/move confirm 7", "/move cancel 8"], &["/move confirm 7", "/move cancel 7", "/trust"], &["/clear confirm 7", "/clear cancel 7"]];
+        let others: [&[&str]; 4] = [&["/move confirm 7"], &["/move confirm 7", "/move cancel 8"], &["/move confirm 7", "/move cancel 7", "/trust"], &["/clear confirm 7", "/clear cancel 7"]];
         for commands in others {
             let reply = Reply { choices: commands.iter().map(|command| choice("", *command)).collect(), ..says(QUESTION) };
             assert_eq!(confirmation_of(&reply), None, "{commands:?}");

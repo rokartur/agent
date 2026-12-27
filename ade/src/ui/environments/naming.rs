@@ -40,9 +40,7 @@ pub fn name(naming: Naming, save: impl Fn(String, String, &mut App) -> Task<Resu
     let view = cx.new(|cx| Form::new(naming, Rc::new(save), window, cx));
     let (inside, asked, first) = (view.clone(), view.clone(), view.read(cx).label.focus_handle(cx));
     let named = title.clone();
-    let content = move |dialog: &Handle, _: &mut Window, _: &mut App| {
-        div().child(Header::new(dialog).title(title.clone()).description(about.clone())).child(body().child(inside.clone()))
-    };
+    let content = move |dialog: &Handle, _: &mut Window, _: &mut App| div().child(Header::new(dialog).title(title.clone()).description(about.clone())).child(body().child(inside.clone()));
     let dialog = wide(Dialog::new(content), width, window).name(named).initial_focus(Initial::This(first)).on_ask(move |_, _, cx| !asked.read(cx).saving).open(window, cx);
     view.update(cx, |view, _| view.dialog = Some(dialog));
 }

@@ -5,10 +5,10 @@
 use std::collections::HashMap;
 
 use ade_host::environments::{self as host_side, EnvironmentsView};
+use gpui_kit::base;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, FocusHandle, KeyDownEvent, Role, SharedString, Subscription, Task, Window, div, px};
-use gpui_kit::base;
 
 use super::data::{environments, place, refresh, show};
 use super::model::{AUTO, LOCAL, host_status, startable};
@@ -372,7 +372,16 @@ impl Render for Picker {
         });
         let list = if writing.is_none() {
             let rows: Vec<_> = self.rows(cx).into_iter().enumerate().map(|(index, row)| self.row(index, row, window, cx).into_any_element()).collect();
-            Some(sm().id("environments").role(Role::List).aria_label("Environments").flex().flex_col().gap(px(4.)).on_key_down(cx.listener(|this, event, window, cx| this.key(event, window, cx))).children(rows))
+            Some(
+                sm().id("environments")
+                    .role(Role::List)
+                    .aria_label("Environments")
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .on_key_down(cx.listener(|this, event, window, cx| this.key(event, window, cx)))
+                    .children(rows),
+            )
         } else {
             None
         };
@@ -386,12 +395,6 @@ impl Render for Picker {
             .children(writing)
             .children(list)
             .children(armed.map(|id| status("armed", sm().mt(px(8.)).child(format!("Press D again to forget {id}. Any other key keeps it.")))))
-            .child(
-                footer()
-                    .mt(px(12.))
-                    .when(self.asking, |row| row.child(status("asking", note("Asking your computers…", cx).mr_auto())))
-                    .child(manage)
-                    .child(cancel),
-            )
+            .child(footer().mt(px(12.)).when(self.asking, |row| row.child(status("asking", note("Asking your computers…", cx).mr_auto()))).child(manage).child(cancel))
     }
 }

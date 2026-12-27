@@ -62,31 +62,33 @@ fn checked(window: &Window, id: impl Into<ElementId>) -> Option<bool> {
 fn found_projects_are_listed_by_repository_and_picked(cx: &mut TestAppContext) {
     crate::host::tests::host(cx, |_| {});
     // Held here first, the view shares these answers instead of asking the host.
-    let (found, _projects): (Held<ProjectScan>, _) = cx.update(|cx| (query::query("onboarding-scan/codex", |_| async { Ok(scan()) }, cx), query::blocking(data::PROJECTS, |_| Ok(Vec::<ade_host::projects::ProjectEntry>::new()), cx)));
+    let (found, _projects): (Held<ProjectScan>, _) =
+        cx.update(|cx| (query::query("onboarding-scan/codex", |_| async { Ok(scan()) }, cx), query::blocking(data::PROJECTS, |_| Ok(Vec::<ade_host::projects::ProjectEntry>::new()), cx)));
     let (window, projects) = open(cx, |_, cx| {
         let mut projects = Projects::new(None, true, cx);
         projects.read(vec!["codex"], cx);
         projects
     });
     until(cx, |cx| found.data(cx).is_some());
-    let on_box = cx.update_window(window, |_, window, cx| {
-        projects.update(cx, |projects, cx| projects.select(["/w/app".to_string(), "/w/lib".to_string()].into(), false, cx));
-        window.render_frame(cx);
-        let of = |key: &'static str, name: &'static str| part(&ElementId::from(SharedString::from(key)), name);
-        // Newest first, a repository with several checkouts open, folders outside Git folded.
-        assert!(window.find(of("remote:github.com/example/app", "all")).bounds().top() > window.within("/w/lib").find("pick").bounds().top());
-        assert_eq!(window.within("/w/lib").find("pick").checked(), Some(true));
-        assert_eq!(window.within("/w/app").find("pick").checked(), Some(true));
-        assert_eq!(window.within("/w/app-review").find("pick").checked(), Some(false));
-        assert_eq!(window.find_all("pick").len(), 3);
-        assert_eq!(projects.read(cx).picked(cx), (2, 2));
+    let on_box = cx
+        .update_window(window, |_, window, cx| {
+            projects.update(cx, |projects, cx| projects.select(["/w/app".to_string(), "/w/lib".to_string()].into(), false, cx));
+            window.render_frame(cx);
+            let of = |key: &'static str, name: &'static str| part(&ElementId::from(SharedString::from(key)), name);
+            // Newest first, a repository with several checkouts open, folders outside Git folded.
+            assert!(window.find(of("remote:github.com/example/app", "all")).bounds().top() > window.within("/w/lib").find("pick").bounds().top());
+            assert_eq!(window.within("/w/lib").find("pick").checked(), Some(true));
+            assert_eq!(window.within("/w/app").find("pick").checked(), Some(true));
+            assert_eq!(window.within("/w/app-review").find("pick").checked(), Some(false));
+            assert_eq!(window.find_all("pick").len(), 3);
+            assert_eq!(projects.read(cx).picked(cx), (2, 2));
 
-        // The box and its row each turn a project once.
-        window.within("/w/app-review").click("pick", cx);
-        assert_eq!(projects.read(cx).picked(cx).0, 3);
-        window.within("/w/app-review").find("pick").bounds().center()
-    })
-    .unwrap();
+            // The box and its row each turn a project once.
+            window.within("/w/app-review").click("pick", cx);
+            assert_eq!(projects.read(cx).picked(cx).0, 3);
+            window.within("/w/app-review").find("pick").bounds().center()
+        })
+        .unwrap();
     VisualTestContext::from_window(window, cx).simulate_click(point(on_box.x + px(80.), on_box.y), Modifiers::default());
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
