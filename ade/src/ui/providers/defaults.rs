@@ -61,7 +61,7 @@ impl Page<'_> {
     fn choice(&self, title: &'static str, about: impl Into<SharedString>, now: &str, choices: &[&'static str], available: &[String], disabled: bool, choose: impl Fn(&str, &mut Window, &mut App) + 'static) -> AnyElement {
         let options = choices.iter().map(|choice| Choice::new(*choice, *choice).disabled(!available.is_empty() && !available.iter().any(|known| known == choice)));
         let select = Select::new("select", title, now.to_string()).options(options).disabled(self.disabled || disabled).on_change(move |value, window, cx| choose(value, window, cx));
-        Row::new(title).description(about.into()).control(select).into_any_element()
+        Row::new(title).description(about).control(select).into_any_element()
     }
 
     /// A model by its id, with the known ones that match offered under the field.

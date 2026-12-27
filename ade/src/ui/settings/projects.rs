@@ -8,7 +8,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
 use serde_json::Value;
 
-use super::layout::{Group, Row, Section, block, hairline, native_select, press, ruled};
+use super::layout::{Group, Row, Section, block, hairline, native_select, press};
+use super::sidebar::listed;
 use super::{Place, others};
 use crate::i18n::tr;
 use crate::look::{look, text};
@@ -25,7 +26,7 @@ const INHERIT: &str = "inherit";
 
 pub(super) fn rows(title: SharedString, place: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let order = Group::new().id("project-order").child(order(window, cx));
-    let import = Group::new().id("import-projects").child(block(window, cx).child(others::import_projects(window, cx)));
+    let import = Group::new().id("import-projects").child(block().child(others::import_projects(window, cx)));
     let mut body = vec![Section::new(title).hidden().child(order).child(import).into_any_element()];
     if let Some(project) = &place.chat_project {
         let scripts = others::project_scripts(project, window, cx);
@@ -84,8 +85,6 @@ fn order(window: &mut Window, cx: &mut App) -> AnyElement {
                 prefs::set(key::GROUPING, grouping, cx);
             }
         },
-        window,
-        cx,
     );
     let grouping = Row::new(title).beside().description(tr("Combine matching repositories across environments.", cx)).control(select).into_any_element();
 
@@ -100,8 +99,6 @@ fn order(window: &mut Window, cx: &mut App) -> AnyElement {
                 prefs::set(key::PROJECT_SORT, sort, cx);
             }
         },
-        window,
-        cx,
     );
     let projects = Row::new(title).beside().description(tr("In Manual order, drag project folders in the sidebar.", cx)).control(select).into_any_element();
 
@@ -116,18 +113,18 @@ fn order(window: &mut Window, cx: &mut App) -> AnyElement {
                 prefs::set(key::THREAD_SORT, sort, cx);
             }
         },
-        window,
-        cx,
     );
     let threads = Row::new(title).beside().control(select).into_any_element();
 
     if keys.is_empty() {
-        return ruled([grouping, projects, threads], cx).into_any_element();
+        return listed([grouping, projects, threads], cx).into_any_element();
     }
     let overrides = own(&keys, &prefs.grouping_overrides, window, cx);
     // The web draws a line only between rows that touch, and the overrides stand between these two.
     let line = hairline(cx);
-    div().flex().flex_col().child(grouping).child(overrides).child(projects).child(div().border_t_1().border_color(line).child(threads)).into_any_element()
+    let faint = look(cx).border_subtle;
+    let row = |row: AnyElement| div().border_b_1().border_color(faint).child(row);
+    div().flex().flex_col().child(row(grouping)).child(overrides).child(row(projects)).child(div().border_t_1().border_color(line).child(threads)).into_any_element()
 }
 
 /// The repositories under a line that folds them, closed at first as a `<details>` is.
@@ -163,13 +160,13 @@ fn own(keys: &[String], overrides: &BTreeMap<String, Grouping>, window: &mut Win
                         prefs::set(key::GROUPING_OVERRIDES, next, cx);
                     }
                 },
-                window,
-                cx,
-            );
+    );
             Row::new(repository.clone()).beside().description(words.clone()).control(select).into_any_element()
         })
         .collect();
-    div().flex().flex_col().child(summary).children(rows).into_any_element()
+    let (last, faint) = (rows.len().saturating_sub(1), look(cx).border_subtle);
+    let row = |(at, row): (usize, AnyElement)| div().when(at < last, |line| line.border_b_1().border_color(faint)).child(row);
+    div().flex().flex_col().child(summary).children(rows.into_iter().enumerate().map(row)).into_any_element()
 }
 
 #[cfg(test)]

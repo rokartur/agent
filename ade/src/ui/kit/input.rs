@@ -206,6 +206,7 @@ pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32
         .id(("text-field", id))
         .data("field", "")
         .data("aria-invalid", invalid)
+        .data("aria-disabled", field.disabled)
         .data("description", said)
         .data("aria-readonly", field.read_only)
         .flex()

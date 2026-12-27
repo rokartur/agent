@@ -33,6 +33,38 @@ use super::typeset::{Even, above_and_below, baseline, snapped};
 use crate::look::{duration, fade, look, radius, resting, text};
 use crate::ui::icons::icon;
 
+/// Plain text of one face in the lines Blink breaks it into: the engine's own wrapping counts no kerning and has no
+/// `text-wrap`. Blanks run together, as in a paragraph of a page.
+#[derive(IntoElement)]
+pub struct Prose {
+    text: SharedString,
+    size: f32,
+    line: f32,
+    color: Hsla,
+    even: Even,
+}
+
+pub fn prose(text: impl Into<SharedString>, size: f32, line: f32, color: Hsla) -> Prose {
+    Prose { text: text.into(), size, line, color, even: Even::Auto }
+}
+
+impl Prose {
+    /// `text-wrap: pretty`.
+    pub fn pretty(mut self) -> Prose {
+        self.even = Even::Pretty;
+        self
+    }
+}
+
+impl RenderOnce for Prose {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = ElementId::Name(self.text.clone());
+        let content = window.use_keyed_state(id.clone(), cx, |_, _| Content::plain(&self.text)).read(cx).clone();
+        let look = Type { size: px(self.size), line: px(self.line), color: self.color, even: self.even, ..Type::plain(cx) };
+        div().id(id).min_w_0().child(flow("lines", content, look, ""))
+    }
+}
+
 /// A fence another area draws: a diagram, a `ui` block. None leaves it to the code block.
 pub type DrawFence = Rc<dyn Fn(&Fence, &mut Window, &mut App) -> Option<AnyElement>>;
 

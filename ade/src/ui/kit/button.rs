@@ -244,6 +244,10 @@ impl RenderOnce for Button {
             )
             .when(spinning, |button| button.child(div().absolute().inset_0().flex().items_center().justify_center().child(spinner(px(12.), color))))
             .children(ring)
+            .map(|button| match self.finish {
+                Some(finish) => finish(button),
+                None => button,
+            })
     }
 }
 

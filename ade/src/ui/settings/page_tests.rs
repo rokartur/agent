@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use ade_core::store::Store;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, TestAppContext, VisualTestContext, size};
 
 use super::*;
 use crate::ui::stage::{self, Home};
@@ -12,7 +12,9 @@ use crate::ui::stage::{self, Home};
 fn open(at: Option<&str>, cx: &mut TestAppContext) -> (Home, Entity<SettingsPage>, &'static mut VisualTestContext) {
     let at = at.map(str::to_string);
     let (home, page, cx) = stage::open(cx, |window, cx| cx.new(|cx| SettingsPage::new(at, window, cx)));
-    cx.run_until_parked();
+    // As high as its longest page: a press reaches only what is in view.
+    cx.simulate_resize(size(px(1100.), px(3600.)));
+    stage::until(cx, "the settings", |cx| page.read_with(cx, |page, cx| page.device.data(cx).is_some()));
     (home, page, cx)
 }
 
@@ -48,8 +50,7 @@ fn the_search_goes_to_a_row_of_another_page(cx: &mut TestAppContext) {
     cx.simulate_input("panel animation");
     settle(cx);
     cx.simulate_keystrokes("enter");
-    settle(cx);
-    assert_eq!(section(&page, cx), "appearance");
+    stage::until(cx, "the page of the row", |cx| section(&page, cx) == "appearance");
     // The row was folded away, and the page opened its fold.
     assert!(cx.update(|_, cx| page.read(cx).nav_query(cx)).is_empty());
 }
@@ -74,10 +75,9 @@ fn a_switch_of_a_key_is_written_for_this_device(cx: &mut TestAppContext) {
     let field = view.pages.iter().find(|page| page.title == "Notifications").unwrap().fields.iter().find(|field| field.value.is_boolean()).expect("a switch").clone();
     let turned = !field.value.as_bool().unwrap();
     page.update_in(cx, |page, window, cx| page.act(None, None, &field, Ask::Set(Some(turned.into())), window, cx)).detach();
-    cx.run_until_parked();
+    stage::until(cx, "the change", |cx| store(cx) != before);
     assert_eq!(page.read_with(cx, |page, _| page.error.clone()), "");
     let after = store(cx);
-    assert_ne!(before, after);
     let at = field.path.iter().fold(&after, |value, key| &value[key]);
     assert_eq!(*at, turned);
 }

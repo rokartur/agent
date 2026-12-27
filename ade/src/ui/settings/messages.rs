@@ -7,7 +7,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Window};
 
-use super::device::{Toggle, select, toggle};
+use super::device::{Toggle, combo, toggle};
 use super::layout::{Group, Row, Section};
 use super::{Place, others};
 use crate::i18n::tr;
@@ -17,7 +17,7 @@ pub(super) fn rows(place: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyE
     let effort = prefs::get(cx).effort_display;
     let title = tr("Effort display", cx);
     let options = vec![(EffortDisplay::Label, tr("Label", cx)), (EffortDisplay::Bars, tr("Bars", cx))];
-    let choose = select(title.clone(), effort, options, false, |effort, cx| prefs::change(cx, |prefs| prefs.effort_display = effort));
+    let choose = combo(title.clone(), effort, options, false, |effort, cx| prefs::change(cx, |prefs| prefs.effort_display = effort));
     let mut display = Row::new(title).id("effort-display").description(tr("Show reasoning effort in the composer as a label or bars.", cx)).control(choose);
     if effort != Preferences::default().effort_display {
         display = display.reset(tr("Reset effort display to default", cx), |_, cx| prefs::change(cx, |prefs| prefs.effort_display = Preferences::default().effort_display));
