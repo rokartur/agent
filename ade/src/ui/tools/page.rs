@@ -11,7 +11,7 @@ use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Role, ScrollHandle, SharedString, Task, Window, div, px};
 
-use super::layout::{Confirm, Row, about, controls, files, group, iconed, note, prose, section, small, state_badge};
+use super::layout::{Confirm, Row, about, controls, files, group, iconed, prose, section, small, state_badge};
 use super::{extras, mcp, skills};
 use crate::i18n::tr;
 use crate::look::{look, radius, text};
@@ -22,7 +22,7 @@ use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::skeleton::Skeleton;
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::providers;
-use crate::ui::settings::layout::{COLUMN, Frame, Work, follow, scrolls};
+use crate::ui::settings::layout::{COLUMN, Frame, follow, scrolls};
 use crate::ui::settings::{Place, codex_visual, folder_name};
 use crate::query::{self, Held};
 use crate::host;
