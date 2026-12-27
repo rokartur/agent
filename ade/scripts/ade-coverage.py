@@ -470,12 +470,23 @@ def extract_host_functions(root: Path) -> list[RegistryItem]:
     """Two functions of one name are told apart by their modules, `HostFn.bots::view`; any other has its name alone."""
     defined: dict[str, list[str]] = {}
     where: dict[tuple[str, str], str] = {}
-    for rel, text in host_files(root):
-        module = "::".join(seg for seg in Path(rel).with_suffix("").parts[3:] if seg not in {"lib", "mod"})
+    passed_on: dict[str, str] = {}
+    files = host_files(root)
+
+    def module_of(rel: str) -> str:
+        return "::".join(seg for seg in Path(rel).with_suffix("").parts[3:] if seg not in {"lib", "mod"})
+
+    placed = {}
+    for rel, text in files:
+        for file, name in re.findall(r'#\[path = "([^"]+)"\]\s*(?:pub(?:\([^)]*\))? )?mod (\w+);', text):
+            placed[(Path(rel).parent / file).as_posix()] = f"{module_of(rel)}::{name}"
+    for rel, text in files:
+        module = placed.get(rel) or module_of(rel)
         # The code is formatted, so what starts a line is no method.
         for name in re.findall(r"^pub (?:async )?(?:unsafe )?fn ([a-z_]\w*)", text, re.M):
             defined.setdefault(name, []).append(module)
             where[name, module] = rel
+        passed_on[module] = " ".join(re.findall(r"^pub use ([^;]+);", text, re.M))
     called: dict[str, set[str]] = {}
     for _, text in window_files(root):
         imported = _use_paths(text, "ade_host")
@@ -491,9 +502,13 @@ def extract_host_functions(root: Path) -> list[RegistryItem]:
             if not path or path[-1] not in defined:
                 continue
             modules, asked = defined[path[-1]], "::".join(path[:-1])
-            # A function may be reached through a module that only passes it on.
-            found = [mod for mod in modules if mod == asked] or [mod for mod in modules if mod.startswith(asked)] or modules
-            called.setdefault(path[-1], set()).add(found[0])
+            given = re.findall(r"[\w*]+", passed_on.get(asked, ""))
+            # A module may only pass the function on, by its name or with all of its module.
+            found = [mod for mod in modules if mod == asked] or [
+                mod for mod in modules if path[-1] in given or ("*" in given and mod.rsplit("::", 1)[-1] in given)
+            ]
+            if found:
+                called.setdefault(path[-1], set()).add(found[0])
     return [
         RegistryItem(f"HostFn.{name}" if len(mods) == 1 else f"HostFn.{mod}::{name}", "host_functions", where[name, mod])
         for name, mods in sorted(called.items())
