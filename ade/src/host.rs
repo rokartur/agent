@@ -199,7 +199,7 @@ fn serve(request: Request, cx: &mut App) {
                 let _ = handle.update(cx, |_, window, cx| perform(act, window, cx));
             });
         }
-        Request::Badge(count) => set_badge(count),
+        Request::Badge(count) => crate::badge::set(count, cx),
         Request::Notify { key, title, body } => {
             #[cfg(all(target_os = "macos", not(test)))]
             ade_core::badge::allow();
@@ -299,16 +299,6 @@ fn edit_action(edit: Edit) -> Box<dyn Action> {
         Edit::SelectAll => Box::new(input::SelectAll),
     }
 }
-
-#[cfg(all(target_os = "macos", not(test)))]
-fn set_badge(count: Option<u32>) {
-    let app = objc2_app_kit::NSApplication::sharedApplication(objc2_foundation::MainThreadMarker::new().expect("gpui runs on the main thread"));
-    let label = count.filter(|count| *count > 0).map(|count| objc2_foundation::NSString::from_str(&count.to_string()));
-    app.dockTile().setBadgeLabel(label.as_deref());
-}
-
-#[cfg(not(all(target_os = "macos", not(test))))]
-fn set_badge(_: Option<u32>) {}
 
 /// Tauri's accelerator, `CmdOrCtrl+Shift+V`, as gpui writes a keystroke.
 fn keystroke(accelerator: &str) -> String {

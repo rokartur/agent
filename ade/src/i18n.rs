@@ -129,11 +129,34 @@ pub fn system_languages() -> Vec<String> {
     objc2_foundation::NSLocale::preferredLanguages().iter().map(|tag| tag.to_string()).collect()
 }
 
-/// shortcut: off macOS the first language alone, from the environment; ask Windows for its list once it matters.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 pub fn system_languages() -> Vec<String> {
-    let named = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()));
-    named.map(|tag| tag.split('.').next().unwrap_or_default().to_string()).into_iter().collect()
+    use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+    let (mut count, mut length) = (0, 0);
+    // SAFETY: without room the call says how much it needs, and gets just that then.
+    let names = unsafe {
+        let _ = GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, None, &mut length);
+        let mut names = vec![0; length as usize];
+        let room = windows::core::PWSTR(names.as_mut_ptr());
+        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, Some(room), &mut length).map(|()| names).unwrap_or_default()
+    };
+    // Each ends with a zero, and the list with one more.
+    names.split(|unit| *unit == 0).filter(|name| !name.is_empty()).map(String::from_utf16_lossy).collect()
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+pub fn system_languages() -> Vec<String> {
+    let set = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().find_map(set);
+    preferred(set("LANGUAGE"), locale)
+}
+
+/// `LANGUAGE` lists languages in order and counts for nothing without a locale, as in gettext.
+#[cfg(any(not(any(target_os = "macos", windows)), test))]
+fn preferred(list: Option<String>, locale: Option<String>) -> Vec<String> {
+    let plain = |tag: &str| tag.split(['.', '@']).next().unwrap_or_default().to_string();
+    let Some(locale) = locale.map(|locale| plain(&locale)).filter(|locale| locale != "C" && locale != "POSIX") else { return Vec::new() };
+    list.iter().flat_map(|list| list.split(':')).map(plain).chain([locale]).filter(|tag| !tag.is_empty()).collect()
 }
 
 /// `source`, an English message, in the active language.
@@ -221,15 +244,59 @@ pub fn date(at: &jiff::Zoned, template: &str, cx: &App) -> String {
     formatter.stringFromDate(&NSDate::dateWithTimeIntervalSince1970(at.timestamp().as_millisecond() as f64 / 1000.)).to_string()
 }
 
-/// shortcut: English off macOS; ask the system for its formats once one of those builds ships.
 #[cfg(not(target_os = "macos"))]
-pub fn date(at: &jiff::Zoned, template: &str, _: &App) -> String {
-    let format = match template {
-        "EEE" => "%a",
-        "MMMd" => "%b %-d",
-        _ => "%b %-d, %Y",
+pub fn date(at: &jiff::Zoned, template: &str, cx: &App) -> String {
+    written(at.date(), template, cx.try_global::<Language>().map_or(DEFAULT, |language| &language.formats))
+}
+
+/// `date` in the forms the languages of `LANGUAGES` have in CLDR, where no system call writes them.
+#[cfg(any(not(target_os = "macos"), test))]
+fn written(date: jiff::civil::Date, template: &str, tag: &str) -> String {
+    let (language, region) = tag.split_once('-').unwrap_or((tag, ""));
+    let (weekdays, months) = match language {
+        "de" => ("So. Mo. Di. Mi. Do. Fr. Sa.", "Jan. Feb. März Apr. Mai Juni Juli Aug. Sept. Okt. Nov. Dez."),
+        "es" => ("dom lun mar mié jue vie sáb", "ene feb mar abr may jun jul ago sept oct nov dic"),
+        "fr" => ("dim. lun. mar. mer. jeu. ven. sam.", "janv. févr. mars avr. mai juin juil. août sept. oct. nov. déc."),
+        "ja" => ("日 月 火 水 木 金 土", ""),
+        "ko" => ("일 월 화 수 목 금 토", ""),
+        "pl" => ("niedz. pon. wt. śr. czw. pt. sob.", "sty lut mar kwi maj cze lip sie wrz paź lis gru"),
+        "pt" => ("dom. seg. ter. qua. qui. sex. sáb.", "jan. fev. mar. abr. mai. jun. jul. ago. set. out. nov. dez."),
+        "ru" => ("вс пн вт ср чт пт сб", "янв. февр. мар. апр. мая июн. июл. авг. сент. окт. нояб. дек."),
+        "sv" => ("sön mån tis ons tors fre lör", "jan. feb. mars apr. maj juni juli aug. sep. okt. nov. dec."),
+        "zh" => ("周日 周一 周二 周三 周四 周五 周六", ""),
+        _ => ("Sun Mon Tue Wed Thu Fri Sat", if region == "GB" { "Jan Feb Mar Apr May Jun Jul Aug Sept Oct Nov Dec" } else { "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec" }),
     };
-    at.strftime(format).to_string()
+    let nth = |list: &'static str, at: i8| list.split(' ').nth(at as usize).unwrap_or_default();
+    let (year, month, day) = (date.year(), nth(months, date.month() - 1), date.day());
+    let weekday = nth(weekdays, date.weekday().to_sunday_zero_offset());
+    if template == "EEE" {
+        // Alone it has no point in German.
+        return if language == "de" { weekday.trim_end_matches('.') } else { weekday }.into();
+    }
+    let american = language == "en" && !["GB", "IE", "AU", "NZ", "IN", "ZA"].contains(&region);
+    let near = match language {
+        "ja" | "zh" => format!("{}月{day}日", date.month()),
+        "ko" => format!("{}월 {day}일", date.month()),
+        "de" => format!("{day}. {month}"),
+        "pt" => format!("{day} de {month}"),
+        _ if american => format!("{month} {day}"),
+        _ => format!("{day} {month}"),
+    };
+    match (template, language) {
+        ("yMMMd", "ja" | "zh") => format!("{year}年{near}"),
+        ("yMMMd", "ko") => format!("{year}년 {near}"),
+        ("yMMMd", "pt") => format!("{near} de {year}"),
+        ("yMMMd", "ru") => format!("{near} {year} г."),
+        ("yMMMd", _) if american => format!("{near}, {year}"),
+        ("yMMMd", _) => format!("{near} {year}"),
+        ("EEEMMMd", "ja") => format!("{near}({weekday})"),
+        ("EEEMMMd", "ko") => format!("{near} ({weekday})"),
+        ("EEEMMMd", "zh") => format!("{near}{weekday}"),
+        ("EEEMMMd", "fr" | "sv") => format!("{weekday} {near}"),
+        ("EEEMMMd", "en") if region == "GB" => format!("{weekday} {near}"),
+        ("EEEMMMd", _) => format!("{weekday}, {near}"),
+        _ => near,
+    }
 }
 
 fn clock(time: jiff::civil::Time, seconds: bool, format: TimestampFormat, tag: &str) -> String {
@@ -301,6 +368,43 @@ mod tests {
     use jiff::civil::time;
 
     use super::*;
+
+    #[test]
+    fn days_read_as_each_language_writes_them() {
+        let day = jiff::civil::date(2026, 12, 28);
+        let of = |tag: &str| ["EEE", "MMMd", "yMMMd", "EEEMMMd"].map(|template| written(day, template, tag));
+        assert_eq!(of("en-US"), ["Mon", "Dec 28", "Dec 28, 2026", "Mon, Dec 28"]);
+        assert_eq!(of("pl"), ["pon.", "28 gru", "28 gru 2026", "pon., 28 gru"]);
+        assert_eq!(of("de"), ["Mo", "28. Dez.", "28. Dez. 2026", "Mo., 28. Dez."]);
+        assert_eq!(of("ja"), ["月", "12月28日", "2026年12月28日", "12月28日(月)"]);
+    }
+
+    /// The Mac's own formats are what the other systems have to match.
+    #[cfg(target_os = "macos")]
+    #[gpui_kit::test]
+    fn days_read_the_same_on_every_system(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            for tag in LANGUAGES.iter().map(|(code, _)| *code).chain(["en-US", "en-GB", "pl-PL", "de-DE"]) {
+                cx.set_global(Language { chosen: tag.into(), locale: tag.into(), formats: tag.into(), catalog: Default::default() });
+                for at in 0..12 {
+                    let day = jiff::civil::date(2026, at + 1, 3 + 2 * at);
+                    let zoned = day.at(12, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
+                    for template in ["EEE", "MMMd", "yMMMd", "EEEMMMd"] {
+                        let system = date(&zoned, template, cx).replace(['\u{202f}', '\u{a0}'], " ");
+                        assert_eq!(written(day, template, tag), system, "{tag} {template}");
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn the_environment_lists_languages_in_order() {
+        let of = |list: Option<&str>, locale: Option<&str>| preferred(list.map(Into::into), locale.map(Into::into));
+        assert_eq!(of(Some("pl:de_DE.UTF-8"), Some("en_US.UTF-8")), ["pl", "de_DE", "en_US"]);
+        assert_eq!(of(None, Some("ca_ES@valencia")), ["ca_ES"]);
+        assert!(of(Some("pl"), Some("C.UTF-8")).is_empty() && of(Some("pl"), None).is_empty());
+    }
 
     #[test]
     fn a_day_reads_as_the_language_writes_it() {

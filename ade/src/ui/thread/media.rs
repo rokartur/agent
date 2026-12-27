@@ -269,7 +269,7 @@ impl Attachment {
             let image = this.image(cx).is_some();
             items = items.item(Item::new("Copy image").disabled(!image).on_select(on(|this, cx| {
                 if let Some(image) = this.image(cx) {
-                    cx.write_to_clipboard(ClipboardItem::new_image(&image));
+                    crate::clipboard::copy_image(&image, cx);
                     this.say("Copied the image.", cx);
                 }
             })));
@@ -601,7 +601,7 @@ impl Lightbox {
     }
 
     fn copy(&mut self, cx: &mut Context<Lightbox>) {
-        cx.write_to_clipboard(ClipboardItem::new_image(&self.image));
+        crate::clipboard::copy_image(&self.image, cx);
         let ends = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(NOTICE).await;
             let _ = this.update(cx, |this, cx| {

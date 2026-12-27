@@ -98,16 +98,35 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 
 # The web pages (src/pages/mac.rs).
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEvent", "CGEventTypes", "CGImage"] }
+# What macOS reads and plays by itself: PDF and the fonts it does not bring, photos, WOFF2 and sound.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+hayro = "0.10"
+fontdb = "0.24"
+heifer = { version = "1", default-features = false, features = ["heic", "avif"] }
+wuff = "0.2"
+cpal = "0.18"
+claxon = "0.4"
+lewton = "0.10"
+nanomp3 = "0.2"
+ogg = "0.8"
+opus-decoder = "0.1"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # The versions wry has.
 gtk = "0.19"
+# The color picker and the accessibility settings of the desktop, through the version gpui has.
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "screenshot", "settings"] }
+async-io = "2"
+futures-lite = "2"
+# Pictures and files on the clipboard, which gpui does not pass on X11.
+arboard = "3.7"
 javascriptcore-rs = "2.1"
 soup = { package = "soup3", version = "0.9" }
 webkit2gtk = { version = "3.1", features = ["v2_40"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 # The versions wry has.
 webview2-com = "0.39"
-windows = "0.62"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Media_Speech", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The update's signature check (update.rs); one crate, without its key generation.
 ed25519-compact = { version = "2.6", default-features = false, features = ["std"] }
 
