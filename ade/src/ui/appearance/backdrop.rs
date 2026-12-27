@@ -203,7 +203,7 @@ pub fn behind(content: Pixels, inset: Pixels, window: &mut Window, cx: &mut App)
     let shown = super::appearance(cx);
     let scene = shown.shown.backdrop.filter(|_| !shown.effective.high_contrast)?;
     let dimmed = Dimmed { content: content.into(), inset: inset.into() };
-    Some(div().absolute().inset_0().overflow_hidden().child(picture(scene, CELL, px(0.), Some(dimmed), window, cx)).into_any_element())
+    Some(div().id("backdrop").data("class", "chat-backdrop").data("backdrop", scene.id()).absolute().inset_0().overflow_hidden().child(picture(scene, CELL, px(0.), Some(dimmed), window, cx)).into_any_element())
 }
 
 #[cfg(test)]

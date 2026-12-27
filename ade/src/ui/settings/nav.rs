@@ -63,6 +63,11 @@ impl Navigation {
 }
 
 impl SettingsPage {
+    #[cfg(test)]
+    pub(super) fn nav_query(&self, cx: &App) -> String {
+        self.nav.query.read(cx).value().to_string()
+    }
+
     fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.nav.query.update(cx, |query, cx| query.set_value("", window, cx));
         self.nav.active = 0;
@@ -151,11 +156,13 @@ impl SettingsPage {
         let whole = !frame.narrow || self.nav.unfolded;
         let searching = whole && self.nav.searching(cx);
         let body = if searching { self.found(shape, window, cx).into_any_element() } else { self.groups(shape, current, whole, frame.narrow, window, cx).into_any_element() };
-        let search = whole.then(|| self.search_field(searching, window, cx));
+        let active = searching.then(|| self.results(shape, cx)).and_then(|results| results.get(self.nav.active.min(results.len().saturating_sub(1))).map(result_id));
+        let search = whole.then(|| self.search_field(searching, active, window, cx));
         let (border, back) = (look(cx).border, look(cx).surface);
         let keys = shape.clone();
         div()
             .id("settings navigation")
+            .data("class", "settings-nav")
             .role(Role::Navigation)
             .aria_label(tr("Settings pages", cx))
             .track_focus(&self.nav.focus)
@@ -183,9 +190,9 @@ impl SettingsPage {
             .child(ScrollArea::plain("settings pages", ScrollbarAxis::Vertical).track_scroll(&self.nav.scroll).flex_1().child(div().flex().flex_col().gap(px(8.)).p(px(8.)).children(search).child(body)))
     }
 
-    fn search_field(&mut self, searching: bool, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn search_field(&mut self, searching: bool, active: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let focused = self.nav.query.focus_handle(cx).is_focused(window);
-        let mut input = Input::new(&self.nav.query).appearance(false).bordered(false).focus_bordered(false).aria_label(tr("Search settings", cx));
+        let mut input = Input::new(&self.nav.query).appearance(false).bordered(false).focus_bordered(false).aria_label(tr("Search settings", cx)).role(Role::EditableComboBox);
         *input.style() = text(gpui_kit::StyleRefinement::default(), 400, 14., 20.).h(px(20.)).p_0();
         let end = if searching {
             let clear = press("clear search", tr("Clear settings search", cx), radius::SM, 1., window, cx);
@@ -207,6 +214,9 @@ impl SettingsPage {
         let ring = focused.then(|| focus_ring(radius::MD, 0., 0., cx));
         text(div(), 500, 14., 20.)
             .id("settings search")
+            .data("field", "")
+            .data("aria-expanded", searching)
+            .when_some(active, |field, active| field.data("aria-activedescendant", active))
             .relative()
             .flex()
             .h(px(32.))
@@ -251,9 +261,8 @@ impl SettingsPage {
                 .flex_col()
                 .child(div().truncate().child(title.clone()))
                 .child(text(div(), 400, 11., 16.).truncate().text_color(fade(muted, 0.75)).child(place.clone()));
-            let id: SharedString = format!("settings-search-result-{}-{}", row.section, row.id).into();
             let scroll = self.nav.scroll.clone();
-            let item = entry(id, format!("{title}, {place}").into(), marked, false, None, window, cx).h_auto().min_h(px(40.)).py(px(6.)).child(icon(glyph, 16.)).child(words);
+            let item = entry(result_id(&row), format!("{title}, {place}").into(), marked, false, None, window, cx).h_auto().min_h(px(40.)).py(px(6.)).child(icon(glyph, 16.)).child(words);
             let item = item
                 .role(Role::ListBoxOption)
                 .aria_selected(marked)
@@ -315,10 +324,15 @@ impl SettingsPage {
         let (back, strong) = (fade(look(cx).foreground, 0.07), look(cx).foreground);
         let button = button
             .when(current, |button| button.bg(back).text_color(strong).hover(move |style| style.bg(back)).aria_selected(true))
+            .data("settings-section", format!("/settings/{id}"))
             .on_click(cx.listener(move |page, _, window, cx| page.choose(id.clone(), SharedString::default(), window, cx)))
-            .child(icon(section.icon, 16.));
+            .child(div().id("icon").data("settings-icon", "").flex().flex_none().child(icon(section.icon, 16.)));
         if whole { button.child(div().min_w_0().truncate().child(title)) } else { Tooltip::text(title).focus(&focus).on(button) }
     }
+}
+
+fn result_id(row: &Row) -> SharedString {
+    format!("settings-search-result-{}-{}", row.section, row.id).into()
 }
 
 /// A line of the navigation; a `bare` one holds an icon alone.

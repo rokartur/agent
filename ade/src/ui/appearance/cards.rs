@@ -122,6 +122,8 @@ impl AppearancePage {
                 let look = look(cx);
                 let words = div().flex().flex_col().gap(px(2.)).min_w_0().child(text(div(), 500, 14., 20.).child(theme.name.clone())).child(text(div(), 400, 12., 16.).text_color(look.text_secondary).child(kind.clone()));
                 card(("theme", at), &handle, checked, at == stop, format!("{} {kind}", theme.name).into(), 10., window, cx)
+                    .data("class", "appearance-theme")
+                    .data("theme-id", &theme.id)
                     .p(px(10.))
                     .items_stretch()
                     // A pointer that moves over a card tries it on. One that a closing dialog leaves over a card has not
@@ -241,8 +243,9 @@ impl AppearancePage {
             .map(|(at, scene)| {
                 let (name, checked, all) = (scene.map_or("None", Scene::name), scene == current, handles.clone());
                 let picture = scene.map(|scene| window.with_id(scene.id(), |window| backdrop::preview(scene, radius::MD, window, cx)));
-                let picture = div().h(px(88.)).rounded(radius::MD).overflow_hidden().bg(look(cx).background).children(picture);
+                let picture = div().id("picture").data("class", "appearance-picture").h(px(88.)).rounded(radius::MD).overflow_hidden().bg(look(cx).background).children(picture);
                 text(card(("backdrop", at), &handles[at], checked, checked, name.into(), 10., window, cx), 500, 13., 18.)
+                    .data("class", "appearance-backdrop")
                     .px(px(6.))
                     .pt(px(6.))
                     .pb(px(8.))

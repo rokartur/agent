@@ -32,6 +32,8 @@ pub mod quit;
 pub mod sessions;
 pub mod settings;
 pub mod sidebar;
+#[cfg(test)]
+pub mod stage;
 pub mod tabs;
 pub mod terminal;
 pub mod thread;

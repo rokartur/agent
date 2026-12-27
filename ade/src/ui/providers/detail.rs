@@ -271,7 +271,7 @@ impl Providers {
         }
         // The first row is the agent's own folder, which has no place among the accounts.
         if let Some(place) = at.checked_sub(1) {
-            let moves = |id: &'static str, glyph: &'static str, to: Option<usize>, cx: &mut Context<Providers>| {
+            let moves = |id: &'static str, glyph: &'static str, to: Option<usize>| {
                 let make = ProviderChange::MoveAccount { id: entry.id.clone(), name: name.clone(), to: to.unwrap_or_default() as u32 };
                 Button::new(id)
                     .variant(Variant::Ghost)
@@ -282,8 +282,8 @@ impl Providers {
                     .on_click(made(make))
                     .into_any_element()
             };
-            buttons.push(moves("up", "arrow-up", place.checked_sub(1), cx));
-            buttons.push(moves("down", "arrow-down", Some(place + 1).filter(|to| *to < entry.accounts.len()), cx));
+            buttons.push(moves("up", "arrow-up", place.checked_sub(1)));
+            buttons.push(moves("down", "arrow-down", Some(place + 1).filter(|to| *to < entry.accounts.len())));
             let make = ProviderChange::RemoveAccount { id: entry.id.clone(), name: name.clone() };
             buttons.push(small("remove", "Remove", Variant::Ghost).disabled(*locked).on_click(made(make)).into_any_element());
         }

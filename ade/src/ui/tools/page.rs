@@ -4,7 +4,6 @@
 
 use std::rc::Rc;
 
-use ade_host::ipc::codex_visual_approvals;
 use ade_host::shell::AppHandle;
 use ade_host::tool_settings::{ExternalImports, ProjectInfo, ToolSettingsView, tool_settings_set_external_imports, tool_settings_set_trust, tool_settings_view};
 use ade_host::window::SessionInfo;
@@ -24,7 +23,7 @@ use crate::ui::kit::skeleton::Skeleton;
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::providers;
 use crate::ui::settings::layout::{COLUMN, Frame, Work, follow, scrolls};
-use crate::ui::settings::{Place, folder_name};
+use crate::ui::settings::{Place, codex_visual, folder_name};
 use crate::query::{self, Held};
 use crate::host;
 
@@ -167,7 +166,7 @@ fn loaded(tools: &Tools, view: &Rc<ToolSettingsView>, window: &mut Window, cx: &
     }
     parts.extend(providers::agent_defaults("tools", false, window, cx));
     if let Some(project) = &tools.project {
-        parts.push(codex_visual(project, window, cx));
+        parts.push(codex_visual::section(project, window, cx));
     }
     parts.extend(mcp::sections(tools, view, window, cx));
     parts.extend(skills::sections(tools, view, window, cx));
@@ -244,33 +243,4 @@ fn external_imports(tools: &Tools, project: &str, imports: &ExternalImports, err
     let tone = if allowed == Some(true) { Tone::Success } else { Tone::Warning };
     let row = Row::new("external imports", tr("Files from outside the project", cx)).badge(Some(state_badge("state", tr(label, cx), tone)));
     Some(row.description(tr(words, cx)).control(controls(buttons.into_iter().flatten())).children(error).children(list).into_any_element())
-}
-
-/// Where Codex may display HTML in a chat of the project without asking (`settings-codex-visual.tsx`).
-fn codex_visual(project: &str, window: &mut Window, cx: &mut App) -> AnyElement {
-    let (key, of) = (format!("{KEY}/{project}/codex-visual"), project.to_string());
-    let held = query::blocking(key.clone(), move |app| codex_visual_approvals(app.state(), of.clone(), None), cx);
-    follow(&held, window, cx);
-    let work = Work::of("codex visual", window, cx);
-    let busy = work.read(cx).busy;
-    let error = Some(work.read(cx).error.clone()).filter(|error| !error.is_empty()).or_else(|| held.error(cx).cloned());
-    let mut rows = Vec::new();
-    rows.extend(error.map(|error| note(error, true, window, cx).into_any_element()));
-    let accounts = held.data(cx).cloned();
-    if accounts.as_ref().is_some_and(|accounts| accounts.is_empty()) {
-        rows.push(note(tr("No saved HTML approvals for this project.", cx), false, window, cx).into_any_element());
-    }
-    for account in accounts.iter().flat_map(|accounts| accounts.iter()).cloned() {
-        let (work, key, project, name) = (work.clone(), key.clone(), project.to_string(), account.clone());
-        let revoke = small("revoke", tr("Revoke approval", cx), Variant::Primary).disabled(busy).on_click(move |_, _, cx| {
-            let (key, project, name) = (key.clone(), project.clone(), name.clone());
-            let change = move |cx: &mut App| host::blocking(move |app| codex_visual_approvals(app.state(), project, Some(name)), cx);
-            Work::run(&work, change, move |left, cx| query::set(&key, left, cx), cx);
-        });
-        let whose = if account.is_empty() { tr("Default Codex account", cx) } else { account.clone().into() };
-        rows.push(Row::new(SharedString::from(format!("approval {account}")), tr("Display HTML in chat", cx)).description(whose).control(revoke).into_any_element());
-    }
-    let words = tr("Revoking approval makes Codex ask again the next time it displays HTML in this project.", cx);
-    let rows = group(rows, cx);
-    section("tools-codex-visual", "Codex project approvals", cx).description(about(words, cx)).child(rows).into_any_element()
 }

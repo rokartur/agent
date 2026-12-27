@@ -113,7 +113,7 @@ pub(super) fn fold(open: bool, toggle: impl Fn(&mut Window, &mut App) + 'static,
     )
     .size(px(9.24))
     .mt(px(1.));
-    let summary = press("advanced", "Advanced", radius::SM, 1., window, cx);
+    let summary = press("advanced", "Advanced", radius::SM, 1., window, cx).data("tag", "summary");
     let summary = text(summary, 500, 14., 20.).w_full().justify_start().gap(px(5.6)).aria_expanded(open).on_click(move |_, window, cx| toggle(window, cx)).child(marker).child("Advanced");
     let rows = open.then(|| rows(window, cx).stack(12., cx).mt(px(12.)));
     plain_row(true).gap_0().child(summary).children(rows).into_any_element()
@@ -435,22 +435,23 @@ pub(super) fn chip_color(value: &str, cx: &App) -> Option<Hsla> {
 }
 
 /// The chip of a color with a picker behind it: the browser had the system's own.
-pub(super) fn chip(token: &'static str, label: &'static str, shown: Option<Hsla>, change: impl Fn(String, &mut Window, &mut App) + 'static, cx: &App) -> impl IntoElement + use<> {
+pub(super) fn chip(token: &'static str, label: &'static str, shown: Option<Hsla>, change: impl Fn(String, &mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
     let look = look(cx);
     let (border, name) = (look.border_strong, SharedString::from(format!("Pick {label} color")));
     let title = name.clone();
     let change = Rc::new(change);
-    Popover::new(ElementId::from((token, "picker")))
+    let id = move |part: &str| ElementId::Name(format!("{token} {part}").into());
+    Popover::new(id("picker"))
         .align(Align::Start)
         .name(name.clone())
         .w(px(300.))
         .trigger(move |trigger| {
-            gpui_kit::base::Button::new((token, "chip")).track_focus(&trigger.focus).accessibility_label(name).size(px(28.)).flex_none().rounded(radius::MD).border_1().border_color(border).bg(shown.unwrap_or_else(gpui_kit::transparent_black)).cursor_pointer()
+            gpui_kit::base::Button::new(id("chip")).track_focus(&trigger.focus).accessibility_label(name).size(px(28.)).flex_none().rounded(radius::MD).border_1().border_color(border).bg(shown.unwrap_or_else(gpui_kit::transparent_black)).cursor_pointer()
         })
         .content(move |_, window, cx| {
             // Its own three numbers: a gray has no hue to read back from the color.
             let start = shown.filter(|color| color.a > 0.).unwrap_or_else(gpui_kit::black);
-            let picked = window.use_keyed_state((token, "picked"), cx, |_, _| [(start.h * 360.).round() as u16, (start.s * 100.).round() as u16, (start.l * 100.).round() as u16]);
+            let picked = window.use_keyed_state(id("picked"), cx, |_, _| [(start.h * 360.).round() as u16, (start.s * 100.).round() as u16, (start.l * 100.).round() as u16]);
             let now = *picked.read(cx);
             let slider = |at: usize, label: &'static str, most: u16, format: fn(u16) -> String| {
                 let (picked, change) = (picked.clone(), change.clone());
@@ -475,6 +476,7 @@ pub(super) fn chip(token: &'static str, label: &'static str, shown: Option<Hsla>
                 .child(slider(1, "Saturation", 100, percent))
                 .child(slider(2, "Lightness", 100, percent))
         })
+        .into_any_element()
 }
 
 /// The panel whose movement shows how long panels take, on its stage.
@@ -484,7 +486,7 @@ pub(super) fn panel_demo(open: bool, lasts: Duration, window: &mut Window, cx: &
     let away = if open { 0. } else { 1. };
     let away = if lasts.is_zero() { away } else { transition("panel demo", away, Transition::new(lasts).easing(crate::ui::kit::motion::easing([0., 0., 0.58, 1.])), window, cx) };
     let look = look(cx);
-    let panel = div().absolute().top(px(6.)).bottom(px(6.)).left(relative(-0.418 * away)).ml(px(6.)).w(relative(0.38)).rounded(radius::MD).bg(look.surface_muted).border_1().border_color(look.border_strong);
+    let panel = div().id("panel demo").data("testid", "panel-demo").data("class", "appearance-panel-demo").data("open", open).absolute().top(px(6.)).bottom(px(6.)).left(relative(-0.418 * away)).ml(px(6.)).w(relative(0.38)).rounded(radius::MD).bg(look.surface_muted).border_1().border_color(look.border_strong);
     div().relative().h(px(56.)).rounded(radius::LG).border_1().border_color(look.border).bg(look.background).overflow_hidden().child(panel).into_any_element()
 }
 
@@ -500,7 +502,13 @@ pub(super) fn sample(kind: Sample, cx: &App) -> AnyElement {
     };
     let own_width = matches!(kind, Sample::Code | Sample::Terminal);
     let terminal = kind == Sample::Terminal;
-    let frame = div().id(("sample", kind as usize)).px(px(12.)).py(px(10.)).rounded(radius::LG).border_1().border_dashed().border_color(look.border_strong);
+    let name = match kind {
+        Sample::Interface => "interface",
+        Sample::Prompt => "prompt",
+        Sample::Code => "code",
+        Sample::Terminal => "terminal",
+    };
+    let frame = div().id(("sample", kind as usize)).data("testid", format!("sample-{name}")).px(px(12.)).py(px(10.)).rounded(radius::LG).border_1().border_dashed().border_color(look.border_strong);
     frame
         .bg(if terminal { gpui_kit::rgb(0x101014).into() } else { look.background })
         .when(terminal, |frame| frame.text_color(gpui_kit::rgb(0xe6e6ea)))

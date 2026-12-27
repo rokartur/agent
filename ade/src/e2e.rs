@@ -17,7 +17,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::host;
+use crate::{host, look};
 
 /// The port to listen on.
 const PORT: &str = "ADE_E2E_LISTEN";
@@ -95,7 +95,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         Some("tree") => reply(in_window(&label, cx, |window, cx| {
             window.inspect(true);
             window.render_frame(cx);
-            tree(window)
+            tree(window, cx)
         })),
         Some("input") => reply(input(&label, request["line"].as_str().unwrap_or_default(), cx)),
         Some("insert") => {
@@ -114,12 +114,31 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
                 focus.ok_or_else(|| String::from("it does not take the focus")).map(|focus| focus.focus(window, cx))
             }).and_then(|focused| focused).map(|()| Value::Null));
         }
+        Some("media") => {
+            // What the system asks for, as `emulateMedia` of a page said it: what is left out stays.
+            let mut system = cx.try_global::<look::Emulated>().copied().unwrap_or_default();
+            system.dark = request["dark"].as_bool().or(system.dark);
+            system.more_contrast = request["contrast"].as_bool().or(system.more_contrast);
+            cx.set_global(system);
+            if let Some(reduce) = request["reducedMotion"].as_bool() {
+                cx.set_reduce_motion(reduce);
+            }
+            crate::ui::appearance::refresh(cx);
+            let choice = look::look(cx).choice.clone();
+            look::choose(choice, cx);
+            reply(Ok(Value::Null));
+        }
         Some("clipboard") => {
             if let Some(text) = request["text"].as_str() {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
             }
             reply(Ok(json!(cx.read_from_clipboard().and_then(|item| item.text()))));
         }
+        // The next chooser of files answers with these.
+        Some("files") => reply(arg(&request, "paths").map(|paths| {
+            cx.set_global(host::Chosen(Some(paths)));
+            Value::Null
+        })),
         Some("storage") => {
             let key = request["key"].as_str().unwrap_or_default();
             match &request["value"] {
@@ -166,7 +185,7 @@ fn input(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
 }
 
 /// What the window shows: each element after the one it stands in, `parent` by its place in the list.
-fn tree(window: &Window) -> Value {
+fn tree(window: &Window, cx: &App) -> Value {
     let rect = |bounds: gpui_kit::Bounds<gpui_kit::Pixels>| json!([f32::from(bounds.origin.x), f32::from(bounds.origin.y), f32::from(bounds.size.width), f32::from(bounds.size.height)]);
     let nodes: Vec<Value> = window
         .inspected()
@@ -238,7 +257,8 @@ fn tree(window: &Window) -> Value {
         })
         .collect();
     let size = window.viewport_size();
-    json!({ "size": [f32::from(size.width), f32::from(size.height)], "title": window.window_title(), "active": window.is_window_active(), "nodes": nodes })
+    let (marks, variables) = crate::ui::appearance::told(cx);
+    json!({ "size": [f32::from(size.width), f32::from(size.height)], "title": window.window_title(), "active": window.is_window_active(), "look": { "attributes": marks, "variables": variables }, "nodes": nodes })
 }
 
 /// An argument of a command by the name the page gave it; one left out is `null`.

@@ -1,0 +1,96 @@
+//! The settings page in a window: its navigation, its search, a key that is written, and the way to a single row.
+
+use std::sync::Mutex;
+
+use ade_core::store::Store;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+
+use super::*;
+use crate::ui::stage::{self, Home};
+
+fn open(at: Option<&str>, cx: &mut TestAppContext) -> (Home, Entity<SettingsPage>, &'static mut VisualTestContext) {
+    let at = at.map(str::to_string);
+    let (home, page, cx) = stage::open(cx, |window, cx| cx.new(|cx| SettingsPage::new(at, window, cx)));
+    cx.run_until_parked();
+    (home, page, cx)
+}
+
+fn section(page: &Entity<SettingsPage>, cx: &mut VisualTestContext) -> String {
+    page.read_with(cx, |page, _| page.drawn.to_string())
+}
+
+/// Lets the page draw until what it asked for is there.
+fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..4 {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.render_frame(cx));
+    }
+}
+
+#[gpui_kit::test]
+fn a_press_in_the_navigation_shows_the_page(cx: &mut TestAppContext) {
+    let (_home, page, cx) = open(None, cx);
+    settle(cx);
+    assert_eq!(section(&page, cx), "general");
+    for id in ["chat", "keybindings", "threads", "labs", "background", "about", "archive", "projects", "worktrees", "environment", "notifications", "mcp-servers"] {
+        cx.update(|window, cx| window.click(SharedString::from(format!("/settings/{id}")), cx));
+        settle(cx);
+        assert_eq!(section(&page, cx), id);
+    }
+}
+
+#[gpui_kit::test]
+fn the_search_goes_to_a_row_of_another_page(cx: &mut TestAppContext) {
+    let (_home, page, cx) = open(None, cx);
+    settle(cx);
+    page.update_in(cx, |page, window, cx| page.focus_search(window, cx));
+    cx.simulate_input("panel animation");
+    settle(cx);
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert_eq!(section(&page, cx), "appearance");
+    // The row was folded away, and the page opened its fold.
+    assert!(cx.update(|_, cx| page.read(cx).nav_query(cx)).is_empty());
+}
+
+#[gpui_kit::test]
+fn a_row_that_is_asked_for_comes_into_view(cx: &mut TestAppContext) {
+    let (_home, page, cx) = open(Some("/settings/general#quit-confirmation"), cx);
+    settle(cx);
+    assert_eq!(section(&page, cx), "general");
+    page.update_in(cx, |page, window, cx| page.reveal("/settings/labs", window, cx));
+    settle(cx);
+    assert_eq!(section(&page, cx), "labs");
+}
+
+#[gpui_kit::test]
+fn a_switch_of_a_key_is_written_for_this_device(cx: &mut TestAppContext) {
+    let (_home, page, cx) = open(Some("/settings/notifications"), cx);
+    settle(cx);
+    let store = |cx: &mut VisualTestContext| cx.update(|_, cx| serde_json::to_value(host::app(cx).state::<Mutex<Store>>().lock().unwrap().settings(None)).unwrap());
+    let before = store(cx);
+    let view = page.read_with(cx, |page, cx| page.device.data(cx).cloned()).expect("the settings were read");
+    let field = view.pages.iter().find(|page| page.title == "Notifications").unwrap().fields.iter().find(|field| field.value.is_boolean()).expect("a switch").clone();
+    let turned = !field.value.as_bool().unwrap();
+    page.update_in(cx, |page, window, cx| page.act(None, None, &field, Ask::Set(Some(turned.into())), window, cx)).detach();
+    cx.run_until_parked();
+    assert_eq!(page.read_with(cx, |page, _| page.error.clone()), "");
+    let after = store(cx);
+    assert_ne!(before, after);
+    let at = field.path.iter().fold(&after, |value, key| &value[key]);
+    assert_eq!(*at, turned);
+}
+
+#[gpui_kit::test]
+fn the_order_of_projects_is_chosen(cx: &mut TestAppContext) {
+    use crate::ui::sidebar::prefs::{ProjectSort, prefs};
+    let (_home, _page, cx) = open(Some("/settings/projects"), cx);
+    settle(cx);
+    assert_eq!(cx.update(|_, cx| prefs(cx).project_sort), ProjectSort::UpdatedAt);
+    cx.update(|window, cx| window.click("project order", cx));
+    settle(cx);
+    cx.simulate_keystrokes("down enter");
+    settle(cx);
+    assert_eq!(cx.update(|_, cx| prefs(cx).project_sort), ProjectSort::CreatedAt);
+}

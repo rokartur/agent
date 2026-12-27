@@ -57,6 +57,8 @@ tempfile = "3"
 # Reads the page's localStorage of the versions on Chromium, once.
 rusty-leveldb = "4"
 libghostty-vt.workspace = true
+# The backdrop of an empty chat, and the window's icon on X11.
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 # Reduced motion, the echo bench's native key events, the bare
 # binary's Dock icon, the Dock badge, its notification permission and notification sounds, design mode's screenshot;
@@ -70,10 +72,6 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 # Design mode's screenshot of the picked element, from the page itself.
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKSnapshotConfiguration"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-# The window's icon on X11.
-image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # The update's signature check (update.rs); one crate, without its key generation.

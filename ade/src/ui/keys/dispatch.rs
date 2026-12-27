@@ -27,7 +27,7 @@ impl Focus<'_> {
 
     /// Whether escape closes something here before it is any command's.
     fn closes(&self) -> bool {
-        self.is_in(&["Dialog", "Menu", "PopupMenu", "Popover", "Select", "Combobox"])
+        self.is_in(&["Overlay", "Menu", "PopupMenu", "Select", "Combobox"])
     }
 
     /// The log itself, and never a button in one of its rows or the composer below it.
@@ -118,6 +118,8 @@ pub struct Keyboard<'a> {
     pub values: &'a BTreeMap<SharedString, bool>,
     /// The commands the window does by itself.
     pub skip: &'a [Command],
+    /// A dialog covers the window.
+    pub modal: bool,
 }
 
 impl Keyboard<'_> {
@@ -157,7 +159,7 @@ impl Keyboard<'_> {
 
     /// With nothing to undo, or a dialog or the model picker over the list, the key stays the view's own.
     fn undoes(&self, press: &Press, undo: &Undo) -> bool {
-        undo.takes(press) && !self.focus.is_in(&["Dialog"]) && !self.condition("modelPickerOpen")
+        undo.takes(press) && !self.modal && !self.condition("modelPickerOpen")
     }
 
     /// Whether the focused view keeps this key, though `rule` has it.
@@ -213,7 +215,7 @@ fn types_effort(rule: &Rule, press: &Press) -> bool {
 
 /// A Ctrl+C that copies nothing backs out of a dialog or a menu by one level, like the CLI's panel_key.
 pub fn backs_out(press: &Press, focus: &Focus) -> bool {
-    press.is_ctrl("c") && !press.composing && focus.is_in(&["Dialog", "Menu", "PopupMenu"]) && !focus.is_in(&["Terminal", "SideQuestion"])
+    press.is_ctrl("c") && !press.composing && focus.is_in(&["Overlay", "Menu", "PopupMenu"]) && !focus.is_in(&["Terminal", "SideQuestion"])
 }
 
 #[cfg(test)]

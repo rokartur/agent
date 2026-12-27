@@ -3,6 +3,8 @@
 
 use super::unbuilt::unbuilt;
 
+pub mod background;
+
 unbuilt!(
     /// The composer of a session; `lane` is one beside the chat.
     Composer(session: String, lane: bool)
