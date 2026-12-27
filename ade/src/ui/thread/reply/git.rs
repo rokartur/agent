@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use ade_host::ipc::{SessionGit, SessionGitCheckout, SessionGitFile, SessionReply};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, DispatchPhase, FocusHandle, HitboxBehavior, KeyDownEvent, Pixels, Render, Role, ScrollHandle, ScrollStrategy, ScrollWheelEvent, SharedString, Task, UniformListScrollHandle, Window,
+    AnyElement, App, Bounds, Context, DispatchPhase, FocusHandle, HitboxBehavior, KeyDownEvent, Pixels, Render, Role, ScrollHandle, ScrollStrategy, ScrollEvent, SharedString, Task, UniformListScrollHandle, Window,
     canvas, div, px, relative, uniform_list,
 };
 use serde_json::json;
@@ -319,7 +319,7 @@ impl Git {
         canvas(
             |bounds: Bounds<Pixels>, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |_, hitbox, window, _| {
-                window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                     let delta = event.delta.pixel_delta(px(20.));
                     let held = event.modifiers;
                     if phase != DispatchPhase::Capture || !hitbox.should_handle_scroll(window) || delta.y == px(0.) || held.control || held.shift || held.platform || delta.x.abs() > delta.y.abs() {

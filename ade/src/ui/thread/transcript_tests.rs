@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 
-use ade_core::store::Record;
+use ade_core::event::Record;
 use ade_host::thread::Transcript as Stored;
 use gpui_kit::{AnyView, AppContext as _, Entity, TestAppContext, VisualTestContext, point, px};
 use serde_json::{Value, json};
