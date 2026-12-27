@@ -143,7 +143,7 @@ fn the_undo_key_is_the_notices_right_after_the_action_and_then_the_fields(cx: &m
 
 #[gpui_kit::test]
 fn the_recorder_hears_a_key_instead_of_its_command_until_it_is_dropped(cx: &mut TestAppContext) {
-    let (keys, cx) = window(cx, &["Workspace", "Dialog"]);
+    let (keys, cx) = window(cx, &["Workspace", "Overlay"]);
     let recorded = Rc::<RefCell<Vec<Recorded>>>::default();
     let hears = recorded.clone();
     let recording = cx.update(|window, cx| record(window, cx, move |key, _, _| hears.borrow_mut().push(key)));
@@ -160,7 +160,7 @@ fn the_recorder_hears_a_key_instead_of_its_command_until_it_is_dropped(cx: &mut 
 
 #[gpui_kit::test]
 fn ctrl_c_is_escape_in_a_dialog_and_the_views_own_elsewhere(cx: &mut TestAppContext) {
-    let (keys, cx) = window(cx, &["Workspace", "Dialog"]);
+    let (keys, cx) = window(cx, &["Workspace", "Overlay"]);
     cx.simulate_keystrokes("ctrl-c");
     assert_eq!(keys.take(), (Vec::new(), strings(&["escape"])));
 }
@@ -176,4 +176,47 @@ fn a_window_without_the_keymap_keeps_its_keys(cx: &mut TestAppContext) {
     });
     other.simulate_keystrokes(&format!("{MOD}-b"));
     assert_eq!(keys.take(), (Vec::new(), vec![format!("{MOD}-b")]));
+}
+
+/// A window with the kit's dialogs over `view`, and the keymap over a file of its own.
+pub struct Kit {
+    pub window: AnyWindowHandle,
+    root: tempfile::TempDir,
+    _app: ade_host::shell::AppHandle,
+}
+
+impl Kit {
+    /// Waits until keybindings.json holds this document and the window shows it.
+    pub fn saved(&self, document: &str, cx: &mut TestAppContext) {
+        let wanted: serde_json::Value = serde_json::from_str(document).unwrap();
+        let path = self.root.path().join("keybindings.json");
+        let mut text = String::new();
+        for _ in 0..500 {
+            cx.run_until_parked();
+            text = std::fs::read_to_string(&path).unwrap_or_default();
+            let shown = cx.update(|cx| cx.global::<Keys>().read.as_ref().and_then(|file| file.text.clone()));
+            if shown.as_deref() == Some(&text) && serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|now| now == wanted) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        panic!("keybindings.json holds {text}, not {document}");
+    }
+}
+
+pub fn kit_window(cx: &mut TestAppContext, view: impl FnOnce(&mut Window, &mut App) -> gpui_kit::AnyView) -> Kit {
+    cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let app = crate::host::tests::host(cx, |app| {
+        app.manage(Mutex::new(Store::open(root.path()).unwrap()));
+    });
+    cx.update(crate::ui::kit::install);
+    let window = cx.open_window(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(6000.)), |window, cx| {
+        crate::look::install(crate::look::Choice { reduced_motion: true, ..Default::default() }, window, cx);
+        install(window, cx);
+        let view = view(window, cx);
+        Root::new(view, window, cx)
+    });
+    cx.run_until_parked();
+    Kit { window: window.into(), root, _app: app }
 }

@@ -94,6 +94,13 @@ pub fn conflicts(rows: &[KeyRow], command: &str, stroke: &Stroke, when: Option<&
     rows.iter().filter(collides).map(|other| other.title.clone()).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
+/// Those commands, as the editor says it under a row.
+pub fn conflict_text(titles: &[SharedString]) -> Option<String> {
+    let more = if titles.len() > 3 { ", and more" } else { "" };
+    let first = &titles[..titles.len().min(3)];
+    (!first.is_empty()).then(|| format!("Conflicts with {}{more}.", first.join(", ")))
+}
+
 // --- Groups and search -------------------------------------------------------------------------------------------
 
 pub struct KeyGroup {
@@ -200,6 +207,14 @@ pub fn filter(rows: Vec<KeyRow>, query: &str, mac: bool) -> Vec<KeyRow> {
 /// The names in `when` no context knows, which are always false: T3 Code's "Unknown condition".
 pub fn unknown_conditions(when: Option<&When>) -> Vec<&str> {
     when.into_iter().flat_map(When::names).filter(|name| !WHEN_VARIABLES.contains(name)).collect()
+}
+
+pub fn unknown_text(names: &[&str]) -> Option<String> {
+    match names {
+        [] => None,
+        [name] => Some(format!("Unknown condition: {name}")),
+        names => Some(format!("Unknown conditions: {}", names.join(", "))),
+    }
 }
 
 // --- Edits -------------------------------------------------------------------------------------------------------

@@ -23,7 +23,6 @@ mod general;
 pub mod generators;
 pub mod hosts;
 pub mod inheritance;
-pub mod keybindings;
 mod labs;
 pub mod layout;
 pub mod limits;
