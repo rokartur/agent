@@ -264,7 +264,7 @@ test("Cost shows the totals of the journals, with an unpriced model kept apart",
   await expect(providers.getByRole("listitem").filter({ hasText: "ChatGPT" })).toContainText("$0.50");
   await expect(providers.getByRole("listitem").filter({ hasText: "Openrouter" })).toContainText("Unpriced");
 
-  const dl = page.getByRole("list", { name: "Totals" });
+  const dl = page.locator("dl[aria-label='Totals']");
   await expect(dl).toContainText("Input204K");
   await expect(dl).toContainText("Cached input400K");
   await expect(dl).toContainText("Cache writes0");

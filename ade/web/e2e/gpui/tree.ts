@@ -226,6 +226,9 @@ export function read(shown: Shown): Node {
 type Simple = (node: Node) => boolean;
 type Step = { combinator: " " | ">" | "+" | "~"; test: Simple };
 
+// No role is only theirs: the app names them, `.data("tag", "summary")`, as it can any other element.
+const NAMED = ["summary", "details", "dl", "dt", "dd"];
+
 const TAGS: Record<string, string[]> = {
   a: ["link"],
   article: ["article"],
@@ -279,9 +282,9 @@ function compound(text: string): Simple {
       )
         continue;
       else {
-        const roles = TAGS[tag];
+        const roles = TAGS[tag] ?? (NAMED.includes(tag) ? [] : null);
         if (!roles) throw new Unsupported(`the app has no <${tag}> (${text})`);
-        tests.push((node) => node.raw.data?.tag === tag || roles.includes(node.role));
+        tests.push((node) => (node.raw.data?.tag ? node.raw.data.tag === tag : roles.includes(node.role)));
       }
     } else if ((found = take(/^[.#]((?:\\.|[\w-])+)/))) {
       const hash = found[0][0] === "#";
