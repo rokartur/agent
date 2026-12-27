@@ -174,6 +174,21 @@ fn a_deleted_comment_comes_back_until_its_time_is_over(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn a_deleted_comment_folds_away_between_others(cx: &mut TestAppContext) {
+    let open = open(read_only(), parse_patch(PATCH), 700., cx);
+    open.update(cx, |review, _, cx| {
+        review.set_comments(vec![commented("one", 2), commented("two", 2)], cx);
+        review.delete("one", cx);
+    });
+    cx.executor().advance_clock(UNDO);
+    let leaves = |cx: &mut TestAppContext| open.update(cx, |review, _, _| review.deleted.iter().map(|deleted| deleted.sway.as_ref().is_some_and(|sway| !sway.opens())).collect::<Vec<_>>());
+    assert_eq!(leaves(cx), [true]);
+    cx.executor().advance_clock(duration::LAYOUT);
+    assert!(leaves(cx).is_empty());
+    assert!(open.items(cx).contains(&"thread 2".to_owned()));
+}
+
+#[gpui_kit::test]
 fn keys_decide_a_change_and_go_on_to_the_next(cx: &mut TestAppContext) {
     let open = open(Options::default(), parse_patch(PATCH), 700., cx);
     open.update(cx, |review, window, cx| review.focus.focus(window, cx));

@@ -820,12 +820,12 @@ pub(super) fn ease_enter() -> Easing {
     Easing::cubic_bezier(0.23, 1., 0.32, 1.).expect("the curve is one")
 }
 
-pub(super) fn ease_standard() -> Easing {
+pub fn ease_standard() -> Easing {
     Easing::cubic_bezier(0.2, 0., 0., 1.).expect("the curve is one")
 }
 
 /// How far something shown for the first time has come in, from 0 to 1. What is `still` is there at once.
-pub(super) fn arrive(id: ElementId, still: bool, motion: Transition, window: &mut Window, cx: &mut App) -> f32 {
+pub fn arrive(id: ElementId, still: bool, motion: Transition, window: &mut Window, cx: &mut App) -> f32 {
     let there = window.use_keyed_state(id.clone(), cx, |_, _| still);
     let before = *there.read(cx);
     if !before {

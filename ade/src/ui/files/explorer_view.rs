@@ -29,6 +29,7 @@ use crate::ui::icons::icon;
 use crate::ui::kit::context_menu::asked_by;
 use crate::ui::kit::input::InputState;
 use crate::ui::kit::menu::{Item, Items, Menu};
+use crate::ui::kit::placeholder::tinted;
 use crate::ui::kit::tooltip::title;
 use crate::ui::kit::tree_view::{self, Node, TreeView};
 use crate::ui::kit::{focus_ring, focus_visible, press};
@@ -405,6 +406,9 @@ impl Explorer {
             .px(page::px(9.))
             .text_size(px(14.))
             .line_height(px(20.));
+        // The browser's placeholder stands half a pixel lower than what is typed.
+        let empty = self.input.read(cx).value().is_empty();
+        let field = div().when(empty, |field| field.relative().top(px(0.5))).child(tinted(field, &self.input, Some(secondary)));
         div()
             .flex()
             .flex_none()

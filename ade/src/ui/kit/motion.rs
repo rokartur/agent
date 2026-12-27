@@ -1,10 +1,12 @@
 //! The web's motion tokens, `lib/motion.ts` of @rokartur/ui: its springs, its curves, and content that changes in place.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::base::{Easing, LinearStop, Spring, Transition, spring, transition};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, SharedString, Window, div, px};
+use gpui_kit::{App, Div, ElementId, Pixels, SharedString, Window, canvas, div, px};
 
 use super::{part, tabular};
 use crate::look::{duration, look};
@@ -117,41 +119,90 @@ pub fn wheels(id: ElementId, value: f64, written: &str, size: f32, line: f32, fa
         digit: u32,
         target: f32,
     }
-    let last = window.use_keyed_state(part(&id, "value"), cx, |_, _| (value, true));
-    if last.read(cx).0 != value {
-        last.update(cx, |last, _| *last = (value, value >= last.0));
+    struct Last {
+        value: f64,
+        up: bool,
+        /// What shows, from the right: a place counts from there, so that a number that grows a digit keeps the wheels it
+        /// has. Those that leave stay until they are closed.
+        shown: Vec<char>,
     }
-    let up = last.read(cx).1;
-    let count = written.chars().count();
-    let chars: Vec<AnyElement> = written
-        .chars()
-        .enumerate()
-        .map(|(index, char)| {
-            let Some(digit) = char.to_digit(10) else { return SharedString::from(char.to_string()).into_any_element() };
-            // A place counts from the right, so that a number that grows a digit keeps the wheels it has.
-            let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), (count - index).to_string().into());
-            let wheel = window.use_keyed_state(id.clone(), cx, |_, _| Wheel { digit, target: digit as f32 });
-            if wheel.read(cx).digit != digit {
-                wheel.update(cx, |wheel, _| {
-                    let steps = if up { (digit + 10 - wheel.digit) % 10 } else { (wheel.digit + 10 - digit) % 10 };
-                    wheel.target += if up { steps as f32 } else { -(steps as f32) };
-                    wheel.digit = digit;
-                });
+    let chars: Vec<char> = written.chars().rev().collect();
+    let last = window.use_keyed_state(part(&id, "value"), cx, |_, _| Last { value, up: true, shown: chars.clone() });
+    if last.read(cx).value != value {
+        last.update(cx, |last, _| (last.up, last.value) = (value >= last.value, value));
+    }
+    let up = last.read(cx).up;
+    let known = if look(cx).reduced_motion { chars.len() } else { last.read(cx).shown.len() };
+    let mut shown = places(&chars, &last.read(cx).shown);
+    let mut parts = Vec::new();
+    for (place, char) in shown.clone().into_iter().enumerate() {
+        let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), (place + 1).to_string().into());
+        // A new place is closed at first, and opens from the next frame on.
+        let target = if place < chars.len() && place < known { 1. } else { 0. };
+        let open = spring(part(&id, "open"), target, MORPH.with_epsilon(0.002), window, cx);
+        if place >= chars.len() && (open <= 0. || look(cx).reduced_motion) {
+            shown.truncate(place);
+            break;
+        }
+        let glyph = match char.to_digit(10) {
+            None => SharedString::from(char.to_string()).into_any_element(),
+            Some(digit) => {
+                let wheel = window.use_keyed_state(id.clone(), cx, |_, _| Wheel { digit, target: digit as f32 });
+                if wheel.read(cx).digit != digit {
+                    wheel.update(cx, |wheel, _| {
+                        let steps = if up { (digit + 10 - wheel.digit) % 10 } else { (wheel.digit + 10 - digit) % 10 };
+                        wheel.target += if up { steps as f32 } else { -(steps as f32) };
+                        wheel.digit = digit;
+                    });
+                }
+                let target = wheel.read(cx).target;
+                let at = match turning {
+                    Turning::Sprung => spring(part(&id, "turn"), target, SMOOTH.with_epsilon(0.002), window, cx),
+                    Turning::Eased => transition(part(&id, "turn"), target, Transition::new(ROLL).easing(easing(STANDARD)), window, cx),
+                };
+                if at == target {
+                    SharedString::from(char.to_string()).into_any_element()
+                } else {
+                    let glyphs = [at.floor(), at.ceil()].map(|glyph| {
+                        let away = glyph - at;
+                        div().absolute().left_0().top(px(away * size)).opacity((1. - fades * away.abs()).max(0.)).child(SharedString::from((glyph.rem_euclid(10.) as u32).to_string()))
+                    });
+                    div().relative().child(div().opacity(0.).child("0")).children(glyphs).into_any_element()
+                }
             }
-            let target = wheel.read(cx).target;
-            let at = match turning {
-                Turning::Sprung => spring(part(&id, "turn"), target, SMOOTH.with_epsilon(0.002), window, cx),
-                Turning::Eased => transition(part(&id, "turn"), target, Transition::new(ROLL).easing(easing(STANDARD)), window, cx),
-            };
-            if at == target {
-                return SharedString::from(char.to_string()).into_any_element();
-            }
-            let glyphs = [at.floor(), at.ceil()].map(|glyph| {
-                let away = glyph - at;
-                div().absolute().left_0().top(px(away * size)).opacity((1. - fades * away.abs()).max(0.)).child(SharedString::from((glyph.rem_euclid(10.) as u32).to_string()))
-            });
-            div().relative().child(div().opacity(0.).child("0")).children(glyphs).into_any_element()
-        })
-        .collect();
-    div().flex().flex_none().line_height(px(line)).whitespace_nowrap().font_features(tabular()).children(chars)
+        };
+        if open == 1. {
+            parts.push(glyph);
+            continue;
+        }
+        let width = window.use_keyed_state(part(&id, "width"), cx, |_, _| Rc::<Cell<Pixels>>::default()).read(cx).clone();
+        let measured = width.clone();
+        let measure = canvas(move |bounds, _, _| measured.set(bounds.size.width), |_, (), _, _| {}).absolute().top_0().left_0().size_full();
+        let inside = div().relative().flex().flex_none().child(glyph).child(measure);
+        parts.push(div().flex().flex_none().overflow_x_hidden().w(width.get() * open.max(0.)).opacity(open.clamp(0., 1.)).child(inside).into_any_element());
+    }
+    if last.read(cx).shown != shown {
+        last.update(cx, |last, cx| {
+            last.shown = shown;
+            cx.notify();
+        });
+    }
+    div().flex().flex_none().line_height(px(line)).whitespace_nowrap().font_features(tabular()).children(parts.into_iter().rev())
+}
+
+/// The characters of a number and, left of them, those of a longer one before it that still leave. Both from the right.
+fn places(now: &[char], shown: &[char]) -> Vec<char> {
+    now.iter().chain(shown.iter().skip(now.len())).copied().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shorter_number_keeps_the_places_that_leave() {
+        let from_right = |text: &str| text.chars().rev().collect::<Vec<_>>();
+        assert_eq!(places(&from_right("999"), &from_right("1,000")), from_right("1,999"));
+        assert_eq!(places(&from_right("1,000"), &from_right("999")), from_right("1,000"));
+    }
 }

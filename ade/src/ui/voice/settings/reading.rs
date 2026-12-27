@@ -52,7 +52,7 @@ pub struct ReadAloud {
     played: bool,
     /// The voices of this computer: the identifier, the name and the language of each.
     voices: Vec<(String, String, String)>,
-    _heard: [Subscription; 3],
+    _heard: [Subscription; 4],
 }
 
 impl ReadAloud {
@@ -61,6 +61,13 @@ impl ReadAloud {
         let heard = [
             cx.observe(&reader, |_, _, cx| cx.notify()),
             storage::observe(prefs::KEY, cx, |_, _, cx| cx.notify()),
+            // A voice is added in the system's settings: the list is read again on the way back, as Chromium does.
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.voices = sound::voices();
+                    cx.notify();
+                }
+            }),
             cx.on_release(|this, cx| this.reader.update(cx, |reader, cx| reader.stop(Some(PREVIEW), cx))),
         ];
         ReadAloud { asked: None, reader, played: false, voices: sound::voices(), _heard: heard }

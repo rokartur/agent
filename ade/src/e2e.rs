@@ -17,8 +17,8 @@ use gpui_kit::driver::Session;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PinchEvent, PlatformInput, TouchPhase, Window, point, px,
+    AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PinchEvent, PlatformInput, TouchPhase, Window, point, px,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -290,6 +290,12 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             let name = request["name"].as_str().unwrap_or_default().to_string();
             cx.defer(move |cx| reply(probe::click(&name, x, y, cx).map(|()| Value::Null).ok_or_else(|| "no such page".into())));
         }
+        #[cfg(target_os = "macos")]
+        Some("frame_wheel") => {
+            let (x, y) = arg(&request, "at").unwrap_or_default();
+            let (name, by) = (request["name"].as_str().unwrap_or_default().to_string(), request["by"].as_i64().unwrap_or_default() as i32);
+            cx.defer(move |cx| reply(probe::wheel(&name, x, y, by, cx).map(|()| Value::Null).ok_or_else(|| "no such page".into())));
+        }
         // A press or its release that says which click in a row it is: the driver tells it by the clock, which a busy
         // computer runs past.
         Some("press") => {
@@ -419,14 +425,16 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
                 for _ in 0..2 {
                     let _ = in_window(&label, cx, |window, cx| window.render_frame(cx));
                 }
-                cx.defer(move |cx| reply(in_window(&label, cx, |window, cx| {
-                    window.replace_root(cx, |window, cx| {
-                        let workspace = cx.new(|cx| crate::ui::workspace::Workspace::new(window, cx));
-                        gpui_kit::component::Root::new(workspace, window, cx)
-                    });
-                    cx.defer(|cx| crate::query::invalidate("", cx));
-                    Value::Null
-                })));
+                cx.defer(move |cx| {
+                    reply(in_window(&label, cx, |window, cx| {
+                        window.replace_root(cx, |window, cx| {
+                            let workspace = cx.new(|cx| crate::ui::workspace::Workspace::new(window, cx));
+                            gpui_kit::component::Root::new(workspace, window, cx)
+                        });
+                        cx.defer(|cx| crate::query::invalidate("", cx));
+                        Value::Null
+                    }))
+                });
             });
         }
         // As the close button of its title bar.

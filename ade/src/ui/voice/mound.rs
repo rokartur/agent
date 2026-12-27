@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, Font, Hsla, IntoElement, Pixels, Point, SharedString, Window, canvas, fill, point, px, size};
+use gpui_kit::{App, Bounds, BoxShadow, Font, Hsla, IntoElement, Pixels, Point, SharedString, Window, canvas, fill, point, px, size};
 
 use super::prefs::VoiceLook;
 
@@ -16,6 +16,10 @@ const ROWS: f32 = 9.;
 const RAMP: &[u8] = b"/|()!?1jtfrxnuvczXYUJCLQ0OZmwqpdbkhao*#%&8BWM$@";
 /// Seconds a dot is in the air. A word fades in when its dots arrive.
 const FLIGHT: f32 = 0.62;
+/// The gaussian's deviation of the glow, `drop-shadow(0 0 4px)`, and its share of the text's color.
+const GLOW: (f32, f32) = (4., 0.45);
+/// A character in the glow, which blurs its shape away: a box of its size, with as much ink as the character has.
+const INK: (f32, f32, f32) = (4.4, 5.6, 0.36);
 const DOTS_PER_WORD: usize = 26;
 const MAX_DOTS: usize = 400;
 
@@ -116,8 +120,14 @@ impl Mound {
         };
         let at = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
         let faded = |alpha: f32| Hsla { a: color.a * alpha.clamp(0., 1.), ..color };
+        // In one layer the shadows lie under all quads and glyphs, whatever is painted first.
+        let glow = |window: &mut Window, bounds: Bounds<Pixels>, radius: f32, alpha: f32| {
+            let shadow = BoxShadow { color: faded(alpha.clamp(0., 1.) * GLOW.1), offset: Point::default(), blur_radius: px(GLOW.0), spread_radius: px(0.), inset: false };
+            window.paint_drop_shadows(bounds, px(radius).into(), &[shadow]);
+        };
         let round = |window: &mut Window, center: Point<Pixels>, radius: f32, alpha: f32| {
             let square = Bounds::new(center - point(px(radius), px(radius)), size(px(radius * 2.), px(radius * 2.)));
+            glow(window, square, radius, alpha);
             window.paint_quad(fill(square, faded(alpha)).corner_radii(px(radius)));
         };
         let moment = (seconds * 9.).floor();
@@ -131,6 +141,7 @@ impl Mound {
                 if look == VoiceLook::Characters {
                     let alpha = (0.35 + depth * 0.65).min(1.) * (0.7 + random * 0.3);
                     if let Some((font, glyph, wide)) = glyphs.get(glyph_at(depth, random)) {
+                        glow(window, Bounds::new(at(x - INK.0 / 2., y - INK.1 / 2.), size(px(INK.0), px(INK.1))), 0., alpha * INK.2);
                         // The origin of a glyph is its baseline; its middle is about 0.35 em above it.
                         let _ = window.paint_glyph(at(x - wide / 2., y + 2.8), *font, *glyph, px(8.), faded(alpha));
                     }
@@ -169,7 +180,7 @@ pub fn mound(state: &gpui_kit::Entity<Mound>, look: VoiceLook, level: f32, words
                     let now = mound.born.elapsed().as_secs_f32();
                     mound.send(&words, &places.borrow(), bounds, level, now);
                 }
-                mound.paint(look, level, still, bounds, &font, color, window);
+                window.paint_layer(bounds, |window| mound.paint(look, level, still, bounds, &font, color, window));
             });
         },
     )

@@ -16,8 +16,8 @@ use ade_host::window::SessionInfo;
 use gpui_kit::component::input::{MovePageDown, MovePageUp};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, InspectedPart, KeyDownEvent, Pixels, Render, Role, SharedString, Size as Area, Subscription, Task, Window, canvas, div, line_breaks, px,
-    relative,
+    AnyElement, App, Context, Div, Entity, ExternalPaths, FocusHandle, Focusable, InspectedPart, KeyDownEvent, Pixels, Render, Role, SharedString, Size as Area, Subscription, Task, Window, canvas,
+    div, line_breaks, px, relative,
 };
 
 use super::clone::Clone as Unfinished;
@@ -1710,7 +1710,12 @@ impl Render for Thread {
             .children(top)
             .child(transcript)
             .children(under);
-        ground.child(self.measure(cx)).child(elements::hook(body, Hook::Chat, cx)).children(self.composer.as_ref().map(|_| crate::ui::composer::parts::drop_zone(&self.id, cx)))
+        // The sidebar and the files take what is dropped on them, the window what no part of it takes.
+        let id = self.id.clone();
+        ground
+            .when(self.composer.is_some(), |ground| ground.on_drop(move |dropped: &ExternalPaths, window, cx| crate::ui::composer::attach(&id, dropped.paths().to_vec(), window, cx)))
+            .child(self.measure(cx))
+            .child(elements::hook(body, Hook::Chat, cx))
     }
 }
 

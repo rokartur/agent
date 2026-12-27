@@ -1350,7 +1350,13 @@ impl Render for Workspace {
             .relative()
             .flex()
             .overflow_hidden()
-            .on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
+            .on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)))
+            // Files that nothing under the pointer takes go to the thread in front.
+            .on_drop(cx.listener(|workspace, dropped: &gpui_kit::ExternalPaths, window, cx| {
+                if let Some(id) = workspace.chat_id() {
+                    crate::ui::composer::attach(&id, dropped.paths().to_vec(), window, cx);
+                }
+            }));
         let root = root.capture_any_mouse_down(cx.listener(|workspace, _, window, cx| workspace.remember_focus(window, cx))).capture_key_down(cx.listener(
             |workspace, event: &gpui_kit::KeyDownEvent, window, cx| {
                 workspace.remember_focus(window, cx);

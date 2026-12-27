@@ -15,9 +15,11 @@ use std::rc::Rc;
 use gpui_kit::base::{self, Root, RootPlugin};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BorderStyle, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, canvas, div, px, quad, transparent_black,
+    AnyElement, App, BorderStyle, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, canvas, div, px, quad,
+    transparent_black,
 };
 
+use super::label::Label;
 pub use super::markdown::prose;
 pub use super::overlay::Initial;
 use super::overlay::{CONTEXT, Close, Kind, Layer, Motion, Reason, give_back, listen, returning};
@@ -454,9 +456,9 @@ impl RenderOnce for Header {
     }
 }
 
-/// `DialogTitle`.
+/// `DialogTitle`, its lines of an even length.
 pub fn title(title: impl Into<SharedString>) -> Div {
-    text(div(), 500, 16., 24.).child(title.into())
+    text(div(), 500, 16., 24.).child(Label::new(title).balance())
 }
 
 /// `DialogBody`.
