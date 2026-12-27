@@ -107,6 +107,7 @@ fn shortcut(item: menu::Item, name: &str, accelerator: Option<&str>, cx: &App) -
 fn add(items: Items, rows: &[Item], cx: &App) -> Items {
     rows.iter().fold(items, |items, row| match row {
         Item::Separator => items.separator(),
+        Item::Label(text) => items.item(menu::Item::new(text.clone()).disabled(true)),
         Item::Action { action, text, accelerator } => {
             let action = *action;
             items.item(shortcut(menu::Item::new(text.clone()), action.name(), accelerator.as_deref(), cx).on_select(move |_, cx| menu_event(&host::app(cx), action)))

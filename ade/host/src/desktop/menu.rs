@@ -1,8 +1,8 @@
 //! The application menu, after T3 Code's `apps/desktop/src/window/DesktopApplicationMenu.ts` at 3f4e5a2: the same
-//! menus, items, order and accelerators, with "T3 Code" read as the app's own name, but for its custom frontend.
+//! menus, items, order and accelerators, with "T3 Code" read as the app's own name.
 //!
-//! Its hidden duplicates (the extra zoom accelerators) are the window's own keys, and it has no developer tools: the
-//! interface is no web page.
+//! Its hidden duplicates (the extra zoom accelerators, "Close Developer Tools") are the window's own keys. The developer
+//! tools are gpui's inspector, in builds that have it.
 
 use serde::{Deserialize, Serialize};
 /// What a menu item of ours does. The window asks for the same things by name (`desktop_menu_action`).
@@ -29,6 +29,7 @@ pub enum Action {
     /// The window saved what it holds: reload at once.
     ReloadNow,
     ForceReloadNow,
+    ToggleDevTools,
     CustomFrontend,
     RestoreFrontend,
     ZoomReset,
@@ -39,7 +40,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 24] = [
+    pub const ALL: [Action; 25] = [
         Action::Settings,
         Action::CheckForUpdates,
         Action::CloseWindow,
@@ -57,6 +58,7 @@ impl Action {
         Action::ReloadHeld,
         Action::ReloadNow,
         Action::ForceReloadNow,
+        Action::ToggleDevTools,
         Action::CustomFrontend,
         Action::RestoreFrontend,
         Action::ZoomReset,
@@ -86,6 +88,7 @@ impl Action {
             Action::ReloadHeld => "reload-held",
             Action::ReloadNow => "reload-now",
             Action::ForceReloadNow => "force-reload-now",
+            Action::ToggleDevTools => "toggle-dev-tools",
             Action::CustomFrontend => "custom-frontend",
             Action::RestoreFrontend => "restore-frontend",
             Action::ZoomReset => "zoom-reset",
@@ -156,6 +159,8 @@ pub enum Native {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     Separator,
+    /// A row that only says something.
+    Label(String),
     Native {
         role: Native,
         text: String,
@@ -181,6 +186,10 @@ pub struct Top {
 /// What the menu depends on besides the platform.
 pub struct Shown<'a> {
     pub app: &'a str,
+    /// The saved custom frontend's folder or address, and whether the window uses it now.
+    pub frontend: Option<(&'a str, bool)>,
+    /// Whether this build can open developer tools.
+    pub devtools: bool,
 }
 
 fn action(action: Action, text: &str, accelerator: Option<&'static str>) -> Item {
@@ -190,6 +199,8 @@ fn action(action: Action, text: &str, accelerator: Option<&'static str>) -> Item
 fn native(role: Native, text: impl Into<String>) -> Item {
     Item::Native { role, text: text.into() }
 }
+
+const UNAVAILABLE: &str = "Saved frontend unavailable";
 
 /// The menu bar for `platform`.
 pub fn template(platform: Platform, shown: &Shown) -> Vec<Top> {
@@ -252,6 +263,17 @@ pub fn template(platform: Platform, shown: &Shown) -> Vec<Top> {
     menus.push(Top { text: "Edit".into(), items: edit });
 
     let mut view = vec![action(Action::Reload, "Reload", Some("CmdOrCtrl+R")), action(Action::ForceReload, "Force Reload", Some("Shift+CmdOrCtrl+R"))];
+    if shown.devtools {
+        view.push(action(Action::ToggleDevTools, "Toggle Developer Tools", Some(if mac { "Alt+Command+I" } else { "Ctrl+Shift+I" })));
+    }
+    view.push(action(Action::CustomFrontend, "Use Custom Frontend…", None));
+    if let Some((source, active)) = shown.frontend {
+        view.push(Item::Label(source.into()));
+        if !active {
+            view.push(Item::Label(UNAVAILABLE.into()));
+        }
+        view.push(action(Action::RestoreFrontend, "Restore Bundled Frontend", None));
+    }
     view.extend([
         Item::Separator,
         action(Action::ZoomReset, "Actual Size", Some("CmdOrCtrl+0")),
@@ -289,6 +311,7 @@ fn lines(menus: &[Top], keys: bool) -> Vec<String> {
         for item in items {
             match item {
                 Item::Separator => lines.push(format!("{path} › ---")),
+                Item::Label(text) => lines.push(format!("{path} › {text} (disabled)")),
                 Item::Native { text, .. } => lines.push(format!("{path} › {text}")),
                 Item::Action { text, accelerator: Some(accelerator), .. } if keys => lines.push(format!("{path} › {text} [{accelerator}]")),
                 Item::Action { text, .. } => lines.push(format!("{path} › {text}")),
@@ -349,6 +372,7 @@ fn labelled_item(item: Item, labels: &Labels) -> Item {
         Item::Native { role, text } => Item::Native { role, text: labels.native(role, &text) },
         Item::Action { action, text, accelerator } => Item::Action { action, text: labels.get(&text).into(), accelerator },
         Item::Submenu { text, items } => Item::Submenu { text: labels.get(&text).into(), items: items.into_iter().map(|item| labelled_item(item, labels)).collect() },
+        Item::Label(text) if text == UNAVAILABLE => Item::Label(labels.get(&text).into()),
         item => item,
     }
 }
@@ -363,8 +387,8 @@ pub fn labelled(menus: Vec<Top>, locale: &str, name: &str) -> Vec<Top> {
 mod tests {
     use super::*;
 
-    fn shown() -> Shown<'static> {
-        Shown { app: "Agent" }
+    fn shown(devtools: bool) -> Shown<'static> {
+        Shown { app: "Agent", frontend: None, devtools }
     }
 
     #[test]
@@ -437,12 +461,12 @@ mod tests {
             "Help",
             "Help › Check for Updates...",
         ];
-        assert_eq!(outline(&template(Platform::Macos, &shown())), expected);
+        assert_eq!(outline(&template(Platform::Macos, &shown(false))), expected);
     }
 
     #[test]
     fn windows_and_linux_have_no_app_menu_and_their_own_file_and_window_items() {
-        let windows = outline(&template(Platform::Windows, &shown()));
+        let windows = outline(&template(Platform::Windows, &shown(false)));
         let expected = [
             "File",
             "File › Settings... [CmdOrCtrl+,]",
@@ -475,14 +499,44 @@ mod tests {
             "Help › Check for Updates...",
         ];
         assert_eq!(windows, expected);
-        let linux = outline(&template(Platform::Linux, &shown()));
+        let linux = outline(&template(Platform::Linux, &shown(false)));
         let differing: Vec<_> = windows.iter().zip(&linux).filter(|(windows, linux)| windows != linux).collect();
         assert_eq!(differing, [(&"File › Exit".to_string(), &"File › Quit".to_string()), (&"Edit › Redo [Ctrl+Y]".to_string(), &"Edit › Redo [Ctrl+Shift+Z]".to_string())]);
         // Off macOS the window items are the app's own: the OS's would bring Ctrl+M, and none reaches a web view.
         for platform in [Platform::Windows, Platform::Linux] {
-            let natives = template(platform, &shown()).iter().flat_map(|menu| &menu.items).filter(|item| matches!(item, Item::Native { .. })).count();
+            let natives = template(platform, &shown(false)).iter().flat_map(|menu| &menu.items).filter(|item| matches!(item, Item::Native { .. })).count();
             assert_eq!(natives, 0, "{platform:?}");
         }
+    }
+
+    #[test]
+    fn developer_tools_exist_only_where_the_build_has_them() {
+        let (with, without) = (outline(&template(Platform::Macos, &shown(true))), outline(&template(Platform::Macos, &shown(false))));
+        let added: Vec<_> = with.iter().filter(|line| !without.contains(line)).collect();
+        assert_eq!(added, ["View › Toggle Developer Tools [Alt+Command+I]"]);
+        assert!(outline(&template(Platform::Linux, &shown(true))).contains(&"View › Toggle Developer Tools [Ctrl+Shift+I]".to_string()));
+        // No menu item closes a window by the key that closes a tab.
+        for platform in [Platform::Macos, Platform::Windows, Platform::Linux] {
+            assert!(!outline(&template(platform, &shown(true))).iter().any(|line| line.ends_with("+W]")), "{platform:?}");
+        }
+    }
+
+    #[test]
+    fn the_view_menu_shows_the_saved_frontend() {
+        let view = |frontend| {
+            let lines = outline(&template(Platform::Macos, &Shown { app: "Agent", frontend, devtools: false }));
+            let from = lines.iter().position(|line| line == "View › Use Custom Frontend…").unwrap();
+            lines[from..from + 5].to_vec()
+        };
+        assert_eq!(view(None)[1], "View › ---");
+        assert_eq!(
+            view(Some(("http://127.0.0.1:5173", true)))[..4],
+            ["View › Use Custom Frontend…", "View › http://127.0.0.1:5173 (disabled)", "View › Restore Bundled Frontend", "View › ---"]
+        );
+        assert_eq!(
+            view(Some(("/work/R&D/dist", false))),
+            ["View › Use Custom Frontend…", "View › /work/R&D/dist (disabled)", "View › Saved frontend unavailable (disabled)", "View › Restore Bundled Frontend", "View › ---"]
+        );
     }
 
     #[test]
@@ -506,7 +560,7 @@ mod tests {
         const KEYS: [&str; 16] = [",", "=", "-", "0", "A", "C", "F", "I", "R", "V", "W", "X", "Y", "Z", "F11", "+"];
         let mut seen = 0;
         for platform in [Platform::Macos, Platform::Windows, Platform::Linux] {
-            for line in outline(&template(platform, &Shown { app: "Agent" })) {
+            for line in outline(&template(platform, &Shown { app: "Agent", frontend: Some(("x", false)), devtools: true })) {
                 let Some(accelerator) = line.strip_suffix(']').and_then(|line| line.rsplit_once(" [")).map(|(_, accelerator)| accelerator) else { continue };
                 let (modifiers, key) = accelerator.rsplit_once('+').unwrap_or(("", accelerator));
                 assert!(KEYS.contains(&key.to_uppercase().as_str()), "{line}");
