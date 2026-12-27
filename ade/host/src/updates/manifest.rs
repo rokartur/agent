@@ -199,7 +199,9 @@ pub mod tests {
     use ring::rand::SystemRandom;
     use ring::signature::{Ed25519KeyPair, KeyPair};
 
-    use super::{HEADER, Key, MANIFEST, Manifest, RELEASE_KEY, SIGNATURE, describe, parse, signed, verify_folder};
+    #[cfg(unix)]
+    use super::RELEASE_KEY;
+    use super::{HEADER, Key, MANIFEST, Manifest, SIGNATURE, describe, parse, signed, verify_folder};
 
     /// The manifest's text, files sorted by path: what the release job signs.
     pub fn render(manifest: &Manifest) -> String {

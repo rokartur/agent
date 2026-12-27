@@ -78,7 +78,8 @@ export class Node {
     if (this.raw.text !== undefined) return [this.raw.text];
     // An editor draws its lines itself: its text is its value, as the page's was its content.
     if (this.raw.role === "MultilineTextInput") return [this.raw.value ?? ""];
-    return this.children.flatMap((child) => child.texts);
+    // `.data("again", "")` holds the parts of a text that another element there says as a whole.
+    return this.children.flatMap((child) => (child.raw.data?.again === undefined ? child.texts : []));
   }
 
   get text() {
@@ -101,7 +102,8 @@ export class Node {
   }
 
   private leaves(): Node[] {
-    return this.raw.text !== undefined ? [this] : this.children.flatMap((child) => child.leaves());
+    if (this.raw.text !== undefined) return [this];
+    return this.children.flatMap((child) => (child.raw.data?.again === undefined ? child.leaves() : []));
   }
 
   get name(): string {
@@ -167,8 +169,17 @@ export class Node {
     return this.raw.data?.value ?? this.raw.value ?? "";
   }
 
-  /** The attributes the page's elements had for what the accessibility node says. */
+  /**
+   * The attributes the page's elements had for what the accessibility node says. A bare text has none and tells those of
+   * the element it alone fills, as the page's locators found that one.
+   */
   attribute(name: string): string | null {
+    const bare = this.raw.text !== undefined && this.raw.id === undefined && this.raw.role === undefined;
+    const whole = bare && this.parent?.children.length === 1 ? this.parent : null;
+    return this.given(name) ?? whole?.given(name) ?? null;
+  }
+
+  private given(name: string): string | null {
     const { raw } = this;
     const text = (value: unknown) => (value === undefined ? null : String(value));
     const given = raw.data?.[name.replace(/^data-/, "")];
@@ -176,6 +187,7 @@ export class Node {
     if (this.index < 0) return this.shown.look?.attributes[name] ?? (name === "data-theme" ? (this.shown.theme ?? null) : null);
     const box = this.fieldBox?.data;
     if (name.startsWith("aria-") && box && box[name] !== undefined) return box[name];
+    if (name === "data-slot" && box?.slot !== undefined) return box.slot;
     switch (name) {
       case "id":
       case "data-testid":
@@ -209,6 +221,8 @@ export class Node {
         return text(raw.modal);
       case "aria-live":
         return text(raw.live);
+      case "aria-haspopup":
+        return text(raw.popup);
       case "aria-level":
         return text(raw.level);
       case "aria-posinset":
@@ -281,6 +295,13 @@ export function read(shown: Shown): Node {
     const belongs = home && nodes.find((other) => other.raw.data?.testid === home);
     if (belongs) node.parent = belongs;
     node.parent.children.push(node);
+  }
+  // The rows next to a thread's view are told after those that are drawn; the page had them all in their order.
+  for (const log of nodes.filter((node) => node.raw.data?.["thread-scroll"] !== undefined)) {
+    const place = (node: Node) => (node.raw.data?.row === undefined ? Infinity : Number(node.raw.data.index));
+    const placed = log.children.map((node) => [place(node), node] as const);
+    placed.sort(([a], [b]) => (a === b ? 0 : a - b));
+    log.children.splice(0, placed.length, ...placed.map(([, node]) => node));
   }
   return root;
 }

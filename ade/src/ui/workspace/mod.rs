@@ -18,7 +18,7 @@ use ade_core::layout::{Layout, Tab};
 use ade_host::window::SessionInfo;
 use ade_host::worktrees::ActionsView;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, AnyWindowHandle, Context, Entity, FocusHandle, Focusable as _, Pixels, SharedString, Size, Subscription, Window, div, px};
+use gpui_kit::{AnyView, AnyWindowHandle, Context, Entity, FocusHandle, Focusable as _, Pixels, SharedString, Size, Subscription, WeakFocusHandle, Window, div, px};
 
 use super::dock::layout::{self as panes, Id, Origin, Panes, Region, lane, tab_key, terminal_owner};
 use super::dock::selection::{self, BrowserViews, Closed, Range};
@@ -102,6 +102,8 @@ pub struct Workspace {
     away: Vec<Away>,
     /// The tabs last in front, the newest first, for ctrl-tab.
     recent: Vec<String>,
+    /// What had the keyboard, the newest first, for F6.
+    focused: Vec<WeakFocusHandle>,
     threads: recent::Recent,
     was_sheet: bool,
     /// Gets the keyboard once it is drawn.
@@ -252,6 +254,7 @@ impl Workspace {
             browsers: BrowserViews::new(),
             away: Vec::new(),
             recent: Vec::new(),
+            focused: Vec::new(),
             threads: recent::Recent::default(),
             was_sheet: false,
             keyboard: None,
@@ -363,7 +366,9 @@ impl Workspace {
         // Without a project there is nothing to review: the panel stays closed for it.
         let nothing = self.list.first().is_none_or(|session| is_scratch(&session.project));
         let review = nothing && panes.right.as_ref().is_some_and(|dock| matches!(&dock.node, panes::Node::Group(group) if group.shown() == Some(&Tab::Diff)));
-        self.panes = Some(if review { panes.open_dock(Region::Right, false) } else { panes });
+        let panes = if review { panes.open_dock(Region::Right, false) } else { panes };
+        self.recent = panes.touch_recent(&self.recent);
+        self.panes = Some(panes);
     }
 
     /// Brings the views in line with the list, the chat and the panes.
@@ -548,7 +553,6 @@ impl Workspace {
             crate::look::ChatWidth::Wide => Some(60.),
             crate::look::ChatWidth::Full => None,
         };
-        let rem = look.choice.interface_size;
         let chat = self.chat_id();
         let (setting, locked) = self.details_setting.data(cx).map_or((true, false), |setting| **setting);
         let wanted = if locked { setting } else { prefs::get(cx).thread_details.unwrap_or(setting) };
@@ -558,7 +562,7 @@ impl Workspace {
             _ => Details::Hidden,
         };
         let pane = self.chat_size.borrow().map(|size| (f32::from(size.width), f32::from(size.height)));
-        self.canvas = navigation::canvas(pane, lane, rem, details);
+        self.canvas = navigation::canvas(pane, lane, 16., details);
         self.canvas.open &= chat.is_some();
         let front = self.panes.as_ref().is_some_and(|panes| panes.in_front("chat"));
         match chat.filter(|_| self.canvas.open && front) {
@@ -1269,6 +1273,15 @@ impl Render for Workspace {
         self.give_keyboard(window, cx);
         let (compact, shown) = (Self::compact(window), self.sidebar_shown(window));
         let root = super::root(cx).id("workspace").role(gpui_kit::Role::Main).data("class", "workspace").data("compact", compact).data("sidebar", shown).relative().flex().overflow_hidden().on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
+        let root = root.capture_any_mouse_down(cx.listener(|workspace, _, window, cx| workspace.remember_focus(window, cx))).capture_key_down(cx.listener(
+            |workspace, event: &gpui_kit::KeyDownEvent, window, cx| {
+                workspace.remember_focus(window, cx);
+                if event.keystroke.key == "escape" && workspace.threads.cancel() {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            },
+        ));
         let root = desktop::listens(root, window, cx);
         if self.panes.is_none() {
             return root;

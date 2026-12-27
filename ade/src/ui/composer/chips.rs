@@ -88,7 +88,17 @@ fn face(chip: &ElementId, children: Vec<AnyElement>, open: Option<(SharedString,
 }
 
 /// A small round button in a chip; the last one stands closer to the edge.
-fn tool(chip: &ElementId, id: &'static str, glyph: &'static str, name: SharedString, title: Option<SharedString>, last: bool, act: Rc<dyn Fn(&mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn tool(
+    chip: &ElementId,
+    id: &'static str,
+    glyph: &'static str,
+    name: SharedString,
+    title: Option<SharedString>,
+    last: bool,
+    act: Rc<dyn Fn(&mut Window, &mut App)>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let id = part(chip, id);
     let focus = window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone();
     let ring = focus_visible(&focus, window).then(|| focus_ring(px(8.), 0., 1., cx));
@@ -260,7 +270,7 @@ impl RenderOnce for CitationChip {
         });
         let (name, title) = if reply { (tr("Cancel reply", cx), tr("Cancel reply", cx)) } else { (named("Remove citation: {label}", cx), tr("Remove citation", cx)) };
         let remove = tool(&id, "remove", "close", name, Some(title), true, doing(&self.acts.remove), window, cx);
-        shell(id, 288., cx).child(face).children(comment).child(remove)
+        shell(id, 288., cx).data("chip", "citation").when(reply, |chip| chip.data("reply", "")).child(face).children(comment).child(remove)
     }
 }
 
@@ -301,7 +311,14 @@ pub fn terminal_row(draft: &str, remove: Act<Range<usize>>, window: &mut Window,
         let (remove, at) = (remove.clone(), block.start);
         let name = tr_with("Remove {label}", &[("label", &label)], cx);
         let close = tool(&ElementId::from(("terminal", at)), "remove", "close", name, None, true, Rc::new(move |window, cx| remove(&block, window, cx)), window, cx);
-        chips.push(shell(("terminal", at), 288., cx).data("chip", "terminal").child(div().flex_none().child(icon("square-terminal", 14.))).child(div().min_w_0().truncate().child(label)).child(close).into_any_element());
+        chips.push(
+            shell(("terminal", at), 288., cx)
+                .data("chip", "terminal")
+                .child(div().flex_none().child(icon("square-terminal", 14.)))
+                .child(div().min_w_0().truncate().child(label))
+                .child(close)
+                .into_any_element(),
+        );
     }
     (!chips.is_empty()).then(|| row("terminals", tr("Terminal output", cx), chips))
 }

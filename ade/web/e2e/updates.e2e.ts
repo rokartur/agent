@@ -1324,14 +1324,12 @@ function previousVersion(dir: string) {
   }
 }
 
-/** Starts the copy outside CDP, as the system starts it after an update, and waits for it to exit. The DevTools port
- * keeps its stderr unredirected and its update checks off should it get that far; it is the bench's (app.ts), so no
- * launch of the suite can hold it. */
+/** Starts the copy without the driver's port, as the system starts it after an update, and waits for it to exit.
+ * `--harness` keeps its update checks off should it get that far. */
 async function startOutsideCdp(home: string) {
   const tmp = join(home, "tmp");
   mkdirSync(tmp, { recursive: true });
-  const port = Number(process.env.ADE_E2E_PORT ?? 9333) + 1;
-  const child = spawn(copy.exe, [`--remote-debugging-port=${port}`], {
+  const child = spawn(copy.exe, ["--harness"], {
     env: {
       ...process.env,
       HOME: home,

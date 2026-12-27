@@ -8,7 +8,9 @@ use std::sync::{Arc, LazyLock};
 
 use hayro::hayro_interpret::font::{FontData, FontQuery, Glyph, GlyphRun};
 use hayro::hayro_interpret::hayro_cmap::{BfString, CidFamily, WritingMode};
-use hayro::hayro_interpret::{BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps, InterpreterCache, InterpreterSettings, RenderContent, SoftMask, TransformExt as _, interpret_page};
+use hayro::hayro_interpret::{
+    BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps, InterpreterCache, InterpreterSettings, RenderContent, SoftMask, TransformExt as _, interpret_page,
+};
 use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Name, Object, Rect, String as Bytes};
 use hayro::hayro_syntax::page::Page;
 use hayro::hayro_syntax::{DecryptionError, LoadPdfError};
@@ -399,8 +401,7 @@ impl<'a> Device<'a> for Reader {
                 (own, next) => own.or(next).unwrap_or(500.),
             };
             let size = (*place * Point::new(0., 1000.) - *place * Point::ZERO).hypot();
-            let (left, right, start, end) =
-                if across { (0., advance, Point::ZERO, Point::new(advance, 0.)) } else { (0., 1000., Point::new(500., 880.), Point::new(500., -120.)) };
+            let (left, right, start, end) = if across { (0., advance, Point::ZERO, Point::new(advance, 0.)) } else { (0., 1000., Point::new(500., 880.), Point::new(500., -120.)) };
             let corners = [(left, -220.), (right, -220.), (left, 880.), (right, 880.)].map(|corner| *place * Point::from(corner));
             let seen = corners.iter().any(|corner| self.bounds.contains(*corner)) || self.bounds.contains(*place * Point::new((left + right) / 2., 330.));
             if !words.is_empty() && seen && size.is_finite() && size > 0. {

@@ -11,8 +11,8 @@ use super::{Command, MAC, Recorded, Recording, file};
 use crate::look::{look, radius, text};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::scroll_area::{Kind, Scrollbars};
-use crate::ui::kit::tooltip::tip;
-use crate::ui::kit::{focus_ring, focus_visible};
+use crate::ui::kit::tooltip;
+use crate::ui::kit::{focus_ring, focus_visible, known_by};
 
 pub fn open(window: &mut Window, cx: &mut App) -> Handle {
     let sheet = cx.new(|_| Sheet { recording: None, error: SharedString::default(), scroll: ScrollHandle::new() });
@@ -127,6 +127,7 @@ impl Sheet {
         let record = text(base::Button::new(part("keys")), 400, 12., 16.)
             .track_focus(&focus)
             .accessibility_label(shown.clone())
+            .aria_description("Change")
             .relative()
             .flex()
             .flex_none()
@@ -142,6 +143,7 @@ impl Sheet {
             .hover(move |style| style.text_color(foreground))
             .on_click(change)
             .child(shown)
+            .children(active.then(|| known_by([("recording", "true".into())])))
             .children(ring);
         let mut plain = |name: &'static str, disabled: bool| {
             let focus = window.use_keyed_state(part(name), cx, |_, cx| cx.focus_handle()).read(cx).clone();
@@ -172,7 +174,7 @@ impl Sheet {
             .gap(px(8.))
             .py(px(4.))
             .child(div().flex_1().min_w_0().truncate().child(title.clone()))
-            .child(tip(record, "Change".into()))
+            .child(tooltip::title(record, "Change".into()))
             .child(remove.on_click(cx.listener(move |this, _, _, cx| this.save(removed.clone(), None, unbound, cx))))
             .child(reset.on_click(cx.listener(move |this, _, _, cx| this.save(restored.clone(), None, true, cx))))
     }

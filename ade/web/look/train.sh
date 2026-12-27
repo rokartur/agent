@@ -26,7 +26,7 @@ while :; do
      find ade/target/debug -maxdepth 1 -type f -perm +111 -exec cp -c {} \$new/ade/target/debug/ \;)
     ls -dt \$runs/trunk-* | tail -n +4 | xargs rm -rf
     echo 'the app is ready'
-    cargo nextest run -p ade --features driver --no-fail-fast" > "$out/building.log" 2>&1
+    cargo nextest run -p ade --features driver --no-fail-fast 2>&1 | cat" > "$out/building.log" 2>&1
   if grep -q "the app is ready" "$out/building.log"; then
     cp "$out/building.log" "$out/tests.log"
     echo "$tip" > "$out/built"

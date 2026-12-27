@@ -208,10 +208,7 @@ fn cloud_voices(provider: Provider, asks: bool, choice: Reading, window: &mut Wi
     let own: &[String] = list.models.iter().find(|one| Some(&one.id) == model.as_ref()).map_or(&[], |one| &one.voices);
     let spoken: Vec<Choice> = if own.is_empty() { list.voices.iter().map(|one| Choice::new(&one.id, &one.name)).collect() } else { own.iter().map(|id| Choice::new(id, id)).collect() };
     let voice = choice.voice.clone().or_else(|| spoken.first().map(|one| one.value.clone())).filter(|_| !spoken.is_empty());
-    let lost = model
-        .clone()
-        .filter(|model| !list.models.iter().any(|one| one.id == *model))
-        .or_else(|| voice.clone().filter(|voice| !spoken.iter().any(|one| one.value == *voice)));
+    let lost = model.clone().filter(|model| !list.models.iter().any(|one| one.id == *model)).or_else(|| voice.clone().filter(|voice| !spoken.iter().any(|one| one.value == *voice)));
     let models = model.map(|model| {
         let models = kept(list.models.iter().map(|one| Choice::new(&one.id, &one.name)).collect(), &model);
         // A model with voices of its own does not lend them to the next one.
@@ -242,6 +239,10 @@ impl Models {
     fn of(id: &'static str, window: &mut Window, cx: &mut App) -> Entity<Models> {
         window.use_keyed_state(id, cx, |window, cx| {
             let listed = query::blocking(MODELS, |app| Ok(host_reading::read_aloud_models(app.state())), cx);
+            // What an earlier visit found stays in view while the disk is read again.
+            if listed.data(cx).is_some() {
+                listed.update(cx, |listed, cx| listed.refetch(cx));
+            }
             let reader = reader(window, cx);
             let mut failed = reader.read(cx).status == Status::Error;
             let heard = [

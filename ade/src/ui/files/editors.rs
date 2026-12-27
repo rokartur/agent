@@ -310,9 +310,10 @@ impl Render for OpenIn {
             .child(main)
             .child(div().flex_none().w(px(1.)).h(px(16.)).when(choosing, |divider| divider.bg(line)).group_hover("open-in", move |divider| divider.bg(line)))
             .child(menu);
-        let problem = self.problem.clone().map(|problem| {
-            text(div().id("open-problem"), 400, 12., 16.).role(Role::Alert).aria_label(problem.clone()).px(px(10.)).pt(px(4.)).text_color(look.danger).child(problem)
-        });
+        let problem = self
+            .problem
+            .clone()
+            .map(|problem| text(div().id("open-problem"), 400, 12., 16.).role(Role::Alert).aria_label(problem.clone()).px(px(10.)).pt(px(4.)).text_color(look.danger).child(problem));
         div().min_w_0().child(group).children(problem)
     }
 }

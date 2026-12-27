@@ -19,7 +19,8 @@ pub fn without_fillers(text: &str, language: &str, cue: &str) -> String {
     });
     let cue = cue.to_lowercase();
     sounds.retain(|sound| !cue.split_whitespace().any(|word| word == *sound));
-    let kept = WORD.replace_all(text, |word: &onig::Captures| if sounds.contains(&word.at(1).unwrap_or_default().to_lowercase().as_str()) { String::new() } else { word.at(0).unwrap_or_default().to_string() });
+    let kept = WORD
+        .replace_all(text, |word: &onig::Captures| if sounds.contains(&word.at(1).unwrap_or_default().to_lowercase().as_str()) { String::new() } else { word.at(0).unwrap_or_default().to_string() });
     let kept = BEFORE_SIGN.replace_all(&kept, |sign: &onig::Captures| sign.at(1).unwrap_or_default().to_string());
     SPACES.replace_all(&kept, |_: &onig::Captures| " ".to_string()).trim().to_string()
 }
@@ -60,7 +61,9 @@ mod tests {
 
     #[test]
     fn apple_keeps_its_hesitations_and_takes_the_dictionary_only_for_a_cleanup() {
-        let words = |engine: &str, cleanup: bool| transcript_words("Uh, type script", engine, &Wishes { language: "en", remove_fillers: true, cue: "", cleanup }, |text| text.replace("type script", "TypeScript"));
+        let words = |engine: &str, cleanup: bool| {
+            transcript_words("Uh, type script", engine, &Wishes { language: "en", remove_fillers: true, cue: "", cleanup }, |text| text.replace("type script", "TypeScript"))
+        };
         assert_eq!(words("apple", false), "Uh, type script");
         assert_eq!(words("apple", true), "Uh, TypeScript");
         for engine in ["whisper", "environment:studio", "openrouter"] {

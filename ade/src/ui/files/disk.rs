@@ -498,7 +498,13 @@ fn open(source: Arc<Source>, stop: &AtomicBool) -> Result<Image, Refusal> {
             Err(problem) => drop(catalog_failure.get_or_insert(problem)),
         }
     }
-    Err(catalog_failure.unwrap_or(if empty { EMPTY } else if apfs { APFS } else { failure.unwrap_or(UNSUPPORTED) }))
+    Err(catalog_failure.unwrap_or(if empty {
+        EMPTY
+    } else if apfs {
+        APFS
+    } else {
+        failure.unwrap_or(UNSUPPORTED)
+    }))
 }
 
 /// The path of a folder, None for a hidden one and what is in it.

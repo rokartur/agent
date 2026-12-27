@@ -197,7 +197,7 @@ impl BotPage {
             let own = bot.worktree;
             let starts = self.ctx.acts.read(cx).busy == "start";
             let ready = !self.job.prompt.read(cx).value().trim().is_empty() && !view.read_only;
-            let form = card("new-job", "New job", cx).child(Textarea::new(&self.job.prompt, if bot.captain { "Give the team a job" } else { "Give it a job" }).labelled()).child(
+            let form = card("new-job", "New job", cx).role(Role::Form).child(Textarea::new(&self.job.prompt, if bot.captain { "Give the team a job" } else { "Give it a job" }).labelled()).child(
                 line()
                     .child(Checkbox::new("job-worktree", self.job.worktree || own).label("Work in a new worktree").disabled(bot.project.is_empty() || own).on_change(cx.processor(
                         |page, on, _, cx| {
@@ -316,7 +316,7 @@ impl BotPage {
                 let from = view.bots.iter().find(|one| one.id == memory.bot).map_or("", |bot| &bot.name);
                 let words = memory.versions.last().map(|version| version.text.clone()).unwrap_or_default();
                 list = list.child(
-                    card(SharedString::from(format!("shared:{}", memory.id)), words.clone(), cx)
+                    card(SharedString::from(format!("shared:{}", memory.id)), words.clone(), cx).role(Role::ListItem)
                         .child(SharedString::from(words))
                         .child(quiet(format!("From {from}, for {}", if memory.scope == Scope::Team { "the team" } else { "the project" }), cx)),
                 );
@@ -335,7 +335,7 @@ impl BotPage {
         let options = std::iter::once((String::new(), "Choose a session".to_string())).chain(sessions);
         let off = self.memories.session.is_empty() || self.ctx.busy(cx) || view.read_only;
         let this = cx.weak_entity();
-        let form = card("lesson", "Show it how", cx)
+        let form = card("lesson", "Show it how", cx).role(Role::Form)
             .child(quiet("Do the task once in a session, by hand or with the bot. It reads the session, writes the steps down and asks you before it keeps them. You can test them first.", cx))
             .child(Choice::new("lesson-session", "Session", self.memories.session.clone()).options(options).on_change(move |session, _, cx| {
                 let _ = this.update(cx, |page, cx| {
@@ -362,7 +362,7 @@ impl BotPage {
         let ready = !form.text.read(cx).value().trim().is_empty() && (!procedure || !form.title.read(cx).value().trim().is_empty());
         let known = if bot.project.is_empty() { 2 } else { 3 };
         let this = cx.weak_entity();
-        card("memory-form", "Memory", cx)
+        card("memory-form", "Memory", cx).role(Role::Form)
             .when(procedure, |card| card.child(Input::new(&form.title, "Name").labelled()))
             .child(Textarea::new(&form.text, if procedure { "Steps" } else { "Text" }).labelled())
             .child(Choice::new("memory-scope", "Who reads it", scope_key(form.scope)).options(SCOPES.iter().take(known).map(|(scope, label)| (scope_key(*scope), *label))).on_change(

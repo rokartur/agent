@@ -63,7 +63,13 @@ pub fn failed(words: impl Into<SharedString>, retry: SharedString, again: impl F
     div().flex().flex_col().items_start().gap(px(8.)).child(alert("unread", words, cx)).child(retry).into_any_element()
 }
 
-pub fn choose(id: &'static str, label: impl Into<SharedString>, value: impl Into<SharedString>, choices: impl IntoIterator<Item = Choice>, change: impl Fn(&str, &mut Window, &mut App) + 'static) -> Select {
+pub fn choose(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    choices: impl IntoIterator<Item = Choice>,
+    change: impl Fn(&str, &mut Window, &mut App) + 'static,
+) -> Select {
     let options = choices.into_iter().map(|choice| select::Choice::new(choice.value, choice.label).disabled(choice.disabled));
     Select::new(id, label, value).labelled().options(options).on_change(move |value, window, cx| change(value, window, cx))
 }

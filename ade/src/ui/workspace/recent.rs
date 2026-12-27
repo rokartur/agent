@@ -2,7 +2,7 @@
 
 use ade_host::window::SessionInfo;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Modifiers, MouseButton, ScrollHandle, Window, div, px};
+use gpui_kit::{Context, Modifiers, MouseButton, Role, ScrollHandle, Window, div, px};
 
 use super::Workspace;
 use crate::look::{look, radius, raised};
@@ -96,6 +96,8 @@ impl Workspace {
             let open = id.clone();
             div()
                 .id(gpui_kit::SharedString::from(id.clone()))
+                .role(Role::ListBoxOption)
+                .aria_selected(*id == switcher.selected)
                 .flex_none()
                 .h(px(36.))
                 .px(px(12.))
@@ -114,6 +116,8 @@ impl Workspace {
         });
         let list = div()
             .id("recent-threads")
+            .role(Role::ListBox)
+            .aria_label("Recent sessions")
             .track_scroll(&switcher.scroll)
             .flex()
             .flex_col()

@@ -674,7 +674,10 @@ pub mod tests {
     fn sink() -> (Sink, Got) {
         let got = Got::default();
         let (text, audio) = (got.clone(), got.clone());
-        let sink = Sink { text: Rc::new(move |words, _| text.borrow_mut().push(format!("text {words}"))), audio: Rc::new(move |sound, _| audio.borrow_mut().push(format!("audio {} {}", sound.name, sound.wav.len()))) };
+        let sink = Sink {
+            text: Rc::new(move |words, _| text.borrow_mut().push(format!("text {words}"))),
+            audio: Rc::new(move |sound, _| audio.borrow_mut().push(format!("audio {} {}", sound.name, sound.wav.len()))),
+        };
         (sink, got)
     }
 

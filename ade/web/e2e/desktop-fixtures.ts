@@ -281,21 +281,29 @@ export const frontendPage = (mark: string) =>
   `<script>const load = String(Math.random()).slice(2); addEventListener("message", (event) => {` +
   ` if (event.data === "agent-test:which") event.source.postMessage({ shows: ${JSON.stringify(mark)}, load }, "*"); });</script>`;
 
+/** What `expression` is in the custom frontend's own page; null while there is no such page or it does not answer. */
+export async function inFrame<T>(page: Page, expression: string): Promise<T | null> {
+  const native = page as unknown as NativePage;
+  const pages = await native.request<{ label: string }[]>("pages");
+  const frame = pages.find((one) => one.label.startsWith("custom-frontend-"));
+  if (!frame) return null;
+  const answer = await native
+    .request<{ result?: { value?: string } }>("call", {
+      page: frame.label,
+      method: "Runtime.evaluate",
+      params: { expression: `JSON.stringify(${expression})`, returnByValue: true },
+    })
+    .catch(() => null);
+  return JSON.parse(answer?.result?.value ?? "null") as T | null;
+}
+
 /** What the frame shows now: its page's mark and load number; null while no page of `frontendPage` answers in it. */
 export async function frameShows(page: Page) {
   if (page instanceof NativePage) {
-    const pages = await page.request<{ label: string }[]>("pages");
-    const frame = pages.find((one) => one.label.startsWith("custom-frontend-"));
-    if (!frame) return null;
-    const expression = 'JSON.stringify({ shows: document.title, load: typeof load === "string" ? load : "" })';
-    const answer = await page
-      .request<{ result?: { value?: string } }>("call", {
-        page: frame.label,
-        method: "Runtime.evaluate",
-        params: { expression, returnByValue: true },
-      })
-      .catch(() => null);
-    const shown = JSON.parse(answer?.result?.value ?? "null") as { shows: string; load: string } | null;
+    const shown = await inFrame<{ shows: string; load: string }>(
+      page,
+      '({ shows: document.title, load: typeof load === "string" ? load : "" })',
+    );
     return shown?.load ? shown : null;
   }
   return page.evaluate(

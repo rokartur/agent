@@ -149,7 +149,9 @@ mod tests {
         assert_eq!(adapter(&command(&["gemini"]), false, None, &goal()), None);
         assert_eq!(adapter(&command(&["/opt/bin/claude-agent-acp.js"]), false, None, &goal()), Some(Adapter::Acp));
         assert_eq!(adapter(&command(&["claude-code-acp"]), false, None, &[]), Some(Adapter::Unsupported));
-        for (version, expected) in [(None, Adapter::Unsupported), (Some("2.2.4"), Adapter::Unsupported), (Some("v2.2.5"), Adapter::Acp), (Some("3.0.0+build"), Adapter::Acp), (Some("2.3.0-beta"), Adapter::Unsupported)] {
+        for (version, expected) in
+            [(None, Adapter::Unsupported), (Some("2.2.4"), Adapter::Unsupported), (Some("v2.2.5"), Adapter::Acp), (Some("3.0.0+build"), Adapter::Acp), (Some("2.3.0-beta"), Adapter::Unsupported)]
+        {
             assert_eq!(adapter(&command(&["opencode", "acp"]), false, version, &goal()), Some(expected), "{version:?}");
         }
     }

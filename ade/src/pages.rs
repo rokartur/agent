@@ -66,7 +66,8 @@ impl Page {
     }
 
     fn lay_out(&self, cx: &App) {
-        let drawn = self.metrics.map_or(1., |metrics| metrics.scale);
+        // A page is as large as the interface around it, and so are its pixels.
+        let drawn = self.metrics.map_or(1., |metrics| metrics.scale) * f64::from(crate::look::scale(cx));
         self.engine.zoom.set(self.zoom);
         self.engine.drawn.set(drawn);
         said(self.view.read(cx).set_zoom(self.zoom * drawn));
@@ -96,6 +97,7 @@ fn opened(spec: Spec, cx: &mut App) -> Result<(), String> {
     if cx.default_global::<Pages>()._look.is_none() {
         let look = cx.observe_global::<crate::look::Look>(|cx| {
             for page in cx.global::<Pages>().open.values() {
+                page.lay_out(cx);
                 page.paint(cx);
             }
         });
@@ -144,6 +146,24 @@ fn changed(label: &str, change: Outside, cx: &mut App) {
 /// The web view of the page `label`, for the element it lies in.
 pub fn view(label: &str, cx: &App) -> Option<Entity<WebView>> {
     cx.try_global::<Pages>()?.open.get(label).map(|page| page.view.clone())
+}
+
+/// Holds `view`, a page the interface shows as a part of itself, and draws it as large as the interface.
+pub fn part(view: WebView, cx: &mut App) -> Entity<WebView> {
+    cx.new(|cx| {
+        let mut drawn = crate::look::scale(cx);
+        if drawn != 1. {
+            said(view.set_zoom(drawn.into()));
+        }
+        cx.observe_global::<crate::look::Look>(move |view: &mut WebView, cx| {
+            let now = crate::look::scale(cx);
+            if std::mem::replace(&mut drawn, now) != now {
+                said(view.set_zoom(now.into()));
+            }
+        })
+        .detach();
+        view
+    })
 }
 
 /// A view takes the page into its layout, or lets go of it. A page let go of leaves the window's sight at once: the host
@@ -226,10 +246,11 @@ pub fn list(cx: &App) -> Vec<serde_json::Value> {
     pages
         .map(|(label, page)| {
             let view = page.view.read(cx);
+            let drawn = page.metrics.map_or(1., |metrics| metrics.scale) * f64::from(crate::look::scale(cx));
             #[cfg(target_os = "macos")]
             let (process, inspected, zoom) = page.engine.facts();
             #[cfg(not(target_os = "macos"))]
-            let (process, inspected, zoom) = (0, false, page.zoom * page.metrics.map_or(1., |metrics| metrics.scale));
+            let (process, inspected, zoom) = (0, false, page.zoom * drawn);
             serde_json::json!({
                 "label": label,
                 "url": view.raw().url().unwrap_or_default(),
@@ -237,7 +258,7 @@ pub fn list(cx: &App) -> Vec<serde_json::Value> {
                 "process": process,
                 "inspected": inspected,
                 // As it is drawn, less what makes it fit its place.
-                "zoom": zoom / page.metrics.map_or(1., |metrics| metrics.scale),
+                "zoom": zoom / drawn,
             })
         })
         .collect()

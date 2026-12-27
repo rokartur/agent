@@ -94,6 +94,7 @@ pub fn write(path: &Path, kind: Kind, text: &str) -> Result<(), String> {
 }
 
 fn private_options() -> std::fs::OpenOptions {
+    #[cfg_attr(windows, allow(unused_mut))]
     let mut options = File::options();
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);

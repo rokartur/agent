@@ -687,7 +687,10 @@ mod tests {
             assert_eq!(answer_failure(failed, reason, true), format!("{reason} Your answers are kept."));
         }
         assert_eq!(answer_failure(failed, "private value", true), "Your answer was not sent. Your answers are kept. Try again.");
-        assert_eq!(answer_failure(failed, "The session is offline. Reconnect and try again.", false), "Your answer was not sent. The session is offline. Reconnect and try again. Your answers are kept. Try again.");
+        assert_eq!(
+            answer_failure(failed, "The session is offline. Reconnect and try again.", false),
+            "Your answer was not sent. The session is offline. Reconnect and try again. Your answers are kept. Try again."
+        );
     }
 
     #[test]

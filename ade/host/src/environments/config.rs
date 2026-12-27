@@ -79,6 +79,7 @@ pub fn update_host(home: &Path, change: impl FnOnce(&mut Map<String, Value>) -> 
 }
 
 fn private() -> std::fs::OpenOptions {
+    #[cfg_attr(windows, allow(unused_mut))]
     let mut options = std::fs::OpenOptions::new();
     #[cfg(unix)]
     {

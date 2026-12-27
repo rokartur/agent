@@ -9,6 +9,8 @@
 //! call to it. The logic itself — data structures, algorithms, bookkeeping,
 //! tests — is written here, one file per topic.
 
+// Agent's addition.
+pub(crate) mod backdrop;
 #[cfg(all(test, feature = "font-kit"))]
 mod bidi_wrap_tests;
 pub(crate) mod composition;

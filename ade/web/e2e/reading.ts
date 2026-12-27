@@ -25,6 +25,19 @@ export async function dragOver(page: Page, place: Locator) {
   await page.mouse.up();
 }
 
+/** Turns the wheel up to the first row: the native tree has what the list draws, and a sent prompt moves to the top. */
+export const toTop = (thread: Locator) => turnWheel(thread, -20_000);
+
+/** The same down to the last one. */
+export const toEnd = (thread: Locator) => turnWheel(thread, 20_000);
+
+/** Beside the rows: a page an answer drew takes the wheel for itself. */
+async function turnWheel(thread: Locator, by: number) {
+  const { x, y, width, height } = (await thread.getByRole("log").boundingBox())!;
+  await thread.page().mouse.move(x + width - 24, y + height / 2);
+  await thread.page().mouse.wheel(0, by);
+}
+
 /** Every text `place` takes from now on, and when: a fast turn's words are gone before a test asks for them. */
 export function heard(place: Locator) {
   const [said, times]: [string[], number[]] = [[], []];
@@ -51,7 +64,7 @@ export function heard(place: Locator) {
   };
 }
 
-const selection = (field: Locator) => field.page().locator("[data-selection]").filter({ has: field }).last();
+const selection = (field: Locator) => field.page().locator("[data-selection]").filter({ has: field.page().getByRole("textbox", { name: "Message" }) }).last();
 
 /** Where the selection in the message field starts and ends, counted as a page counts letters. */
 export async function selected(field: Locator) {
@@ -155,7 +168,12 @@ export async function roundOf(place: Locator) {
 export function pageCalled(page: Page, name: string) {
   const ask = async <T>(op: string, fields: Record<string, unknown>) =>
     JSON.parse((await (page as unknown as Native).request<string>(op, { name, ...fields })) ?? "null") as T;
-  const frame = <T>(script: string) => ask<T>("frame", { script, inside: false });
+  const frame = async <T>(script: string) => {
+    // The web view stands in the window before its page is there.
+    const loaded = () => ask<boolean>("frame", { script: `!!document.querySelector("iframe")`, inside: false });
+    await expect.poll(() => loaded().catch(() => false)).toBe(true);
+    return ask<T>("frame", { script, inside: false });
+  };
   /** The value of `script` in the document itself, where it may run scripts. */
   const inside = <T>(script: string) => ask<T>("frame", { script, inside: true });
   const text = (selector: string) =>

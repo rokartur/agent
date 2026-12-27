@@ -3,7 +3,7 @@
 
 use ade_host::media::{MediaPermissions, Permission, PrivacyPane, media_open_privacy, media_permissions};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, FocusHandle, SharedString, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, FocusHandle, SharedString, Subscription, Task, Window, div, px};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::Place;
@@ -137,6 +137,8 @@ fn down_now() -> Vec<&'static str> {
 #[derive(Default)]
 struct Recorder {
     keys: Option<Recording>,
+    /// Another app came to the front.
+    behind: Option<Subscription>,
     /// The saved shortcut no longer listens, so the keys can be pressed.
     armed: bool,
     first: Option<&'static str>,
@@ -148,7 +150,7 @@ fn stop(recorder: &Entity<Recorder>, cx: &mut App) {
         return;
     }
     recorder.update(cx, |recorder, cx| {
-        (recorder.keys, recorder.armed, recorder.first) = (None, false, None);
+        (recorder.keys, recorder.behind, recorder.armed, recorder.first) = (None, None, false, None);
         cx.notify();
     });
     let (started, recorder) = (start(cx), recorder.downgrade());
@@ -175,7 +177,18 @@ fn record(recorder: &Entity<Recorder>, focus: &FocusHandle, window: &mut Window,
         }
     });
     recorder.update(cx, |recorder, cx| {
-        *recorder = Recorder { keys: Some(keys), ..Recorder::default() };
+        // The keys belong to another app as soon as it has the front.
+        let behind = cx.observe_window_activation(window, |_, window, cx| {
+            #[cfg(feature = "driver")]
+            if crate::e2e::FRONT.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
+            if !window.is_window_active() {
+                let recorder = cx.entity();
+                cx.defer(move |cx| stop(&recorder, cx));
+            }
+        });
+        *recorder = Recorder { keys: Some(keys), behind: Some(behind), ..Recorder::default() };
         cx.notify();
     });
     let (paused, recorder) = (watch(Vec::new(), cx), recorder.clone());

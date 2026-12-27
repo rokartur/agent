@@ -380,7 +380,8 @@ mod tests {
 
     #[test]
     fn the_round_button_says_what_it_does() {
-        let state = PrimaryState { cloning: false, missing_agent: false, command: false, served: true, content: true, files: 0, editing: false, working: false, held: false, follow_up: FollowUp::Steer };
+        let state =
+            PrimaryState { cloning: false, missing_agent: false, command: false, served: true, content: true, files: 0, editing: false, working: false, held: false, follow_up: FollowUp::Steer };
         for (state, expected) in [
             (state, Primary::Send),
             (PrimaryState { cloning: true, ..state }, Primary::Unavailable),

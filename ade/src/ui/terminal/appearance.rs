@@ -66,7 +66,7 @@ pub fn appearance(cx: &mut App) -> Appearance {
     let app = AppColors { background: rgb(look.background), foreground: rgb(look.foreground), selection: look.selection };
     let theirs = ghostty.filter(|_| !chosen.colors).map(|ghostty| if look.dark { &ghostty.dark } else { &ghostty.light });
     let (font, size) = font_over(look.terminal.clone(), look.choice.terminal_size, chosen, ghostty, cfg!(target_os = "macos"));
-    Appearance { colors: colors_over(app, theirs), font, size: px(size) }
+    Appearance { colors: colors_over(app, theirs), font, size: px(look.choice.fixed(size)) }
 }
 
 fn font_over(own: Font, size: f32, chosen: Chosen, ghostty: Option<&GhosttyLook>, mac: bool) -> (Font, f32) {
