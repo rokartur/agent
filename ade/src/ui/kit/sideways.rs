@@ -6,7 +6,7 @@ use gpui_kit::{App, Div, ScrollDelta, ScrollHandle, Stateful, Window, px};
 /// `area`, which scrolls by `handle`, takes the level wheel it has no more room for.
 pub fn keeps(area: Stateful<Div>, handle: &ScrollHandle) -> Stateful<Div> {
     let scroll = handle.clone();
-    area.track_scroll(handle).on_scroll_wheel(move |event, _, cx| {
+    area.track_scroll(handle).on_scroll(move |event, _, cx| {
         let ScrollDelta::Pixels(delta) = event.delta else { return };
         if delta.y == px(0.) && delta.x != px(0.) && scroll.max_offset().x > px(0.) {
             cx.stop_propagation();
