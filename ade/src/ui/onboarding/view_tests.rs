@@ -16,7 +16,7 @@ use crate::query::Held;
 use crate::ui::kit::part;
 
 /// The host's calls run on threads of their own, which the test's clock does not know.
-fn until(cx: &mut TestAppContext, what: impl Fn(&App) -> bool) {
+pub fn until(cx: &mut TestAppContext, what: impl Fn(&App) -> bool) {
     cx.executor().allow_parking();
     for _ in 0..500 {
         cx.run_until_parked();
@@ -28,7 +28,7 @@ fn until(cx: &mut TestAppContext, what: impl Fn(&App) -> bool) {
     panic!("it never came");
 }
 
-fn open<V: Render>(cx: &mut TestAppContext, build: impl FnOnce(&mut Window, &mut Context<V>) -> V) -> (AnyWindowHandle, Entity<V>) {
+pub fn open<V: Render>(cx: &mut TestAppContext, build: impl FnOnce(&mut Window, &mut Context<V>) -> V) -> (AnyWindowHandle, Entity<V>) {
     let mut shown = None;
     let window = cx.open_window(size(px(800.), px(900.)), |window, cx| {
         look::install(Choice { reduced_motion: true, ..Choice::default() }, window, cx);

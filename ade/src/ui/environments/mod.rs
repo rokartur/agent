@@ -39,3 +39,6 @@ pub fn hand_off(session: String, window: &mut Window, cx: &mut App) {
         None => go(Go::Problem("This conversation is no longer available. Open a conversation and try again.".into()), window, cx),
     }
 }
+
+#[cfg(test)]
+mod view_tests;

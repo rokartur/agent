@@ -90,7 +90,7 @@ pub struct ClientAccessSettings {
     hinted: Option<u16>,
     address: Entity<InputState>,
     renaming: Option<Renaming>,
-    /// Where the list of devices is, for the button that shows it.
+    /// Its bounds are where the list of devices is, which outside apps' Manage scrolls the settings to.
     pub clients: ScrollHandle,
     _follow: Task<()>,
     _hears: [Subscription; 3],
@@ -539,6 +539,7 @@ impl ClientAccessSettings {
         let last = format!("A revoked device loses access with the click. A device unused for {} days has to pair again.", view.idle_days);
         stack()
             .id("authorized-clients")
+            .track_scroll(&self.clients)
             .child(top)
             .when(!view.running, |part| part.child(about("Turn client access on to pair a device.", cx)))
             .child(list)

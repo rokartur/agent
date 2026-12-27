@@ -198,4 +198,4 @@ impl Render for FirstRun {
 }
 
 #[cfg(test)]
-mod view_tests;
+pub mod view_tests;
