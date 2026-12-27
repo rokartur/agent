@@ -9,11 +9,11 @@ use gpui_kit::{App, Task, Window, div, px};
 use super::model::command_lines;
 use super::parts::{Told, failed, field, lines, put, text_of, typed};
 use super::registry;
-use crate::ui::settings::forms::{Act, Submit};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::textarea::Textarea;
+use crate::ui::settings::forms::{Act, Submit};
 
 /// Adds the command under the name.
 /// Hears the name of what was added.
