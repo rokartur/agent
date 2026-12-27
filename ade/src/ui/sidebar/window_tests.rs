@@ -49,7 +49,10 @@ fn open(sessions: impl IntoIterator<Item = SessionMeta>, prefs: Value, cx: &mut 
     }
     let app = crate::host::tests::host(cx, |app| {
         app.manage(ade_host::sidebar::Missing(Default::default()));
+        app.manage(ade_host::linked_hosts::LinkedHosts::open(&root, &store.policy));
         app.manage(Mutex::new(store));
+        app.manage(ade_host::updates::init(app, &root, false));
+        app.manage(ade_host::providers::Probes::default());
         app.manage(ade_host::ipc::Sessions::default());
         app.manage(bots::Bots::open(&root));
         app.manage(ade_host::background::Background::default());

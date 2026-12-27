@@ -116,14 +116,7 @@ impl Render for SessionCard {
             .flex_col()
             .gap(px(4.))
             .w(px(288.))
-            .child(
-                text(div(), 500, 14., 20.)
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .children(self.of.status.map(|status| status_glyph(status, cx)))
-                    .child(div().min_w_0().truncate().child(title)),
-            )
+            .child(text(div(), 500, 14., 20.).flex().items_center().gap(px(4.)).children(self.of.status.map(|status| status_glyph(status, cx))).child(div().min_w_0().truncate().child(title)))
             .child(line().truncate().child(place))
             .children(review.map(|review| line().child(review)))
             .children(reply.map(|reply| line().line_clamp(4).child(reply)))
