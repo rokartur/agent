@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::base::{self, ScrollbarAxis, spring};
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Div, Hsla, KeyDownEvent, MouseButton, MouseUpEvent, Pixels, Role, SharedString, Stateful, Window, canvas, div, list, point, px, size};
+use gpui_kit::{Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Div, ElementId, Hsla, KeyDownEvent, MouseButton, MouseUpEvent, Pixels, Role, SharedString, Stateful, Window, canvas, div, list, point, px, size};
 
 use super::block::{Block, gutter};
 use super::model::{Node, tree};
@@ -473,7 +473,7 @@ impl DiffReview {
         let actions = (!comment.read_only).then(|| {
             let start: String = comment.text.chars().take(40).collect();
             let (own, block, gone) = (comment.clone(), block.clone(), comment.id.clone());
-            let focus = window.use_keyed_state((id.clone(), "actions"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
+            let focus = window.use_keyed_state((ElementId::from(id.clone()), "actions"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
             let shown = focus.contains_focused(window, cx);
             div()
                 .flex()
@@ -521,7 +521,8 @@ impl DiffReview {
     fn stuck(&mut self, cx: &mut Context<DiffReview>) -> Vec<(AnyElement, Pixels)> {
         let offset = self.list.logical_scroll_top();
         let (top, view) = (offset.item_ix, self.list.viewport_bounds());
-        let y = |at: usize| self.list.bounds_for_item(at).map(|bounds| bounds.top() - view.top());
+        let list = self.list.clone();
+        let y = |at: usize| list.bounds_for_item(at).map(|bounds| bounds.top() - view.top());
         let mut stuck = Vec::new();
         let under = if self.options.bare { px(0.) } else { HEADER };
         // The change that is under the file's header, when its own header went past that.
@@ -627,13 +628,13 @@ impl DiffReview {
     fn layout_toggle(&self, fits: bool, window: &mut Window, cx: &mut Context<DiffReview>) -> impl IntoElement + use<> {
         let split = self.layout == View::Split;
         let x = spring("layout-fill", if split { 34. } else { 0. }, motion::MORPH, window, cx);
-        let look = look(cx);
         let options = [(View::Unified, "Unified", "rows-2", true), (View::Split, "Split", "columns-2", fits)];
         let items = options.map(|(view, name, glyph, enabled)| {
             let on = view == self.layout;
+            let look = crate::look::look(cx);
+            let (over, back, resting) = (look.foreground, look.surface_muted, look.text_secondary);
             let focus = window.use_keyed_state(name, cx, |_, cx| cx.focus_handle()).read(cx).clone();
             let ring = focus_visible(&focus, window).then(|| focus_ring(px(9.96), 0., 1., cx));
-            let (over, back) = (look.foreground, look.surface_muted);
             let item = base::Button::new(name)
                 .track_focus(&focus)
                 .tab_stop(on)
@@ -648,7 +649,7 @@ impl DiffReview {
                 .items_center()
                 .justify_center()
                 .rounded(px(9.96))
-                .text_color(if on { over } else { look.text_secondary })
+                .text_color(if on { over } else { resting })
                 .when(!enabled, |item| item.opacity(0.45))
                 .when(enabled, |item| item.cursor_pointer().hover(move |item| if on { item } else { item.bg(back).text_color(over) }))
                 .child(icon(glyph, 14.))
@@ -656,6 +657,7 @@ impl DiffReview {
                 .on_click(Self::click(cx, move |this, _, cx| this.choose_view(view, cx)));
             tip(item, if enabled { name.into() } else { "Split needs more room".into() })
         });
+        let look = look(cx);
         div()
             .id("layout")
             .role(Role::RadioGroup)
@@ -750,7 +752,7 @@ impl DiffReview {
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .child(small(cx).px(px(4.)).flex().min_w_0().child(div().flex_none().whitespace_pre().child(format!("{label} · "))).child(div().min_w_0().truncate().font(look.mono.clone()).child(path)))
+                    .child(small(cx).px(px(4.)).flex().min_w_0().child(div().flex_none().child(format!("{label} ·\u{a0}"))).child(div().min_w_0().truncate().font(look.mono.clone()).child(path)))
                     .child(
                         div()
                             .flex()
