@@ -66,7 +66,6 @@ rust-i18n = "4.2.4"
 gpui-webview = { version = "=1.1.0", default-features = false, features = ["gpui-fast"] }
 wry = "0.58"
 percent-encoding = "2"
-url = "2"
 # Makes an attached picture small enough for the agents, cuts the part of a page's screenshot a comment is on, draws the
 # backdrop of an empty chat, and reads the window's icon on X11.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico"] }
