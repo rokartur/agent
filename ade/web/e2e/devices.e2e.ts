@@ -28,6 +28,8 @@ import type {
   Screenshot_Serialize,
 } from "../src/device-bindings";
 import { expect, invoke, newHome, seedIndex, test } from "./app";
+import type { Page as NativePage } from "./gpui/page";
+import { Picture } from "./gpui/picture";
 import { expectPrivate } from "./private-file";
 import { standIn } from "./stand-in";
 
@@ -309,62 +311,19 @@ async function openDevicePanel(page: Page) {
 
 type Frame = { magic: string; seq: number; width: number; height: number; length: number };
 
-/** Starts a stream the way `device-ipc.ts` does, with two channels of its own; frames land in `window.__deviceFrames`. */
-function startStream(app: Page, thread: string, host: string, device: string) {
-  return app.evaluate(
-    ([thread, host, device]) => {
-      type Message = { index: number; message?: unknown; end?: true };
-      type Tauri = {
-        transformCallback: (callback: (message: Message) => void) => number;
-        invoke: (command: string, args: unknown) => Promise<unknown>;
-      };
-      const tauri = (window as unknown as { __TAURI_INTERNALS__: Tauri }).__TAURI_INTERNALS__;
-      const seen = window as unknown as { __deviceFrames: Frame[]; __deviceEvents: unknown[] };
-      seen.__deviceFrames = [];
-      seen.__deviceEvents = [];
-      const bytes = (message: unknown) =>
-        message instanceof ArrayBuffer
-          ? new Uint8Array(message)
-          : ArrayBuffer.isView(message)
-            ? new Uint8Array(message.buffer, message.byteOffset, message.byteLength)
-            : Uint8Array.from(message as number[]);
-      const frames = tauri.transformCallback((raw) => {
-        if (raw.end) return;
-        const data = bytes(raw.message);
-        const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-        seen.__deviceFrames.push({
-          magic: String.fromCharCode(...data.subarray(0, 4)),
-          seq: view.getUint32(4, true),
-          width: view.getUint32(8, true),
-          height: view.getUint32(12, true),
-          length: data.byteLength,
-        });
-      });
-      const events = tauri.transformCallback((raw) => {
-        if (!raw.end) seen.__deviceEvents.push(raw.message);
-      });
-      return tauri.invoke("device_stream_start", {
-        thread,
-        host,
-        device,
-        frames: `__CHANNEL__:${frames}`,
-        events: `__CHANNEL__:${events}`,
-      }) as Promise<number>;
-    },
-    [thread, host, device] as const,
-  );
-}
+/** Starts a stream of the test's own, whose frames `frames` lists. */
+const startStream = (app: Page, thread: string, host: string, device: string) =>
+  (app as unknown as NativePage).request<number>("device_stream", { thread, host, device });
 
 /** Pastes `text` over a device's screen, as Cmd+V there does. */
-const paste = (screen: Locator, text: string) =>
-  screen.evaluate((canvas, text) => {
-    const data = new DataTransfer();
-    data.setData("text/plain", text);
-    canvas.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
-  }, text);
+async function paste(app: Page, screen: Locator, text: string) {
+  const before = await (app as unknown as NativePage).clipboard();
+  await (app as unknown as NativePage).clipboard(text);
+  await screen.press("ControlOrMeta+v");
+  if (before !== null) await (app as unknown as NativePage).clipboard(before);
+}
 
-const frames = (app: Page) =>
-  app.evaluate(() => (window as unknown as { __deviceFrames?: Frame[] }).__deviceFrames ?? []);
+const frames = (app: Page) => (app as unknown as NativePage).request<Frame[]>("device_frames");
 
 type McpServer = { name: string; command: string; args: string[]; env: { name: string; value: string }[] };
 type ToolResult = { content: { type: string; text?: string; data?: string; mimeType?: string }[]; isError?: boolean };
@@ -804,13 +763,18 @@ test("the Device panel shows a live screen that takes taps, and leaving it stops
   await panel.getByRole("button", { name: "Open Pixel 9" }).click();
   const screen = panel.getByLabel("Android Emulator screen");
   await expect(screen).toHaveAttribute("data-live", "true", { timeout: 10_000 });
-  // The canvas draws the device's own pixels: green above, blue below.
-  const colors = await screen.evaluate((canvas: HTMLCanvasElement) => {
-    const context = canvas.getContext("2d")!;
-    const at = (y: number) => Array.from(context.getImageData(canvas.width / 2, y, 1, 1).data.slice(0, 3));
-    return { size: [canvas.width, canvas.height], top: at(canvas.height / 4), bottom: at((3 * canvas.height) / 4) };
-  });
-  expect(colors).toEqual({ size: [WIDTH, HEIGHT], top: TOP, bottom: BOTTOM });
+  // It draws the device's own pixels: green above, blue below.
+  await expect(screen).toHaveAttribute("data-frame", `${WIDTH}x${HEIGHT}`);
+  const drawn = (await screen.boundingBox())!;
+  const file = join(home, "panel.png");
+  await app.page.screenshot({ path: file });
+  const picture = new Picture(readFileSync(file), await app.page.evaluate(() => innerWidth));
+  const at = (part: number) => picture.at(drawn.x + drawn.width / 2, drawn.y + drawn.height * part);
+  for (const [part, color] of [
+    [1 / 4, TOP],
+    [3 / 4, BOTTOM],
+  ] as const)
+    at(part).forEach((value, channel) => expect(Math.abs(value - color[channel]!)).toBeLessThanOrEqual(2));
 
   // The screen takes touches once the device has said what it takes, which also brings its Home button.
   await expect(panel.getByRole("button", { name: "Home", exact: true })).toBeVisible();
@@ -869,7 +833,7 @@ test("Tools offers only what the open device takes and shows what the device ans
   // Text pasted over the screen is typed on the device, a line break as Enter.
   await open("Pixel 9", "Android Emulator screen");
   await expect(panel.getByRole("button", { name: "Home", exact: true })).toBeVisible();
-  await paste(panel.getByLabel("Android Emulator screen"), "hi there\r\nok");
+  await paste(app.page, panel.getByLabel("Android Emulator screen"), "hi there\r\nok");
   await expect
     .poll(() => fixture.calls().filter((line) => /^adb -s emulator-5554 shell input (text|keyevent 66)/.test(line)))
     .toEqual([
@@ -939,7 +903,7 @@ test("Tools offers only what the open device takes and shows what the device ans
     await app.page.mouse.click(box.x + box.width / 4, box.y + box.height / 2);
     await panel.getByRole("button", { name: "Home", exact: true }).click();
     const axe = () => fixture.calls().filter((line) => /^axe (tap|button|swipe|type|key) /.test(line));
-    await paste(screen, "hello");
+    await paste(app.page, screen, "hello");
     await expect
       .poll(axe)
       .toEqual([

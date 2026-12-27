@@ -98,19 +98,6 @@ fn is_hidden(char: char) -> bool {
     HIDDEN.iter().any(|(first, last)| (*first..=*last).contains(&u32::from(char)))
 }
 
-/// A script as its approval shows it: a character a reader cannot see is written as its code.
-pub fn visible_script(script: &str) -> String {
-    let mut out = String::with_capacity(script.len());
-    for char in script.chars() {
-        if is_hidden(char) || [JOINER, '\r', '\u{2028}', '\u{2029}'].contains(&char) {
-            out.push_str(&format!("\\u{{{:04x}}}", u32::from(char)));
-        } else {
-            out.push(char);
-        }
-    }
-    out
-}
-
 fn is_emoji_part(char: Option<&char>) -> bool {
     char.is_some_and(|char| matches!(u32::from(*char), 0x1f000..=0x1faff | 0x2190..=0x2bff | 0xfe0f))
 }
@@ -432,12 +419,6 @@ pub fn pairing_code(pairing: &str) -> Option<String> {
     token(url.fragment()).or_else(|| token(url.query()))
 }
 
-/// The link that pairs another computer's Agent with the one at `address`, by a code made there.
-pub fn pairing_link(address: &str, code: &str) -> String {
-    let url = format!("{address}/pair#token={}", code.replace('-', ""));
-    format!("agent://pair?{}", Serializer::new(String::new()).append_pair("url", &url).finish())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -470,11 +451,6 @@ mod tests {
         assert_eq!(trim_message_text("\n\n  one line  "), "one line");
         assert_eq!(trim_message_text("  first\nsecond  "), "  first\nsecond");
         assert_eq!(trim_message_text("  /plan\nnow"), "/plan\nnow");
-    }
-
-    #[test]
-    fn a_script_shows_what_a_reader_cannot_see() {
-        assert_eq!(visible_script("ls\u{200b}\r\n\u{e0041}"), "ls\\u{200b}\\u{000d}\n\\u{e0041}");
     }
 
     #[test]

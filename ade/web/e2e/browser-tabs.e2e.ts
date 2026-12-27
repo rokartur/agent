@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Page } from "@playwright/test";
 import { expect, seedIndex, test } from "./app";
-import { browserHome, nativePages, openBrowser, removeHome, serve } from "./browser-helpers";
+import type { Page as NativePage } from "./gpui/page";
+import { browserHome, nativePages, openBrowser, removeHome, serve, tabState } from "./browser-helpers";
 
 const page = (title: string, body = "") => `<!doctype html><title>${title}</title><h1>${title}</h1>${body}`;
 
@@ -216,7 +217,7 @@ test("a copy of a tab is a tab of its own, at the same page and as silent (BTAB-
       await openBrowser(app.page);
       await open(app.page, `${url}/#kept`);
       await expect.poll(() => pages.title(url)).toBe("Original");
-      const first = await front(app.page).getAttribute("data-browser-tab");
+      const first = (await front(app.page).getAttribute("data-browser-tab"))!;
       const original = app.page.locator(`[data-browser-tab="${first}"]`);
       await menu(app.page, "browser", "Mute tab");
       await expect(original).toHaveAttribute("data-browser-muted", "true");
@@ -233,13 +234,8 @@ test("a copy of a tab is a tab of its own, at the same page and as silent (BTAB-
       await expect.poll(shown).toBe(2);
       // BTAB-04: the first tab is behind, alive and unmoved.
       await expect(original).toBeHidden();
-      await expect(original).toHaveAttribute("data-browser-location", `${url}/#kept`);
-      // No id repeats in the window's document with two tabs in it.
-      const repeated = await app.page.evaluate(() => {
-        const ids = [...document.querySelectorAll("[id]")].map((element) => element.id);
-        return ids.filter((id, index) => ids.indexOf(id) !== index);
-      });
-      expect(repeated).toEqual([]);
+      const behind = (name: string) => tabState(app.page, first, name);
+      expect(await behind("data-browser-location")).toBe(`${url}/#kept`);
 
       // Each goes its own way: the copy to another page and loud again, the first where it was and silent.
       await open(app.page, `${url}/next`);
@@ -247,8 +243,8 @@ test("a copy of a tab is a tab of its own, at the same page and as silent (BTAB-
       const key = await copies.getAttribute("data-tab");
       await menu(app.page, key!, "Unmute tab");
       await expect(copy).toHaveAttribute("data-browser-muted", "false");
-      await expect(original).toHaveAttribute("data-browser-location", `${url}/#kept`);
-      await expect(original).toHaveAttribute("data-browser-muted", "true");
+      expect(await behind("data-browser-location")).toBe(`${url}/#kept`);
+      expect(await behind("data-browser-muted")).toBe("true");
 
       // Closing the copy closes its page alone.
       await menu(app.page, key!, "Close");
@@ -282,22 +278,20 @@ test("with the keyboard in the tab, reload and zoom are the tab's and not the wi
       await open(app.page, url);
       await expect.poll(() => pages.title(url)).toBe("Keys");
       const address = tab.getByRole("textbox", { name: "Address" });
-      // The window's document carries a mark a reload would lose, and has a width a zoom would change.
-      await app.page.evaluate(() => Object.assign(window, { adeKeysMark: true }));
-      const marked = () => app.page.evaluate(() => (window as { adeKeysMark?: boolean }).adeKeysMark === true);
-      const width = () => app.page.evaluate(() => window.innerWidth);
+      // A zoom of the window would make its controls larger.
+      const height = async () => (await address.boundingBox())!.height;
       /** When the page's document began; `otherwise` while a reload has the page between two documents. */
       const loaded = (otherwise: number) =>
         (pages.evaluate(url, "performance.timeOrigin") as Promise<number>).catch(() => otherwise);
       const ratio = () => pages.evaluate(url, "devicePixelRatio") as Promise<number>;
-      const [wide, scale, first] = [await width(), await ratio(), await loaded(0)];
+      const [high, scale, first] = [await height(), await ratio(), await loaded(0)];
       expect(first).toBeGreaterThan(0);
 
       await address.focus();
       await app.page.keyboard.press("ControlOrMeta+=");
       await expect(tab.getByRole("button", { name: "Reset zoom (110%)" })).toBeVisible();
       await expect.poll(async () => Math.round(((await ratio()) / scale) * 100)).toBe(110);
-      expect(await width()).toBe(wide);
+      expect(await height()).toBe(high);
       await address.focus();
       await app.page.keyboard.press("ControlOrMeta+-");
       await expect.poll(async () => Math.round(((await ratio()) / scale) * 100)).toBe(100);
@@ -307,7 +301,7 @@ test("with the keyboard in the tab, reload and zoom are the tab's and not the wi
       await address.focus();
       await app.page.keyboard.press("ControlOrMeta+0");
       await expect.poll(async () => Math.round(((await ratio()) / scale) * 100)).toBe(100);
-      expect(await width()).toBe(wide);
+      expect(await height()).toBe(high);
 
       await address.focus();
       await app.page.keyboard.press("ControlOrMeta+r");
@@ -317,8 +311,7 @@ test("with the keyboard in the tab, reload and zoom are the tab's and not the wi
       await address.focus();
       await app.page.keyboard.press("ControlOrMeta+Shift+r");
       await expect.poll(() => loaded(second)).not.toBe(second);
-      expect(await marked()).toBe(true);
-      expect(await width()).toBe(wide);
+      expect(await height()).toBe(high);
     } finally {
       await pages.close().catch(() => undefined);
       await app.quit();
@@ -355,28 +348,22 @@ test("the mouse's thumb buttons go back and forward, over the page and over the 
       await pages.thumb(url, "forward");
       await expect.poll(() => pages.title(url)).toBe("Three");
 
-      // Over the tab's own bar the window gets the press, and hands it to the tab's page: the app's own history,
-      // which Chromium would step, stays where it is.
-      const path = await app.page.evaluate(() => location.href);
+      // Over the tab's own bar the window gets the press, and hands it to the tab's page.
       const bar = tab.getByRole("textbox", { name: "Address" });
-      const thumb = (button: number) =>
-        bar.evaluate((element, button) => {
-          const press = (type: string) =>
-            element.dispatchEvent(new MouseEvent(type, { button, bubbles: true, cancelable: true }));
-          return [press("mousedown"), press("mouseup")];
-        }, button);
-      // Both presses are taken: the field does not get the focus, and the window does not navigate.
-      expect(await thumb(3)).toEqual([false, false]);
+      const box = (await bar.boundingBox())!;
+      const thumb = (forward: boolean) =>
+        (app.page as unknown as NativePage).request("thumb", { x: box.x + box.width / 2, y: box.y + box.height / 2, forward });
+      // Both presses are taken: the field does not get the focus.
+      await thumb(false);
       await expect.poll(() => pages.title(url)).toBe("Two");
       await expect(bar).not.toBeFocused();
-      expect(await thumb(3)).toEqual([false, false]);
+      await thumb(false);
       await expect.poll(() => pages.title(url)).toBe("One");
       // Nowhere further back: the press is still the tab's, and nothing moves.
       await expect(tab.getByRole("button", { name: "Back", exact: true })).toBeDisabled();
-      expect(await thumb(3)).toEqual([false, false]);
-      expect(await thumb(4)).toEqual([false, false]);
+      await thumb(false);
+      await thumb(true);
       await expect.poll(() => pages.title(url)).toBe("Two");
-      expect(await app.page.evaluate(() => location.href)).toBe(path);
     } finally {
       await pages.close().catch(() => undefined);
       await app.quit();

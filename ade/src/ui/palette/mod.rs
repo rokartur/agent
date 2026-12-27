@@ -3,9 +3,7 @@
 
 mod entries;
 mod model;
-mod ports;
 mod quick_open;
-mod restart;
 mod search;
 #[cfg(test)]
 mod tests;
@@ -32,12 +30,11 @@ use serde_json::json;
 
 use self::entries::{Here, entries};
 use self::model::{Act, Entry, Summary};
-use self::ports::Ports;
 use self::search::Search;
 use crate::i18n::tr;
 use crate::look::{look, text};
 use crate::query::{self, Held};
-use crate::ui::data;
+use crate::ui::{composer, data, files};
 use crate::ui::kit::command_palette::{CommandPalette, Event, Item, Rows};
 use crate::ui::kit::dialog::{Dialog, Handle};
 use crate::ui::kit::overlay::{Initial, Reason};
@@ -45,9 +42,6 @@ use crate::ui::kit::toast_stack::{Toast, show};
 use crate::ui::nav::{self, Go, OpenFile, go};
 use crate::ui::sidebar::prefs::{self, key};
 use crate::{host, prefs as device};
-
-pub use ports::forwarded_ports;
-pub use restart::{Offer, offer_restart};
 
 /// How long typing pauses before a search runs.
 const DELAY: Duration = Duration::from_millis(150);
@@ -210,7 +204,7 @@ struct Asked {
     actions: Option<Held<ActionsView>>,
     can_mark: Option<Held<bool>>,
     servers: Option<Held<Vec<LocalServer>>>,
-    ports: Option<Held<Ports>>,
+    ports: Option<Held<files::Ports>>,
 }
 
 struct Palette {
@@ -388,6 +382,7 @@ impl Palette {
             boring: views.as_ref().map(|views| prefs::Prefs::read(&views.prefs).boring),
             unread: views.as_ref().is_some_and(|views| views.sessions.iter().any(|view| Some(view.id.as_str()) == own && view.unread)),
             can_mark: asked.can_mark.as_ref().is_some_and(|held| held.error(cx).is_none() && held.data(cx).is_some_and(|can| **can)),
+            restarts: own.is_some_and(|id| composer::restarts(id, window, cx)),
             pop_out: popped.then_some("Return to main window").or_else(|| (own.is_some() && device::get(cx).thread_popout_windows_enabled).then_some("Pop out into window")),
         };
         entries(&here, cx)
@@ -537,7 +532,7 @@ impl Asked {
         Asked {
             projects: again(data::projects(cx), cx),
             actions: chat.filter(|chat| data::is_local_project(chat)).map(|chat| data::actions(&chat.project, cx)),
-            ports: Here::remote(chat).and(own).map(|id| again(ports::ports(&id, window, cx), cx)),
+            ports: Here::remote(chat).and(own).map(|id| again(files::forwarded(&id, window, cx), cx)),
             views,
             can_mark,
             servers,

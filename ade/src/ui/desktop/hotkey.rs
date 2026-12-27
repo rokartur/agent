@@ -20,6 +20,7 @@ use crate::ui::data;
 use crate::ui::kit::motion::easing;
 use crate::ui::kit::toast_stack::{Toast, show};
 use crate::ui::nav::{self, Go};
+use crate::ui::settings::snapshots::{preferences, start};
 
 /// The order of the calls to the host: registering, a pause while a shortcut is recorded and the end never overtake each
 /// other.
@@ -47,36 +48,30 @@ pub fn listen(window: &mut Window, cx: &mut Context<Desktop>) -> Option<Subscrip
         return None;
     }
     let hears = host::on_in("snapshot-ready", window, cx, |_, _: (), window, cx| receive(window, cx));
-    let choices = snapshots::preferences(cx);
-    if choices.enabled {
-        let watching = watch(choices.shortcut.to_vec(), cx);
-        cx.spawn_in(window, async move |_, cx| {
-            if let Err(error) = watching.await {
-                let _ = cx.update(|window, cx| {
-                    snapshots::update_preferences(|choices| choices.enabled = false, cx);
-                    failed(error, window, cx);
-                });
-            }
-        })
-        .detach();
-    }
+    let started = start(cx);
+    cx.spawn_in(window, async move |_, cx| {
+        if let Err(error) = started.await {
+            let _ = cx.update(|window, cx| failed(error, window, cx));
+        }
+    })
+    .detach();
     cx.on_release(|_, cx| watch(Vec::new(), cx).detach()).detach();
     Some(hears)
 }
 
 fn receive(window: &mut Window, cx: &mut Context<Desktop>) {
-    let choices = snapshots::preferences(cx);
-    if !choices.enabled {
+    let choices = preferences(cx);
+    if !choices.snap_shot_enabled {
         return;
     }
     snapshots::play(&choices);
-    let taken = host::call(move |app| media::snapshot_take(app.caller("main"), choices.flash, choices.include_accessibility), cx);
+    let taken = host::call(move |app| media::snapshot_take(app.caller("main"), choices.snap_shot_flash, choices.snap_shot_include_accessibility), cx);
     cx.spawn_in(window, async move |_, cx| {
         let attached = async {
             let files = Captured::read(taken.await?)?;
             let local = cx.update(|window, cx| {
                 // Turned off meanwhile, the picture goes nowhere.
-                if !snapshots::preferences(cx).enabled {
+                if !preferences(cx).snap_shot_enabled {
                     return None;
                 }
                 let front = nav::shown(window, cx).read(cx).session.clone();
@@ -138,7 +133,7 @@ impl Global for Flights {}
 
 /// Shows `picture` flying from the middle of the window to the composer at `to`, unless the settings turn that off.
 pub fn fly(picture: &Captured, to: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-    if !snapshots::preferences(cx).animations || look(cx).reduced_motion {
+    if !preferences(cx).snap_shot_animations || look(cx).reduced_motion {
         return;
     }
     let dimensions = image::ImageReader::new(Cursor::new(&picture.bytes)).with_guessed_format().ok().and_then(|reader| reader.into_dimensions().ok());

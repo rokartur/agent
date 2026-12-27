@@ -6,9 +6,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
 
-use ade_host::environments::{EnvironmentsView, HostKind, HostView, Listener};
+use ade_host::environments::{HostKind, HostView, Listener};
 use ade_host::updates::{CliCheck, Status, UpdateState};
 use gpui_kit::{App, SharedString, Task};
+
+use crate::ui::providers::maintenance::Release;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
@@ -49,33 +51,11 @@ pub struct Plan {
     pub skipped: Vec<Skipped>,
 }
 
-/// A provider CLI as `provider_maintenance` reports it.
-#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
-#[serde(default)]
-pub struct ProviderRelease {
-    pub id: String,
-    pub package: String,
-    pub current: String,
-    pub latest: Option<String>,
-    pub updated: Option<bool>,
-    pub error: Option<String>,
-}
-
-impl ProviderRelease {
-    fn offers(&self) -> Option<&String> {
-        self.latest.as_ref().filter(|latest| !latest.is_empty() && self.updated != Some(true))
-    }
-
-    fn problem(&self) -> Option<&String> {
-        self.error.as_ref().filter(|error| !error.is_empty())
-    }
-}
-
 /// What each part said when it was asked, or why it could not.
 pub struct Findings {
     pub app: Result<UpdateState, String>,
     pub cli: Result<CliCheck, String>,
-    pub providers: Result<Vec<ProviderRelease>, String>,
+    pub providers: Result<Vec<Release>, String>,
     /// With None for a computer that answered over its route, else why it was not asked or did not answer.
     pub hosts: Vec<(HostView, Option<String>)>,
     /// Why computers may be missing from `hosts`.
@@ -99,18 +79,6 @@ pub fn is_out_of_reach(host: &HostView) -> bool {
     host.kind == HostKind::Tailnet && !host.online && host.route.is_none()
 }
 
-/// An answer older than this says nothing: a computer in use looks for a newer release itself once a day.
-const ANSWER_LASTS: u64 = 24 * 60 * 60 * 1000;
-
-/// Whether an answer already here, of a computer or of a provider check, names an update. Asks nothing.
-pub fn known_elsewhere(view: Option<&EnvironmentsView>, providers: Option<&[ProviderRelease]>, now: u64) -> bool {
-    providers.is_some_and(|rows| rows.iter().any(|row| row.offers().is_some() && row.problem().is_none()))
-        || view.is_some_and(|view| {
-            let facts = view.hosts.iter().filter_map(|host| host.facts.as_ref());
-            facts.into_iter().any(|facts| !facts.agent.is_empty() && facts.latest.as_ref().is_some_and(|latest| !latest.is_empty()) && now.saturating_sub(facts.checked) < ANSWER_LASTS)
-        })
-}
-
 pub fn plan(found: Findings, t: Translate) -> Plan {
     let mut skipped = Vec::new();
     let mut skip = |label: SharedString, reason: String| skipped.push(Skipped { label, reason: reason.into() });
@@ -121,9 +89,9 @@ pub fn plan(found: Findings, t: Translate) -> Plan {
         Err(reason) => skip(t("Provider CLIs"), reason),
         Ok(rows) => {
             for row in rows {
-                if let Some(error) = row.problem() {
+                if let Some(error) = row.error.as_ref().filter(|error| !error.is_empty()) {
                     skip(row.package.clone().into(), error.clone());
-                } else if let Some(latest) = row.offers() {
+                } else if let Some(latest) = row.latest.as_ref().filter(|latest| !latest.is_empty() && !row.updated) {
                     add(format!("provider:{}", row.id), Kind::Provider, row.package.clone().into(), row.current.clone(), Some(latest.clone()));
                 }
             }
@@ -319,8 +287,8 @@ mod tests {
         UpdateState { current_version: "0.1.1".into(), available_version: available.map(Into::into), ..at(status) }
     }
 
-    fn codex() -> ProviderRelease {
-        ProviderRelease { id: "codex".into(), package: "@openai/codex".into(), current: "1.0.0".into(), latest: Some("1.1.0".into()), ..ProviderRelease::default() }
+    fn codex() -> Release {
+        Release { id: "codex".into(), package: "@openai/codex".into(), current: "1.0.0".into(), latest: Some("1.1.0".into()), ..Release::default() }
     }
 
     fn rows(plan: &Plan) -> Vec<String> {
@@ -339,7 +307,7 @@ mod tests {
 
     #[test]
     fn the_plan_lists_providers_the_cli_and_the_app_then_the_other_computers() {
-        let qwen = ProviderRelease { id: "qwen".into(), latest: None, ..codex() };
+        let qwen = Release { id: "qwen".into(), latest: None, ..codex() };
         let made = plan(
             Findings {
                 app: Ok(app(Status::Available, Some("0.2.0"))),
@@ -414,15 +382,6 @@ mod tests {
         assert!(is_out_of_reach(&offline()));
         assert!(!is_out_of_reach(&HostView { route, ..offline() }));
         assert!(!is_out_of_reach(&HostView { kind: HostKind::Ssh, ..offline() }));
-    }
-
-    #[test]
-    fn the_sidebar_knows_of_provider_updates_that_are_not_done() {
-        assert!(!known_elsewhere(None, None, 0));
-        assert!(known_elsewhere(None, Some(&[codex()]), 0));
-        let done = ProviderRelease { updated: Some(true), ..codex() };
-        let failed = ProviderRelease { error: Some("no npm".into()), ..codex() };
-        assert!(!known_elsewhere(None, Some(&[done, failed]), 0));
     }
 
     #[gpui_kit::test]

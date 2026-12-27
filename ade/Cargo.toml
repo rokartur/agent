@@ -32,7 +32,8 @@ libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 # preserve_order: keybindings.json keeps its entries in the order the user has them.
 serde_json = { version = "1", features = ["preserve_order"] }
-# The settings' search finds "Créer" by "creer", and the speech dictionary compares its words in one spelling.
+# A search finds "Créer" by "creer", the speech dictionary compares its words in one spelling, and Finder stores the names
+# of files decomposed.
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 base64 = "0.23"
 async-channel = "2"
@@ -44,7 +45,6 @@ flate2 = "1"
 # drawings. Each is already in the tree of the host, gpui or a plist.
 aes = "0.9"
 crc32fast = "1"
-# Also reads the HTML an agent answered with, to leave out what runs or loads.
 html5ever = "0.27"
 markdown = "1"
 markup5ever_rcdom = "0.3"
@@ -52,7 +52,7 @@ quick-xml = "0.41"
 ring = "0.17"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "hooks", "serialize"] }
 url = "2"
-# Diagrams of Mermaid files, parsed and laid out here; Zed draws its own with it. The default features leave out ELK (EPL).
+# Mermaid diagrams, parsed and laid out here; Zed draws its own with it. The default features leave out ELK (EPL).
 merman = "0.14"
 # Formulas set by KaTeX's rules, with its fonts (MIT, the fonts OFL).
 katex-native = "0.1.1"
@@ -66,8 +66,8 @@ rust-i18n = "4.2.4"
 gpui-webview = { version = "=1.1.0", default-features = false, features = ["gpui-fast"] }
 wry = "0.58"
 percent-encoding = "2"
-# Cuts the part of a page's screenshot a comment is on, draws the backdrop of an empty chat and the sidebar's grain, makes
-# an attached picture small enough for the agents, and reads the window's icon on X11.
+# Makes an attached picture small enough for the agents, cuts the part of a page's screenshot a comment is on, draws the
+# backdrop of an empty chat, and reads the window's icon on X11.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico"] }
 regex = "1"
 # The kit derives an action with data through its schema.

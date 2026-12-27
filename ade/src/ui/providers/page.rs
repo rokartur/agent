@@ -412,7 +412,7 @@ impl Providers {
             });
         };
         // The dialog may not open while this page is being changed.
-        window.defer(cx, move |window, cx| super::terminal::open(command, closed, window, cx));
+        window.defer(cx, move |window, cx| crate::ui::terminal::sign_in(command, closed, window, cx));
     }
 
     pub(super) fn install_agent(&mut self, window: &mut Window, cx: &mut Context<Providers>) {

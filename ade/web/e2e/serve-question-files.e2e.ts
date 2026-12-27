@@ -1,8 +1,12 @@
 import type { Locator, Page } from "@playwright/test";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { png } from "./media-fixtures";
+import { pasteFile } from "./paste";
 import { capture, chat, input, openSource, prompts, replies, submit } from "./serve-command-fixture";
 import { expect, test, type Shared } from "./serve-fixture";
+import { systemDrop } from "./system-drop";
 
 const prompt = "Choose fruit and packaging.";
 const fruit = {
@@ -42,19 +46,7 @@ async function ask(shared: Shared, page: Page, second = false) {
   return form;
 }
 
-// Generate an image directly in this page. Neither the system clipboard nor a real file is used.
-async function pasteImage(target: Locator, name: string) {
-  await target.evaluate(async (node, name) => {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 2;
-    const blob = await new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob((data) => (data ? resolve(data) : reject())),
-    );
-    const transfer = new DataTransfer();
-    transfer.items.add(new File([blob], name, { type: "image/png" }));
-    node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
-  }, name);
-}
+const pasteImage = (target: Locator, name: string) => pasteFile(target, name, png(2, 2, [255, 255, 255]));
 
 function noCanaries(home: string, values: string[]) {
   const inspect = (dir: string) => {
@@ -265,11 +257,10 @@ test("CHAT-37: dropping an attachment alone is sufficient and a dismissed upload
   const { page, server } = await openSource(shared);
   const form = await ask(shared, page);
   const name = "dropped-fruit.txt";
-  await form.evaluate((node, name) => {
-    const transfer = new DataTransfer();
-    transfer.items.add(new File(["the orchard"], name, { type: "text/plain" }));
-    node.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }));
-  }, name);
+  const folder = mkdtempSync(join(tmpdir(), "ade-drop-"));
+  writeFileSync(join(folder, name), "the orchard");
+  const box = (await form.boundingBox())!;
+  await systemDrop({ page }, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, [join(folder, name)]);
   await expect(card(form, name)).toHaveAttribute("data-state", "done");
   await expect(own(form)).toHaveValue("");
   await expect.poll(() => answerFiles(shared, server.session)).toHaveLength(1);

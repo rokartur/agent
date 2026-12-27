@@ -1,8 +1,12 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Page } from "@playwright/test";
 import { expect, invoke, newHome, seedIndex, test } from "./app";
 import { input, openSource, prompts, replies, submit } from "./serve-command-fixture";
 import { test as serve } from "./serve-fixture";
+
+/** The key that takes a suggestion, which shows as long as there is one. */
+const offered = (page: Page) => page.getByRole("button", { name: "Use suggested prompt" });
 
 // Both adapters use real stdio transports to isolated peers. Record only methods and sample metadata.
 function prepare(driver: "claude" | "codex", version = "0.165.0") {
@@ -69,9 +73,10 @@ for (const driver of ["codex", "claude"] as const) {
         const n = index + 1;
         await submit(n);
         await expect(field).toHaveAttribute("placeholder", "Check orchard " + n);
+        await expect(offered(page)).toHaveCount(1);
         await expect(field).toHaveValue("");
         await field.press(key);
-        await expect(field).not.toHaveAttribute("data-suggestion", "");
+        await expect(offered(page)).toHaveCount(0);
         await expect(field).toHaveValue(key === "Escape" ? "" : "Check orchard " + n);
         expect(calls().filter((call) => ["turn/start", "session/prompt"].includes(call.method))).toHaveLength(n);
       }
@@ -84,7 +89,7 @@ for (const driver of ["codex", "claude"] as const) {
           turnTrigger: "automation",
           effort: "low",
         });
-        await expect(field).not.toHaveAttribute("data-suggestion", "");
+        await expect(offered(page)).toHaveCount(0);
       } else expect(calls().find((call) => call.method === "initialize")?.capable).toBe(true);
       const options = (await invoke(page, "settings_view", { project: null })) as {
         pages: { title: string; fields: { path: string[] }[] }[];
@@ -107,7 +112,7 @@ for (const driver of ["codex", "claude"] as const) {
       await submit(driver === "codex" ? 5 : 4);
       await expect(field).toBeEnabled();
       expect(await invoke(page, "prompt_suggestion", { id: "sample" })).toBeNull();
-      await expect(field).not.toHaveAttribute("data-suggestion", "");
+      await expect(offered(page)).toHaveCount(0);
       expect(calls().filter((call) => call.method === "initialize")).toHaveLength(1);
       expect(calls().filter((call) => call.method === "thread/sample")).toHaveLength(driver === "codex" ? 4 : 0);
       expect(calls().filter((call) => /tool|execute|shell/.test(call.method))).toEqual([]);
@@ -130,7 +135,7 @@ for (const driver of ["codex", "claude"] as const) {
       await field.press("Enter");
       await expect(chat.getByText("Reply 1", { exact: true })).toBeVisible();
       expect(await invoke(page, "prompt_suggestion", { id: "sample" })).toBeNull();
-      await expect(field).not.toHaveAttribute("data-suggestion", "");
+      await expect(offered(page)).toHaveCount(0);
       expect(calls().find((call) => call.method === "initialize")?.capable).toBe(false);
       expect(calls().some((call) => call.method === "thread/sample")).toBe(false);
     } finally {
@@ -161,7 +166,7 @@ serve(
     await expect(replies(page).last()).toContainText("Weighed the pears.");
     await expect(field).toHaveAttribute("placeholder", "Pack the pears");
     await field.press("Escape");
-    await expect(field).not.toHaveAttribute("data-suggestion", "");
+    await expect(offered(page)).toHaveCount(0);
     await expect(field).toHaveValue("");
     expect(asked).toHaveLength(3);
     expect(JSON.stringify(asked[1]?.messages)).toContain("Sorted the pears.");
@@ -178,6 +183,6 @@ serve("SET-56 prompt_suggestions off in Agent's settings asks no model for a sug
   await expect(replies(page).last()).toContainText("Sorted the pears.");
   await expect(input(page)).toBeEnabled();
   expect(await invoke(page, "prompt_suggestion", { id })).toBeNull();
-  await expect(input(page)).not.toHaveAttribute("data-suggestion", "");
+  await expect(offered(page)).toHaveCount(0);
   expect(shared.model.suggestionRequests).toHaveLength(0);
 });

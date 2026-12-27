@@ -261,7 +261,7 @@ type Simple = (node: Node) => boolean;
 type Step = { combinator: " " | ">" | "+" | "~"; test: Simple };
 
 // No role is only theirs: the app names them, `.data("tag", "summary")`, as it can any other element.
-const NAMED = ["summary", "details", "dl", "dt", "dd", "time"];
+const NAMED = ["summary", "details", "dl", "dt", "dd", "time", "bdi"];
 
 const TAGS: Record<string, string[]> = {
   a: ["link"],
@@ -297,6 +297,9 @@ const classed = (node: Node, name: string) => node.raw.id === name || !!node.raw
 export class Unsupported extends Error {}
 
 function compound(text: string): Simple {
+  // The app has no input for files: what opens the system's chooser stands for it, as `.data("chooser", "")` says.
+  if (/^input\[type=["']?file["']?\]$/.test(text))
+    return (node) => node.raw.data?.chooser !== undefined && node.raw.text === undefined;
   const tests: Simple[] = [];
   let rest = text;
   const take = (pattern: RegExp) => {

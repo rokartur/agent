@@ -20,6 +20,7 @@ use crate::ui::data;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::input::Input;
+use crate::ui::sidebar::marks::project_mark;
 
 /// What an icon can be: `iconly:<name>` is kept, never the licensed picture.
 const GLYPHS: [&str; 13] = ["folder", "bot", "bookmark", "camera", "cpu", "github", "globe", "heart", "layers", "palette", "pencil", "star", "zap"];
@@ -39,7 +40,6 @@ fn picture(address: &str) -> Option<Arc<Image>> {
 }
 
 /// A project's icon in 16 px: its glyph, picture or emoji, else its first letters (`ProjectMark`).
-// shortcut: the monogram has no color of its own here; the sidebar's `ProjectMark` takes its place once that area is in.
 pub fn mark(label: &str, icon_of: Option<&str>, window: &mut Window, cx: &mut App) -> AnyElement {
     let tile = div().data("class", "sb-mark").flex().flex_none().items_center().justify_center().size(px(16.)).overflow_hidden().rounded(px(4.));
     if let Some(name) = icon_of.and_then(|icon| icon.strip_prefix("iconly:")).and_then(|name| GLYPHS.iter().find(|glyph| **glyph == name)) {
@@ -56,10 +56,7 @@ pub fn mark(label: &str, icon_of: Option<&str>, window: &mut Window, cx: &mut Ap
         }
         Some(address) if ["/", "https:", "http:"].iter().any(|start| address.starts_with(start)) => tile.child(img(SharedString::from(address.to_string())).size_full().object_fit(ObjectFit::Contain)).into_any_element(),
         Some(emoji) => text(tile, 500, 13., 13.).child(emoji.to_string()).into_any_element(),
-        None => {
-            let letters: String = label.split(|char: char| !char.is_alphanumeric()).filter_map(|word| word.chars().next()).take(2).flat_map(char::to_uppercase).collect();
-            text(tile, 500, 9., 9.).bg(look(cx).surface_muted).child(letters).into_any_element()
-        }
+        None => project_mark(label, None, false, cx).data("class", "sb-mark").into_any_element(),
     }
 }
 

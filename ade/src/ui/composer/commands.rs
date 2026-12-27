@@ -22,7 +22,6 @@ use super::markdown::Edit;
 use super::mentions::{Chip, ChipKind};
 use super::sending::with;
 use super::send::{is_command, requires_confirmation, requires_modifier};
-use super::slots::{self, Panel};
 use super::tokens::regex;
 use super::view::{Composer, Destination};
 use super::{limits, models};
@@ -33,9 +32,10 @@ use crate::ui::kit::dialog::{self, Dialog, Handle, Header};
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::nav::{self, Go, Insert, Page};
 use crate::ui::thread::ground::{self, Said, Wish};
+use crate::ui::thread::reply::{Panel, Replies};
 use crate::ui::thread::shown::Citation;
 use crate::ui::thread::{earlier, media, side};
-use crate::ui::{data, drafts, environments, providers, sessions};
+use crate::ui::{data, drafts, environments, providers, sessions, settings};
 use crate::{host, query};
 
 /// The second Ctrl+C ends the session within this time.
@@ -124,24 +124,13 @@ impl Render for Feedback {
     }
 }
 
-/// The answer of a command inside its dialog, drawn again whenever the composer has another one.
-struct Answer {
-    composer: WeakEntity<Composer>,
-    dialog: Option<Handle>,
-    _hears: Subscription,
-}
-
-impl Render for Answer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let composer = self.composer.clone();
-        let shown = self.composer.read_with(cx, |composer, _| (composer.panel.clone(), composer.waiting, composer.problem.clone())).ok();
-        let run: slots::Run = Rc::new(move |command, window, cx| drop(composer.update(cx, |composer, cx| composer.run_choice(command, window, cx))));
-        let drawn = shown.and_then(|(panel, waiting, problem)| {
-            let problem = Some(problem).filter(|problem| !problem.is_empty()).map(|problem| tr(&problem, cx));
-            Some(slots::reply(&panel?, waiting, problem, self.dialog.as_ref()?, run, cx))
-        });
-        div().children(drawn)
-    }
+/// The dialog of what the commands of `id` answer. A choice in it runs as another command.
+pub(super) fn replies(id: &str, cx: &mut Context<Composer>) -> Entity<Replies> {
+    let (runs, closes) = (cx.weak_entity(), cx.weak_entity());
+    let run = Rc::new(move |command: String, window: &mut Window, cx: &mut App| drop(runs.update(cx, |this, cx| this.run(command, window, cx))));
+    let close = Rc::new(move |window: &mut Window, cx: &mut App| drop(closes.update(cx, |this, cx| this.close_panel(window, cx))));
+    let id = id.to_string();
+    cx.new(|cx| Replies::new(id, run, close, cx))
 }
 
 impl Composer {
@@ -177,11 +166,6 @@ impl Composer {
         .detach();
     }
 
-    /// A choice in the answer of another command.
-    fn run_choice(&mut self, command: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.run(command, window, cx);
-    }
-
     /// A key of the CLI that changes a mode and says the new one, without an answer on screen.
     pub(super) fn cycle(&mut self, command: String, cx: &mut Context<Self>) {
         self.tell(SessionAction::Command, command, cx);
@@ -207,31 +191,9 @@ impl Composer {
 
     /// Shows the answer of a command in the one dialog for them, or closes it.
     fn show_panel(&mut self, panel: Option<Panel>, window: &mut Window, cx: &mut Context<Self>) {
-        self.panel = panel;
+        self.panel = panel.is_some();
         cx.notify();
-        if self.panel.is_none() {
-            // Taken first, so that the closing dialog does not end the command that closed it.
-            if let Some(dialog) = self.panel_dialog.take() {
-                window.defer(cx, move |window, cx| dialog.close(window, cx));
-            }
-        } else if self.panel_dialog.is_none() {
-            let (this, closed) = (cx.entity(), cx.weak_entity());
-            let answer = cx.new(|cx| Answer { composer: this.downgrade(), dialog: None, _hears: cx.observe(&this, |_, _, cx| cx.notify()) });
-            let shown = answer.clone();
-            let dialog = Dialog::new(move |_, _, _| shown.clone())
-                .name(self.panel.as_ref().map(|panel| panel.command.clone()).unwrap_or_default())
-                .return_focus(&self.field.focus_handle(cx))
-                .on_close(move |window, cx| {
-                    let _ = closed.update(cx, |this, cx| {
-                        if this.panel_dialog.take().is_some() {
-                            this.close_panel(window, cx);
-                        }
-                    });
-                })
-                .open(window, cx);
-            answer.update(cx, |answer, _| answer.dialog = Some(dialog.clone()));
-            self.panel_dialog = Some(dialog);
-        }
+        self.replies.update(cx, |replies, cx| replies.show(panel, window, cx));
     }
 
     fn close_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -501,7 +463,7 @@ impl Composer {
     /// The agent's effort: a step up or down, or its picker.
     fn effort(&mut self, up: Option<bool>, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.facts.state;
-        let rests = self.facts.asks || self.queue.read(cx).editing.is_some() || self.waiting || self.panel.is_some() || state.offline || state.preparing.is_some() || self.locked(cx);
+        let rests = self.facts.asks || self.queue.read(cx).editing.is_some() || self.waiting || self.panel || state.offline || state.preparing.is_some() || self.locked(cx);
         let Some(option) = models::effort_of(&self.facts.config).filter(|_| !rests).cloned() else { return };
         let Some(up) = up else {
             return self.pickers.update(cx, |pickers, cx| pickers.toggle_effort(window, cx));
@@ -534,7 +496,7 @@ impl Composer {
     /// Down in an empty field: what runs behind the session, to look at or stop.
     pub(super) fn show_background(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.facts.state;
-        if !state.served || self.waiting || self.panel.is_some() || state.offline || state.preparing.is_some() || self.background.is_some() {
+        if !state.served || self.waiting || self.panel || state.offline || state.preparing.is_some() || self.background.is_some() {
             return;
         }
         let (revision, reading) = (self.revision, background::read(&self.id, cx));
@@ -597,8 +559,9 @@ impl Composer {
     }
 
     fn draw_on(&mut self, picture: Attachment, window: &mut Window, cx: &mut Context<Self>) {
-        let (this, id) = (cx.weak_entity(), picture.id);
-        let done = move |marked: (Sized, Source), _: &mut Window, cx: &mut App| {
+        let (this, id, source) = (cx.weak_entity(), picture.id, picture.source);
+        let done = move |name: String, bytes: Vec<u8>, _: &mut Window, cx: &mut App| {
+            let marked = (Sized { name, size: bytes.len() as u64, kind: "image/png".into() }, Source::Bytes(bytes.into()));
             let _ = this.update(cx, |this, cx| {
                 // The marked copy takes the original's place in the message, if it still fits there.
                 let others: Vec<Sized> = this.files.read(cx).list.iter().filter(|file| file.id != id).map(|file| file.sized.clone()).collect();
@@ -611,7 +574,12 @@ impl Composer {
                 }
             });
         };
-        slots::annotate(&picture, done, window, cx);
+        let read = cx.background_spawn(async move { source.read() });
+        cx.spawn_in(window, async move |this, cx| match read.await {
+            Ok(bytes) => drop(cx.update(|window, cx| crate::ui::files::annotate(picture.sized.name, bytes.to_vec(), done, window, cx))),
+            Err(error) => drop(this.update(cx, |this, cx| this.report(error.to_string(), cx))),
+        })
+        .detach();
     }
 
     // --- What the conversation asks ----------------------------------------------------------------------------------
@@ -773,7 +741,7 @@ impl Composer {
 
     /// Starts the session again, as the menu of its row asks.
     pub(super) fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.waiting || self.busy(cx) || self.panel.is_some() || self.fresh.read(cx).pending() {
+        if self.waiting || self.busy(cx) || self.panel || self.fresh.read(cx).pending() {
             return self.report("Wait for the current command to finish before restarting.", cx);
         }
         if !self.queue.read(cx).entries.is_empty() {
@@ -824,9 +792,7 @@ fn is_latest(this: &WeakEntity<Composer>, revision: u64, cx: &AsyncWindowContext
 async fn perform(this: &WeakEntity<Composer>, command: &str, revision: u64, cx: &mut AsyncWindowContext) -> Result<(), String> {
     let requested = command.trim();
     let taken = with(this, cx, |this, window, cx| -> Result<Option<Task<Result<(), String>>>, String> {
-        let into = cx.weak_entity();
-        let insert = move |words: String, window: &mut Window, cx: &mut App| drop(into.update(cx, |this, cx| this.field.update(cx, |field, cx| field.set(words, window, cx))));
-        if slots::side_question(&this.id, command, insert, window, cx) {
+        if this.side.update(cx, |side, cx| side.handle(command, window, cx)) {
             return Ok(Some(Task::ready(Ok(()))));
         }
         if requested == "/voice" {
@@ -864,13 +830,13 @@ async fn perform(this: &WeakEntity<Composer>, command: &str, revision: u64, cx: 
         return Ok(());
     }
     with(this, cx, |this, window, cx| {
-        let first = this.panel.is_none();
+        let first = !this.panel;
         if first && this.fresh.update(cx, |fresh, cx| fresh.arm(command, &reply, cx)) {
             return Ok(());
         }
         this.answered(requested, &reply, cx);
         if let Some(document) = reply.document.take() {
-            slots::open_memory(&this.id, document, window, cx)?;
+            settings::memory::open(this.id.clone(), document, window, cx)?;
             this.show_panel(None, window, cx);
             return Ok(());
         }
@@ -886,7 +852,7 @@ async fn perform(this: &WeakEntity<Composer>, command: &str, revision: u64, cx: 
             this.field.update(cx, |field, cx| field.set(draft, window, cx));
             this.focus_field(window, cx);
         }
-        let panel = shows.then(|| Panel { session: this.id.clone(), command: command.into(), copied: copied.is_some(), reply: Rc::new(reply), scope: None, first: None });
+        let panel = shows.then(|| Panel { copied: copied.is_some(), ..Panel::new(command, Rc::new(reply)) });
         this.show_panel(panel, window, cx);
         Ok(())
     })?

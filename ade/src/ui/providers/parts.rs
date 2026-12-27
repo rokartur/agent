@@ -79,8 +79,8 @@ pub fn ruled(name: impl Into<SharedString>, gap: f32, cx: &App) -> Stateful<Div>
     text(div(), 400, 14., 20.).id(ElementId::Name(name.clone())).role(Role::Region).aria_label(name).flex().flex_col().gap(px(gap)).border_t_1().border_color(look(cx).border).py(px(12.))
 }
 
-pub fn title(words: impl Into<SharedString>) -> Div {
-    text(div(), 500, 14., 20.).child(words.into())
+pub fn title(words: impl Into<SharedString>) -> Stateful<Div> {
+    titled(text(div(), 500, 14., 20.), words, 4)
 }
 
 /// T3's settings group: a rounded card whose rows a hairline divides.

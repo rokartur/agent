@@ -527,6 +527,19 @@ impl Dictation {
         Some(if group { button.in_group() } else { button })
     }
 
+    /// What its own recording does, in the word a test asks for.
+    pub fn phase_name(&self, cx: &App) -> &'static str {
+        let voice = self.voice.read(cx);
+        match voice.phase {
+            _ if !voice.mine(self.owner) => "idle",
+            Phase::Idle => "idle",
+            Phase::Preparing => "preparing",
+            Phase::Recording => "recording",
+            Phase::Transcribing => "transcribing",
+            Phase::Error => "error",
+        }
+    }
+
     /// Why the last recording failed, for the row of pills over the field or beside an answer's button.
     pub fn error(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let voice = self.voice.read(cx);
@@ -602,7 +615,7 @@ impl Dictation {
             div().id("phase").role(Role::Status).child(self.phase_words(cx))
         } else {
             // The end of what was heard shows, its beginning leaves on the left.
-            div().id("heard").flex().justify_end().max_w(px(224.)).overflow_hidden().whitespace_nowrap().text_color(look.foreground).child(div().flex_none().child(heard))
+            div().id("heard").data("tag", "bdi").flex().justify_end().max_w(px(224.)).overflow_hidden().whitespace_nowrap().text_color(look.foreground).child(div().flex_none().child(heard))
         };
         let tail = self.tail(cx);
         let look = crate::look::look(cx);

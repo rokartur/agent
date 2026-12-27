@@ -11,9 +11,9 @@ use super::actions::{gauge, share_of_window};
 use super::attachments::Attachment;
 use super::chips::prompt_text;
 use super::mentions::Known;
-use super::slots::{self, Capture};
 use crate::i18n::{tr, tr_with};
 use crate::look::{duration, fade, look, radius, text};
+use crate::ui::desktop::capture::{Mode, record_title};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::menu::{Align, Item, Menu, Side};
@@ -27,7 +27,8 @@ pub type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 pub enum Add {
     Files,
     Folder,
-    Capture(Capture),
+    Capture(Mode),
+    Record,
     Audio,
     Annotate,
     /// Writes the mention of an attached file at the caret.
@@ -48,6 +49,7 @@ pub fn add_menu(pictures: &[Attachment], mentions: Vec<(SharedString, String)>, 
         .return_focus(field)
         .trigger(move |trigger| {
             Button::new("add-trigger")
+                .data("chooser", "Add photos and files")
                 .track_focus(&trigger.focus)
                 .variant(Variant::Ghost)
                 .name(name)
@@ -67,21 +69,21 @@ pub fn add_menu(pictures: &[Attachment], mentions: Vec<(SharedString, String)>, 
             };
             let phones = ade_host::features::phones();
             let mut items = items.item(item(tr("Add photos and files", cx), Add::Files).icon("paperclip")).separator().item(item(tr("Folder…", cx), Add::Folder));
-            for (what, label) in [
-                (Capture::Window, "Attach a window snapshot"),
-                (Capture::Device, "Capture a device screen"),
-                (Capture::Record, if phones { "Record a window or device" } else { "Record a window" }),
-            ] {
-                if slots::captures(what) && (what != Capture::Device || phones) {
-                    items = items.item(item(tr(label, cx), Add::Capture(what)));
-                }
+            // Only macOS gives the pictures of other windows.
+            let mac = cfg!(target_os = "macos");
+            if mac {
+                items = items.item(item(tr("Attach a window snapshot", cx), Add::Capture(Mode::Window)));
+            }
+            if phones {
+                items = items.item(item(tr("Capture a device screen", cx), Add::Capture(Mode::Device)));
+            }
+            if mac || phones {
+                items = items.item(item(tr(record_title(phones), cx), Add::Record));
             }
             if audio {
                 items = items.item(item(tr("Record audio", cx), Add::Audio));
             }
-            if slots::annotates() {
-                items = items.item(item(tr("Annotate an image", cx), Add::Annotate).disabled(!picture));
-            }
+            items = items.item(item(tr("Annotate an image", cx), Add::Annotate).disabled(!picture));
             items.items(mentions.iter().map(|(file, mention)| item(tr_with("Mention {file}", &[("file", file)], cx), Add::Mention(mention.clone()))))
         })
         .into_any_element()
@@ -154,6 +156,8 @@ pub fn context_usage((used, limit): (u64, u64), cost: Option<f64>, cx: &App) -> 
             let row = || div().flex().items_baseline().justify_between().gap(px(12.)).font_features(tabular());
             let left = limit.saturating_sub(used);
             text(div(), 400, 14., 20.)
+                .id("usage")
+                .data("slot", "prompt-input-context")
                 .flex()
                 .flex_col()
                 .gap(px(8.))

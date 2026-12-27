@@ -162,6 +162,7 @@ fn threshold(name: &str, at: f32, percent: f32, own: bool, locked: bool, line: g
     let grip = div()
         .id("switch line")
         .role(Role::Slider)
+        .data("value", at)
         .aria_label(says)
         .aria_value(value)
         .aria_numeric_value(at.into())
