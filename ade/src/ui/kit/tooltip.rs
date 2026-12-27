@@ -246,6 +246,9 @@ impl RenderOnce for Tooltip {
                     state.show(true, cx);
                 } else if !focused && state.by_focus {
                     state.hide(cx);
+                } else if focused && given_back && state.over {
+                    // On the web an open menu has the pointer too, which comes back to the control as if it had just come.
+                    state.moved(cx);
                 }
             });
         }
