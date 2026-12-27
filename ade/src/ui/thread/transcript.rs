@@ -12,18 +12,22 @@ use gpui_kit::component::input as field;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FollowMode, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
-    Role, ScrollDelta, ScrollWheelEvent, SharedString, Subscription, Task, Window, anchored, canvas, deferred, div, list, point, px,
+    Role, ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, anchored, canvas, deferred, div, list, point, px,
 };
 
 use super::conversation::{Changed, Conversation};
 use super::rows::{Body, Call, DiffLine, Match, Row, find_matches, open_request};
 use super::shown::{self, CITATION_MAX, Citation, Copies, ForkRequest, Options, Pin, Retry, Shown};
+use super::prose::{OnLink, Seen, Spoken};
 use super::{controls, rail};
 use crate::look::{look, radius, text};
 use crate::prefs;
 use crate::ui::icons::icon;
 use crate::ui::kit::scroll_area::{Kind, Scrollbars};
 use crate::ui::nav::DiffRequest;
+use crate::ui::voice::read_aloud::{self, Reader};
+use crate::query::Held;
+use ade_host::window::SessionInfo;
 
 /// From the end, within which the list keeps following new output.
 const FOLLOW_SLACK: Pixels = px(32.);
@@ -67,6 +71,10 @@ pub enum Act {
     /// `modified`: with the platform's modifier held.
     Link { url: String, modified: bool },
     Browser(String),
+    /// In the system's browser.
+    Outside(String),
+    /// Watch a session on a linked computer.
+    Watch(super::calls::LinkedSession),
     Edit(String),
     /// Rewind to the `nth` current prompt, which reads `prompt`.
     Rewind { nth: usize, prompt: String },
@@ -81,6 +89,17 @@ pub enum Act {
 }
 
 impl EventEmitter<Act> for Transcript {}
+
+/// The preferences that change what the rows show or how high they are.
+#[derive(Clone, Copy, PartialEq)]
+struct Drawn(prefs::Streaming, bool, bool);
+
+impl Drawn {
+    fn now(cx: &App) -> Drawn {
+        let prefs = prefs::get(cx);
+        Drawn(prefs.response_streaming_mode, prefs.word_wrap, prefs.math)
+    }
+}
 
 /// The part of a row that is open: the row itself, or one of its calls.
 pub type Part = (i64, Option<usize>);
@@ -164,6 +183,13 @@ pub struct Transcript {
     texts: HashMap<i64, (Rc<Row>, SharedString)>,
     diffs: HashMap<(i64, usize, usize), (Rc<Call>, Rc<Vec<DiffLine>>)>,
     pub(super) decisions: BTreeMap<u64, super::row::Decision>,
+    /// The sessions a prompt names, asked for with the first one.
+    pub(super) sessions: Option<(Held<Vec<SessionInfo>>, Subscription)>,
+    pub(super) on_link: OnLink,
+    /// The preferences the rows were last read with.
+    drawn: Drawn,
+    pub(super) reader: Entity<Reader>,
+    seen_words: Seen,
     pub(super) frames: super::frames::Frames,
     visible: bool,
     tick: Option<Task<()>>,
@@ -171,7 +197,8 @@ pub struct Transcript {
 }
 
 impl Transcript {
-    pub fn new(conversation: Entity<Conversation>, _: &mut Window, cx: &mut Context<Transcript>) -> Transcript {
+    pub fn new(conversation: Entity<Conversation>, window: &mut Window, cx: &mut Context<Transcript>) -> Transcript {
+        let reader = read_aloud::reader(window, cx);
         let list = ListState::new(1, ListAlignment::Top, OVERDRAW);
         list.set_follow_mode(FollowMode::Tail);
         let me = cx.weak_entity();
@@ -190,9 +217,16 @@ impl Transcript {
                 this.sync(cx);
             }),
             cx.observe(&conversation, |this, _, cx| this.sync(cx)),
-            prefs::observe(cx, |this: &mut Transcript, cx| {
-                this.sync(cx);
-                this.list.remeasure();
+            cx.observe(&reader, |this, _, cx| this.follow_voice(cx)),
+            cx.on_release({
+                let reader = reader.clone();
+                // Leaving the thread stops its voice.
+                move |this, cx| {
+                    let owner = reader.read(cx).owner.clone().filter(|owner| this.reads(owner).is_some());
+                    if let Some(owner) = owner {
+                        reader.update(cx, |reader, cx| reader.stop(Some(&owner), cx));
+                    }
+                }
             }),
         ];
         let session = conversation.read(cx).id.clone().into();
@@ -233,6 +267,11 @@ impl Transcript {
             texts: HashMap::new(),
             diffs: HashMap::new(),
             decisions: BTreeMap::new(),
+            sessions: None,
+            on_link: super::row::on_link(cx),
+            drawn: Drawn::now(cx),
+            reader,
+            seen_words: Seen::default(),
             frames: Default::default(),
             visible: true,
             tick: None,
@@ -522,6 +561,7 @@ impl Transcript {
 
     /// Reads where the list came to: how much room a held prompt needs, and whether the end is in view.
     fn settle(&mut self, cx: &mut Context<Transcript>) {
+        self.frames.settle(cx);
         let view = self.list.viewport_bounds();
         let end = self.list.bounds_for_item(self.shown.rows.len());
         let mut changed = false;
@@ -553,6 +593,14 @@ impl Transcript {
         if changed {
             cx.notify();
         }
+    }
+
+    /// Brings the shown row `ix` to the top, as a click in the small preview asks.
+    pub(super) fn scroll_to_row(&mut self, ix: usize, cx: &mut Context<Transcript>) {
+        self.let_go();
+        self.list.pause_following_tail();
+        self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: px(0.) });
+        cx.notify();
     }
 
     /// Ticks once a second while a turn runs in view, for its clock and those of its calls.
@@ -613,6 +661,70 @@ impl Transcript {
         cx.notify();
     }
 
+    // Reading aloud.
+
+    /// The row a reading's owner names here.
+    fn reads(&self, owner: &str) -> Option<i64> {
+        owner.strip_prefix(&*self.session)?.strip_prefix('-')?.parse().ok().filter(|id| *id >= 0)
+    }
+
+    /// The reader said another word: its row is drawn again, and comes into view while the view follows.
+    fn follow_voice(&mut self, cx: &mut Context<Transcript>) {
+        cx.notify();
+        let reader = self.reader.read(cx);
+        let Some(row) = reader.owner.as_ref().and_then(|owner| self.reads(owner)).filter(|_| !reader.detached) else { return };
+        if let Some(ix) = self.position(row)
+            && self.list.bounds_for_item(ix).is_none()
+        {
+            self.show_row(ix, cx);
+        }
+    }
+
+    /// The word a voice says now in the row `id`.
+    pub(super) fn spoken(&self, id: i64, cx: &mut Context<Transcript>) -> Option<Spoken> {
+        let reader = self.reader.read(cx);
+        reader.owner.as_ref().and_then(|owner| self.reads(owner)).filter(|row| *row == id)?;
+        let (me, detached) = (cx.weak_entity(), reader.detached);
+        // It is drawn already where it stands; the list moves for the next frame.
+        let shown = move |word: gpui_kit::Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+            if !detached {
+                let me = me.clone();
+                window.defer(cx, move |_, cx| drop(me.update(cx, |this, cx| this.keep_in_view(word, cx))));
+            }
+        };
+        Some(Spoken { text: reader.text.clone(), range: reader.word.clone(), seen: self.seen_words.clone(), shown: Rc::new(shown) })
+    }
+
+    fn keep_in_view(&mut self, word: gpui_kit::Bounds<Pixels>, cx: &mut Context<Transcript>) {
+        let view = self.list.viewport_bounds();
+        self.release();
+        if word.top() < view.top() + px(12.) || word.bottom() > view.bottom() - px(12.) {
+            self.list.scroll_by(word.top() - view.top() - view.size.height / 3.);
+            cx.notify();
+        }
+    }
+
+    /// The person moves the view: it no longer follows the voice.
+    fn detach(&mut self, cx: &mut Context<Transcript>) {
+        if self.reader.read(cx).owner.as_ref().is_some_and(|owner| self.reads(owner).is_some()) {
+            self.reader.update(cx, |reader, cx| reader.follow(false, cx));
+        }
+    }
+
+    /// A click on a word of the reply being read goes on from there.
+    fn read_from(&mut self, at: Point<Pixels>, cx: &mut Context<Transcript>) {
+        let Some(owner) = self.reader.read(cx).owner.clone().filter(|owner| self.reads(owner).is_some()) else { return };
+        let seen = self.seen_words.borrow();
+        let Some(texts) = seen.as_ref() else { return };
+        let text = self.reader.read(cx).text.clone();
+        let whole = texts.whole();
+        let from = texts.index_at(at).and_then(|index| super::prose::spoken_at(&whole, &text, index));
+        drop(seen);
+        if let Some(from) = from {
+            self.reader.update(cx, |reader, cx| reader.read_text(&owner, text, from, cx));
+        }
+    }
+
     // Finding.
 
     pub fn find(&mut self, window: &mut Window, cx: &mut Context<Transcript>) {
@@ -631,7 +743,7 @@ impl Transcript {
         if let Some(find) = &self.find {
             find.field.update(cx, |field, cx| {
                 field.focus(window, cx);
-                field.select_all(&field::SelectAll, window, cx);
+                field.select_all(window, cx);
             });
         }
         cx.notify();
@@ -702,11 +814,15 @@ impl Transcript {
     /// The button came up: what is selected inside one answer gets the bar of its actions.
     fn pick(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Transcript>) {
         let Some(from) = self.pressed.take() else { return };
-        let text = TextSelection::selected_text(window, cx).filter(|text| !text.trim().is_empty());
+        let text = Some(TextSelection::selected_text(window, cx)).filter(|text| !text.trim().is_empty());
         if let Some(text) = &text
             && self.host(cx).is_some_and(|host| host.copy_on_select)
         {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        }
+        let plain = event.click_count == 1 && !event.modifiers.modified();
+        if text.is_none() && plain && !window.default_prevented() {
+            self.read_from(event.position, cx);
         }
         let (Some(text), Some(start)) = (text, self.row_at(from)) else { return };
         let row = &self.shown.rows[start];
@@ -761,7 +877,7 @@ impl Transcript {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Transcript>) {
         let key = &event.keystroke;
-        if key.key == "f" && key.modifiers.secondary() && !key.modifiers.shift {
+        if key.key == "f" && key.modifiers.secondary(cx) && !key.modifiers.shift {
             cx.stop_propagation();
             return self.find(window, cx);
         }
@@ -778,6 +894,9 @@ impl Transcript {
             this.moved = true;
             cx.notify();
         };
+        if matches!(key.key.as_str(), "up" | "down" | "pageup" | "pagedown" | "home" | "end" | "space") {
+            self.detach(cx);
+        }
         match key.key.as_str() {
             "up" => step(self, -STEP, cx),
             "down" => step(self, STEP, cx),
@@ -792,7 +911,8 @@ impl Transcript {
     }
 
     /// A wheel with detents moves as many lines as the terminal's setting says; a trackpad keeps its own resolution.
-    fn wheel(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Transcript>) {
+    fn wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Transcript>) {
+        self.detach(cx);
         let Some(lines) = self.host(cx).map(|host| host.scroll_lines).filter(|lines| *lines > 0) else { return };
         let ScrollDelta::Lines(delta) = event.delta else { return };
         if delta.y == 0. || event.modifiers.control || event.modifiers.shift {
@@ -817,7 +937,7 @@ impl Transcript {
             let look = look(cx);
             let head = text(div(), 400, 14., 20.).id("command").cursor_pointer().child(format!("* {} · Only in this tab", command.command)).on_click(cx.listener(|this, _, _, cx| this.toggle(i64::MIN, None, cx)));
             let output = self.open.contains(&(i64::MIN, None)).then(|| {
-                div().id("output").mt(px(8.)).max_h(px(240.)).overflow_scroll().font(look.mono.clone()).text_size(px(12.)).line_height(px(20.)).child(super::prose::plain(command.text.clone(), None, cx))
+                div().id("output").mt(px(8.)).max_h(px(240.)).overflow_scroll().font(look.mono.clone()).text_size(px(12.)).line_height(px(20.)).child(super::prose::plain(command.text.clone()))
             });
             div().mx_auto().w_full().max_w(LANE).px(px(12.)).py(px(8.)).text_color(look.text_secondary).child(head).children(output)
         });
@@ -837,7 +957,7 @@ impl Transcript {
         let above = top > px(56.);
         let (anchor, y) = if above { (gpui_kit::Anchor::BottomCenter, top - px(8.)) } else { (gpui_kit::Anchor::TopCenter, bottom + px(8.)) };
         let (current, long) = (self.quote(cx).is_some_and(|(_, current)| current), self.too_long());
-        let reads = super::read_aloud::available(cx);
+        let reads = read_aloud::available(cx);
         let look = look(cx);
         let bar = div()
             .id("selection-actions")
@@ -869,7 +989,8 @@ impl Transcript {
             .when(reads, |bar| {
                 let read = cx.listener(|this: &mut Transcript, _, _, cx| {
                     if let Some(picked) = &this.picked {
-                        super::read_aloud::read(&format!("{}-{}", this.session, picked.id), &picked.rest, true, cx);
+                        let owner = format!("{}-{}", this.session, picked.id);
+                        this.reader.update(cx, |reader, cx| reader.read_text(&owner, picked.rest.clone().into(), 0, cx));
                     }
                 });
                 bar.child(controls::bar_button("read", "volume-2", "Read from here", "Read from here", false, cx, read))
@@ -924,6 +1045,11 @@ impl Focusable for Transcript {
 
 impl Render for Transcript {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Transcript>) -> impl IntoElement {
+        let drawn = Drawn::now(cx);
+        if drawn != std::mem::replace(&mut self.drawn, drawn) {
+            self.sync(cx);
+            self.list.remeasure();
+        }
         let me = cx.weak_entity();
         let settle = canvas(
             |_, _, _| {},
@@ -958,6 +1084,7 @@ impl Render for Transcript {
         let rail = rail::rail(self, window, cx);
         div()
             .id("thread")
+            .key_context("Thread")
             .role(Role::Log)
             .aria_label("Thread")
             .track_focus(&self.focus)
@@ -968,7 +1095,7 @@ impl Render for Transcript {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::pick))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.pressed = None))
-            .on_scroll_wheel(cx.listener(Self::wheel))
+            .on_scroll(cx.listener(Self::wheel))
             .child(list(self.list.clone(), cx.processor(Self::item)).size_full().pt(LIST_START).pb(LIST_END))
             .child(settle.absolute().size_0())
             .child(Scrollbars::new("thread-bars", &self.list, gpui_kit::base::ScrollbarAxis::Vertical, Kind::System))

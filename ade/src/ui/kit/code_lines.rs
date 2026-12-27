@@ -2,7 +2,7 @@
 //! however long the text is. A row has one side, or two that stand beside each other; on both it wraps where the web
 //! wrapped it, or runs on under the gutter, which stays at the left.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -31,6 +31,8 @@ pub struct RowLook {
     pub colors: Vec<(Range<usize>, Hsla)>,
     /// What is drawn behind a part, as a changed word is.
     pub marks: Vec<(Range<usize>, Hsla)>,
+    /// The same with square corners, over the marks: what a search found.
+    pub finds: Vec<(Range<usize>, Hsla)>,
     pub gutter: Vec<Sign>,
 }
 
@@ -74,7 +76,8 @@ pub enum Press {
 }
 
 type OnPress = Rc<dyn Fn(Press, usize, usize, &mut Window, &mut App)>;
-type Under = Box<dyn FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> AnyElement>;
+/// Where a row's text stands in the window, None while the row is out of view.
+pub type Spot = Rc<Cell<Option<Bounds<Pixels>>>>;
 
 #[derive(Clone, PartialEq)]
 pub struct Metrics {
@@ -272,12 +275,12 @@ pub struct CodeLines {
     metrics: Metrics,
     caret: Option<Hsla>,
     press: Option<OnPress>,
-    under: Option<(usize, usize, Under)>,
+    spot: Option<(usize, usize, Spot)>,
 }
 
 pub fn code_lines(id: impl Into<ElementId>, rows: Rc<dyn Rows>, metrics: Metrics) -> CodeLines {
     let range = 0..rows.count();
-    CodeLines { id: id.into(), rows, range, metrics, caret: None, press: None, under: None }
+    CodeLines { id: id.into(), rows, range, metrics, caret: None, press: None, spot: None }
 }
 
 impl CodeLines {
@@ -298,9 +301,9 @@ impl CodeLines {
         self
     }
 
-    /// A layer that stands at a row's text, built with that text's box while the row is in view.
-    pub fn under(mut self, row: usize, side: usize, build: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> AnyElement + 'static) -> CodeLines {
-        self.under = Some((row, side, Box::new(build)));
+    /// Tells `spot` where a row's text is.
+    pub fn spot(mut self, row: usize, side: usize, spot: Spot) -> CodeLines {
+        self.spot = Some((row, side, spot));
         self
     }
 }
@@ -309,7 +312,7 @@ pub struct Part {
     text: StyledText,
     bounds: Bounds<Pixels>,
     line: Range<Pixels>,
-    marks: Vec<(Bounds<Pixels>, Hsla)>,
+    marks: Vec<(Bounds<Pixels>, Hsla, Pixels)>,
     place: Option<Place>,
 }
 
@@ -330,7 +333,6 @@ pub struct Seen {
     sides: Vec<Side>,
     /// Of the whole element, and of the gutters, which take presses.
     hitboxes: Option<(Hitbox, Vec<Hitbox>)>,
-    under: Option<AnyElement>,
 }
 
 impl Element for CodeLines {
@@ -398,7 +400,6 @@ impl Element for CodeLines {
         let own = pressed.then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
         let mut gutters = Vec::new();
         let mouse = window.mouse_position();
-        let mut under = None;
         let gutter_left = |left: Pixels| if metrics.sides == 1 { left.max(mask.left()) } else { left };
         let mut sides = Vec::new();
         for row in seen.clone() {
@@ -430,7 +431,7 @@ impl Element for CodeLines {
                         true => ranges.into_iter().map(|(range, color)| (untabbed(&text[..range.start.min(text.len())]).len()..untabbed(&text[..range.end.min(text.len())]).len(), color)).collect(),
                         false => ranges,
                     };
-                    let (colors, marks) = (moved(look.colors), moved(look.marks));
+                    let (colors, marks, finds) = (moved(look.colors), moved(look.marks), moved(look.finds));
                     let mut kept = state.borrow_mut();
                     let widths = kept.widths.as_mut().expect("lay made it");
                     let ends = if metrics.wrap { wrap(&shown, laid.room(side), widths, &metrics, window) } else { vec![shown.len()] };
@@ -445,22 +446,20 @@ impl Element for CodeLines {
                         }
                         let instead = if shown.len() == raw.len() { Instead::Same } else { Instead::Tabs(raw.clone()) };
                         let whole = ends.len() == 1;
-                        parts.push(part(&shown, range, left, y, look.color, &colors, &marks, if whole { instead } else { Instead::Same }, &metrics, window, cx));
+                        parts.push(part(&shown, range, left, y, look.color, &colors, [&marks, &finds], if whole { instead } else { Instead::Same }, &metrics, window, cx));
                     }
                 }
-                if self.under.as_ref().is_some_and(|(at, on, _)| (*at, *on) == (row, side)) {
-                    let (.., build) = self.under.take().expect("it was just seen");
-                    let left = own.left() + metrics.gutter + metrics.before;
-                    let place = Bounds::from_corners(point(left, own.top()), point(own.right() - metrics.after, own.bottom()));
-                    let mut layer = build(place.intersect(&Bounds { size: size(mask.size.width, place.size.height), origin: point(mask.left(), place.top()) }), window, cx);
-                    layer.layout_as_root(AvailableSpace::min_size(), window, cx);
-                    layer.prepaint_at(place.origin, window, cx);
-                    under = Some(layer);
+                if let Some((.., spot)) = self.spot.as_ref().filter(|(at, on, _)| (*at, *on) == (row, side)) {
+                    let place = Bounds::from_corners(point(own.left() + metrics.gutter + metrics.before, own.top()), point(own.right() - metrics.after, own.bottom()));
+                    let shown = Bounds::new(point(mask.left(), place.top()), size(mask.size.width, place.size.height)).intersect(&place);
+                    spot.set(place.intersects(&mask).then_some(shown));
                 }
                 let mut addon = None;
-                if pressed && rows.text(row, side).is_some() {
+                if rows.text(row, side).is_some() {
                     let left = gutter_left(own.left());
-                    gutters.push(window.insert_hitbox(Bounds::new(point(left, own.top()), size(metrics.gutter, height)), HitboxBehavior::Normal));
+                    if pressed {
+                        gutters.push(window.insert_hitbox(Bounds::new(point(left, own.top()), size(metrics.gutter, height)), HitboxBehavior::Normal));
+                    }
                     let hovered = own.contains(&mouse) && mask.contains(&mouse);
                     addon = rows.addon(row, side, hovered, cx);
                     if let Some(addon) = &mut addon {
@@ -471,7 +470,7 @@ impl Element for CodeLines {
             }
         }
         unseen(seen.end..range.end, state);
-        Seen { sides, hitboxes: own.map(|own| (own, gutters)), under }
+        Seen { sides, hitboxes: own.map(|own| (own, gutters)) }
     }
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut Self::RequestLayoutState, seen: &mut Seen, window: &mut Window, cx: &mut App) {
@@ -494,8 +493,8 @@ impl Element for CodeLines {
             let clip = (metrics.sides > 1).then(|| ContentMask { bounds, ..Default::default() });
             window.with_content_mask(clip, |window| {
                 for part in &mut side.parts {
-                    for (bounds, color) in &part.marks {
-                        window.paint_quad(fill(*bounds, *color).corner_radii(px(2.)));
+                    for (bounds, color, radius) in &part.marks {
+                        window.paint_quad(fill(*bounds, *color).corner_radii(*radius));
                     }
                     if let Some(range) = part.place.as_ref().and_then(Place::selected) {
                         let layout = part.text.layout();
@@ -542,9 +541,6 @@ impl Element for CodeLines {
                 }
                 window.paint_quad(outline(bounds, edge, Default::default()).border_widths(px(2.)));
             }
-        }
-        if let Some(under) = &mut seen.under {
-            under.paint(window, cx);
         }
     }
 }
@@ -596,7 +592,7 @@ fn part(
     y: Pixels,
     color: Hsla,
     colors: &[(Range<usize>, Hsla)],
-    marks: &[(Range<usize>, Hsla)],
+    [marks, finds]: [&[(Range<usize>, Hsla)]; 2],
     mut instead: Instead,
     metrics: &Metrics,
     window: &mut Window,
@@ -629,7 +625,8 @@ fn part(
     });
     let layout = element.layout().clone();
     let x = |index| layout.position_for_index(index).map_or(left, |at| at.x);
-    let marks = within(marks).into_iter().map(|(own, color)| (Bounds::from_corners(point(x(own.start), y + px(2.)), point(x(own.end), y + metrics.line - px(2.))), color)).collect();
+    let place = |own: Range<usize>| Bounds::from_corners(point(x(own.start), y + px(2.)), point(x(own.end), y + metrics.line - px(2.)));
+    let marks = within(marks).into_iter().map(|(own, color)| (place(own), color, px(2.))).chain(within(finds).into_iter().map(|(own, color)| (place(own), color, px(0.)))).collect();
     let line = Bounds::new(point(left, y), size(bounds.size.width, metrics.line));
     let place = selectable::add(text, layout, line, instead);
     Part { text: element, bounds, line: y..y + metrics.line, marks, place }

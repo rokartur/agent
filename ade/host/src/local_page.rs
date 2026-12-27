@@ -12,6 +12,7 @@ use serde::Serialize;
 use crate::shell::{State, Url, Window};
 
 pub use app_document::{McpAppCsp, content_policy};
+pub use server::random_id;
 use server::{Content, Route, Server};
 
 /// T3 Code's limit on an app's document.
@@ -133,7 +134,16 @@ pub async fn mcp_app_document(webview: Window, pages: State<'_, LocalPages>, htm
     Ok(McpAppDocument { url: format!("http://127.0.0.1:{}/{id}", server.port()) })
 }
 
-/// Stops serving a document `mcp_app_document` gave the window.
+/// Serves Agent's own page around such a document: it runs only what is in it and frames only what this server serves.
+pub async fn mcp_app_page(webview: Window, pages: State<'_, LocalPages>, html: String) -> Result<McpAppDocument, String> {
+    let window = own_window(&webview)?;
+    let server = pages.server()?;
+    let policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'".to_string();
+    let id = server.add(Route { content: Content::Page { body: Arc::from(html.into_bytes()), policy }, window, tab: None })?;
+    Ok(McpAppDocument { url: format!("http://127.0.0.1:{}/{id}", server.port()) })
+}
+
+/// Stops serving a document `mcp_app_document` or `mcp_app_page` gave the window.
 pub async fn mcp_app_release(webview: Window, pages: State<'_, LocalPages>, url: String) -> Result<(), String> {
     let window = own_window(&webview)?;
     let Some(server) = pages.running() else { return Ok(()) };

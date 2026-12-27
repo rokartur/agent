@@ -47,7 +47,7 @@ pub fn markdown(id: impl Into<ElementId>, text: SharedString, streaming: bool, o
     Markdown::new(id, text)
         .transcript(preferences.word_wrap, preferences.math)
         .streaming(streaming)
-        .on_link(move |target, event, window, cx| on_link(&target.href, event.modifiers().secondary(), window, cx))
+        .on_link(move |target, event, window, cx| on_link(&target.href, event.modifiers().secondary(cx), window, cx))
         // The web's page has no pictures from the net either: an address in a reply must not tell its server who reads it.
         .images(Rc::new(|src| src.starts_with("data:").then(|| image_source(src)).flatten()))
         .fences(Rc::new(move |fence, window, cx| super::fences::draw(fence, streaming, window, cx)))
@@ -164,14 +164,6 @@ impl Words {
     }
 }
 
-impl IntoElement for Words {
-    type Element = Words;
-
-    fn into_element(self) -> Words {
-        self
-    }
-}
-
 impl Element for Words {
     type RequestLayoutState = ();
     type PrepaintState = Option<Place>;
@@ -198,7 +190,7 @@ impl Element for Words {
         let mut element = match self.links.take().filter(|_| !links.is_empty()) {
             Some((id, on_link)) => {
                 let (ranges, urls): (Vec<_>, Vec<_>) = links.into_iter().unzip();
-                InteractiveText::new(id, text).on_click(ranges, move |ix, window, cx| on_link(&urls[ix], window.modifiers().secondary(), window, cx)).into_any_element()
+                InteractiveText::new(id, text).on_click(ranges, move |ix, window, cx| on_link(&urls[ix], window.modifiers().secondary(cx), window, cx)).into_any_element()
             }
             None => text.into_any_element(),
         };

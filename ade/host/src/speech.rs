@@ -40,6 +40,7 @@ pub mod speaker;
 pub mod transcriber;
 pub mod voices;
 mod whisper;
+pub use keys::KeySource;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};

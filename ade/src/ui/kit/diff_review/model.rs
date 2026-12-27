@@ -359,18 +359,15 @@ fn joined(ranges: Ranges, text: &str) -> Ranges {
     joined
 }
 
-/// Each row's changed words, by its place.
-pub fn words(rows: &[Row]) -> HashMap<usize, Ranges> {
-    let mut marks = HashMap::new();
-    for (removed, added) in runs(rows) {
-        for (old, new) in removed.zip(added) {
-            if let Some((before, after)) = changed_words(&rows[old].text, &rows[new].text) {
-                marks.insert(old, before);
-                marks.insert(new, after);
-            }
-        }
-    }
-    marks
+/// The rows that say the same line before and after, each by the other's place.
+pub fn partners(rows: &[Row]) -> HashMap<usize, usize> {
+    runs(rows).flat_map(|(removed, added)| removed.zip(added)).flat_map(|(old, new)| [(old, new), (new, old)]).collect()
+}
+
+/// The words of a row that its partner does not have.
+pub fn words(rows: &[Row], row: usize, partner: usize) -> Ranges {
+    let (old, new) = (row.min(partner), row.max(partner));
+    changed_words(&rows[old].text, &rows[new].text).map(|(before, after)| if row == old { before } else { after }).unwrap_or_default()
 }
 
 /// The rows side by side, by their places.
@@ -537,13 +534,15 @@ fn normalize(file: &DiffFile, id: String) -> File {
     }
 }
 
-pub fn files(input: &[DiffFile]) -> Vec<Rc<File>> {
+/// The files as they are shown; `kept` gives the one it was before where nothing in it changed.
+pub fn files(input: &[DiffFile], mut kept: impl FnMut(&str, &DiffFile) -> Option<Rc<File>>) -> Vec<Rc<File>> {
     let mut counts = HashMap::new();
     input
         .iter()
         .map(|file| {
             let count = counts.entry(&file.path).and_modify(|count| *count += 1).or_insert(1);
-            Rc::new(normalize(file, if *count == 1 { file.path.clone() } else { format!("{}#{count}", file.path) }))
+            let id = if *count == 1 { file.path.clone() } else { format!("{}#{count}", file.path) };
+            kept(&id, file).unwrap_or_else(|| Rc::new(normalize(file, id)))
         })
         .collect()
 }
@@ -633,15 +632,16 @@ pub fn is_test_file(path: &str) -> bool {
 pub fn relocate(comments: &[DiffComment], files: &[Rc<File>]) -> Vec<DiffComment> {
     let moved = |comment: &DiffComment| {
         let file = files.iter().find(|file| *file.path == comment.target.path)?;
-        let wanted: Vec<&str> = comment.target.excerpt.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+        let unsigned = |line: &'_ str| line.strip_prefix(['+', '-', ' ']).unwrap_or(line).to_owned();
+        let wanted: Vec<String> = comment.target.excerpt.lines().map(unsigned).map(|line| line.trim().to_owned()).filter(|line| !line.is_empty()).collect();
         let line = |row: &Row| if comment.target.side == Side::Old { row.old } else { row.new };
         let lines: Vec<(usize, &str)> = file.hunks.iter().flat_map(|hunk| hunk.rows.iter()).filter_map(|row| Some((line(row)?, row.text.trim()))).collect();
         let Lines { start, end } = comment.target.lines;
         let here = lines.iter().filter(|(line, _)| (start..=end).contains(line)).map(|(_, text)| *text);
-        if wanted.is_empty() || here.take(wanted.len()).eq(wanted.iter().copied()) {
+        if wanted.is_empty() || here.take(wanted.len()).eq(wanted.iter().map(String::as_str)) {
             return None;
         }
-        let found = lines.windows(wanted.len()).filter(|window| window.iter().map(|(_, text)| *text).eq(wanted.iter().copied()));
+        let found = lines.windows(wanted.len()).filter(|window| window.iter().map(|(_, text)| *text).eq(wanted.iter().map(String::as_str)));
         let found = found.min_by_key(|window| window[0].0.abs_diff(start))?;
         let lines = Lines { start: found[0].0, end: found[found.len() - 1].0 };
         Some(DiffComment { target: Target { lines, ..comment.target.clone() }, ..comment.clone() })
@@ -857,6 +857,10 @@ pub fn plural(count: usize, word: &str) -> String {
 mod tests {
     use super::*;
 
+    fn files(input: &[DiffFile]) -> Vec<Rc<File>> {
+        super::files(input, |_, _| None)
+    }
+
     fn one(patch: &str) -> Rc<File> {
         files(&[DiffFile { path: "a.rs".into(), patch: Some(patch.into()), ..Default::default() }]).remove(0)
     }
@@ -909,9 +913,9 @@ mod tests {
     #[test]
     fn the_words_that_differ_are_marked_and_a_rewritten_line_is_not() {
         let hunk = &one("@@ -1,2 +1,2 @@\n-let total = count + 1;\n+let total = count + 20;\n-a b c\n+something else entirely").hunks[0];
-        let marks = words(&hunk.rows);
-        assert_eq!((marks[&0].as_slice(), marks[&1].as_slice()), (&[20..21][..], &[20..22][..]));
-        assert_eq!(marks.len(), 2);
+        let partners = partners(&hunk.rows);
+        let marks = |row: usize| words(&hunk.rows, row, partners[&row]);
+        assert_eq!([marks(0), marks(1), marks(2), marks(3)], [vec![20..21], vec![20..22], vec![], vec![]]);
     }
 
     #[test]
@@ -950,7 +954,7 @@ mod tests {
     fn a_comment_follows_its_lines_into_a_fresh_diff() {
         let comment = |start, end| DiffComment {
             id: "c".into(),
-            target: Target { path: "a.rs".into(), side: Side::New, start_side: Side::New, lines: Lines { start, end }, excerpt: "b\nc".into() },
+            target: Target { path: "a.rs".into(), side: Side::New, start_side: Side::New, lines: Lines { start, end }, excerpt: " b\n+c".into() },
             text: String::new(),
             created_at: 0,
             author: Author { name: "You".into(), image: None },
