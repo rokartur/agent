@@ -655,6 +655,7 @@ impl Render for Settings {
         let (busy, high) = (self.busy(cx), window.viewport_size().height);
         let column = div()
             .id("settings")
+            .data("aria-busy", busy)
             .track_focus(&self.body)
             .key_context(GROUPS)
             .flex()

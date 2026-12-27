@@ -645,7 +645,7 @@ impl UsagePage {
                     .flex_col()
                     .gap(px(4.))
                     .child(small(title, cx))
-                    .child(text(div(), 400, 30., 36.).id("big").aria_label(format!("{name} {big}")).font_features(tabular()).child(Label::new(big).tracking(-0.025)))
+                    .child(text(div(), 400, 30., 36.).id("big").role(Role::Paragraph).aria_label(format!("{name} {big}")).font_features(tabular()).child(Label::new(big).tracking(-0.025)))
                     .child(small(under, cx)),
             )
             .children(missing)

@@ -1,5 +1,7 @@
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { png } from "./media-fixtures";
+import { copy } from "./paste";
 import { chat, dialog, input, openSource, prompts, replies, submit } from "./serve-command-fixture";
 import { expect, test } from "./serve-fixture";
 
@@ -122,16 +124,8 @@ test("DYN-01: an empty message is ignored and a pasted image travels with a slas
   const { page } = await openSource(shared);
   const draft = input(page);
   await submit(page, "   ");
-  await draft.evaluate(async (node) => {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 3;
-    const blob = await new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob((data) => (data ? resolve(data) : reject())),
-    );
-    const files = new DataTransfer();
-    files.items.add(new File([blob], "orchard.png", { type: "image/png" }));
-    node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: files, bubbles: true, cancelable: true }));
-  });
+  await copy(page, "orchard.png", png(3, 3, [0, 0, 0]), "image");
+  await draft.press("ControlOrMeta+v");
   await expect(chat(page).locator('[data-slot="attachment"][data-state="done"]')).toHaveCount(1);
   shared.model.replies.push({ text: "A small picture." });
   const path = "/Users/me/a.rs why";
