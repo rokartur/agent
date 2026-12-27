@@ -5,6 +5,7 @@ mod alert;
 mod annotate;
 mod automations;
 mod badge;
+mod bots;
 mod button;
 mod checkbox;
 mod client_access;
@@ -58,6 +59,17 @@ const PAGES: &[(&str, Page)] = &[
     ("alert", alert::page),
     ("annotate", annotate::page),
     ("badge", badge::page),
+    ("bots_bot", bots::bot),
+    ("bots_calendar", bots::calendar),
+    ("bots_faces", bots::faces),
+    ("bots_form", bots::form),
+    ("bots_import", bots::import),
+    ("bots_inbox", bots::inbox),
+    ("bots_memory", bots::memory),
+    ("bots_new", bots::new),
+    ("bots_room", bots::room),
+    ("bots_rows", bots::rows),
+    ("bots_work", bots::work),
     ("button", button::page),
     ("checkbox", checkbox::page),
     ("client_access", client_access::page),

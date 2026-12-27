@@ -317,6 +317,8 @@ function compound(text: string): Simple {
         )
       )
         continue;
+      // A drawing has no role: it says what it is with `.data("tag", "svg")`.
+      else if (tag === "svg") tests.push((node) => node.raw.data?.tag === tag);
       else {
         const roles = TAGS[tag] ?? (NAMED.includes(tag) ? [] : null);
         if (!roles) throw new Unsupported(`the app has no <${tag}> (${text})`);
