@@ -243,6 +243,7 @@ impl RenderOnce for RequestCard {
             .id(id)
             .role(Role::Group)
             .aria_label(title)
+            .data("feedback-request", &request.id)
             .flex()
             .min_w_0()
             .flex_col()
@@ -271,7 +272,7 @@ fn settled(id: ElementId, title: SharedString, request: &FeedbackRequest, displa
         let actions = (display == FeedbackDisplay::Saved).then(|| saved_actions(&id, &request.preview, window, cx));
         div().flex().min_w_0().flex_col().gap(px(8.)).pt(px(8.)).pb(px(4.)).pl(px(20.)).child(preview(&id, &request.preview, window, cx)).children(actions)
     });
-    div().id(id).min_w_0().child(line).children(report)
+    div().id(id).data("feedback-request", &request.id).min_w_0().child(line).children(report)
 }
 
 fn saved_actions(id: &ElementId, preview: &FeedbackPreview, window: &mut Window, cx: &mut App) -> AnyElement {

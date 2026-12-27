@@ -301,7 +301,8 @@ esac`,
 
 /** A command on a tailnet of the scene: `tailscale` is a script of its home, so no real computer is asked or shown. */
 const tailnet = (id: string): Scene => {
-  const scene = command(id);
+  // The computers of the tailnet are asked one after another.
+  const scene = command(id, { web: (page) => page.waitForTimeout(3_000), gpui: ["wait 3000"] });
   return {
     ...scene,
     seed: (home) => {

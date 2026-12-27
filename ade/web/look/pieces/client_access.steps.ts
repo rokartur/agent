@@ -3,7 +3,14 @@ import type { Steps } from "../steps";
 export default {
   size: [768, 1200],
   then: {
-    link: { web: (page) => page.getByRole("button", { name: "Create link" }).click(), gpui: ['click label:"Create link"'] },
+    link: {
+      // A popup opened without its button leaves the web's `autoFocus` without effect: the field is given the focus that asks for.
+      web: async (page) => {
+        await page.getByRole("button", { name: "Create link" }).click();
+        await page.getByRole("textbox", { name: "Client label (optional)" }).focus();
+      },
+      gpui: ['click label:"Create link"'],
+    },
     off: {
       web: async (page) => {
         await page.keyboard.press("Escape");

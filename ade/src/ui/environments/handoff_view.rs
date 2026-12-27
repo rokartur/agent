@@ -64,14 +64,15 @@ pub struct Handoff {
 pub fn open(session: SessionInfo, defer: Option<Defer>, closed: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
     let scratch = is_scratch(&session.project);
     let view = cx.new(|cx| Handoff::new(session, false, Surface::Dialog, defer, window, cx));
-    let (inside, asked) = (view.clone(), view.clone());
+    let (inside, asked, sized) = (view.clone(), view.clone(), view.clone());
     let content = move |dialog: &Handle, _: &mut Window, cx: &mut App| {
         let known = inside.read(cx).flow.is_some();
         let header = Header::new(dialog).title(TITLE);
         div().child(if known { header.description(description(scratch)) } else { header }).child(body().child(inside.clone()))
     };
     let dialog = Dialog::new(content)
-        .w(px(512.))
+        // Small while it asks the session whether it can move at all.
+        .widths(move |cx| px(if sized.read(cx).flow.is_some() { 512. } else { 440. }))
         .name(TITLE)
         .on_ask(move |_, window, cx| asked.update(cx, |view, cx| view.may_close(window, cx)))
         .on_close(closed)

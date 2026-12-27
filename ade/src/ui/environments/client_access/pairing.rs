@@ -61,18 +61,18 @@ pub fn show(ticket: PairingTicket, window: &mut Window, cx: &mut App) {
 
 fn open(purpose: Purpose, asked: PairReview, ticket: Option<PairingTicket>, closed: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
     let pairing = cx.new(|cx| Pairing::new(purpose, asked, ticket, window, cx));
-    let (inside, busy) = (pairing.clone(), pairing.clone());
+    let (inside, busy, named) = (pairing.clone(), pairing.clone(), pairing.clone());
     let content = move |dialog: &Handle, _: &mut Window, cx: &mut App| {
-        let shows_ticket = inside.read(cx).ticket.is_some();
-        let header = Header::new(dialog);
-        let header = if shows_ticket {
-            header.title("Pair a device")
+        let made = inside.read(cx).ticket.is_some();
+        let header = Header::new(dialog).title(purpose.title(made));
+        let header = if made {
+            header
         } else {
-            header.title(purpose.title()).description("Generate a one-time link that another device can use to pair with this computer as an authorized client.")
+            header.description("Generate a one-time link that another device can use to pair with this computer as an authorized client.")
         };
         div().child(header).child(body().child(inside.clone()))
     };
-    let dialog = wide(Dialog::new(content), 32., window).name(purpose.title()).on_ask(move |_, _, cx| !busy.read(cx).busy).on_close(closed);
+    let dialog = wide(Dialog::new(content), 32., window).names(move |cx| purpose.title(named.read(cx).ticket.is_some()).into()).on_ask(move |_, _, cx| !busy.read(cx).busy).on_close(closed);
     let (first, form) = (pairing.read(cx).label.clone(), pairing.read(cx).ticket.is_none());
     let dialog = dialog.open(window, cx);
     pairing.update(cx, |pairing, _| pairing.dialog = Some(dialog));
@@ -82,8 +82,10 @@ fn open(purpose: Purpose, asked: PairReview, ticket: Option<PairingTicket>, clos
 }
 
 impl Purpose {
-    fn title(self) -> &'static str {
+    /// The dialog's title, before the code is `made` and after.
+    fn title(self, made: bool) -> &'static str {
         match self {
+            _ if made => "Pair a device",
             Purpose::Device => "Create pairing link",
             Purpose::Terminal => "Create terminal link",
             Purpose::Review => "Review pairing request",
