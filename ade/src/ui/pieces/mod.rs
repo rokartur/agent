@@ -16,6 +16,8 @@ mod empty_state;
 mod hover_card;
 mod input;
 mod kbd;
+mod keys_settings;
+mod keys_sheet;
 mod markdown;
 mod menu;
 mod popover;
@@ -58,6 +60,8 @@ const PAGES: &[(&str, Page)] = &[
     ("hover_card", hover_card::page),
     ("input", input::page),
     ("kbd", kbd::page),
+    ("keys_settings", keys_settings::page),
+    ("keys_sheet", keys_sheet::page),
     ("markdown", markdown::page),
     ("markdown_blocks", markdown::blocks),
     ("markdown_kit", markdown::kit),

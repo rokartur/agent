@@ -597,6 +597,7 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
     let mut surface = text(popup(cx), 400, 14., 20.)
         .id(("menu", depth))
         .role(Role::Menu)
+        .key_context("Menu")
         .flex()
         .flex_col()
         .min_w(width)

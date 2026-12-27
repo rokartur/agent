@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use ade_core::store::Store;
 use ade_host::keybindings::{KeyFile, keybinding_file, open_keybinding_file, write_keybinding_file};
 use ade_host::shell::AppHandle;
-use gpui_kit::{App, Task};
+use gpui_kit::{App, SharedString, Task};
 
 use super::rules::{Context, Edit, Issue, KeyState, document_text};
 use crate::{host, query};
@@ -24,6 +24,11 @@ fn read(app: &AppHandle) -> KeyFile {
 pub fn held(cx: &mut App) -> query::Held<KeyFile> {
     query::refresh_on("keybindings-changed", KEY, cx);
     query::blocking(KEY, |app| Ok(read(&app)), cx)
+}
+
+/// Where the file is, once it was read.
+pub fn path(cx: &mut App) -> Option<SharedString> {
+    held(cx).data(cx).map(|file| file.path.clone().into())
 }
 
 /// Reads the file again, for a change made while the host could not watch it.
@@ -71,6 +76,11 @@ pub fn edit(edit: impl Fn(&KeyState) -> Edit + Send + 'static, context: &'static
 /// Opens keybindings.json in the editor the system has for it, writing an empty object first where there is none.
 pub fn open(cx: &App) -> Task<Result<(), String>> {
     host::blocking(|app| open_keybinding_file(app.state::<Mutex<Store>>()), cx)
+}
+
+#[cfg(feature = "driver")]
+pub fn pretend(path: &str, text: &str, cx: &mut App) {
+    query::set(KEY, KeyFile { path: path.into(), text: Some(text.into()), error: None }, cx);
 }
 
 /// The problem to warn of now, given the one already warned of: once per distinct problem, so a reload of the same file
