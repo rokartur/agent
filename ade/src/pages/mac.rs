@@ -87,6 +87,9 @@ pub fn engine(view: &wry::WebView, allows: Allows, heard: Listener, cx: AsyncApp
 }
 
 pub fn forget(profile: &std::path::Path) {
+    // The store's class sets WebKit up only with a store of its own, and the app forgets as it starts, before any page.
+    // SAFETY: on the main thread.
+    drop(unsafe { WKWebsiteDataStore::nonPersistentDataStore(main_thread()) });
     let done = RcBlock::new(|error: *mut NSError| {
         // SAFETY: WebKit passes an error or null.
         if let Some(error) = unsafe { error.as_ref() } {

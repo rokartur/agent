@@ -380,7 +380,7 @@ export const SCENES: Record<string, Scene> = {
   bar_nothing: { ...at("click 166 26", "wait 400", "type nothing like it", "wait 800"), seed: bar(), area: BAR },
   bar_filters: { ...clicked(bar(), ["Filters"]), area: BAR },
   bar_archived: { ...clicked(bar(), ["Show archived"]), area: BAR },
-  bar_narrow: { ...clicked(bar(), ["Toggle main sidebar"]), size: [640, 700] },
+  bar_narrow: { ...at("click 104 26", "wait 500"), seed: bar(), size: [640, 700] },
   bar_cli: command("ade::OpenCliSession"),
   bar_import: clicked(bar(), ["Import Claude Code or Codex history"], "wait 1500"),
   ...FILES,

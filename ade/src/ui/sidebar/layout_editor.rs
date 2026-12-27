@@ -194,6 +194,12 @@ impl Render for LayoutEditor {
             .child(tr("Thread row layout", cx))
             .children(ring);
         let error = self.error.clone().map(|error| div().id("row-layout-error").role(Role::Alert).child(error));
-        text(div(), 400, 16., 24.).id("sidebar-row-layout").data("tag", "details").text_color(look(cx).foreground).child(summary).when(self.open, |editor| editor.child(self.fields(&layout, cx))).children(error)
+        text(div(), 400, 16., 24.)
+            .id("sidebar-row-layout")
+            .data("tag", "details")
+            .text_color(look(cx).foreground)
+            .child(summary)
+            .when(self.open, |editor| editor.child(self.fields(&layout, cx)))
+            .children(error)
     }
 }

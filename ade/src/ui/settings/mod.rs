@@ -473,7 +473,7 @@ impl SettingsPage {
             .text_color(muted)
             .child(div().flex_none().child(tr("Settings", cx)))
             .child(nav::chevron(cx))
-            .child(div().id("settings-breadcrumb-current").min_w_0().truncate().text_color(strong).child(tr(&section.title, cx)));
+            .child(div().id("settings-breadcrumb-current").data("aria-current", "page").min_w_0().truncate().text_color(strong).child(tr(&section.title, cx)));
         div()
             .flex()
             .h(px(48.))

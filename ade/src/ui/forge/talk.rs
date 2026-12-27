@@ -19,8 +19,16 @@ use crate::ui::kit::select::Choice;
 use crate::ui::kit::textarea::Textarea;
 
 /// What the host takes, how it reads here, and its name in GitHub's answers.
-const REACTIONS: [(&str, &str, &str); 8] =
-    [("+1", "+1", "THUMBS_UP"), ("-1", "-1", "THUMBS_DOWN"), ("laugh", "Laugh", "LAUGH"), ("hooray", "Hooray", "HOORAY"), ("confused", "Confused", "CONFUSED"), ("heart", "Heart", "HEART"), ("rocket", "Rocket", "ROCKET"), ("eyes", "Eyes", "EYES")];
+const REACTIONS: [(&str, &str, &str); 8] = [
+    ("+1", "+1", "THUMBS_UP"),
+    ("-1", "-1", "THUMBS_DOWN"),
+    ("laugh", "Laugh", "LAUGH"),
+    ("hooray", "Hooray", "HOORAY"),
+    ("confused", "Confused", "CONFUSED"),
+    ("heart", "Heart", "HEART"),
+    ("rocket", "Rocket", "ROCKET"),
+    ("eyes", "Eyes", "EYES"),
+];
 
 struct Given {
     content: &'static str,
@@ -82,7 +90,9 @@ impl Detail {
             .gap(px(8.))
             .text_color(look(cx).text_secondary)
             .child(div().flex_1().child(tr("Comments and reviews here are written on the host.", cx)))
-            .when(is_web(&url), |row| row.child(Button::new("host").variant(Variant::Secondary).label(tr("Comment on the host", cx)).on_click(move |_, window, cx| data::open_link(&session, &url, window, cx))))
+            .when(is_web(&url), |row| {
+                row.child(Button::new("host").variant(Variant::Secondary).label(tr("Comment on the host", cx)).on_click(move |_, window, cx| data::open_link(&session, &url, window, cx)))
+            })
             .into_any_element()
     }
 
@@ -92,7 +102,16 @@ impl Detail {
         for (at, comment) in list(&shown.item, "comments").iter().enumerate() {
             let said = sm(div()).child(text(comment, "body").to_string());
             let parts = self.comment(("comment", at).into(), comment, false, said.into_any_element(), shown, window, cx);
-            rows.push(boxed(cx).id(("comment", at)).role(Role::ListItem).flex().flex_col().gap(px(4.)).child(xs(div()).text_color(secondary).child(text(&comment["author"], "login").to_string())).children(parts));
+            rows.push(
+                boxed(cx)
+                    .id(("comment", at))
+                    .role(Role::ListItem)
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(xs(div()).text_color(secondary).child(text(&comment["author"], "login").to_string()))
+                    .children(parts),
+            );
         }
         div().id("comments").role(Role::List).aria_label(tr("Comments", cx)).flex().flex_col().gap(px(8.)).children(rows).into_any_element()
     }
@@ -109,7 +128,9 @@ impl Detail {
         let reacts = can(shown, "reactions");
         let react = |button: Button, content: &'static str, remove: bool, cx: &mut Context<Detail>| {
             let id = id.clone();
-            button.size_of(Size::Sm).disabled(idle).on_click(cx.listener(move |detail: &mut Detail, _: &gpui_kit::ClickEvent, window, cx| detail.act(ForgeAction::React { comment: id.clone(), content: content.into(), remove }, window, cx)))
+            button.size_of(Size::Sm).disabled(idle).on_click(
+                cx.listener(move |detail: &mut Detail, _: &gpui_kit::ClickEvent, window, cx| detail.act(ForgeAction::React { comment: id.clone(), content: content.into(), remove }, window, cx)),
+            )
         };
         let mut row = xs(div()).id(key).flex().flex_wrap().items_center().gap(px(8.)).text_color(look(cx).text_secondary);
         for each in &given {
@@ -147,7 +168,9 @@ impl Detail {
             }
         } else if is_web(&url) {
             let session = self.session.clone();
-            row = row.child(Button::new("edit-on-host").variant(Variant::Ghost).size_of(Size::Sm).label(tr("Edit on the host", cx)).on_click(move |_, window, cx| data::open_link(&session, &url, window, cx)));
+            row = row.child(
+                Button::new("edit-on-host").variant(Variant::Ghost).size_of(Size::Sm).label(tr("Edit on the host", cx)).on_click(move |_, window, cx| data::open_link(&session, &url, window, cx)),
+            );
         }
         vec![said, row.into_any_element()]
     }
@@ -188,7 +211,9 @@ impl Detail {
             let place = thread["line"].as_u64().filter(|line| *line > 0).map_or_else(|| path.clone(), |line| format!("{path}:{line}"));
             let end = if can(shown, "resolve") {
                 let thread = id.clone();
-                let press = cx.listener(move |detail, _, window, cx| detail.act(if resolved { ForgeAction::Unresolve { thread: thread.clone() } } else { ForgeAction::Resolve { thread: thread.clone() } }, window, cx));
+                let press = cx.listener(move |detail, _, window, cx| {
+                    detail.act(if resolved { ForgeAction::Unresolve { thread: thread.clone() } } else { ForgeAction::Resolve { thread: thread.clone() } }, window, cx)
+                });
                 Some(Button::new("resolve").variant(Variant::Ghost).size_of(Size::Sm).label(tr(if resolved { "Unresolve" } else { "Resolve" }, cx)).disabled(busy).on_click(press).into_any_element())
             } else {
                 resolved.then(|| Badge::new("resolved", tr("Resolved", cx)).into_any_element())
@@ -275,7 +300,8 @@ mod tests {
 
     #[test]
     fn an_event_says_who_did_what() {
-        let event = |kind: &str, author: &str, state: &str, text: &str| ForgeEvent { kind: kind.into(), author: author.into(), state: state.into(), text: text.into(), at: String::new(), id: String::new() };
+        let event =
+            |kind: &str, author: &str, state: &str, text: &str| ForgeEvent { kind: kind.into(), author: author.into(), state: state.into(), text: text.into(), at: String::new(), id: String::new() };
         assert_eq!(event_line(&event("review", "ada", "CHANGES_REQUESTED", "Fix it")), "ada reviewed (changes requested): Fix it");
         assert_eq!(event_line(&event("merged", "", "", "")), "Merged");
         assert_eq!(event_line(&event("labeled", "ada", "", "")), "ada labeled");

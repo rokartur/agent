@@ -516,7 +516,7 @@ impl Picker {
             .child(div().font_family(family.clone()).child(trust.server.clone()))
             .when(trust.plain_http, |body| body.child(div().child("Plain HTTP can expose your code and hot reload traffic to others on this network. Use Tailscale on shared networks.")))
             .child(div().child("Compare this fingerprint with the one printed in the server terminal. Only continue if they match and you trust the network."))
-            .child(div().id("fingerprint").data("tag", "code").aria_label("Fingerprint").font_family(family).child(trust.fingerprint.clone()))
+            .child(div().id("fingerprint").data("tag", "code").role(Role::Code).aria_label("Fingerprint").font_family(family).child(trust.fingerprint.clone()))
             .children(self.error.clone().map(|error| div().id("trust-error").role(Role::Alert).text_color(danger).child(error)))
             .child(div().flex().justify_end().gap(px(8.)).child(cancel).child(take))
             .into_any_element()

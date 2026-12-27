@@ -26,5 +26,7 @@ export default {
       },
       gpui: ["key r", "drag 460 350 to 520 410"],
     },
+    // The ring of the dialog itself, after a key.
+    erase: { web: (page) => page.keyboard.press("e"), gpui: ["key e"] },
   },
 } satisfies Steps;

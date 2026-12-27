@@ -14,6 +14,7 @@ use super::shown::{is_shell_result, truncation};
 use super::transcript::{Act, Transcript};
 use crate::look::{fade, look, mono_family, radius, text};
 use crate::ui::icons::icon;
+use crate::ui::kit::sideways::Sideways;
 use crate::ui::nav::DiffRequest;
 
 /// The last lines of an output a call shows.
@@ -159,7 +160,7 @@ pub fn diff_preview(id: impl Into<ElementId>, path: Option<&str>, lines: &[DiffL
         text(plain_button("more", label.clone()), 400, 12., 16.).self_start().px(px(8.)).py(px(2.)).font(look.sans.clone()).text_color(look.text_secondary).hover(move |button| button.text_color(foreground)).child(label).on_click(more)
     });
     // The lines are as wide as the widest, so that a colour goes on past the edge as the view moves over.
-    let body = div().id("lines").overflow_x_scroll().child(div().flex().flex_col().min_w_full().flex_none().children(rows));
+    let body = Sideways(div().id("lines").flex().overflow_x_scroll().child(div().flex().flex_col().min_w_full().flex_none().children(rows)));
     text(div(), 400, 12., 16.).id(id).flex().flex_col().min_w_0().overflow_hidden().rounded(radius::MD).bg(look.surface_muted).font_family(mono_family(cx)).child(head).child(body).children(more).into_any_element()
 }
 

@@ -166,3 +166,27 @@ fn the_message_field_closes_the_dialog_without_being_told_so(cx: &mut TestAppCon
     cx.run_until_parked();
     assert!(ran.borrow().is_empty() && !cx.update(|_, cx| replies.read(cx).is_open()));
 }
+
+#[gpui_kit::test]
+fn the_output_of_a_terminal_has_the_keys_once_it_shows(cx: &mut TestAppContext) {
+    let (replies, ran, cx) = stage(cx);
+    let tasks = json!({
+        "text": "",
+        "tasks": [{"id": "bt-1", "kind": "shell", "status": "running", "summary": "Report"}],
+        "choices": [{"label": "View", "command": "/tasks show shell bt-1"}, {"label": "Stop", "command": "/tasks stop shell bt-1"}],
+    });
+    show(&replies, "/tasks", tasks, cx);
+    press("enter", cx);
+    assert_eq!(ran.take(), ["/tasks show shell bt-1"]);
+    let waits = |waits, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| replies.update(cx, |replies, cx| replies.wait(waits, "", cx)));
+        cx.run_until_parked();
+    };
+    waits(true, cx);
+    // The answer comes before its command has ended.
+    let panel = Panel::new("/tasks show shell bt-1", Rc::new(serde_json::from_value(json!({"text": "one", "choices": [{"label": "Back", "command": "/tasks"}]})).unwrap()));
+    cx.update(|window, cx| replies.update(cx, |replies, cx| replies.show(Some(panel), window, cx)));
+    waits(false, cx);
+    press("x", cx);
+    assert_eq!(ran.take(), ["/tasks stop shell bt-1"]);
+}

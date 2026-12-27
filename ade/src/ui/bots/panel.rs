@@ -388,7 +388,7 @@ fn bot_row(id: SharedString, bot: &Bot, view: &Rc<View>, open: Option<&str>, foc
         .child(marked(part(&id.clone().into(), "figure"), bot, 22., status, Beside::Row, false, window, cx))
         .child(div().flex().flex_col().min_w_0().flex_1().child(top).child(text(div(), 400, 12., 16.).truncate().text_color(line_color(line.tone, cx)).child(SharedString::from(line.text))));
     let row = takes_threads(stands_for(row, bot, view), bot, view);
-    with_card(SharedString::from(format!("hover-{id}")), &bot.id, view, focused, row, window, cx).h_full().into_any_element()
+    with_card(SharedString::from(format!("hover-{id}")), &bot.id, view, focused, &[focus], row, window, cx).h_full().into_any_element()
 }
 
 // ---- The panel ------------------------------------------------------------------------------------------------------
@@ -1170,7 +1170,7 @@ impl Panel {
             .child(chevron(part(&key.into(), "chevron"), unfolded, 12., window, cx));
         let face = div().id(group.clone()).group(group).relative().h(px(80.)).child(tile).child(count);
         let face = takes_threads(face, bot, view);
-        with_card(SharedString::from(format!("card-{}", bot.id)), &bot.id, view, focused, face, window, cx).flex_1().flex_basis(px(0.)).min_w_0().h_full().into_any_element()
+        with_card(SharedString::from(format!("card-{}", bot.id)), &bot.id, view, focused, &[&focus, &count_focus], face, window, cx).flex_1().flex_basis(px(0.)).min_w_0().h_full().into_any_element()
     }
 
     /// The keys go from `key` to its neighbour among the rows as they were drawn last.

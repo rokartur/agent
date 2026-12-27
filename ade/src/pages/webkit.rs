@@ -579,9 +579,13 @@ impl Webkit {
         };
         let place = |side: &str| params[side].as_f64().unwrap_or_default() * self.zoom.get();
         let pointer = Pointer { kind, x: place("x"), y: place("y"), button: button(params["button"].as_str().unwrap_or_default()), held, clicks: params["clickCount"].as_i64().unwrap_or_default() };
-        if kind == Press::Move && held == Button::None && !self.native.hovers() {
+        // A press takes the pointer along as well: what it was over before hears that it left.
+        if (kind == Press::Down || (kind == Press::Move && held == Button::None)) && !self.native.hovers() {
             let body = format!("{DRAG_SCRIPT}\nglobalThis.__adeHover({}, {}); return \"\";", params["x"], params["y"]);
-            return self.native.run(OWN, &body, Box::new(|_| {}));
+            self.native.run(OWN, &body, Box::new(|_| {}));
+            if kind == Press::Move {
+                return;
+            }
         }
         if pointer.button != Button::Middle {
             return self.native.pointer(pointer);

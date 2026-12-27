@@ -107,7 +107,15 @@ impl Items {
         };
         let linked = cx.new(|cx| LinkedList::new(session.clone(), false, open, cx));
         let (sessions, projects) = (shared::sessions(cx), shared::projects(cx));
-        let seen = vec![typed, named, query::watch(&settings, cx), cx.observe(&bulk, |_, _, cx| cx.notify()), cx.observe(&linked, |_, _, cx| cx.notify()), query::watch(&sessions, cx), query::watch(&projects, cx)];
+        let seen = vec![
+            typed,
+            named,
+            query::watch(&settings, cx),
+            cx.observe(&bulk, |_, _, cx| cx.notify()),
+            cx.observe(&linked, |_, _, cx| cx.notify()),
+            query::watch(&sessions, cx),
+            query::watch(&projects, cx),
+        ];
         let list_seen = [Self::follow(&list, window, cx), query::watch(&repo, cx)];
         let mut page = Items {
             session,
@@ -311,7 +319,16 @@ impl Items {
                 this.view_note = match saved {
                     Ok(_) => {
                         this.view_name.update(cx, |name, cx| name.set_value("", window, cx));
-                        tr(if remove { "View deleted." } else if known { "View updated." } else { "View saved." }, cx)
+                        tr(
+                            if remove {
+                                "View deleted."
+                            } else if known {
+                                "View updated."
+                            } else {
+                                "View saved."
+                            },
+                            cx,
+                        )
                     }
                     Err(error) => error.into(),
                 };
@@ -438,7 +455,9 @@ impl Items {
         let press = plain(("row", number), format!("#{number} {}, {facts}", row.title), cx.listener(move |page, event, window, cx| page.press(&pressed, event, window, cx)), window, cx);
         let look = look(cx);
         list_row(format!("#{number}").into(), &row.title, place, &facts, self.shown == Some(number), press, cx)
-            .when(picked, |row| row.bg(look.surface_muted).aria_toggled(gpui_kit::Toggled::True).child(div().absolute().inset_0().rounded(crate::look::radius::MD).border_1().border_color(look.border)))
+            .when(picked, |row| {
+                row.bg(look.surface_muted).aria_toggled(gpui_kit::Toggled::True).child(div().absolute().inset_0().rounded(crate::look::radius::MD).border_1().border_color(look.border))
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |page, event: &MouseDownEvent, _, cx| {
@@ -462,7 +481,15 @@ impl Items {
             .into_any_element()
     }
 
-    fn select(&self, id: &'static str, label: &'static str, value: &str, choices: Vec<Choice>, change: impl Fn(&mut Items, String, &mut Window, &mut Context<Items>) + 'static, cx: &mut Context<Items>) -> Select {
+    fn select(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        value: &str,
+        choices: Vec<Choice>,
+        change: impl Fn(&mut Items, String, &mut Window, &mut Context<Items>) + 'static,
+        cx: &mut Context<Items>,
+    ) -> Select {
         let page = cx.weak_entity();
         pick(id, tr(label, cx), value.to_string(), choices, move |value, window, cx| {
             let _ = page.update(cx, |page, cx| {
@@ -516,7 +543,14 @@ impl Items {
         }
         shown.push(self.select("author", "Author", &self.filter.author, all_or("All authors", &distinct(all.iter().map(|row| &row.author))), |page, author, _, _| page.filter.author = author, cx));
         if !pulls {
-            shown.push(self.select("assignee", "Assignee", &self.filter.assignee, all_or("All assignees", &distinct(all.iter().flat_map(|row| &row.assignees))), |page, assignee, _, _| page.filter.assignee = assignee, cx));
+            shown.push(self.select(
+                "assignee",
+                "Assignee",
+                &self.filter.assignee,
+                all_or("All assignees", &distinct(all.iter().flat_map(|row| &row.assignees))),
+                |page, assignee, _, _| page.filter.assignee = assignee,
+                cx,
+            ));
         }
         shown.push(self.select("label", "Label", &self.filter.label, all_or("All labels", &distinct(all.iter().flat_map(|row| &row.labels))), |page, label, _, _| page.filter.label = label, cx));
         if pulls {
@@ -565,7 +599,9 @@ impl Items {
                 header
                     .children(self.filters(all, cx))
                     .child(div().flex_1().min_w(px(192.)).child(beside(Input::new(&self.search, tr("Filter", cx)))))
-                    .when(files, |header| header.child(Button::new("new-issue").variant(Variant::Ghost).label(tr("New issue", cx)).on_click(cx.listener(|page, _, window, cx| page.toggle_filing(window, cx)))))
+                    .when(files, |header| {
+                        header.child(Button::new("new-issue").variant(Variant::Ghost).label(tr("New issue", cx)).on_click(cx.listener(|page, _, window, cx| page.toggle_filing(window, cx))))
+                    })
                     .child(Button::new("refresh").variant(Variant::Ghost).label(tr("Refresh", cx)).on_click(cx.listener(|page, _, _, cx| page.list.update(cx, |list, cx| list.refetch(cx)))))
             })
             .child(Button::new("done").variant(Variant::Ghost).label(tr("Done", cx)).on_click(move |_, window, cx| close(window, cx)))
@@ -629,7 +665,9 @@ impl Items {
                     .disabled(name.trim().is_empty() || self.settings.data(cx).is_none() || waits)
                     .on_click(cx.listener(|page, _, window, cx| page.save_view(false, window, cx))),
             )
-            .when(selected, |row| row.child(Button::new("delete-view").variant(Variant::Ghost).label(tr("Delete view", cx)).disabled(waits).on_click(cx.listener(|page, _, window, cx| page.save_view(true, window, cx)))))
+            .when(selected, |row| {
+                row.child(Button::new("delete-view").variant(Variant::Ghost).label(tr("Delete view", cx)).disabled(waits).on_click(cx.listener(|page, _, window, cx| page.save_view(true, window, cx))))
+            })
             .when(!self.view_note.is_empty(), |row| row.child(div().id("view-note").role(Role::Status).aria_label(self.view_note.clone()).child(self.view_note.clone())))
             .children(blocked.map(|blocked| div().text_color(warning).child(blocked)))
             .when(!self.picked.is_empty(), |row| {
@@ -643,7 +681,13 @@ impl Items {
                         .items_center()
                         .gap(px(8.))
                         .child(format!("{} selected", self.picked.len()))
-                        .child(Button::new("close-picked").variant(Variant::Secondary).label(tr("Close selected", cx)).disabled(busy).on_click(cx.listener(|page, _, window, cx| page.close_picked(window, cx))))
+                        .child(
+                            Button::new("close-picked")
+                                .variant(Variant::Secondary)
+                                .label(tr("Close selected", cx))
+                                .disabled(busy)
+                                .on_click(cx.listener(|page, _, window, cx| page.close_picked(window, cx))),
+                        )
                         .child(Button::new("clear-picked").variant(Variant::Ghost).label(tr("Clear", cx)).on_click(cx.listener(|page, _, _, cx| {
                             page.picked.clear();
                             cx.notify();

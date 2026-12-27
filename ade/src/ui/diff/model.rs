@@ -398,7 +398,10 @@ mod tests {
 
     #[test]
     fn the_eval_builder_is_told_the_base_or_that_it_tunes_the_reviewer() {
-        assert_eq!([eval_builder(false, "main"), eval_builder(false, "INDEX"), eval_builder(false, ""), eval_builder(true, "main")], ["/eval-builder focus on main", "/eval-builder", "/eval-builder", "/eval-builder reviewer"]);
+        assert_eq!(
+            [eval_builder(false, "main"), eval_builder(false, "INDEX"), eval_builder(false, ""), eval_builder(true, "main")],
+            ["/eval-builder focus on main", "/eval-builder", "/eval-builder", "/eval-builder reviewer"]
+        );
     }
 
     #[test]
