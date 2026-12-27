@@ -20,6 +20,7 @@ export default {
       gpui: ["move label:Beside", "wait 700"],
     },
     closed: { web: (page) => page.keyboard.press("Escape"), gpui: ["key escape"] },
+    away: { web: (page) => page.mouse.move(600, 400), gpui: ["move 600 400"] },
     keyboard: { web: (page) => page.keyboard.press("Tab"), gpui: ["key tab"] },
   },
 } satisfies Steps;

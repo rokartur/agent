@@ -92,7 +92,7 @@ impl Styled for Combobox {
 struct State {
     input: Entity<InputState>,
     popup: Entity<Popup>,
-    query: SharedString,
+    focused: bool,
     /// The rows that answer the query: their value, and whether they are off.
     rows: Vec<(SharedString, bool)>,
     row: Option<usize>,
@@ -120,27 +120,21 @@ impl State {
                     }
                 }
             });
-            let text = window.subscribe(&input, cx, move |input, event: &kit::InputEvent, window, cx| {
-                let Some(state) = this.upgrade() else { return };
-                match event {
-                    kit::InputEvent::Focus => open(&state, window, cx),
-                    kit::InputEvent::Blur => Popup::close(&state.read(cx).popup.clone(), window, cx),
-                    kit::InputEvent::Change => {
-                        let query = input.read(cx).value();
-                        let popup = state.update(cx, |state, cx| {
-                            (state.query, state.row) = (query, None);
-                            cx.notify();
-                            state.popup.clone()
-                        });
-                        Popup::ask(&popup, true, window, cx);
-                    }
-                    _ => {}
+            let text = window.subscribe(&input, cx, move |_, event: &kit::InputEvent, window, cx| {
+                let kit::InputEvent::Change = event else { return };
+                if let Some(state) = this.upgrade() {
+                    let popup = state.update(cx, |state, cx| {
+                        state.row = None;
+                        cx.notify();
+                        state.popup.clone()
+                    });
+                    Popup::ask(&popup, true, window, cx);
                 }
             });
             State {
                 input: input.clone(),
                 popup,
-                query: SharedString::default(),
+                focused: false,
                 rows: Vec::new(),
                 row: None,
                 value,
@@ -173,9 +167,10 @@ fn open(state: &Entity<State>, window: &mut Window, cx: &mut App) {
     if this.disabled {
         return;
     }
-    let popup = this.popup.clone();
+    let (popup, input) = (this.popup.clone(), this.input.clone());
+    input.update(cx, |input, cx| input.set_value("", window, cx));
     state.update(cx, |state, cx| {
-        (state.query, state.row) = (SharedString::default(), None);
+        state.row = None;
         cx.notify();
     });
     Popup::ask(&popup, true, window, cx);
@@ -245,14 +240,14 @@ impl RenderOnce for Combobox {
         let open = popup.read(cx).is_open();
         let chosen = self.options.iter().find(|choice| choice.value == self.value).map(|choice| choice.label.clone());
         // Only an open list shrinks: a closing one has all of its rows again.
-        let query = if open { state.read(cx).query.clone() } else { SharedString::default() };
+        let input = state.read(cx).input.clone();
+        let query = if open { input.read(cx).value() } else { SharedString::default() };
         let wanted = query.trim().to_lowercase();
         let options: Vec<Choice> = self
             .options
             .into_iter()
             .filter(|choice| wanted.is_empty() || std::iter::once(&choice.label).chain(&choice.keywords).any(|word| word.to_lowercase().contains(&wanted)))
             .collect();
-        let input = state.read(cx).input.clone();
         state.update(cx, |state, _| {
             state.rows = options.iter().map(|choice| (choice.value.clone(), choice.disabled)).collect();
             state.turn += usize::from(state.value != self.value);
@@ -262,7 +257,8 @@ impl RenderOnce for Combobox {
         let filled = !line.is_empty();
         let hint = chosen.clone().or(self.placeholder).unwrap_or_else(|| tr("Search or select…", cx));
         input.update(cx, |input, cx| {
-            if input.value() != line {
+            // While it is open its text is what is typed, which this frame may know before the list hears of it.
+            if !open && input.value() != line {
                 input.set_value(line, window, cx);
             }
             input.set_placeholder(hint.clone(), window, cx);
@@ -274,6 +270,14 @@ impl RenderOnce for Combobox {
         let rise = if self.value.is_empty() { 0. } else { (1. - settled) * 0.35 * 14. };
         let turned = chevron(&self.id, 16., open, window, cx);
         let focused = input.focus_handle(cx).is_focused(window) && !self.disabled;
+        // Read here and not from the field's events, which an inactive window does not send.
+        let was = state.update(cx, |state, _| std::mem::replace(&mut state.focused, focused));
+        if was != focused {
+            let state = state.clone();
+            window.defer(cx, move |window, cx| {
+                if focused { self::open(&state, window, cx) } else { Popup::close(&state.read(cx).popup.clone(), window, cx) }
+            });
+        }
         let at = popup.read(cx).at.clone();
         let look = look(cx);
         let (strong, back, muted) = (look.border_strong, look.surface_muted, look.text_muted);
@@ -295,9 +299,9 @@ impl RenderOnce for Combobox {
             .gap(px(6.))
             .rounded(radius::CONTROL)
             .border_1()
-            .border_color(match (focused, open) {
-                (true, _) => look.ring,
-                (false, true) => strong,
+            .border_color(match (open, focused) {
+                (true, _) => strong,
+                (false, true) => look.ring,
                 _ => transparent_black(),
             })
             .bg(if open { back } else { look.control_surface })
@@ -305,8 +309,7 @@ impl RenderOnce for Combobox {
             .text_color(look.foreground)
             .transition_colors(duration::FAST)
             .when(self.disabled, |control| control.opacity(0.45))
-            .when(!focused, |control| control.hover(move |style| style.border_color(strong).bg(back)))
-            .when(focused, |control| control.hover(move |style| style.bg(back)))
+            .when(!self.disabled, |control| control.hover(move |style| style.border_color(strong).bg(back)))
             .child(div().flex_none().text_color(muted).child(icon("search", 16.)))
             .child(
                 div()
