@@ -48,6 +48,25 @@ pub fn web_url(href: &str) -> String {
     if href.starts_with("//") { format!("https:{href}") } else { href.into() }
 }
 
+/// The port of a page this computer serves itself, None for any other address (`loopbackLink`). On a session elsewhere
+/// it is that computer's.
+pub fn loopback_port(href: &str) -> Option<u16> {
+    let (scheme, rest) = href.trim().split_once("://")?;
+    let standard = if scheme.eq_ignore_ascii_case("https") { 443 } else { 80 };
+    if standard == 80 && !scheme.eq_ignore_ascii_case("http") {
+        return None;
+    }
+    let host = rest.split(['/', '?', '#']).next()?;
+    let port = ["localhost", "127.0.0.1", "[::1]"].iter().find_map(|name| {
+        let (named, port) = host.split_at_checked(name.len())?;
+        named.eq_ignore_ascii_case(name).then_some(port)
+    })?;
+    match port.strip_prefix(':') {
+        None | Some("") => (port.len() < 2).then_some(standard),
+        Some(port) => port.parse().ok().filter(|port| *port > 0),
+    }
+}
+
 /// What a click on `href` opens, or None when it opens nothing. An anchor stays in the reply.
 pub fn click_target(href: &str) -> Option<String> {
     match link_kind(href) {
@@ -116,6 +135,12 @@ mod tests {
         assert_eq!(click_target("//example.com/x").as_deref(), Some("https://example.com/x"));
         assert_eq!(click_target("ade://session/s1").as_deref(), Some("ade://session/s1"));
         assert_eq!((click_target("javascript:alert(1)"), click_target("#usage")), (None, None));
+    }
+
+    #[test]
+    fn only_a_page_of_the_computer_itself_has_a_port_to_forward() {
+        let ports = ["http://localhost:5173/a", "https://127.0.0.1", "http://[::1]:80?x", "HTTP://LOCALHOST/", "http://localhost.evil.test:1/", "http://me@localhost:3/", "ftp://localhost", "http://localhost:0"].map(loopback_port);
+        assert_eq!(ports, [Some(5173), Some(443), Some(80), Some(80), None, None, None, None]);
     }
 
     #[test]

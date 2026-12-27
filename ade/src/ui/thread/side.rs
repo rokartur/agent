@@ -333,7 +333,7 @@ async fn send(id: String, question: String, attachments: Vec<String>, window: gp
     let kept = cx.update(|cx| {
         host::blocking(
             move |app| {
-                ade_host::thread::save_draft(app.clone(), to.clone(), text, Some(attachments), None, None)?;
+                ade_host::thread::save_draft(app.clone(), to.clone(), text, Some(attachments), None, None, None)?;
                 branches::branch_options(app.state(), to, true)
             },
             cx,
