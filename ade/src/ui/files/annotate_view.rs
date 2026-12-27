@@ -376,6 +376,8 @@ impl Annotate {
             .child(
                 div()
                     .id("drawing")
+                    .data("width", width)
+                    .data("height", height)
                     .role(Role::Image)
                     .aria_label(tr_with("Drawing on {name}", &[("name", &self.name)], cx))
                     .absolute()
