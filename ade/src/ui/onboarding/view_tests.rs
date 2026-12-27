@@ -71,7 +71,7 @@ fn found_projects_are_listed_by_repository_and_picked(cx: &mut TestAppContext) {
     cx.update_window(window, |_, window, cx| {
         projects.update(cx, |projects, cx| projects.select(["/w/app".to_string(), "/w/lib".to_string()].into(), false, cx));
         window.render_frame(cx);
-        let of = |key: &'static str, name: &str| part(&ElementId::from(SharedString::from(key)), name);
+        let of = |key: &'static str, name: &'static str| part(&ElementId::from(SharedString::from(key)), name);
         // Newest first, a repository with several checkouts open, folders outside Git folded.
         assert!(window.find(of("github.com/example/app", "all")).bounds().top() > window.within("/w/lib").find("pick").bounds().top());
         assert_eq!(window.within("/w/lib").find("pick").checked(), Some(true));

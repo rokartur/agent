@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use ade_host::external_mcp::PendingView;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Div, FontWeight, HighlightStyle, SharedString, StyledText, Window, base, div, px};
+use gpui_kit::{App, ClickEvent, Div, FontWeight, HighlightStyle, SharedString, Stateful, StyledText, Window, base, div, px};
 
 use super::model::{goes_note, pending_line};
 use crate::look::{look, mono_family, radius, text};
