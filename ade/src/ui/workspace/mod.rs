@@ -1055,7 +1055,8 @@ impl Workspace {
                 {
                     forge::starts_anew(session, cx);
                 }
-                if panes::tab_session(&tab).is_some() {
+                // The palette goes back to the composer so, and a link to what it opened.
+                if tab == Tab::Chat || panes::tab_session(&tab).is_some() {
                     self.keyboard = Some(tab_key(&tab));
                 }
                 self.edit(|panes| panes.show(tab), cx);

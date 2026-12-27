@@ -336,7 +336,7 @@ impl PopOut {
             let pressed = look(cx).foreground.opacity(0.09);
             let choices = [Tab::Diff, Tab::Files, Tab::Overview].map(|tab| {
                 let of = tab.clone();
-                Button::new(SharedString::from(tab_key(&tab)))
+                Button::new(SharedString::from(format!("choice-{}", tab_key(&tab))))
                     .size_of(Size::Sm)
                     .variant(Variant::Ghost)
                     .rounded(radius::CONTROL)
@@ -377,6 +377,6 @@ impl Render for PopOut {
         let narrow = window.viewport_size().width < px(640.);
         let toasts = crate::ui::kit::toast_stack::stack(window, cx);
         let flight = desktop::hotkey::flight(window, cx);
-        desktop::listens(crate::ui::root(cx).id("pop-out").data("pop-out", serde_json::to_string(&self.tab).unwrap_or_default()), window, cx).relative().flex().flex_col().child(self.header(name, session.is_some() && self.conversation(), cx)).children(problem).child(div().flex_1().min_h_0().bg(raised).child(self.body(narrow, cx))).child(toasts).children(flight)
+        desktop::listens(crate::ui::root(cx).id("pop-out").data("pop-out", serde_json::to_string(&self.tab).unwrap_or_default()).data("session", self.session.clone().unwrap_or_default()), window, cx).relative().flex().flex_col().child(self.header(name, session.is_some() && self.conversation(), cx)).children(problem).child(div().flex_1().min_h_0().bg(raised).child(self.body(narrow, cx))).child(toasts).children(flight)
     }
 }

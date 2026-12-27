@@ -460,7 +460,7 @@ impl Workspace {
             .bg(look_.surface_raised)
             .p(px(12.))
             .shadow(raised())
-            .child(div().flex_1().child(said.clone()));
+            .child(div().flex_1().min_w_0().child(said.clone()));
         let quits = matches!(issue, Issue::Quit(_));
         let retry = Button::new("retry").size_of(Size::Sm).variant(Variant::Secondary).child(tr("Retry", cx)).on_click(cx.listener(move |workspace, _, window, cx| match &issue {
             Issue::Quit(_) => workspace.quit.update(cx, |quit, cx| quit.leave(cx)),

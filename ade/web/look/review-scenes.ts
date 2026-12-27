@@ -41,17 +41,17 @@ function review(home: string, files = 0) {
   seedSession(home, "t1", records([prompt("Grow the cache."), ...turn({ type: "agent_text", text: "Done." })]));
 }
 
-type Step = [web: (page: Page) => Promise<void>, gpui: string];
-const button = (name: string, role: "button" | "tab" | "combobox" = "button"): Step => [
+type Step = (page: Page) => Promise<void>;
+const button =
+  (name: string, role: "button" | "tab" = "button"): Step =>
   async (page) => {
-    const found = page.getByRole(role, { name, exact: true }).first();
-    if (role === "combobox") await found.focus();
-    else await found.click();
+    await page.getByRole(role, { name, exact: true }).first().click();
     await page.waitForTimeout(400);
-  },
-  `click label:"${name}" nth=0`,
-];
-const typed = (text: string): Step => [(page) => page.keyboard.type(text), `type "${text}"`];
+  };
+const typed =
+  (text: string): Step =>
+  (page) =>
+    page.keyboard.type(text);
 const wide: [number, number] = [1700, 900];
 
 const scene = (seed: (home: string) => void, ...steps: Step[]): Scene => ({
@@ -59,9 +59,8 @@ const scene = (seed: (home: string) => void, ...steps: Step[]): Scene => ({
   size: wide,
   web: async (page) => {
     await page.waitForTimeout(800);
-    for (const [act] of steps) await act(page);
+    for (const act of steps) await act(page);
   },
-  gpui: ["wait 800", ...steps.flatMap(([, line]) => [line, "wait 400"])],
 });
 
 const CHECKS = [
@@ -148,23 +147,21 @@ const forges = (...steps: Step[]): Scene => ({
   size: [1300, 860],
   env: (home) => ({ PATH: `${join(home, "bin")}${delimiter}${process.env.PATH}` }),
 });
-const item = (name: RegExp, label: string): Step => [
+const item =
+  (name: RegExp): Step =>
   async (page) => {
     await page.getByRole("button", { name }).first().click();
     await page.waitForTimeout(600);
-  },
-  `click label:"${label}" nth=0`,
-];
+  };
 
 export const REVIEW: Record<string, Scene> = {
   diff: scene(review),
-  diff_unstaged: scene(review, button("Unstage all")),
   diff_find: scene(review, button("Find in diff"), typed("line 3")),
   diff_changes: scene(review, button("/changes", "tab")),
   diff_long: scene((home) => review(home, 20)),
   diff_narrow: { ...scene(review), size: [1100, 780] },
   forge_pulls: forges(button("Pull requests")),
-  forge_pull: forges(button("Pull requests"), item(/#7 Add API/, "#7 Add API")),
+  forge_pull: forges(button("Pull requests"), item(/#7 Add API/)),
   forge_issues: forges(button("Issues")),
-  forge_issue: forges(button("Issues"), item(/#12 Crash/, "#12 Crash on start")),
+  forge_issue: forges(button("Issues"), item(/#12 Crash/)),
 };

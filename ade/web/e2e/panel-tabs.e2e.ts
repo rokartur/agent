@@ -226,7 +226,7 @@ test("WIN-54: split down and drag to the edge preserve both editors", async ({ l
   const source = (await tab(page, "file:1").boundingBox())!;
   const dest = (await groups
     .filter({ has: tab(page, "file:2") })
-    .locator(":scope > [data-slot]")
+    .locator('[data-tab-content="file:2"]')
     .boundingBox())!;
   expect(dest.y).toBeGreaterThan(source.y);
   await page.mouse.move(source.x + 12, source.y + 10);

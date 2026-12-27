@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, ClickEvent, ClipboardItem, Context, Div, Empty, FontW
 use super::Diff;
 use super::model::{Node, tree};
 use super::parts::tiny;
-use crate::look::{fade, look, mono_family, radius, text};
+use crate::look::{fade, look, mono_family, text};
 use crate::ui::forge::parts::{check, pressable, xs};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
@@ -70,7 +70,7 @@ impl Diff {
                         }
                         cx.notify();
                     });
-                    let (summary, _) = pressable(SharedString::from(format!("folder-{key}")), name.clone(), (radius::SM, 0.), false, toggle, window, cx);
+                    let (summary, _) = pressable(SharedString::from(format!("folder-{key}")), name.clone(), (px(0.), 0.), false, toggle, window, cx);
                     let mark = icon(if open { "chevron-down" } else { "chevron-right" }, 12.);
                     let summary = summary.data("tag", "summary").aria_expanded(open).flex().min_w_0().items_center().gap(px(4.)).px(px(4.)).py(px(4.)).text_color(secondary).child(mark).child(div().min_w_0().truncate().child(name.clone()));
                     let inside = if open { self.nodes(children, files, staged, window, cx) } else { Vec::new() };
@@ -106,7 +106,7 @@ impl Diff {
         let of = file.path.clone();
         let show = cx.listener(move |diff, _: &ClickEvent, _, cx| diff.show_file(&of, cx));
         let name = file.path.rsplit('/').next().unwrap_or_default().to_string();
-        let (open, _) = pressable(id("open"), file.path.clone(), (radius::SM, 0.), false, show, window, cx);
+        let (open, _) = pressable(id("open"), file.path.clone(), (px(0.), 0.), false, show, window, cx);
         let open = tip(open.min_w_0().flex_1().text_color(look.foreground).child(div().truncate().child(name)), file.path.clone().into());
         let (added, removed) = if staged { (file.staged_additions, file.staged_deletions) } else { (file.unstaged_additions, file.unstaged_deletions) };
         let sums = [(added, '+'), (removed, '-')].into_iter().filter(|(count, _)| *count > 0).map(|(count, sign)| format!("{sign}{count}")).collect::<Vec<_>>().join(" ");
@@ -118,9 +118,9 @@ impl Diff {
                 diff.doubt = Some(Doubt::File(of.clone()));
                 cx.notify();
             });
-            let (button, _) = pressable(id("discard"), format!("Discard {}", file.path), (radius::SM, 0.), busy, ask, window, cx);
+            let (button, _) = pressable(id("discard"), format!("Discard {}", file.path), (px(0.), 0.), busy, ask, window, cx);
             let danger = look.danger;
-            let button = button.flex_none().p(px(2.)).rounded(radius::SM).text_color(look.text_muted).opacity(0.).group_hover(group.clone(), |button| button.opacity(1.)).focus(|button| button.opacity(1.)).hover(move |button| button.text_color(danger));
+            let button = button.flex_none().p(px(2.)).text_color(look.text_muted).opacity(0.).group_hover(group.clone(), |button| button.opacity(1.)).focus(|button| button.opacity(1.)).hover(move |button| button.text_color(danger));
             tip(button.child(icon("undo-2", 12.)), if file.untracked { "Delete untracked file" } else { "Discard unstaged changes" }.into())
         });
         let line = div()
@@ -143,7 +143,7 @@ impl Diff {
             div().mt(px(4.)).flex().items_center().justify_end().gap(px(4.)).pl(px(20.)).child(words).child(cancel).child(confirm)
         });
         let over = look.surface_muted;
-        div().id(group.clone()).group(group).flex().flex_col().rounded(radius::SM).px(px(4.)).py(px(4.)).hover(move |row| row.bg(over)).child(line).children(question).into_any_element()
+        div().id(group.clone()).group(group).flex().flex_col().px(px(4.)).py(px(4.)).hover(move |row| row.bg(over)).child(line).children(question).into_any_element()
     }
 
     /// The strip over a file, or over one of its changes: its name, what it is, and staging.
@@ -204,7 +204,7 @@ impl Diff {
             let id = file.id.clone();
             let toggle = cx.listener(move |diff, _: &ClickEvent, _, cx| diff.review.clone().update(cx, |review, cx| review.set_open(&id, !open, cx)));
             let word = if open { "Collapse" } else { "Expand" };
-            let (button, _) = pressable("toggle", format!("{word} {path}"), (radius::SM, 0.), false, toggle, window, cx);
+            let (button, _) = pressable("toggle", format!("{word} {path}"), (px(0.), 0.), false, toggle, window, cx);
             let over = look.surface_muted;
             let button = button
                 .aria_expanded(open)
@@ -213,7 +213,7 @@ impl Diff {
                 .min_w_0()
                 .items_center()
                 .gap(px(4.))
-                .rounded(radius::SM)
+                
                 .px(px(4.))
                 .py(px(2.))
                 .hover(move |button| button.bg(over))
@@ -239,11 +239,11 @@ impl Diff {
             diff.copied = Some((of.clone(), forgets));
             cx.notify();
         });
-        let (button, _) = pressable("copy", format!("Copy path {path}"), (radius::SM, 0.), false, copy, window, cx);
+        let (button, _) = pressable("copy", format!("Copy path {path}"), (px(0.), 0.), false, copy, window, cx);
         let (over, strong) = (look.surface_muted, look.foreground);
-        let button = tiny(button).flex().flex_none().items_center().gap(px(4.)).rounded(radius::SM).px(px(6.)).py(px(2.)).text_color(look.text_secondary).hover(move |button| button.bg(over).text_color(strong));
+        let button = tiny(button).flex().flex_none().items_center().gap(px(4.)).px(px(6.)).py(px(2.)).text_color(look.text_secondary).hover(move |button| button.bg(over).text_color(strong));
         shown.push(button.child(icon("copy", 12.)).child(if copied { "Copied" } else { "Copy" }).into_any_element());
-        let badge = |ground: Hsla, color: Hsla| tiny(div()).flex_none().rounded(radius::SM).px(px(6.)).py(px(2.)).bg(ground).text_color(color);
+        let badge = |ground: Hsla, color: Hsla| tiny(div()).flex_none().px(px(6.)).py(px(2.)).bg(ground).text_color(color);
         if status.is_some_and(|file| file.conflicted) {
             shown.push(badge(fade(look.danger, 0.15), look.danger).font_weight(FontWeight::MEDIUM).child("Conflicted").into_any_element());
         }
@@ -280,27 +280,27 @@ impl Diff {
             cx.notify();
         });
         let look_of = |(button, _): (Stateful<Div>, gpui_kit::FocusHandle), color: Hsla, over: Hsla, disabled: bool| {
-            tiny(button).rounded(radius::SM).px(px(6.)).py(px(2.)).text_color(color).when(disabled, |button| button.opacity(0.5)).when(!disabled, |button| button.hover(move |button| button.bg(over)))
+            tiny(button).px(px(6.)).py(px(2.)).text_color(color).when(disabled, |button| button.opacity(0.5)).when(!disabled, |button| button.hover(move |button| button.bg(over)))
         };
         let word = if unstaged { "Stage" } else { "Unstage" };
         let mut row = div()
             .flex()
             .items_center()
             .gap(px(2.))
-            .rounded(radius::SM)
+            
             .border_1()
             .border_color(look.border)
             .bg(look.background)
             .px(px(4.))
             .py(px(2.))
             .child(text(div(), 400, 10., 15.).px(px(4.)).font_family(mono_family(cx)).text_color(look.text_secondary).child(format!("H{number} (L{new_start})")))
-            .child(look_of(pressable(("stage", at), format!("{word} hunk {number} in {path}"), (radius::SM, 0.), busy, stage, window, cx), look.foreground, look.surface_muted, busy).child(word));
+            .child(look_of(pressable(("stage", at), format!("{word} hunk {number} in {path}"), (px(0.), 0.), busy, stage, window, cx), look.foreground, look.surface_muted, busy).child(word));
         if unstaged && self.doubt == Some(doubt) {
-            let confirm = pressable(("confirm", at), format!("Confirm discard hunk {number} in {path}"), (radius::SM, 0.), busy, discard, window, cx);
-            let cancel = pressable(("cancel", at), "Cancel", (radius::SM, 0.), false, cancel, window, cx);
+            let confirm = pressable(("confirm", at), format!("Confirm discard hunk {number} in {path}"), (px(0.), 0.), busy, discard, window, cx);
+            let cancel = pressable(("cancel", at), "Cancel", (px(0.), 0.), false, cancel, window, cx);
             row = row.child(look_of(confirm, white(), look.danger, busy).bg(look.danger).child("Confirm")).child(look_of(cancel, look.text_secondary, look.surface_muted, false).px(px(4.)).child("Cancel"));
         } else if unstaged {
-            let ask = pressable(("discard", at), format!("Discard hunk {number} in {path}"), (radius::SM, 0.), busy, asks, window, cx);
+            let ask = pressable(("discard", at), format!("Discard hunk {number} in {path}"), (px(0.), 0.), busy, asks, window, cx);
             row = row.child(look_of(ask, look.danger, fade(look.danger, 0.1), busy).child("Discard"));
         }
         row
