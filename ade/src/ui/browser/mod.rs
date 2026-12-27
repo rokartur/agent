@@ -1,5 +1,8 @@
 //! The browser tab and the floating page over the chat (`browser-*.ts*`, `floating-browser.tsx`, `agent-browsers.ts`).
 
+mod address;
+mod keys;
+
 use ade_core::layout::Tab;
 
 use super::unbuilt::unbuilt;
