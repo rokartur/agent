@@ -297,7 +297,7 @@ impl Transcript {
             Body::Text(text) => {
                 let (live, coming) = (self.streaming.mode == Streaming::Live, self.streamed == Some(ix));
                 let whole = self.words(row, text);
-                let paced = streaming::smooth("pace", &whole, coming && live, window, cx).0;
+                let paced = streaming::smooth(("pace", id as u64), &whole, coming && live, window, cx).0;
                 let visible = if coming && live {
                     paced
                 } else if coming {
