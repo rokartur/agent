@@ -287,7 +287,7 @@ impl TextView {
                     .size_full()
                     .whitespace_nowrap()
                     .when(lit == Some(row), |line| line.bg(chosen))
-                    .child(div().absolute().top(px(4.)).left(px(gutter + 12. + before)).child(words(shown, "").marked(marked)))
+                    .child(div().absolute().top(px(4.)).left(px(gutter + 12. + before)).child(words(shown, "").marked(marked).said()))
                     .child(number)
                     .into_any_element()
             });

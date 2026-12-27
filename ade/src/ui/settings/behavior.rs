@@ -9,12 +9,11 @@ use gpui_kit::{AnyElement, App, SharedString, Window};
 use serde_json::Value;
 
 use super::forms::{Draft, Line, line};
-use super::layout::{Group, Row, Section, note};
+use super::layout::{Combo, Group, Row, Section, note};
 use super::limits::{removable, save, saving};
 use crate::i18n::{tr, tr_with};
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::switch::Switch;
-use gpui_kit::px;
 
 const PART: &str = "behavior";
 
@@ -53,8 +52,8 @@ impl Page<'_> {
         let label = |value: &str| if translate { tr(value, cx) } else { SharedString::from(value.to_string()) };
         let options = options.iter().map(|value| Choice::new(value.to_string(), label(value)));
         let now = self.values[field].as_str().unwrap_or_default().to_string();
-        let select = Select::new("select", title.clone(), now).options(options).disabled(self.blocked(field)).min_w(px(160.)).on_change(move |value, _, cx| apply(field, value.to_string(), cx));
-        Row::new(title).description(tr(words, cx)).control(select).into_any_element()
+        let select = Select::new("select", title.clone(), now).options(options).disabled(self.blocked(field)).on_change(move |value, _, cx| apply(field, value.to_string(), cx));
+        Row::new(title).description(tr(words, cx)).control(Combo(select)).into_any_element()
     }
 
     fn list(&self, field: &str) -> Vec<&str> {

@@ -89,7 +89,7 @@ impl Render for WorkflowLabs {
         }
         let written = self.kept.value(cx);
         let error = (count(&written).is_none() && *written != stored.to_string()).then(|| format!("A whole number up to {MAX_SKIPPED_KEPT}."));
-        let switch = Switch::new("workflows", settings.workflows).name("Workflows").on_change(cx.processor(|labs, on, _, cx| {
+        let switch = Switch::new("workflows", settings.workflows).label("Workflows").on_change(cx.processor(|labs, on, _, cx| {
             labs.write(SettingsPatch { workflows: Some(on), ..SettingsPatch::default() }, cx);
         }));
         let about = "Saved scripts that run several agents in order, on the Workflows page. While this is off no run starts.";
@@ -107,7 +107,7 @@ impl Render for WorkflowLabs {
                 .flex()
                 .flex_col()
                 .gap(px(12.))
-                .child(div().flex().items_center().gap(px(12.)).child(switch).child(quiet(about, cx).flex_1()))
+                .child(div().flex().items_center().gap(px(12.)).child(switch).child(quiet(about, cx).min_w_0().flex_1()))
                 .child(kept)
                 .child(open)
                 .children(self.failure.clone().map(|failure| alert("not-written", failure, cx))),

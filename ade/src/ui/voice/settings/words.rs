@@ -22,7 +22,7 @@ pub struct Words {
     aliases: Entity<InputState>,
     /// The entry the fields change; None while they make a new one.
     edit: Option<Term>,
-    problem: SharedString,
+    pub(super) problem: SharedString,
     _typed: [Subscription; 2],
 }
 

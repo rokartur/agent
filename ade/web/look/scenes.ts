@@ -301,7 +301,8 @@ esac`,
 
 /** A command on a tailnet of the scene: `tailscale` is a script of its home, so no real computer is asked or shown. */
 const tailnet = (id: string): Scene => {
-  const scene = command(id);
+  // The computers of the tailnet are asked one after another.
+  const scene = command(id, { web: (page) => page.waitForTimeout(3_000), gpui: ["wait 3000"] });
   return {
     ...scene,
     seed: (home) => {
@@ -385,7 +386,7 @@ export const SCENES: Record<string, Scene> = {
   settings_appearance: settingsPage("Appearance"),
   settings_appearance_more: settingsPage("Appearance", [1100, 1400], scrolls(1100)),
   settings_appearance_end: settingsPage("Appearance", [1100, 1400], scrolls(9000)),
-  settings_appearance_import: settingsPage("Appearance", [1100, 900], presses("Import theme…")),
+  settings_appearance_import: settingsPage("Appearance", [1100, 900], scrolls(500), presses("Import theme…")),
   settings_appearance_narrow: settingsPage("Appearance", [640, 1400]),
   settings_chat: settingsPage("Chat"),
   settings_notifications: settingsPage("Notifications"),
@@ -420,7 +421,7 @@ export const SCENES: Record<string, Scene> = {
   settings_browser: settingsPage("Browser"),
   settings_devices: { ...settingsPage("Devices"), ...PHONES },
   ...REVIEW,
-  settings_appearance_editor: settingsPage("Appearance", [1100, 1400], presses("Customize…")),
+  settings_appearance_editor: settingsPage("Appearance", [1100, 1400], scrolls(500), presses("Customize…")),
   settings_projects: settingsPage("Projects"),
   usage_access: usagePage(""),
   usage_cost: usagePage("1"),

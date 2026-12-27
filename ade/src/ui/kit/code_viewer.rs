@@ -9,7 +9,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClipboardItem, Context, ElementId, Entity, FontWeight, Pixels, ScrollHandle, SharedString, Task, Window, div, linear_color_stop, linear_gradient, px, rgb, transparent_black};
+use gpui_kit::{
+    AnyElement, App, ClipboardItem, Context, ElementId, Entity, FontWeight, Pixels, ScrollHandle, SharedString, Task, Window, div, linear_color_stop, linear_gradient, px, rgb, transparent_black,
+};
 
 use super::button::{Button, Size, Variant};
 use super::code_lines::{Metrics, RowLook, Rows, Sign, SignAt, code_lines};
@@ -203,7 +205,13 @@ impl State {
 
 /// `ui-monospace` and what follows it on the web, where the transcript names it instead of the window's own.
 pub fn transcript_mono() -> gpui_kit::Font {
-    gpui_kit::font(if cfg!(target_os = "macos") { "Menlo" } else if cfg!(windows) { "Consolas" } else { "Liberation Mono" })
+    gpui_kit::font(if cfg!(target_os = "macos") {
+        "Menlo"
+    } else if cfg!(windows) {
+        "Consolas"
+    } else {
+        "Liberation Mono"
+    })
 }
 
 #[derive(IntoElement)]
@@ -280,7 +288,15 @@ impl CodeViewer {
 
 impl RenderOnce for CodeViewer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| State { source: None, text: None, copy: SharedString::default(), wrap: self.wrap, expanded: false, copied: None, scroll: ScrollHandle::new() });
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| State {
+            source: None,
+            text: None,
+            copy: SharedString::default(),
+            wrap: self.wrap,
+            expanded: false,
+            copied: None,
+            scroll: ScrollHandle::new(),
+        });
         let mono = if self.transcript { transcript_mono() } else { look(cx).mono.clone() };
         // An answer's code takes the font a person chose, its names do not.
         let font = if look(cx).choice.mono.is_empty() { mono.clone() } else { look(cx).mono.clone() };
@@ -294,7 +310,8 @@ impl RenderOnce for CodeViewer {
         let system = window.text_system();
         let advance = system.advance(system.resolve_font(&font), size, '0').map_or(px(8.), |advance| advance.width);
         let start = px(16.) + if self.transcript { edge } else { px(0.) };
-        let source = Source { code: self.code, language: self.language.clone(), patch: self.patch, growing: self.growing, first: self.first, numbers: self.numbers, marked: self.marked, advance, start };
+        let source =
+            Source { code: self.code, language: self.language.clone(), patch: self.patch, growing: self.growing, first: self.first, numbers: self.numbers, marked: self.marked, advance, start };
         let ended = state.read(cx).source.as_ref().is_some_and(|kept| kept.growing) && !self.growing;
         state.update(cx, |state, cx| state.follow(source, cx));
         let State { text: code, wrap, expanded, scroll, .. } = state.read(cx);
@@ -312,7 +329,19 @@ impl RenderOnce for CodeViewer {
         let (label, mark) = language(&self.language);
         let label = self.filename.clone().unwrap_or(label);
         let back = if !self.transcript { look.surface } else { rgb(if dark { 0x090909 } else { 0xfafafa }).into() };
-        let metrics = Metrics { font, size, line, wrap, sides: 1, gutter: code.gutter, before: if code.gutter > px(0.) { px(0.) } else { edge }, after: if self.transcript { edge } else { px(16.) }, pad: (pad, pad), back, rule: transparent_black() };
+        let metrics = Metrics {
+            font,
+            size,
+            line,
+            wrap,
+            sides: 1,
+            gutter: code.gutter,
+            before: if code.gutter > px(0.) { px(0.) } else { edge },
+            after: if self.transcript { edge } else { px(16.) },
+            pad: (pad, pad),
+            back,
+            rule: transparent_black(),
+        };
         let caret = self.growing.then(|| fade(look.foreground, 0.6));
         let shade = |from: f32, to: f32| linear_gradient(0., linear_color_stop(fade(back, from), 0.), linear_color_stop(fade(back, to), 1.));
         let region = div()
@@ -329,9 +358,7 @@ impl RenderOnce for CodeViewer {
             )
             // The web fades the text out; over one flat surface that surface fading in is the same.
             .when(collapsed, |region| {
-                region
-                    .child(div().absolute().left_0().right_0().bottom_0().h(px(48.)).bg(shade(1., 0.8)))
-                    .child(div().absolute().left_0().right_0().bottom(px(48.)).h(px(48.)).bg(shade(0.8, 0.)))
+                region.child(div().absolute().left_0().right_0().bottom_0().h(px(48.)).bg(shade(1., 0.8))).child(div().absolute().left_0().right_0().bottom(px(48.)).h(px(48.)).bg(shade(0.8, 0.)))
             });
         let icon_size = if self.transcript { px(14.) } else { px(16.) };
         let header_mark = div().flex_none().text_color(muted).child(language_mark(mark, icon_size, cx));
@@ -347,11 +374,26 @@ impl RenderOnce for CodeViewer {
                 .pl(px(12.))
                 .text_color(fade(look.foreground, 0.72))
                 .child(
-                    div().flex().min_w_0().items_center().gap(px(6.)).child(header_mark).children(
-                        self.filename.map(|name| text(div(), 500, 11., 15.125).font_family(mono.family.clone()).min_w_0().truncate().child(name)),
-                    ),
+                    div()
+                        .flex()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(header_mark)
+                        .children(self.filename.map(|name| text(div(), 500, 11., 15.125).font_family(mono.family.clone()).min_w_0().truncate().child(name))),
                 )
-                .child(div().flex().flex_none().items_center().gap(px(2.)).id("actions").role(gpui_kit::Role::Toolbar).aria_label("Code block actions").child(buttons.wrap(wrap, cx)).child(buttons.copy(cx)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(2.))
+                        .id("actions")
+                        .role(gpui_kit::Role::Toolbar)
+                        .aria_label("Code block actions")
+                        .child(buttons.wrap(wrap, cx))
+                        .child(buttons.copy(cx)),
+                )
         } else {
             let added = code.patch.iter().filter(|(kind, ..)| *kind == Line::Add).count();
             let removed = code.patch.iter().filter(|(kind, ..)| *kind == Line::Remove).count();
@@ -390,19 +432,13 @@ impl RenderOnce for CodeViewer {
         let expand = (collapsible && !self.growing).then(|| {
             let label = if expanded { "Show less".to_string() } else { format!("Show all {count} lines") };
             div().border_t_1().border_color(look.border_subtle).bg(look.surface_raised).p(px(4.)).child(
-                Button::new("expand")
-                    .variant(Variant::Ghost)
-                    .size_of(Size::Sm)
-                    .w_full()
-                    .label(label)
-                    .icon(if expanded { "chevron-up" } else { "chevron-down" }, 16.)
-                    .on_click(move |_, _, cx| {
-                        toggle.update(cx, |state, cx| {
-                            state.expanded = !state.expanded;
-                            state.scroll.set_offset(Default::default());
-                            cx.notify();
-                        });
-                    }),
+                Button::new("expand").variant(Variant::Ghost).size_of(Size::Sm).w_full().label(label).icon(if expanded { "chevron-up" } else { "chevron-down" }, 16.).on_click(move |_, _, cx| {
+                    toggle.update(cx, |state, cx| {
+                        state.expanded = !state.expanded;
+                        state.scroll.set_offset(Default::default());
+                        cx.notify();
+                    });
+                }),
             )
         });
         let border = if self.transcript { if dark { transparent_black() } else { rgb(0xebebed).into() } } else { look.border };
@@ -558,8 +594,7 @@ pub fn language_mark(mark: LanguageMark, size: Pixels, cx: &App) -> AnyElement {
                     spaced(&line, gpui_kit::point(left, bounds.top() + unit * 15.5), (width - line.width) / count, ground, window);
                 },
             );
-            div().relative().flex_none().size(size).child(tile.absolute().inset_0())
-                .into_any_element()
+            div().relative().flex_none().size(size).child(tile.absolute().inset_0()).into_any_element()
         }
     }
 }

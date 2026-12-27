@@ -1,6 +1,6 @@
 //! The editor of a theme's colors (`ThemeEditor` of `appearance-themes-panel.tsx`): what is typed shows on the
-//! interface at once and is kept by "Save colors". On macOS a color can be picked off the screen to learn which of the
-//! theme's colors it is, where the web page asked the browser what paints an element.
+//! interface at once and is kept by "Save colors". A color can be picked off the screen to learn which of the theme's
+//! colors it is, where the web page asked the browser what paints an element.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,15 +8,17 @@ use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Hsla, Role, SharedString, Subscription, WeakEntity, Window, div, px};
 
-use super::controls::{Lines, aside, card, chip, chip_color, choice, columns, plain_row, words};
+use super::controls::{Lines, aside, card, chip, chip_color, choice, columns, plain_row, toggle, words};
+use super::css::{self, Cleaned};
 use super::model::Settings;
 use super::page::AppearancePage;
 use super::themes::{Mode, Palette, TOKENS, Theme, is_color};
-use super::{appearance, change};
+use super::{Appearance, appearance, change, page_of};
 use crate::i18n::tr;
 use crate::look::{color, look, radius, text};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::{Input, InputState};
+use crate::ui::kit::textarea::{Textarea, TextareaState};
 use crate::ui::settings::layout::{Frame, NAVIGATION, RAIL, problem};
 
 pub(super) struct Editor {
@@ -29,6 +31,11 @@ pub(super) struct Editor {
     /// What each color was as the editor opened, for the field that sets none.
     inherited: BTreeMap<&'static str, String>,
     error: SharedString,
+    css: Entity<TextareaState>,
+    /// What of the CSS typed so far is kept, and what the page says of it.
+    cleaned: Cleaned,
+    note: Option<String>,
+    _typed: Subscription,
     picking: bool,
     /// The color picked off the screen, and the tokens that are it.
     picked: Option<(SharedString, BTreeSet<&'static str>)>,
@@ -68,7 +75,32 @@ impl Editor {
             .collect();
         let heading = cx.focus_handle();
         heading.focus(window, cx);
-        let editor = Editor { theme, page, mode, draft: saved.clone(), saved, inputs, inherited: inherited(cx), error: SharedString::default(), picking: false, picked: None, heading };
+        let written = known.css.clone().unwrap_or_default();
+        let css = cx.new(|cx| TextareaState::new(window, cx).placeholder(":root { --radius-md: 2px; }").default_value(written.clone()));
+        let typed = cx.subscribe(&css, |editor: &mut Editor, css, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                (editor.cleaned, editor.note) = read_css(&css.read(cx).value(), cx);
+                cx.notify();
+            }
+        });
+        let (cleaned, note) = read_css(&written, cx);
+        let editor = Editor {
+            theme,
+            page,
+            mode,
+            draft: saved.clone(),
+            saved,
+            inputs,
+            inherited: inherited(cx),
+            error: SharedString::default(),
+            css,
+            cleaned,
+            note,
+            _typed: typed,
+            picking: false,
+            picked: None,
+            heading,
+        };
         editor.show(cx);
         editor
     }
@@ -141,17 +173,76 @@ impl Editor {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    fn save_css(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (id, written) = (self.theme.clone(), self.css.read(cx).value().to_string());
+        match change(cx, |store| store.save_css(&id, &written)) {
+            Ok(left_out) => {
+                self.error = SharedString::default();
+                let text = css::sanitize(&written).css;
+                self.css.update(cx, |css, cx| css.set_value(text, window, cx));
+                let left_out = if left_out > 0 { format!("; {} left out", css::items(left_out)) } else { String::new() };
+                let on = if appearance(cx).shown.allow_custom_css { "." } else { ", and off until you allow custom CSS." };
+                let page = self.page.clone();
+                // The page holds this editor, and is drawing it.
+                cx.defer(move |cx| drop(page.update(cx, |page, cx| page.say(format!("CSS saved{left_out}{on}"), cx))));
+            }
+            Err(error) => self.error = error.into(),
+        }
+        cx.notify();
+    }
+
+    /// The field of the theme's CSS, what of it is left out and what of it does not apply.
+    fn css(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let row = plain_row(true);
+        let note = self.note.clone().map(|note| aside(note, cx).id("css note").role(Role::Note));
+        if !theme.own() {
+            let words = if theme.published {
+                tr("The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.", cx)
+            } else {
+                "A built-in theme has no CSS of its own. Save a copy of the colors, then edit the copy to add CSS.".into()
+            };
+            return row.child(text(div(), 400, 14., 20.).text_color(look(cx).text_secondary).child(words)).children(note).into_any_element();
+        }
+        let (removed, empty) = (&self.cleaned.removed, self.css.read(cx).value().is_empty());
+        let about = match removed.len() {
+            0 if empty => "Selectors such as :root[data-theme=dark] work.".to_string(),
+            0 => "Nothing will be left out.".into(),
+            count => format!("{} will be left out.", css::items(count)),
+        };
+        let look = look(cx);
+        let field = Textarea::new(&self.css, "CSS of this theme")
+            .labelled()
+            .description(about)
+            .w_full()
+            .h(px(160.))
+            .p(px(10.))
+            .rounded(radius::LG)
+            .border_color(look.border_strong)
+            .bg(look.background)
+            .font(look.mono.clone());
+        let left = (!removed.is_empty()).then(|| {
+            let items = removed.iter().take(12).enumerate().map(|(at, item)| {
+                let words = if item.text.is_empty() { item.reason.label().to_string() } else { format!("{}: {}", item.reason.label(), item.text) };
+                div().id(at).role(Role::ListItem).aria_label(words.clone()).flex().gap(px(8.)).pl(px(8.)).child("•").child(div().min_w_0().flex_1().child(words))
+            });
+            text(div(), 400, 12., 16.).text_color(look.text_secondary).id("left out").role(Role::List).aria_label("Left out of the CSS").children(items)
+        });
+        let off = (!appearance(cx).shown.allow_custom_css && !empty).then(|| aside("Saved CSS stays off until custom CSS is allowed.", cx).self_center());
+        let save = Button::new("save css").variant(Variant::Secondary).size_of(Size::Sm).label("Save CSS").on_click(cx.listener(|editor, _, window, cx| editor.save_css(window, cx)));
+        row.child(text(field, 400, 12., 18.)).children(left).children(note).child(div().flex().gap(px(8.)).child(save).children(off)).into_any_element()
+    }
+
     fn pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (sender, picked) = async_channel::bounded(1);
         sampler::show(sender);
         self.picking = true;
         cx.notify();
         cx.spawn_in(window, async move |editor, cx| {
-            let color = picked.recv().await.ok().flatten();
+            let color = picked.recv().await;
             let _ = editor.update(cx, |editor, cx| {
                 editor.picking = false;
-                if let Some(color) = color {
+                editor.error = if color.is_err() { "This desktop has no color picker.".into() } else { SharedString::default() };
+                if let Ok(Some(color)) = color {
                     let found = tokens_of(color, cx);
                     editor.picked = Some((color::hex([color[0], color[1], color[2], 1.]).into(), found));
                 }
@@ -230,13 +321,10 @@ impl Render for Editor {
             let switch = move |mode: Mode, window: &mut Window, cx: &mut App| drop(editor.update(cx, |editor, cx| editor.switch(mode, window, cx)));
             choice("Palette being edited", &[(Mode::Light, "Light"), (Mode::Dark, "Dark")], self.mode, switch, cx)
         });
-        #[cfg(target_os = "macos")]
         let pick = {
             let label = if self.picking { "Click the interface… (Esc cancels)" } else { "Pick from the interface" };
-            Some(Button::new("pick").variant(Variant::Secondary).size_of(Size::Sm).label(label).disabled(self.picking).on_click(cx.listener(|editor, _, window, cx| editor.pick(window, cx))))
+            Button::new("pick").variant(Variant::Secondary).size_of(Size::Sm).label(label).disabled(self.picking).on_click(cx.listener(|editor, _, window, cx| editor.pick(window, cx)))
         };
-        #[cfg(not(target_os = "macos"))]
-        let pick: Option<Button> = None;
         let head = div()
             .flex()
             .flex_wrap()
@@ -244,7 +332,7 @@ impl Render for Editor {
             .gap(px(12.))
             .child(text(div(), 500, 16., 24.).id("title").track_focus(&self.heading).role(Role::Heading).aria_level(3).aria_label(title.clone()).child(title.clone()))
             .children(modes)
-            .child(div().flex().gap(px(8.)).ml_auto().children(pick));
+            .child(div().flex().gap(px(8.)).ml_auto().child(pick));
         let mut about = String::new();
         if theme.builtin {
             about += "Saving makes a copy of your own; the built-in theme stays as it is. ";
@@ -290,24 +378,30 @@ impl Render for Editor {
                 Button::new("reset").variant(Variant::Ghost).label("Reset to saved").disabled(!changed).on_click(cx.listener(|editor, _, window, cx| editor.write(editor.saved.clone(), window, cx))),
             )
             .child(Button::new("cancel").variant(Variant::Ghost).label("Cancel").on_click(cx.listener(|editor, _, window, cx| editor.close(None, window, cx))));
-        let css = words("Custom CSS", css_words(&theme), cx);
+        let key = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
+        let about_css = format!(
+            "Off until you allow it. It cannot load anything from outside the app, and text it would make unreadable is corrected. If the interface becomes hard to use, press {key}+Alt+A to turn it off."
+        );
+        let allow = toggle("Allow custom CSS", appearance(cx).shown.allow_custom_css, |on, settings| settings.allow_custom_css = on);
+        let allow = plain_row(false).child(words("Custom CSS", about_css, cx)).child(allow);
+        let css = self.css(&theme, cx);
         let lines = Lines::default()
             .row(plain_row(true).child(head).child(aside(about, cx)).children(picked))
             .other(palette)
             .other(div().px(px(16.)).children((!self.error.is_empty()).then(|| problem(self.error.clone(), cx).pb(px(8.)))))
             .other(buttons)
-            .row(plain_row(false).child(css));
+            .row(allow)
+            .row(css);
         card(lines, cx).id("theme editor").data("testid", "theme-editor").role(Role::Group).aria_label(title)
     }
 }
 
-/// What the page says of a theme's CSS, which only a web page can use.
-fn css_words(theme: &Theme) -> &'static str {
-    if theme.css.is_some() {
-        "This theme carries CSS. It is kept and exported with the theme, and not applied: this version of Agent is not a web page."
-    } else {
-        "Not available: this version of Agent is not a web page. CSS a theme brings is kept and exported with it."
-    }
+/// What of `text` is kept as CSS, and what is to be said of the part that does not apply.
+fn read_css(text: &str, cx: &App) -> (Cleaned, Option<String>) {
+    let Appearance { shown, effective, .. } = appearance(cx);
+    let cleaned = css::sanitize(text);
+    let note = css::applied(&cleaned.css, &page_of(shown, effective, effective.mode)).note();
+    (cleaned, note)
 }
 
 /// The system's magnifier, which gives the color under it without asking for any permission.
@@ -323,5 +417,92 @@ mod sampler {
         });
         // SAFETY: the main thread is the one views run on, and the sampler keeps itself and the block until it is done.
         unsafe { NSColorSampler::new().showSamplerWithSelectionHandler(&picked) };
+    }
+}
+
+/// The desktop's own picker, through its portal. A desktop without one drops `answer`.
+#[cfg(target_os = "linux")]
+mod sampler {
+    use ashpd::desktop::{Color, ResponseError};
+
+    pub fn show(answer: async_channel::Sender<Option<[f32; 3]>>) {
+        std::thread::spawn(move || {
+            let picked = async_io::block_on(async { Color::pick().send().await?.response() });
+            let color = match picked {
+                Ok(color) => Some([color.red(), color.green(), color.blue()].map(|part| part as f32)),
+                Err(ashpd::Error::Response(ResponseError::Cancelled)) => None,
+                Err(error) => return eprintln!("ade: no color was picked: {error}"),
+            };
+            let _ = answer.try_send(color);
+        });
+    }
+}
+
+/// Windows has no picker for programs. While one picks here, a layer over the whole screen that cannot be seen takes
+/// the click, so that nothing under it is pressed, and the color is read where the pointer is.
+#[cfg(windows)]
+mod sampler {
+    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{CLR_INVALID, GetDC, GetPixel, ReleaseDC};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_ESCAPE};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, IDC_CROSS, LWA_ALPHA, LoadCursorW, MSG, PostQuitMessage, RegisterClassW,
+        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SetForegroundWindow, SetLayeredWindowAttributes, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_RBUTTONDOWN,
+        WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    };
+    use windows::core::w;
+
+    pub fn show(answer: async_channel::Sender<Option<[f32; 3]>>) {
+        // Its messages are read here and not by gpui's loop.
+        std::thread::spawn(move || {
+            if let Ok(color) = pick() {
+                let _ = answer.try_send(color);
+            }
+        });
+    }
+
+    fn pick() -> windows::core::Result<Option<[f32; 3]>> {
+        // SAFETY: the window lives and dies on this thread, and gets only what each call names.
+        unsafe {
+            let class = WNDCLASSW { lpfnWndProc: Some(hear), hInstance: GetModuleHandleW(None)?.into(), hCursor: LoadCursorW(None, IDC_CROSS)?, lpszClassName: w!("AgentColorPicker"), ..Default::default() };
+            // A second time it is there already.
+            RegisterClassW(&class);
+            let [left, top, width, height] = [SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN].map(|which| GetSystemMetrics(which));
+            let layer = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, class.lpszClassName, w!(""), WS_POPUP | WS_VISIBLE, left, top, width, height, None, None, Some(class.hInstance), None)?;
+            // At 0 Windows would let the click through; 1 of 255 cannot be seen.
+            SetLayeredWindowAttributes(layer, COLORREF(0), 1, LWA_ALPHA)?;
+            let _ = SetForegroundWindow(layer);
+            let _ = SetFocus(Some(layer));
+            let mut message = MSG::default();
+            while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+                DispatchMessageW(&message);
+            }
+            let _ = DestroyWindow(layer);
+            if message.wParam.0 == 0 {
+                return Ok(None);
+            }
+            let mut at = POINT::default();
+            GetCursorPos(&mut at)?;
+            let screen = GetDC(None);
+            let color = GetPixel(screen, at.x, at.y);
+            ReleaseDC(None, screen);
+            // COLORREF is 0x00bbggrr.
+            Ok((color.0 != CLR_INVALID).then(|| [0, 8, 16].map(|shift| (color.0 >> shift & 0xFF) as f32 / 255.)))
+        }
+    }
+
+    /// Ends with 1 for a click, and with 0 for Escape, the other button or another window in front.
+    unsafe extern "system" fn hear(window: HWND, message: u32, one: WPARAM, two: LPARAM) -> LRESULT {
+        // SAFETY: Windows calls this with a message of its own.
+        unsafe {
+            match message {
+                WM_LBUTTONDOWN => PostQuitMessage(1),
+                WM_RBUTTONDOWN | WM_KILLFOCUS => PostQuitMessage(0),
+                WM_KEYDOWN if one.0 == usize::from(VK_ESCAPE.0) => PostQuitMessage(0),
+                _ => return DefWindowProcW(window, message, one, two),
+            }
+            LRESULT(0)
+        }
     }
 }

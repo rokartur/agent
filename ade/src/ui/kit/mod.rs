@@ -48,7 +48,7 @@ pub mod textarea;
 pub mod toast_stack;
 pub mod tooltip;
 pub mod tree_view;
-mod typeset;
+pub mod typeset;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, ElementId, FocusHandle, FontFeatureTag, FontFeatures, Hsla, Pixels, Window, div, px};
@@ -65,11 +65,11 @@ pub fn install(cx: &mut App) {
 
 /// The ring of the control with the keyboard's focus, a CSS `outline` of 2 px `offset` px off its edge: a child of the
 /// control, which has corners of `radius` and a border of `border`. The control must be `relative` and not clip.
-pub fn focus_ring(radius: Pixels, border: f32, offset: f32, cx: &App) -> Div {
+pub fn focus_ring(radius: impl Into<Pixels>, border: f32, offset: f32, cx: &App) -> Div {
     let look = look(cx);
     let width = if look.choice.high_contrast { 3. } else { 2. };
     let out = offset + width;
-    div().absolute().inset(px(-out - border)).rounded(radius + px(out)).border(px(width)).border_color(look.focus_outline)
+    div().absolute().inset(px(-out - border)).rounded(radius.into() + px(out)).border(px(width)).border_color(look.focus_outline)
 }
 
 /// `:focus-visible`: it has the focus, and the keyboard was used last.

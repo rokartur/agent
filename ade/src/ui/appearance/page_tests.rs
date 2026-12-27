@@ -1,7 +1,7 @@
 //! The appearance page in the settings: what is tried on, kept, undone, edited and brought in.
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{ElementId, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{ElementId, Entity, TestAppContext, VisualTestContext, px, size};
 
 use super::*;
 use crate::ui::settings::SettingsPage;
@@ -9,6 +9,8 @@ use crate::ui::stage::{self, Home};
 
 fn open(cx: &mut TestAppContext) -> (Home, Entity<SettingsPage>, &'static mut VisualTestContext) {
     let (home, page, cx) = stage::open(cx, |window, cx| cx.new(|cx| SettingsPage::new(Some("Appearance".into()), window, cx)));
+    // As high as the page: a press reaches only what is in view.
+    cx.simulate_resize(size(px(1100.), px(6000.)));
     cx.run_until_parked();
     (home, page, cx)
 }

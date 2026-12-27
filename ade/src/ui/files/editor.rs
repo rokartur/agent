@@ -818,8 +818,10 @@ impl Render for FileEditor {
             let rest = canvas(
                 |_, _, _| (),
                 move |bounds, (), window, cx| {
-                    let end = bounds.top() + px(state.read(cx).content_height_f64() as f32 + 2. * TOP);
-                    if end < bounds.bottom() {
+                    // The kit counts an empty rest of the view as content, so the last line itself tells where the text ends.
+                    let state = state.read(cx);
+                    let last = state.row_bounds(state.text().lines_len().saturating_sub(1));
+                    if let Some(end) = last.map(|last| last.bottom() + px(TOP)).filter(|end| *end < bounds.bottom()) {
                         window.paint_quad(fill(Bounds::from_corners(point(bounds.left(), end), bounds.bottom_right()), ground));
                     }
                 },

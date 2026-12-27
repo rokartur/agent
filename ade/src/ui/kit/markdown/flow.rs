@@ -9,8 +9,8 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Corners, Element, ElementId, Entity, Font, FontFeatureTag, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hsla, InspectedPart, InspectorElementId, LayoutId, Pixels, ShapedLine, SharedString, Size, Style, StyledText, TextRun,
-    Window, div, fill, point, px, quad, size, transparent_black,
+    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Corners, Element, ElementId, Entity, Font, FontFeatureTag, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hsla, InspectedPart,
+    InspectorElementId, LayoutId, Pixels, ShapedLine, SharedString, Size, Style, StyledText, TextRun, Window, div, fill, point, px, quad, size, transparent_black,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -18,8 +18,8 @@ use super::math::Formula;
 use super::parse::Inline;
 use crate::look::{fade, look};
 use crate::ui::kit::focus_ring;
-use crate::ui::kit::typeset::{Even, above_and_below, baseline, breaks, even, snapped, spaced};
 use crate::ui::kit::selectable::{self, Instead, Place};
+use crate::ui::kit::typeset::{Even, above_and_below, baseline, breaks, even, snapped, spaced};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Mark {
@@ -184,8 +184,6 @@ pub struct Type {
     pub fixed: bool,
     /// A word may break anywhere, and a table's column then needs no more than a letter.
     pub anywhere: bool,
-    /// Its exact distance from an edge that stands on a whole pixel, for the part of one the engine takes off.
-    pub left: Pixels,
     pub chip: Chip,
 }
 
@@ -263,7 +261,19 @@ impl Type {
     pub fn plain(cx: &App) -> Type {
         let look = look(cx);
         let chip = Chip { scale: 0.86, pad: 0.38, pad_y: 0.1, border: 0., radius: px(6.), font: look.mono.clone(), back: fade(look.foreground, 0.065), color: None, whole: false };
-        Type { font: look.sans.clone(), size: px(14.), line: px(22.4), weight: 400., strong: 500., tracking: 0., color: look.foreground, even: Even::Auto, fixed: false, anywhere: false, left: px(0.), chip }
+        Type {
+            font: look.sans.clone(),
+            size: px(14.),
+            line: px(22.4),
+            weight: 400.,
+            strong: 500.,
+            tracking: 0.,
+            color: look.foreground,
+            even: Even::Auto,
+            fixed: false,
+            anywhere: false,
+            chip,
+        }
     }
 
     /// The face, the size and the empty room at both ends of a piece.
@@ -358,7 +368,10 @@ pub fn lay(content: &Content, look: &Type, width: AvailableSpace, window: &mut W
         start = range.end + 1;
         let segments = segments(content, look, range.clone(), window);
         let whole = |line: Range<usize>| -> Pixels {
-            segments.iter().filter(|segment| segment.range.start < line.end && segment.range.end > line.start).fold(px(0.), |width, segment| width + segment.width(&(line.start.max(segment.range.start)..line.end.min(segment.range.end)), tracking))
+            segments
+                .iter()
+                .filter(|segment| segment.range.start < line.end && segment.range.end > line.start)
+                .fold(px(0.), |width, segment| width + segment.width(&(line.start.max(segment.range.start)..line.end.min(segment.range.end)), tracking))
         };
         // The blanks a line ends with hang past its edge.
         let measure = |line: Range<usize>| whole(line.start..line.start + content.text[line].trim_end_matches(' ').len());
@@ -554,12 +567,11 @@ impl Element for Flow {
     }
 
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, kept: &mut Self::RequestLayoutState, window: &mut Window, cx: &mut App) -> Prepaint {
+        let bounds = window.exact_bounds(bounds);
         let laid = kept.borrow_mut().lay(&self.content, &self.look, AvailableSpace::Definite(bounds.size.width), window);
         let hovered = window.use_keyed_state("hovered", cx, |_, _| None);
         let muted = look(cx).text_muted;
-        // The engine gives an element a whole device pixel; on the web its text starts where the layout says.
         let scale = window.scale_factor();
-        let start = bounds.left() + self.look.left - snapped(self.look.left, window);
         selectable::separate(self.before);
         let mut shown = Vec::new();
         let mut links = Vec::new();
@@ -572,7 +584,7 @@ impl Element for Flow {
             };
             let top = bounds.top() + line.top;
             for piece in &line.pieces {
-                let left = start + shift + piece.x;
+                let left = bounds.left() + shift + piece.x;
                 let baseline = top + line.baseline;
                 let area = Bounds::new(point(left, top), size(piece.width, line.height));
                 let (face, font_size, _) = self.look.face(piece.kind);
@@ -608,7 +620,8 @@ impl Element for Flow {
                 let closer = (self.look.tracking != 0. && piece.kind == PieceKind::Words).then(|| window.text_system().shape_line(text.clone(), font_size, &runs, None));
                 let mut element = StyledText::new(text.clone()).with_runs(runs);
                 let layout = element.layout().clone();
-                let style = gpui_kit::TextStyleRefinement { font_size: Some(font_size.into()), line_height: Some(line_height.into()), white_space: Some(gpui_kit::WhiteSpace::Nowrap), ..Default::default() };
+                let style =
+                    gpui_kit::TextStyleRefinement { font_size: Some(font_size.into()), line_height: Some(line_height.into()), white_space: Some(gpui_kit::WhiteSpace::Nowrap), ..Default::default() };
                 let text_bounds = window.with_text_style(Some(style), |window| {
                     let (id, ()) = element.request_layout(None, None, window, cx);
                     window.compute_layout(id, Size { width: AvailableSpace::MaxContent, height: AvailableSpace::MaxContent }, cx);
@@ -617,7 +630,11 @@ impl Element for Flow {
                     // What is no formula KaTeX can set is still told as one.
                     let data = if piece.kind == PieceKind::Tex && window.is_inspected() { vec![("tex", text.to_string())] } else { Vec::new() };
                     let mut draw = |window: &mut Window| element.prepaint(None, None, bounds, &mut (), window, cx);
-                    if data.is_empty() { draw(window) } else { window.inspects_part(InspectedPart { data, bounds, ..Default::default() }, draw) }
+                    if data.is_empty() {
+                        draw(window)
+                    } else {
+                        window.inspects_part(InspectedPart { data, bounds, ..Default::default() }, draw)
+                    }
                     bounds
                 });
                 for (range, mark) in &own {
@@ -648,7 +665,18 @@ impl Element for Flow {
                     Bounds::from_corners(point(x(range.start), y), point(x(range.end), y + thick))
                 });
                 let struck = struck.collect();
-                shown.push(Shown { bounds: area, line: top..area.bottom(), baseline, kind: piece.kind, text: Some((element, text_bounds)), spaced: closer, pads: piece.pads, place, links: marked, struck });
+                shown.push(Shown {
+                    bounds: area,
+                    line: top..area.bottom(),
+                    baseline,
+                    kind: piece.kind,
+                    text: Some((element, text_bounds)),
+                    spaced: closer,
+                    pads: piece.pads,
+                    place,
+                    links: marked,
+                    struck,
+                });
             }
         }
         let links = links.into_iter().enumerate().map(|(index, (link, bounds, _))| self.link(index, link, bounds, &hovered, window, cx)).collect();
@@ -712,6 +740,7 @@ impl Flow {
             .h(bounds.size.height)
             .track_focus(&focus)
             .role(gpui_kit::Role::Link)
+            .data("href", target.href.clone())
             .aria_label(name)
             .cursor_pointer()
             .on_hover(move |over, _, cx| {

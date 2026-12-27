@@ -67,6 +67,7 @@ pub(super) fn refresh_own(cx: &mut App) {
 
 /// The linked computers, under the key every view of them uses.
 pub(super) fn links(cx: &mut App) -> Held<ade_host::linked_hosts::LinkedHostsView> {
+    query::refresh_on(ade_host::linked_hosts::CHANGED, "linked-hosts", cx);
     query::query("linked-hosts", |app| async move { linked_hosts_view(app.state()).await }, cx)
 }
 
@@ -218,7 +219,7 @@ impl SettingsPage {
         let change = move |value: &SharedString, _: &mut Window, cx: &mut App| {
             let _ = page.update(cx, |page, cx| page.select_scope(value, &held, of.as_deref(), cx));
         };
-        native_select("scope", tr("Scope", cx), scopes.value.clone(), choices, change, window, cx).max_w_full().into_any_element()
+        native_select("scope", tr("Scope", cx), scopes.value.clone(), choices, change).max_w_full().into_any_element()
     }
 
     /// The computers this scope could not read, which keep their values, and what became of the last change on each.

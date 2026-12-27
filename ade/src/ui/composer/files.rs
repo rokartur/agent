@@ -272,7 +272,7 @@ impl Files {
             )
         });
         let cards: Vec<_> = cards.collect();
-        let strip: Stateful<Div> = div().id("files").min_w_0().w_full().overflow_x_scroll();
+        let strip: Stateful<Div> = div().id("file-strip").min_w_0().w_full().overflow_x_scroll();
         Some(strip.child(div().flex().gap(px(12.)).p(px(4.)).children(cards)).into_any_element())
     }
 
@@ -425,8 +425,22 @@ fn jpeg(bytes: &[u8], resize: bool) -> Option<Vec<u8>> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn jpeg(_: &[u8], _: bool) -> Option<Vec<u8>> {
-    None
+fn jpeg(bytes: &[u8], resize: bool) -> Option<Vec<u8>> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut photo = crate::ui::files::image::heif(bytes)?;
+    // A JPEG has no transparency: what shows through is white.
+    for pixel in photo.pixels_mut() {
+        let [.., alpha] = pixel.0;
+        pixel.0 = pixel.0.map(|color| ((u32::from(color) * u32::from(alpha) + 255 * (255 - u32::from(alpha))) / 255) as u8);
+    }
+    let mut photo = image::DynamicImage::from(photo);
+    if resize && photo.width().max(photo.height()) > MAX_EDGE {
+        photo = photo.resize(MAX_EDGE, MAX_EDGE, image::imageops::FilterType::CatmullRom);
+    }
+    let mut out = Vec::new();
+    photo.to_rgb8().write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92)).ok()?;
+    Some(out)
 }
 
 /// The folders among what was dropped, which go into the text as `@path`, and the files, which go beside it.
@@ -464,6 +478,14 @@ mod tests {
         assert!(prepare(&sized("a.png"), &png(3000, 1500), false).unwrap().is_none());
         assert!(prepare(&sized("a.gif"), &png(3000, 1500), true).unwrap().is_none());
         assert!(prepare(&sized("a.png"), b"not a picture", true).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_photo_of_an_iphone_becomes_a_jpeg() {
+        let (made, bytes) = prepare(&sized("IMG_1.HEIC"), include_bytes!("../../../tests/fixtures/fields.heic"), true).unwrap().unwrap();
+        assert_eq!((made.name.as_str(), made.kind.as_str(), made.size), ("IMG_1.jpg", "image/jpeg", bytes.len() as u64));
+        let photo = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).unwrap();
+        assert_eq!((photo.width(), photo.height()), (64, 64));
     }
 
     #[test]

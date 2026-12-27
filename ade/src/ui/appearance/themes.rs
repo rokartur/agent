@@ -1,6 +1,6 @@
 //! Themes as data: the built-ins, the colors a theme may hold, and reading a theme from a file: Agent's own, T3 Code's,
-//! a VS Code theme or a Ghostty one (`appearance-themes.ts`). A theme's CSS works on a web page alone: it is kept and
-//! exported as it came, and never applied here.
+//! a VS Code theme or a Ghostty one (`appearance-themes.ts`). A theme's CSS is cleaned
+//! wherever it comes from (`css`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,6 +8,7 @@ use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed}
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use super::css;
 use super::legible::luminance;
 use crate::look::color;
 
@@ -362,8 +363,10 @@ fn clean_sides(value: Option<&Value>) -> Option<SyntaxSides> {
     (sides != SyntaxSides::default()).then_some(sides)
 }
 
-fn css_of(value: &Value) -> Option<String> {
-    value.get("css").and_then(Value::as_str).filter(|css| !css.is_empty()).map(str::to_string)
+/// The CSS of a file or of the store, cleaned, and how much of it was left out: storage is not trusted either.
+fn css_of(value: &Value) -> (Option<String>, usize) {
+    let cleaned = css::sanitize(value.get("css").and_then(Value::as_str).unwrap_or_default());
+    (Some(cleaned.css).filter(|css| !css.is_empty()), cleaned.removed.len())
 }
 
 /// A theme from the store, or None when it is not one.
@@ -372,7 +375,7 @@ pub fn clean_stored_theme(value: &Value) -> Option<Theme> {
     let name = value.get("name")?.as_str().filter(|name| is_name(name))?;
     let palette = |mode: Mode| value.get(mode.name()).map(|palette| clean_palette(palette, &mut Vec::new()));
     let theme =
-        Theme { id: id.into(), name: name.trim().into(), light: palette(Mode::Light), dark: palette(Mode::Dark), css: css_of(value), syntax: clean_sides(value.get("syntax")), ..Theme::default() };
+        Theme { id: id.into(), name: name.trim().into(), light: palette(Mode::Light), dark: palette(Mode::Dark), css: css_of(value).0, syntax: clean_sides(value.get("syntax")), ..Theme::default() };
     (theme.light.is_some() || theme.dark.is_some()).then_some(theme)
 }
 
@@ -516,11 +519,14 @@ struct Draft {
     id: Option<Value>,
     /// Its colors; the rest of `theme` is filled in at the end.
     theme: Theme,
+    /// How much of its CSS was left out.
+    left_out: usize,
 }
 
 impl Draft {
     fn of(file: &Value) -> Draft {
-        Draft { name: file.get("name").cloned(), id: file.get("id").cloned(), theme: Theme { css: css_of(file), syntax: clean_sides(file.get("syntax")), ..Theme::default() } }
+        let (css, left_out) = css_of(file);
+        Draft { name: file.get("name").cloned(), id: file.get("id").cloned(), theme: Theme { css, syntax: clean_sides(file.get("syntax")), ..Theme::default() }, left_out }
     }
 }
 
@@ -821,8 +827,8 @@ pub fn parse_import(text: &str, existing: &[Theme], file: Option<&str>) -> Resul
             _ => return Err(format!("The theme id \"{id}\" is reserved for a built-in theme or a setting.")),
         }
     }
-    if draft.theme.css.is_some() {
-        notes.push("Its CSS is kept with the theme and not applied: this version of Agent is not a web page.".into());
+    if draft.left_out > 0 {
+        notes.push(format!("CSS: {} left out as unsafe or unsupported.", css::items(draft.left_out)));
     }
     let (id, name) = fresh_identity(&name, existing, Some(&id));
     Ok(Import { theme: Theme { id, name, ..draft.theme }, notes })
@@ -969,15 +975,14 @@ mod tests {
     #[test]
     fn a_t3_code_theme_brings_both_modes_its_syntax_and_its_css() {
         let theme = r##"{"version":1,"name":"Dusk","appearance":"dark","colors":{"canvas":"#101018","text":"#e8e8f0","accent":"#8b7cff","border":"#2a2a3a","error":"#ff6b6b"},
-            "variants":{"light":{"canvas":"#fafaff","text":"#1a1a22","accent":"#5b4cdf"}},"css":"[data-slot='button'] { border-radius: 2px; }","syntax":{"dark":{"keyword":{"color":"#ff79c6"}}}}"##;
+            "variants":{"light":{"canvas":"#fafaff","text":"#1a1a22","accent":"#5b4cdf"}},"css":"@import 'x';[data-slot='button'] { border-radius: 2px; }","syntax":{"dark":{"keyword":{"color":"#ff79c6"}}}}"##;
         let Import { theme, notes } = ok(theme);
         assert_eq!((theme.id.as_str(), theme.name.as_str()), ("dusk", "Dusk"));
         has(&theme.dark, &[("background", "#101018"), ("foreground", "#e8e8f0"), ("primary.background", "#8b7cff"), ("border", "#2a2a3a"), ("danger.background", "#ff6b6b")]);
         has(&theme.light, &[("background", "#fafaff"), ("foreground", "#1a1a22"), ("primary.background", "#5b4cdf")]);
         assert_eq!(theme.syntax(Mode::Dark).unwrap()["keyword"], "#ff79c6");
-        // Kept to the letter for the versions that can apply it, and the import says it does nothing here.
-        assert_eq!(theme.css.as_deref(), Some("[data-slot='button'] { border-radius: 2px; }"));
-        assert!(notes[0].contains("CSS"));
+        assert_eq!(theme.css.as_deref(), Some("[data-slot=\"button\"] {\n  border-radius: 2px;\n}\n"));
+        assert_eq!(notes, ["CSS: 1 item left out as unsafe or unsupported."]);
         assert_eq!(ok(&export(&theme)).theme, theme);
     }
 

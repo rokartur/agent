@@ -22,8 +22,11 @@ use crate::{Pixels, Size, StateInner, px};
 
 /// The height (a hint, not a measurement) an item has until it is measured,
 /// held by the list's state once it was given one.
+///
+/// Agent's change: the second is whether each item came with a height of its own, which it keeps where a change of width
+/// forgets what was measured (`ListState::set_item_heights`).
 #[derive(Default)]
-pub(crate) struct ItemHeightHint(Option<Pixels>);
+pub(crate) struct ItemHeightHint(Option<Pixels>, bool);
 
 /// Makes `height` the hint of the items `state` makes from here on.
 pub(crate) fn set(state: &mut StateInner, height: Pixels) {
@@ -37,4 +40,20 @@ pub(crate) fn size_hint(state: &StateInner) -> Option<Size<Pixels>> {
         width: px(0.),
         height,
     })
+}
+
+/// Agent's change: what an item whose height a change of width forgets is given: its last one, where the items came with
+/// heights of their own.
+pub(crate) fn forgotten(state: &StateInner, item: &crate::ListItem) -> Option<Size<Pixels>> {
+    state
+        .fast_item_height_hint
+        .1
+        .then(|| item.size_hint())
+        .flatten()
+        .or_else(|| size_hint(state))
+}
+
+/// Agent's change: from here on the items come with heights of their own.
+pub(crate) fn set_each(state: &mut StateInner) {
+    state.fast_item_height_hint.1 = true;
 }

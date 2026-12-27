@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
 
-use super::layout::{Row, inert, press};
+use super::layout::{Combo, Row, inert, press};
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
 use crate::prefs::{self, Preferences};
@@ -71,7 +71,12 @@ pub(super) fn select<T: Copy + PartialEq + 'static>(name: SharedString, value: T
                 change(*value, cx);
             }
         })
-        .min_w(px(160.))
+        .w_auto()
+}
+
+/// `select` as wide as the row's other controls.
+pub(super) fn combo<T: Copy + PartialEq + 'static>(name: SharedString, value: T, options: Vec<(T, SharedString)>, read_only: bool, change: impl Fn(T, &mut App) + 'static) -> Combo {
+    Combo(select(name, value, options, read_only, change))
 }
 
 /// Puts the page's own rows back to what the app ships with; what the sidebar's hold, once its area has them.

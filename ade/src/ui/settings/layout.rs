@@ -23,6 +23,7 @@ use crate::look::{fade, look, mix_srgb, radius, shadow, text};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::input::{Input, InputState};
+use crate::ui::kit::markdown::prose;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::kit::{focus_ring, focus_visible, motion, part};
@@ -382,7 +383,7 @@ pub struct Row {
     linked: bool,
     title: SharedString,
     badge: Option<AnyElement>,
-    description: Option<AnyElement>,
+    description: Option<SharedString>,
     status: Option<AnyElement>,
     says: Option<SharedString>,
     managed: bool,
@@ -391,6 +392,7 @@ pub struct Row {
     quiet: bool,
     beside: bool,
     control: Option<AnyElement>,
+    roomy: bool,
     children: Vec<AnyElement>,
 }
 
@@ -412,6 +414,7 @@ impl Row {
             quiet: false,
             beside: false,
             control: None,
+            roomy: false,
             children: Vec::new(),
         }
     }
@@ -428,8 +431,8 @@ impl Row {
         self
     }
 
-    pub fn description(mut self, description: impl IntoElement) -> Row {
-        self.description = Some(description.into_any_element());
+    pub fn description(mut self, description: impl Into<SharedString>) -> Row {
+        self.description = Some(description.into());
         self
     }
 
@@ -473,6 +476,12 @@ impl Row {
         self.control = Some(control.into_any_element());
         self
     }
+
+    /// Keeps the room for what stands under the row while there is nothing, as the web's generated rows do.
+    pub fn roomy(mut self) -> Row {
+        self.roomy = true;
+        self
+    }
 }
 
 impl ParentElement for Row {
@@ -482,8 +491,8 @@ impl ParentElement for Row {
 }
 
 /// The line under a row's title.
-pub fn described(line: impl IntoElement, cx: &App) -> Div {
-    text(div(), 400, 12., 18.).max_w(px(672.)).text_color(look(cx).text_muted).child(line)
+pub fn described(line: impl Into<SharedString>, cx: &App) -> Div {
+    div().max_w(px(672.)).child(prose(line, 12., 18., look(cx).text_muted).pretty())
 }
 
 impl RenderOnce for Row {
@@ -507,9 +516,12 @@ impl RenderOnce for Row {
         let inheritance = self.inheritance.map(|button| slot().when(!shown, |slot| slot.opacity(0.).group_hover(hover.clone(), |style| style.opacity(1.))).child(button));
         let managed = if self.managed { policy::managed_by(window, cx) } else { None };
         let status = (self.status.is_some() || managed.is_some()).then(|| text(div(), 400, 12., 16.).mt(px(4.)).pt(px(2.)).text_color(muted).children(self.status).children(managed));
+        // The room of the control's column stays when there is none.
+        let room = if self.control.is_some() || !frame.beside { 0. } else if self.beside { 24. } else { 32. };
         let words = div()
             .min_w_0()
             .flex_1()
+            .pr(px(room))
             .child(
                 div()
                     .flex()
@@ -525,10 +537,11 @@ impl RenderOnce for Row {
         let control =
             self.control.map(|control| div().flex().min_w_0().flex_none().items_center().gap(px(8.)).map(|slot| if frame.beside { slot.justify_end() } else { slot.w_full() }).child(control));
         let main = div().flex().map(|main| if frame.beside { main.items_center().gap(px(32.)) } else { main.flex_col().gap(px(12.)) }).child(words).children(control);
-        let more = !self.children.is_empty();
+        let more = self.roomy || !self.children.is_empty();
         let row = div().group(hover).px(px(frame.inset)).pt(px(12.)).pb(px(if more { 4. } else { 12. })).child(main).when(more, |row| row.child(div().pt(px(12.)).pb(px(8.)).children(self.children)));
         let row = if self.linked { anchored(row, self.id, &focus, true, window, cx) } else { row.id(ElementId::Name(self.id)).track_focus(&focus) };
-        let row = row.data("slot", "settings-row").role(Role::Group).aria_label(self.title);
+        let row = row.data("slot", "settings-row").role(Role::Group);
+        // The control has the title for its name: a group of the same name would only say it twice.
         match self.says {
             Some(says) => row.data("field", "").aria_description(says),
             None => row,
@@ -538,8 +551,8 @@ impl RenderOnce for Row {
 
 /// A button without a look of its own: it has the pointer, the keyboard and the ring, 1 px off its edge unless
 /// `offset` says otherwise.
-pub fn press(id: impl Into<ElementId>, name: impl Into<SharedString>, corners: Pixels, offset: f32, window: &mut Window, cx: &mut App) -> base::Button {
-    let id = id.into();
+pub fn press(id: impl Into<ElementId>, name: impl Into<SharedString>, corners: impl Into<Pixels>, offset: f32, window: &mut Window, cx: &mut App) -> base::Button {
+    let (id, corners) = (id.into(), corners.into());
     let focus = window.use_keyed_state(part(&id, "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
     let ring = focus_visible(&focus, window).then(|| focus_ring(corners, 0., offset, cx));
     base::Button::new(id).track_focus(&focus).accessibility_label(name).relative().rounded(corners).cursor_pointer().children(ring)
@@ -569,10 +582,20 @@ pub fn text_button(id: impl Into<ElementId>, glyph: &str, label: impl Into<Share
     if disabled { button.opacity(0.5) } else { button.hover(move |style| style.text_color(strong)) }
 }
 
+/// A select in a row: at least 160 px wide beside the row's text, and as wide as its words under it.
+#[derive(IntoElement)]
+pub struct Combo(pub Select);
+
+impl RenderOnce for Combo {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let beside = Frame::of(window, cx).beside;
+        self.0.when(beside, |select| select.min_w(px(160.))).w_auto()
+    }
+}
+
 /// The padding of a block that stands in a group as a row does.
-pub fn block(window: &Window, cx: &mut App) -> Div {
-    let frame = Frame::of(window, cx);
-    div().flex().flex_col().min_w_0().px(px(frame.inset)).py(px(12.))
+pub fn block() -> Div {
+    div().flex().flex_col().min_w_0().p(px(12.))
 }
 
 /// A change on its way: its controls wait, and what went wrong stays until the next one.
@@ -738,7 +761,6 @@ pub fn advanced(targets: &[SharedString], rows: impl FnOnce(&mut Window, &mut Ap
         open.update(cx, |open, _| *open = true);
     }
     let shown = *open.read(cx);
-    let frame = Frame::of(window, cx);
     let turn = transition("advanced turn", if shown { 0.25 } else { 0. }, Transition::new(Duration::from_millis(150)).easing(motion::easing([0.2, 0., 0., 1.])), window, cx);
     let label = tr("Advanced", cx);
     let button = press("advanced", label.clone(), radius::XL, 1., window, cx);
@@ -748,7 +770,7 @@ pub fn advanced(targets: &[SharedString], rows: impl FnOnce(&mut Window, &mut Ap
         .min_h(px(40.))
         .justify_start()
         .gap(px(6.))
-        .px(px(frame.inset))
+        .px(px(12.))
         .text_color(muted)
         .hover(move |style| style.text_color(strong))
         .aria_expanded(shown)
@@ -820,9 +842,6 @@ pub fn native_select(
     value: impl Into<SharedString>,
     choices: Vec<Choice>,
     change: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
-    _: &mut Window,
-    cx: &mut App,
 ) -> Select {
-    let border = look(cx).border;
-    Select::new(id, name, value).options(choices).on_change(change).w_auto().h(px(32.)).min_h(px(32.)).px(px(8.)).border_1().border_color(border).rounded(radius::LG)
+    Select::new(id, name, value).options(choices).on_change(change).native()
 }

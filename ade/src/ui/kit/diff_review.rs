@@ -10,6 +10,7 @@
 mod block;
 mod draw;
 mod model;
+mod moves;
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -19,18 +20,28 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, ListAlignment, ListOffset, ListState, Pixels, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, px};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, ListAlignment, ListOffset, ListState, Pixels, ScrollHandle, SharedString, Subscription, Task,
+    WeakEntity, Window, px,
+};
 
 use super::code_lines::{Press, Spot};
+use super::motion::Glide;
 use crate::highlight::Highlighted;
+use crate::look::look;
 use block::Block;
-pub use model::{Author, Column, DiffComment, DiffFile, File, Hunk, Lines, Match, Row, RowKind, Side, Status, Target, View, find, is_test_file, occurrences, parse_git_patch, parse_patch, plural, relocate};
+pub use model::{
+    Author, Column, DiffComment, DiffFile, File, Hunk, Lines, Match, Row, RowKind, Side, Status, Target, View, find, is_test_file, occurrences, parse_git_patch, parse_patch, plural, relocate,
+};
 use model::{Edge, Gap, files, gaps, target};
+use moves::{Sway, Turn};
 
 /// Files with more changed lines than this wait for "Load diff".
 const LARGE: usize = 400;
 /// So many lines more with each press on a gap's arrow.
 const STEP: usize = 20;
+/// The long list is cut into parts of so many lines.
+const CHUNK: usize = 80;
 /// How long a deleted comment can be brought back.
 const UNDO: Duration = Duration::from_secs(6);
 
@@ -115,7 +126,10 @@ pub enum Event {
     /// The file at the top of the list.
     File(SharedString),
     /// These changes were decided, or put back.
-    Decided { changes: Vec<SharedString>, decision: Option<Decision> },
+    Decided {
+        changes: Vec<SharedString>,
+        decision: Option<Decision>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -188,19 +202,9 @@ enum Item {
     Lines(Rc<Block>, Range<usize>),
     /// The comments on a row.
     Thread(Rc<Block>, usize),
+    /// Entries that are coming or going.
+    Turn(Rc<Turn>),
     End,
-}
-
-impl Item {
-    /// About how high it is.
-    fn about(&self) -> Pixels {
-        match self {
-            Item::Lines(_, range) => draw::LINE * range.len() as f32,
-            Item::Thread(..) => px(100.),
-            Item::Instead(_) => px(400.),
-            _ => draw::HUNK,
-        }
-    }
 }
 
 impl PartialEq for Item {
@@ -211,6 +215,7 @@ impl PartialEq for Item {
             (Item::Gap(a, b), Item::Gap(c, d)) | (Item::Hunk(a, b), Item::Hunk(c, d)) => (a, b) == (c, d),
             (Item::Lines(a, b), Item::Lines(c, d)) => Rc::ptr_eq(a, c) && b == d,
             (Item::Thread(a, b), Item::Thread(c, d)) => Rc::ptr_eq(a, c) && b == d,
+            (Item::Turn(a), Item::Turn(b)) => Rc::ptr_eq(a, b),
             (Item::End, Item::End) => true,
             _ => false,
         }
@@ -225,6 +230,7 @@ impl Item {
             Item::Header(file) | Item::Stale(file) | Item::Note(file) | Item::Instead(file) | Item::Gap(file, _) => Some((*file, None)),
             Item::Hunk(file, hunk) => Some((*file, Some(*hunk))),
             Item::Lines(block, _) | Item::Thread(block, _) => Some((block.at, block.hunk)),
+            Item::Turn(turn) => turn.items[0].place(),
             Item::End => None,
         }
     }
@@ -271,13 +277,27 @@ pub struct DiffReview {
     changed: bool,
     blocks: HashMap<SharedString, Rc<Block>>,
     colors: HashMap<SharedString, [Option<Entity<Highlighted>>; 2]>,
-    scrolls: HashMap<SharedString, ScrollHandle>,
+    /// How far each part of a block is scrolled sideways.
+    scrolls: HashMap<(SharedString, usize), ScrollHandle>,
     focus: FocusHandle,
     tree_focus: FocusHandle,
     line_focus: Ids,
     /// The line of each block that has the keyboard.
     lines: HashMap<SharedString, (Column, usize)>,
     dragging: bool,
+    /// The entries that nothing turns, and what they are called.
+    settled: Vec<Item>,
+    keys: Vec<SharedString>,
+    /// Whether the next change of the entries is one that a person sees move.
+    moves: bool,
+    turns: Vec<Rc<Turn>>,
+    /// The thread that folds, by its first comment.
+    folding: Option<(String, Sway)>,
+    /// The entry it scrolls to, how far down that is, and the way there.
+    glide: Option<(ListOffset, Pixels, Glide)>,
+    /// The width of the list, and whether its lines wrap: the heights of its entries are guessed for these.
+    pane: Pixels,
+    wraps: bool,
     /// How wide it was drawn.
     room: Rc<Cell<Pixels>>,
     /// The width of a digit.
@@ -293,7 +313,11 @@ pub struct DiffReview {
 enum Goal {
     File(SharedString),
     Hunk(SharedString),
-    Line { block: SharedString, row: usize, center: bool },
+    Line {
+        block: SharedString,
+        row: usize,
+        center: bool,
+    },
     /// The change stays this far under the list's top.
     Keep(SharedString, Pixels),
 }
@@ -365,6 +389,14 @@ impl DiffReview {
             line_focus: HashMap::new(),
             lines: HashMap::new(),
             dragging: false,
+            settled: Vec::new(),
+            keys: Vec::new(),
+            moves: false,
+            turns: Vec::new(),
+            folding: None,
+            glide: None,
+            pane: px(0.),
+            wraps: false,
             room: Rc::default(),
             digits: Cell::default(),
             switched: 0,
@@ -416,6 +448,10 @@ impl DiffReview {
         // A file that is the same keeps its rows, and with them what was laid out of it.
         let mut kept: HashMap<SharedString, (DiffFile, Rc<File>)> = self.files.iter().zip(std::mem::take(&mut self.given)).map(|(file, given)| (file.id.clone(), (given, file.clone()))).collect();
         let old: HashMap<_, _> = kept.iter().map(|(id, (_, file))| (id.clone(), file.clone())).collect();
+        // What comes in is seen to come; what is gone cannot be drawn anymore.
+        self.moves = true;
+        self.settled.clear();
+        self.turns.clear();
         self.files = files(&given, |id, file| kept.remove(id).filter(|(given, _)| given == file).map(|(_, file)| file));
         self.given = given;
         for file in &self.files.clone() {
@@ -437,6 +473,7 @@ impl DiffReview {
 
     pub fn set_comments(&mut self, comments: Vec<DiffComment>, cx: &mut Context<DiffReview>) {
         if self.comments != comments {
+            self.moves = true;
             self.comments = comments;
             self.redraw(cx);
         }
@@ -469,6 +506,7 @@ impl DiffReview {
 
     /// Opens or closes a file, or a change that was decided.
     pub fn set_open(&mut self, id: &SharedString, open: bool, cx: &mut Context<DiffReview>) {
+        self.moves = true;
         self.open.insert(id.clone(), open);
         self.redraw(cx);
     }
@@ -530,10 +568,13 @@ impl DiffReview {
         let file = self.files[at].clone();
         let id: SharedString = format!("{}:{name}", file.id).into();
         let (split, this) = (self.layout == View::Split, self.this.clone());
-        self.blocks.entry(id.clone()).or_insert_with(|| {
-            let rows = file.unchanged(gap, from, count);
-            Rc::new(Block::of_gap(this, id, file, at, rows, split))
-        }).clone()
+        self.blocks
+            .entry(id.clone())
+            .or_insert_with(|| {
+                let rows = file.unchanged(gap, from, count);
+                Rc::new(Block::of_gap(this, id, file, at, rows, split))
+            })
+            .clone()
     }
 
     fn build(&mut self) -> Vec<Item> {
@@ -614,13 +655,14 @@ impl DiffReview {
 
     fn lines_of(&self, block: &Rc<Block>, items: &mut Vec<Item>) {
         let mut from = 0;
-        for row in self.threads(block) {
-            items.push(Item::Lines(block.clone(), from..row + 1));
-            items.push(Item::Thread(block.clone(), row));
-            from = row + 1;
-        }
-        if from < block.len() {
-            items.push(Item::Lines(block.clone(), from..block.len()));
+        let threads = self.threads(block);
+        for row in 0..block.len() {
+            let thread = threads.binary_search(&row).is_ok();
+            if thread || self.edge(block, row + 1) {
+                items.push(Item::Lines(block.clone(), from..row + 1));
+                from = row + 1;
+            }
+            items.extend(thread.then(|| Item::Thread(block.clone(), row)));
         }
     }
 
@@ -650,7 +692,7 @@ impl DiffReview {
     }
 
     /// Brings the list to what the state now says, and to where it should stand.
-    fn follow(&mut self, layout: View, cx: &mut Context<DiffReview>) {
+    fn follow(&mut self, layout: View, pane: Pixels, window: &Window, cx: &mut Context<DiffReview>) {
         if self.layout != layout {
             self.layout = layout;
             self.blocks.clear();
@@ -660,22 +702,38 @@ impl DiffReview {
             self.lines.clear();
             self.changed = true;
         }
-        if std::mem::take(&mut self.changed) {
-            let items = self.build();
+        // Until they are drawn, the entries stand for as much as they will about take, so the bar is right from the start
+        // and so is a jump over them.
+        let other = (std::mem::replace(&mut self.pane, pane), std::mem::replace(&mut self.wraps, self.wrap)) != (pane, self.wrap);
+        let turned = self.tick(window, cx);
+        if std::mem::take(&mut self.changed) || turned {
+            let settled = self.build();
+            let keys: Vec<_> = settled.iter().map(|item| self.name_of(item)).collect();
+            if std::mem::take(&mut self.moves) && !self.options.bare && !look(cx).reduced_motion && pane > px(0.) {
+                self.turn(&settled, &keys, cx);
+            }
+            let items = self.turning(&settled, &keys);
+            (self.settled, self.keys) = (settled, keys);
+            if !self.turns.is_empty() {
+                window.request_animation_frame();
+            }
             let same = self.items.iter().zip(&items).take_while(|(a, b)| a == b).count();
             let end = self.items[same..].iter().rev().zip(items[same..].iter().rev()).take_while(|(a, b)| a == b).count();
             // The lines with the keyboard stay drawn when they are scrolled away, or their keys would go nowhere.
             let fresh = &items[same..items.len() - end];
             let handles: Vec<_> = fresh.iter().map(|item| if let Item::Lines(block, _) = item { self.commentable(block).then(|| self.line_handle(&block.id, cx)) } else { None }).collect();
-            // Until they are drawn, the entries stand for as much as they take on average, so the bar is right from the start.
-            let height = items.iter().map(Item::about).fold(px(0.), |sum, height| sum + height) / items.len() as f32;
-            let _ = self.list.clone().with_uniform_item_height(height);
+            let heights: Vec<_> = fresh.iter().map(|item| self.about(item, cx)).collect();
             self.list.splice_focusable(same..self.items.len() - end, handles);
             self.items = Rc::new(items);
             self.list.remeasure();
+            self.list.set_item_heights(same, heights);
+        }
+        if other {
+            self.list.remeasure();
+            self.list.set_item_heights(0, self.items.iter().map(|item| self.about(item, cx)).collect::<Vec<_>>());
         }
         if let Some(goal) = self.goal.take() {
-            self.reach(goal);
+            self.reach(goal, cx);
         }
     }
 
@@ -690,7 +748,8 @@ impl DiffReview {
         ListOffset { item_ix, offset_in_item: offset_in_item.max(px(0.)) }
     }
 
-    fn reach(&mut self, goal: Goal) {
+    fn reach(&mut self, goal: Goal, cx: &App) {
+        self.glide = None;
         let find = |of: &dyn Fn(&Item) -> bool| self.items.iter().position(of);
         let hunk = |id: &SharedString| {
             find(&|item| match item {
@@ -703,14 +762,14 @@ impl DiffReview {
         match goal {
             Goal::File(id) => {
                 if let Some(item_ix) = find(&|item| item.place().is_some_and(|(file, _)| self.files[file].id == id)) {
-                    self.list.scroll_to(ListOffset { item_ix, offset_in_item: px(0.) });
+                    self.glide(ListOffset { item_ix, offset_in_item: px(0.) }, cx);
                 }
             }
             Goal::Hunk(id) => {
                 let Some(item_ix) = hunk(&id) else { return };
                 let top = self.list.bounds_for_item(item_ix).map(|bounds| bounds.top());
                 if top.is_none_or(|top| top < view.top() + px(40.) || top > view.bottom() - px(80.)) {
-                    self.list.scroll_to(ListOffset { item_ix, offset_in_item: px(0.) });
+                    self.glide(ListOffset { item_ix, offset_in_item: px(0.) }, cx);
                 }
             }
             Goal::Keep(id, under) => {
@@ -720,15 +779,21 @@ impl DiffReview {
             }
             Goal::Line { block, row, center } => {
                 let at = find(&|item| matches!(item, Item::Lines(own, range) if own.id == block && range.contains(&row)));
-                let Some((item_ix, Item::Lines(_, range))) = at.map(|at| (at, &self.items[at])) else { return };
+                let Some((item_ix, Item::Lines(block, range))) = at.map(|at| (at, &self.items[at])) else { return };
                 // Lines that wrap are not counted here: the row is then a little under the place it is brought to.
-                let pad = if range.start == 0 { px(4.) } else { px(0.) };
+                let pad = if self.edge(block, range.start) { px(4.) } else { px(0.) };
                 let into = pad + draw::LINE * (row - range.start) as f32;
                 let place = self.list.bounds_for_item(item_ix).map(|bounds| bounds.top() + into);
                 let seen = place.is_some_and(|place| place >= view.top() + px(80.) && place + draw::LINE <= view.bottom());
                 if !seen {
                     let below = place.is_some_and(|place| place > view.top());
-                    let room = if center { (view.size.height - draw::LINE) / 2. } else if below { view.size.height - draw::LINE } else { px(80.) };
+                    let room = if center {
+                        (view.size.height - draw::LINE) / 2.
+                    } else if below {
+                        view.size.height - draw::LINE
+                    } else {
+                        px(80.)
+                    };
                     self.list.scroll_to(self.above(item_ix, into, room));
                 }
             }
@@ -745,6 +810,8 @@ impl DiffReview {
     }
 
     fn scrolled(&mut self, cx: &mut Context<DiffReview>) {
+        // The person's own scroll ends the one under way.
+        self.glide = None;
         let top = self.list.logical_scroll_top().item_ix;
         let view = self.list.viewport_bounds().top();
         let near = |at: &usize| self.list.bounds_for_item(*at).is_some_and(|bounds| bounds.top() - view <= px(8.));
@@ -834,6 +901,7 @@ impl DiffReview {
             };
             self.open.remove(id);
         }
+        self.moves = true;
         // A file whose last change was decided folds, and one that is open to review again unfolds.
         let decided: HashSet<_> = changes.iter().filter_map(|id| self.unit(id)).map(|(_, file)| file.id.clone()).collect();
         self.open.retain(|id, _| !decided.contains(id));
@@ -874,6 +942,7 @@ impl DiffReview {
             };
             back.entry(decision).or_default().push(id);
         }
+        self.moves = true;
         for (decision, changes) in back {
             cx.emit(Event::Decided { changes, decision });
         }
@@ -1082,6 +1151,7 @@ impl DiffReview {
     }
 
     fn tell_comments(&mut self, cx: &mut Context<DiffReview>) {
+        self.moves = true;
         cx.emit(Event::Comments(self.comments.clone()));
         self.redraw(cx);
     }
@@ -1102,6 +1172,7 @@ impl DiffReview {
             cx.background_executor().timer(UNDO).await;
             let _ = this.update(cx, |this: &mut DiffReview, cx| {
                 this.deleted.retain(|deleted| deleted.comment.id != id);
+                this.moves = true;
                 this.redraw(cx);
             });
         });
@@ -1165,6 +1236,7 @@ impl DiffReview {
         let shown = self.shown.entry((file, gap)).or_default();
         shown[0].extend(top);
         shown[1].extend(bottom);
+        self.moves = true;
         self.redraw(cx);
     }
 

@@ -13,7 +13,7 @@ use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Task, Window, div, p
 use serde_json::{Value, json};
 
 use super::device::{Toggle, toggle};
-use super::layout::{Group, Row, Section, anchor, block, note, problem, ruled};
+use super::layout::{Group, Row, Section, anchor, block, note, problem};
 use super::{Place, others, sidebar};
 use crate::i18n::tr;
 use crate::look::{fade, look, radius, text};
@@ -24,7 +24,7 @@ use crate::{host, prefs};
 
 pub(super) fn rows(place: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let workflows = others::workflow_labs(place, window, cx);
-    let workflows = Section::new(tr("Workflows", cx)).id("workflows").child(Group::new().child(block(window, cx).child(workflows)));
+    let workflows = Section::new(tr("Workflows", cx)).id("workflows").child(Group::new().child(block().child(workflows)));
     let accepted = prefs::get(cx).labs_warning_accepted;
     let content = Section::new(tr("Beta", cx)).id("beta").child(Group::new().children(beta(window, cx)));
     // The engine has no blur: the rows behind the warning fade, take no input and are not told to a screen reader.
@@ -37,7 +37,7 @@ pub(super) fn rows(place: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyE
 
 fn beta(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let own = sidebar::labs(cx);
-    let own = ruled(own, cx);
+    let own = sidebar::listed(own, cx);
     let mut rows = vec![anchor(own, "sidebar-labs", window, cx).into_any_element(), fast_checkout(window, cx)];
     rows.extend(compaction(window, cx));
     rows.extend(gateway(window, cx));
@@ -170,7 +170,8 @@ fn fast_checkout(window: &mut Window, cx: &mut App) -> AnyElement {
     let title = tr("Fast worktree checkout", cx);
     let words = "On macOS with Git 2.42 or later, reuse an APFS copy of committed files. Sparse checkouts, filters and other volumes use regular Git. Turning this off clears cached files.";
     let now = state.read(cx);
-    let words = div().child(tr(words, cx)).children((!now.error.is_empty()).then(|| now.error.clone()));
+    // On the web the error stands in the same line, right behind the words.
+    let words = format!("{}{}", tr(words, cx), now.error);
     let (on, fixed, managed) = (now.flag("enabled"), now.fixed(), now.flag("locked"));
     let switch = Switch::new("switch", on).name(title.clone()).disabled(fixed).on_change(move |on, _, cx| ask(&state, Some(on.into()), checkout, cx));
     Row::new(title).id("fast-worktree-checkout").managed(managed).description(words).control(switch).into_any_element()

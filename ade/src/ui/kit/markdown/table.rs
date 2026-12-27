@@ -54,9 +54,12 @@ pub fn table(draw: &mut Draw, table: &Rc<Table>, face: &Type, window: &mut Windo
         .min_w_0()
         .child(
             // Only what hides its overflow clips it to round corners.
-            div().overflow_hidden().rounded(radius::PANEL).border_1().border_color(border).child(
-                div().id("scroll").overflow_x_scroll().role(gpui_kit::Role::Region).aria_label("Table").flex().child(Grid { cells: Rc::new(RefCell::new(rows)) }),
-            ),
+            div()
+                .overflow_hidden()
+                .rounded(radius::PANEL)
+                .border_1()
+                .border_color(border)
+                .child(div().id("scroll").overflow_x_scroll().role(gpui_kit::Role::Region).aria_label("Table").flex().child(Grid { cells: Rc::new(RefCell::new(rows)) })),
         )
         .child(copy(table.clone(), group, window, cx))
         .into_any_element()
@@ -88,7 +91,8 @@ fn copy(table: Rc<Table>, group: &'static str, window: &mut Window, cx: &mut App
     let menu = Menu::new("copy-menu")
         .align(menu::Align::End)
         .trigger(move |trigger| {
-            let button = Button::new("copy").variant(Variant::Ghost).size_of(Size::Sm).size(px(28.)).p_0().name(if done { "Table copied" } else { "Copy table" }).track_focus(&trigger.focus).child(glyph);
+            let button =
+                Button::new("copy").variant(Variant::Ghost).size_of(Size::Sm).size(px(28.)).p_0().name(if done { "Table copied" } else { "Copy table" }).track_focus(&trigger.focus).child(glyph);
             let shown = if focused || trigger.open { 1. } else { 0. };
             div().id("copy-place").opacity(shown).group_hover(group, |place| place.opacity(1.)).transition_colors(duration::STANDARD).child(button)
         })
@@ -214,7 +218,16 @@ impl Element for Grid {
         (id, columns)
     }
 
-    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, columns: &mut Self::RequestLayoutState, window: &mut Window, cx: &mut App) -> Self::PrepaintState {
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        columns: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let bounds = window.exact_bounds(bounds);
         let widths = share(columns, bounds.size.width);
         let mut rows = self.cells.borrow_mut();
         let heights = heights(&rows, &widths, window);
@@ -232,7 +245,16 @@ impl Element for Grid {
         lines
     }
 
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut Self::RequestLayoutState, lines: &mut Self::PrepaintState, window: &mut Window, cx: &mut App) {
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        lines: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let (head, border) = (fade(look(cx).surface_muted, 0.7), look(cx).border_subtle);
         let across = |top, height| Bounds::new(point(bounds.left(), top), size(bounds.size.width, height));
         if let Some((top, height)) = lines.first() {

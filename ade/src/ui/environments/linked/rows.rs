@@ -14,7 +14,7 @@ use crate::host;
 use crate::look::{look, text};
 use crate::ui::environments::confirm::Question;
 use crate::ui::environments::naming::{Naming, name};
-use crate::ui::environments::parts::{code, environment_icon, note, sm, small, truncated, xs};
+use crate::ui::environments::parts::{code, environment_icon, note, short_note, sm, small, truncated, xs};
 use crate::ui::kit::badge::{Badge, Tone};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::input::Input;
@@ -62,10 +62,10 @@ impl LinkedHostsSettings {
             (Status::Expired, _) => "Expired".into(),
             (Status::Revoked, _) => "Revoked".into(),
         };
-        let own = (!link.own_label.is_empty() && link.own_label != link.label).then(|| note(format!("calls itself {}", link.own_label), cx).ml(px(4.)).truncate());
+        let own = (!link.own_label.is_empty() && link.own_label != link.label).then(|| short_note(format!("calls itself {}", link.own_label), cx).mt(px(2.5)).ml(px(4.)));
         let top = line()
             .child(environment_icon(&link.icon, "desktop", 16.))
-            .child(text(div(), 500, 14., 20.).flex_1().min_w_0().flex().items_baseline().child(truncated(link.label.clone())).children(own))
+            .child(text(div(), 500, 14., 20.).flex_1().min_w_0().flex().child(truncated(link.label.clone())).children(own))
             .child(Badge::new("state", state).tone(tone).small())
             .child(told("access", Badge::new("badge", link.access.title()).tone(Tone::Info).small(), "What agents here may do there"))
             .when(link.often_offline, |top| top.child(told("offline", Badge::new("badge", "Often offline").small(), "Picked for a new session only when no other computer can take it.")));
@@ -137,7 +137,7 @@ impl LinkedHostsSettings {
                 .flex_wrap()
                 .items_end()
                 .gap(px(8.))
-                .child(div().flex_1().min_w(px(224.)).child(Input::new(&route.text, format!("Another address of {}", link.label)).disabled(off).error((!wrong.is_empty()).then_some(wrong))))
+                .child(div().w(px(224.)).child(Input::new(&route.text, format!("Another address of {}", link.label)).disabled(off).error((!wrong.is_empty()).then_some(wrong))))
                 .child(self.does("add-route", Variant::Secondary, "Add route", off || !ready, move |this, window, cx| this.add_route(&id, window, cx), cx))
         });
         let how = format!("Each look tries every route at once and uses the first that answers as {}. A route that does not answer is passed over.", link.label);

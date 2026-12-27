@@ -73,6 +73,14 @@ async fn a_row_is_edited_in_place_and_a_new_one_is_added(cx: &mut TestAppContext
     click(cx, part(&NEW.into(), "key"));
     press(cx, "ctrl-shift-y");
     click(cx, part(&NEW.into(), "save"));
+    // The host writes the file on a thread of its own.
+    for _ in 0..500 {
+        if page.read_with(cx, |page, _| page.saving.is_none()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(4));
+        cx.run_until_parked();
+    }
     page.read_with(cx, |page, _| assert_eq!(page.adding, None));
     act(cx, &|page, _, _| assert!(page.rows.iter().any(|row| row.command == "ade::ToggleBroadcast" && row.key == "ctrl+shift+y")));
 

@@ -476,7 +476,10 @@ mod tests {
 
     #[test]
     fn names_people_write_find_a_grammar() {
-        for language in ["rust", "rs", "TS", "tsx", "js", "json", "toml", "yml", "md", "bash", "sh", "zsh", "py", "go", "c", "cpp", "swift", "java", "ruby", "sql", "diff", "make", "docker", "lua", "zig", "xml", "haskell"] {
+        for language in [
+            "rust", "rs", "TS", "tsx", "js", "json", "toml", "yml", "md", "bash", "sh", "zsh", "py", "go", "c", "cpp", "swift", "java", "ruby", "sql", "diff", "make", "docker", "lua", "zig", "xml",
+            "haskell",
+        ] {
             assert!(textmate::find(language).is_some(), "`{language}` has no grammar");
         }
         for language in ["text", "", "no-such-language"] {

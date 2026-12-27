@@ -8,7 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Window};
 use serde_json::{Map, Value, json};
 
-use super::device::{Toggle, select, toggle};
+use super::device::{Toggle, combo, select, toggle};
 use super::layout::{Group, Row, Section};
 use super::{Place, generators, limits, others};
 use crate::i18n::{tr, tr_with};
@@ -119,7 +119,7 @@ fn composer(enter_sends: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElem
     let with = |source: &str| tr_with(source, &[("modifier", &MODIFIER)], cx);
     let options =
         vec![(SendShortcut::Enter, "Enter".into()), (SendShortcut::ModEnterMultiline, with("{modifier} + Enter for multiline prompts")), (SendShortcut::ModEnter, with("{modifier} + Enter always"))];
-    let choice = select(title.clone(), shortcut(chosen, enter_sends), options, false, |value, cx| prefs::change(cx, |prefs| prefs.send_shortcut = Some(value)));
+    let choice = combo(title.clone(), shortcut(chosen, enter_sends), options, false, |value, cx| prefs::change(cx, |prefs| prefs.send_shortcut = Some(value)));
     let row = Row::new(title).id("send-shortcut").description(tr("Choose when Enter sends a prompt or inserts a new line.", cx)).control(choice);
     let row = if chosen.is_some() { row.reset(tr("Reset send shortcut to default", cx), |_, cx| prefs::change(cx, |prefs| prefs.send_shortcut = None)) } else { row };
     rows.push(row.into_any_element());
@@ -141,7 +141,7 @@ fn follow_ups(enter_sends: bool, cx: &mut App) -> AnyElement {
     let options = vec![(None, tr("Default", cx)), (Some(FollowUp::Queue), tr("Queue", cx)), (Some(FollowUp::Steer), tr("Steer", cx))];
     // Without a choice of its own the device follows the CLI session's `mid_turn`.
     let set = |value: Option<FollowUp>, cx: &mut App| prefs::change(cx, |prefs| (prefs.follow_up_behavior, prefs.follow_up_override) = (value.unwrap_or_default(), value.is_some()));
-    let choice = select(title.clone(), now.follow_up_override.then_some(now.follow_up_behavior), options, false, set);
+    let choice = combo(title.clone(), now.follow_up_override.then_some(now.follow_up_behavior), options, false, set);
     let words = format!("{} {alternate}", tr("Queue follow-ups while the agent runs or steer the current run.", cx));
     let row = Row::new(title).id("follow-up-behavior").description(words).control(choice);
     if now.follow_up_override { row.reset(tr("Reset follow-up behavior to default", cx), move |_, cx| set(None, cx)) } else { row }.into_any_element()

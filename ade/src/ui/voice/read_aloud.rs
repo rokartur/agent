@@ -141,7 +141,7 @@ fn engine_of(prefs: &MediaPrefs) -> &str {
 
 /// Whether to offer reading, as the choice in Settings stands now.
 pub fn available(cx: &App) -> bool {
-    engine_of(&prefs::get(cx)) != "off" && cfg!(target_os = "macos")
+    engine_of(&prefs::get(cx)) != "off"
 }
 
 impl Reader {
@@ -181,7 +181,7 @@ impl Reader {
     fn choose(&mut self, cx: &mut Context<Reader>) -> bool {
         let prefs = prefs::get(cx);
         let engine = engine_of(&prefs);
-        if engine == "off" || !cfg!(target_os = "macos") && self.voice.is_none() {
+        if engine == "off" {
             return false;
         }
         let kind = if engine == "system" { "system" } else { "made" };

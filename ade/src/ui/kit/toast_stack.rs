@@ -747,6 +747,7 @@ fn surface(toast: &Toast, live: Option<(&Entity<Toasts>, usize, bool)>, front: b
     let Some((stack, key, focus, ..)) = shown else { return card.into_any_element() };
     let (escape, name) = (stack.clone(), toast.title.clone());
     card.role(if toast.kind == Kind::Error { Role::Alert } else { Role::Status })
+        .data("class", "add-project-toasts")
         .aria_label(name)
         .track_focus(&focus.tab_stop(false))
         .occlude()

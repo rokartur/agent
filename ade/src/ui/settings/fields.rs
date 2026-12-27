@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use super::hosts::{HostField, host_values};
 use super::inheritance::{Inheritance, Input as Chain, LayerKey, Override, State, display_value, inheritance};
-use super::layout::{Frame, Group, Row, advanced, hairline, link, native_select, press};
+use super::layout::{Combo, Frame, Group, Row, advanced, hairline, link, native_select, press};
 use super::policy;
 use super::sections::{field_anchor, is_advanced, is_replaced};
 use crate::i18n::{tr, tr_with};
@@ -23,6 +23,7 @@ use crate::look::{fade, look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::{Input, InputState};
+use crate::ui::kit::markdown::prose;
 use crate::ui::kit::popover::{Align, Popover, closes};
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::switch::Switch;
@@ -148,26 +149,30 @@ impl RenderOnce for FieldRow {
             FieldKind::Choice => {
                 let set = set.clone();
                 let choices = field.choices.iter().map(|choice| Choice::new(choice.clone(), choice.clone()));
-                Select::new("choice", field.label.clone(), field.value.as_str().unwrap_or_default().to_string())
+                let select = Select::new("choice", field.label.clone(), field.value.as_str().unwrap_or_default().to_string())
                     .options(choices)
                     .disabled(field.locked)
-                    .on_change(move |value, window, cx| set(Some(value.to_string().into()), window, cx))
-                    .min_w(px(160.))
-                    .into_any_element()
+                    .on_change(move |value, window, cx| set(Some(value.to_string().into()), window, cx));
+                Combo(select).into_any_element()
             }
             _ if scripts => Scripts { field: field.clone(), mixed, act: act.clone() }.into_any_element(),
             _ => TextRow { field: field.clone(), mixed, act: act.clone() }.into_any_element(),
         };
+        let bare = field.marker.is_empty() && host.as_ref().is_none_or(|host| host.on.len() <= 1);
         let marker = |cx: &App| -> AnyElement { if field.locked { policy::linked("marker", field.marker.clone(), cx) } else { SharedString::from(field.marker.clone()).into_any_element() } };
         let status = match &host {
-            Some(host) if host.on.len() > 1 => host_status(host, cx),
+            Some(host) if host.on.len() > 1 => host_status(host, cx).0,
             Some(_) => SharedString::from(field.marker.clone()).into_any_element(),
             None => marker(cx),
         };
         let named = (field.path.join(".") == "worktree.branchNamingMode").then(|| format!("{} {}", tr(NAMING[0], cx), tr(NAMING[1], cx)).into());
         let help = if scripts { Some(SharedString::from(SCRIPTS)) } else { named };
         let secondary = look(cx).text_secondary;
-        let row = Row::new(title).id(id).status(Some(status)).says(field.marker.clone());
+        let says = match &host {
+            Some(host) if host.on.len() > 1 => host_status(host, cx).1,
+            _ => field.marker.clone().into(),
+        };
+        let row = Row::new(title).id(id).status((!bare).then_some(status)).says(says).roomy();
         let row = match words {
             Some((_, device, project)) => row.description(tr(if project_scope { project } else { device }, cx)),
             None => row,
@@ -185,7 +190,7 @@ impl RenderOnce for FieldRow {
             }
             None => row,
         };
-        let row = row.children(help.map(|help| text(div(), 400, 14., 20.).text_color(secondary).child(help)));
+        let row = row.children(help.map(|help| prose(help, 14., 20., secondary)));
         if wide { row.child(control) } else { row.control(control) }
     }
 }
@@ -226,7 +231,8 @@ impl RenderOnce for Layers {
                 let border = crate::look::look(cx).border;
                 let close = Rc::new(closes(popup));
                 let overridden = (!chain.overridden_by.is_empty()).then(|| part().border_t_1().border_color(border).child(overridden_by(&chain.overridden_by, &field, act, close, window, cx)));
-                div().id("chain").data("class", "settings-inheritance").max_h(px(512.)).overflow_y_scroll().child(first).children(overridden)
+                // Out to the popup's own edge, which is the box the web gives this name.
+                div().id("chain").data("class", "settings-inheritance").m(px(-1.)).border_1().border_color(gpui_kit::transparent_black()).max_h(px(512.)).overflow_y_scroll().child(first).children(overridden)
             })
     }
 }
@@ -281,21 +287,25 @@ fn overridden_by(entries: &[Override], field: &SettingField, act: Act, close: Cl
     div().child(head).child(text(div(), 400, 14., 20.).mt(px(2.)).text_color(muted).children(rows))
 }
 
-/// What each computer holds of a key: one line while they agree, and one for each where they differ or override.
-fn host_status(host: &HostField, cx: &App) -> AnyElement {
+/// What each computer holds of a key: one line while they agree, and one for each where they differ or override. With
+/// the same in words, for who has the row read out.
+fn host_status(host: &HostField, cx: &App) -> (AnyElement, SharedString) {
     let values = host_values(host);
     if !host.mixed && !values.iter().any(|entry| entry.overrides) {
         // A text field shows only what the scope itself sets, and not even that when one of the computers does not.
         let value = if host.field.kind == FieldKind::Text && host.field.own.is_empty() { display_value(&host.field) } else { String::new() };
         let words = if value.is_empty() { tr("The same on each computer", cx) } else { tr_with("{value}, the same on each computer", &[("value", &value)], cx) };
-        return words.into_any_element();
+        return (words.clone().into_any_element(), words);
     }
-    let mixed = host.mixed.then(|| div().font_weight(gpui_kit::FontWeight::BOLD).child(tr("Mixed", cx)));
     let line = |entry: &super::hosts::HostValue| {
         let source = if entry.overrides { "{computer}: {value}, set for this project" } else { "{computer}: {value}" };
         tr_with(source, &[("computer", &entry.name), ("value", &entry.value)], cx)
     };
-    div().flex().flex_wrap().gap_x(px(12.)).children(mixed).children(values.iter().map(line)).into_any_element()
+    let mixed = host.mixed.then(|| tr("Mixed", cx));
+    let lines: Vec<SharedString> = values.iter().map(line).collect();
+    let says = mixed.iter().chain(&lines).map(SharedString::as_ref).collect::<Vec<_>>().join(" ");
+    let mixed = mixed.map(|mixed| div().font_weight(gpui_kit::FontWeight::BOLD).child(mixed));
+    (div().flex().flex_wrap().gap_x(px(12.)).children(mixed).children(lines).into_any_element(), says.into())
 }
 
 /// A switch or a choice the computers hold different values of: nothing is chosen until one is chosen for all.
@@ -304,7 +314,7 @@ fn mixed_select(field: &SettingField, title: SharedString, set: Rc<dyn Fn(Option
     let choices =
         if switch { vec![Choice::new("true", tr("On", cx)), Choice::new("false", tr("Off", cx))] } else { field.choices.iter().map(|choice| Choice::new(choice.clone(), choice.clone())).collect() };
     let change = move |value: &SharedString, window: &mut Window, cx: &mut App| set(Some(if switch { (*value == "true").into() } else { value.to_string().into() }), window, cx);
-    native_select("mixed", title, "", choices, change, window, cx).placeholder(tr("Mixed", cx)).disabled(field.locked)
+    native_select("mixed", title, "", choices, change).placeholder(tr("Mixed", cx)).disabled(field.locked)
 }
 
 /// What is typed in a row beside what is stored.
@@ -465,7 +475,7 @@ impl RenderOnce for Scripts {
                 }
                 held.update(cx, |input, cx| input.set_value(stored.clone(), window, cx));
             })
-            .child(text(Textarea::new(&input, field.label.clone()).disabled(field.locked).min_h(px(96.)).w_full().rounded(radius::MD).border_color(border).p(px(8.)).font(mono), 400, 12., 16.))
+            .child(text(Textarea::new(&input, field.label.clone()).disabled(field.locked).min_h(px(96.)).w_full().rounded(radius::MD).border_color(border).bg(gpui_kit::transparent_black()).p(px(0.)).font(mono), 400, 12., 16.))
     }
 }
 

@@ -83,11 +83,14 @@ fn tree(cx: &mut VisualTestContext) -> Value {
     })
 }
 
-/// Everything a screen reader can read in the window.
+/// Every text the window draws, and every name, value and description of its controls.
 pub fn said(cx: &mut VisualTestContext) -> Vec<String> {
-    let tree = tree(cx);
-    let nodes = tree["nodes"].as_object().unwrap().values();
-    nodes.flat_map(|node| ["label", "value", "description"].map(|what| node["aria"][what].as_str().map(str::to_string))).flatten().collect()
+    cx.update(|window, _| window.inspect(true));
+    tree(cx);
+    cx.update(|window, _| {
+        let named = |node: &gpui_kit::accesskit::Node| [node.label(), node.value(), node.description()].map(|text| text.map(str::to_string));
+        window.inspected().iter().flat_map(|drawn| drawn.text.clone().into_iter().chain(drawn.node.iter().flat_map(named).flatten())).collect()
+    })
 }
 
 pub fn says(what: &str, cx: &mut VisualTestContext) -> bool {

@@ -213,7 +213,7 @@ impl Composer {
             let launch = if place == "auto" {
                 host::call(move |app| async move { ade_host::environments::environment_place(app.state(), of).await.map(|placed| placed.command) }, cx)
             } else {
-                host::blocking(move |app| ade_host::environments::environment_launch(app.state(), app.state(), place), cx)
+                host::call(move |app| environments::data::launch(app, place), cx)
             };
             return Ok(Some(cx.spawn_in(window, async move |_, cx| {
                 let command = launch.await?;

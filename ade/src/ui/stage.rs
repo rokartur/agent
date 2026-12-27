@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use ade_core::store::Store;
 use gpui_kit::base::Root;
 use gpui_kit::prelude::*;
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{App, Entity, Render, TestAppContext, VisualTestContext, Window, px, size};
 
 use crate::host::tests::host;
@@ -52,6 +53,20 @@ pub fn open<V: Render>(cx: &mut TestAppContext, view: impl FnOnce(&mut Window, &
     let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
     cx.run_until_parked();
     (Home { asked, _folder: home }, shown.expect("the window drew its view"), cx)
+}
+
+/// Draws the window until `what` is so. The host's calls run on threads of their own, which the test's clock does not know.
+pub fn until(cx: &mut VisualTestContext, says: &str, what: impl Fn(&mut VisualTestContext) -> bool) {
+    cx.executor().allow_parking();
+    for _ in 0..500 {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.render_frame(cx));
+        if what(cx) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(4));
+    }
+    panic!("it never came: {says}");
 }
 
 /// A window with nothing in it, for what opens over one.

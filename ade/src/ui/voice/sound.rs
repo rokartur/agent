@@ -367,36 +367,10 @@ pub mod mac {
 
 /// shortcut: sound plays on macOS alone; add an output through cpal and a decoder before a gpui release for Linux or
 /// Windows.
+
 #[cfg(not(target_os = "macos"))]
-pub mod other {
-    use std::path::Path;
-
-    use super::{Sound, Told};
-
-    pub fn open(_: &[u8]) -> Option<Box<dyn Sound>> {
-        None
-    }
-
-    pub fn samples(_: &Path) -> Option<Vec<f32>> {
-        None
-    }
-
-    pub struct System;
-
-    impl System {
-        pub fn speak(_: &str, _: Option<&str>, _: f32) -> Option<(System, async_channel::Receiver<Told>)> {
-            None
-        }
-
-        pub fn pause(&self) {}
-
-        pub fn resume(&self) {}
-    }
-
-    pub fn voices() -> Vec<(String, String, String)> {
-        Vec::new()
-    }
-}
+#[path = "sound_other.rs"]
+pub mod other;
 
 #[cfg(test)]
 mod tests {
@@ -427,7 +401,6 @@ mod tests {
         });
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn a_wav_is_read_for_its_waveform_and_played() {
         let mut wav = Vec::new();
@@ -447,7 +420,7 @@ mod tests {
         std::fs::write(&file, &wav).unwrap();
         let read = super::samples(&file);
         std::fs::remove_file(&file).unwrap();
-        assert_eq!(peaks(&read.expect("the system reads a WAV"), 2), [0., 0.5]);
+        assert_eq!(peaks(&read.expect("a WAV is read everywhere"), 2), [0., 0.5]);
         assert!(super::open(b"not a sound").is_none());
     }
 }

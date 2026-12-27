@@ -293,7 +293,7 @@ pub fn plain(id: impl Into<ElementId>, name: impl Into<SharedString>, click: imp
 
 /// A button without a look, whose ring has this radius and stands this far off its edge; and its focus.
 pub fn pressable(
-    id: impl Into<ElementId>, name: impl Into<SharedString>, (round, off): (Pixels, f32), disabled: bool, click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App,
+    id: impl Into<ElementId>, name: impl Into<SharedString>, (round, off): (impl Into<Pixels>, f32), disabled: bool, click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App,
 ) -> (gpui_kit::Stateful<Div>, FocusHandle) {
     let id: ElementId = id.into();
     let focus = window.use_keyed_state(part(&id, "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();

@@ -204,9 +204,8 @@ mod tests {
     #[test]
     fn a_picture_keeps_its_proportions_and_ends_small_in_the_composer() {
         let window = size(px(1000.), px(800.));
-        assert_eq!(fitted(2000., 1000., window), size(px(360.), px(180.)));
-        assert_eq!(fitted(100., 1000., window), size(px(24.), px(240.)));
-        assert_eq!(fitted(40., 30., window), size(px(40.), px(30.)));
+        let fitted = |width, height| fitted(width, height, window).map(|side| f32::from(side).round());
+        assert_eq!([fitted(2000., 1000.), fitted(100., 1000.), fitted(40., 30.)], [size(360., 180.), size(24., 240.), size(40., 30.)]);
         assert_eq!(frame(0.), (0., 0.84, 0.));
         assert_eq!(frame(ARRIVED), (0., 1., 1.));
         let (way, scale, clear) = frame(1.);

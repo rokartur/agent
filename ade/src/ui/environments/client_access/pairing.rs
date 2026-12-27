@@ -15,7 +15,7 @@ use super::settings::{reread, view};
 use crate::host;
 use crate::look::{look, mono_family, radius, text};
 use crate::query::{self, Held};
-use crate::ui::environments::parts::{footer, kept_focus, problem, sm, small, status, wide, words, xs};
+use crate::ui::environments::parts::{footer, kept_focus, paragraph, problem, sm, small, status, wide, words, xs};
 use crate::ui::kit::badge::Badge;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::checkbox::Checkbox;
@@ -61,18 +61,18 @@ pub fn show(ticket: PairingTicket, window: &mut Window, cx: &mut App) {
 
 fn open(purpose: Purpose, asked: PairReview, ticket: Option<PairingTicket>, closed: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
     let pairing = cx.new(|cx| Pairing::new(purpose, asked, ticket, window, cx));
-    let (inside, busy) = (pairing.clone(), pairing.clone());
+    let (inside, busy, named) = (pairing.clone(), pairing.clone(), pairing.clone());
     let content = move |dialog: &Handle, _: &mut Window, cx: &mut App| {
-        let shows_ticket = inside.read(cx).ticket.is_some();
-        let header = Header::new(dialog);
-        let header = if shows_ticket {
-            header.title("Pair a device")
+        let made = inside.read(cx).ticket.is_some();
+        let header = Header::new(dialog).title(purpose.title(made));
+        let header = if made {
+            header
         } else {
-            header.title(purpose.title()).description("Generate a one-time link that another device can use to pair with this computer as an authorized client.")
+            header.description("Generate a one-time link that another device can use to pair with this computer as an authorized client.")
         };
         div().child(header).child(body().child(inside.clone()))
     };
-    let dialog = wide(Dialog::new(content), 32., window).name(purpose.title()).on_ask(move |_, _, cx| !busy.read(cx).busy).on_close(closed);
+    let dialog = wide(Dialog::new(content), 32., window).names(move |cx| purpose.title(named.read(cx).ticket.is_some()).into()).on_ask(move |_, _, cx| !busy.read(cx).busy).on_close(closed);
     let (first, form) = (pairing.read(cx).label.clone(), pairing.read(cx).ticket.is_none());
     let dialog = dialog.open(window, cx);
     pairing.update(cx, |pairing, _| pairing.dialog = Some(dialog));
@@ -82,8 +82,10 @@ fn open(purpose: Purpose, asked: PairReview, ticket: Option<PairingTicket>, clos
 }
 
 impl Purpose {
-    fn title(self) -> &'static str {
+    /// The dialog's title, before the code is `made` and after.
+    fn title(self, made: bool) -> &'static str {
         match self {
+            _ if made => "Pair a device",
             Purpose::Device => "Create pairing link",
             Purpose::Terminal => "Create terminal link",
             Purpose::Review => "Review pairing request",
@@ -244,7 +246,7 @@ impl Pairing {
                 })
         });
         let fixed = "Permissions are fixed when the device pairs. To change them later, revoke the device and pair it again.";
-        div().flex().flex_col().gap(px(8.)).child(top).children(scopes.collect::<Vec<_>>()).child(sm().text_color(secondary).child(fixed))
+        div().flex().flex_col().gap(px(8.)).child(top).children(scopes.collect::<Vec<_>>()).child(sm().text_color(secondary).child(paragraph(fixed)))
     }
 
     fn reach(&self, view: &ClientAccessView, window: &mut Window, cx: &mut Context<Pairing>) -> Div {
@@ -281,10 +283,9 @@ impl Pairing {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
             .child(heading("Reach this machine via"))
             .child(base::RadioGroup::new("addresses").aria_label("Reach this machine via").flex().flex_col().gap(px(4.)).children(rows))
-            .when(count == 1, |part| part.child(sm().text_color(look.text_secondary).child(alone)))
+            .when(count == 1, |part| part.child(sm().mt(px(8.)).text_color(look.text_secondary).child(paragraph(alone))))
     }
 
     fn copies(&self, what: Copied, label: &'static str, words: String, cx: &mut Context<Pairing>) -> Div {
@@ -323,7 +324,7 @@ impl Pairing {
         let part = || div().flex().flex_col().gap(px(4.));
         let scopes: Vec<_> = ticket.scopes.iter().map(|scope| scope.name().to_string()).collect();
         form()
-            .child(sm().text_color(look.text_secondary).child(how))
+            .child(sm().text_color(look.text_secondary).child(paragraph(how)))
             .child(square)
             .child(part().child(heading("Pairing link")).child(link).child(self.copies(Copied::Link, "Copy link", ticket.link.clone(), cx)))
             .child(part().child(heading("Pairing code")).child(code).child(self.copies(Copied::Code, "Copy code only", ticket.code.clone(), cx)))

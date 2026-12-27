@@ -286,13 +286,7 @@ pub(crate) fn prepaint_text(
     }
     // Agent's change: the glyphs start where layout put the text, between two pixels if it did, as in Blink; the bounds an
     // element gets are snapped. Text drawn at other bounds than its node's keeps those.
-    let mut bounds = bounds;
-    let unsnapped = window.unsnapped_origin;
-    let gap = unsnapped - bounds.origin;
-    let most = crate::px(0.51 / window.scale_factor());
-    if gap.x.abs() <= most && gap.y.abs() <= most {
-        bounds.origin = unsnapped;
-    }
+    let bounds = window.exact_bounds(bounds);
     if let Some(inner) = layout.0.borrow_mut().as_mut() {
         inner.bounds = Some(bounds);
     }

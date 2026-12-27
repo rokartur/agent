@@ -2200,6 +2200,8 @@ pub(crate) fn prepaint_view<V: View>(
     cx: &mut App,
 ) -> ViewPrepaintState {
     let layout = mem::replace(&mut layout.0, ViewLayout::Taken);
+    // Agent's change: a view is laid out in, and kept by, its exact bounds: moved by less than a pixel, its text moves.
+    let bounds = window.exact_bounds(bounds);
     #[cfg(feature = "profiler")]
     let start = view.entity_id.map(|_| window.window_profiler.begin_view());
     let prepaint = view.prepaint_view_inner(global_id, bounds, layout, window, cx);

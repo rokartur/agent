@@ -80,6 +80,7 @@ const PAGES: &[(&str, Page)] = &[
     ("desktop_about", desktop_about::page),
     ("desktop_dialogs", desktop_dialogs::page),
     ("dialog", dialog::page),
+    ("diff_find", diff_review::find),
     ("diff_review", diff_review::page),
     ("diff_review_split", diff_review::split),
     ("dropdown_menu", dropdown_menu::page),

@@ -987,7 +987,7 @@ fn theme(name: &str, cx: &App) -> Option<String> {
         "--accent" => look.accent,
         "--font-sans" => return Some(families(&look.sans)),
         "--font-mono" => return Some(families(&look.mono)),
-        "--radius-md" => return Some(format!("{}px", f32::from(radius::MD))),
+        "--radius-md" => return Some(format!("{}px", f32::from(gpui_kit::Pixels::from(radius::MD)))),
         _ => return None,
     };
     Some(css(color))

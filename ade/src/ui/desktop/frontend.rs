@@ -336,7 +336,7 @@ fn trust_title(trust: &Trust) -> &'static str {
     if trust.changed { "The frontend server identity has changed" } else { "Trust this frontend server?" }
 }
 
-pub fn pick(saved: Option<&Selection>, window: &mut Window, cx: &mut App) {
+pub fn pick(saved: Option<Selection>, window: &mut Window, cx: &mut App) {
     let saved = saved.map(|saved| saved.label().to_string()).unwrap_or_default();
     let picker = cx.new(|cx| {
         let source = cx.new(|cx| InputState::new(window, cx).placeholder(SERVER_PLACEHOLDER).default_value(saved));

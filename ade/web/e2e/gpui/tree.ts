@@ -129,7 +129,12 @@ export class Node {
   }
 
   get disabled(): boolean {
-    return upward(this, (node) => !!node.raw.disabled);
+    return this.fieldBox?.data?.["aria-disabled"] === "true" || upward(this, (node) => !!node.raw.disabled);
+  }
+
+  /** Whether its text can only be read. */
+  get readonly() {
+    return !!this.raw.readonly || this.fieldBox?.data?.["aria-readonly"] === "true";
   }
 
   get checked() {
@@ -171,7 +176,7 @@ export class Node {
       case "aria-multiline":
         return raw.role === "MultilineTextInput" ? "true" : null;
       case "contenteditable":
-        return this.role === "textbox" && !raw.readonly ? "true" : null;
+        return this.role === "textbox" && !this.readonly ? "true" : null;
       case "aria-label":
       case "title":
         return text(raw.label);
@@ -220,7 +225,7 @@ export class Node {
         return raw.role === "PasswordInput" ? "password" : this.role === "textbox" ? "text" : null;
       case "readonly":
       case "aria-readonly":
-        return text(raw.readonly);
+        return this.readonly ? "true" : null;
       case "aria-required":
         return text(raw.required);
       default:

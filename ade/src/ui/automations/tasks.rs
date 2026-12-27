@@ -24,6 +24,7 @@ use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::switch::Switch;
+use crate::ui::kit::tabular;
 use crate::ui::kit::tooltip::tip;
 use crate::ui::projects::raw::{Text, alert, footer, heading, mono, small, small_button, status};
 
@@ -246,7 +247,7 @@ impl ScheduledTasks {
         let runs = self.upcoming.as_ref().and_then(|(_, held, _)| held.data(cx)).filter(|runs| !runs.is_empty())?;
         let title = |id: &str| view.tasks.iter().find(|task| task.task.id == id).map(|task| task.task.title.clone()).unwrap_or_default();
         let lines = runs.iter().take(SHOWN).enumerate().map(|(at, run)| {
-            text(div(), 400, 16., 24.).id(("coming", at)).role(Role::ListItem).flex().gap(px(8.)).child(div().data("tag", "time").data("datetime", iso(run.at)).flex_none().child(format_when(run.at))).child(div().min_w_0().truncate().child(title(&run.task)))
+            text(div(), 400, 16., 24.).id(("coming", at)).role(Role::ListItem).flex().gap(px(8.)).child(div().data("tag", "time").data("datetime", iso(run.at)).flex_none().font_features(tabular()).child(format_when(run.at))).child(div().min_w_0().truncate().child(title(&run.task)))
         });
         let list = div().id("coming").role(Role::List).aria_label(tr("Upcoming runs", cx)).children(lines);
         // No count: the host lists only the first runs of a task that starts every few minutes.

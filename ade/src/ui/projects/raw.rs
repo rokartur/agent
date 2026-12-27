@@ -75,7 +75,8 @@ fn tick(color: Hsla) -> impl IntoElement {
         path.line_to(at(4.6, 8.2));
         path.line_to(at(8.8, 2.8));
         if let Ok(path) = path.build() {
-            window.paint_path(path, color);
+            let color = window.text_style().color;
+                window.paint_path(path, color);
         }
     };
     canvas(|_, _, _| (), draw).absolute().inset_0()
@@ -164,6 +165,9 @@ impl RenderOnce for Details {
         let shown = *open.read(cx);
         let focus = focus_of(&self.id, window, cx);
         let ring = focus_visible(&focus, window).then(|| focus_ring(radius::SM, 0., 1., cx));
+        let (size, line) = if self.fine { (12., 16.) } else { (14., 20.) };
+        // The triangle stands on the line of the words; beside a picture the browser lifts it.
+        let foot = if self.leading.is_some() { 9.35 } else { 10. - (14. - size) * 0.2 };
         let summary = base::Button::new(self.id.clone())
             .track_focus(&focus)
             .accessibility_label(self.summary.clone())
@@ -174,34 +178,40 @@ impl RenderOnce for Details {
             .w_full()
             .items_center()
             .justify_start()
-            .gap(px(5.))
+            .gap(px(size * 0.854 - 10.))
             .cursor_pointer()
             .on_click(move |_, _, cx| open.update(cx, |open, cx| {
                 *open = !*open;
                 cx.notify();
             }))
-            .child(marker(shown, look(cx).foreground))
+            .child(marker(shown, size, foot))
             // In the browser the middle of a picture and its words sits a little under the middle of the line.
             .child(div().flex().items_center().gap(px(8.)).when(self.leading.is_some(), |words| words.h(px(21.5)).pt(px(1.5))).children(self.leading).child(self.summary))
             .children(ring);
         let weight = if self.strong { 500 } else { 400 };
-        let (size, line) = if self.fine { (12., 16.) } else { (14., 20.) };
         div().flex().flex_col().child(text(summary, weight, size, line)).children(shown.then(|| (self.content)(window, cx)))
     }
 }
 
-/// The disclosure triangle of a list marker.
-fn marker(open: bool, color: Hsla) -> impl IntoElement {
+/// The disclosure triangle of a list marker, in the color of the text of `size` it stands before; `foot` is its lowest line.
+fn marker(open: bool, size: f32, foot: f32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
             let at = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
             let mut path = gpui_kit::PathBuilder::fill();
-            let [a, b, c] = if open { [at(0., 2.5), at(9., 2.5), at(4.5, 8.)] } else { [at(1.5, 0.5), at(8., 5.), at(1.5, 9.5)] };
+            let (long, short) = (size * 0.657, size * 0.564);
+            let [a, b, c] = if open {
+                let top = foot - (long + short) / 2.;
+                [at(0., top), at(long, top), at(long / 2., top + short)]
+            } else {
+                [at(0., foot - long), at(short, foot - long / 2.), at(0., foot)]
+            };
             path.move_to(a);
             path.line_to(b);
             path.line_to(c);
             path.close();
+            let color = window.text_style().color;
             if let Ok(path) = path.build() {
                 window.paint_path(path, color);
             }

@@ -111,6 +111,13 @@ type Upload = string | { name: string; mimeType?: string; buffer: Buffer };
 /** The rows of a list or menu that chooses a value. */
 const CHOICES = ["option", "menuitem", "menuitemcheckbox", "menuitemradio"];
 
+/** The window an element is in. */
+function top(node: Node) {
+  let root = node;
+  while (root.parent) root = root.parent;
+  return root;
+}
+
 export class Keyboard {
   private readonly held = new Set<string>();
   /** The other keys that are down: one pressed again repeats. */
@@ -440,6 +447,12 @@ export class Locator extends Queries {
       );
       const shows = node.visibleBox;
       const box = String(node.raw.box);
+      // A dialog on its way out still takes the clicks: Playwright waited until nothing lay over the element.
+      if (!options.force && [...top(node).within()].some((other) => other.raw.data?.closing !== undefined)) {
+        if (Date.now() > until) throw new Error(`${this.what}: a closing dialog lies over it`);
+        await pause(30);
+        continue;
+      }
       if (!shows) {
         if (Date.now() > until)
           throw new Error(`${this.what}: it cannot be scrolled into view\n\n${await this.owner.outline()}`);
@@ -469,8 +482,22 @@ export class Locator extends Queries {
   }
 
   async focus(options: Timeout = {}) {
-    const node = await this.ready(options, () => null);
-    await this.owner.request("focus", { node: node.index });
+    await this.give(options, (node) => node);
+  }
+
+  /** Gives the focus to what `taking` finds in it. A frame between the look and the request may renumber the elements. */
+  private async give(options: Timeout, taking: (node: Node) => Node | undefined) {
+    const until = Date.now() + (options.timeout ?? this.owner.patience);
+    for (;;) {
+      const node = taking(await this.ready(options, () => null));
+      if (!node) throw new Error(`${this.what} does not take the focus`);
+      try {
+        return await this.owner.request("focus", { node: node.index });
+      } catch (error) {
+        if (!node.raw.focusable || Date.now() > until || !/does not take the focus/.test(String(error))) throw error;
+        await pause(30);
+      }
+    }
   }
 
   async blur() {
@@ -479,18 +506,18 @@ export class Locator extends Queries {
 
   async press(key: string, options: Timeout & { delay?: number } = {}) {
     const node = await this.ready(options, () => null);
-    if (!node.raw.focused && ![...node.within()].some((inner) => inner.raw.focused)) await this.focusIn(node);
+    if (!node.raw.focused && ![...node.within()].some((inner) => inner.raw.focused)) await this.focusIn(options);
     await this.owner.keyboard.press(key, options);
   }
 
-  private async focusIn(node: Node) {
-    const taking = node.raw.focusable ? node : [...node.within()].find((inner) => inner.raw.focusable);
-    if (!taking) throw new Error(`${this.what} does not take the focus`);
-    await this.owner.request("focus", { node: taking.index });
+  private async focusIn(options: Timeout) {
+    await this.give(options, (node) =>
+      node.raw.focusable ? node : [...node.within()].find((inner) => inner.raw.focusable),
+    );
   }
 
   async pressSequentially(text: string, options: Timeout & { delay?: number } = {}) {
-    await this.focusIn(await this.ready(options, () => null));
+    await this.focusIn(options);
     await this.owner.keyboard.type(text, options);
   }
 
@@ -499,10 +526,10 @@ export class Locator extends Queries {
   }
 
   async fill(text: string, options: Timeout = {}) {
-    const node = await this.ready(options, (node) =>
+    await this.ready(options, (node) =>
       !node.visible ? "it is not visible" : node.disabled ? "it is disabled" : null,
     );
-    await this.focusIn(node);
+    await this.focusIn(options);
     await this.owner.keyboard.press("ControlOrMeta+a");
     if (text) await this.owner.request("insert", { text });
     else await this.owner.keyboard.press("Backspace");
@@ -660,7 +687,7 @@ export class Locator extends Queries {
       return this.owner.mouse.gesture({ x: x + width / 2, y: y + height / 2 }, init);
     }
     if ((type === "keydown" || type === "keyup") && (init.key ?? init.code)) {
-      await this.focusIn(await this.ready({}, () => null));
+      await this.focusIn({});
       // The system's input method keeps a key without a character, such as Enter, while it composes.
       if (init.isComposing && (init.key ?? "").length > 1) return;
       const held = [init.ctrlKey && "ctrl", init.altKey && "alt", init.shiftKey && "shift", init.metaKey && "cmd"];
@@ -804,6 +831,12 @@ export class Page extends Queries {
 
   async setViewportSize({ width, height }: { width: number; height: number }) {
     await this.input(`resize ${width} ${height}`);
+    // The system resizes the window in its own time; one that may not be so small stays larger.
+    for (let turn = 0; turn < 40; turn++) {
+      const [wide, high] = (await this.tree()).shown.size;
+      if (Math.abs(wide - width) < 1 && Math.abs(high - height) < 1) return;
+      await pause(50);
+    }
   }
 
   /** What the system asks for; what is left out stays as it was said last. */

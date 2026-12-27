@@ -84,7 +84,7 @@ const QUESTION = {
 };
 
 type Seeds = { draft?: string; files?: Record<string, Buffer | string>; events?: unknown[] };
-type Act = { web: (page: Page) => Promise<unknown>; gpui: string[] };
+type Act = (page: Page) => Promise<unknown>;
 
 /** One thread with a reply and the agent's pickers, its field holding `draft` and `files`. */
 const field = ({ draft = "", files = {}, events = [] }: Seeds, size: [number, number] = [1100, 780], ...acts: Act[]): Scene => ({
@@ -104,25 +104,22 @@ const field = ({ draft = "", files = {}, events = [] }: Seeds, size: [number, nu
   size,
   web: async (page) => {
     for (const act of acts) {
-      await act.web(page);
+      await act(page);
       await page.waitForTimeout(600);
     }
   },
-  gpui: acts.flatMap((act) => [...act.gpui, "wait 600"]),
 });
 
-const MESSAGE = 'label:"Message"';
-const types = (text: string): Act => ({
-  web: async (page) => {
+const types =
+  (text: string): Act =>
+  async (page) => {
     await page.getByRole("textbox", { name: "Message", exact: true }).click();
     await page.keyboard.type(text);
-  },
-  gpui: [`click ${MESSAGE}`, `type ${text}`],
-});
-const opens = (name: string, exact = true): Act => ({
-  web: (page) => page.getByRole("button", { name, exact }).first().click(),
-  gpui: [`click role:button label:"${name}" nth=0`],
-});
+  };
+const opens =
+  (name: string): Act =>
+  (page) =>
+    page.getByRole("button", { name, exact: true }).first().click();
 
 export const composerScenes = (): Record<string, Scene> => ({
   composer_idle: field({}),
@@ -140,6 +137,5 @@ export const composerScenes = (): Record<string, Scene> => ({
       await page.getByRole("navigation", { name: "Settings pages" }).getByRole("button", { name: "Voice", exact: true }).click();
       await page.waitForTimeout(1500);
     },
-    gpui: ["key cmd-,", "wait 800", 'click role:button label:"Voice" nth=0', "wait 1500"],
   },
 });

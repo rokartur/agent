@@ -203,6 +203,9 @@ fn entry(item: &Generator, window: &mut Window, cx: &mut App) -> AnyElement {
     });
     let error = work.read(cx).problem(cx);
     div()
+        .id("generator")
+        .role(gpui_kit::Role::Region)
+        .aria_label(format!("{} {}", item.kind, item.model))
         .flex()
         .flex_col()
         .gap(px(8.))

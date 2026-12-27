@@ -1593,7 +1593,7 @@ pub struct Window {
     pub(crate) fast_glyph_bounds: crate::fast::glyphs::GlyphBoundsCache,
     pub(crate) fast_glyph_transformation: crate::fast::glyph_transform::GlyphTransformation,
     /// Agent's addition: the origin of the bounds `layout_bounds` gave last, before it was snapped; text starts there.
-    pub(crate) unsnapped_origin: Point<Pixels>,
+    pub(crate) exact_bounds: Bounds<Pixels>,
     pub(crate) fast_layers: crate::fast::layers::WindowLayers,
     pub(crate) fast_composition: crate::fast::composition::WindowCompositionHandle,
     pub(crate) fast_popups: crate::fast::beyond_window::WindowPopups,
@@ -2811,7 +2811,7 @@ impl Window {
             text_style_stack: crate::fast::text_style::TextStyleStack::default(),
             fast_glyph_bounds: crate::fast::glyphs::GlyphBoundsCache::default(),
             fast_glyph_transformation: crate::fast::glyph_transform::GlyphTransformation::default(),
-            unsnapped_origin: Point::default(),
+            exact_bounds: Bounds::default(),
             fast_layers: crate::fast::layers::WindowLayers::default(),
             fast_composition: crate::fast::composition::WindowCompositionHandle::default(),
             fast_popups: Default::default(),
@@ -4372,7 +4372,9 @@ impl Window {
             }
         }
         self.dirty_views.clear();
-        self.next_frame.window_active = self.active.get();
+        // Agent's change: an inspected window is driven by a test while another one is in front, and its elements hear
+        // of the focus as they would in front.
+        self.next_frame.window_active = self.active.get() || self.inspection.on;
 
         // Register requested input handler with the platform window.
         // Use .take() instead of .pop() to preserve Vec length, so that cached
@@ -6462,18 +6464,30 @@ impl Window {
             .layout_engine
             .as_mut()
             .unwrap()
-            .layout_bounds(layout_id, scale_factor)
-            .map(Into::into);
-        let snapped_offset = self.pixel_snap_point(self.element_offset());
-        bounds.origin += snapped_offset;
-        self.unsnapped_origin = self
-            .layout_engine
-            .as_ref()
-            .and_then(|engine| engine.unsnapped_origin(layout_id))
-            .map_or(bounds.origin, |origin| {
-                (origin / scale_factor).map(Pixels) + snapped_offset
-            });
-        bounds
+            .layout_bounds(layout_id, scale_factor);
+        // Agent's change: what a node stands in may itself stand between two pixels, as a row of a list does, and a box
+        // snaps by where both put it together. Scroll offsets are whole pixels (`snap_scroll_offset`).
+        bounds.origin += self.element_offset();
+        self.exact_bounds = bounds;
+        self.snap_edges(bounds)
+    }
+
+    /// Agent's change: `bounds` with each edge on a whole device pixel.
+    fn snap_edges(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        Bounds::from_corners(
+            self.pixel_snap_point(bounds.origin),
+            self.pixel_snap_point(bounds.bottom_right()),
+        )
+    }
+
+    /// Agent's change: where layout put the element whose prepaint was given `bounds`, which are snapped to device
+    /// pixels: a browser places text and nested boxes from the exact ones. Other bounds come back as they are.
+    pub fn exact_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        if self.snap_edges(self.exact_bounds) == bounds {
+            self.exact_bounds
+        } else {
+            bounds
+        }
     }
 
     /// This method should be called during `prepaint`. You can use

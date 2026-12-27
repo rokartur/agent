@@ -70,7 +70,7 @@ impl RenderOnce for Button {
         let held = mix(look.surface_muted, 0.45, look.border);
         let (back, hover) = if look.dark { (transparent_black(), fade(look.control_track, 0.3)) } else { (look.background, look.surface_muted) };
         let (strong, muted, secondary) = (look.border_strong, look.text_muted, look.text_secondary);
-        let corners = self.style.corner_radii.top_left.map_or(radius::CONTROL, |corner| corner.to_pixels(window.rem_size()));
+        let corners = self.style.corner_radii.top_left.map_or(radius::CONTROL.into(), |corner| corner.to_pixels(window.rem_size()));
         let ring = focus_visible(&focus, window).then(|| focus_ring(corners, 1., 1., cx));
         let mut button = text(div().id(self.id), 500, 14., 20.)
             .role(gpui_kit::Role::Button)

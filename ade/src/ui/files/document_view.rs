@@ -432,7 +432,7 @@ impl DocumentView {
                     .relative()
                     .when(heading.is_some(), |line| line.role(Role::Heading).aria_level(heading.unwrap_or(1) as usize).aria_label(whole.clone()).font_weight(FontWeight(650.)).text_size(px(own)).line_height(px(own * 1.28)))
                     .when(spoken, |line| line.bg(lit).data("narrating", true).child(in_view(&pages.scroll)))
-                    .child(words(whole, "\n\n").styled(|text| text.with_highlights(marks)))
+                    .child(words(whole, "\n\n").styled(|text| text.with_highlights(marks)).map(|words| if heading.is_some() { words } else { words.said() }))
                     .into_any_element()
             }
             Block::Table(table) => {

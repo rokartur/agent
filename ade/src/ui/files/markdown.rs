@@ -63,7 +63,7 @@ fn is_web(href: &str) -> bool {
 
 impl DocumentView {
     pub fn new(file: Source, window: &mut Window, cx: &mut Context<DocumentView>) -> DocumentView {
-        let find = cx.new(|cx| Find::new("Find in file", &file.focus, window, cx));
+        let find = cx.new(|cx| Find::new("Find in preview", &file.focus, window, cx));
         let found = cx.subscribe(&find, |this: &mut DocumentView, _, _: &Found, cx| {
             this.reveal.set(true);
             cx.notify();
@@ -210,7 +210,7 @@ impl DocumentView {
                     return self.markdown(("cell", index), cell.source.clone().into(), cx).pictures(named).into_any_element();
                 }
                 let count = if cell.kind == CellKind::Code { format!("[{}]", cell.count.map_or(" ".to_string(), |count| count.to_string())) } else { String::new() };
-                let code = |line: String| text(div(), 400, 12., 16.).font_family(mono.clone()).child(rows::words(line, "\n\n"));
+                let code = |line: String| text(div(), 400, 12., 16.).font_family(mono.clone()).child(rows::words(line, "\n\n").said());
                 let source = ScrollArea::plain("source", ScrollbarAxis::Horizontal)
                     .flex_1()
                     .rounded(radius::MD)
