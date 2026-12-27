@@ -16,7 +16,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Win
 
 use super::cleanup::CleanupRules;
 use super::picker;
-use super::raw::{Details, alert, check, footer, mono, note, pre, small, small_button, status};
+use super::raw::{Details, alert, check, footer, list, mono, note, pre, small, small_button, status};
 use super::script_form::visible_script;
 use super::worktrees::{EntryAction, actions_for, kind_label, pruned_message, relative_time, removal_message, short_hash, sort_entries, tail};
 use crate::host;
@@ -192,7 +192,7 @@ impl Inventory {
             let forget = small_button("prune", "Forget missing worktrees", Variant::Secondary).disabled(busy).on_click(cx.listener(|inventory, _, window, cx| inventory.prune(window, cx)));
             div().flex().child(forget)
         });
-        div().flex().flex_col().gap(px(8.)).child(div().flex().flex_col().gap(px(4.)).children(rows)).children(forget).into_any_element()
+        div().flex().flex_col().gap(px(8.)).child(list("Worktrees", div().flex().flex_col().gap(px(4.)), rows)).children(forget).into_any_element()
     }
 }
 
@@ -277,7 +277,7 @@ pub fn approvals_view(project: &str, scripts: &[ScriptStatus], cx: &App) -> AnyE
             .child(pre(("approval", at), script.name.clone(), visible_script(&script.script), 128., cx))
             .child(note(format!("{} · {} · {}", script.file, short_hash(&script.hash), if script.approved { "approved" } else { "not approved" }), cx))
     });
-    div().flex().flex_col().gap(px(8.)).children(rows).into_any_element()
+    list("Repository scripts", div().flex().flex_col().gap(px(8.)), rows).into_any_element()
 }
 
 /// Asks before anything with unsaved work goes: it lists what would be lost, and keeping it is the default.

@@ -13,7 +13,7 @@ use url::Url;
 
 use super::Intent;
 use super::picker::branch_menu;
-use super::raw::{alert, check, footer, mono, pre, row, small, small_button, status};
+use super::raw::{alert, check, footer, list, mono, pre, row, small, small_button, status};
 use super::script_form::visible_script;
 use super::worktrees::{by_hand, primary_action};
 use crate::host;
@@ -223,7 +223,7 @@ fn menu(session: &SessionInfo, window: &mut Window, cx: &mut App) -> Option<AnyE
                         })
                 })
                 .collect();
-            div().flex().flex_col().w(px(240.)).gap(px(2.)).children(rows)
+            list("Actions", div().flex().flex_col().w(px(240.)).gap(px(2.)), rows)
         });
     Some(div().id("project-actions").role(gpui_kit::Role::Group).aria_label("Project actions").flex().items_center().gap(px(4.)).child(first).children(many.then_some(more)).into_any_element())
 }

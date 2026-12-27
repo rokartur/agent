@@ -13,7 +13,7 @@ use gpui_kit::{AnyElement, App, Context, Div, Entity, FontWeight, HighlightStyle
 
 use super::icon::IconPicker;
 use super::inventory::{approvals, approvals_view};
-use super::raw::{Area, Text, alert, footer, heading, mono, note, pre, row, sentence, small, small_button, status};
+use super::raw::{Area, Text, alert, footer, heading, list, mono, note, pre, row, sentence, small, small_button, status};
 use super::script_form::{Edit, Field, Form, ICONS, Problem, approval_note, basic_reason, diff_mark, needs_fresh_review, review_button, sort_effects, source_note};
 use super::worktrees::tail;
 use crate::host;
@@ -261,9 +261,9 @@ impl Editor {
             .collect();
         let list = if rows.is_empty() {
             let none = "This project has no actions yet. An action is a command you run from the actions menu, the palette or a shortcut.";
-            small(div()).rounded(radius::MD).border_1().border_color(border).p(px(12.)).text_color(secondary).child(none)
+            small(div()).rounded(radius::MD).border_1().border_color(border).p(px(12.)).text_color(secondary).child(none).into_any_element()
         } else {
-            div().flex().flex_col().gap(px(8.)).children(rows)
+            list("Actions", div().flex().flex_col().gap(px(8.)), rows).into_any_element()
         };
         let add = small_button("add-action", "Add action", Variant::Secondary)
             .disabled(self.busy || reason.is_some())
@@ -381,7 +381,7 @@ impl Editor {
                             .on_click(move |_, _, cx| this.update(cx, |editor, cx| editor.edit(|form| form.icon = (*id).into(), cx)))
                     })
                     .collect();
-                div().grid().grid_cols(3).gap(px(8.)).children(tiles)
+                list("Icons", div().grid().grid_cols(3).gap(px(8.)), tiles)
             })
     }
 
@@ -445,7 +445,7 @@ impl Editor {
             .child(small(div()).child(first))
             .child(mono(note(preview.path.clone(), cx), cx))
             .children(changes)
-            .children((!preview.effects.is_empty()).then(|| div().flex().flex_col().gap(px(6.)).children(effects)))
+            .children((!preview.effects.is_empty()).then(|| list("What this does", div().flex().flex_col().gap(px(6.)), effects)))
             .child(footer().child(back).child(confirm))
     }
 }
@@ -659,13 +659,13 @@ fn sources(snapshot: &Snapshot, cx: &App) -> Div {
         let line = div().flex().items_center().justify_between().gap(px(8.)).child(mono(div(), cx).child(source.file.clone())).child(Badge::new(("source-state", at), label).tone(tone).small());
         card(look.border).gap(px(2.)).child(line).child(note(source_note(source), cx).when(!fine, |line| line.text_color(look.danger)))
     });
-    let warnings = (!snapshot.warnings.is_empty()).then(|| small(div()).flex().flex_col().gap(px(4.)).text_color(look.warning).children(snapshot.warnings.clone()));
+    let warnings = (!snapshot.warnings.is_empty()).then(|| list("Warnings", small(div()).flex().flex_col().gap(px(4.)).text_color(look.warning), snapshot.warnings.clone()));
     div()
         .flex()
         .flex_col()
         .gap(px(12.))
         .child(small(div()).text_color(look.text_secondary).child(sentence(before, &snapshot.folder, "", cx)))
-        .child(div().flex().flex_col().gap(px(8.)).children(rows))
+        .child(list("Files", div().flex().flex_col().gap(px(8.)), rows))
         .children(warnings)
 }
 

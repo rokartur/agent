@@ -7,9 +7,9 @@ use std::time::Duration;
 use ade_core::workspace::job::{Outcome, Stage};
 use ade_host::worktrees::JobEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Entity, FontWeight, Role, Subscription, Window, div, px};
+use gpui_kit::{App, Context, Div, Entity, FontWeight, Role, Stateful, Subscription, Window, div, px};
 
-use super::raw::{mono, note, pre, small, small_button, status};
+use super::raw::{list, mono, note, pre, small, small_button, status};
 use super::worktrees::{JobState, JobStatus, afterwards, describe_failure};
 use crate::host;
 use crate::look::{fade, look, text};
@@ -96,8 +96,8 @@ fn output(id: &'static str, name: &'static str, lines: String, cx: &App) -> impl
     div().id((id, 0usize)).role(Role::Log).child(pre(id, name, lines, 240., cx).rounded(px(4.)).border_1().border_color(look.border).bg(look.surface).p(px(8.)))
 }
 
-fn list(lines: &[String], cx: &App) -> Div {
-    text(div(), 400, 12., 16.).flex().flex_col().gap(px(2.)).text_color(look(cx).text_secondary).children(lines.iter().map(|line| div().child(line.clone())))
+fn told(name: &'static str, lines: &[String], cx: &App) -> Stateful<Div> {
+    list(name, text(div(), 400, 12., 16.).flex().flex_col().gap(px(2.)).text_color(look(cx).text_secondary), lines.iter().cloned())
 }
 
 impl Render for JobPanel {
@@ -150,8 +150,8 @@ impl Render for JobPanel {
             .flex_col()
             .gap(px(8.))
             .child(header)
-            .children((state.steps.len() > 1).then(|| list(&state.steps, cx)))
-            .children((!state.warnings.is_empty()).then(|| list(&state.warnings, cx)))
+            .children((state.steps.len() > 1).then(|| told("Steps", &state.steps, cx)))
+            .children((!state.warnings.is_empty()).then(|| told("Warnings", &state.warnings, cx)))
             .children((!state.lines.is_empty()).then(|| output("job-output", "Script output", state.lines.join("\n"), cx)))
             .children(problem)
             .children(after.map(|after| note(after, cx)))

@@ -222,6 +222,12 @@ pub fn note(content: impl IntoElement, cx: &App) -> Div {
     text(div(), 400, 12., 16.).text_color(look(cx).text_secondary).child(content)
 }
 
+/// `<ul>` with a name: `element` lays out its rows.
+pub fn list(name: &'static str, element: Div, rows: impl IntoIterator<Item = impl IntoElement>) -> Stateful<Div> {
+    let rows = rows.into_iter().enumerate().map(|(at, row)| div().id(("item", at)).role(gpui_kit::Role::ListItem).child(row));
+    element.id(name).role(gpui_kit::Role::List).aria_label(name).children(rows)
+}
+
 /// A line a screen reader hears when it appears: `role="alert"`, in the danger color.
 pub fn alert(id: impl Into<ElementId>, message: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
     small(div()).id(id).role(gpui_kit::Role::Alert).text_color(look(cx).danger).child(message.into())
