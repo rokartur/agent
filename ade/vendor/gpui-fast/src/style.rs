@@ -560,9 +560,9 @@ impl TextStyle {
         }
     }
 
-    /// Returns the rounded line height in pixels.
+    /// Agent's change: the line height in pixels, not rounded, as in a browser: each line of several is snapped alone.
     pub fn line_height_in_pixels(&self, rem_size: Pixels) -> Pixels {
-        self.line_height.to_pixels(self.font_size, rem_size).round()
+        self.line_height.to_pixels(self.font_size, rem_size)
     }
 
     /// Convert this text style into a [`TextRun`], for the given length of the text.
