@@ -213,6 +213,10 @@ mod tests {
             objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 310 400] /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R{link} >>", 3 + 2 * page));
             objects.push(format!("<< /Length {} >>\nstream\n{draw}endstream", draw.len()));
         }
+        written(&objects)
+    }
+
+    fn written(objects: &[String]) -> Vec<u8> {
         let (mut pdf, mut offsets) = ("%PDF-1.7\n".to_string(), vec!["0000000000 65535 f ".to_string()]);
         for (at, object) in objects.iter().enumerate() {
             offsets.push(format!("{:010} 00000 n ", pdf.len()));
@@ -224,7 +228,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "macos")]
     fn the_systems_reader_draws_finds_links_and_selects() {
         let pdf = Pdf::open(&sample(3), None).unwrap();
         assert_eq!((pdf.pages, pdf.width, pdf.ratio), (3, 310., 400. / 310.));
@@ -245,5 +248,44 @@ mod tests {
         assert!(selected.text.contains("Sample page 1") && selected.text.contains("Needle page 2"), "{selected:?}");
         assert_eq!(selected.lines.iter().map(|(page, _)| *page).collect::<Vec<_>>(), [0, 1]);
         assert!(matches!(Pdf::open(b"%PDF-1.7 nothing", None), Err(Refused::Error(_))));
+    }
+
+    /// One page, locked by qpdf with the password "open": the way of old files, RC4, and that of PDF 2.0, AES of 256
+    /// bits.
+    #[test]
+    fn a_locked_document_opens_with_its_password() {
+        for file in [&include_bytes!("../../../tests/fixtures/locked-rc4.pdf")[..], include_bytes!("../../../tests/fixtures/locked-aes.pdf")] {
+            assert!(matches!(Pdf::open(file, None), Err(Refused::Password)));
+            assert!(matches!(Pdf::open(file, Some("shut")), Err(Refused::Password)));
+            let pdf = Pdf::open(file, Some("open")).unwrap();
+            assert_eq!(pdf.text().unwrap().iter().map(|text| text.trim()).collect::<Vec<_>>(), ["Locked page"]);
+            assert_eq!(pdf.draw(0, 310., 1.).unwrap().links[0].1, Target::Web("https://example.invalid/locked".into()));
+        }
+    }
+
+    /// A page that lies on its side, and a link to the other page by a name.
+    #[test]
+    fn a_turned_page_stands_and_a_named_place_is_found() {
+        let font = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+        let link = "/Annots [<< /Type /Annot /Subtype /Link /Rect [20 339 120 360] /Dest /there >>]";
+        let page = |more: &str| format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 310 400] /Resources << /Font << /F1 3 0 R >> >> /Contents 6 0 R {more} >>");
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R /Dests << /there [5 0 R /XYZ 0 400 0] >> >>".into(),
+            "<< /Type /Pages /Count 2 /Kids [4 0 R 5 0 R] >>".into(),
+            font.into(),
+            page(&format!("/Rotate 90 {link}")),
+            page(""),
+            "<< /Length 44 >>\nstream\nBT /F1 14 Tf 20 345 Td (Sample turned) Tj ET\nendstream".into(),
+        ];
+        let pdf = Pdf::open(&written(&objects), None).unwrap();
+        assert_eq!((pdf.pages, pdf.width), (2, 400.));
+        let drawn = pdf.draw(0, 400., 1.).unwrap();
+        assert_eq!((drawn.image.size(0).width.0, drawn.image.size(0).height.0), (400, 310));
+        let (area, target) = &drawn.links[0];
+        assert_eq!(*target, Target::Page(1));
+        // What was 20 from the left is now 20 from the top.
+        assert!((area.y - 20. / 310.).abs() < 0.01 && (area.x - 339. / 400.).abs() < 0.01, "{area:?}");
+        let hits = pdf.hits(0, &Pattern::new("sample").unwrap());
+        assert!(hits.len() == 1 && hits[0].height > hits[0].width, "{hits:?}");
     }
 }

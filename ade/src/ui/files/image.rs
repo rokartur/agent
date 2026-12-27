@@ -50,8 +50,20 @@ pub fn through_the_system(bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn through_the_system(_: &[u8]) -> Option<Vec<u8>> {
-    None
+pub fn through_the_system(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut png = std::io::Cursor::new(Vec::new());
+    heif(bytes)?.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
+}
+
+/// The picture of a HEIC or an AVIF: Windows reads neither without an extension from its store, and no Linux library
+/// for them is on every desktop.
+#[cfg(not(target_os = "macos"))]
+pub fn heif(bytes: &[u8]) -> Option<image::RgbaImage> {
+    // As many pixels as the web's decoder took.
+    let options = heifer::Options::new().with_max_pixels(64_000_000).with_fallback_to_coded_color(true);
+    let picture = heifer::decode_srgb_rgba8(bytes, &options).ok()?;
+    image::RgbaImage::from_raw(picture.width, picture.height, picture.data)
 }
 
 /// The checkerboard behind a picture, squares of 8 px.
@@ -178,10 +190,17 @@ mod tests {
         assert_eq!(image.size(0).width.0 as f32, 10. * density("dot.svg"));
     }
 
-    #[cfg(target_os = "macos")]
+    /// Four fields of 32 px: red, green, blue and white, as Apple's encoder and SVT-AV1 write them.
     #[test]
-    fn the_system_turns_what_it_knows_into_a_png() {
-        assert!(through_the_system(&dot()).unwrap().starts_with(b"\x89PNG"));
+    fn a_heic_and_an_avif_become_a_png() {
+        for file in [&include_bytes!("../../../tests/fixtures/fields.heic")[..], include_bytes!("../../../tests/fixtures/fields.avif")] {
+            let png = image::load_from_memory(&through_the_system(file).unwrap()).unwrap().to_rgb8();
+            assert_eq!(png.dimensions(), (64, 64));
+            for (x, y, color) in [(16, 16, [255, 0, 0]), (48, 16, [0, 255, 0]), (16, 48, [0, 0, 255]), (48, 48, [255; 3])] {
+                let seen = png.get_pixel(x, y).0;
+                assert!(seen.iter().zip(color).all(|(seen, color)| seen.abs_diff(color) < 24), "{x} {y}: {seen:?}");
+            }
+        }
         assert!(through_the_system(b"nothing").is_none());
     }
 }

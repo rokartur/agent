@@ -102,8 +102,9 @@ fn unpacked(data: &[u8]) -> Option<Tables> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn unpacked(_: &[u8]) -> Option<Tables> {
-    None
+fn unpacked(data: &[u8]) -> Option<Tables> {
+    // What comes out is a plain font, so this does not come back here.
+    tables(&wuff::decompress_woff2(data).ok()?)
 }
 
 /// The `name` table that calls a font `name` in every field a text engine reads.
@@ -297,5 +298,15 @@ mod tests {
         }
         file.extend(body);
         assert!(tables(&file).unwrap() == old);
+    }
+
+    /// Four letters of Inter, packed by fontTools.
+    #[test]
+    fn a_woff2_is_unpacked() {
+        let file = include_bytes!("../../../tests/fixtures/letters.woff2");
+        let file = renamed(file, "ade-preview-1").unwrap();
+        let tables = tables(&file).unwrap();
+        assert!([b"glyf", b"loca", b"cmap", b"hmtx"].iter().all(|tag| tables.iter().any(|(own, table)| own == *tag && !table.is_empty())));
+        assert!(renamed(b"wOF2 and nothing more", "x").is_none());
     }
 }
