@@ -46,11 +46,11 @@ pub fn framed(document: &str) -> String {
 }
 
 fn read<S: TokenSink>(html: &str, sink: S) -> S {
-    let input = BufferQueue::default();
+    let mut input = BufferQueue::default();
     input.push_back(StrTendril::from(html));
-    let reader = Tokenizer::new(sink, TokenizerOpts::default());
+    let mut reader = Tokenizer::new(sink, TokenizerOpts::default());
     // A sink that never blocks lets the reader take all of it at once.
-    let _ = reader.feed(&input);
+    let _ = reader.feed(&mut input);
     reader.end();
     reader.sink
 }
@@ -71,7 +71,7 @@ struct Pictures(RefCell<Vec<String>>);
 impl TokenSink for Pictures {
     type Handle = ();
 
-    fn process_token(&self, token: Token, _: u64) -> TokenSinkResult<()> {
+    fn process_token(&mut self, token: Token, _: u64) -> TokenSinkResult<()> {
         let Token::TagToken(tag) = token else { return TokenSinkResult::Continue };
         if &*tag.name == "img" && tag.kind == TagKind::StartTag {
             let source = tag.attrs.iter().find(|attribute| &*attribute.name.local == "src").map(|attribute| attribute.value.to_string()).unwrap_or_default();
@@ -146,7 +146,7 @@ impl Clean<'_> {
 impl TokenSink for Clean<'_> {
     type Handle = ();
 
-    fn process_token(&self, token: Token, _: u64) -> TokenSinkResult<()> {
+    fn process_token(&mut self, token: Token, _: u64) -> TokenSinkResult<()> {
         match token {
             Token::TagToken(tag) => {
                 self.tag(&tag);
