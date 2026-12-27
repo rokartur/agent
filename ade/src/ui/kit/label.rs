@@ -147,7 +147,8 @@ fn lines(text: &str, line: &LineLayout, room: Pixels, balance: bool, anywhere: b
 
 /// The start of `text` that an ellipsis fits after in `room`, or all of it.
 fn cut(text: &SharedString, tracking: f32, room: Pixels, style: &TextStyle, window: &Window) -> SharedString {
-    if width(text.clone(), tracking, style, window) <= room + px(0.02) {
+    // A box laid out as wide as its text may lose half a pixel at the edges of the screen's own.
+    if width(text.clone(), tracking, style, window) <= room + px(0.5) {
         return text.clone();
     }
     let starts: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
@@ -270,6 +271,7 @@ mod tests {
             let (style, text) = (window.text_style(), SharedString::from("CHILD PROCESSES"));
             let whole = width(text.clone(), 0.1, &style, window);
             assert_eq!(cut(&text, 0.1, whole, &style, window), text);
+            assert_eq!(cut(&text, 0.1, whole - px(0.5), &style, window), text);
             let short = cut(&text, 0.1, whole * 0.6, &style, window);
             assert!(short.ends_with('…') && text.starts_with(short.trim_end_matches('…')) && short.chars().count() > 2, "{short}");
             assert!(width(short, 0.1, &style, window) <= whole * 0.6);
