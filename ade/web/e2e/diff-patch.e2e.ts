@@ -22,7 +22,7 @@ test("SQL comments that resemble patch headers keep their file and review anchor
   const app = await launch(home);
   const diff = app.page.getByTestId("diff");
   await expect(diff.locator("[data-slot=diff-review-file-header]")).toHaveText([/query\.sql/, /second\.txt/]);
-  await expect(diff.locator('[data-slot="diff-review-hunk"] span[style*="--shiki-light"]').first()).toBeVisible();
+  await expect(diff.locator('[data-slot="diff-review-hunk"] [data-colored]').first()).toBeVisible();
   const line = diff.getByText("-- new comment", { exact: true });
   await line.click();
   await app.page.keyboard.press("c");
@@ -139,22 +139,13 @@ test("whitespace marks preserve the selected source and coexist with find", asyn
     await toggle.click();
     await expect.poll(marks).toEqual(["\t", "\t", " \t "]);
     const line = diff.locator('[data-new-line="1"] [data-slot="code-line-content"]').first();
-    // Intercept the copy event in the throwaway window so the Studio user's clipboard is preserved.
-    const copied = await line.evaluate((element) => {
-      const selection = window.getSelection()!;
-      selection.selectAllChildren(element);
-      let value = "";
-      document.addEventListener(
-        "copy",
-        (event) => {
-          value = selection.toString();
-          event.preventDefault();
-        },
-        { once: true },
-      );
-      document.execCommand("copy");
-      return value;
-    });
+    // Three presses take the whole line. The Studio user's clipboard is put back.
+    const clipboard = () => app.page.evaluate(() => navigator.clipboard.readText());
+    const before = await clipboard();
+    await line.click({ clickCount: 3 });
+    await app.page.keyboard.press("ControlOrMeta+c");
+    const copied = await clipboard();
+    await app.page.evaluate((text) => navigator.clipboard.writeText(text ?? ""), before);
     expect(copied).toBe(source);
     await diff.getByRole("button", { name: "Find in diff", exact: true }).click();
     const box = diff.getByRole("textbox", { name: "Search diff lines" });

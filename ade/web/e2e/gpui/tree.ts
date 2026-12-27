@@ -69,6 +69,8 @@ export class Node {
   /** The texts in it, joined as the page's `textContent` was, and with spaces between separate ones. */
   get texts(): string[] {
     if (this.raw.text !== undefined) return [this.raw.text];
+    // An editor draws its lines itself: its text is its value, as the page's was its content.
+    if (this.raw.role === "MultilineTextInput") return [this.raw.value ?? ""];
     return this.children.flatMap((child) => child.texts);
   }
 
@@ -157,7 +159,7 @@ export class Node {
     const text = (value: unknown) => (value === undefined ? null : String(value));
     const given = raw.data?.[name.replace(/^data-/, "")];
     if (given !== undefined) return given;
-    if (this.index < 0) return this.shown.look?.attributes[name] ?? null;
+    if (this.index < 0) return this.shown.look?.attributes[name] ?? (name === "data-theme" ? (this.shown.theme ?? null) : null);
     const box = this.fieldBox?.data;
     if (name.startsWith("aria-") && box && box[name] !== undefined) return box[name];
     switch (name) {
@@ -166,6 +168,12 @@ export class Node {
         return text(raw.id);
       case "role":
         return this.role || null;
+      case "aria-multiline":
+        return raw.role === "MultilineTextInput" ? "true" : null;
+      case "type":
+        return raw.role === "PasswordInput" ? "password" : null;
+      case "contenteditable":
+        return this.role === "textbox" && !raw.readonly ? "true" : null;
       case "aria-label":
       case "title":
         return text(raw.label);
@@ -208,6 +216,8 @@ export class Node {
         return text(raw.orientation);
       case "aria-keyshortcuts":
         return text(raw.shortcut);
+      case "type":
+        return raw.role === "PasswordInput" ? "password" : null;
       case "placeholder":
         return text(raw.placeholder);
       case "type":
@@ -244,14 +254,14 @@ export function read(shown: Shown): Node {
   return root;
 }
 
-// Selectors: as much of CSS as the tests use of the page, over ids, roles and ARIA attributes. The app has no tags. Its
-// classes and `data-` attributes are what an element was given with `.data("class", "sb-title")` or `.data("thread", id)`.
+// Selectors: as much of CSS as the tests use of the page, over ids, roles and ARIA attributes. The app has no tags: a
+// tag stands for roles, or for what `.data("tag", "summary")` says. Its classes and `data-` attributes are what an element was given with `.data("class", "sb-title")` or `.data("thread", id)`.
 
 type Simple = (node: Node) => boolean;
 type Step = { combinator: " " | ">" | "+" | "~"; test: Simple };
 
 // No role is only theirs: the app names them, `.data("tag", "summary")`, as it can any other element.
-const NAMED = ["summary", "details", "dl", "dt", "dd"];
+const NAMED = ["summary", "details", "dl", "dt", "dd", "time"];
 
 const TAGS: Record<string, string[]> = {
   a: ["link"],
@@ -259,6 +269,7 @@ const TAGS: Record<string, string[]> = {
   aside: ["complementary"],
   button: ["button", "switch", "checkbox", "radio", "tab", "menuitem", "combobox", "option"],
   dialog: ["dialog", "alertdialog"],
+  figure: ["figure"],
   footer: ["contentinfo"],
   form: ["form"],
   header: ["banner"],
@@ -268,6 +279,7 @@ const TAGS: Record<string, string[]> = {
   main: ["main"],
   nav: ["navigation"],
   ol: ["list"],
+  option: ["option"],
   output: ["status"],
   section: ["region"],
   select: ["combobox"],
@@ -300,11 +312,13 @@ function compound(text: string): Simple {
       if (/^h[1-6]$/.test(tag))
         tests.push((node) => node.role === "heading" && (node.raw.level ?? Number(tag[1])) === Number(tag[1]));
       else if (
-        ["div", "span", "p", "small", "strong", "em", "pre", "code", "label", "body", "kbd", "time", "b", "i"].includes(
+        ["div", "span", "p", "small", "strong", "em", "pre", "code", "label", "body", "kbd", "b", "i"].includes(
           tag,
         )
       )
         continue;
+      // A drawing has no role: it says what it is with `.data("tag", "svg")`.
+      else if (tag === "svg") tests.push((node) => node.raw.data?.tag === tag);
       else {
         const roles = TAGS[tag] ?? (NAMED.includes(tag) ? [] : null);
         if (!roles) throw new Unsupported(`the app has no <${tag}> (${text})`);

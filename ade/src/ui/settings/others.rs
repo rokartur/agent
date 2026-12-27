@@ -6,10 +6,16 @@ use std::rc::Rc;
 use ade_host::thread::Transcript;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Empty, Entity, Window, div, px};
+use gpui_kit::{AnyElement, App, Empty, Entity, SharedString, Window, div, px};
 
 use super::Place;
+use super::layout::scroll_to_top;
+use crate::ui::environments::client_access::ClientAccessSettings;
+use crate::ui::environments::external_mcp::ExternalMcpSettings;
+use crate::ui::environments::linked::LinkedHostsSettings;
+use crate::ui::environments::EnvironmentsSettings;
 use crate::ui::unbuilt::note;
+use crate::ui::{diagnostics, providers, tools};
 
 fn wait(name: &str, cx: &App) -> AnyElement {
     div().h(px(120.)).child(note(name, cx)).into_any_element()
@@ -17,14 +23,18 @@ fn wait(name: &str, cx: &App) -> AnyElement {
 
 /// A page another area draws whole: voice, providers, devices, scheduled-tasks, source-control, connections, access,
 /// tools, diagnostics, diagnostics-details, secrets and browser, by `place.section`.
-pub(super) fn page(place: &Place, _: &mut Window, cx: &mut App) -> AnyElement {
-    wait(&place.section, cx)
+pub(super) fn page(place: &Place, window: &mut Window, cx: &mut App) -> AnyElement {
+    match place.section.as_ref() {
+        "browser" => crate::ui::browser::settings_page(place.project.is_some(), window, cx),
+        "devices" => crate::ui::device::settings_page(window, cx),
+        section => wait(section, cx),
+    }
 }
 
 /// The agents' own settings of a page (`agent-defaults.tsx`): "general", "chat" or "labs". It calls `behavior::sections`
 /// and `limits::section` for theirs.
-pub(super) fn agent_defaults(area: &'static str, _locked: bool, _: &Place, _: &mut Window, cx: &mut App) -> AnyElement {
-    wait(&format!("agent defaults of {area}"), cx)
+pub(super) fn agent_defaults(area: &'static str, locked: bool, _: &Place, window: &mut Window, cx: &mut App) -> AnyElement {
+    div().flex().flex_col().gap(px(32.)).children(providers::agent_defaults(area, locked, window, cx)).into_any_element()
 }
 
 /// The editor of what a thread's row in the sidebar shows and where (`sidebar-layout-editor.tsx`), under the
@@ -34,8 +44,8 @@ pub(super) fn thread_row_layout(_: &mut Window, cx: &mut App) -> AnyElement {
 }
 
 /// The way to the welcome page that lists every project found (`ImportProjectsSetting`): `onboarding::settings`.
-pub(super) fn import_projects(_: &mut Window, cx: &mut App) -> AnyElement {
-    wait("import projects", cx)
+pub(super) fn import_projects(window: &mut Window, cx: &mut App) -> AnyElement {
+    crate::ui::onboarding::import_projects_setting(window, cx).into_any_element()
 }
 
 /// The scripts and the settings of a project (`ProjectSettings`): `projects::settings_page`.
@@ -49,18 +59,18 @@ pub(super) fn details_items(_: &mut Window, _: &mut App) -> AnyElement {
 }
 
 /// What a turn does at a provider's limit (`limit-recovery.tsx`).
-pub(super) fn limit_recovery(_: &Place, _: &mut Window, _: &mut App) -> Vec<AnyElement> {
-    Vec::new()
+pub(super) fn limit_recovery(_: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+    providers::limit_recovery(window, cx).into_iter().collect()
 }
 
 /// The version, the channel and the updates (`update-settings.tsx`).
-pub(super) fn update_settings(_: &Place, _: &mut Window, cx: &mut App) -> AnyElement {
-    wait("updates", cx)
+pub(super) fn update_settings(_: &Place, window: &mut Window, cx: &mut App) -> AnyElement {
+    crate::ui::desktop::updates::about::section(window, cx)
 }
 
 /// Shows the welcome again (`onboarding-settings.tsx`).
-pub(super) fn welcome_page(_: &Place, _: &mut Window, cx: &mut App) -> AnyElement {
-    wait("welcome", cx)
+pub(super) fn welcome_page(_: &Place, window: &mut Window, cx: &mut App) -> AnyElement {
+    crate::ui::onboarding::welcome_page_setting(window, cx).into_any_element()
 }
 
 /// The switch and the choices of workflows (`session-workflows.tsx`).
@@ -69,8 +79,8 @@ pub(super) fn workflow_labs(_: &Place, _: &mut Window, cx: &mut App) -> AnyEleme
 }
 
 /// The picker of a secret of 1Password or the keychain beside a key's field (`secret-provider.tsx`).
-pub(super) fn secret_source(_: &Entity<InputState>, _: &mut Window, _: &mut App) -> Option<AnyElement> {
-    None
+pub(super) fn secret_source(input: &Entity<InputState>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    providers::secrets::source(input, false, false, window, cx)
 }
 
 /// The stored rows of an archived session, read-only: `ThreadView` of `LiveThread::stored`, without rows that are pages,

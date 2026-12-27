@@ -140,6 +140,8 @@ impl Live {
             return;
         }
         self.turn.apply(&transcript.records[range.clone()], true);
+        // For a view that folds these records only now.
+        transcript.working = self.turn.open;
         cx.emit(LiveEvent::Appended(range));
         cx.notify();
     }

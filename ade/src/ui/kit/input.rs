@@ -12,7 +12,7 @@ use std::ops::RangeInclusive;
 
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, Edges, Entity, FocusHandle, Focusable as _, SharedString, Stateful, StyleRefinement, Window, div, px, transparent_black};
+use gpui_kit::{App, Div, Edges, Entity, EntityId, FocusHandle, Focusable as _, SharedString, Stateful, StyleRefinement, Window, div, px, transparent_black};
 pub use kit::{InputContentType, InputState};
 
 use super::focus_ring;
@@ -126,7 +126,8 @@ impl RenderOnce for Input {
             .disabled(self.field.disabled)
             .readonly(self.field.read_only)
             .aria_label(self.field.label.clone())
-            .when_some(self.content, |inside, content| inside.content_type(content));
+            .when_some(self.content, |inside, content| inside.content_type(content))
+            .when(self.numeric, |inside| inside.role(gpui_kit::Role::NumberInput));
         let edges = Edges { left: px(12.), right: px(12.), ..Edges::default() };
         let style = inner_style(&self.field, edges, cx);
         inside.style().refine(&style);
@@ -150,7 +151,7 @@ impl RenderOnce for Input {
             .capture_action(move |_: &kit::MoveUp, window, cx| up(window, cx))
             .capture_action(move |_: &kit::MoveDown, window, cx| down(window, cx))
             .child(inside);
-        frame(self.field, &focus, 32., inside, window, cx)
+        frame(self.state.entity_id(), self.field, &focus, 32., inside, window, cx)
     }
 }
 
@@ -167,7 +168,7 @@ pub(super) fn inner_style(field: &Field, edges: Edges<gpui_kit::Pixels>, cx: &Ap
 }
 
 /// The box around a field's text, `height` high at least, with its label and messages.
-pub(super) fn frame(field: Field, focus: &FocusHandle, height: f32, inside: impl IntoElement, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32, inside: impl IntoElement, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let look = look(cx);
     let invalid = field.invalid || field.error.is_some();
     let focused = focus.is_focused(window) && !field.disabled;
@@ -194,7 +195,6 @@ pub(super) fn frame(field: Field, focus: &FocusHandle, height: f32, inside: impl
         .when(!invalid && !field.disabled, |outside| outside.hover(move |style| style.border_color(strong)));
     outside.style().refine(&StyleRefinement { padding: Default::default(), text: Default::default(), ..field.style });
     let outside = outside.child(inside).when(focused, |outside| outside.child(focus_ring(corners, 1., 1., cx)));
-    let id = gpui_kit::ElementId::Name(format!("box of {}", field.label).into());
     let label = field.label_shown.then(|| {
         let focus = focus.clone();
         text(div(), 500, 14., 20.).id("label").mb(px(6.)).on_click(move |_, window, cx| focus.focus(window, cx)).child(field.label)
@@ -203,10 +203,7 @@ pub(super) fn frame(field: Field, focus: &FocusHandle, height: f32, inside: impl
     // The kit's own field says neither, so an end to end test hears both of the box around it.
     let said = field.error.clone().or_else(|| field.description.clone()).unwrap_or_default();
     div()
-        .id(id)
-        .data("field", "")
-        .data("aria-invalid", invalid)
-        .data("description", said)
+        .id(("text-field", id))
         .flex()
         .flex_col()
         .min_w_0()

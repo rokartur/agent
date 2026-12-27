@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, invoke, seedIndex } from "./app";
+import { EDITOR } from "./editor";
 import { test, type Shared } from "./serve-fixture";
 
 async function workspace(shared: Shared, extraFile?: string) {
@@ -208,7 +209,7 @@ test("host-granted editing checks revisions, keeps a revoked draft in this windo
   const item = files.getByRole("treeitem").filter({ hasText: "notes.txt" });
   await item.click();
   await expect(files).toContainText("Editing on host");
-  const editor = files.locator(".cm-content");
+  const editor = files.locator(EDITOR);
   await expect(editor).toHaveText(marker);
   const append = async (text: string) => {
     await editor.click();
@@ -274,7 +275,7 @@ test("a detached large remote edit requests fresh consent before loading the hos
   const files = page.getByTestId("files");
   const item = files.getByRole("treeitem").filter({ hasText: "large.txt" });
   const load = files.getByRole("button", { name: "Load anyway" });
-  const editor = files.locator(".cm-content");
+  const editor = files.locator(EDITOR);
   change("grant");
   await page.locator('[data-tab="files"]').click();
   await item.click();
@@ -312,7 +313,7 @@ test("quit lets the user privately recover a detached edit after the host file i
   change("grant");
   await page.locator('[data-tab="files"]').click();
   await files.getByRole("treeitem").filter({ hasText: "notes.txt" }).click();
-  const editor = files.locator(".cm-content");
+  const editor = files.locator(EDITOR);
   await expect(editor).toContainText("Synthetic remote notes");
   change("revoke");
   await editor.focus();

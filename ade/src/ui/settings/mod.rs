@@ -149,7 +149,7 @@ pub struct SettingsPage {
     _changes: Vec<Subscription>,
 }
 
-fn view(project: Option<String>, cx: &mut App) -> View {
+pub fn view(project: Option<String>, cx: &mut App) -> View {
     let key = format!("settings/view/{}", project.as_deref().unwrap_or_default());
     query::blocking(key, move |app| Ok(settings_view(app.state(), project.clone())), cx)
 }

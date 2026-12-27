@@ -25,7 +25,14 @@ struct Page<'a> {
 }
 
 fn apply(key: &str, value: String, cx: &mut App) {
-    save(PART, RoutingEdit::Behavior { key: key.into(), value }, |_| {}, cx).detach();
+    // Another source has other skills.
+    let skills = key == "context_source";
+    let done = move |cx: &mut App| {
+        if skills {
+            crate::query::invalidate("tool-settings", cx);
+        }
+    };
+    save(PART, RoutingEdit::Behavior { key: key.into(), value }, done, cx).detach();
 }
 
 impl Page<'_> {

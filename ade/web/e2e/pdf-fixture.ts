@@ -1,5 +1,5 @@
 // ASCII-only fixtures. No downloaded PDF, private content, external editor or viewer is involved.
-export function sample(pages: number) {
+export function sample(pages: number, address = "https://example.invalid") {
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Count " +
@@ -14,7 +14,9 @@ export function sample(pages: number) {
     const draw = "0.5 g 30 55 42 39 re f 0 g BT /F1 14 Tf 20 345 Td (" + text + " page " + page + ") Tj ET\n";
     const link =
       page === 1
-        ? " /Annots [<< /Type /Annot /Subtype /Link /Rect [20 339 120 360] /A << /S /URI /URI (https://example.invalid/synthetic-link) >> >>]"
+        ? " /Annots [<< /Type /Annot /Subtype /Link /Rect [20 339 120 360] /A << /S /URI /URI (" +
+          address +
+          "/synthetic-link) >> >>]"
         : "";
     objects.push(
       "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 310 400] /Resources << /Font << /F1 3 0 R >> >> /Contents " +

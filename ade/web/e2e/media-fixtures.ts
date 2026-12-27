@@ -110,6 +110,8 @@ export function fakeTools() {
     asked: () => lines("asked"),
     /** What the app would have opened: a path, `reveal <path>`, or a page of System Settings. */
     opened: () => lines("opened.log"),
+    /** What a capture gave the user, in place of a loudspeaker: `sound <ms> <loudest sample>` and `flight`. */
+    cues: () => lines("cues"),
     /** The names in the fake's Downloads folder. */
     downloads: () => (existsSync(join(dir, "Downloads")) ? readdirSync(join(dir, "Downloads")).sort() : []),
     /** Whether the last recorder was interrupted and ended its file, rather than being ended without one. Asking

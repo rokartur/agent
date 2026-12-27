@@ -348,15 +348,15 @@ test("cards stand 55 px apart, each a title over what the thread waits for or it
     const meta = card.querySelector(".sb-meta")!;
     const scroller = document.querySelector(".sb-list")!;
     const list = box(scroller);
-    // A stable scrollbar gutter occupies layout space on Linux. Measure from the scrollport, as on macOS
-    // with overlay scrollbars, and check both sides against the same 10 px inset.
-    const left = list.left + scroller.clientLeft;
+    // Its scroll bars lie over it.
+    const left = list.left;
     const footer = box(document.querySelector(".sidebar-tools"));
     const shelf = box(document.querySelector('[data-testid="sidebar-settled-shelf-toggle"]'));
     return {
       pitch: cards.slice(1).map((next, index) => Math.round(box(next).top - box(cards[index]!).top)),
       card: Math.round(box(card).height),
-      title: [Math.round(box(title).top - top), getComputedStyle(title).fontSize, getComputedStyle(title).lineHeight],
+      // Its type is compared with the web's by the scene `bar_attention`.
+      title: [Math.round(box(title).top - top), Math.round(box(title).height)],
       meta: [Math.round(box(meta).top - top), Math.round(box(meta).height)],
       below: meta.textContent?.trim() ?? "",
       // Sort by attention is on, so ADE's row of switches (36 px) stands between the list and the footer.
@@ -367,7 +367,7 @@ test("cards stand 55 px apart, each a title over what the thread waits for or it
   });
   expect(geometry.pitch).toEqual([55, 55]);
   expect(geometry.card).toBe(50);
-  expect(geometry.title).toEqual([6, "14px", "20px"]);
+  expect(geometry.title).toEqual([6, 20]);
   expect(geometry.meta).toEqual([28, 16]);
   expect(geometry.below).not.toBe("");
   expect(geometry.listToFooter).toBe(36);
@@ -442,31 +442,33 @@ test("BAR-27: pull request cards follow device style and both shelves keep their
       sidebar: { snoozedUntil: new Date(now + 3600000).toISOString() },
     }),
   ]);
-  const { page, quit } = await launch(home);
+  let { page, quit } = await launch(home);
   try {
-    const row = page.locator('[data-session="watched"]'),
-      card = row.getByTestId("sidebar-pr-card");
+    const row = () => page.locator('[data-session="watched"]');
+    const card = () => row().getByTestId("sidebar-pr-card");
+    const shelves = () => ["settled", "snoozed"].map((name) => page.getByTestId("sidebar-" + name + "-shelf-toggle"));
     await unfold(page.getByTestId("sidebar-working-shelf-toggle"));
-    await expect(row).toBeVisible();
-    await expect(card).toHaveCount(0);
-    const shelves = ["settled", "snoozed"].map((name) => page.getByTestId("sidebar-" + name + "-shelf-toggle"));
-    for (const shelf of shelves) await unfold(shelf);
+    await expect(row()).toBeVisible();
+    await expect(card()).toHaveCount(0);
+    for (const shelf of shelves()) await unfold(shelf);
     const style = async (value: boolean) => {
       await invoke(page, "sidebar_views_set_pref", { key: "pullRequestCards", value });
-      await page.reload();
+      // The window's page was loaded anew here; the app starts anew.
+      await quit();
+      ({ page, quit } = await launch(home));
       await byAttention(page);
-      await expect(row).toBeVisible();
+      await expect(row()).toBeVisible();
     };
     await style(true);
-    for (const shelf of shelves) await expect(shelf).toHaveAttribute("aria-expanded", "true");
-    for (const part of ["repo#44", "topic", "checks"]) await expect(card).toContainText(part);
-    for (const shelf of shelves) await shelf.click();
+    for (const shelf of shelves()) await expect(shelf).toHaveAttribute("aria-expanded", "true");
+    for (const part of ["repo#44", "topic", "checks"]) await expect(card()).toContainText(part);
+    for (const shelf of shelves()) await shelf.click();
     await style(false);
-    for (const shelf of shelves) await expect(shelf).toHaveAttribute("aria-expanded", "false");
-    await expect(card).toHaveCount(0);
+    for (const shelf of shelves()) await expect(shelf).toHaveAttribute("aria-expanded", "false");
+    await expect(card()).toHaveCount(0);
     await page.locator(".sidebar-tools").hover();
     await page.getByRole("button", { name: "Group by project", exact: true }).click();
-    await expect(row).toBeVisible();
+    await expect(row()).toBeVisible();
   } finally {
     await quit();
   }

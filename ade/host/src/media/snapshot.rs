@@ -76,7 +76,7 @@ pub(super) fn configure(app: AppHandle, pair: Vec<String>) -> Result<(), String>
     // Tests install no system-wide monitor and never consult the actual desktop, except for one that presses the keys
     // itself: its folder holds `native-shortcut`, and its windows name the process they belong to.
     if let Some(dir) = tools.fake.as_ref().filter(|dir| !dir.join("native-shortcut").exists()) {
-        if std::env::args().any(|a| a.starts_with("--remote-debugging-port=")) && std::fs::remove_file(dir.join("snapshot-trigger")).is_ok() {
+        if crate::harness() && std::fs::remove_file(dir.join("snapshot-trigger")).is_ok() {
             publish(&app, tools.windows().into_iter().next().ok_or_else(|| "The window has closed.".to_string()));
         }
         return Ok(());

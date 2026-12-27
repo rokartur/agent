@@ -16,7 +16,7 @@ const SOON = { timeout: 30_000 };
 const DISTRO = process.env.ADE_TEST_WSL;
 
 const chat = (page: Page) => page.getByTestId("chat");
-const toasts = (page: Page) => page.locator(".add-project-toasts");
+const toasts = (page: Page) => page.locator("#toasts");
 const git = (cwd: string, ...args: string[]) =>
   execFileSync(
     "git",

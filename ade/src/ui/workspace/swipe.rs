@@ -151,6 +151,8 @@ impl Workspace {
         let place = move |progress: f32| px(-SIGN * (1. - progress * 0.5));
         let top = (from.y - px(28.)).max(px(0.)).min(window.viewport_size().height - px(SIGN));
         let sign = div()
+            .data("history-swipe", if back { "back" } else { "forward" })
+            .data("armed", progress == 1. && leaving.is_none())
             .absolute()
             .top(top)
             .flex()

@@ -21,7 +21,7 @@ actions!(memory, [Save]);
 const CONTEXT: &str = "MemoryEditor";
 
 pub fn bind(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("cmd-s", Save, Some(CONTEXT)), KeyBinding::new("ctrl-s", Save, Some(CONTEXT))]);
+    cx.bind_keys([KeyBinding::new(if cfg!(target_os = "macos") { "cmd-s" } else { "ctrl-s" }, Save, Some(CONTEXT)), KeyBinding::new("ctrl-s", Save, Some(CONTEXT))]);
 }
 
 /// The document each window has open.
@@ -262,28 +262,36 @@ fn draw(editor: &Entity<Editor>, dialog: &Handle, window: &mut Window, cx: &mut 
             .justify_end()
             .gap(px(8.))
             .when(failed, |row| row.child(small("copy", if copied { "Copied" } else { "Copy edits" }).variant(Variant::Secondary).on_click(move |_, window, cx| copy(window, cx))))
-            .child(small("leave", if done { "Done" } else { "Cancel" }).variant(Variant::Secondary).disabled(saving).when(done, |button| button.track_focus(&keep)).on_click(move |_, window, cx| leave(window, cx)))
+            .child(
+                small("leave", if done { "Done" } else { "Cancel" })
+                    .variant(Variant::Secondary)
+                    .disabled(saving)
+                    .when(done, |button| button.track_focus(&keep))
+                    .on_click(move |_, window, cx| leave(window, cx)),
+            )
             .when(!done, |row| row.child(small("save", "Save").disabled(!changed || saving || failed).on_click(move |_, window, cx| save(window, cx))))
             .into_any_element()
     };
     let save = act(Editor::save);
-    div().key_context(CONTEXT).on_action(move |_: &Save, window, cx| save(window, cx)).child(Header::new(dialog).title(title).description(path)).child(body().child(
-        text(div(), 400, 14., 20.)
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(if done {
-                div().id("status").role(Role::Status).child(status).into_any_element()
-            } else {
-                text(Textarea::new(&field, label), 400, 14., 20.).read_only(saving || asks).font(mono).w_full().h(height).rounded(radius::MD).bg(ground).p(px(12.)).into_any_element()
-            })
-            .when(saving, |column| column.child(div().id("saving").role(Role::Status).child("Saving the document…")))
-            .when(failed, |column| {
-                let words = format!("{error} Your text is still here. Copy it, reopen the document and compare with the current file.");
-                column.child(div().id("error").role(Role::Alert).text_color(danger).child(words))
-            })
-            .child(buttons),
-    ))
+    div().key_context(CONTEXT).on_action(move |_: &Save, window, cx| save(window, cx)).child(Header::new(dialog).title(title).description(path)).child(
+        body().child(
+            text(div(), 400, 14., 20.)
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(if done {
+                    div().id("status").role(Role::Status).child(status).into_any_element()
+                } else {
+                    text(Textarea::new(&field, label), 400, 14., 20.).read_only(saving || asks).font(mono).w_full().h(height).rounded(radius::MD).bg(ground).p(px(12.)).into_any_element()
+                })
+                .when(saving, |column| column.child(div().id("saving").role(Role::Status).child("Saving the document…")))
+                .when(failed, |column| {
+                    let words = format!("{error} Your text is still here. Copy it, reopen the document and compare with the current file.");
+                    column.child(div().id("error").role(Role::Alert).text_color(danger).child(words))
+                })
+                .child(buttons),
+        ),
+    )
 }
 
 #[cfg(test)]

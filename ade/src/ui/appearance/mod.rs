@@ -295,6 +295,19 @@ pub fn set(cx: &mut App, update: impl FnOnce(&mut Settings)) -> Outcome {
     change(cx, |store| store.update(update))
 }
 
+/// The themes to choose from: the id, the name, and whether it is the dark or the light half of it.
+pub fn choices(cx: &App) -> Vec<(SharedString, SharedString, bool)> {
+    let known = cx.try_global::<Appearance>().map(|appearance| appearance.store.known()).unwrap_or_default();
+    let halves = |theme: &Theme| Mode::ALL.map(|mode| theme.supports(mode).then(|| (theme.id.clone().into(), theme.name.clone().into(), mode == Mode::Dark)));
+    known.iter().flat_map(halves).flatten().collect()
+}
+
+/// Shows the half of a theme from now on.
+pub fn choose(id: &str, dark: bool, cx: &mut App) {
+    // What could not be saved is said on the page of the appearance.
+    let _ = set(cx, |settings| settings.set_theme(if dark { Mode::Dark } else { Mode::Light }, id));
+}
+
 /// Shows a change without keeping it; None goes back to what is kept. Nothing is painted for the same change again.
 fn preview(cx: &mut App, change: Option<impl FnOnce(&mut Settings)>) {
     if cx.global_mut::<Appearance>().store.preview(change) {
@@ -372,3 +385,11 @@ mod tests {
         assert_eq!(over["--border"], "color-mix(in oklab, oklch(0.32 0.03 235) 87.5%, var(--foreground))");
     }
 }
+
+/// The themes to choose from: the id, the name, and whether it is the dark or the light half of it.
+pub fn choices(_: &App) -> Vec<(SharedString, SharedString, bool)> {
+    Vec::new()
+}
+
+/// Shows the half of a theme from now on.
+pub fn choose(_id: &str, _dark: bool, _: &mut App) {}

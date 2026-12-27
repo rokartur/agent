@@ -174,7 +174,8 @@ fn a_group_keeps_what_another_build_stored_with_it() {
 
 #[test]
 fn a_space_needs_a_name_and_projects_and_matches_the_scope_in_any_order() {
-    let raw = json!({ "projectSpaces": [{"name": "Work", "projects": ["/a", "/b"]}, {"name": " ", "projects": ["/x"]}, {"name": "Empty", "projects": []}, null, 4, {"name": "Home", "projects": ["/c"]}] });
+    let raw =
+        json!({ "projectSpaces": [{"name": "Work", "projects": ["/a", "/b"]}, {"name": " ", "projects": ["/x"]}, {"name": "Empty", "projects": []}, null, 4, {"name": "Home", "projects": ["/c"]}] });
     let spaces = Prefs::read(&raw).spaces;
     let names = |spaces: &[super::super::prefs::Space]| spaces.iter().map(|space| space.name.clone()).collect::<Vec<_>>();
     assert_eq!(names(&spaces), ["Work", "Home"]);
@@ -190,12 +191,12 @@ fn a_space_needs_a_name_and_projects_and_matches_the_scope_in_any_order() {
 fn hiding_the_last_computer_of_the_scope_widens_it_until_it_shows_again() {
     let computers = BTreeMap::from([("/work/repo".to_string(), vec![LOCAL.to_string()]), ("/work/other".into(), vec![LOCAL.into(), "studio".into()])]);
     let scoped = prefs(json!({ "projectScope": ["/work/repo"] }));
-    let hidden = scoped.toggle_environment(LOCAL, false, &computers);
+    let hidden = scoped.hide_environments(&[LOCAL.into()], &computers);
     assert_eq!(hidden, [(key::HIDDEN_ENVIRONMENTS, json!([LOCAL])), (key::PROJECT_SCOPE, json!([])), (key::REMEMBERED_SCOPE, json!(["/work/repo"]))]);
     let widened = prefs(hidden.into_iter().map(|(key, value)| (key.to_string(), value)).collect::<serde_json::Map<_, _>>().into());
-    let shown = widened.toggle_environment(LOCAL, true, &computers);
+    let shown = widened.hide_environments(&[], &computers);
     assert_eq!(shown, [(key::HIDDEN_ENVIRONMENTS, json!([])), (key::PROJECT_SCOPE, json!(["/work/repo"])), (key::REMEMBERED_SCOPE, json!([]))]);
-    assert_eq!(scoped.toggle_environment("studio", false, &computers).len(), 1);
+    assert_eq!(scoped.hide_environments(&["studio".into()], &computers).len(), 1);
 }
 
 #[test]
@@ -310,22 +311,7 @@ fn the_inbox_lists_drafts_pinned_needs_you_working_and_idle_then_the_folded_shel
     let items = built(&rows, asked(&prefs));
     assert_eq!(
         keys(&items),
-        [
-            "row:d",
-            "divider:drafts",
-            "boundary:Pinned",
-            "row:p",
-            "boundary:NeedsYou",
-            "row:n",
-            "row:u",
-            "shelf:Working",
-            "row:w",
-            "boundary:Idle",
-            "row:a",
-            "spacer",
-            "shelf:Snoozed",
-            "shelf:Settled"
-        ]
+        ["row:d", "divider:drafts", "boundary:pinned", "row:p", "boundary:needs-you", "row:n", "row:u", "shelf:working", "row:w", "boundary:active", "row:a", "spacer", "shelf:snoozed", "shelf:settled"]
     );
     let shelves: Vec<_> = items.iter().filter_map(|item| if let Item::Shelf { is, count, expanded } = item { Some((*is, *count, *expanded)) } else { None }).collect();
     assert_eq!(shelves, [(Shelf::Working, 1, true), (Shelf::Snoozed, 1, false), (Shelf::Settled, 1, false)]);
@@ -335,7 +321,7 @@ fn the_inbox_lists_drafts_pinned_needs_you_working_and_idle_then_the_folded_shel
 fn a_folded_shelf_keeps_the_open_thread_and_settled_comes_in_pages() {
     let prefs = Prefs::default();
     let rows = list([made("a"), made("t").section(Section::Settled)]);
-    assert_eq!(keys(&built(&rows, Asked { current: Some("t"), ..asked(&prefs) })), ["boundary:Idle", "row:a", "spacer", "shelf:Settled", "row:t"]);
+    assert_eq!(keys(&built(&rows, Asked { current: Some("t"), ..asked(&prefs) })), ["boundary:active", "row:a", "spacer", "shelf:settled", "row:t"]);
     let rows = list((0..12).map(|index| made(&format!("t{index}")).section(Section::Settled).kept(json!({ "settledAt": iso(NOW - index * 1000) }))));
     let open = self::prefs(json!({ "shelvesExpanded": { "settled": true } }));
     let shown = |settled, current| built(&rows, Asked { settled, current, ..asked(&open) }).iter().filter(|item| item.row().is_some()).count();
@@ -347,7 +333,7 @@ fn a_folded_shelf_keeps_the_open_thread_and_settled_comes_in_pages() {
 fn an_empty_list_is_empty_and_settled_stands_under_any_other() {
     let prefs = Prefs::default();
     assert_eq!(built(&[], asked(&prefs)), []);
-    assert_eq!(keys(&built(&list([made("a")]), asked(&prefs))), ["boundary:Idle", "row:a", "spacer", "shelf:Settled"]);
+    assert_eq!(keys(&built(&list([made("a")]), asked(&prefs))), ["boundary:active", "row:a", "spacer", "shelf:settled"]);
 }
 
 #[test]
@@ -369,7 +355,7 @@ fn a_groups_members_stand_under_its_heading_in_one_place() {
     let open = grouped(json!({}));
     let items = built(&rows, asked(&open));
     // The member that needs the user takes the whole group to Needs you.
-    assert_eq!(keys(&items)[..5], ["boundary:NeedsYou", "group:g1", "row:g-old", "row:g-new", "boundary:Idle"]);
+    assert_eq!(keys(&items)[..5], ["boundary:needs-you", "group:g1", "row:g-old", "row:g-new", "boundary:active"]);
     let Item::Group(heading) = &items[1] else { panic!() };
     assert_eq!((heading.urgency, heading.rows.len()), (Some(Status::NeedsYou), 2));
     let folded = grouped(json!({ "threadGroups": [{"id": "g1", "name": "Launch", "collapsed": true}] }));
@@ -401,9 +387,9 @@ fn the_plain_sidebar_lists_active_by_project_six_rows_a_folder() {
     let (rows, prefs) = (list(made_rows), prefs(json!({ "boringSidebarEnabled": true })));
     let items = built(&rows, asked(&prefs));
     assert_eq!(keys(&items)[1..3], ["row:p", "folder:/work/repo"]);
-    assert!(!keys(&items).contains(&"shelf:Working".into()));
+    assert!(!keys(&items).contains(&"shelf:working".into()));
     assert_eq!(items[at(&items, "more:/work/repo")], Item::More { of: More::Folder("/work/repo".into()), count: 2 });
-    assert!(at(&items, "shelf:Snoozed") > at(&items, "folder:/work/other"));
+    assert!(at(&items, "shelf:snoozed") > at(&items, "folder:/work/other"));
     let whole = ["/work/repo".to_string()];
     let all = built(&rows, Asked { whole: &whole, ..asked(&prefs) });
     assert_eq!(all[at(&all, "more:/work/repo")], Item::More { of: More::Folder("/work/repo".into()), count: 0 });
@@ -430,7 +416,7 @@ fn the_folders_keep_the_order_the_preferences_ask_for() {
 fn hidden_tags_leave_the_list_but_not_a_search() {
     let rows = list([made("a"), made("b").kept(json!({ "tags": ["bot"] }))]);
     let prefs = prefs(json!({ "hideTaggedThreads": true, "hiddenThreadTags": ["bot"] }));
-    assert_eq!(keys(&built(&rows, asked(&prefs))), ["boundary:Idle", "row:a", "spacer", "shelf:Settled"]);
+    assert_eq!(keys(&built(&rows, asked(&prefs))), ["boundary:active", "row:a", "spacer", "shelf:settled"]);
     assert!(keys(&built(&rows, Asked { searching: true, ..asked(&prefs) })).contains(&"row:b".into()));
     let other = self::prefs(json!({ "hideTaggedThreads": true, "hiddenThreadTags": ["wip"] }));
     assert!(keys(&built(&rows, asked(&other))).contains(&"row:b".into()));
@@ -508,8 +494,8 @@ fn a_row_is_filed_by_the_section_it_lands_in() {
     assert_eq!(drop(&items, "a", "row:a"), None);
     assert_eq!(drop(&items, "a", "row:p"), reorder("p", Section::Pinned, false));
     assert_eq!(drop(&items, "p", "row:b"), reorder("b", Section::Active, false));
-    assert_eq!(drop(&items, "a", "shelf:Settled"), Some(Drop::File(Section::Settled)));
-    assert_eq!((drop(&items, "a", "boundary:Pinned"), drop(&items, "a", "boundary:Idle")), (Some(Drop::File(Section::Pinned)), None));
+    assert_eq!(drop(&items, "a", "shelf:settled"), Some(Drop::File(Section::Settled)));
+    assert_eq!((drop(&items, "a", "boundary:pinned"), drop(&items, "a", "boundary:active")), (Some(Drop::File(Section::Pinned)), None));
 }
 
 #[test]
@@ -535,7 +521,7 @@ fn a_groups_heading_moves_with_its_members_within_its_section() {
     assert_eq!((drop(&items, "group:g1", "row:c"), drop(&items, "group:g1", "row:a")), (to("c"), to("a")));
     // On another group it goes above that group's heading, not into it.
     assert_eq!((drop(&items, "group:g1", "group:g2"), drop(&items, "group:g1", "row:n1")), (to("n1"), to("n1")));
-    for nowhere in ["group:g1", "row:m2", "row:b", "row:p", "shelf:Settled"] {
+    for nowhere in ["group:g1", "row:m2", "row:b", "row:p", "shelf:settled"] {
         assert_eq!(drop(&items, "group:g1", nowhere), None, "{nowhere}");
     }
     let pinned = list([made("p").section(Section::Pinned).order(1), made("q1").section(Section::Pinned).order(2).group("g2"), made("q2").group("g2")]);
@@ -619,7 +605,7 @@ fn picking_starts_at_the_open_thread_and_goes_on_from_the_last() {
 fn the_keyboard_skips_what_only_divides_and_follows_a_row_that_moved() {
     let prefs = Prefs::default();
     let before = built(&list([made("a"), made("b"), made("c"), made("t").section(Section::Settled)]), asked(&prefs));
-    let (c, settled) = (at(&before, "row:c"), at(&before, "shelf:Settled"));
+    let (c, settled) = (at(&before, "row:c"), at(&before, "shelf:settled"));
     assert_eq!((move_focus(&before, c, true), move_focus(&before, settled, false), move_focus(&before, settled, true)), (settled, c, settled));
     let next = |stood: Option<Stood>, items: &[Item]| stood.unwrap().after(items).map(|at| items[at].key());
     let b = Stood::at(&before, at(&before, "row:b"));
@@ -710,22 +696,7 @@ fn group_by_project_lists_cores_folders_with_every_row_the_drafts_first_and_the_
     let items = project_items(&groups, &infos, &[], NOW, asked(&prefs));
     assert_eq!(
         keys(&items),
-        [
-            "row:d",
-            "divider:drafts",
-            "folder:/work/repo",
-            "row:a",
-            "row:b",
-            "row:c",
-            "row:c1",
-            "row:s",
-            "folder:/work/site",
-            "folder:/work/old",
-            "row:h",
-            "spacer",
-            "shelf:Archived",
-            "row:z"
-        ]
+        ["row:d", "divider:drafts", "folder:/work/repo", "row:a", "row:b", "row:c", "row:c1", "row:s", "folder:/work/site", "folder:/work/old", "row:h", "spacer", "shelf:archived", "row:z"]
     );
     let folder = |key: &str| if let Item::Folder(folder) = &items[at(&items, key)] { (folder.count, folder.pinned, folder.hidden, folder.collapsed) } else { panic!() };
     assert_eq!((folder("folder:/work/repo"), folder("folder:/work/old")), ((5, true, false, false), (1, false, true, false)));

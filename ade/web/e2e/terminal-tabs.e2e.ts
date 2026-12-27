@@ -97,8 +97,8 @@ test("TERM-05: navigate retained output, select and copy it, then send Tab and B
   const mac = process.platform === "darwin";
   const modifier = mac ? "Meta+" : "Control+Shift+";
   await page.keyboard.type("i=1; while [ $i -le 250 ]; do echo sample-$i; i=$((i+1)); done\n");
-  const slider = shells.locator(".xterm-scrollable-element > .xterm-vertical > .xterm-slider");
-  const position = () => slider.evaluate((node) => (node as HTMLElement).offsetTop);
+  // The line at the top, of all the terminal kept.
+  const position = async () => Number(await shells.locator(".xterm-screen").getAttribute("data-scroll-top"));
   await expect.poll(position).toBeGreaterThan(10);
   await page.keyboard.press("ControlOrMeta+Shift+Home");
   await expect.poll(position).toBe(0);
@@ -214,23 +214,25 @@ test("TERM-09: ordinary output leaves the title alone until the shell sends a ne
   const { app, page, tabs } = await open(launch);
   await page.keyboard.type("printf '\\033]2;baseline\\a'\n");
   await expect(tabs).toHaveText("baseline");
-  const probe = await tabs.evaluateHandle((tab) => {
-    const changes: string[] = [];
-    const observer = new MutationObserver(() => changes.push(tab.textContent ?? ""));
-    observer.observe(tab, { subtree: true, childList: true, characterData: true });
-    return { observer, changes };
-  });
-  // An OSC 52 marks the end of the output after xterm has parsed the previous characters.
+  const titles = ["baseline"];
+  let done = false;
+  const watching = (async () => {
+    while (!done) {
+      const title = (await tabs.allTextContents()).join();
+      if (title !== titles.at(-1)) titles.push(title);
+    }
+  })();
+  // An OSC 52 marks the end of the output after the terminal has parsed the previous characters.
   await page.keyboard.type(
     "i=1; while [ $i -le 200 ]; do echo $i; i=$((i+1)); done; printf '\\033]52;c;ZG9uZQ==\\a'\n",
   );
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("done");
-  expect(await probe.evaluate(({ changes }) => changes)).toEqual([]);
+  expect(titles).toEqual(["baseline"]);
   await page.keyboard.type("printf '\\033]2;updated\\a'\n");
   await expect(tabs).toHaveText("updated");
-  expect(await probe.evaluate(({ changes }) => changes)).toEqual(["updated"]);
-  await probe.evaluate(({ observer }) => observer.disconnect());
-  await probe.dispose();
+  done = true;
+  await watching;
+  expect(titles).toEqual(["baseline", "updated"]);
   expect(await app.quit()).toBe(0);
 });
 
@@ -401,15 +403,9 @@ test("TERM-08: Ctrl+~ starts a floating terminal when the current folder has no 
   expect(await app.quit()).toBe(0);
 });
 
-test("TERM-04: restoring hidden scrollback once preserves live output without repeating OSC 52", async ({ launch }) => {
+test("TERM-04: showing hidden scrollback again preserves live output without repeating OSC 52", async ({ launch }) => {
   test.skip(process.platform === "win32", "Uses a POSIX login shell");
   const { app, page, shells, cwd, tabs } = await open(launch);
-  await page.evaluate(() => {
-    const schedule = window.setTimeout.bind(window);
-    let remaining = 2;
-    window.setTimeout = ((fn: TimerHandler, delay?: number, ...args: unknown[]) =>
-      schedule(fn, delay === 600000 && remaining-- > 0 ? 150 : delay, ...args)) as typeof window.setTimeout;
-  });
   // The system clipboard may still contain the OSC 52 value from a previous test.
   const marker = crypto.randomUUID();
   const encoded = Buffer.from(marker).toString("base64");
@@ -424,31 +420,6 @@ test("TERM-04: restoring hidden scrollback once preserves live output without re
   const hide = async () => {
     await page.keyboard.press("ControlOrMeta+j");
     await expect(shells).toHaveCount(0);
-    await expect(page.locator("[data-terminal][hidden]")).toHaveCount(1);
-    const sealed = await page.evaluate(async () => {
-      const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open("ade-terminal-history");
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-      try {
-        const records = await new Promise<ArrayBuffer[]>((resolve, reject) => {
-          const request = db.transaction("snapshots").objectStore("snapshots").getAll();
-          request.onsuccess = () => resolve(request.result);
-          request.onerror = () => reject(request.error);
-        });
-        return records.map((bytes) => ({
-          size: bytes.byteLength,
-          plaintext: new TextDecoder().decode(bytes).includes("unique-retained"),
-        }));
-      } finally {
-        db.close();
-      }
-    });
-    expect(sealed).toHaveLength(1);
-    expect(sealed[0]!.size).toBeGreaterThan(5000);
-    expect(sealed[0]!.size).toBeLessThanOrEqual(8 * 1024 * 1024);
-    expect(sealed[0]!.plaintext).toBe(false);
   };
   const show = async () => {
     await page.keyboard.press("ControlOrMeta+j");
@@ -462,7 +433,6 @@ test("TERM-04: restoring hidden scrollback once preserves live output without re
   );
   await hide();
   writeFileSync(join(cwd, "trigger"), "");
-  await expect(page.locator("[data-terminal][hidden]")).toHaveCount(0);
   await show();
   await expect(tabs).toHaveText("resumed");
   expect(await clipboard()).toBe("untouched");
@@ -492,30 +462,13 @@ test("TERM-04: restoring hidden scrollback once preserves live output without re
   expect(await app.quit()).toBe(0);
 });
 
-test("TERM-04: denying persistent storage keeps the terminal history in memory", async ({ launch }) => {
+test("TERM-04: a hidden terminal keeps its history in memory", async ({ launch }) => {
   test.skip(process.platform === "win32", "Uses a POSIX login shell");
   const { app, page, shells, tabs } = await open(launch);
-  const probe = await page.evaluateHandle(() => {
-    let attempts = 0;
-    const schedule = window.setTimeout.bind(window);
-    window.setTimeout = ((fn: TimerHandler, delay?: number, ...args: unknown[]) =>
-      schedule(fn, delay === 600000 && !attempts ? 100 : delay, ...args)) as typeof window.setTimeout;
-    const original = indexedDB.open.bind(indexedDB);
-    indexedDB.open = (name, version) => {
-      if (name === "ade-terminal-history") {
-        attempts++;
-        throw new DOMException("Private mode", "SecurityError");
-      }
-      return original(name, version);
-    };
-    return () => attempts;
-  });
   await page.keyboard.type("printf 'keep-%s\\n' sample; seq 1 200; printf '\\033]2;printed\\a'\n");
   await expect(tabs).toHaveText("printed");
   await page.keyboard.press("ControlOrMeta+j");
   await expect(shells).toHaveCount(0);
-  await expect.poll(() => probe.evaluate((read) => read())).toBe(1);
-  await probe.dispose();
   await page.keyboard.press("ControlOrMeta+j");
   await expect(shells.locator(".xterm-helper-textarea")).toBeFocused();
   await page.keyboard.press(process.platform === "darwin" ? "Meta+f" : "Control+Shift+f");

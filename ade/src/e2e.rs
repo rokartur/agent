@@ -3,26 +3,32 @@
 //! `tree` by role, name and text as the browser did. Only in a build with the `driver` feature, and only on ask.
 
 mod commands;
+mod input;
 
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ade_host::shell::task;
 use gpui_kit::driver::Session;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, App, ClipboardItem, Global, Keystroke, Modifiers, Window};
+use gpui_kit::{AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Keystroke, Modifiers, ModifiersChangedEvent, PinchEvent, PlatformInput, TouchPhase, Window, point, px};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::ui::files::Pages;
 use crate::{host, look};
 
 /// The port to listen on.
 const PORT: &str = "ADE_E2E_LISTEN";
 
 type Answer = std::sync::mpsc::Sender<Value>;
+
+/// Whether a test holds a key that is no modifier: the system does not know of it.
+pub static HOLDING: AtomicBool = AtomicBool::new(false);
 
 /// The pointer and the clicks of each window.
 #[derive(Default)]
@@ -97,7 +103,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             window.render_frame(cx);
             tree(window, cx)
         })),
-        Some("input") => reply(input(&label, request["line"].as_str().unwrap_or_default(), cx)),
+        Some("input") => reply(line(&label, request["line"].as_str().unwrap_or_default(), cx)),
         Some("insert") => {
             // As a paste or an input method gives it: whole, into the field with the focus.
             let text = request["text"].as_str().unwrap_or_default().to_string();
@@ -107,12 +113,59 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
                 Value::Null
             }));
         }
+        Some("modifiers") => {
+            let held = |name: &str| request["held"].as_array().is_some_and(|held| held.iter().any(|one| one == name));
+            let modifiers = Modifiers { control: held("ctrl"), alt: held("alt"), shift: held("shift"), platform: held("cmd") || held("win"), function: false };
+            reply(in_window(&label, cx, |window, cx| {
+                let capslock = window.capslock();
+                window.dispatch_event(PlatformInput::ModifiersChanged(ModifiersChangedEvent { modifiers, capslock }), cx);
+                Value::Null
+            }));
+        }
+        Some("holding") => {
+            HOLDING.store(request["key"] == true, Ordering::Relaxed);
+            reply(Ok(Value::Null));
+        }
         Some("focus") => {
             let node = request["node"].as_u64().unwrap_or(u64::MAX) as usize;
+            reply(
+                in_window(&label, cx, |window, cx| {
+                    let focus = window.inspected().get(node).and_then(|node| node.focus.as_ref()).and_then(|focus| focus.upgrade());
+                    focus.ok_or_else(|| String::from("it does not take the focus")).map(|focus| focus.focus(window, cx))
+                })
+                .and_then(|focused| focused)
+                .map(|()| Value::Null),
+            );
+        }
+        Some("files") => {
+            // As the system drags them in: over the window, then dropped at the point.
+            let paths: Vec<std::path::PathBuf> = arg(&request, "paths").unwrap_or_default();
+            let (x, y) = arg(&request, "at").unwrap_or_default();
+            let position = point(px(x), px(y));
+            let steps = [FileDropEvent::Entered { position, paths: ExternalPaths(paths.into()) }, FileDropEvent::Pending { position }, FileDropEvent::Submit { position }];
             reply(in_window(&label, cx, |window, cx| {
-                let focus = window.inspected().get(node).and_then(|node| node.focus.as_ref()).and_then(|focus| focus.upgrade());
-                focus.ok_or_else(|| String::from("it does not take the focus")).map(|focus| focus.focus(window, cx))
-            }).and_then(|focused| focused).map(|()| Value::Null));
+                for step in steps {
+                    window.dispatch_event(PlatformInput::FileDrop(step), cx);
+                    window.render_frame(cx);
+                }
+                Value::Null
+            }));
+        }
+        Some("previews") => reply(Ok(json!(Pages::names(cx).iter().map(|name| name.as_ref()).collect::<Vec<&str>>()))),
+        Some("preview") => match Pages::run(request["name"].as_str().unwrap_or_default(), request["script"].as_str().unwrap_or_default(), cx) {
+            Some(result) => cx.background_spawn(async move { reply(result.recv().await.map(Value::from).map_err(|_| "the preview is gone".into())) }).detach(),
+            None => reply(Err("no such preview".into())),
+        },
+        Some("pinch") => {
+            let (x, y, by) = arg(&request, "at").unwrap_or_default();
+            reply(in_window(&label, cx, |window, cx| {
+                let position = point(px(x), px(y));
+                for (delta, phase) in [(0., TouchPhase::Started), (by, TouchPhase::Moved), (0., TouchPhase::Ended)] {
+                    window.dispatch_event(PlatformInput::Pinch(PinchEvent { position, delta, phase, modifiers: Modifiers::default() }), cx);
+                    window.render_frame(cx);
+                }
+                Value::Null
+            }));
         }
         Some("blur") => reply(in_window(&label, cx, |window, cx| {
             window.blur(cx);
@@ -139,7 +192,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             reply(Ok(json!(cx.read_from_clipboard().and_then(|item| item.text()))));
         }
         // The next chooser of files answers with these.
-        Some("files") => reply(arg(&request, "paths").map(|paths| {
+        Some("choose") => reply(arg(&request, "paths").map(|paths| {
             cx.set_global(host::Chosen(Some(paths)));
             Value::Null
         })),
@@ -152,14 +205,66 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             }
             reply(Ok(json!(crate::storage::get(key, cx))));
         }
+        // As the close button of its title bar.
         Some("stored") => reply(Ok(json!(crate::storage::all(cx)))),
         Some("page") => {
             let page = match request["page"].as_str().unwrap_or("/") {
                 "/" => crate::ui::nav::Go::Panes,
                 route if route.starts_with("/settings") => crate::ui::nav::Go::Page(crate::ui::nav::Page::Settings(Some(route.into()))),
+                route if route.starts_with("/welcome") => {
+                    let review = route.contains("review=1");
+                    return reply(in_window(&label, cx, |window, cx| crate::ui::onboarding::open(review, None, window, cx)).map(|()| Value::Null));
+                }
                 route => return reply(Err(format!("no page {route}"))),
             };
             reply(in_window(&label, cx, |window, cx| crate::ui::nav::go(page, window, cx)).map(|()| Value::Null));
+        }
+        // Halves of key presses, gestures and thumb buttons.
+        Some(op @ ("key" | "wheel" | "thumb")) => {
+            let act = match op {
+                "key" => input::key,
+                "wheel" => input::wheel,
+                _ => input::thumb,
+            };
+            reply(in_window(&label, cx, |window, cx| act(&request, window, cx)).and_then(|done| done).map(|()| Value::Null));
+        }
+        #[cfg(target_os = "macos")]
+        Some("compose") => {
+            let (text, commit) = (request["text"].as_str().unwrap_or_default().to_string(), request["commit"] == true);
+            let view = match in_window(&label, cx, |window, _| input::composes(window)).and_then(|view| view) {
+                Ok(view) => view,
+                Err(error) => return reply(Err(error)),
+            };
+            cx.spawn(async move |_| {
+                input::compose(&view, &text, commit);
+                reply(Ok(Value::Null));
+            })
+            .detach();
+        }
+        // A thumb button over a web page, and the end of its process.
+        #[cfg(target_os = "macos")]
+        Some(op @ ("page_thumb" | "crash")) => {
+            let at = |name: &str| request[name].as_f64().unwrap_or_default();
+            let page = request["page"].as_str().unwrap_or_default();
+            let Some(engine) = crate::pages::engine(page, cx) else { return reply(Err(format!("no page {page}"))) };
+            let (op, back, x, y) = (op.to_string(), request["forward"] != true, at("x"), at("y"));
+            cx.spawn(async move |_| {
+                if op == "crash" {
+                    engine.crash()
+                } else {
+                    engine.thumb(back, x, y)
+                }
+                reply(Ok(Value::Null));
+            })
+            .detach();
+        }
+        // The web pages in the window, and one call of the DevTools protocol to one of them.
+        Some("pages") => reply(Ok(crate::pages::list(cx).into_iter().map(|(label, url, shown)| json!({ "label": label, "url": url, "shown": shown })).collect())),
+        Some("call") => {
+            let (answer, answered) = async_channel::bounded(1);
+            let method = request["method"].as_str().unwrap_or_default().to_string();
+            crate::pages::act(request["page"].as_str().unwrap_or_default(), ade_host::view::Act::Call { method, params: request["params"].clone(), answer }, cx);
+            cx.spawn(async move |_| reply(answered.recv().await.unwrap_or_else(|_| Err("the page is gone".into())))).detach();
         }
         _ => reply(Err("no such request".into())),
     }
@@ -175,7 +280,7 @@ fn window(label: &str, cx: &App) -> Result<AnyWindowHandle, String> {
 }
 
 /// One line of the kit's driver, for the window of `label`.
-fn input(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
+fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
     let handle = window(label, cx)?;
     let mut driver = cx.global_mut::<Drivers>().0.remove(label).unwrap_or_default();
     driver.add_window(handle);
@@ -261,8 +366,9 @@ fn tree(window: &Window, cx: &App) -> Value {
         })
         .collect();
     let size = window.viewport_size();
+    let theme = if crate::look::look(cx).dark { "dark" } else { "light" };
     let (marks, variables) = crate::ui::appearance::told(cx);
-    json!({ "size": [f32::from(size.width), f32::from(size.height)], "title": window.window_title(), "active": window.is_window_active(), "look": { "attributes": marks, "variables": variables }, "nodes": nodes })
+    json!({ "size": [f32::from(size.width), f32::from(size.height)], "title": window.window_title(), "active": window.is_window_active(), "scale": window.scale_factor() * look::look(cx).zoom, "theme": theme, "look": { "attributes": marks, "variables": variables }, "nodes": nodes })
 }
 
 /// An argument of a command by the name the page gave it; one left out is `null`.
