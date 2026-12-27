@@ -3,6 +3,7 @@
 mod commands;
 pub mod controls;
 mod popout;
+mod menus;
 mod recent;
 mod swipe;
 mod title;
@@ -129,7 +130,8 @@ pub struct Workspace {
     problem: SharedString,
     issue: Option<Issue>,
     title: String,
-    renaming: Option<title::Renaming>,
+    panel_menu: bool,
+    renaming: Option<menus::Renaming>,
     swipe: swipe::Swipe,
     /// The folders whose first scripts were offered.
     offered: HashSet<String>,
@@ -261,6 +263,7 @@ impl Workspace {
             problem: SharedString::default(),
             issue: None,
             title: String::new(),
+            panel_menu: false,
             renaming: None,
             swipe: swipe::Swipe::default(),
             offered: HashSet::new(),
@@ -1225,6 +1228,7 @@ impl Render for Workspace {
             return root;
         }
         let listener = self.swipe_listener(cx);
-        self.window(root.child(listener), window, cx)
+        let toasts = toast_stack::stack(window, cx);
+        self.window(root.child(listener), window, cx).child(toasts)
     }
 }
