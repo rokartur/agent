@@ -934,6 +934,25 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Agent's change: a name and value the end to end tests find this element by, as a page has `data-` attributes.
+    /// Only debug builds with the `test-support` feature keep them.
+    #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
+    fn data(mut self, name: &'static str, value: impl std::fmt::Display) -> Self {
+        self.interactivity()
+            .inspected_data
+            .get_or_insert_default()
+            .push((name, value.to_string()));
+        self
+    }
+
+    /// Agent's change: a name and value the end to end tests find this element by, as a page has `data-` attributes.
+    /// Only debug builds with the `test-support` feature keep them.
+    #[cfg(not(any(test, all(debug_assertions, feature = "test-support"))))]
+    #[inline]
+    fn data(self, _: &'static str, _: impl std::fmt::Display) -> Self {
+        self
+    }
+
     /// Bind the given callback to the mouse down event for any button, during the capture phase.
     /// The fluent API equivalent to [`Interactivity::capture_any_mouse_down`].
     ///
@@ -2033,6 +2052,14 @@ impl Element for Div {
             .filter(|role| *role != accesskit::Role::GenericContainer)
     }
 
+    #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
+    fn inspected_data(&self) -> &[(&'static str, String)] {
+        self.interactivity
+            .inspected_data
+            .as_ref()
+            .map_or(&[], |data| data.as_slice())
+    }
+
     fn write_a11y_info(&self, node: &mut accesskit::Node) {
         self.interactivity.write_a11y_info(node);
     }
@@ -2347,6 +2374,8 @@ pub struct Interactivity {
 
     #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
     pub(crate) debug_selector: Option<String>,
+    #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
+    pub(crate) inspected_data: crate::fast::interactivity::Rare<Vec<(&'static str, String)>>,
 }
 
 impl Interactivity {
@@ -2472,7 +2501,8 @@ impl Interactivity {
         if let Some(focus_handle) = self.tracked_focus_handle.as_ref() {
             window.set_focus_handle(focus_handle, cx);
             if window.inspection.on && global_id.is_some() {
-                window.inspects_focus(focus_handle.is_focused(window));
+                let focused = focus_handle.is_focused(window);
+                window.inspects_focus(focus_handle, focused);
             }
 
             if window.a11y.is_active() {
@@ -2664,6 +2694,9 @@ impl Interactivity {
             }
             let scroll_offset = *scroll_offset;
             self.scroll_max = scroll_max;
+            if window.inspection.on && self.element_id.is_some() {
+                window.inspects_scroll(scroll_offset, scroll_max);
+            }
 
             scroll_offset
         } else {
@@ -4404,6 +4437,10 @@ where
 
     fn a11y_role(&self) -> Option<accesskit::Role> {
         self.element.a11y_role()
+    }
+
+    fn inspected_data(&self) -> &[(&'static str, String)] {
+        self.element.inspected_data()
     }
 
     fn write_a11y_info(&self, node: &mut accesskit::Node) {

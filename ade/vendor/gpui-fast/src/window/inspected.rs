@@ -2,10 +2,9 @@
 //! the order they stand in the tree, with its accessibility node. The accessibility tree itself has neither the texts
 //! nor the elements without a role, and it is built only while assistive technology listens.
 
-use crate::{Bounds, Pixels, Window};
+use crate::{Bounds, FocusHandle, Pixels, Point, WeakFocusHandle, Window};
 
 /// One element or text of the frame.
-#[derive(Debug)]
 pub struct InspectedNode {
     /// Its place among `Window::inspected` of the element it stands in.
     pub parent: Option<usize>,
@@ -13,12 +12,19 @@ pub struct InspectedNode {
     pub id: Option<String>,
     /// Its role, name and states, when it has a role.
     pub node: Option<accesskit::Node>,
+    /// What it was given with `InteractiveElement::data`.
+    pub data: Vec<(&'static str, String)>,
     /// The words it draws, when it is a text.
     pub text: Option<String>,
+    /// Where it stands in the window.
     pub bounds: Bounds<Pixels>,
     /// The part of the window it can draw in.
     pub clip: Bounds<Pixels>,
-    pub focusable: bool,
+    /// What to focus for it, when it takes the focus.
+    pub focus: Option<WeakFocusHandle>,
+    /// Where it is scrolled to and how far it can be, when it scrolls.
+    pub scroll: Option<(Point<Pixels>, Point<Pixels>)>,
+    /// Whether it has the focus.
     pub focused: bool,
 }
 
@@ -46,8 +52,9 @@ impl Window {
         self.inspection.open.clear();
     }
 
-    pub(crate) fn inspection_opens(&mut self, id: Option<String>, node: Option<accesskit::Node>, bounds: Bounds<Pixels>) {
+    pub(crate) fn inspection_opens(&mut self, id: Option<String>, node: Option<accesskit::Node>, data: Vec<(&'static str, String)>, bounds: Bounds<Pixels>) {
         let index = self.inspected_node(id, node, None, bounds);
+        self.inspection.nodes[index].data = data;
         self.inspection.open.push(index);
     }
 
@@ -61,10 +68,16 @@ impl Window {
         }
     }
 
-    pub(crate) fn inspects_focus(&mut self, focused: bool) {
+    pub(crate) fn inspects_focus(&mut self, focus: &FocusHandle, focused: bool) {
         if let Some(node) = self.inspection.open.last().and_then(|index| self.inspection.nodes.get_mut(*index)) {
-            node.focusable = true;
+            node.focus = Some(focus.downgrade());
             node.focused = focused;
+        }
+    }
+
+    pub(crate) fn inspects_scroll(&mut self, offset: Point<Pixels>, most: Point<Pixels>) {
+        if let Some(node) = self.inspection.open.last().and_then(|index| self.inspection.nodes.get_mut(*index)) {
+            node.scroll = Some((offset, most));
         }
     }
 
@@ -81,7 +94,7 @@ impl Window {
     fn inspected_node(&mut self, id: Option<String>, node: Option<accesskit::Node>, text: Option<String>, bounds: Bounds<Pixels>) -> usize {
         let clip = self.content_mask().bounds;
         let parent = self.inspection.open.last().copied();
-        self.inspection.nodes.push(InspectedNode { parent, id, node, text, bounds, clip, focusable: false, focused: false });
+        self.inspection.nodes.push(InspectedNode { parent, id, node, data: Vec::new(), text, bounds, clip, focus: None, scroll: None, focused: false });
         self.inspection.nodes.len() - 1
     }
 }
