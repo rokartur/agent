@@ -2,12 +2,12 @@
 // the log, which would cut it, and passes the app's requests to its server through the running agent. The app-server
 // here is a script; the shapes of its answers are those Codex 0.179.0 gave for a server of the same tools.
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import type { Locator } from "@playwright/test";
 import { expect, invoke, newHome, readSession, seedIndex, seedSession, test } from "./app";
+import { pageCalled } from "./reading";
 
 test.skip(process.platform === "win32", "The isolated app-server uses a POSIX launcher.");
 
@@ -90,20 +90,6 @@ answer({});
 if(method==="turn/interrupt")send({method:"turn/completed",params:{threadId,turn:{id:params.turnId,status:"interrupted"}}});
 });`;
 
-/**
- * Clicks `button` of an app. While the thread still moves, a click can land beside the frame, and Playwright does not
- * hear of it from there. So the pointer is over the button first, as a user's is.
- */
-async function click(button: Locator) {
-  await expect
-    .poll(async () => {
-      await button.hover();
-      return button.evaluate((element) => element.matches(":hover"));
-    })
-    .toBe(true);
-  await button.click();
-}
-
 test("CHAT-76: a Codex server's app is read whole, works with its server and asks before it changes or saves", async ({
   launch,
 }) => {
@@ -136,34 +122,33 @@ test("CHAT-76: a Codex server's app is read whole, works with its server and ask
   try {
     const { page } = app;
     const input = page.getByTestId("chat").getByRole("textbox", { name: "Message" });
-    const inside = page.frameLocator('iframe[title="demo app"]');
-    const state = inside.locator("#state");
-    const press = (id: string) => click(inside.locator(`#${id}`));
+    const demo = pageCalled(page, "demo app");
+    const press = (id: string) => demo.click(`#${id}`);
     await input.fill("Show it");
     await input.press("Enter");
 
     // The servers hear, through Codex, that apps are shown; the page and the result arrive whole.
-    await expect(state).toHaveText("ready", { timeout: 15_000 });
-    await expect(inside.locator("#result")).toContainText('"structuredContent":{"degrees":3}');
-    await expect(inside.locator("#tool")).toHaveText("show");
+    await demo.says("#state", "ready", { timeout: 15_000 });
+    await demo.says("#result", /"structuredContent":\{"degrees":3\}/);
+    await demo.says("#tool", "show");
     expect(calls("initialize")[0]).toMatchObject({
       capabilities: { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } },
     });
 
     // A read-only tool runs at once, one that changes something only after a yes, one kept from apps never.
     await press("look");
-    await expect(state).toContainText("ran look");
+    await demo.says("#state", /ran look/);
     await press("secret");
-    await expect(state).toHaveText("This app cannot call that tool.");
+    await demo.says("#state", "This app cannot call that tool.");
     await press("save");
     const question = page.getByRole("dialog", { name: "Allow demo to run Save the row?" });
     await expect(question).toContainText('"row": 2');
     await question.getByRole("button", { name: "Don't run" }).click();
-    await expect(state).toHaveText("Declined by the user.");
+    await demo.says("#state", "Declined by the user.");
     expect(calls("mcpServer/tool/call").map((call) => call.tool)).toEqual(["look"]);
     await press("save");
     await question.getByRole("button", { name: "Run tool" }).click();
-    await expect(state).toContainText("ran save");
+    await demo.says("#state", /ran save/);
     expect(calls("mcpServer/tool/call").at(-1)).toEqual({
       threadId: "history",
       server: "demo",
@@ -171,48 +156,34 @@ test("CHAT-76: a Codex server's app is read whole, works with its server and ask
       arguments: { row: 2 },
     });
     await press("read");
-    await expect(state).toContainText("the data");
+    await demo.says("#state", /the data/);
 
-    // Files are saved only after a yes; the click that saves them is caught here, so nothing lands on this computer.
-    await page.evaluate(() => {
-      const saved: Promise<[string, string]>[] = [];
-      Object.assign(window, { saved });
-      HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
-        const { download, href } = this;
-        saved.push(fetchText(href).then((text) => [download, text]));
-      };
-      const fetchText = (url: string) =>
-        new Promise<string>((resolve) => {
-          const blob = blobs.get(url);
-          resolve(blob ? blob.text() : "");
-        });
-      const blobs = new Map<string, Blob>();
-      const create = URL.createObjectURL.bind(URL);
-      URL.createObjectURL = (blob: Blob) => {
-        const url = create(blob);
-        blobs.set(url, blob);
-        return url;
-      };
-    });
-    const saved = () => page.evaluate(() => Promise.all((window as unknown as { saved: Promise<unknown>[] }).saved));
+    // Files are saved only after a yes, here in the Downloads of the throwaway home.
+    const downloads = join(home, "Downloads");
+    const saved = () =>
+      existsSync(downloads)
+        ? readdirSync(downloads)
+            .sort()
+            .map((name) => [name, readFileSync(join(downloads, name), "utf8")])
+        : [];
     const files = page.getByRole("dialog", { name: "Save these files from demo?" });
     await press("file");
     await expect(files).toContainText("report.csv");
     await files.getByRole("button", { name: "Don't save" }).click();
-    await expect(state).toHaveText('{"isError":true}');
-    expect(await saved()).toEqual([]);
+    await demo.says("#state", '{"isError":true}');
+    expect(saved()).toEqual([]);
     await press("file");
     await files.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(state).toHaveText("{}");
-    expect(await saved()).toEqual([
-      ["report.csv", "a,b"],
+    await demo.says("#state", "{}");
+    expect(saved()).toEqual([
       ["data.txt", "the data"],
+      ["report.csv", "a,b"],
     ]);
 
     // What the app tells the agent goes with the next message, as untrusted text.
     expect(calls("turn/start")[0]).not.toHaveProperty("additionalContext");
     await press("note");
-    await expect(state).toHaveText("{}");
+    await demo.says("#state", "{}");
     await input.fill("And now?");
     await input.press("Enter");
     await expect
@@ -233,15 +204,15 @@ test("CHAT-76: a Codex server's app is read whole, works with its server and ask
   const reads = calls("mcpServer/resource/read").length;
   app = await open();
   try {
-    const inside = app.page.frameLocator('iframe[title="demo app"]');
-    await expect(inside.locator("#state")).toHaveText("ready", { timeout: 15_000 });
-    await expect(inside.locator("#result")).toContainText('"structuredContent":{"degrees":3}');
+    const demo = pageCalled(app.page, "demo app");
+    await demo.says("#state", "ready", { timeout: 15_000 });
+    await demo.says("#result", /"structuredContent":\{"degrees":3\}/);
     expect(calls("mcpServer/resource/read")).toHaveLength(reads);
     // The thread keeps its end in view, below the app, until the user scrolls.
     await app.page.getByRole("log", { name: "Thread" }).hover();
     await app.page.mouse.wheel(0, -200);
-    await click(inside.locator("#look"));
-    await expect(inside.locator("#state")).toHaveText(/^(The app's thread is not running\.|\{.*ran look)/);
+    await demo.click("#look");
+    await demo.says("#state", /^(The app's thread is not running\.|\{.*ran look)/);
 
     // The agent of the new window resumes the thread and still hears what the app told the one before it.
     const { page } = app;
@@ -315,9 +286,8 @@ test("CHAT-76: a Codex server's app is read whole, works with its server and ask
         await chat.hover({ timeout: 2_000 });
         await page.mouse.wheel(0, -2_000);
       }
-      // A frame out of view draws nothing, and a real click waits for its button to stand still.
-      await inside.locator("#note").dispatchEvent("click", {}, { timeout: 2_000 });
-      await expect(inside.locator("#state")).toContainText("started anew", { timeout: 2_000 });
+      await demo.click("#note");
+      await demo.says("#state", /started anew/, { timeout: 2_000 });
     }).toPass({ timeout: 20_000 });
     await expect(stop).toHaveCount(0);
     expect((await send("Still new")).additionalContext).toBeUndefined();
@@ -456,26 +426,25 @@ args = ${JSON.stringify([server, log, html])}
     const input = page.getByTestId("chat").getByRole("textbox", { name: "Message" });
     await input.fill("Show it");
     await input.press("Enter");
-    const inside = page.frameLocator('iframe[title="demo app"]');
-    const state = inside.locator("#state");
-    await expect(state).toHaveText("ready", { timeout: 30_000 });
-    await expect(inside.locator("#result")).toContainText('"structuredContent":{"degrees":3}');
+    const demo = pageCalled(page, "demo app");
+    await demo.says("#state", "ready", { timeout: 30_000 });
+    await demo.says("#result", /"structuredContent":\{"degrees":3\}/);
     expect(JSON.stringify(calls("initialize")[0]!.capabilities)).toContain("io.modelcontextprotocol/ui");
-    await inside.locator("#look").click();
-    await expect(state).toContainText("ran look");
-    await inside.locator("#secret").click();
-    await expect(state).toHaveText("This app cannot call that tool.");
-    await inside.locator("#save").click();
+    await demo.click("#look");
+    await demo.says("#state", /ran look/);
+    await demo.click("#secret");
+    await demo.says("#state", "This app cannot call that tool.");
+    await demo.click("#save");
     await page
       .getByRole("dialog", { name: "Allow demo to run Save the row?" })
       .getByRole("button", { name: "Run tool" })
       .click();
-    await expect(state).toContainText("ran save");
+    await demo.says("#state", /ran save/);
     expect(calls("tools/call").map((call) => call.name)).toEqual(["show", "look", "save"]);
-    await inside.locator("#read").click();
-    await expect(state).toContainText("the data");
-    await inside.locator("#note").click();
-    await expect(state).toHaveText("{}");
+    await demo.click("#read");
+    await demo.says("#state", /the data/);
+    await demo.click("#note");
+    await demo.says("#state", "{}");
     await input.fill("And now?");
     await input.press("Enter");
     await expect.poll(() => JSON.stringify(fake.requests.at(-1)?.input)).toContain("Row 2 is picked");
@@ -501,8 +470,8 @@ args = ${JSON.stringify([server, log, html])}
     expect(cleared).not.toContain("Row 2 is picked");
     expect(cleared).not.toContain("And now?");
     await expect(async () => {
-      await inside.locator("#note").dispatchEvent("click", {}, { timeout: 2_000 });
-      await expect(state).toContainText("started anew", { timeout: 2_000 });
+      await demo.click("#note");
+      await demo.says("#state", /started anew/, { timeout: 2_000 });
     }).toPass({ timeout: 20_000 });
     expect(await heard("Still new")).not.toContain("Row 2 is picked");
   } finally {

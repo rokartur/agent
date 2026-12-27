@@ -95,7 +95,7 @@ pub fn status_glyph(status: Status, cx: &App) -> Stateful<Div> {
         Status::Idle => ring(look.text_muted),
         Status::Asleep => icon("moon", 14.).into_any_element(),
     };
-    sign(tr(status_label(status), cx)).data("status", status_name(status)).text_color(look.text_muted).child(glyph)
+    sign(tr(status_label(status), cx)).data("class", "sb-glyph").data("status", status_name(status)).text_color(look.text_muted).child(glyph)
 }
 
 /// `.sb-spinner`: a ring of 12 px whose top side is dark, 800 ms a turn.

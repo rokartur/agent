@@ -42,6 +42,8 @@ const OVERDRAW: Pixels = px(600.);
 const FLASH: Duration = Duration::from_millis(1600);
 /// How long the check stands where something was copied.
 const COPIED: Duration = Duration::from_millis(1600);
+/// A line of the thread, as the detents of a wheel and the scroll commands count them.
+const LINE: Pixels = px(24.);
 /// What a step of an arrow key scrolls, as Chromium's.
 const STEP: Pixels = px(40.);
 
@@ -498,9 +500,9 @@ impl Transcript {
         }
     }
 
-    pub fn scroll_lines(&mut self, lines: f32, window: &Window, cx: &mut Context<Transcript>) {
+    pub fn scroll_lines(&mut self, lines: f32, cx: &mut Context<Transcript>) {
         self.release();
-        self.list.scroll_by(window.line_height() * lines);
+        self.list.scroll_by(LINE * lines);
         cx.notify();
     }
 
@@ -911,7 +913,7 @@ impl Transcript {
     }
 
     /// A wheel with detents moves as many lines as the terminal's setting says; a trackpad keeps its own resolution.
-    fn wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Transcript>) {
+    fn wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Transcript>) {
         self.detach(cx);
         let Some(lines) = self.host(cx).map(|host| host.scroll_lines).filter(|lines| *lines > 0) else { return };
         let ScrollDelta::Lines(delta) = event.delta else { return };
@@ -920,7 +922,7 @@ impl Transcript {
         }
         cx.stop_propagation();
         self.let_go();
-        self.list.scroll_by(-window.line_height() * delta.y * lines as f32);
+        self.list.scroll_by(-LINE * delta.y * lines as f32);
         self.moved = true;
         cx.notify();
     }
@@ -1090,6 +1092,8 @@ impl Render for Transcript {
             .key_context("Thread")
             .role(Role::Log)
             .aria_label("Thread")
+            // A log is live by itself, and what the thread says is said by its status alone.
+            .a11y_synthetic_children(|node| node.parent_node().set_live(gpui_kit::accesskit::Live::Off))
             .track_focus(&self.focus)
             .relative()
             .size_full()

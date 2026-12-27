@@ -1,6 +1,8 @@
 import type { Locator } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { png } from "./media-fixtures";
+import { copy } from "./paste";
 import { chat, dialog, input, openSource, replies, submit } from "./serve-command-fixture";
 import { expect, test } from "./serve-fixture";
 
@@ -175,27 +177,12 @@ test("KEY-08 EVT-15: Control+V numbers clipboard images and leaves the draft unc
   const { page } = await openSource(shared);
   const field = input(page);
   const done = chat(page).locator('[data-slot="attachment"][data-state="done"]');
-  await page.evaluate(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 10;
-    let reads = 0;
-    Object.defineProperty(navigator.clipboard, "read", {
-      configurable: true,
-      value: async () =>
-        ++reads === 1
-          ? []
-          : [
-              {
-                types: ["image/png"],
-                getType: () => new Promise((resolve) => canvas.toBlob(resolve, "image/png")),
-              },
-            ],
-    });
-  });
+  // The app starts with a clipboard of its own, which is empty.
   await field.fill("Read ");
   await field.press("Control+v");
   await expect(chat(page)).toContainText("No image in the clipboard");
   await expect(field).toHaveValue("Read ");
+  await copy(page, "photo.png", png(10, 10, [255, 255, 255]), "image");
   await field.press("Control+v");
   await expect(done).toHaveCount(1);
   await expect(field).toHaveValue("Read [Image #1] ");

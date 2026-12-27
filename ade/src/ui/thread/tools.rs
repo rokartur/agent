@@ -241,6 +241,7 @@ impl Transcript {
                 secondary
             };
             let line = disclosure("call", shown, Some(kind_icon(&call.kind)), call.title.clone(), call.is_running(), color, cx.listener(move |this, _, _, cx| this.toggle(id, Some(ix), cx))).pl(px(20.));
+            let line = if call.failed() { line.data("class", "text-danger") } else { line };
             let mut part = div().id(("call", ix)).flex().flex_col().min_w_0().gap(px(4.)).when(call.script.is_some(), |part| part.ml(px(32.)).border_l_1().border_color(self::look(cx).border).pl(px(4.))).child(line);
             if let Some(script) = &call.script {
                 part = part.data("script", script);

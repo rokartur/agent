@@ -809,7 +809,12 @@ impl Render for Field {
             context
         };
         let copies = self.around.copies;
+        // In UTF-16 units, as a page counts them; only the end to end tests ask.
+        let units = |at: usize| if window.is_inspected() { value[..at].encode_utf16().count() } else { 0 };
         let editor = div()
+            .data("class", "composer-editor")
+            .data("selection", format_args!("{} {}", units(selection.start), units(selection.end)))
+            .when(rich, |editor| editor.data("rich", ""))
             .relative()
             .w_full()
             .min_w_0()
@@ -847,7 +852,7 @@ impl Render for Field {
             )
             .child(grounds.absolute().size_full())
             .child(div().w_full().max_h(MOST).overflow_hidden().child(area))
-            .child(strokes.absolute().size_full())
+            .child(div().absolute().size_full().when(rich, |strokes| strokes.data("class", "composer-highlight")).child(strokes.size_full()))
             .child(wheel.absolute().size_full())
             .children(fence.map(|_| {
                 div().absolute().top_0().right_0().rounded(radius::MD).bg(look.surface_raised).shadow(vec![super::outline(look.composer_outline)]).child(self.language.clone())
