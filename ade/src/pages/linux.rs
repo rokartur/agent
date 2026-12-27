@@ -545,8 +545,8 @@ impl Native for Linux {
         send(kind);
         // GDK says the second click of two once more, as one of its own.
         match (pointer.kind, pointer.clicks) {
-            (Press::Down, 2) => send(gdk::GDK_2BUTTON_PRESS),
-            (Press::Down, 3) => send(gdk::GDK_3BUTTON_PRESS),
+            (Press::Down, 2) => send(gdk::GDK_DOUBLE_BUTTON_PRESS),
+            (Press::Down, 3) => send(gdk::GDK_TRIPLE_BUTTON_PRESS),
             _ => {}
         }
     }
