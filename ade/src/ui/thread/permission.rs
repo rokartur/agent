@@ -106,7 +106,7 @@ impl PermissionCard {
             }
         });
         let rows = asks.options.iter().map(|_| cx.focus_handle()).collect();
-        PermissionCard { asks, send, busy: false, error: SharedString::default(), noted: None, note, root: cx.focus_handle(), rows, scroll: ScrollHandle::new(), opened: Instant::now(), _heard: heard }
+        PermissionCard { asks, send, busy: false, error: SharedString::default(), noted: None, note, root: cx.focus_handle(), rows, scroll: ScrollHandle::new(), opened: cx.background_executor().now(), _heard: heard }
     }
 
     /// Its keys are heard only while the focus is in it: a digit typed in another field must never answer the request.
@@ -199,9 +199,10 @@ impl PermissionCard {
                 return;
             }
             let key = if cancel { "escape" } else { stroke.key.as_str() };
-            let settling = self.opened.elapsed() < SETTLING;
+            let now = cx.background_executor().now();
+            let settling = now.duration_since(self.opened) < SETTLING;
             if settling && !cancel && key.chars().count() == 1 {
-                self.opened = Instant::now();
+                self.opened = now;
             }
             if ["pageup", "pagedown"].contains(&key) {
                 let high = f32::from(self.scroll.bounds().size.height);
@@ -417,7 +418,7 @@ mod tests {
         let (sent, cx) = stage(false, None, cx);
         cx.simulate_keystrokes("y enter");
         assert!(sent.borrow().is_empty());
-        std::thread::sleep(SETTLING);
+        cx.executor().advance_clock(SETTLING);
         cx.simulate_keystrokes("y");
         cx.run_until_parked();
         assert_eq!(sent.take(), [answer("a", "")]);
