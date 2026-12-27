@@ -475,7 +475,7 @@ fn answer<T: Serialize>(value: T) -> Result<Value, String> {
 /// What came through each channel a test opened, under the name the test gave it.
 static HEARD: std::sync::Mutex<std::collections::BTreeMap<String, Vec<Value>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-fn heard<T: Serialize + 'static>(args: &Value) -> Channel<T> {
+fn heard<T: Serialize + Send + 'static>(args: &Value) -> Channel<T> {
     let name = args["channel"].as_str().unwrap_or_default().to_string();
     Channel::new(move |event| {
         HEARD.lock().unwrap().entry(name.clone()).or_default().extend(serde_json::to_value(event));

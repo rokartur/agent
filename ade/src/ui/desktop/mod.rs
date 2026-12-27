@@ -177,7 +177,7 @@ impl Desktop {
                 })
                 .detach();
             }
-            "custom-frontend" => frontend::pick(self.frontend.read(cx).saved(), window, cx),
+            "custom-frontend" => frontend::pick(self.frontend.read(cx).saved().cloned(), window, cx),
             "reload" => self.reload(Action::ReloadNow, window, cx),
             "force-reload" => self.reload(Action::ForceReloadNow, window, cx),
             _ => {}
@@ -220,7 +220,7 @@ impl Desktop {
             "desktop::CopyPromptLink" => self.copy_prompt_link(false, window, cx),
             "desktop::CopyPromptLinkWithContext" => self.copy_prompt_link(true, window, cx),
             "desktop::CopyReference" => self.copy_reference(window, cx),
-            "desktop::CustomFrontend" => frontend::pick(self.frontend.read(cx).saved(), window, cx),
+            "desktop::CustomFrontend" => frontend::pick(self.frontend.read(cx).saved().cloned(), window, cx),
             "desktop::RestoreFrontend" => frontend::restore(window, cx),
             // The interface is no web page, so there is nothing to inspect. The keys a user gave the command stay in
             // their file.

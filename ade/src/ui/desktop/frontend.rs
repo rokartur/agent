@@ -13,6 +13,7 @@ use ade_host::desktop::frontend::{FrontendState, Selection, Trust};
 use ade_host::desktop::{Desktop, desktop_frontend_check, desktop_frontend_restore, desktop_frontend_retry, desktop_frontend_state, desktop_frontend_use};
 use ade_host::shell::Url;
 use ade_host::view::{Frame, Heard, Rect, Spec, View};
+use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable as _, HighlightStyle, Role, SharedString, StyledText, Subscription, Task, Window, div, px, relative};
 use serde_json::Value;
@@ -21,7 +22,7 @@ use crate::i18n::tr;
 use crate::look::{look, mono_family, radius, text};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{self, Dialog, Handle, Header, Initial, body};
-use crate::ui::kit::input::{Input, InputEvent, InputState};
+use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::toast_stack::{Toast, show};
 use crate::ui::kit::tooltip::tip;
 use crate::ui::workspace::controls::drags_window;
@@ -335,7 +336,7 @@ fn trust_title(trust: &Trust) -> &'static str {
     if trust.changed { "The frontend server identity has changed" } else { "Trust this frontend server?" }
 }
 
-pub fn pick(saved: Option<&Selection>, window: &mut Window, cx: &mut App) {
+pub fn pick(saved: Option<Selection>, window: &mut Window, cx: &mut App) {
     let saved = saved.map(|saved| saved.label().to_string()).unwrap_or_default();
     let picker = cx.new(|cx| {
         let source = cx.new(|cx| InputState::new(window, cx).placeholder(SERVER_PLACEHOLDER).default_value(saved));
