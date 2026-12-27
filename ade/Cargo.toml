@@ -173,3 +173,5 @@ ttf-parser = { opt-level = 3 }
 resvg = { opt-level = 3 }
 # Its build script picks Zig's ReleaseFast only without debug info; in Debug, parsing 6,000 lines takes about 5 s.
 libghostty-vt-sys = { opt-level = 3, debug = false }
+# Its marks of the blocks with a sound have eight bits, and those of the upper eight of 16 are meant to fall on them.
+opus-decoder = { overflow-checks = false }

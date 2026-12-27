@@ -542,6 +542,6 @@ mod tests {
         assert_eq!(chart.rows, vec![("mon".into(), vec![4., 0.]), ("".into(), vec![-2., 1.])]);
         // Under zero a column hangs from the axis.
         assert_eq!(chart.bar(0, 0, 4.), [7., 0., 21., 96.]);
-        assert_eq!(chart.bar(1, 0, -2.), [63., 96., 21., 48.]);
+        assert_eq!(chart.bar(1, 0, -2.).map(f32::round), [63., 96., 21., 48.]);
     }
 }

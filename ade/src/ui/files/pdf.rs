@@ -296,8 +296,8 @@ mod tests {
         assert_eq!((drawn.image.size(0).width.0, drawn.image.size(0).height.0), (400, 310));
         let (area, target) = &drawn.links[0];
         assert_eq!(*target, Target::Page(1));
-        // What was 20 from the left is now 20 from the top.
-        assert!((area.y - 20. / 310.).abs() < 0.01 && (area.x - 339. / 400.).abs() < 0.01, "{area:?}");
+        // What was 20 from the left is now 20 from the top, all in parts of the width.
+        assert!((area.y - 20. / 400.).abs() < 0.01 && (area.x - 339. / 400.).abs() < 0.01, "{area:?}");
         let hits = pdf.hits(0, &Pattern::new("sample").unwrap());
         assert!(hits.len() == 1 && hits[0].height > hits[0].width, "{hits:?}");
     }

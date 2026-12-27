@@ -47,13 +47,15 @@ async fn a_row_is_edited_in_place_and_a_new_one_is_added(cx: &mut TestAppContext
     };
     let row = |cx: &mut TestAppContext, command: &str| page.read_with(cx, |page, _| page.rows.iter().find(|row| row.command == command).unwrap().id.clone());
 
+    // The one modifier is the platform's own away from macOS.
+    let control = if cfg!(target_os = "macos") { "ctrl" } else { "mod" };
     act(cx, &|_, _, _| {});
     let palette = row(cx, "ade::CommandPalette");
     click(cx, part(&palette, "key"));
     press(cx, "ctrl-shift-u");
     act(cx, &|page, _, cx| {
         let id = page.rows.iter().find(|row| row.command == "ade::CommandPalette").unwrap().id.clone();
-        assert_eq!(page.drafts[&id].key, "ctrl+shift+u");
+        assert_eq!(page.drafts[&id].key, format!("{control}+shift+u"));
         page.change(&id, |draft| draft.when = "!terminalFocus".into(), cx);
     });
     click(cx, part(&palette, "save"));
@@ -64,7 +66,7 @@ async fn a_row_is_edited_in_place_and_a_new_one_is_added(cx: &mut TestAppContext
     let palette = row(cx, "ade::CommandPalette");
     click(cx, part(&palette, "key"));
     press(cx, "escape");
-    page.read_with(cx, |page, _| assert!(page.recording.is_none() && page.drafts[&palette].key == "ctrl+shift+u"));
+    page.read_with(cx, |page, _| assert!(page.recording.is_none() && page.drafts[&palette].key == format!("{control}+shift+u")));
 
     act(cx, &|page, _, _| {
         page.drafts.clear();
@@ -82,7 +84,7 @@ async fn a_row_is_edited_in_place_and_a_new_one_is_added(cx: &mut TestAppContext
         cx.run_until_parked();
     }
     page.read_with(cx, |page, _| assert_eq!(page.adding, None));
-    act(cx, &|page, _, _| assert!(page.rows.iter().any(|row| row.command == "ade::ToggleBroadcast" && row.key == "ctrl+shift+y")));
+    act(cx, &|page, _, _| assert!(page.rows.iter().any(|row| row.command == "ade::ToggleBroadcast" && row.key == format!("{control}+shift+y"))));
 
     act(cx, &|page, window, cx| {
         page.search.update(cx, |search, cx| {
