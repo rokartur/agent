@@ -15,7 +15,6 @@ use super::account_limits::{bars, peak, rules, switch_percent, usage_note};
 use super::Account as Mode;
 use super::device;
 use super::parts::{Told, card, field, mask, put, quiet, read, small, text_in, titled, typed};
-use super::terminal;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
@@ -29,6 +28,7 @@ use crate::ui::kit::{focus_ring, focus_visible};
 use crate::ui::settings::forms::Draft;
 use crate::ui::settings::layout::{Work, follow};
 use crate::ui::settings::limits::{self, Group, ROUTING};
+use crate::ui::terminal::sign_in;
 use crate::host;
 
 
@@ -255,7 +255,7 @@ pub fn accounts(locked: bool, installed: bool, changed: Rc<dyn Fn(&mut App)>, wi
             let command = |cx: &mut App| host::blocking(|app| provider_auth_command(app.state(), app.state(), app.state(), "agent-serve".into(), String::new(), AuthAction::Login, None), cx);
             let started = move |command, cx: &mut App| {
                 cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, cx| terminal::open(command, move |_, _, cx| reread(cx), window, cx));
+                    let _ = handle.update(cx, |_, window, cx| sign_in(command, move |_, _, cx| reread(cx), window, cx));
                 });
             };
             Work::run(&work, command, started, cx);

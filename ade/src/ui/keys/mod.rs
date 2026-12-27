@@ -359,11 +359,6 @@ fn heard(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Whether the key press being dispatched repeats a key that is held.
-fn held(cx: &App) -> bool {
-    cx.global::<Keys>().now.held
-}
-
 /// Shows the sheet of keyboard shortcuts, once.
 pub fn sheet(window: &mut Window, cx: &mut App) {
     let shown = of_window(window, cx, |keys| keys.sheet.clone());

@@ -356,7 +356,7 @@ impl Setup {
                         let id = id.clone();
                         let _ = this.update(cx, |_, cx| cx.spawn_in(window, async move |this, cx| refresh(&this, &id, cx).await).detach());
                     };
-                    provider_views::auth_terminal(command, closed, window, cx);
+                    crate::ui::terminal::sign_in(command, closed, window, cx);
                 }
                 Err(error) => {
                     toast_stack::show(Toast::error(format!("Could not open a terminal for {name}")).description(error), window, cx);

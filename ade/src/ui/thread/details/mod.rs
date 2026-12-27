@@ -46,6 +46,15 @@ enum Density {
 }
 
 impl Density {
+    /// What the web's card and the end to end tests call it.
+    fn key(self) -> &'static str {
+        match self {
+            Density::Full => "full",
+            Density::Compact => "compact",
+            Density::Essential => "essential",
+        }
+    }
+
     fn hides(self, item: Item) -> bool {
         use Item::*;
         match self {
@@ -414,7 +423,7 @@ impl Details {
     }
 
     /// A section with the grip in its left gutter, by which it is moved.
-    fn block(&self, item: Item, single: bool, content: Option<AnyElement>, order: &Rc<[Item]>, empty: &Rc<RefCell<BTreeSet<Item>>>, cx: &mut Context<Details>) -> Div {
+    fn block(&self, item: Item, single: bool, content: Option<AnyElement>, order: &Rc<[Item]>, empty: &Rc<RefCell<BTreeSet<Item>>>, cx: &mut Context<Details>) -> gpui_kit::Stateful<Div> {
         let look = look(cx);
         let (muted, strong, accent) = (fade(look.text_muted, 0.7), look.foreground, look.accent);
         let dragged = self.dragged.filter(|_| cx.has_active_drag());
@@ -468,6 +477,8 @@ impl Details {
         });
         let shows = drew && !self.empty.contains(&item);
         div()
+            .id(("block", item as usize))
+            .data("details-item", item.key())
             .group("block")
             .relative()
             .when(dragged.is_some_and(|(from, _)| from == item), |block| block.opacity(0.4))
@@ -578,6 +589,7 @@ impl Render for Details {
         let card = text(div(), 500, 13., 18.)
             .id("thread-details")
             .data("inline", inline)
+            .data("density", density.key())
             .role(Role::Region)
             .aria_label("Thread details")
             .group("details")

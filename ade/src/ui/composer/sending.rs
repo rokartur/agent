@@ -30,8 +30,8 @@ use crate::ui::bots::bots_to_ask;
 use crate::ui::desktop::capture::{self, Mode};
 use crate::ui::desktop::hotkey::fly;
 use crate::ui::desktop::snapshots::Captured;
+use crate::ui::desktop::star::record_prompt_sent;
 use crate::ui::nav::{self, After, Go};
-use crate::ui::onboarding::prompt_sent;
 use crate::ui::sidebar;
 use crate::ui::thread::conversation::Conversation;
 use crate::ui::thread::ground;
@@ -828,13 +828,13 @@ impl Composer {
         if self.facts.remote() {
             return self.add_folders(Vec::new(), window, cx);
         }
-        let asked = cx.prompt_for_paths(gpui_kit::PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
+        let asked = host::choose(gpui_kit::PathPromptOptions { files: false, directories: true, multiple: false, prompt: None }, cx);
         cx.spawn_in(window, async move |this, cx| {
             let chosen = asked.await;
             let _ = this.update_in(cx, |this, window, cx| match chosen {
-                Ok(Ok(Some(folders))) => this.add_folders(folders, window, cx),
-                Ok(Ok(None)) => {}
-                _ => this.say_folder("Could not open the folder chooser.", cx),
+                Ok(folders) if folders.is_empty() => {}
+                Ok(folders) => this.add_folders(folders, window, cx),
+                Err(_) => this.say_folder("Could not open the folder chooser.", cx),
             });
         })
         .detach();
@@ -932,7 +932,7 @@ async fn route(this: &WeakEntity<Composer>, message: String, files: Vec<Attachme
     })??;
     if let Some(started) = started {
         started.await?;
-        let _ = cx.update(|_, cx| prompt_sent(cx));
+        let _ = cx.update(|window, cx| record_prompt_sent(window, cx));
         return Ok(());
     }
 
@@ -1261,7 +1261,7 @@ impl Composer {
     fn sent(&mut self, reason: String, turn: u64, message: &str, window: &mut Window, cx: &mut Context<Self>) {
         // Only a prompt the user sent counts, and a session that leaves no trace leaves none of it.
         if !self.facts.untraced() {
-            prompt_sent(cx);
+            record_prompt_sent(window, cx);
         }
         if self.facts.private() || reason != "end_turn" || self.turn != turn {
             return;

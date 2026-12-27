@@ -709,9 +709,9 @@ impl QuestionForm {
 
     fn pick_files(&mut self, cx: &mut Context<Self>) {
         self.advancing = None;
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+        let picked = host::choose(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None }, cx);
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let Ok(paths) = picked.await else { return };
             let files = cx.background_spawn(async move { files_at(paths) }).await;
             let _ = this.update(cx, |this, cx| this.add(files, cx));
         })

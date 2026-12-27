@@ -94,20 +94,8 @@ pub enum Drawing {
 }
 
 impl Drawing {
-    pub const ALL: [Drawing; 12] = [
-        Drawing::Pebble,
-        Drawing::Ghost,
-        Drawing::Cat,
-        Drawing::Bear,
-        Drawing::Bunny,
-        Drawing::Bull,
-        Drawing::Sprout,
-        Drawing::Drop,
-        Drawing::Gem,
-        Drawing::Cloud,
-        Drawing::Star,
-        Drawing::Flower,
-    ];
+    pub const ALL: [Drawing; 12] =
+        [Drawing::Pebble, Drawing::Ghost, Drawing::Cat, Drawing::Bear, Drawing::Bunny, Drawing::Bull, Drawing::Sprout, Drawing::Drop, Drawing::Gem, Drawing::Cloud, Drawing::Star, Drawing::Flower];
 
     pub fn name(self) -> &'static str {
         match self {
