@@ -14,6 +14,10 @@ use crate::host::PasteAsText;
 use crate::ui::kit::input::{Input, InputState};
 use crate::ui::navigation::tests::session;
 
+fn finished(id: &str, at: u64) -> Entry {
+    Entry { id: id.into(), at, ..notifications::tests::entry(ade_core::activity::Kind::Finished) }
+}
+
 /// The window of the app with the session `one` in front, launched with `args`.
 fn opened<'a>(cx: &'a mut TestAppContext, args: &[&str]) -> (Stage, Entity<Desktop>, &'a mut VisualTestContext) {
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
@@ -27,6 +31,9 @@ fn opened<'a>(cx: &'a mut TestAppContext, args: &[&str]) -> (Stage, Entity<Deskt
             app.manage(ade_host::ipc::Sessions::default());
         },
         |window, cx| {
+            // What happened before the window opened. Held for as long as the app, so nothing asks the empty store instead.
+            std::mem::forget(data::activity(cx));
+            query::set(data::ACTIVITY, vec![finished("two", 1)], cx);
             let view = cx.new(|cx| Desktop::new(window, cx));
             desktop = Some(view.clone());
             Some(view.into())
@@ -80,13 +87,12 @@ fn the_draft_on_screen_is_copied_as_a_link(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_session_in_the_background_is_told_to_a_screen_reader(cx: &mut TestAppContext) {
     let (_stage, _, cx) = opened(cx, &[]);
+    // The first look tells of nothing, and the session in front speaks for itself.
+    assert!(!says("Build: Finished", cx));
     let mut tell = |at, id: &str| {
-        let entry = Entry { id: id.into(), at, ..notifications::tests::entry(ade_core::activity::Kind::Finished) };
-        cx.update(|_, cx| query::set(data::ACTIVITY, vec![entry], cx));
+        cx.update(|_, cx| query::set(data::ACTIVITY, vec![finished(id, at)], cx));
         says("Build: Finished", cx)
     };
-    // The first look tells of nothing, and the session in front speaks for itself.
-    assert!(!tell(1, "two"));
     assert!(!tell(2, "one"));
     assert!(tell(3, "two"));
 }

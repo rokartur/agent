@@ -10,7 +10,9 @@ use crate::ui::navigation::tests::session;
 /// The palette at `kind`, over the sessions `one` to `three` with `one` in the chat.
 fn opened(cx: &mut TestAppContext, kind: Kind) -> (Stage, &mut VisualTestContext) {
     let sessions = [("one", "Fix the login"), ("two", "Write the docs"), ("three", "Ship it")].map(|(id, title)| SessionInfo { title: title.into(), ..session(id) });
-    let (stage, cx) = stage(cx, sessions.to_vec(), |_, _| {}, |_, _| None);
+    let (stage, cx) = stage(cx, sessions.to_vec(), |app, _| {
+        app.manage(ade_host::ipc::Sessions::default());
+    }, |_, _| None);
     cx.update(|window, cx| {
         std::mem::forget(data::projects(cx));
         std::mem::forget(data::sidebar(View::default(), cx));
@@ -65,7 +67,9 @@ fn an_entry_with_a_list_of_its_own_opens_it_and_backspace_goes_back(cx: &mut Tes
     cx.simulate_keystrokes("backspace");
     assert!(rows(cx).len() > 3);
     cx.simulate_input("widgets");
-    cx.simulate_keystrokes("enter enter");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(rows(cx).first().map(String::as_str), Some("Open project"));
+    cx.simulate_keystrokes("enter");
     assert_eq!(stage.went(), [Go::Project("/work/widgets".into())]);
 }
 

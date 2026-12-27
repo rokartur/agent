@@ -228,7 +228,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn the_section_says_how_the_app_and_the_cli_stand_and_asks_before_a_switch(cx: &mut TestAppContext) {
-        let (_stage, cx) = stage(cx, Vec::new(), |app, root| drop(app.manage(ade_host::updates::init(app, root, false))), |_, cx| Some(cx.new(|cx| About::new(updates(cx), cx)).into()));
+        let (_stage, cx) = stage(cx, Vec::new(), |app, root| assert!(app.manage(ade_host::updates::init(app, root, false))), |_, cx| Some(cx.new(|cx| About::new(updates(cx), cx)).into()));
         let states = cx.update(|_, cx| updates(cx));
         until(cx, |cx| states.read_with(cx, |states, _| states.cli.is_some()));
         states.update(cx, |states, cx| {

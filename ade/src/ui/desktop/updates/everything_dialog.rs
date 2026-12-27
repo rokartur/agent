@@ -112,7 +112,9 @@ async fn follow<T: Clone + 'static>(
 ) -> Result<T, String> {
     let (tells, told) = async_channel::unbounded();
     let updates = cx.update(updates);
-    let _watch = cx.update(|cx| cx.observe(&updates, move |_, _| drop(tells.try_send(()))));
+    let _watch = cx.update(|cx| cx.observe(&updates, move |_, _| {
+        let _ = tells.try_send(());
+    }));
     let first = cx.update(begin).await?;
     let started = revision(&first).max(1);
     let mut state = first;
