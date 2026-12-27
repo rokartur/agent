@@ -26,6 +26,7 @@ pub struct Question {
 /// What the owner picks some of before they answer, at least one.
 pub struct Choices {
     pub legend: SharedString,
+    /// Empty when there is nothing to choose between: what is chosen is then all there is.
     pub offered: Vec<Offered>,
     /// The ids picked as the question opens, and later as the owner changes them.
     pub chosen: Vec<String>,
@@ -125,7 +126,7 @@ impl Render for Confirm {
             .disabled(self.busy || self.choices.as_ref().is_some_and(|choices| choices.chosen.is_empty()))
             .on_click(cx.listener(|this, _, window, cx| this.run(window, cx)));
         let note = self.choices.as_ref().map_or(question.note.clone(), |choices| (choices.note)(&choices.chosen).into());
-        let choices = self.choices.as_ref().map(|choices| self.pick(choices, cx));
+        let choices = self.choices.as_ref().filter(|choices| !choices.offered.is_empty()).map(|choices| self.pick(choices, cx));
         div()
             .flex()
             .flex_col()

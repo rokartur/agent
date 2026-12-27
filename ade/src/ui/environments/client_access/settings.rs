@@ -86,6 +86,8 @@ pub struct ClientAccessSettings {
     error: SharedString,
     port: Entity<InputState>,
     port_error: SharedString,
+    /// The port the empty field shows.
+    hinted: Option<u16>,
     address: Entity<InputState>,
     renaming: Option<Renaming>,
     /// Where the list of devices is, for the button that shows it.
@@ -121,6 +123,7 @@ impl ClientAccessSettings {
             error: SharedString::default(),
             port,
             port_error: SharedString::default(),
+            hinted: None,
             address,
             renaming: None,
             clients: ScrollHandle::new(),
@@ -251,23 +254,17 @@ impl ClientAccessSettings {
     fn ask_networks(view: &Rc<ClientAccessView>, offered: Vec<NetworkAddressView>, chosen: Vec<String>, window: &mut Window, cx: &mut App) {
         let more = view.network.enabled;
         let question = asks(if more { "Allow this network?" } else { "Turn on network access?" }, String::new(), if more { "Allow this network" } else { "Turn on" }, true);
-        let about = |address: &NetworkAddressView| {
-            if address.software { "Made by a program, such as a virtual machine or a VPN." } else { "" }
+        let of = |address: &NetworkAddressView| {
+            if address.software { "A program made this adapter: for virtual machines, containers or a VPN." } else { "On this computer's own network hardware." }
         };
-        // One question for a network, however many addresses it has.
-        let mut listed: Vec<Offered> = Vec::new();
-        for address in &offered {
-            if !listed.iter().any(|known| known.id == address.network) {
-                let label = format!("{} ({})", address.address, address.interface);
-                listed.push(Offered { id: address.network.clone(), label: label.into(), about: about(address).into() });
-            }
-        }
+        let offer = |address: &NetworkAddressView| Offered { id: address.network.clone(), label: format!("{} ({})", address.address, address.interface).into(), about: of(address).into() };
+        let listed = if offered.len() > 1 { offered.iter().map(offer).collect() } else { Vec::new() };
         let seen = view.clone();
         let note = move |chosen: &[String]| {
             let addresses: Vec<_> = offered.iter().filter(|address| chosen.contains(&address.network)).collect();
             network_note(&seen, &addresses)
         };
-        let choices = Choices { legend: "Networks".into(), offered: if listed.len() > 1 { listed } else { Vec::new() }, chosen, note: Box::new(note) };
+        let choices = Choices { legend: "Networks".into(), offered: listed, chosen, note: Box::new(note) };
         let allow = |chosen: &[String], _: &mut Window, cx: &mut App| {
             let networks = chosen.to_vec();
             change(move |app| async move { host_side::client_access_set_networks(app.clone(), app.state(), networks).await }, cx)
@@ -602,12 +599,11 @@ impl Render for ClientAccessSettings {
                 None => status("client-access", about("Reading client access…", cx)),
             };
         };
-        let placeholder = if view.port > 0 { view.port.to_string() } else { "Chosen at first start".into() };
-        self.port.update(cx, |port, cx| {
-            if port.placeholder_text() != &placeholder {
-                port.set_placeholder(placeholder, window, cx);
-            }
-        });
+        if self.hinted != Some(view.port) {
+            self.hinted = Some(view.port);
+            let hint = if view.port > 0 { view.port.to_string() } else { "Chosen at first start".into() };
+            self.port.update(cx, |port, cx| port.set_placeholder(hint, window, cx));
+        }
         let error = (!self.error.is_empty()).then(|| problem("problem", self.error.clone(), cx));
         div()
             .id("client-access")

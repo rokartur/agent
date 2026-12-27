@@ -5,6 +5,7 @@ mod add;
 pub mod client_access;
 mod confirm;
 mod data;
+pub mod external_mcp;
 mod handoff;
 mod handoff_view;
 mod job;
@@ -17,6 +18,7 @@ mod picker;
 
 use gpui_kit::{App, Window};
 
+pub use external_mcp::{notice, use_in_another_app};
 pub use handoff::send_block;
 pub use handoff_view::{Handoff, MoveProposal};
 pub use job::{Follow, OfflineCommand, PromptForm, show_job};
@@ -36,12 +38,4 @@ pub fn hand_off(session: String, window: &mut Window, cx: &mut App) {
         Some(session) => handoff_view::open(session, None, |_, _| {}, window, cx),
         None => go(Go::Problem("This conversation is no longer available. Open a conversation and try again.".into()), window, cx),
     }
-}
-
-/// How another app uses Agent's tools.
-pub fn use_in_another_app(_: &mut Window, _: &mut App) {}
-
-/// The line under the title bar about an outside app that may control Agent, None without one (`ExternalMcpNotice`).
-pub fn notice(_: &mut Window, _: &mut App) -> Option<gpui_kit::AnyElement> {
-    None
 }

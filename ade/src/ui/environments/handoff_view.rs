@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use ade_core::event::{Event, MoveDestination};
 use ade_host::environments::EnvironmentsView;
-use ade_host::ipc::{self, SessionInfo};
+use ade_host::ipc;
+use ade_host::window::SessionInfo;
 use gpui_kit::base;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;

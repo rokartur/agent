@@ -8,7 +8,7 @@ use ade_host::environments::{self as host_side, Distro, EnvironmentsView, HostKi
 use ade_host::shell::AppHandle;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{App, Context, Entity, Focusable as _, Role, SharedString, Subscription, Task, Window, div, px};
 
 use super::data::{environments, show};
 use super::model::{name_problem, target_problem};
