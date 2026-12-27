@@ -15,8 +15,11 @@ fn wait(name: &str, cx: &App) -> AnyElement {
 
 /// A page another area draws whole: voice, providers, devices, scheduled-tasks, source-control, connections, access,
 /// tools, diagnostics, diagnostics-details, secrets and browser, by `place.section`.
-pub(super) fn page(place: &Place, _: &mut Window, cx: &mut App) -> AnyElement {
-    wait(&place.section, cx)
+pub(super) fn page(place: &Place, window: &mut Window, cx: &mut App) -> AnyElement {
+    match place.section.as_ref() {
+        "browser" => crate::ui::browser::settings_page(place.project.is_some(), window, cx),
+        section => wait(section, cx),
+    }
 }
 
 /// The agents' own settings of a page (`agent-defaults.tsx`): "general", "chat" or "labs". It calls `behavior::sections`

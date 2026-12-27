@@ -8,11 +8,13 @@ mod comment;
 mod device_bar;
 mod draw;
 mod floating;
+mod import;
 mod keys;
 mod menu;
 pub mod prefs;
 mod recording;
 mod servers;
+mod settings;
 mod strip;
 mod tab;
 mod viewport;
@@ -21,6 +23,7 @@ mod views;
 pub use self::agents::{close as close_agent, watch};
 pub use self::floating::Floating;
 pub use self::servers::ServersStatus;
+pub use self::settings::settings_page;
 pub use self::tab::Browser;
 
 /// The window agents' tabs show in.
