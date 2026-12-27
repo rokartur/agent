@@ -16,7 +16,7 @@ use ade_host::window::SessionInfo;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, KeyUpEvent, Keystroke, ModifiersChangedEvent, Pixels, Role, SharedString, Subscription, Task, WeakEntity,
+    AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, KeyUpEvent, Keystroke, ModifiersChangedEvent, Pixels, Role, SharedString, Stateful, Subscription, Task, WeakEntity,
     Window, WindowId, div, px,
 };
 use serde_json::Value;
@@ -685,8 +685,11 @@ impl Composer {
             self.lists.relations = Some(query::blocking(format!("composer/{id}/relations"), move |app| ade_host::branches::branch_relations(app.state(), app.state(), id.clone()), cx));
         }
         let skills = facts.commands.iter().filter_map(|command| command.name.strip_prefix("skill:").map(str::to_string)).collect();
+        // A project is named by its path alone.
+        let projects = if mentions || value.contains(['/', '\\']) { data::projects(cx).data(cx).cloned() } else { None };
+        let projects = projects.map(|list| list.iter().map(|project| (project.path.clone(), project.name.clone())).collect());
         if !mentions && !links {
-            return Known { skills: Some(skills), ..Known::default() };
+            return Known { projects, skills: Some(skills), ..Known::default() };
         }
         let mut sessions: std::collections::BTreeMap<String, String> =
             data::sessions(cx).data(cx).map(|list| list.iter().map(|session| (session.id.clone(), session.title.clone())).collect()).unwrap_or_default();
@@ -694,7 +697,6 @@ impl Composer {
             let untitled = tr("Side chat", cx);
             sessions.extend(relations.side_chats.iter().map(|side| (side.id.clone(), if side.title.is_empty() { untitled.to_string() } else { side.title.clone() })));
         }
-        let projects = data::projects(cx).data(cx).map(|list| list.iter().map(|project| (project.path.clone(), project.name.clone())).collect());
         let environments = self.lists.machines.as_ref().and_then(|held| held.data(cx)).map(|view| {
             let local = if view.local.name.is_empty() { tr("This computer", cx).to_string() } else { view.local.name.clone() };
             std::iter::once(("local".to_string(), local)).chain(view.hosts.iter().map(|host| (host.id.replace('@', "%40"), host.label.clone()))).collect()
@@ -878,7 +880,12 @@ impl Composer {
         self.draft.update(cx, |draft, cx| draft.update(saved, cx));
     }
 
-    fn form(&self) -> Option<&Entity<QuestionForm>> {
+    /// Whether the agent waits for an answer, for which the composer may be higher.
+    pub fn asks(&self) -> bool {
+        self.asked.is_some()
+    }
+
+    pub(super) fn form(&self) -> Option<&Entity<QuestionForm>> {
         match &self.asked {
             Some((_, _, Asked::Question(form, _))) => Some(form),
             _ => None,
@@ -910,7 +917,12 @@ impl Composer {
                             form.controls(move |window, cx| this.update(cx, |this, cx| this.answer_controls(window, cx)).unwrap_or_else(|_| div().into_any_element()));
                         });
                         let heard = cx.subscribe_in(&form, window, |this, _, event, window, cx| match event {
-                            FormEvent::Following(_) => this.changed(window, cx),
+                            FormEvent::Following(following) => {
+                                if *following {
+                                    this.focus_field(window, cx);
+                                }
+                                this.changed(window, cx);
+                            }
                             FormEvent::Stop => this.stop_turn(cx),
                         });
                         Asked::Question(form, heard)
@@ -1486,7 +1498,8 @@ impl Composer {
             vec![parts::collapsed(value, placeholder, &self.around.known, primary, expand, cx)]
         } else {
             let measured = this.clone();
-            let field = div().id("message").data("slot", "prompt-input-body").relative().w_full().min_w_0().child(self.field.clone()).on_prepaint(move |bounds, window, cx| {
+            let body = |body: Stateful<Div>| body.data("slot", "prompt-input-body");
+            let field = div().id("message").when(!recording, body).relative().w_full().min_w_0().child(self.field.clone()).on_prepaint(move |bounds, window, cx| {
                 let _ = measured.update(cx, |this, cx| {
                     // Other things stand in the field too, such as the mode of its vim keys, so its height alone does not tell.
                     let tall = bounds.size.height > letters(cx).1 * ONE_LINE + PAD * 2. && this.field.read(cx).wraps(cx).unwrap_or(true);
@@ -1509,7 +1522,7 @@ impl Composer {
             let field = match voice {
                 // The field stays under the recording unseen: it keeps the focus, and Enter and Escape reach the
                 // recording through it.
-                Some(voice) => div().relative().w_full().child(div().absolute().inset_0().overflow_hidden().opacity(0.).child(field)).child(voice),
+                Some(voice) => div().data("slot", "prompt-input-body").relative().w_full().child(div().absolute().inset_0().overflow_hidden().opacity(0.).child(field)).child(voice),
                 None => div().w_full().min_w_0().when(wide, |body| body.pt(px(4.)).pb(px(6.))).px(px(4.)).children(chips).child(field),
             };
             let live = self.facts.working && self.facts.state.served;

@@ -1625,7 +1625,8 @@ impl Render for Thread {
                 under.extend(self.idle.iter().map(|idle| slot(idle.clone().into_any_element()).into_any_element()));
             }
             under.extend(self.composer.iter().map(|composer| {
-                let field = div().mx_auto().flex().flex_none().flex_col().w(column).max_h(relative(0.65)).when(!blank, |field| field.pt(px(8.)).pb(px(24.)));
+                let most = if composer.read(cx).asks() { 0.85 } else { 0.65 };
+                let field = div().mx_auto().flex().flex_none().flex_col().w(column).max_h(relative(most)).when(!blank, |field| field.pt(px(8.)).pb(px(24.)));
                 field.child(composer.clone()).into_any_element()
             }));
         }

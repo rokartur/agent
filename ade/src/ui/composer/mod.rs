@@ -82,9 +82,15 @@ fn outline(color: Hsla) -> BoxShadow {
 /// Gives files and folders that were dropped on a conversation to its composer. Folders are only named, so they need a
 /// composer that shows; files wait for one.
 pub fn attach(id: &str, paths: Vec<PathBuf>, window: &mut Window, cx: &mut App) {
+    let shown = view::shown(id, Some(window.window_handle().window_id()), cx);
+    if let Some(form) = shown.as_ref().and_then(|composer| composer.read(cx).form().cloned())
+        && form.update(cx, |form, cx| form.drop_files(&paths, window.mouse_position(), cx))
+    {
+        return;
+    }
     let (folders, files) = files::sort_dropped(paths);
     attachments::attach_to_composer(id, files, cx);
-    if let Some(composer) = view::shown(id, Some(window.window_handle().window_id()), cx).filter(|_| !folders.is_empty()) {
+    if let Some(composer) = shown.filter(|_| !folders.is_empty()) {
         composer.update(cx, |composer, cx| composer.add_folders(folders, window, cx));
     }
 }

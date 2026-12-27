@@ -139,6 +139,11 @@ pub fn any_open(window: &Window, cx: &App) -> bool {
     open(window, cx).iter().any(|layer| matches!(layer.kind, Kind::Menu | Kind::Context | Kind::Popover))
 }
 
+/// Whether `at` is over what opened last.
+pub fn top_holds(at: Point<Pixels>, window: &Window, cx: &App) -> bool {
+    open(window, cx).last().is_some_and(|layer| layer.holds(at))
+}
+
 /// Where the focus returns to once what opens now closes. What a menu's row opens returns to the menu's trigger, since
 /// the row is gone by then.
 pub(super) fn returning(window: &Window, cx: &App) -> Option<FocusHandle> {
