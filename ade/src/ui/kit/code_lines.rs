@@ -8,8 +8,9 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, ContentMask, CursorStyle, Element, ElementId, Font, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectedPart, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ShapedLine, SharedString, Size, Style, StyledText, TextAlign, TextRun, TextStyleRefinement, WhiteSpace, Window, fill,
-    outline, point, px, size,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, CursorStyle, Element, ElementId, Font, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectedPart, InspectorElementId, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ShapedLine, SharedString, Size, Style, StyledText, TextAlign, TextRun, TextStyleRefinement, WhiteSpace, Window, fill, outline, point,
+    px, size,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -426,7 +427,7 @@ impl Element for CodeLines {
                 let text = rows.text(row, side);
                 let named = text.filter(|_| window.is_inspected()).and_then(|_| rows.named(row, side, window, cx));
                 let mut lit = own;
-                let mut draw = |window: &mut Window, cx: &mut App| {
+                let draw = |window: &mut Window, cx: &mut App| {
                     let signs = look
                         .gutter
                         .into_iter()

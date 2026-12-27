@@ -6,7 +6,10 @@ use std::rc::Rc;
 
 use gpui_kit::base::{self, ScrollbarAxis, spring};
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Div, ElementId, Hsla, KeyDownEvent, MouseButton, MouseUpEvent, Pixels, Role, SharedString, Stateful, Toggled, Window, canvas, div, list, point, px, size};
+use gpui_kit::{
+    Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Div, ElementId, Hsla, KeyDownEvent, MouseButton, MouseUpEvent, Pixels, Role, SharedString, Stateful,
+    Toggled, Window, canvas, div, list, point, px, size,
+};
 
 use super::block::{Block, gutter};
 use super::model::{Node, tree};
@@ -442,7 +445,14 @@ impl DiffReview {
                 area.into_any_element()
             }
         };
-        let mut whole = div().id(place).when(block.hunk.is_some(), |whole| whole.data("slot", "diff-review-hunk")).w_full().bg(ground).text_color(look.foreground).when(decided, |whole| whole.opacity(0.6)).child(inside);
+        let mut whole = div()
+            .id(place)
+            .when(block.hunk.is_some(), |whole| whole.data("slot", "diff-review-hunk"))
+            .w_full()
+            .bg(ground)
+            .text_color(look.foreground)
+            .when(decided, |whole| whole.opacity(0.6))
+            .child(inside);
         if let Some(hunk) = block.hunk.map(|hunk| block.file.hunks[hunk].id.clone()) {
             whole = whole.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.choose(&hunk, cx)));
         }
@@ -940,7 +950,13 @@ impl Render for DiffReview {
                     });
                 },
             );
-            let inside = div().id("files").data("slot", "diff-review-files").relative().size_full().child(entries.size_full()).child(over.absolute().top_0().left_0().size_full()).child(Scrollbars::new("list-bars", &room, ScrollbarAxis::Vertical, Kind::System));
+            let inside =
+                div().id("files").data("slot", "diff-review-files").relative().size_full().child(entries.size_full()).child(over.absolute().top_0().left_0().size_full()).child(Scrollbars::new(
+                    "list-bars",
+                    &room,
+                    ScrollbarAxis::Vertical,
+                    Kind::System,
+                ));
             // Another layout comes in from a third of its strength.
             if self.switched > 0 && !look(cx).reduced_motion {
                 let fade = Animation::new(Duration::from_millis(150)).with_easing(|at| motion::along(Duration::from_secs_f32(at), Duration::from_secs(1), motion::ENTER));

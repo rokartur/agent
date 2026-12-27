@@ -9,8 +9,8 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Corners, Element, ElementId, Entity, Font, FontFeatureTag, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hsla, InspectedPart, InspectorElementId, LayoutId, Pixels, ShapedLine, SharedString, Size, Style, StyledText, TextRun,
-    Window, div, fill, point, px, quad, size, transparent_black,
+    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Corners, Element, ElementId, Entity, Font, FontFeatureTag, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hsla, InspectedPart,
+    InspectorElementId, LayoutId, Pixels, ShapedLine, SharedString, Size, Style, StyledText, TextRun, Window, div, fill, point, px, quad, size, transparent_black,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -634,7 +634,11 @@ impl Element for Flow {
                     // What is no formula KaTeX can set is still told as one.
                     let data = if piece.kind == PieceKind::Tex && window.is_inspected() { vec![("tex", text.to_string())] } else { Vec::new() };
                     let mut draw = |window: &mut Window| element.prepaint(None, None, bounds, &mut (), window, cx);
-                    if data.is_empty() { draw(window) } else { window.inspects_part(InspectedPart { data, bounds, ..Default::default() }, draw) }
+                    if data.is_empty() {
+                        draw(window)
+                    } else {
+                        window.inspects_part(InspectedPart { data, bounds, ..Default::default() }, draw)
+                    }
                     bounds
                 });
                 for (range, mark) in &own {

@@ -104,7 +104,21 @@ pub struct Markdown {
 
 impl Markdown {
     pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Markdown {
-        Markdown { id: id.into(), text: text.into(), dress: Dress::Small, math: false, wrap: false, anchors: false, streaming: false, on_link: None, on_aux: None, fences: None, images: None, pictures: None, places: None }
+        Markdown {
+            id: id.into(),
+            text: text.into(),
+            dress: Dress::Small,
+            math: false,
+            wrap: false,
+            anchors: false,
+            streaming: false,
+            on_link: None,
+            on_aux: None,
+            fences: None,
+            images: None,
+            pictures: None,
+            places: None,
+        }
     }
 
     /// `size="base"`.
@@ -954,7 +968,15 @@ impl Element for Lazy {
         (block.request_layout(window, cx), Some(block))
     }
 
-    fn prepaint(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, block: &mut Option<AnyElement>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        block: &mut Option<AnyElement>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
         if let Some((places, index)) = &self.place {
             places.borrow_mut().boxes[*index] = bounds;
         }

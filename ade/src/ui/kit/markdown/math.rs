@@ -225,21 +225,38 @@ pub fn display(id: impl Into<gpui_kit::ElementId>, formula: &Formula, text: Pixe
     let frame = div().rounded(radius::LG).bg(look.surface_muted).px(px(12.)).py(px(8.)).text_color(look.foreground);
     if !formula.set() {
         let face = super::flow::Type { font: look.mono.clone(), size: text * 0.9, line: text * 0.9 * 1.6, ..super::flow::Type::plain(cx) };
-        return frame.id(id).data("tex", &formula.tex).data("display", "").role(gpui_kit::Role::Math).aria_label(formula.tex.clone()).child(super::flow::flow("tex", super::flow::Content::plain(&formula.tex), face, "\n\n")).into_any_element();
+        return frame
+            .id(id)
+            .data("tex", &formula.tex)
+            .data("display", "")
+            .role(gpui_kit::Role::Math)
+            .aria_label(formula.tex.clone())
+            .child(super::flow::flow("tex", super::flow::Content::plain(&formula.tex), face, "\n\n"))
+            .into_any_element();
     }
     let (up, down) = formula.extent(text, window);
     let (own, color, width) = (formula.clone(), look.foreground, formula.width(text));
     let selection = look.selection;
-    let line = div().data("class", "katex-display katex-html").h(up + down).w(width).flex_none().mx_auto().child(
-        canvas(
-            move |bounds, _, _| (own, bounds),
-            move |_, (formula, bounds), window, cx| formula.paint(bounds.origin + point(px(0.), up), text, color, window, cx),
-        )
-        .size_full(),
-    );
+    let line = div()
+        .data("class", "katex-display katex-html")
+        .h(up + down)
+        .w(width)
+        .flex_none()
+        .mx_auto()
+        .child(canvas(move |bounds, _, _| (own, bounds), move |_, (formula, bounds), window, cx| formula.paint(bounds.origin + point(px(0.), up), text, color, window, cx)).size_full());
     let line = selectable::whole(formula.copied(), "\n\n", selection, line);
     // The web sets it as a paragraph with KaTeX's margin of one em over and under it.
-    frame.id(id).data("tex", &formula.tex).data("display", "").overflow_x_scroll().py(px(8.) + text * 0.9).flex().child(line).role(gpui_kit::Role::Math).aria_label(formula.tex.clone()).into_any_element()
+    frame
+        .id(id)
+        .data("tex", &formula.tex)
+        .data("display", "")
+        .overflow_x_scroll()
+        .py(px(8.) + text * 0.9)
+        .flex()
+        .child(line)
+        .role(gpui_kit::Role::Math)
+        .aria_label(formula.tex.clone())
+        .into_any_element()
 }
 
 /// KaTeX's faces all claim to be regular and upright, so each is a family of its own here. CoreText takes "Bold" and
