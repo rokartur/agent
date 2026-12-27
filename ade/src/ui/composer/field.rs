@@ -13,6 +13,8 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use gpui_kit::base::ElementExt as _;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{self, InputEvent, TextDecoration, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -35,6 +37,7 @@ use crate::look::elements::{self, Hook};
 use crate::look::{fade, look, mix_srgb, radius, text};
 use crate::prefs::SendShortcut;
 use crate::ui::keys;
+use crate::ui::kit::label;
 
 const MAC: bool = cfg!(target_os = "macos");
 /// A longer draft is shown without styles, so the field stays quick to type in.
@@ -132,6 +135,14 @@ pub struct Field {
     drawn: Option<(SharedString, Around)>,
     /// What is painted under and over the text.
     marks: Rc<Marks>,
+    /// The mouse went down in the field and has not come up in it.
+    dragged: bool,
+    /// The words of an empty field, and the lines they take with the width they were broken for.
+    hint: SharedString,
+    broken: Option<(SharedString, Pixels, Pixels)>,
+    hint_lines: usize,
+    /// How wide the field is.
+    width: Pixels,
     _heard: [Subscription; 2],
 }
 
@@ -162,6 +173,8 @@ impl Field {
             let mut state = TextareaState::new(window, cx).auto_grow(1, 9).placeholder(tr(PLACEHOLDER, cx)).default_value(draft.to_string());
             // Writing goes on where the draft ends.
             state.set_selected_range(draft.len()..draft.len(), cx);
+            // A long one shows its beginning all the same.
+            state.set_scroll_offset(point(px(0.), px(0.)), cx);
             state
         });
         let heard = cx.subscribe_in(&state, window, |this: &mut Field, _, event, window, cx| {
@@ -192,6 +205,7 @@ impl Field {
             around: Around::default(),
             kills: KillRing::default(),
             vim: Vim::default(),
+            dragged: false,
             chord: None,
             recalled: None,
             prompts: None,
@@ -199,15 +213,18 @@ impl Field {
             language,
             drawn: None,
             marks: Rc::default(),
+            hint: tr(PLACEHOLDER, cx),
+            broken: None,
+            hint_lines: 1,
+            width: px(0.),
             _heard: [heard, moved],
         }
     }
 
     /// Says what the composer knows now.
-    pub fn around(&mut self, around: Around, window: &mut Window, cx: &mut Context<Field>) {
+    pub fn around(&mut self, around: Around, cx: &mut Context<Field>) {
         let ghost = around.files.is_empty() && !around.working && !around.editing && !around.request;
-        let placeholder = around.suggestion.clone().filter(|_| ghost).or_else(|| around.placeholder.clone()).unwrap_or_else(|| tr(PLACEHOLDER, cx));
-        self.state.update(cx, |state, cx| state.set_placeholder(placeholder, window, cx));
+        self.hint = around.suggestion.clone().filter(|_| ghost).or_else(|| around.placeholder.clone()).unwrap_or_else(|| tr(PLACEHOLDER, cx));
         self.around = around;
         self.draw(cx);
         cx.notify();
@@ -256,6 +273,7 @@ impl Field {
         self.state.update(cx, |state, cx| {
             state.set_value(text, window, cx);
             state.set_selected_range(end..end, cx);
+            state.set_scroll_offset(point(px(0.), px(0.)), cx);
         });
         self.changed(window, cx);
     }
@@ -567,6 +585,14 @@ impl Field {
         }
     }
 
+    /// "Copy on select": what a drag over the field left selected.
+    fn copy_selected(&self, cx: &mut Context<Field>) {
+        let (value, selection) = self.text(cx);
+        if !value[selection.clone()].trim().is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(value[selection].to_string()));
+        }
+    }
+
     /// Copy and Cut hand over the pasted text: its tag means nothing in another field. False without a tag.
     fn copy(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Field>) -> bool {
         let (value, selection) = self.text(cx);
@@ -652,7 +678,7 @@ impl Field {
         }
         let line = letters(cx).1;
         self.state.update(cx, |state, cx| {
-            let room = px(state.content_height_f64() as f32) - (state.input_bounds().size.height - PAD * 2.);
+            let room = px(state.content_height_f64() as f32) - state.input_bounds().size.height;
             if room <= px(0.) {
                 return false;
             }
@@ -710,6 +736,21 @@ fn even() -> FontFeatures {
     FontFeatures::new([*b"kern", *b"liga", *b"clig", *b"calt"].into_iter().filter_map(gpui_kit::FontFeatureTag::new).map(|tag| (tag, 0)))
 }
 
+/// The engine breaks the words of an empty field only at a line end: here they get one wherever the row is full.
+pub(super) fn hint_in(hint: &str, width: Pixels, style: &gpui_kit::TextStyle, window: &Window) -> String {
+    let mut broken = String::new();
+    let mut row = 0;
+    for word in hint.split_inclusive(' ') {
+        if broken.len() > row && label::width(format!("{}{}", &broken[row..], word.trim_end()), 0., style, window) > width {
+            broken.truncate(broken.trim_end().len());
+            broken.push('\n');
+            row = broken.len();
+        }
+        broken.push_str(word);
+    }
+    broken
+}
+
 impl Render for Field {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (accent, mono, font, look) = (look(cx).system_accent, look(cx).mono.clone(), look(cx).composer.clone(), look(cx).tokens.clone());
@@ -717,6 +758,18 @@ impl Render for Field {
         let (value, selection) = self.text(cx);
         let ghost = self.ghost(cx);
         let rich = self.around.rich && limits::units(&value) <= HIGHLIGHT_LIMIT;
+        let wanted = (self.hint.clone(), self.width, text_size);
+        if self.width > px(0.) && self.broken.as_ref() != Some(&wanted) {
+            let mut font = font.clone();
+            if rich {
+                font.features = even();
+            }
+            let style = label::styled(window, font, 400, text_size.into(), look.foreground);
+            let hint = hint_in(&self.hint, self.width - PAD * 2., &style, window);
+            self.hint_lines = hint.lines().count();
+            self.state.update(cx, |state, cx| state.set_placeholder(hint, window, cx));
+            self.broken = Some(wanted);
+        }
         let caret = selection.end;
         let paste = pastes::paste_at(&value, &(caret..caret), &self.pastes.borrow()).map(|(_, paste)| paste.to_string());
         let fence = if self.around.rich { fence_at(&value, caret) } else { None };
@@ -790,8 +843,11 @@ impl Render for Field {
             .disabled(self.around.disabled)
             // In English in every language, as the web's field had it.
             .aria_label("Message")
-            .h_auto()
-            .p(PAD)
+            // The kit's padding of this size stands beside the text, and none over it.
+            .xsmall()
+            .px(px(0.))
+            .py(PAD)
+            .map(|area| if value.is_empty() && self.hint_lines > 1 { area.h(line_height * self.hint_lines as f32 + PAD * 2.) } else { area.h_auto() })
             .on_paste(move |item, window, cx| field.upgrade().is_some_and(|field| Field::pasted(&field, item, window, cx)));
         let suggestion = ghost.clone().map(|ghost| {
             let words: Vec<SharedString> = ghost.split_inclusive(' ').map(|word| word.to_string().into()).collect();
@@ -834,6 +890,7 @@ impl Render for Field {
             }
             context
         };
+        let measured = cx.entity().downgrade();
         let copies = self.around.copies;
         // In UTF-16 units, as a page counts them; only the end to end tests ask.
         let units = |at: usize| if window.is_inspected() { value[..at].encode_utf16().count() } else { 0 };
@@ -861,24 +918,40 @@ impl Render for Field {
                     cx.stop_propagation();
                 }
             }))
+            // A drag over the words may end beside the field: only then is a release outside of it the field's.
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(move |this: &mut Field, _, window, cx| {
+                    if copies && std::mem::take(&mut this.dragged) {
+                        cx.defer_in(window, |this: &mut Field, _, cx| this.copy_selected(cx));
+                    }
+                }),
+            )
+            .capture_any_mouse_down(cx.listener(|this: &mut Field, event: &gpui_kit::MouseDownEvent, _, _| this.dragged = event.button == MouseButton::Left))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(move |_, event: &gpui_kit::MouseUpEvent, window, cx| {
+                cx.listener(move |this: &mut Field, event: &gpui_kit::MouseUpEvent, window, cx| {
+                    this.dragged = false;
                     let twice = event.click_count == 2;
                     cx.defer_in(window, move |this: &mut Field, window, cx| {
                         if twice {
                             this.open_tag(window, cx);
                         } else if copies {
-                            let (value, selection) = this.text(cx);
-                            if !value[selection.clone()].trim().is_empty() {
-                                cx.write_to_clipboard(ClipboardItem::new_string(value[selection].to_string()));
-                            }
+                            this.copy_selected(cx);
                         }
                     });
                 }),
             )
             .child(grounds.absolute().size_full())
-            .child(div().w_full().max_h(MOST).overflow_hidden().child(area))
+            // The engine breaks its lines 10 px before the end of its room.
+            .child(div().w_full().max_h(MOST).overflow_hidden().child(div().mr(px(-10.)).child(area)).on_prepaint(move |bounds, window, cx| {
+                let _ = measured.update(cx, |field, cx| {
+                    if field.width != bounds.size.width {
+                        field.width = bounds.size.width;
+                        cx.defer_in(window, |_, _, cx| cx.notify());
+                    }
+                });
+            }))
             .child(div().absolute().size_full().when(rich, |strokes| strokes.data("class", "composer-highlight")).child(strokes.size_full()))
             .child(wheel.absolute().size_full())
             .children(fence.map(|_| div().absolute().top_0().right_0().rounded(radius::MD).bg(look.surface_raised).shadow(vec![super::outline(look.composer_outline)]).child(self.language.clone())))
@@ -907,7 +980,7 @@ fn paste_preview(paste: &str, cx: &App) -> AnyElement {
         .rounded(radius::MD)
         .shadow(vec![super::outline(look.composer_outline)])
         .text_color(look.text_muted)
-        .children(lines.into_iter().map(|line| div().h(px(18.)).font(look.mono.clone()).text_color(look.foreground).truncate().child(SharedString::from(line.to_string()))))
+        .child(div().data("tag", "pre").children(lines.into_iter().map(|line| div().h(px(18.)).font(look.mono.clone()).text_color(look.foreground).truncate().child(SharedString::from(line.to_string())))))
         .when(more > 0, |preview| preview.child(tr_with("… {count} more lines", &[("count", &more)], cx)))
         .child(tr("Paste again or double-click the tag to expand", cx))
         .into_any_element()

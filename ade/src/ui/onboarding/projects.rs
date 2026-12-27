@@ -12,9 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, ElementId, EventEmitter, Role, SharedString, Stateful, Subscription, Transformation, Window, div, percentage, px};
 
 use super::agents::{brand_of, row_icon, section};
-use super::model::{
-    age_label, default_keys, folder_count, group_projects, import_label, import_warning, is_new, landing, recent, selected, source_ids, source_name, sources_label, split_path,
-};
+use super::model::{age_label, default_keys, folder_count, group_projects, import_label, import_warning, is_new, landing, recent, selected, source_ids, source_name, sources_label, split_path};
 use crate::host;
 use crate::look::{look, mono_family, radius, text};
 use crate::query::{self, Held};
@@ -153,7 +151,11 @@ impl Projects {
     fn toggle(&mut self, keys: &[String], on: bool, cx: &mut Cx) {
         let mut picked = self.picks(cx).selected;
         for key in keys {
-            if on { picked.insert(key.clone()) } else { picked.remove(key) };
+            if on {
+                picked.insert(key.clone())
+            } else {
+                picked.remove(key)
+            };
         }
         self.select(picked, false, cx);
     }
@@ -262,13 +264,12 @@ impl Projects {
         let find = small("find", Variant::Secondary, "Find my projects").disabled(self.busy).on_click(cx.listener(|this, _, window, cx| this.find(window, cx)));
         let words = div().flex_1().min_w_0().child(text(div(), 500, 14., 20.).child("Bring in your projects")).child(xs().text_color(look(cx).text_secondary).child(about));
         let row = div().flex().flex_wrap().min_h(px(40.)).items_center().gap_x(px(12.)).gap_y(px(8.)).py(px(4.)).child(row_icon(cx).child(icon("folder-open", 16.))).child(words).child(find);
-        let usage = Checkbox::new("usage", self.include_usage)
-            .label("Also show my usage stats from these agents, which can read their sign-in to check limits")
-            .disabled(self.busy)
-            .on_change(cx.processor(|this, on, _, cx| {
+        let usage = Checkbox::new("usage", self.include_usage).label("Also show my usage stats from these agents, which can read their sign-in to check limits").disabled(self.busy).on_change(
+            cx.processor(|this, on, _, cx| {
                 this.include_usage = on;
                 cx.notify();
-            }));
+            }),
+        );
         vec![row.into_any_element(), xs().py(px(4.)).pl(px(32.)).text_color(look(cx).text_secondary).child(usage).into_any_element()]
     }
 
@@ -305,20 +306,19 @@ impl Projects {
             let keys = if on { usual.clone() } else { HashSet::new() };
             this.select(keys, !on, cx);
         }));
-        let words = div()
-            .flex_1()
-            .min_w_0()
-            .child(text(div(), 500, 14., 20.).child(import_label(count)))
-            .child(xs().text_color(look.text_secondary).child(format!("From your {label} history")));
+        let words = div().flex_1().min_w_0().child(text(div(), 500, 14., 20.).child(import_label(count))).child(xs().text_color(look.text_secondary).child(format!("From your {label} history")));
         let reviewing = self.reviewing;
-        let review = Button::new("review").variant(Variant::Ghost).size_of(Size::Sm).finish(move |button| button.aria_expanded(reviewing)).label(if reviewing { "Hide".into() } else { format!("Review all {all}") }).child(turned("chevron-down", 14., reviewing, 0.5));
+        let review = Button::new("review")
+            .variant(Variant::Ghost)
+            .size_of(Size::Sm)
+            .finish(move |button| button.aria_expanded(reviewing))
+            .label(if reviewing { "Hide".into() } else { format!("Review all {all}") })
+            .child(turned("chevron-down", 14., reviewing, 0.5));
         let review = review.on_click(cx.listener(|this, _, _, cx| {
             this.reviewing = !this.reviewing;
             cx.notify();
         }));
-        let mut rows = vec![
-            div().flex().min_h(px(40.)).items_center().gap(px(12.)).py(px(4.)).child(row_icon(cx).child(master)).child(words).child(review).into_any_element(),
-        ];
+        let mut rows = vec![div().flex().min_h(px(40.)).items_center().gap(px(12.)).py(px(4.)).child(row_icon(cx).child(master)).child(words).child(review).into_any_element()];
         if reviewing {
             rows.push(self.review(&picks, window, cx));
         }

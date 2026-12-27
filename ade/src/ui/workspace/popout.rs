@@ -161,9 +161,13 @@ impl PopOut {
         keys::skip(window, others, cx);
         // Nobody else is told of a window that is gone.
         cx.on_release(|pop, cx| {
-            let tab = pop.tab.clone();
-            drafts::flush(cx).detach();
-            let _ = pop.main.update(cx, |workspace, cx| workspace.returned(tab, cx));
+            let (tab, main, saved) = (pop.tab.clone(), pop.main.clone(), drafts::flush(cx));
+            // The view that takes the tab over reads the draft again: it has to be the last one.
+            cx.spawn(async move |cx| {
+                let _ = saved.await;
+                let _ = main.update(cx, |workspace, cx| workspace.returned(tab, cx));
+            })
+            .detach();
         })
         .detach();
         let view = (!matches!(tab, Tab::Browser { .. })).then(|| tabs::open(&tab, session.as_deref(), window, cx)).flatten();
@@ -336,7 +340,7 @@ impl PopOut {
             let pressed = look(cx).foreground.opacity(0.09);
             let choices = [Tab::Diff, Tab::Files, Tab::Overview].map(|tab| {
                 let of = tab.clone();
-                Button::new(SharedString::from(tab_key(&tab)))
+                Button::new(SharedString::from(format!("choice-{}", tab_key(&tab))))
                     .size_of(Size::Sm)
                     .variant(Variant::Ghost)
                     .rounded(radius::CONTROL)
@@ -377,6 +381,6 @@ impl Render for PopOut {
         let narrow = window.viewport_size().width < px(640.);
         let toasts = crate::ui::kit::toast_stack::stack(window, cx);
         let flight = desktop::hotkey::flight(window, cx);
-        desktop::listens(crate::ui::root(cx).id("pop-out").data("pop-out", serde_json::to_string(&self.tab).unwrap_or_default()), window, cx).relative().flex().flex_col().child(self.header(name, session.is_some() && self.conversation(), cx)).children(problem).child(div().flex_1().min_h_0().bg(raised).child(self.body(narrow, cx))).child(toasts).children(flight)
+        desktop::listens(crate::ui::root(cx).id("pop-out").data("pop-out", serde_json::to_string(&self.tab).unwrap_or_default()).data("session", self.session.clone().unwrap_or_default()), window, cx).relative().flex().flex_col().child(self.header(name, session.is_some() && self.conversation(), cx)).children(problem).child(div().flex_1().min_h_0().bg(raised).child(self.body(narrow, cx))).child(toasts).children(flight)
     }
 }

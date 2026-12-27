@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use ade_host::tool_settings::RoutingEdit;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Focusable as _, SharedString, Task, Window, deferred, div, px};
+use gpui_kit::{AnyElement, App, Focusable as _, Pixels, SharedString, Task, Window, deferred, div, px};
 use serde_json::Value;
 
 use super::parts::{failed, keys};
@@ -16,9 +16,12 @@ use crate::ui::kit::input::Input;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::switch::Switch;
 use crate::ui::settings::forms::{Confirm, Draft, confirm};
-use crate::ui::settings::layout::{Group, Row, Section, follow};
+use crate::ui::settings::layout::{Combo, Group, Row, Section, follow};
 use crate::ui::settings::limits::{self, routing, saving};
 use crate::ui::settings::{behavior, policy};
+
+/// How wide a field of a row is, as wide as a browser draws one of 20 letters.
+const FIELD: Pixels = px(182.);
 
 const PART: &str = "agent-defaults";
 const LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -61,7 +64,7 @@ impl Page<'_> {
     fn choice(&self, title: &'static str, about: impl Into<SharedString>, now: &str, choices: &[&'static str], available: &[String], disabled: bool, choose: impl Fn(&str, &mut Window, &mut App) + 'static) -> AnyElement {
         let options = choices.iter().map(|choice| Choice::new(*choice, *choice).disabled(!available.is_empty() && !available.iter().any(|known| known == choice)));
         let select = Select::new("select", title, now.to_string()).options(options).disabled(self.disabled || disabled).on_change(move |value, window, cx| choose(value, window, cx));
-        Row::new(title).description(about).control(select).into_any_element()
+        Row::new(title).description(about).control(Combo(select)).into_any_element()
     }
 
     /// A model by its id, with the known ones that match offered under the field.
@@ -82,7 +85,7 @@ impl Page<'_> {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(div().relative().min_w_0().flex_1().child(input).children(offers))
+                .child(div().relative().min_w_0().w(FIELD).child(input).children(offers))
                 .child(Button::new("save").variant(Variant::Secondary).size_of(Size::Sm).label("Save").name(format!("Save {title}")).disabled(!able).on_click(move |_, _, cx| submit(&typed, cx)))
         });
         Row::new(title).description(if pinned.is_empty() { about } else { "Pinned by default_model in your CLI settings." }).child(control).into_any_element()
@@ -162,7 +165,7 @@ impl Page<'_> {
             let kept = save(RoutingEdit::Rule { group: now.clone(), rule: typed.trim().into(), remove: false }, cx);
             emptied(kept, &held, window, cx);
         });
-        let form = div().flex().flex_wrap().items_center().gap(px(8.)).child(choose).child(Input::new(&input, "Tool rule").disabled(disabled).min_w(px(144.)).flex_1()).child(add);
+        let form = div().flex().flex_wrap().items_center().gap(px(8.)).child(choose).child(Input::new(&input, "Tool rule").disabled(disabled).w(FIELD)).child(add);
         let hidden = (self.data["hidden_rules"] == true).then(|| text(div(), 400, 14., 20.).child("Some rules contain private values. Edit those in the CLI settings file."));
         let about = "Deny takes priority in every mode. Ask overrides saved approvals in ask and auto modes. Allow never covers combined shell commands, substitutions or redirects.";
         Row::new("Permission rules").description(about).child(div().flex().flex_col().gap(px(8.)).children(known).children(hidden).child(form)).into_any_element()
@@ -182,7 +185,7 @@ impl Page<'_> {
         let options = ISOLATIONS.map(|(value, label)| Choice::new(value, tr(label, cx)).disabled(!supported && value != "off"));
         let select = Select::new("select", title.clone(), mode.clone()).options(options).disabled(disabled || (!supported && !on));
         let select = select.on_change(|mode, _, cx| save(RoutingEdit::Sandbox { mode: Some(mode.to_string()), network: None }, cx).detach());
-        let mut rows = vec![Row::new(title).description(tr(about, cx)).control(select).into_any_element()];
+        let mut rows = vec![Row::new(title).description(tr(about, cx)).control(Combo(select)).into_any_element()];
         let title = tr("Network in the sandbox", cx);
         let switch = Switch::new("switch", own["network"] == true).name(title.clone()).disabled(disabled || !on);
         let switch = switch.on_change(|network, _, cx| save(RoutingEdit::Sandbox { mode: None, network: Some(network) }, cx).detach());
@@ -213,7 +216,7 @@ impl Page<'_> {
             emptied(kept, &held, window, cx);
         });
         Draft::on_submit(&draft, able.then(|| add.clone()), cx);
-        let input = Input::new(&draft.read(cx).input.clone(), tr("Folder the sandbox may write", cx)).disabled(disabled).min_w(px(144.)).flex_1();
+        let input = Input::new(&draft.read(cx).input.clone(), tr("Folder the sandbox may write", cx)).disabled(disabled).w(FIELD);
         let button = Button::new("add folder").variant(Variant::Secondary).size_of(Size::Sm).label(tr("Add folder", cx)).disabled(!able).on_click(move |_, window, cx| add(Draft::text(&draft, cx), window, cx));
         let form = div().flex().items_center().gap(px(8.)).child(input).child(button);
         Row::new(tr("Other folders the sandbox may write", cx))

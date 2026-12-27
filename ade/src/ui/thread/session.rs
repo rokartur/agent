@@ -210,6 +210,8 @@ pub struct Thread {
     /// The offer to go on elsewhere, and other computers that ask to be let in: they hear the host all the time.
     proposal: Entity<MoveProposal>,
     requests: Entity<LinkRequests>,
+    /// What the plugins of the session's agent say, for as long as the thread is attached.
+    plugins: Entity<super::plugins::Plugins>,
     handoff: Option<(bool, Entity<Handoff>)>,
     clones: Held<Vec<CloneSnapshot>>,
     offline_folded: bool,
@@ -273,8 +275,10 @@ impl Thread {
         let view = ipc::new_id();
         let turn = Turn::of(&conversation.read(cx).shown);
         let ended = conversation.read(cx).shown.ended;
+        let plugins = super::plugins::Plugins::of(&session, cx);
         let mut thread = Thread {
             id: session,
+            plugins,
             lane,
             view,
             info: None,
@@ -559,6 +563,8 @@ impl Thread {
             panel: self.panel(cx),
         };
         self.ground.update(cx, |ground, cx| ground.set(state, cx));
+        let fed = facts.served && self.left.is_none() && !blocked && !self.private() && self.info.as_ref().is_some_and(|info| info.remote_host.is_none());
+        self.plugins.update(cx, |plugins, cx| plugins.feed(fed, cx));
         self.now.update(cx, |now, cx| now.set_connected(connected, cx));
         let reasons = self.reasons(cx);
         let free = |reason: fn(&BranchOptions) -> &String| reasons.as_ref().is_none_or(|reasons| reason(reasons).is_empty());
@@ -1230,6 +1236,7 @@ impl Thread {
         let project = crate::ui::kit::tooltip::tip(project, info.folder.clone().into());
         div()
             .id("welcome")
+            .data("class", "welcome")
             .flex()
             .flex_col()
             .items_center()
@@ -1237,7 +1244,7 @@ impl Thread {
             .mx_auto()
             .mb(px(18.))
             .w(width)
-            .child(text(div(), 400, 30., 36.).id("question").role(Role::Heading).w_full().text_center().child("What should we work on?"))
+            .child(text(div(), 400, 30., 36.).id("question").role(Role::Heading).aria_level(1).w_full().text_center().child("What should we work on?"))
             .child(project)
             .into_any_element()
     }
@@ -1335,6 +1342,12 @@ impl Thread {
         }
         self.problem = SharedString::default();
         let (path, cancels) = (clone.path.clone(), clone.cancels);
+        if discard {
+            // Without the clone nothing holds the messages that wait, and they must not go to an empty checkout.
+            let others = self.sessions.data(cx).into_iter().flat_map(|list| list.iter()).filter(|session| session.project == path).map(|session| session.id.clone());
+            let held: Vec<String> = others.chain([self.id.clone()]).collect();
+            held.iter().for_each(|id| crate::ui::composer::pause_queue(id, cx));
+        }
         let changed = host::call(
             move |app| async move {
                 use ade_host::project_sources::{project_clone_cancel, project_clone_discard, project_clone_retry};
@@ -1547,6 +1560,11 @@ impl Render for Thread {
         let served = self.served();
 
         let mut top: Vec<AnyElement> = self.head.iter().map(|head| slot(head.clone().into_any_element()).into_any_element()).collect();
+        if !self.lane {
+            // The page's heading, for a screen reader alone.
+            let title = session.as_ref().map(|session| session.title.clone()).filter(|title| !title.is_empty()).unwrap_or_else(|| "Agent".into());
+            top.push(div().id("name").role(Role::Heading).aria_level(1).aria_label(title).absolute().size(px(1.)).into_any_element());
+        }
         top.push(live_region("said", self.said.ended * 8 + self.said.status as usize, self.said.text.into()).into_any_element());
         top.push(live_region("turn-detail", self.spoken.0, self.spoken.1.clone()).into_any_element());
         top.extend(self.setup(window, cx));
@@ -1613,7 +1631,7 @@ impl Render for Thread {
         }
         let backdrop = blank.then(|| backdrop::behind(column, inset, window, cx)).flatten();
         let ends = (tall - px(340.)).clamp(px(0.), px(100.));
-        let body = div().data("empty", blank).relative().size_full().pr(inset).flex().flex_col().when(blank, |body| body.justify_center().pb(ends)).children(backdrop).children(top).child(transcript).children(under);
+        let body = div().data("class", "chat-body").data("empty", blank).relative().size_full().pr(inset).flex().flex_col().when(blank, |body| body.justify_center().pb(ends)).children(backdrop).children(top).child(transcript).children(under);
         ground.child(self.measure(cx)).child(elements::hook(body, Hook::Chat, cx)).children(self.composer.as_ref().map(|_| crate::ui::composer::parts::drop_zone(&self.id, cx)))
     }
 }

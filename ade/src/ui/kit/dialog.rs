@@ -14,9 +14,7 @@ use std::rc::Rc;
 
 use gpui_kit::base::{self, Root, RootPlugin};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window, canvas, div, px, transparent_black,
-};
+use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window, canvas, div, px, transparent_black};
 
 pub use super::markdown::prose;
 pub use super::overlay::Initial;
@@ -62,6 +60,16 @@ impl Dialog {
             closed: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// A dialog whose content `view` builds, drawn again whenever the view changes: the engine redraws for what a frame
+    /// read, and an update alone is no read.
+    pub fn of<V: 'static, E: IntoElement>(view: &Entity<V>, content: impl Fn(&mut V, &Handle, &mut Window, &mut Context<V>) -> E + 'static) -> Dialog {
+        let view = view.clone();
+        Dialog::new(move |dialog, window, cx| {
+            let _ = view.read(cx);
+            view.update(cx, |view, cx| content(view, dialog, window, cx).into_any_element())
+        })
     }
 
     /// A decision to make: a press beside it does not close it, `AlertDialog`.
@@ -332,7 +340,18 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
         layer = layer.accessibility_label(name);
     }
     layer
-        .backdrop(div().id("backdrop").when(!shown.layer.is_some(), |backdrop| backdrop.data("closing", "")).absolute().inset_0().occlude().bg(ground).backdrop_blur(px(7.), 1.).opacity(dim).on_click(move |_, window, cx| beside.ask(Reason::Outside, window, cx)))
+        .backdrop(
+            div()
+                .id("backdrop")
+                .when(!shown.layer.is_some(), |backdrop| backdrop.data("closing", ""))
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(ground)
+                .backdrop_blur(px(7.), 1.)
+                .opacity(dim)
+                .on_click(move |_, window, cx| beside.ask(Reason::Outside, window, cx)),
+        )
         .popup(panel.child(Inside { content: shown.dialog.content.clone(), handle }))
         .child(marks.absolute().size_0())
 }
@@ -397,11 +416,7 @@ impl RenderOnce for Header {
             .border_color(look.border)
             .p(px(16.))
             .child(
-                div()
-                    .min_w_0()
-                    .children(self.title.map(title))
-                    .children(self.description.map(|line| div().mt(px(4.)).child(prose(line, 14., 20., look.text_muted).pretty())))
-                    .children(self.children),
+                div().min_w_0().children(self.title.map(title)).children(self.description.map(|line| div().mt(px(4.)).child(prose(line, 14., 20., look.text_muted).pretty()))).children(self.children),
             )
             .child(Dismiss(self.dialog))
     }
@@ -430,7 +445,7 @@ impl RenderOnce for Dismiss {
         // The margin stands it in the middle of the title's first line.
         base::Button::new("dismiss")
             .track_focus(&focus)
-            .accessibility_label(crate::i18n::tr("Close", cx))
+            .accessibility_label("Close dialog")
             .relative()
             .flex()
             .flex_none()

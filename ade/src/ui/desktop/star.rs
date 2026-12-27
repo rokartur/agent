@@ -138,7 +138,8 @@ impl Ask for Real {
             loop {
                 let left = cx.update(|cx| {
                     let since = cx.global::<Star>().touched.map_or(IDLE, |at| cx.background_executor().now() - at);
-                    let active = window.update(cx, |_, window, _| window.is_window_active()).unwrap_or(false);
+                    // One that a test drives never is in front.
+                    let active = window.update(cx, |_, window, _| window.is_window_active() || window.is_inspected()).unwrap_or(false);
                     // A window out of focus is looked at again a full wait later.
                     if active { IDLE.saturating_sub(since) } else { IDLE }
                 });

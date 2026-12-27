@@ -64,8 +64,8 @@ pub fn paste(session: &str, pasted: &str, insert: impl Fn(&str, &mut Window, &mu
         confirm: false,
         dialog: None,
     });
-    let (shown, asked) = (this.clone(), this.clone());
-    let dialog = Dialog::new(move |dialog, window, cx| shown.update(cx, |this, cx| this.draw(dialog, window, cx).into_any_element()))
+    let asked = this.clone();
+    let dialog = Dialog::of(&this, |this, dialog, window, cx| this.draw(dialog, window, cx).into_any_element())
         .name(tr("Secure pasted keys", cx))
         .on_ask(move |_, _, cx| !asked.read(cx).busy)
         .open(window, cx);

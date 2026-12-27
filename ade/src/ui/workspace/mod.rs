@@ -108,6 +108,8 @@ pub struct Workspace {
     was_sheet: bool,
     /// Gets the keyboard once it is drawn.
     keyboard: Option<String>,
+    /// The conversation the chat was sent to, whose field gets the keyboard once the list has it.
+    awaited: Option<String>,
     sidebar: Entity<sidebar::Sidebar>,
     desktop: Entity<desktop::Desktop>,
     pub quit: Entity<Quit>,
@@ -258,6 +260,7 @@ impl Workspace {
             threads: recent::Recent::default(),
             was_sheet: false,
             keyboard: None,
+            awaited: None,
             sidebar: cx.new(|cx| sidebar::Sidebar::new(window, cx)),
             desktop,
             quit,
@@ -514,6 +517,10 @@ impl Workspace {
                 window.defer(cx, move |window, cx| chip.focus(window, cx));
             }
         }
+        if self.awaited.is_some() && self.keyboard.as_deref() == Some("chat") && self.awaited != self.chat_id() {
+            return;
+        }
+        self.awaited = None;
         let Some(key) = self.keyboard.take() else { return };
         // Whoever covers the panes keeps it.
         if self.page.is_some() || self.panes.is_none() {
@@ -645,10 +652,10 @@ impl Workspace {
             file: self.file.clone(),
         };
         if *self.shown.read(cx) != next {
-            self.shown.update(cx, |shown, cx| {
-                *shown = next;
-                cx.notify();
-            });
+            // A window that draws keeps what is notified from those who observe it: they hear it after the frame.
+            self.shown.update(cx, |shown, _| *shown = next);
+            let shown = self.shown.clone();
+            cx.defer(move |cx| shown.update(cx, |_, cx| cx.notify()));
         }
         self.tell_keys(window, cx);
         let reader = self.tabs.get("chat").and_then(|open| open.status.as_ref()).and_then(|status| status.read(cx).reader.clone()).filter(|_| prefs::get(cx).screen_reader_window_title);
@@ -679,6 +686,7 @@ impl Workspace {
 
     fn visit(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
         self.show_panes(window, cx);
+        self.awaited = None;
         self.visits.visit(Some(id));
     }
 
@@ -723,7 +731,7 @@ impl Workspace {
         self.visit(id.clone(), window, cx);
         self.edit(|panes| panes.remove(&format!("lane:{id}")), cx);
         self.uncover_chat(window, cx);
-        self.keyboard = Some("chat".into());
+        (self.keyboard, self.awaited) = (Some("chat".into()), Some(id));
     }
 
     fn show_lane(&mut self, id: String, replace: Option<String>, window: &Window, cx: &mut Context<Self>) {
@@ -1047,7 +1055,8 @@ impl Workspace {
                 {
                     forge::starts_anew(session, cx);
                 }
-                if panes::tab_session(&tab).is_some() {
+                // The palette goes back to the composer so, and a link to what it opened.
+                if tab == Tab::Chat || panes::tab_session(&tab).is_some() {
                     self.keyboard = Some(tab_key(&tab));
                 }
                 self.edit(|panes| panes.show(tab), cx);
@@ -1272,7 +1281,7 @@ impl Render for Workspace {
         self.offer_scripts(window, cx);
         self.give_keyboard(window, cx);
         let (compact, shown) = (Self::compact(window), self.sidebar_shown(window));
-        let root = super::root(cx).id("workspace").role(gpui_kit::Role::Main).data("class", "workspace").data("compact", compact).data("sidebar", shown).relative().flex().overflow_hidden().on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
+        let root = super::root(cx).id("workspace").role(gpui_kit::Role::Main).data("class", "workspace").data("compact", compact).data("sidebar", shown).data("session-in-front", self.chat_id().unwrap_or_default()).relative().flex().overflow_hidden().on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
         let root = root.capture_any_mouse_down(cx.listener(|workspace, _, window, cx| workspace.remember_focus(window, cx))).capture_key_down(cx.listener(
             |workspace, event: &gpui_kit::KeyDownEvent, window, cx| {
                 workspace.remember_focus(window, cx);

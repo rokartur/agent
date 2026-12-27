@@ -129,7 +129,7 @@ impl LayoutEditor {
         div().flex().items_center().gap(px(4.)).py(px(4.)).child(div().flex_1().child(label.clone())).children(style).child(place).child(up).child(down).children(remove)
     }
 
-    fn fields(&self, layout: &Layout, cx: &Context<Self>) -> Div {
+    fn fields(&self, layout: &Layout, cx: &Context<Self>) -> impl IntoElement + use<> {
         let muted = look(cx).text_secondary;
         let lines = (0..LINES.len()).map(|line| {
             let items = (0..layout.lines[line].len()).filter(|at| known(&layout.lines[line][*at])).map(|at| self.item(layout, line, at, cx));
@@ -149,7 +149,7 @@ impl LayoutEditor {
             .disabled(self.busy)
             .label(tr("Reset row layout", cx))
             .on_click(cx.listener(|editor, _, _, cx| editor.save(serde_json::json!({}), cx)));
-        div().flex().flex_col().gap(px(8.)).py(px(8.)).children(lines).child(keep).child(add).child(reset)
+        div().id("fields").data("tag", "fieldset").aria_disabled(self.busy).flex().flex_col().gap(px(8.)).py(px(8.)).children(lines).child(keep).child(add).child(reset)
     }
 }
 
@@ -160,6 +160,7 @@ impl Render for LayoutEditor {
         let focus = window.use_keyed_state("row-layout", cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let ring = focus_visible(&focus, window).then(|| focus_ring(radius::SM, 0., 0., cx));
         let summary = base::Button::new("row-layout")
+            .data("tag", "summary")
             .track_focus(&focus)
             .accessibility_label(tr("Thread row layout", cx))
             .aria_expanded(self.open)
@@ -175,6 +176,6 @@ impl Render for LayoutEditor {
             .child(tr("Thread row layout", cx))
             .children(ring);
         let error = self.error.clone().map(|error| div().id("row-layout-error").role(Role::Alert).child(error));
-        text(div(), 400, 14., 20.).text_color(look(cx).foreground).child(summary).when(self.open, |editor| editor.child(self.fields(&layout, cx))).children(error)
+        text(div(), 400, 14., 20.).id("sidebar-row-layout").data("tag", "details").text_color(look(cx).foreground).child(summary).when(self.open, |editor| editor.child(self.fields(&layout, cx))).children(error)
     }
 }

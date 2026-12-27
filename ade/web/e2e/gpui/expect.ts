@@ -57,7 +57,9 @@ const ELEMENT: Record<string, Matcher> = {
     texts(
       nodes,
       wanted,
-      (node, one) => equals(node.text, one, options?.ignoreCase) || equals(node.spaced, one, options?.ignoreCase),
+      (node, one) => equals(node.text, one, options?.ignoreCase) || equals(node.spaced, one, options?.ignoreCase) ||
+        // The lines of an editor were elements of their own, whose text a page joins.
+        equals(node.text.replaceAll("\n", ""), one, options?.ignoreCase),
       true,
     ),
   toContainText: (nodes, wanted: Match | Match[]) => texts(nodes, wanted, containsText, false),
@@ -89,7 +91,12 @@ function matcher(name: string, args: unknown[]): ((nodes: Node[]) => Check) | nu
         ),
       );
     case "toHaveJSProperty":
-      // The one the tests ask for: how wide the pixels of a picture are.
+      // The two the tests ask for: how far a progress bar is, and how wide the pixels of a picture are.
+      if (args[0] === "value")
+        return single((node) => {
+          const now = node.attribute("aria-valuenow");
+          return { pass: now !== null && Math.abs(Number(now) - Number(args[1])) < 1e-6, got: now };
+        });
       if (args[0] !== "naturalWidth") return null;
       return single((node) => {
         const width = node.attribute("natural-width");

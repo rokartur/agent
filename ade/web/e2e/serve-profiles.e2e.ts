@@ -72,24 +72,13 @@ test("PKEY-09: navigate settings, filter, cycle and reorder session providers", 
 
 test("PKEY-10: copy full report, switch date ranges and focus the Stats breakdown", async ({ shared }) => {
   const { page, panel, tab, press } = await openSettings(shared);
-  const copied = await page.evaluateHandle(() => {
-    const texts: string[] = [];
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        writeText: async (value: string) => {
-          texts.push(value);
-        },
-      },
-      configurable: true,
-    });
-    return texts;
-  });
+  const copied = () => page.evaluate(() => navigator.clipboard.readText());
   await press("ArrowLeft");
   await expect(tab("Status")).toHaveAttribute("aria-selected", "true");
   const report = panel.locator("pre");
   await expect(report).toContainText("Session ID:");
   await press("Control+s");
-  await expect.poll(() => copied.evaluate((texts) => texts[0])).toBe(await report.textContent());
+  await expect.poll(copied).toBe(await report.textContent());
   await press("ArrowRight");
   await expect(tab("Config")).toHaveAttribute("aria-selected", "true");
   await press("Tab");
@@ -109,13 +98,11 @@ test("PKEY-10: copy full report, switch date ranges and focus the Stats breakdow
   await expect(panel.getByRole("button", { name: "Models", exact: true })).toHaveAttribute("aria-pressed", "true");
   await press("ArrowLeft");
   await expect(panel.getByRole("button", { name: "Overview" })).toHaveAttribute("aria-pressed", "true");
-  await report.evaluate((node) => {
-    node.style.maxHeight = "32px";
-  });
+  await page.setViewportSize({ width: 1000, height: 260 });
   await press("PageDown");
   await expect.poll(() => report.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
   await press("Control+s");
-  await expect.poll(() => copied.evaluate((texts) => texts[1])).toBe(await report.textContent());
+  await expect.poll(copied).toBe(await report.textContent());
   await press("PageUp");
   await expect.poll(() => report.evaluate((node) => node.scrollTop)).toBe(0);
   await press("ArrowUp");

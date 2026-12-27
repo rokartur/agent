@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, newHome, seedIndex, test, type Launch } from "./app";
 import { EDITOR } from "./editor";
 import { silentWave } from "./document-fixture";
-import { bait, inPreview, painted, previews } from "./native";
+import { bait, inPreview, LOOKING, painted, previews } from "./native";
 import { paintedTheme } from "./theme";
 
 async function open(launch: Launch, prepare: (cwd: string) => void) {
@@ -476,7 +476,7 @@ test("the explorer stays readable in both system themes after a live switch", as
         }
       return most;
     };
-    await expect.poll(contrast, { message: scheme }).toBeGreaterThanOrEqual(4.5);
+    await expect.poll(contrast, { ...LOOKING, message: scheme }).toBeGreaterThanOrEqual(4.5);
   }
   expect(await app.quit()).toBe(0);
 });

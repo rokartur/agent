@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Subscriptio
 
 use super::data;
 use super::model::{Offer, git_offers, git_summary, is_web};
-use super::parts::{Confirmed, area, boxed, confirm_bar, input, labelled_check, pick, plain, sm, xs};
+use super::parts::{Confirmed, area, beside, boxed, confirm_bar, input, labelled_check, pick, plain, sm, xs};
 use crate::host;
 use crate::i18n::tr;
 use crate::look::look;
@@ -338,8 +338,8 @@ impl GitActions {
             .flex_col()
             .gap(px(8.))
             .child(ScrollArea::plain("files", ScrollbarAxis::Vertical).name(tr("Files to commit", cx)).max_h(px(160.)).child(div().flex().flex_col().children(files)))
-            .when(branched, |form| form.child(Input::new(&self.branch, tr("New branch", cx)).disabled(locked)))
-            .child(Textarea::new(&self.message, tr("Commit message", cx)).disabled(locked))
+            .when(branched, |form| form.child(Input::new(&self.branch, tr("New branch", cx)).labelled().disabled(locked)))
+            .child(Textarea::new(&self.message, tr("Commit message", cx)).labelled().disabled(locked))
             .child(
                 div()
                     .flex()
@@ -361,7 +361,7 @@ impl GitActions {
             .aria_label(tr("Create branch", cx))
             .flex()
             .gap(px(8.))
-            .child(div().flex_1().min_w_0().child(Input::new(&self.branch, tr("New branch", cx)).disabled(locked)))
+            .child(beside(Input::new(&self.branch, tr("New branch", cx)).disabled(locked)))
             .child(Button::new("create").variant(Variant::Secondary).label(tr("Create branch", cx)).disabled(off).on_click(create))
             .into_any_element()
     }
@@ -394,8 +394,8 @@ impl GitActions {
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(host)
-            .child(div().flex_1().min_w_0().child(Input::new(&self.name, tr("Repository name", cx))))
+            .child(host.text_size(px(14.)))
+            .child(beside(Input::new(&self.name, tr("Repository name", cx))))
             .child(private)
             .child(Button::new("publish-now").variant(Variant::Secondary).label(tr("Publish", cx)).disabled(off).on_click(publish))
             .when(provider.is_none(), |form| {
@@ -419,8 +419,8 @@ impl GitActions {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(Input::new(&self.title, tr("Pull request title", cx)).disabled(locked))
-            .child(Textarea::new(&self.body, tr("Pull request description", cx)).disabled(locked))
+            .child(Input::new(&self.title, tr("Pull request title", cx)).labelled().disabled(locked))
+            .child(Textarea::new(&self.body, tr("Pull request description", cx)).labelled().disabled(locked))
             .child(
                 div()
                     .flex()

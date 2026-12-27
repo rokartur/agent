@@ -18,10 +18,10 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::component::input::{InputEvent, TextareaState};
+use gpui_kit::component::input::{self, InputEvent, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, ListAlignment, ListOffset, ListState, Pixels, ScrollHandle, SharedString, Subscription, Task,
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, KeyDownEvent, ListAlignment, ListOffset, ListState, Pixels, ScrollHandle, SharedString, Subscription, Task,
     WeakEntity, Window, px,
 };
 
@@ -46,6 +46,13 @@ const CHUNK: usize = 80;
 const UNDO: Duration = Duration::from_secs(6);
 
 pub type Picks = fn(&File) -> bool;
+
+const CONTEXT: &str = "DiffReview";
+
+/// The window's own copy cuts the blanks at the ends, which are part of a line of source: here the key is the review's.
+pub fn install(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new(if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" }, input::Copy, Some(CONTEXT))]);
+}
 
 pub struct Options {
     /// Comments only: nothing is accepted or rejected.
@@ -732,8 +739,13 @@ impl DiffReview {
             self.list.remeasure();
             self.list.set_item_heights(0, self.items.iter().map(|item| self.about(item, cx)).collect::<Vec<_>>());
         }
-        if let Some(goal) = self.goal.take() {
-            self.reach(goal, cx);
+        // The place depends on the room there is, which the first layout finds.
+        if self.list.viewport_bounds().size.height > px(0.) {
+            if let Some(goal) = self.goal.take() {
+                self.reach(goal, cx);
+            }
+        } else if self.goal.is_some() && !self.files.is_empty() {
+            window.request_animation_frame();
         }
     }
 

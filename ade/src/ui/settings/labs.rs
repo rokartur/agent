@@ -23,6 +23,9 @@ use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::switch::Switch;
 use crate::{host, prefs};
 
+/// What stands above the rows that wait behind the warning.
+pub(super) const ABOVE: [&str; 2] = ["workflows", "agent-rtk"];
+
 pub(super) fn rows(place: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let workflows = others::workflow_labs(place, window, cx);
     let workflows = Section::new(tr("Workflows", cx)).id("workflows").child(Group::new().child(block().child(workflows)));
