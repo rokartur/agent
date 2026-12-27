@@ -396,7 +396,11 @@ impl Workspace {
         let list = self.sessions.data(cx).cloned();
         let known = list.is_some() || self.sessions.error(cx).is_some();
         if let Some(list) = list {
-            self.list = list;
+            if !Rc::ptr_eq(&self.list, &list) {
+                self.list = list;
+                let now = self.chat_id();
+                self.threads.note(&self.list, now.as_deref());
+            }
             self.visits.start(&self.list, cx);
             self.visits.remember(&self.list, cx);
         }
