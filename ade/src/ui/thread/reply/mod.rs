@@ -25,7 +25,7 @@ use gpui_kit::{AnyView, App, Context, Entity, FocusHandle, KeyDownEvent, Render,
 pub(super) use self::parts::{GROUPS, NextGroup, PreviousGroup, bind_groups, scroll};
 pub use self::parts::{Close, Desk, Run, Wait};
 pub use self::plugin_setting::field as plugin_field;
-use super::slots;
+use super::plugins::{Plugins, account_labels};
 use crate::ui::kit::dialog::{self, Dialog, Handle, Header};
 use crate::ui::kit::overlay::{Initial, Reason};
 
@@ -160,6 +160,10 @@ pub struct Replies {
     /// Stays while the dialog fades.
     shown: Option<Shown>,
     open: Option<Handle>,
+    /// Which dialog is open: one that fades tells nothing about the next.
+    turn: usize,
+    /// How the last command goes, as the page of accounts reads it.
+    ran: Entity<Ran>,
     _heard: Subscription,
 }
 
@@ -169,12 +173,16 @@ impl Replies {
     pub fn new(session: impl Into<SharedString>, run: Run, close: Close, cx: &mut Context<Replies>) -> Replies {
         let wait = cx.new(|_| Wait::default());
         let heard = cx.observe(&wait, |_, _, cx| cx.notify());
-        Replies { desk: Desk { session: session.into(), wait, run, close }, shown: None, open: None, _heard: heard }
+        Replies { desk: Desk { session: session.into(), wait, run, close }, shown: None, open: None, turn: 0, ran: cx.new(|_| Ran::default()), _heard: heard }
     }
 
     /// Whether a command of the dialog runs, and what went wrong with the last one.
     pub fn wait(&mut self, pending: bool, error: impl Into<SharedString>, cx: &mut Context<Replies>) {
         let error = error.into();
+        self.ran.update(cx, |ran, cx| {
+            (ran.pending, ran.error) = (pending, error.clone());
+            cx.notify();
+        });
         self.desk.wait.update(cx, |wait, cx| {
             if wait.pending != pending || wait.error != error {
                 *wait = Wait { pending, error };
@@ -199,13 +207,20 @@ impl Replies {
             return;
         }
         // Two answers have a dialog of their own, by the areas that own their pages.
-        let own = match key.0 {
-            Kind::Workflows => slots::workflows(&self.desk, &panel, window, cx),
-            Kind::Accounts => slots::accounts(&self.desk, &panel, window, cx),
-            _ => None,
-        };
-        if let Some(own) = own {
+        if matches!(key.0, Kind::Workflows | Kind::Accounts) {
             self.shut(window, cx);
+            let closed = self.closed(cx);
+            let session = self.desk.session.to_string();
+            let own = if key.0 == Kind::Workflows {
+                session_workflows::open(session, (*panel.reply).clone(), closed, window, cx)
+            } else {
+                let plugins = Plugins::of(&session, cx);
+                let accounts = nature::accounts(&panel.reply).into_iter().map(|(command, provider, name)| (command, account_labels(plugins.read(cx).list(cx), &provider, &name).join(" · ")));
+                let labels = Rc::new(accounts.collect());
+                let desk = self.desk.clone();
+                let run = Rc::new(move |command: &str, window: &mut Window, cx: &mut App| desk.run(command, window, cx));
+                SessionAccounts { session, reply: panel.reply, labels, ran: self.ran.clone(), run }.open(closed, window, cx)
+            };
             (self.open, self.shown) = (Some(own), None);
             return;
         }
@@ -262,8 +277,21 @@ impl Replies {
         }
     }
 
+    /// What the next dialog says when it has closed: the message field hears it, unless it closed the dialog itself.
+    fn closed(&mut self, cx: &mut Context<Replies>) -> impl Fn(&mut Window, &mut App) + 'static {
+        self.turn += 1;
+        let (me, turn) = (cx.weak_entity(), self.turn);
+        move |window, cx| {
+            let _ = me.update(cx, |this, cx| {
+                if this.turn == turn && this.open.take().is_some() {
+                    this.desk.close(window, cx);
+                }
+            });
+        }
+    }
+
     fn open(&mut self, first: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Replies>) {
-        let (me, asked, closed) = (cx.entity(), cx.weak_entity(), cx.weak_entity());
+        let (me, asked, closed) = (cx.entity(), cx.weak_entity(), self.closed(cx));
         let name = self.shown.as_ref().map(|shown| (shown.head)(cx).0).unwrap_or_default();
         let handle = Dialog::new(move |_, _, _| me.clone())
             .name(name)
@@ -274,14 +302,7 @@ impl Replies {
                 let ask = asked.upgrade().and_then(|this| this.read(cx).shown.as_ref().map(|shown| shown.ask.clone()));
                 ask.is_none_or(|ask| ask(reason, window, cx))
             })
-            .on_close(move |window, cx| {
-                let _ = closed.update(cx, |this, cx| {
-                    // Not when the message field closed it itself.
-                    if this.open.take().is_some() {
-                        this.desk.close(window, cx);
-                    }
-                });
-            })
+            .on_close(closed)
             .open(window, cx);
         self.open = Some(handle);
     }

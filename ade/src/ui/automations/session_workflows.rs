@@ -26,8 +26,8 @@ use crate::ui::projects::raw::{alert, heading, mono, note, small, small_button};
 const EVERY: Duration = Duration::from_millis(1_200);
 const SHOW: &str = "/tasks show agent ";
 
-/// Shows what the session answered to `/workflows`.
-pub fn open(session: String, initial: SessionReply, window: &mut Window, cx: &mut App) -> Handle {
+/// Shows what the session answered to `/workflows`; `closed` hears that the user closed it.
+pub fn open(session: String, initial: SessionReply, closed: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> Handle {
     let panel = cx.new(|cx| SessionWorkflows::new(session, initial, window, cx));
     let first = match panel.read(cx).snapshot.workflows.as_ref().and_then(|runs| runs.first()) {
         Some(run) => panel.read(cx).places[&Place::Run(run.id.clone())].clone(),
@@ -40,6 +40,7 @@ pub fn open(session: String, initial: SessionReply, window: &mut Window, cx: &mu
         .max_w(relative(0.94))
         .initial_focus(Initial::This(first))
         .on_ask(move |reason, window, cx| !matches!(reason, Reason::Escape) || !asked.update(cx, |panel, cx| panel.step_out(window, cx)))
+        .on_close(closed)
         .open(window, cx);
     panel.update(cx, |panel, _| panel.handle = Some(handle.clone()));
     handle
