@@ -133,6 +133,9 @@ struct SessionWorkflows {
     places: HashMap<Place, FocusHandle>,
     list: FocusHandle,
     scroll: ScrollHandle,
+    /// The place that has the focus itself, and whether it came there since the last frame and is to be brought into view.
+    at: Option<Place>,
+    arrived: bool,
     /// The run whose "Save" asks where to.
     saving: Option<String>,
     /// Its two answers.
@@ -168,6 +171,8 @@ impl SessionWorkflows {
             places: HashMap::new(),
             list: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            at: None,
+            arrived: false,
             saving: None,
             destinations: [cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true)],
             details: None,
@@ -455,7 +460,7 @@ impl SessionWorkflows {
         let Some(focus) = self.places.get(&place) else { return element };
         let corners = if matches!(place, Place::Run(_)) { radius::LG } else { radius::MD };
         let ring = focus_visible(focus, window).then(|| focus_ring(corners, 0., 0., cx));
-        let brought = focus.is_focused(window).then(|| reveal(&self.scroll));
+        let brought = (self.arrived && self.at.as_ref() == Some(&place)).then(|| reveal(&self.scroll));
         element.relative().role(Role::Group).aria_label(name).track_focus(focus).children(brought).children(ring)
     }
 
@@ -551,6 +556,9 @@ impl Focusable for SessionWorkflows {
 impl Render for SessionWorkflows {
     fn render(&mut self, window: &mut Window, cx: &mut Context<SessionWorkflows>) -> impl IntoElement {
         self.selection = self.focused(window, cx).or(self.selection.take());
+        let at = self.places.iter().find(|(_, focus)| focus.is_focused(window)).map(|(place, _)| place.clone());
+        self.arrived = at != self.at;
+        self.at = at;
         let content = match &self.details {
             Some(details) => {
                 let words = mono(text(div(), 400, 12., 20.), cx).whitespace_normal().child(details.clone());
