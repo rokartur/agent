@@ -16,7 +16,10 @@ use ade_host::shell::{Channel, task};
 use gpui_kit::driver::Session;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PinchEvent, PlatformInput, TouchPhase, Window, point, px};
+use gpui_kit::{
+    AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PinchEvent,
+    PlatformInput, TouchPhase, Window, point, px,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
