@@ -53,12 +53,10 @@ impl BotsPage {
         let _clock = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(30)).await;
-                let drawn = this.update(cx, |page: &mut BotsPage, cx| {
-                    match &page.page {
-                        Some(Shown::Bot(page)) => App::notify(cx, page.entity_id()),
-                        Some(Shown::Other(page)) => App::notify(cx, page.entity_id()),
-                        None => {}
-                    }
+                let drawn = this.update(cx, |page: &mut BotsPage, cx| match &page.page {
+                    Some(Shown::Bot(page)) => App::notify(cx, page.entity_id()),
+                    Some(Shown::Other(page)) => App::notify(cx, page.entity_id()),
+                    None => {}
                 });
                 if drawn.is_err() {
                     return;
@@ -119,15 +117,7 @@ impl Focusable for BotsPage {
 
 impl Render for BotsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pages = text(div(), 400, 14., 20.)
-            .id("bots-pages")
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key))
-            .relative()
-            .flex()
-            .size_full()
-            .min_w_0()
-            .text_color(look(cx).foreground);
+        let pages = text(div(), 400, 14., 20.).id("bots-pages").track_focus(&self.focus).on_key_down(cx.listener(Self::key)).relative().flex().size_full().min_w_0().text_color(look(cx).foreground);
         if self.bots.data(cx).is_none() {
             let said = match self.bots.error(cx).cloned() {
                 Some(error) => {

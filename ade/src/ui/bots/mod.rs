@@ -103,5 +103,4 @@ pub fn lands_in_project(element: Stateful<Div>, _project: &str, _: &App) -> Stat
 /// Asks which bot takes the session (`GiveSession`).
 pub fn give(_session: String, _title: String, _project: String, _: &mut Window, _: &mut App) {}
 /// The bots on a pull request or an issue, and a way to order work on it (`ForgeBots`); None without bots.
-pub fn on_item(_session: &str, _kind: super::nav::Forge, _number: u64, _title: &str, _: &mut Window, _: &mut App) -> Option<AnyElement> {
-}
+pub fn on_item(_session: &str, _kind: super::nav::Forge, _number: u64, _title: &str, _: &mut Window, _: &mut App) -> Option<AnyElement> {}

@@ -4,18 +4,18 @@
 use std::rc::Rc;
 
 use ade_core::bots::{Bot, BotState, Job, JobState, Link};
-use ade_host::window::SessionInfo;
 use ade_host::bots::{BotChange, View};
 use ade_host::forge::{ForgeRepo, ForgeScope, forge_repo};
+use ade_host::window::SessionInfo;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, SharedString, Subscription, Task, Window, div, px};
 
 use super::figure::Figure;
 use super::model::{asked_about, asked_bot, job_label, job_tone, jobs_on};
+use super::new_job;
 use super::parts::*;
 use super::state::{change, shown};
-use super::new_job;
 use crate::look::{look, text};
 use crate::query::{self, Held};
 use crate::ui::data;
@@ -74,16 +74,20 @@ pub fn session_bot(session: &str, project: &str, window: &mut Window, cx: &mut A
                     let bots = ranked(&view.bots, &project).into_iter().map(|bot| (bot.id.clone(), bot.name.clone()));
                     let (acts, bots_of) = (acts.clone(), view.clone());
                     vec![
-                        Choice::new("give-to", "Give the session to", "").options([("", "Choose a bot")]).options(bots).disabled(busy || view.read_only).on_change(move |to, _, cx| {
-                            if to.is_empty() {
-                                return;
-                            }
-                            let account = bots_of.bots.iter().find(|bot| bot.id == to).map_or("", |bot| &bot.account);
-                            let under = if account.is_empty() { String::new() } else { format!(" It goes on under the account {account}, with its history.") };
-                            let (session, note) = (session.clone(), format!("Its tools and memory come with the next message.{under}"));
-                            acts.update(cx, |acts, cx| acts.change(BotChange::Attach { session, bot: to }, note, cx, |_, _| ()));
-                        })
-                        .into_any_element(),
+                        Choice::new("give-to", "Give the session to", "")
+                            .options([("", "Choose a bot")])
+                            .options(bots)
+                            .disabled(busy || view.read_only)
+                            .on_change(move |to, _, cx| {
+                                if to.is_empty() {
+                                    return;
+                                }
+                                let account = bots_of.bots.iter().find(|bot| bot.id == to).map_or("", |bot| &bot.account);
+                                let under = if account.is_empty() { String::new() } else { format!(" It goes on under the account {account}, with its history.") };
+                                let (session, note) = (session.clone(), format!("Its tools and memory come with the next message.{under}"));
+                                acts.update(cx, |acts, cx| acts.change(BotChange::Attach { session, bot: to }, note, cx, |_, _| ()));
+                            })
+                            .into_any_element(),
                     ]
                 }
             };
@@ -279,10 +283,8 @@ fn answer(view: &View, job: &Job, on_use: &Option<Use>, acts: &Entity<super::sta
         button(id("cancel"), "Cancel", Variant::Ghost).disabled(busy).on_click(acts_on(acts, BotChange::Cancel { job: job.id.clone() }, ""))
     };
     let high = (f32::from(window.viewport_size().height) * 0.4).min(320.);
-    // shortcut: the plain text; `kit::markdown::Markdown` draws it once that control is in.
-    let report = (over && !job.report.trim().is_empty()).then(|| {
-        ScrollArea::plain(id("report"), ScrollbarAxis::Vertical).focusable().name("Its answer").max_h(px(high)).child(SharedString::from(job.report.trim().to_string()))
-    });
+    let report = (over && !job.report.trim().is_empty())
+        .then(|| ScrollArea::plain(id("report"), ScrollbarAxis::Vertical).focusable().name("Its answer").max_h(px(high)).child(markdown(id("answer"), &job.report)));
     card(id("card"), format!("{name}: {}", job.title), cx)
         .child(
             line()
@@ -304,9 +306,7 @@ fn answer(view: &View, job: &Job, on_use: &Option<Use>, acts: &Entity<super::sta
 pub fn give(session: String, title: String, project: String, window: &mut Window, cx: &mut App) {
     let form = cx.new(|cx| Give::new(session, project, window, cx));
     let shown = form.clone();
-    let handle = Dialog::new(move |handle, _, _| div().child(Header::new(handle).title("Give to a bot").description(title.clone())).child(body().child(shown.clone())))
-        .w(px(512.))
-        .open(window, cx);
+    let handle = Dialog::new(move |handle, _, _| div().child(Header::new(handle).title("Give to a bot").description(title.clone())).child(body().child(shown.clone()))).w(px(512.)).open(window, cx);
     form.update(cx, |form, _| form.dialog = Some(handle));
 }
 
@@ -535,9 +535,8 @@ impl Work {
         let (heading, title) = (format!("Give {} to a bot", self.what().to_lowercase()), self.title.clone());
         let form = cx.new(|cx| Order::new(self, window, cx));
         let shown = form.clone();
-        let handle = Dialog::new(move |handle, _, _| div().child(Header::new(handle).title(heading.clone()).description(title.clone())).child(body().child(shown.clone())))
-            .w(px(512.))
-            .open(window, cx);
+        let handle =
+            Dialog::new(move |handle, _, _| div().child(Header::new(handle).title(heading.clone()).description(title.clone())).child(body().child(shown.clone()))).w(px(512.)).open(window, cx);
         form.update(cx, |form, _| form.dialog = Some(handle));
     }
 }

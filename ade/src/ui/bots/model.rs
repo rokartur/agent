@@ -283,9 +283,21 @@ pub enum PanelItem<'a> {
     Faces(Vec<&'a Bot>),
     /// Under the faces, what belongs to the one that is unfolded: a field for an order and its conversations.
     Order(&'a Bot),
-    Talk { bot: &'a Bot, session: &'a BotSession },
-    Talks { bot: &'a Bot, count: usize },
-    Group { key: String, name: String, project: String, collapsed: bool, bots: Vec<&'a Bot> },
+    Talk {
+        bot: &'a Bot,
+        session: &'a BotSession,
+    },
+    Talks {
+        bot: &'a Bot,
+        count: usize,
+    },
+    Group {
+        key: String,
+        name: String,
+        project: String,
+        collapsed: bool,
+        bots: Vec<&'a Bot>,
+    },
     Note(&'static str),
 }
 
@@ -547,8 +559,7 @@ pub enum InboxKind {
 }
 
 impl InboxKind {
-    pub const ALL: [InboxKind; 7] =
-        [InboxKind::Question, InboxKind::Approval, InboxKind::Suggestion, InboxKind::Rule, InboxKind::Error, InboxKind::Result, InboxKind::Message];
+    pub const ALL: [InboxKind; 7] = [InboxKind::Question, InboxKind::Approval, InboxKind::Suggestion, InboxKind::Rule, InboxKind::Error, InboxKind::Result, InboxKind::Message];
 
     pub fn label(self) -> &'static str {
         match self {

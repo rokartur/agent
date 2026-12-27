@@ -175,10 +175,11 @@ fn menu_of(bot: &Bot, view: &View, items: Items) -> Items {
     } else {
         items = items.item(item("Take out of the project".into(), Rc::new(|bot, window, cx| save(bot, |bot| bot.project.clear(), window, cx))));
     }
-    items
-        .separator()
-        .item(if bot.state == BotState::Paused { state("Resume", BotState::Active) } else { state("Pause", BotState::Paused) })
-        .item(if bot.state == BotState::Archived { state("Restore", BotState::Active) } else { state("Archive", BotState::Archived) })
+    items.separator().item(if bot.state == BotState::Paused { state("Resume", BotState::Active) } else { state("Pause", BotState::Paused) }).item(if bot.state == BotState::Archived {
+        state("Restore", BotState::Active)
+    } else {
+        state("Archive", BotState::Archived)
+    })
 }
 
 /// Whether `bot` takes the session: it works, and the session is not its own.
@@ -363,15 +364,9 @@ fn bot_row(id: SharedString, bot: &Bot, view: &Rc<View>, open: Option<&str>, foc
         .child(div().min_w_0().truncate().text_color(foreground).font_weight(gpui_kit::FontWeight(if status == BotStatus::Unread { 600. } else { 500. })).child(SharedString::from(bot.name.clone())))
         .when(bot.captain, |top| top.child(div().flex_none().px(px(4.)).border_1().border_color(border).rounded(px(5.)).text_size(px(10.)).line_height(px(13.)).text_color(secondary).child("captain")))
         .child(time(age(last_active(of), now()), cx).ml_auto());
-    let row = row.child(marked(part(&id.clone().into(), "figure"), bot, 22., status, Beside::Row, false, window, cx)).child(
-        div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .flex_1()
-            .child(top)
-            .child(text(div(), 400, 12., 16.).truncate().text_color(line_color(line.tone, cx)).child(SharedString::from(line.text))),
-    );
+    let row = row
+        .child(marked(part(&id.clone().into(), "figure"), bot, 22., status, Beside::Row, false, window, cx))
+        .child(div().flex().flex_col().min_w_0().flex_1().child(top).child(text(div(), 400, 12., 16.).truncate().text_color(line_color(line.tone, cx)).child(SharedString::from(line.text))));
     let row = takes_threads(stands_for(row, bot, view), bot, view);
     with_card(SharedString::from(format!("hover-{id}")), &bot.id, view, focused, row, window, cx).h_full().into_any_element()
 }
@@ -999,18 +994,7 @@ impl Panel {
             }))
             .child(line(tint))
             .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(30.))
-                    .items_center()
-                    .rounded(px(9.))
-                    .border_1()
-                    .border_color(if focused { tint } else { border })
-                    .bg(surface)
-                    .text_color(foreground)
-                    .child(inside),
+                div().flex().flex_1().min_w_0().h(px(30.)).items_center().rounded(px(9.)).border_1().border_color(if focused { tint } else { border }).bg(surface).text_color(foreground).child(inside),
             )
             .child(
                 div()
