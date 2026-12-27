@@ -1,5 +1,7 @@
 //! Schedules, workflows and background tasks (`automations-*.ts*`, `session-workflows.tsx`).
 
+pub mod model;
+
 use super::unbuilt::unbuilt;
 
 unbuilt!(

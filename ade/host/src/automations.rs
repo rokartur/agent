@@ -16,7 +16,7 @@ pub(crate) mod crypto;
 mod durable;
 pub(crate) mod engine;
 mod listener;
-pub(crate) mod model;
+pub mod model;
 mod schedule;
 mod session_host;
 mod store;

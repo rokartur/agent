@@ -1,6 +1,10 @@
 //! Projects: adding one, its settings and scripts, its worktrees and the Projects page (`add-project*.tsx`,
 //! `project-*.ts*`, `projects-page.tsx`, `worktrees*.ts*`, `workspace-picker.tsx`).
 
+pub mod script_form;
+pub mod sources;
+pub mod worktrees;
+
 use ade_host::window::SessionInfo;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Empty, Window};

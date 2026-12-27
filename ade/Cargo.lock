@@ -186,6 +186,7 @@ dependencies = [
  "flate2",
  "gpui-kit",
  "gpui-webview",
+ "icu_normalizer",
  "jiff 0.2.46",
  "libc",
  "libghostty-vt",
@@ -204,6 +205,8 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "unicode-segmentation",
+ "url",
  "wry",
 ]
 

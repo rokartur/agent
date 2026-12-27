@@ -44,6 +44,10 @@ rust-i18n = "4.2.4"
 gpui-webview = { version = "=1.1.0", default-features = false, features = ["gpui-fast"] }
 wry = "0.58"
 percent-encoding = "2"
+url = "2"
+# Folder names: Finder stores them decomposed, and Tab must not cut one inside a character (ui/projects/sources.rs).
+icu_normalizer = "2"
+unicode-segmentation = "1"
 # The kit derives an action with data through its schema.
 schemars = "1"
 jiff = "0.2"
