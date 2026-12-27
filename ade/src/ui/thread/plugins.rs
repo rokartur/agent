@@ -18,6 +18,8 @@ const STATUS: &str = "session-plugin-status/";
 /// the view closed.
 pub struct Plugins {
     held: Held<Vec<PluginStatus>>,
+    /// The thread that shows the session is attached to its server; what was said before it left is not kept.
+    fed: bool,
     _heard: [Subscription; 2],
 }
 
@@ -51,11 +53,20 @@ impl Plugins {
                 }
             },
         );
-        Plugins { held, _heard: [watched, heard] }
+        Plugins { held, fed: true, _heard: [watched, heard] }
     }
 
     pub fn list<'a>(&self, cx: &'a App) -> &'a [PluginStatus] {
-        self.held.data(cx).map_or(&[], |list| list.as_slice())
+        self.held.data(cx).filter(|_| self.fed).map_or(&[], |list| list.as_slice())
+    }
+
+    pub fn feed(&mut self, fed: bool, cx: &mut Context<Plugins>) {
+        if std::mem::replace(&mut self.fed, fed) != fed {
+            if fed {
+                self.held.update(cx, |held, cx| held.refetch(cx));
+            }
+            cx.notify();
+        }
     }
 }
 

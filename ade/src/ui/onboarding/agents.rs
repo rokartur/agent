@@ -281,7 +281,7 @@ impl Agents {
                     .name(format!("Set up {name}"))
                     .disabled(!listed)
                     .on_click(cx.listener(move |this, _, window, cx| this.start(vec![id.clone()], window, cx)));
-                Some(if step == SetupStep::Install { set_up.tooltip(tip) } else { set_up }.into_any_element())
+                Some(if step == SetupStep::Install { set_up.title(tip) } else { set_up }.into_any_element())
             }
         };
         agent_row(agent, detail_line(detail), trailing, false, cx)
@@ -747,15 +747,13 @@ impl Render for Agents {
         let look = look(cx).tokens.clone();
         let left = to_set_up(&groups);
         let (bright, muted) = headline(groups.ready);
-        let words = text(div(), 500, 24., 32.)
+        let words = text(div(), 400, 24., 32.)
             .id("headline")
             .role(Role::Heading)
             .aria_level(1)
             .aria_label(format!("{bright} {muted}"))
-            .flex()
-            .flex_wrap()
-            .child(Label::new(bright).tracking(-0.025))
-            .child(div().text_color(look.text_secondary).child(Label::new(format!(" {muted}")).tracking(-0.025)));
+            .min_w_0()
+            .child(Label::new(bright).then(&format!(" {muted}"), look.text_secondary).tracking(-0.025).balance());
         let set_up_all = (left.len() > 1).then(|| {
             let off = !listed || all_queued(&self.setup, &left, cx);
             let left = left.clone();

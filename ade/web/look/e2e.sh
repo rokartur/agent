@@ -33,6 +33,10 @@ ssh studio bash -s > "$log" 2>&1 << REMOTE
 $path
 cd ~/$runs/ade/web || exit 1
 [[ -d node_modules/@playwright ]] || bun install --frozen-lockfile --silent
+# The page of phones and browsers, which a packaged app has in its Resources.
+page=~/offload.noindex/ade-gpui-runs/web-$(git rev-parse HEAD:ade/web/src)
+if [[ ! -f \$page/mobile.html ]]; then bunx vite build --logLevel warn --outDir \$page.\$\$ && mv \$page.\$\$ \$page; fi
+mkdir -p ../target/Resources && ln -sfn \$page ../target/Resources/web
 behind=\$PWD/../target/.e2e-behind.dylib
 [[ \$behind -nt ../scripts/e2e-behind.m ]] || clang -dynamiclib -fobjc-arc -framework AppKit ../scripts/e2e-behind.m -o "\$behind"
 export ADE_AGENT_CLI=\$PWD/../../cli/target/debug/agent ADE_APP=\$PWD/../target/debug/ade ADE_E2E_PORT=$port ADE_TEST_BEHIND=\$behind

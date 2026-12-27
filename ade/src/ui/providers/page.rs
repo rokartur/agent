@@ -737,6 +737,7 @@ impl Providers {
         let pick = gpui_kit::base::Button::new(("provider", at))
             .track_focus(&focus.clone().tab_stop(selected))
             .accessibility_label(entry.name.clone())
+            .data("provider", entry.id.clone())
             .relative()
             .flex()
             .min_w_0()

@@ -3,6 +3,7 @@ import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { freeCliKeys, readIndex } from "./app";
 import { chat, input, openSource, prompts, replies, submit } from "./serve-command-fixture";
+import { toEnd, toTop } from "./reading";
 import { expect, test, transcriptOf, type Shared } from "./serve-fixture";
 
 function run(shared: Shared, status: number, ...args: string[]) {
@@ -93,7 +94,10 @@ test("CLI-15: coordinator waits for the user's answer and dispatches dependent t
   shared.model.scriptChild("Write the harvest notes.", { text: "Notes complete." });
   try {
     await submit(page, "Yes. Proceed.");
+    // The question stands above the prompt, which has moved to the top.
+    await toTop(chat(page));
     await expect(chat(page)).toContainText("Decision sent");
+    await toEnd(chat(page));
     await expect.poll(() => shared.model.received("Collect the harvest counts."), { timeout: 15000 }).toBe(true);
     expect(shared.model.received("Write the harvest notes.")).toBe(false);
   } finally {

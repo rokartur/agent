@@ -306,7 +306,7 @@ impl LinkedMap {
                 this.manual = None;
                 cx.notify();
             })));
-        div().flex().flex_wrap().items_center().justify_between().gap(px(12.)).px(px(12.)).py(px(4.)).child(note(what, cx).flex_1().min_w_0()).child(buttons)
+        div().flex().flex_wrap().items_center().justify_between().gap(px(12.)).px(px(12.)).py(px(4.)).child(note(what, cx).min_w_0()).child(buttons)
     }
 
     fn frame(&mut self, found: Option<&[String]>, locked: bool, window: &mut Window, cx: &mut Context<LinkedMap>) -> Stateful<Div> {
@@ -451,7 +451,6 @@ impl LinkedMap {
             .bg(look.surface)
             .px(px(8.))
             .py(px(4.))
-            .shadow_sm()
             .hover(move |style| style.bg(muted))
             .child(
                 div()
@@ -492,7 +491,6 @@ impl LinkedMap {
             .border_1()
             .border_color(look.border)
             .bg(look.surface)
-            .shadow_sm()
             .cursor_crosshair()
             .hover(move |style| style.bg(muted))
             .child(icon("plus", 12.))

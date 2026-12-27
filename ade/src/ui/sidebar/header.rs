@@ -82,7 +82,9 @@ impl Sidebar {
                 }
             }))
             .child(div().absolute().left(px(6.)).top(px(6.)).child(icon("search", 16.)))
-            .child(div().flex_1().min_w_0().text_color(look.foreground).child(inside))
+            // Beside the icon there is a pixel of the field also while it is closed: a field without a size is no field to a
+            // screen reader.
+            .child(div().flex_1().min_w(px(29.)).text_color(look.foreground).child(inside))
             .children(some.then(|| self.clear_button(window, cx)))
             .children(focused.then(|| focus_ring(radius::LG, 0., 0., cx)))
     }

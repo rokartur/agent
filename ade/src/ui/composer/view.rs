@@ -53,7 +53,6 @@ use crate::look::elements::{self, Asks, Hook};
 use crate::look::{fade, look, text};
 use crate::prefs::{self, FollowUp, SendShortcut};
 use crate::query::{self, Held};
-use crate::ui::appearance::Appearance;
 use crate::ui::data;
 use crate::ui::drafts::{Failed, Writer};
 use crate::ui::files::comments;
@@ -417,7 +416,7 @@ impl Composer {
             cx.observe(&approvals, |_, _, cx| cx.notify()),
             cx.observe(&outside, |_, _, cx| cx.notify()),
             cx.observe(&reviews, |_, _, cx| cx.notify()),
-            cx.observe_global::<Appearance>(|_, cx| cx.notify()),
+            cx.observe_global::<crate::ui::appearance::Appearance>(|_, cx| cx.notify()),
             cx.observe_self(|this, cx| {
                 let problem = tr(&this.problem, cx);
                 this.replies.update(cx, |replies, cx| replies.wait(this.waiting, problem, cx));
@@ -1591,9 +1590,9 @@ impl Composer {
     fn tray(&mut self, collapsed: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<(f32, AnyElement)> {
         let facts = self.facts.clone();
         let branch = facts.info.as_ref().is_some_and(|info| info.branch.is_some());
-        let persists = cx.try_global::<Appearance>().is_none_or(|appearance| appearance.shown.persist_composer_context_strip);
-        let row = facts.state.blank || (branch && persists);
-        let workspace = facts.info.as_ref().filter(|_| row).map(|info| crate::ui::projects::workspace_controls(info, window, cx));
+        // Under a started thread the row stays only where the appearance keeps it.
+        let row = facts.state.blank || crate::ui::appearance::appearance(cx).shown.persist_composer_context_strip;
+        let workspace = facts.info.as_ref().filter(|_| row && (facts.state.blank || branch)).map(|info| crate::ui::projects::workspace_controls(info, window, cx));
         let permissions = (row && facts.state.missing_agent).then(|| {
             let foreground = fade(look(cx).foreground, 0.7);
             let over = look(cx).surface_muted;
