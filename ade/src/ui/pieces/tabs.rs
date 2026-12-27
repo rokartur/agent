@@ -7,16 +7,12 @@ use crate::ui::kit::tabs::Tabs;
 fn row(id: &'static str, tabs: &[&'static str], first: usize, off: Option<usize>, window: &mut Window, cx: &mut App) -> Tabs {
     let chosen = window.use_keyed_state(id, cx, |_, _| first);
     let now = *chosen.read(cx);
-    tabs.iter()
-        .enumerate()
-        .fold(Tabs::new(id, tabs[0], now), |row, (index, tab)| row.tab(*tab, off == Some(index)))
-        .content(format!("What {} shows", tabs[now]))
-        .on_choose(move |index, _, cx| {
-            chosen.update(cx, |chosen, cx| {
-                *chosen = index;
-                cx.notify();
-            })
+    tabs.iter().enumerate().fold(Tabs::new(id, tabs[0], now), |row, (index, tab)| row.tab(*tab, off == Some(index))).content(format!("What {} shows", tabs[now])).on_choose(move |index, _, cx| {
+        chosen.update(cx, |chosen, cx| {
+            *chosen = index;
+            cx.notify();
         })
+    })
 }
 
 pub fn page(window: &mut Window, cx: &mut App) -> AnyElement {

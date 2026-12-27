@@ -1,16 +1,18 @@
 //! `@rokartur/ui/tooltip`: what a control does, in words over it once the pointer rests there or the keyboard gets there.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::{ElementExt as _, Placement, Positioner, TOP_PRIORITY, TestSupportExt as _, spring};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, FocusHandle, Global, MouseButton, Pixels, Role, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window, deferred, div,
-    px,
+    AnyElement, App, Bounds, DefiniteLength, FocusHandle, Global, Length, MouseButton, Pixels, Point, Role, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window, deferred, div,
+    point, px,
 };
 
-use super::{label, motion};
+use super::label::{self, Label};
+use super::motion;
 use crate::look::{duration, look, mix, radius, raised, text};
 
 const REST: Duration = Duration::from_millis(340);
@@ -18,18 +20,21 @@ const REST: Duration = Duration::from_millis(340);
 const LEAVE: Duration = Duration::from_millis(100);
 /// The next one opens at once for this long after another closed.
 const WARM: Duration = Duration::from_millis(400);
-/// The widest a text is: 240 px less the padding and the border.
-const TEXT: f32 = 214.;
+const WIDEST: f32 = 240.;
+/// The padding and the border at both sides.
+const AROUND: f32 = 26.;
 
 /// Shows `text` over `element` once the pointer rests on it. The element must be able to hold a child, which finds its place.
 pub fn tip<E: StatefulInteractiveElement + ParentElement + Styled>(element: E, text: SharedString) -> E {
     Tooltip::text(text).on(element)
 }
 
+type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
 #[derive(Clone)]
 enum Content {
     Text(SharedString),
-    Rich(Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>),
+    Rich(Draw),
 }
 
 /// A tooltip with more than a text, on another side, or for the keyboard too. What the web wrote in its `className` is
@@ -38,6 +43,7 @@ enum Content {
 pub struct Tooltip {
     content: Content,
     side: Placement,
+    anywhere: bool,
     focus: Option<FocusHandle>,
     style: StyleRefinement,
     /// The border of what it is on, which its child is inside of.
@@ -55,7 +61,13 @@ impl Tooltip {
     }
 
     fn with(content: Content) -> Tooltip {
-        Tooltip { content, side: Placement::Top, focus: None, style: StyleRefinement::default(), border: px(0.) }
+        Tooltip { content, side: Placement::Top, anywhere: false, focus: None, style: StyleRefinement::default(), border: px(0.) }
+    }
+
+    /// A line of its text may end between any two characters, for a path.
+    pub fn break_all(mut self) -> Tooltip {
+        self.anywhere = true;
+        self
     }
 
     pub fn side(mut self, side: Placement) -> Tooltip {
@@ -95,6 +107,8 @@ impl Global for Warm {}
 #[derive(Default)]
 struct State {
     bounds: Bounds<Pixels>,
+    /// How far the popup goes from where the kit puts it.
+    off: Point<Pixels>,
     /// Where the pointer is.
     over: bool,
     over_popup: bool,
@@ -158,7 +172,13 @@ impl State {
         let now = cx.background_executor().now();
         let warm = cx.default_global::<Warm>();
         let warm = warm.open.as_ref().is_some_and(|open| open.upgrade().is_some()) || warm.closed.is_some_and(|at| now.saturating_duration_since(at) < WARM);
-        let wait = if !over { LEAVE } else if warm { Duration::ZERO } else { REST };
+        let wait = if !over {
+            LEAVE
+        } else if warm {
+            Duration::ZERO
+        } else {
+            REST
+        };
         if wait.is_zero() {
             return self.show(false, cx);
         }
@@ -203,16 +223,24 @@ impl RenderOnce for Tooltip {
         if moving {
             window.request_animation_frame();
         }
-        let bounds = state.read(cx).bounds;
-        let side = self.side;
+        let (bounds, off) = (state.read(cx).bounds, state.read(cx).off);
+        let (side, anywhere) = (self.side, self.anywhere);
         let popup = (opacity > 0.).then(|| {
             let words = if let Content::Text(words) = &self.content { Some(words.clone()) } else { None };
             let content = match self.content {
                 Content::Text(words) => {
-                    let style = label::styled(window, look(cx).popup.clone(), 400, 12., look(cx).background);
-                    let width = f32::from(label::width(words.clone(), 0., &style, window)).ceil().min(TEXT);
+                    let mut font = look(cx).popup.clone();
+                    if let Some(family) = &self.style.text.font_family {
+                        font.family = family.clone();
+                    }
+                    let most = match self.style.max_size.width {
+                        Some(Length::Definite(DefiniteLength::Absolute(most))) => most.to_pixels(window.rem_size()).into(),
+                        _ => WIDEST,
+                    };
+                    let style = label::styled(window, font, 400, 12., look(cx).background);
+                    let width = f32::from(label::width(words.clone(), 0., &style, window)).ceil().min(most - AROUND);
                     let width = spring("tooltip width", width, motion::MORPH, window, cx);
-                    motion::crossfade("tooltip text", &words, 12., |words| words, window, cx).w(px(width)).into_any_element()
+                    motion::crossfade("tooltip text", &words, 12., |words| Label::new(words).anywhere(anywhere), window, cx).w(px(width)).into_any_element()
                 }
                 Content::Rich(content) => content(window, cx),
             };
@@ -220,7 +248,7 @@ impl RenderOnce for Tooltip {
             let mut popup = text(crate::ui::popup(cx), 400, 12., 16.)
                 .id("tooltip popup")
                 .role(Role::Tooltip)
-                .max_w(px(240.))
+                .max_w(px(WIDEST))
                 .px(px(12.))
                 .py(px(6.))
                 .rounded(radius::CONTROL)
@@ -232,12 +260,28 @@ impl RenderOnce for Tooltip {
                 .whitespace_normal()
                 .shadow(raised());
             popup.style().refine(&self.style);
-            let over = state.clone();
+            let (over, placed, seen) = (state.clone(), Rc::new(Cell::new(Point::default())), state.clone());
+            let place = placed.clone();
+            let down = if side == Placement::Bottom { -away } else { away };
             let popup = popup
                 .occlude()
                 .opacity(opacity)
                 .relative()
-                .top(px(if side == Placement::Bottom { -away } else { away }))
+                // The kit rounds a place to whole px, and the web to those of the screen.
+                .left(off.x)
+                .top(off.y + px(down))
+                .on_prepaint(move |bounds, window, cx| {
+                    let scale = window.scale_factor();
+                    let near = |at: Pixels| px((f32::from(at) * scale).round() / scale);
+                    seen.update(cx, |state, _| {
+                        let at = bounds.origin - point(px(1.), px(1. + down)) - off;
+                        let off = point(near(placed.get().x), near(placed.get().y)) - at;
+                        if state.off != off {
+                            state.off = off;
+                            window.request_animation_frame();
+                        }
+                    });
+                })
                 .on_hover(move |is, _, cx| {
                     over.update(cx, |state, cx| {
                         state.over_popup = *is;
@@ -247,7 +291,7 @@ impl RenderOnce for Tooltip {
                 .when_some(words, |popup, words| popup.aria_label(words))
                 .child(content)
                 .test_support();
-            deferred(Positioner::side(bounds).placement(side).offset(px(8.)).margin(px(12.)).child(popup)).with_priority(TOP_PRIORITY)
+            deferred(Positioner::side(bounds).placement(side).offset(px(8.)).margin(px(12.)).on_position(move |to| place.set(to.bounds.origin)).child(popup)).with_priority(TOP_PRIORITY)
         });
         let (over, down, up, up_out, placed) = (state.clone(), state.clone(), state.clone(), state.clone(), state);
         let border = self.border;
