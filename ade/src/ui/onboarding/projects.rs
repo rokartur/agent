@@ -142,7 +142,7 @@ impl Projects {
         (picks.selected.len(), picks.selected.intersection(&picks.new).count())
     }
 
-    fn select(&mut self, keys: HashSet<String>, opted_out: bool, cx: &mut Cx) {
+    pub(super) fn select(&mut self, keys: HashSet<String>, opted_out: bool, cx: &mut Cx) {
         let known_keys = self.found(cx).map(|scan| scan.candidates.iter().map(|candidate| candidate.path.clone()).collect()).unwrap_or_default();
         let selection = ImportSelection { known_keys, keys: keys.into_iter().collect(), opted_out };
         self.selection = Some(selection.clone());

@@ -5,6 +5,7 @@ mod alert;
 mod badge;
 mod button;
 mod checkbox;
+mod client_access;
 mod code_viewer;
 mod combobox;
 mod command_palette;
@@ -12,9 +13,11 @@ mod context_menu;
 mod dialog;
 mod dropdown_menu;
 mod empty_state;
+mod external_mcp;
 mod hover_card;
 mod input;
 mod kbd;
+mod linked_hosts;
 mod markdown;
 mod menu;
 mod popover;
@@ -36,7 +39,7 @@ mod tree_view;
 mod type_scale;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, SharedString, Window};
+use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 
 type Page = fn(&mut Window, &mut App) -> AnyElement;
 
@@ -45,6 +48,7 @@ const PAGES: &[(&str, Page)] = &[
     ("badge", badge::page),
     ("button", button::page),
     ("checkbox", checkbox::page),
+    ("client_access", client_access::page),
     ("code_viewer", code_viewer::page),
     ("combobox", combobox::page),
     ("command_palette", command_palette::page),
@@ -52,9 +56,11 @@ const PAGES: &[(&str, Page)] = &[
     ("dialog", dialog::page),
     ("dropdown_menu", dropdown_menu::page),
     ("empty_state", empty_state::page),
+    ("external_mcp", external_mcp::page),
     ("hover_card", hover_card::page),
     ("input", input::page),
     ("kbd", kbd::page),
+    ("linked_hosts", linked_hosts::page),
     ("markdown", markdown::page),
     ("menu", menu::page),
     ("popover", popover::page),
@@ -82,6 +88,16 @@ impl Piece {
     pub fn new(name: String) -> Piece {
         Piece(PAGES.iter().find(|(of, _)| *of == name).map(|(_, page)| *page), name.into())
     }
+}
+
+/// A page of the settings over `hold`'s answers, which are asked for first: the page shares them, not the host's.
+fn answered<H: 'static, V: Render>(hold: impl FnOnce(&mut App) -> H, view: impl FnOnce(&mut Window, &mut App) -> Entity<V>, window: &mut Window, cx: &mut App) -> AnyElement {
+    let kept = window.use_keyed_state("answered", cx, |window, cx| {
+        let held = hold(cx);
+        (view(window, cx), held)
+    });
+    let view = kept.read(cx).0.clone();
+    div().p(px(24.)).w(px(720.)).child(view).into_any_element()
 }
 
 impl Render for Piece {

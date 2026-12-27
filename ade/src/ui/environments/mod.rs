@@ -4,16 +4,16 @@
 mod add;
 pub mod client_access;
 mod confirm;
-mod data;
+pub mod data;
 pub mod external_mcp;
 mod handoff;
 mod handoff_view;
 mod job;
 pub mod linked;
-mod model;
+pub mod model;
 mod naming;
 mod page;
-mod parts;
+pub mod parts;
 mod picker;
 
 use gpui_kit::{App, Window};

@@ -352,7 +352,9 @@ pub fn revoke_note(label: &str) -> String {
     format!("Revoke {label}? Agents there stop working here at once, and its row under Authorized clients goes too. Sessions it started here stay, as yours.")
 }
 
-#[cfg(test)]
+/// Its made-up computers are what the pieces draw too.
+#[cfg(any(test, feature = "driver"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
 pub mod tests {
     use ade_host::linked_hosts::{InvitationTicket, Linked, RouteView, Sharing};
     use serde_json::json;

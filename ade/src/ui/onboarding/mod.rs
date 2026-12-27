@@ -196,3 +196,6 @@ impl Render for FirstRun {
         super::root(cx).relative().child(page).child(toast_stack::stack(window, cx)).into_any_element()
     }
 }
+
+#[cfg(test)]
+mod view_tests;

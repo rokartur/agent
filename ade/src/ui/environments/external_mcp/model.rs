@@ -380,7 +380,9 @@ pub fn tools(count: usize) -> String {
     plural(count as u64, "tool")
 }
 
-#[cfg(test)]
+/// Its made-up computers are what the pieces draw too.
+#[cfg(any(test, feature = "driver"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
 pub mod tests {
     use ade_host::client_access::AddressView;
     use ade_host::external_mcp::WebhooksView;

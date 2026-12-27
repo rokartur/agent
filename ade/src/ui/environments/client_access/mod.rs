@@ -5,7 +5,7 @@ mod pairing;
 mod settings;
 
 pub use model::{since, until};
-#[cfg(test)]
+#[cfg(any(test, feature = "driver"))]
 pub use model::tests;
 pub use pairing::{PairReview, review};
 pub use settings::{ClientAccessSettings, follow, reread, show, view};

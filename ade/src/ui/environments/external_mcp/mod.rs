@@ -8,5 +8,7 @@ mod views;
 mod wizard;
 
 pub use approval::review;
+#[cfg(any(test, feature = "driver"))]
+pub use model::tests as fixtures;
 pub use settings::{ExternalMcpSettings, notice};
 pub use wizard::use_in_another_app;
