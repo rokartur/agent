@@ -969,7 +969,8 @@ function plist(file: string, key: string) {
 }
 
 /** Whether the package under test takes a test's signer: cargo's debug profile, by the folder it was built in. */
-const debugBuild = () => packaged!.split(sep).includes("debug");
+// look/e2e.sh names the profile it packaged; a build of its own lies in the profile's folder.
+const debugBuild = () => process.env.ADE_PROFILE === "debug" || packaged!.split(sep).includes("debug");
 const RELEASE_BUILD = "Only a debug build takes the signer a test names; the unit tests cover the platform's own.";
 
 type Signer = { trust: string; key?: KeyObject };
