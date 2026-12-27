@@ -6,7 +6,7 @@ mod popout;
 mod menus;
 mod recent;
 mod swipe;
-mod title;
+pub mod title;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};

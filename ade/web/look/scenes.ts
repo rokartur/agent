@@ -6,6 +6,7 @@ import { delimiter, join } from "node:path";
 import type { Page } from "@playwright/test";
 import { seedIndex, seedSession } from "../e2e/app";
 import { threadScenes } from "./scenes-thread";
+import { seedPrefs } from "../e2e/sidebar-helpers";
 
 export type Scene = {
   seed: (home: string) => void;
@@ -87,7 +88,10 @@ export function work(home: string) {
     seedSession(home, id, records([prompt(`Work on ${id}`), ...turn({ type: "agent_text", text: "Done." })]));
 }
 
-/** The thread after these lines of the driver, done in the web interface with the same pointer. */
+/** The driver's names of keys, as Playwright has them. */
+const KEYS: Record<string, string> = { down: "ArrowDown", up: "ArrowUp", left: "ArrowLeft", right: "ArrowRight", enter: "Enter", escape: "Escape", f2: "F2" };
+
+/** The thread after these lines of the driver, done in the web interface with the same pointer and keys. */
 const at = (...gpui: string[]): Scene => ({
   seed: work,
   gpui,
@@ -95,9 +99,14 @@ const at = (...gpui: string[]): Scene => ({
     for (const line of gpui) {
       const [what, x, y, ...more] = line.split(" ");
       if (what === "wait") await page.waitForTimeout(Number(x));
+      if (what === "type") await page.keyboard.type(line.slice(5));
+      if (what === "key") for (const key of [x, y, ...more].filter(Boolean)) await page.keyboard.press(KEYS[key]);
       if (what !== "click") continue;
       const button = more.includes("right") ? ("right" as const) : ("left" as const);
+      const mod = more.includes("mods=cmd") ? "Meta" : more.includes("mods=shift") ? "Shift" : undefined;
+      if (mod) await page.keyboard.down(mod);
       await page.mouse.click(Number(x), Number(y), { button, clickCount: Number(more.find((part) => part.startsWith("count="))?.slice(6) ?? 1) });
+      if (mod) await page.keyboard.up(mod);
       await page.waitForTimeout(300);
     }
   },
@@ -156,6 +165,59 @@ const CLAUDE = {
 esac`,
   "claude-agent-acp": `echo "claude-agent-acp 0.5.0"`,
 };
+/** The sidebar over `seed` after these buttons are clicked by name, and `after` them the same pointer steps in both. */
+const clicked = (seed: Scene["seed"], names: string[], ...after: string[]): Scene => ({
+  seed,
+  gpui: [...names.flatMap((name) => [`click label:"${name}"`, "wait 400"]), ...after],
+  web: async (page) => {
+    for (const name of names) {
+      // The row under the list is hidden from a reader while the pointer is elsewhere.
+      await page.getByRole("button", { name, exact: true, includeHidden: true }).first().evaluate((button: HTMLButtonElement) => button.click());
+      await page.waitForTimeout(400);
+    }
+    await at(...after).web!(page);
+  },
+
+/** Threads in every state a row has, in three projects and a group, and the device's `prefs`. */
+const bar =
+  (prefs: Record<string, unknown> = {}, more: object[] = []) =>
+  (home: string) => {
+    work(home);
+    const [app, site, long] = [
+      join(home, "work", "app"),
+      join(home, "work", "site"),
+      join(home, "work", "a-project-with-a-very-long-name-indeed"),
+    ];
+    mkdirSync(long, { recursive: true });
+    const [hour, day] = [60, 60 * 24];
+    // Their ages show, so they are counted from now.
+    const thread = (cwd: string, id: string, title: string, minutes: number, more: object = {}) => ({
+      ...session(cwd, id, title, 0, more),
+      updated: Date.now() - minutes * 60_000,
+    });
+    seedIndex(home, [
+      thread(app, "t1", "Fix the answer", 0.1),
+      thread(app, "t2", "Add a second page to the settings, with a very long title that does not fit", hour),
+      thread(app, "unread", "Read me first", 2 * hour, { unread: true, seen: 1 }),
+      thread(app, "failed", "Run the migration", 3 * hour, { failed: true }),
+      thread(app, "child", "Look for the callers", 4 * hour, { parent: "t2" }),
+      thread(app, "drafted", "Plan the release", 5 * hour, { draft: "Then write the notes" }),
+      thread(app, "draft", "", 6 * hour, { draft: "A prompt that was never sent, long enough to be cut at the edge" }),
+      thread(site, "pinned", "Site colors", 26 * hour, { section: "pinned" }),
+      thread(site, "g1", "Write the page", 27 * hour, { sidebar: { group: "g" } }),
+      thread(site, "g2", "Check the page", 28 * hour, { sidebar: { group: "g" } }),
+      thread(site, "slept", "Wait for the review", 2 * day, { sidebar: { snoozedUntil: "9999-12-31T23:59:59.000Z" } }),
+      thread(site, "settled", "Deploy", 9 * day, { section: "settled", sidebar: { settledAt: new Date(Date.now() - 7 * day * 60_000 - 60_000).toISOString() } }),
+      thread(long, "long", "Name things", 3 * day),
+      ...more,
+    ]);
+    seedPrefs(home, {
+      threadGroupsEnabled: true,
+      threadGroups: [{ id: "g", name: "Launch", icon: "🚀", color: "blue", collapsed: false }],
+      sidebarAutoSettleAfterDays: null,
+      ...prefs,
+    });
+  };
 
 export const SCENES: Record<string, Scene> = {
   empty: { seed: () => {} },
@@ -191,4 +253,32 @@ export const SCENES: Record<string, Scene> = {
   welcome: firstRun({}),
   welcome_narrow: { ...firstRun({}), size: [560, 700] },
   welcome_ready: firstRun(CLAUDE),
+  bar: { ...at(), seed: bar() },
+  bar_attention: clicked(bar(), ["Sort by attention"]),
+  bar_scope: clicked(bar(), ["Project scope"]),
+  bar_bell: clicked(bar(), ["Notifications, 1 waiting"]),
+  bar_group: clicked(bar(), ["Sort by attention", "Group actions for Launch"]),
+  bar_boring: { ...at(), seed: bar({ boringSidebarEnabled: true, boringSidebarMultilineRows: true, sidebarThreadGroupTint: true }) },
+  bar_spaces: {
+    ...at(),
+    seed: bar({
+      projectSpaces: [{ name: "Work", projects: ["/a"] }],
+      hiddenNavigationEntries: ["issues"],
+      shelvesExpanded: { working: true, snoozed: true, settled: true },
+    }),
+  },
+  // The second thread of the list is at 287 px, the one that was not read at 374.
+  bar_menu: { ...at("click 120 287 right", "wait 400"), seed: bar() },
+  bar_snooze: { ...at("click 120 287 right", "wait 400", "key down down right", "wait 400"), seed: bar() },
+  bar_custom: { ...at("click 120 287 right", "wait 400", "key down down right up enter", "wait 600"), seed: bar() },
+  bar_delete: { ...at("click 120 287 right", "wait 400", "key up enter", "wait 600"), seed: bar() },
+  bar_undo: { ...at("click 120 374 right", "wait 400", "key down down down enter", "wait 600"), seed: bar() },
+  bar_card: { ...at("click 120 374", "wait 600", "key up", "wait 300", "key down", "wait 1200"), seed: bar() },
+  bar_rename: { ...at("click 120 374", "wait 600", "key f2", "wait 400"), seed: bar() },
+  bar_picked: { ...at("click 120 287 mods=cmd", "click 120 407 mods=shift", "wait 400"), seed: bar() },
+  bar_search: { ...at("click 166 26", "wait 400", "type page", "wait 800"), seed: bar() },
+  bar_nothing: { ...at("click 166 26", "wait 400", "type nothing like it", "wait 800"), seed: bar() },
+  bar_filters: clicked(bar(), ["Filters"]),
+  bar_archived: clicked(bar(), ["Show archived"]),
+  bar_import: clicked(bar(), ["Import Claude Code or Codex history"], "wait 1500"),
 };

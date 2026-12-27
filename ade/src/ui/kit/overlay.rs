@@ -43,7 +43,7 @@ pub fn install(cx: &mut App) {
 
 fn answer(cx: &mut App) {
     cx.default_global::<Layers>().answered = true;
-    cx.stop_propagation();
+    crate::ui::keys::take(cx);
 }
 
 /// Whether something open took the key press being dispatched. The engine calls every interceptor of a press, also after

@@ -24,7 +24,7 @@ use crate::ui::navigation::{self, SIDEBAR_WIDTH, is_scratch};
 use crate::ui::{bots, environments, thread};
 
 /// The room of the window's own buttons.
-const INSET: f32 = if cfg!(target_os = "macos") { 90. } else { 12. };
+pub const INSET: f32 = if cfg!(target_os = "macos") { 90. } else { 12. };
 
 fn last(path: &str) -> String {
     path.split(['/', '\\']).rfind(|part| !part.is_empty()).unwrap_or(path).into()

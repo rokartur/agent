@@ -69,6 +69,7 @@ dirs = "7"
 tempfile = "3"
 # Makes an attached picture small enough for the agents; on Linux also the window's icon on X11.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+# The sidebar's grain, and the window's icon on X11.
 # Reads the page's localStorage of the versions on Chromium, once.
 rusty-leveldb = "4"
 libghostty-vt.workspace = true
@@ -83,7 +84,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 # An attachment's sound and a reply read aloud.
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "bitflags", "AVAudioBuffer", "AVAudioFile", "AVAudioFormat", "AVAudioPlayer", "AVAudioTypes", "AVSpeechSynthesis"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSRange", "NSString", "NSURL", "NSUserDefaults", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSRange", "NSString", "NSURL", "NSUserDefaults", "NSValue", "NSDate", "NSDateFormatter", "NSFormatter", "NSLocale", "NSTimeZone"] }
 # Design mode's screenshot of the picked element, from the page itself.
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKSnapshotConfiguration"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter"] }
