@@ -226,6 +226,12 @@ pub fn list(cx: &App) -> Vec<(String, String, bool)> {
     pages.map(|(label, page)| (label.clone(), page.view.read(cx).raw().url().unwrap_or_default(), page.shown && page.view.read(cx).visible())).collect()
 }
 
+/// What drives the page `label`: for the end to end tests.
+#[cfg(all(feature = "driver", target_os = "macos"))]
+pub fn engine(label: &str, cx: &App) -> Option<Rc<Engine>> {
+    Some(cx.try_global::<Pages>()?.open.get(label)?.engine.clone())
+}
+
 /// Deletes what a profile kept; no page is open in it any more.
 pub fn forget_profile(folder: &Path) {
     platform::forget(folder);

@@ -3,6 +3,7 @@
 //! `tree` by role, name and text as the browser did. Only in a build with the `driver` feature, and only on ask.
 
 mod commands;
+mod input;
 
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -91,7 +92,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             window.render_frame(cx);
             tree(window)
         })),
-        Some("input") => reply(input(&label, request["line"].as_str().unwrap_or_default(), cx)),
+        Some("input") => reply(line(&label, request["line"].as_str().unwrap_or_default(), cx)),
         Some("insert") => {
             // As a paste or an input method gives it: whole, into the field with the focus.
             let text = request["text"].as_str().unwrap_or_default().to_string();
@@ -103,10 +104,14 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         }
         Some("focus") => {
             let node = request["node"].as_u64().unwrap_or(u64::MAX) as usize;
-            reply(in_window(&label, cx, |window, cx| {
-                let focus = window.inspected().get(node).and_then(|node| node.focus.as_ref()).and_then(|focus| focus.upgrade());
-                focus.ok_or_else(|| String::from("it does not take the focus")).map(|focus| focus.focus(window, cx))
-            }).and_then(|focused| focused).map(|()| Value::Null));
+            reply(
+                in_window(&label, cx, |window, cx| {
+                    let focus = window.inspected().get(node).and_then(|node| node.focus.as_ref()).and_then(|focus| focus.upgrade());
+                    focus.ok_or_else(|| String::from("it does not take the focus")).map(|focus| focus.focus(window, cx))
+                })
+                .and_then(|focused| focused)
+                .map(|()| Value::Null),
+            );
         }
         Some("clipboard") => {
             if let Some(text) = request["text"].as_str() {
@@ -132,6 +137,45 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             };
             reply(in_window(&label, cx, |window, cx| crate::ui::nav::go(page, window, cx)).map(|()| Value::Null));
         }
+        // Halves of key presses, gestures and thumb buttons.
+        Some(op @ ("key" | "wheel" | "thumb")) => {
+            let act = match op {
+                "key" => input::key,
+                "wheel" => input::wheel,
+                _ => input::thumb,
+            };
+            reply(in_window(&label, cx, |window, cx| act(&request, window, cx)).and_then(|done| done).map(|()| Value::Null));
+        }
+        #[cfg(target_os = "macos")]
+        Some("compose") => {
+            let (text, commit) = (request["text"].as_str().unwrap_or_default().to_string(), request["commit"] == true);
+            let view = match in_window(&label, cx, |window, _| input::composes(window)).and_then(|view| view) {
+                Ok(view) => view,
+                Err(error) => return reply(Err(error)),
+            };
+            cx.spawn(async move |_| {
+                input::compose(&view, &text, commit);
+                reply(Ok(Value::Null));
+            })
+            .detach();
+        }
+        // A thumb button over a web page, and the end of its process.
+        #[cfg(target_os = "macos")]
+        Some(op @ ("page_thumb" | "crash")) => {
+            let at = |name: &str| request[name].as_f64().unwrap_or_default();
+            let page = request["page"].as_str().unwrap_or_default();
+            let Some(engine) = crate::pages::engine(page, cx) else { return reply(Err(format!("no page {page}"))) };
+            let (op, back, x, y) = (op.to_string(), request["forward"] != true, at("x"), at("y"));
+            cx.spawn(async move |_| {
+                if op == "crash" {
+                    engine.crash()
+                } else {
+                    engine.thumb(back, x, y)
+                }
+                reply(Ok(Value::Null));
+            })
+            .detach();
+        }
         // The web pages in the window, and one call of the DevTools protocol to one of them.
         Some("pages") => reply(Ok(crate::pages::list(cx).into_iter().map(|(label, url, shown)| json!({ "label": label, "url": url, "shown": shown })).collect())),
         Some("call") => {
@@ -154,7 +198,7 @@ fn window(label: &str, cx: &App) -> Result<AnyWindowHandle, String> {
 }
 
 /// One line of the kit's driver, for the window of `label`.
-fn input(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
+fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
     let handle = window(label, cx)?;
     let mut driver = cx.global_mut::<Drivers>().0.remove(label).unwrap_or_default();
     driver.add_window(handle);

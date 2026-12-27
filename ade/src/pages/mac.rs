@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::path::PathBuf;
-use std::ptr::null_mut;
+use std::ptr::{NonNull, null_mut};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
@@ -17,7 +17,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObject, ProtocolObject};
 use objc2::{AllocAnyThread as _, DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventModifierFlags, NSEventType, NSImage, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSTextField,
+    NSAlert, NSAlertFirstButtonReturn, NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSImage, NSModalResponse, NSModalResponseOK, NSOpenPanel,
+    NSTextField,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
@@ -381,8 +382,34 @@ impl Delegate {
     }
 }
 
+/// Steps the page's history with a mouse's thumb buttons over it: WebKit gives a page them as the middle button.
+fn thumbs(view: &Retained<WKWebView>) -> Option<Retained<AnyObject>> {
+    let watched = objc2::rc::Weak::from_retained(view);
+    let monitor = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+        // SAFETY: a local monitor gets events of the kinds it asked for, on the main thread.
+        let pressed = unsafe { event.as_ref() };
+        let back = pressed.buttonNumber() == 3;
+        let Some(view) = watched.load().filter(|view| (back || pressed.buttonNumber() == 4) && lies_under(view, pressed)) else { return event.as_ptr() };
+        if pressed.r#type() == NSEventType::OtherMouseUp {
+            // SAFETY: on the main thread.
+            unsafe { if back { view.goBack() } else { view.goForward() } };
+        }
+        null_mut()
+    });
+    // SAFETY: the block gives back the event it got or null; the monitor is taken off in `drop`.
+    unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::OtherMouseDown | NSEventMask::OtherMouseUp, &monitor) }
+}
+
+/// Whether the event is at the page, with nothing of the app above it there.
+fn lies_under(view: &WKWebView, event: &NSEvent) -> bool {
+    let Some(window) = view.window().filter(|window| window.windowNumber() == event.windowNumber()) else { return false };
+    let hit = window.contentView().and_then(|content| content.hitTest(event.locationInWindow()));
+    hit.is_some_and(|hit| hit.isDescendantOf(view))
+}
+
 pub struct Mac {
     view: Retained<WKWebView>,
+    thumbs: Option<Retained<AnyObject>>,
     delegate: Retained<Delegate>,
     /// The scripts and handlers of the view, by world and name.
     names: RefCell<Vec<(String, &'static str)>>,
@@ -411,7 +438,7 @@ impl Mac {
                 view.setInspectable(true);
             }
         }
-        Mac { view, delegate, names: RefCell::default() }
+        Mac { thumbs: thumbs(&view), view, delegate, names: RefCell::default() }
     }
 
     fn world(name: &str) -> Retained<WKContentWorld> {
@@ -579,6 +606,36 @@ impl Native for Mac {
     fn reload(&self) {
         // SAFETY: on the main thread.
         unsafe { self.view.reload() };
+    }
+
+    #[cfg(feature = "driver")]
+    fn thumb(&self, back: bool, x: f64, y: f64) {
+        use objc2_core_graphics::{CGEvent, CGEventField};
+        for kind in [NSEventType::OtherMouseDown, NSEventType::OtherMouseUp] {
+            let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                kind,
+                self.in_window(x, y),
+                NSEventModifierFlags::empty(),
+                NSProcessInfo::processInfo().systemUptime(),
+                self.window_number(),
+                None,
+                0,
+                1,
+                1.,
+            );
+            // AppKit makes an event without the number of its button.
+            let Some(numbered) = event.and_then(|event| event.CGEvent()).and_then(|event| CGEvent::new_copy(Some(&event))) else { return };
+            CGEvent::set_integer_value_field(Some(&numbered), CGEventField::MouseEventButtonNumber, if back { 3 } else { 4 });
+            if let Some(event) = NSEvent::eventWithCGEvent(&numbered) {
+                objc2_app_kit::NSApplication::sharedApplication(main_thread()).sendEvent(&event);
+            }
+        }
+    }
+
+    #[cfg(feature = "driver")]
+    fn crash(&self) {
+        // SAFETY: WebKit's own method for its tests, without arguments.
+        unsafe { msg_send![&*self.view, _killWebContentProcess] }
     }
 
     fn store_cookies(&self, cookies: Vec<Cookie>, answer: async_channel::Sender<Result<Vec<String>, String>>) {
@@ -858,6 +915,9 @@ impl Drop for Mac {
     fn drop(&mut self) {
         // SAFETY: on the main thread; each name was added once and each key is observed once.
         unsafe {
+            if let Some(monitor) = &self.thumbs {
+                NSEvent::removeMonitor(monitor);
+            }
             self.view.stopLoading();
             self.view.setNavigationDelegate(None);
             self.view.setUIDelegate(None);

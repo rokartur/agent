@@ -129,6 +129,12 @@ pub trait Native {
     fn back(&self);
     fn forward(&self);
     fn reload(&self);
+    /// A press of a mouse's thumb button at a point of the page, for the end to end tests.
+    #[cfg(all(feature = "driver", target_os = "macos"))]
+    fn thumb(&self, back: bool, x: f64, y: f64);
+    /// Ends the page's process, for the end to end tests.
+    #[cfg(all(feature = "driver", target_os = "macos"))]
+    fn crash(&self);
     /// Turns the page's sound off or on, and says what it then is.
     fn mute(&self, muted: bool) -> Result<bool, String>;
     /// Shows the inspector.

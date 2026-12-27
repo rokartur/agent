@@ -228,6 +228,15 @@ impl Linux {
             }
             None
         });
+        // The engine leaves a mouse's thumb buttons to the app.
+        view.connect_button_release_event(|view, event| {
+            match event.button() {
+                8 => view.go_back(),
+                9 => view.go_forward(),
+                _ => return glib::Propagation::Proceed,
+            }
+            glib::Propagation::Stop
+        });
         view.connect_permission_request(|_, request| {
             request.deny();
             true
