@@ -27,6 +27,7 @@ pub(super) fn page(place: &Place, window: &mut Window, cx: &mut App) -> AnyEleme
     match place.section.as_ref() {
         "browser" => crate::ui::browser::settings_page(place.project.is_some(), window, cx),
         "devices" => crate::ui::device::settings_page(window, cx),
+        "voice" => crate::ui::voice::settings_page(place.chat_project.as_deref(), window, cx),
         section => wait(section, cx),
     }
 }

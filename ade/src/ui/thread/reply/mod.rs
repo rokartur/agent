@@ -22,8 +22,8 @@ use ade_host::ipc::SessionReply;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Context, Entity, FocusHandle, KeyDownEvent, Render, SharedString, Subscription, Window, div, relative};
 
-pub(super) use self::parts::{GROUPS, NextGroup, PreviousGroup, bind_groups, scroll};
-pub use self::parts::{Close, Desk, Run, Wait};
+pub(super) use self::parts::{GROUPS, NextGroup, PreviousGroup, bind_groups};
+pub use self::parts::{Close, Desk, Run, Wait, mono, opens, pane, scroll};
 pub use self::plugin_setting::field as plugin_field;
 use super::slots;
 use crate::ui::kit::dialog::{self, Dialog, Handle, Header};

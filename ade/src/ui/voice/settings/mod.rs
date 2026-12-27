@@ -47,16 +47,6 @@ pub fn settings_page(project: Option<&str>, window: &mut Window, cx: &mut App) -
     window.use_keyed_state(key, cx, |window, cx| Page::new(project.map(str::to_string), window, cx)).into_any_element()
 }
 
-/// Providers: takes the key from 1Password or the keychain in place of the text typed (`SecretSource`).
-fn secret_source(_key: &Entity<InputState>, _disabled: bool, _: &mut Window, _: &mut App) -> Option<AnyElement> {
-    None
-}
-
-/// Settings: which text generator cleans up transcripts (`GeneratorChoice` of `text-generators.tsx`).
-fn generator_choice(_: &mut Window, _: &mut App) -> Option<AnyElement> {
-    None
-}
-
 /// Lets go of the loaded speech model and voice.
 fn unload(cx: &App) -> Task<()> {
     host::blocking(|app| speech::voice_model_unload(app.state::<Speech>()), cx)

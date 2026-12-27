@@ -527,6 +527,19 @@ impl Dictation {
         Some(if group { button.in_group() } else { button })
     }
 
+    /// What its own recording does, in the word a test asks for.
+    pub fn phase_name(&self, cx: &App) -> &'static str {
+        let voice = self.voice.read(cx);
+        match voice.phase {
+            _ if !voice.mine(self.owner) => "idle",
+            Phase::Idle => "idle",
+            Phase::Preparing => "preparing",
+            Phase::Recording => "recording",
+            Phase::Transcribing => "transcribing",
+            Phase::Error => "error",
+        }
+    }
+
     /// Why the last recording failed, for the row of pills over the field or beside an answer's button.
     pub fn error(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let voice = self.voice.read(cx);
