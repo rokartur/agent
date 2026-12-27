@@ -335,6 +335,8 @@ fn bot_row(id: SharedString, bot: &Bot, view: &Rc<View>, open: Option<&str>, foc
         .role(Role::Button)
         .aria_label(bot.name.clone())
         .aria_selected(current)
+        .data("bot", &bot.id)
+        .when(current, |row| row.data("aria-current", true))
         .track_focus(focus)
         .flex()
         .items_center()
@@ -352,7 +354,7 @@ fn bot_row(id: SharedString, bot: &Bot, view: &Rc<View>, open: Option<&str>, foc
         row = row.shadow(inset(tones.ring, 2.));
     }
     if target(cx) == Some(&bot.id) {
-        row = row.shadow(inset(tones.blue, 1.));
+        row = row.shadow(inset(tones.blue, 1.)).data("drop", true);
     }
     let top = div()
         .flex()
@@ -762,6 +764,7 @@ impl Panel {
             .id("bots")
             .role(Role::Group)
             .aria_label("Bots")
+            .data("class", "bots-panel")
             .flex()
             .flex_col()
             .flex_none()
@@ -874,6 +877,7 @@ impl Panel {
         let drawn = self.item(item, view, of, listed, prefs, window, cx);
         let slot = div()
             .id(SharedString::from(format!("slot-{}", item.key())))
+            .data("bot-place", &place)
             .absolute()
             .left_0()
             .w_full()
@@ -1082,6 +1086,8 @@ impl Panel {
             .role(Role::Button)
             .aria_label(name)
             .aria_selected(current)
+            .data("bot", &bot.id)
+            .when(current, |tile| tile.data("aria-current", true))
             .track_focus(&focus)
             .relative()
             .flex()
@@ -1105,7 +1111,7 @@ impl Panel {
             tile = tile.shadow(inset(tones.ring, 2.));
         }
         if aimed {
-            tile = tile.bg(fade(tint, 0.24)).shadow(inset(tint, 1.5));
+            tile = tile.bg(fade(tint, 0.24)).shadow(inset(tint, 1.5)).data("drop", true);
         }
         let weight = if status == BotStatus::Unread { 650 } else { 500 };
         let foreground = look(cx).foreground;
@@ -1132,6 +1138,7 @@ impl Panel {
             .id(key.clone())
             .role(Role::Button)
             .aria_label(format!("Conversations of {}, {talks}", bot.name))
+            .data("over-bot", &bot.id)
             .aria_expanded(unfolded)
             .track_focus(&count_focus)
             .absolute()

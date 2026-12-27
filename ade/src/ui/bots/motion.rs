@@ -241,6 +241,12 @@ const SMALL_BALL: f64 = 6.4;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Affine([f64; 6]);
 
+impl std::fmt::Display for Affine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "matrix({:?})", self.0)
+    }
+}
+
 impl Affine {
     pub fn translate(x: f64, y: f64) -> Affine {
         Affine([1., 0., 0., 1., x, y])

@@ -5,7 +5,7 @@ use std::hash::{BuildHasher as _, Hasher as _};
 use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, Context, DispatchPhase, ElementId, Entity, Global, Hsla, MouseMoveEvent, PathBuilder, Pixels, Point, SharedString, Task, WeakEntity, Window, canvas, point, px, white};
+use gpui_kit::{App, Bounds, Context, DispatchPhase, ElementId, Entity, Global, Hsla, MouseMoveEvent, PathBuilder, Pixels, Point, SharedString, Task, WeakEntity, Window, canvas, div, point, px, white};
 
 use super::figures::{BOX, points, tint};
 use super::model::BotStatus;
@@ -154,6 +154,8 @@ impl Render for Living {
             }
         }
         let (frame, color, this) = (self.actor.frame(), tint(self.actor.avatar), cx.weak_entity());
+        // The end to end tests ask what it does and whether it moves.
+        let (does, moves) = (self.actor.status.key(), frame.figure);
         let draw = move |bounds: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
             paint(&frame, color, bounds, window);
             let seen = window.content_mask().bounds.intersects(&bounds);
@@ -165,7 +167,8 @@ impl Render for Living {
                 }
             });
         };
-        canvas(|_, _, _| (), draw).flex_none().size(self.size)
+        let drawing = canvas(|_, _, _| (), draw).size_full();
+        div().id("bots-figure").data("tag", "svg").data("width", f32::from(self.size)).data("does", does).data("transform", moves).flex_none().size(self.size).child(drawing)
     }
 }
 

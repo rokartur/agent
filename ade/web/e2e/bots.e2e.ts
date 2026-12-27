@@ -1234,7 +1234,7 @@ test("a session of a bot without a project opens from the bot alone, and the bot
     svg.evaluate(async (figure) => {
       const seen = new Set<string>();
       for (const end = performance.now() + 1000; performance.now() < end;) {
-        seen.add(figure.innerHTML);
+        seen.add(figure.getAttribute("transform")!);
         await new Promise(requestAnimationFrame);
       }
       return seen.size;

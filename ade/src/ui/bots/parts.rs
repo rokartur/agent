@@ -138,7 +138,7 @@ pub fn bot_options(view: &View, first: (&str, &str)) -> Vec<(String, String)> {
 
 /// `.bots-page`.
 pub fn page(id: &'static str, name: impl Into<SharedString>) -> Stateful<Div> {
-    div().id(id).role(Role::Region).aria_label(name.into()).flex().flex_col().w_full().max_w(px(960.)).min_h_0().min_w_0().h_full().gap(px(12.)).mx_auto().pt(px(18.)).px(px(24.))
+    div().id(id).role(Role::Region).aria_label(name.into()).data("class", "bots-page").flex().flex_col().w_full().max_w(px(960.)).min_h_0().min_w_0().h_full().gap(px(12.)).mx_auto().pt(px(18.)).px(px(24.))
 }
 
 /// `.bots-scroll`: what of a page scrolls.
