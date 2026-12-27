@@ -272,8 +272,8 @@ mod windows_voice {
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::Globalization::LCIDToLocaleName;
     use windows::Win32::Media::Speech::{
-        ISpObjectToken, ISpObjectTokenCategory, ISpVoice, SPCAT_VOICES, SPEI_END_INPUT_STREAM, SPEI_START_INPUT_STREAM, SPEI_WORD_BOUNDARY, SPEVENT, SPF_ASYNC, SPF_IS_NOT_XML, SPF_PURGEBEFORESPEAK, SpObjectTokenCategory,
-        SpVoice,
+        ISpObjectToken, ISpObjectTokenCategory, ISpVoice, SPCAT_VOICES, SPEI_END_INPUT_STREAM, SPEI_START_INPUT_STREAM, SPEI_WORD_BOUNDARY, SPEVENT, SPF_ASYNC, SPF_IS_NOT_XML, SPF_PURGEBEFORESPEAK,
+        SpObjectTokenCategory, SpVoice,
     };
     use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
     use windows::core::{HSTRING, PCWSTR, PWSTR, w};

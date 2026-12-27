@@ -351,10 +351,7 @@ mod tests {
 
     #[test]
     fn punctuation_after_a_mention_is_not_part_of_it() {
-        assert_eq!(
-            prompt_parts("(@a.ts). #7!", None),
-            [Part::Text("(".into()), mention(File, "@a.ts", "a.ts"), Part::Text("). ".into()), mention(PullRequest, "#7", "7"), Part::Text("!".into())]
-        );
+        assert_eq!(prompt_parts("(@a.ts). #7!", None), [Part::Text("(".into()), mention(File, "@a.ts", "a.ts"), Part::Text("). ".into()), mention(PullRequest, "#7", "7"), Part::Text("!".into())]);
         let places: Vec<_> = mention_ranges("ą @b.ts c #4", None).into_iter().map(|mention| mention.range).collect();
         assert_eq!(places, [3..8, 11..13]);
     }

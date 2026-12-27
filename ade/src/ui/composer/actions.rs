@@ -113,12 +113,7 @@ impl RenderOnce for Round {
         };
         let (words, keys_of) = (self.tip, self.keys);
         let round = Tooltip::rich(move |_, _| div().flex().items_center().gap(px(4.)).child(words.clone()).children(keys_of.as_ref().map(|caps| keys(caps, hint)))).focus(&focus).on(round);
-        round
-            .when_some(self.click, |round, click| {
-                round.cursor_pointer().on_click(move |event, window, cx| click(event, window, cx))
-            })
-            .child(icon(self.glyph.0, self.glyph.1))
-            .children(ring)
+        round.when_some(self.click, |round, click| round.cursor_pointer().on_click(move |event, window, cx| click(event, window, cx))).child(icon(self.glyph.0, self.glyph.1)).children(ring)
     }
 }
 
@@ -139,7 +134,9 @@ pub struct Action {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
     /// `alternate` with the command key held, during a turn.
-    Send { alternate: bool },
+    Send {
+        alternate: bool,
+    },
     Stop,
     Resume,
     Update,
@@ -154,20 +151,20 @@ pub fn primary_action(action: Action, press: Rc<dyn Fn(Press, &mut Window, &mut 
         let press = press.clone();
         Rc::new(move |_, window, cx| press(what, window, cx))
     };
-    let stop = || Round {
-        id: "composer-stop".into(),
-        name: tr("Stop", cx),
-        tip: tr("Stop", cx),
-        keys: None,
-        glyph: ("square", 14.),
-        look: Face::Stop,
-        click: Some(on(Press::Stop)),
-    };
+    let stop = || Round { id: "composer-stop".into(), name: tr("Stop", cx), tip: tr("Stop", cx), keys: None, glyph: ("square", 14.), look: Face::Stop, click: Some(on(Press::Stop)) };
     let mut row = Vec::new();
     if working && !matches!(kind, Primary::Stop | Primary::Unavailable | Primary::Retry) {
         row.push(stop().into_any_element());
     }
-    let round = |tip: SharedString, keys: Option<SharedString>, glyph: (&'static str, f32), look: Face, click: Option<Click>| Round { id: "composer-primary".into(), name: label.clone(), tip, keys, glyph, look, click };
+    let round = |tip: SharedString, keys: Option<SharedString>, glyph: (&'static str, f32), look: Face, click: Option<Click>| Round {
+        id: "composer-primary".into(),
+        name: label.clone(),
+        tip,
+        keys,
+        glyph,
+        look,
+        click,
+    };
     let said = hint.unwrap_or_else(|| label.clone());
     row.push(
         match kind {
@@ -211,27 +208,30 @@ pub fn gauge(share: f64, cx: &App) -> AnyElement {
         fade(look.foreground, 0.7)
     };
     let track = fade(look.foreground, 0.15);
-    gpui_kit::canvas(|_, _, _| (), move |bounds, (), window, _| {
-        // Drawn in a box of 18 and shown at 16.
-        let (center, radius) = (bounds.center(), px(7. * 16. / 18.));
-        let mut arc = |share: f64, color: Hsla| {
-            let mut path = gpui_kit::PathBuilder::stroke(px(2. * 16. / 18.));
-            // Short straight pieces: at this size they are under a third of a pixel.
-            let steps = (64. * share).ceil().max(1.) as usize;
-            for step in 0..=steps {
-                let turn = (share * step as f64 / steps as f64) as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
-                let at = gpui_kit::point(center.x + radius * turn.cos(), center.y + radius * turn.sin());
-                if step == 0 { path.move_to(at) } else { path.line_to(at) }
+    gpui_kit::canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            // Drawn in a box of 18 and shown at 16.
+            let (center, radius) = (bounds.center(), px(7. * 16. / 18.));
+            let mut arc = |share: f64, color: Hsla| {
+                let mut path = gpui_kit::PathBuilder::stroke(px(2. * 16. / 18.));
+                // Short straight pieces: at this size they are under a third of a pixel.
+                let steps = (64. * share).ceil().max(1.) as usize;
+                for step in 0..=steps {
+                    let turn = (share * step as f64 / steps as f64) as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+                    let at = gpui_kit::point(center.x + radius * turn.cos(), center.y + radius * turn.sin());
+                    if step == 0 { path.move_to(at) } else { path.line_to(at) }
+                }
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, color);
+                }
+            };
+            arc(1., track);
+            if share >= 0.01 {
+                arc(share.min(1.), color);
             }
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
-            }
-        };
-        arc(1., track);
-        if share >= 0.01 {
-            arc(share.min(1.), color);
-        }
-    })
+        },
+    )
     .size(px(16.))
     .flex_none()
     .into_any_element()

@@ -23,7 +23,8 @@ pub fn document(number: u64, item: &Value, patch: &str, state: Option<&str>) -> 
     let author = item.get("author").and_then(|author| author.get("login").unwrap_or(author).as_str()).filter(|author| !author.is_empty());
     let mut lines = vec![format!("# Pull request #{number}{}", text("title").map(|title| format!(": {title}")).unwrap_or_default()), String::new()];
     let branch = text("headRefName").zip(text("baseRefName")).map(|(head, base)| format!("Branch: {head} into {base}"));
-    let facts: Vec<String> = [text("url").map(|url| format!("URL: {url}")), author.map(|author| format!("Author: {author}")), state.map(|state| format!("State: {state}")), branch].into_iter().flatten().collect();
+    let facts: Vec<String> =
+        [text("url").map(|url| format!("URL: {url}")), author.map(|author| format!("Author: {author}")), state.map(|state| format!("State: {state}")), branch].into_iter().flatten().collect();
     if !facts.is_empty() {
         lines.extend(facts);
         lines.push(String::new());
