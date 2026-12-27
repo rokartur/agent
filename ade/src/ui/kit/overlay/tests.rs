@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 
 use gpui_kit::base::Root;
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Focusable as _, KeyUpEvent, Modifiers, SharedString, TestAppContext, VisualTestContext};
 
 use super::*;
@@ -186,6 +187,25 @@ fn a_submenu_opens_when_one_move_comes_to_its_row_from_the_one_above(cx: &mut Te
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     assert_eq!(panels(cx), [2]);
+}
+
+#[gpui_kit::test]
+fn a_menu_closed_in_its_first_frame_leaves_the_focus_where_it_is(cx: &mut TestAppContext) {
+    let cx = show(cx, |_, _| Button::new("one").label("One").into_any_element());
+    cx.simulate_keystrokes("tab");
+    let first = cx.update(|window, cx| window.focused(cx));
+    assert!(first.is_some());
+    cx.update(|window, cx| {
+        kit::context_menu::open(at(20., 20.), |items, _, _| items.item(Item::new("Rename")), window, cx);
+        window.render_frame(cx);
+        kit::context_menu::close(window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|window, cx| window.focused(cx)), first);
+
+    cx.update(|window, cx| kit::context_menu::open(at(20., 20.), |items, _, _| items.item(Item::new("Rename")), window, cx));
+    cx.run_until_parked();
+    assert_ne!(cx.update(|window, cx| window.focused(cx)), first);
 }
 
 #[gpui_kit::test]

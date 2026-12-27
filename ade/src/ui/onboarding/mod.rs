@@ -36,7 +36,7 @@ const ONBOARDING: &str = "onboarding";
 /// The welcome state, read again when any window changed it.
 fn state(cx: &mut App) -> Held<OnboardingState> {
     query::refresh_on(host_side::EVENT, ONBOARDING, cx);
-    query::blocking(ONBOARDING, host_side::onboarding_state, cx)
+    query::blocking(ONBOARDING, host_side::onboarding_state, cx).fresh_for(query::ALWAYS, cx)
 }
 
 /// `h-10`: the strip of the title bar, by which the window moves.

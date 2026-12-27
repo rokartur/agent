@@ -179,6 +179,7 @@ impl Native {
     }
 
     /// Opens a page, in a view of its own when there is none yet.
+    #[allow(clippy::too_many_arguments)]
     pub fn open(&self, address: Address, at: BrowserBounds, remember: bool, muted: bool, fresh: Option<Fresh>, session: Option<String>, cx: &App) -> Reply<()> {
         let Native { window, id } = self.clone();
         let address = match address {

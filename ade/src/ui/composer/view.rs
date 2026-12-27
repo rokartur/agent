@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::Instant;
+use std::time::Duration;
 
 use ade_core::event::{Command, ConfigOption};
 use ade_host::branches::Relations;
@@ -16,8 +17,8 @@ use ade_host::window::SessionInfo;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Global, KeyUpEvent, Keystroke, ModifiersChangedEvent, Pixels, Role, SharedString, Stateful, Subscription,
-    Task, WeakEntity, Window, WindowId, div, px,
+    AnyElement, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Global, KeyUpEvent, Keystroke, ModifiersChangedEvent, MouseDownEvent, Pixels, Role, SharedString, Stateful,
+    Subscription, Task, WeakEntity, Window, WindowId, div, px,
 };
 use serde_json::Value;
 
@@ -216,6 +217,8 @@ pub struct Composer {
     draft: Entity<Writer<Saved>>,
     /// The open request, by its id and its row.
     asked: Option<(Value, i64, Asked)>,
+    /// The request that was open at the last single press.
+    pressed_on: Option<Value>,
     providers: Held<ProvidersView>,
     on_path: Option<Held<Vec<AgentChoice>>>,
     limits: Option<Held<SessionLimits>>,
@@ -393,7 +396,7 @@ impl Composer {
                 })
             })
         };
-        let providers = query::blocking("providers", |app| Ok(ade_host::providers::providers_view(app.state())), cx);
+        let providers = query::blocking("providers", |app| Ok(ade_host::providers::providers_view(app.state())), cx).fresh_for(Duration::from_secs(30), cx);
         let sessions = (*data::sessions(cx)).clone();
         let inbox = inbox(cx);
         let stash = super::stash::stash(cx);
@@ -531,6 +534,7 @@ impl Composer {
             fresh,
             draft,
             asked: None,
+            pressed_on: None,
             providers,
             on_path: None,
             limits: None,
@@ -644,7 +648,7 @@ impl Composer {
     /// turned off stays hidden.
     pub(super) fn agents(&mut self, cx: &mut Context<Self>) -> Vec<Harness> {
         if self.providers.error(cx).is_some() {
-            let on_path = self.on_path.get_or_insert_with(|| query::query("agents", |app| async move { ade_host::ipc::agents_on_path(app.state()).await }, cx));
+            let on_path = self.on_path.get_or_insert_with(|| query::query("agents", |app| async move { ade_host::ipc::agents_on_path(app.state()).await }, cx).fresh_for(Duration::from_secs(30), cx));
             return on_path.data(cx).map(|agents| agents.iter().map(|agent| Harness { name: agent.name.clone(), command: agent.command.clone() }).collect()).unwrap_or_default();
         }
         let project = self.facts.project();
@@ -678,8 +682,8 @@ impl Composer {
                     async move { ade_host::thread::session_files(app.state(), of).await }
                 },
                 cx,
-            ));
-            self.lists.machines = Some(query::blocking("composer/machines", |app| ade_host::environments::environments_view(app.state(), app.state()), cx));
+            ).fresh_for(Duration::from_secs(60), cx));
+            self.lists.machines = Some(query::blocking("composer/machines", |app| ade_host::environments::environments_view(app.state(), app.state()), cx).fresh_for(Duration::from_secs(30), cx));
         }
         if (mentions || links) && self.lists.relations.is_none() {
             self.lists.relations = Some(query::blocking(format!("composer/{id}/relations"), move |app| ade_host::branches::branch_relations(app.state(), app.state(), id.clone()), cx));
@@ -987,9 +991,15 @@ impl Composer {
         match event {
             Heard::Words(words) => {
                 let state = self.field.read(cx).state.clone();
-                dictation::insert(&state, words, window, cx);
+                if dictation::insert(&state, words, window, cx) {
+                    self.announce("Voice input added to the message.", cx);
+                }
             }
-            Heard::Answer(field, words) => dictation::insert(field, words, window, cx),
+            Heard::Answer(field, words) => {
+                if dictation::insert(field, words, window, cx) {
+                    self.announce("Voice input added to the answer.", cx);
+                }
+            }
             Heard::Audio(sound) => {
                 let file = super::sending::sound(sound);
                 self.files.update(cx, |files, cx| files.add(vec![file], cx));
@@ -1750,6 +1760,15 @@ impl Render for Composer {
             .when(answering && !self.facts.state.blank, |wrap| wrap.mb(px(-4.)))
             .on_drop(cx.listener(|this, dropped: &FileDrag, window, cx| this.drop_files(dropped, window, cx)))
             .on_drop(cx.listener(|this, dropped: &Carried, window, cx| this.drop_session(dropped, window, cx)))
+            .capture_any_mouse_down(cx.listener(|this, press: &MouseDownEvent, _, cx| {
+                let open = this.asked.as_ref().map(|(request, ..)| request);
+                if press.click_count == 1 {
+                    this.pressed_on = open.cloned();
+                } else if this.pressed_on.as_ref() != open {
+                    // The first press of a double click answered the request: the second is not for what took its place.
+                    cx.stop_propagation();
+                }
+            }))
             .on_key_up(cx.listener(Self::released))
             .on_modifiers_changed(cx.listener(Self::modified))
             .on_prepaint(move |bounds, window, cx| {

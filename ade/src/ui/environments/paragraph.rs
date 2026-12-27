@@ -6,11 +6,12 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectedPart, InspectorElementId, LayoutId, Pixels, SharedString, Style, TextStyle, WhiteSpace, Window, point, px, size,
+    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectedPart, InspectorElementId, LayoutId, Pixels, SharedString, Style, TextStyle, WhiteSpace, Window, line_breaks, point, px,
+    size,
 };
 
 use crate::ui::kit::label::shape;
-use crate::ui::kit::typeset::{Even, breaks, even};
+use crate::ui::kit::typeset::{Even, even};
 
 pub struct Paragraph {
     text: SharedString,
@@ -30,7 +31,7 @@ pub fn span(text: impl Into<SharedString>) -> Paragraph {
 
 /// The lines of `text` in `room`, each with its last blank. `width` measures a stretch with its last blanks or without.
 fn lines(text: &str, room: f32, size: f32, style: Even, width: impl Fn(Range<usize>, bool) -> f32) -> Vec<Range<usize>> {
-    let places = breaks(text);
+    let places = line_breaks(text);
     let (mut lines, mut start, mut last) = (Vec::new(), 0, 0);
     for &place in &places {
         // Widths add up in floats: the text's own width must fit it.

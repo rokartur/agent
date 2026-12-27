@@ -1358,6 +1358,12 @@ impl App {
         self.entities.ref_counts.read().counts.len()
     }
 
+    /// Agent's addition: how many entities of each type are alive, for the same tests.
+    #[cfg(debug_assertions)]
+    pub fn entity_types(&self) -> std::collections::BTreeMap<&'static str, usize> {
+        self.entities.types()
+    }
+
     #[doc(hidden)]
     pub fn ref_counts_drop_handle(&self) -> impl Sized + use<> {
         self.entities.ref_counts_drop_handle()

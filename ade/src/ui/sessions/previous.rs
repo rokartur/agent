@@ -163,7 +163,7 @@ impl Previous {
         }
         if active && self.history.is_none() {
             let id = self.id.clone();
-            let held = query::query(format!("previous-history/{id}/{}", earlier.unwrap_or_default()), move |app| previous_history(app, id.clone()), cx);
+            let held = query::query(format!("previous-history/{id}/{}", earlier.unwrap_or_default()), move |app| previous_history(app, id.clone()), cx).fresh_for(query::ALWAYS, cx);
             let watch = query::watch(&held, cx);
             self.history = Some((held, watch));
         }

@@ -1,6 +1,8 @@
 //! The models that write titles, commit and pull request text and clean up dictation, besides the coding agent
 //! (`text-generators.tsx`). Their keys go to the host and never come back.
 
+use std::time::Duration;
+
 use ade_host::forge::text::text_generation;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, Window, div, px};
@@ -62,7 +64,7 @@ pub fn generators(project: Option<&str>, cx: &mut App) -> Held<Config> {
         let request = json!({"action": "read", "project": project});
         async move { serde_json::from_value(text_generation(app, request).await?).map_err(|error| error.to_string()) }
     };
-    query::query(key, ask, cx)
+    query::query(key, ask, cx).fresh_for(Duration::from_secs(60), cx)
 }
 
 /// Does `request`; what is read of the generators is read again unless it only asked one of them.

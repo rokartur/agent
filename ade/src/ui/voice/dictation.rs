@@ -69,7 +69,7 @@ pub fn level_meter(levels: &[f32], cx: &App) -> AnyElement {
 
 /// Whether voice input can run at all on this device.
 pub fn available(cx: &mut App) -> Held<bool> {
-    query::blocking(AVAILABLE, |app| Ok(ade_host::speech::dictation_available(app.clone(), app.state())), cx)
+    query::blocking(AVAILABLE, |app| Ok(ade_host::speech::dictation_available(app.clone(), app.state())), cx).fresh_for(Duration::from_secs(10), cx)
 }
 
 pub fn status(cx: &mut App) -> Held<VoiceStatus> {
@@ -755,14 +755,16 @@ fn said_whole(words: String) -> impl IntoElement {
     canvas(tell, |_, (), _, _| {}).absolute().size_0()
 }
 
-/// Writes words at the caret of an answer's field, with the spaces they need around them.
-pub fn insert(field: &Entity<TextareaState>, words: &str, window: &mut Window, cx: &mut App) {
+/// Writes words at the caret of a field, with the spaces they need around them. False when there was nothing to write.
+pub fn insert(field: &Entity<TextareaState>, words: &str, window: &mut Window, cx: &mut App) -> bool {
     field.update(cx, |field, cx| {
         let words = transcript_insertion(&field.value(), field.selected_range(), words);
-        if !words.is_empty() {
+        let any = !words.is_empty();
+        if any {
             field.replace(SharedString::from(words), window, cx);
         }
-    });
+        any
+    })
 }
 
 #[cfg(test)]

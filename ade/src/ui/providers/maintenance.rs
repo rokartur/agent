@@ -86,7 +86,7 @@ fn maintenance(cx: &mut App) -> Entity<Maintenance> {
     if let Some(kept) = cx.try_global::<Kept>() {
         return kept.0.clone();
     }
-    let options = query::query(OPTIONS, |app| ask::<Options>(app, json!({ "action": "read" })), cx);
+    let options = query::query(OPTIONS, |app| ask::<Options>(app, json!({ "action": "read" })), cx).fresh_for(Duration::from_secs(60), cx);
     let kept = cx.new(|cx| Maintenance { _changes: query::watch(&options, cx), options, rows: None, asked: None, saving: false, running: false, problem: "".into() });
     cx.set_global(Kept(kept.clone()));
     kept

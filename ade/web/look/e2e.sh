@@ -42,6 +42,7 @@ mkdir -p ../target/Resources && ln -sfn \$page ../target/Resources/web
 behind=\$PWD/../target/.e2e-behind.dylib
 [[ \$behind -nt ../scripts/e2e-behind.m ]] || clang -dynamiclib -fobjc-arc -framework AppKit ../scripts/e2e-behind.m -o "\$behind"
 export ADE_AGENT_CLI=\$PWD/../../cli/target/debug/agent ADE_APP=\$PWD/../target/debug/ade ADE_E2E_PORT=$port ADE_TEST_BEHIND=\$behind
+${ADE_TEST_CYCLES:+export ADE_TEST_CYCLES=$ADE_TEST_CYCLES}
 if [[ -n "${ADE_PACKAGE:-}" ]]; then
   [[ -f dist/mobile.html ]] || bun run build > /dev/null || exit 1
   export ADE_APP=\$(cd .. && pwd)/dist/Agent.app/Contents/MacOS/ade-tauri ADE_TEST_NATIVE_MENU=\$PWD/../target/.desktop-native ADE_PROFILE=debug

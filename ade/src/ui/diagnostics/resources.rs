@@ -84,7 +84,7 @@ fn icon_stat(stat: IconStat, room: Room, cx: &App) -> Div {
         .px(px(room.inset))
         .py(px(16.))
         .child(tiny(400).flex().items_center().gap(px(8.)).text_color(fade(muted, 0.7)).child(mark).child(caps(label)))
-        .child(number.child(Label::new(value).tracking(-0.05)))
+        .child(number.child(Label::new(value).tracking(-0.05).truncate()))
         .children(detail.map(|detail| tiny(400).mt(px(6.)).truncate().text_color(fade(muted, 0.6)).child(detail)))
 }
 
@@ -302,7 +302,7 @@ pub fn host(snapshot: &Read<ResourceSnapshot>, retrying: bool, retry: Act, windo
             let title = if data.is_some() { "Host power signals unavailable" } else { "Waiting for host state." };
             let about = data.map(|_| {
                 let words = tr("This system does not report its power source or CPU speed limit. Process telemetry remains fully active.", cx);
-                text(div(), 400, 11., 17.875).mt(px(6.)).max_w(px(384.)).text_color(fade(look.text_muted, 0.7)).child(words)
+                small(400).mt(px(6.)).max_w(px(384.)).text_color(fade(look.text_muted, 0.7)).child(words)
             });
             div()
                 .rounded(radius::XL)
@@ -578,7 +578,7 @@ pub fn attribution(snapshot: Option<&ResourceSnapshot>, window: &mut Window, cx:
         "Native counters identify which process is reading or writing. These application-level counters identify known Agent operations so process spikes can be correlated with specific persistence and logging paths.",
         cx,
     );
-    let about = text(div(), 400, 11., 17.875).bg(fade(look.surface_muted, 0.15)).rounded_t(px(11.)).px(px(room.inset)).py(px(12.)).text_color(look.text_muted).child(about);
+    let about = small(400).bg(fade(look.surface_muted, 0.15)).rounded_t(px(11.)).px(px(room.inset)).py(px(12.)).text_color(look.text_muted).child(about);
     let body = div().flex().flex_col().child(about).child(div().border_t_1().border_color(fade(look.border, 0.6)).child(table));
     let note = tiny(400).text_color(fade(look.text_muted, 0.55)).child(tr("Logical bytes by operation", cx));
     Section::new(title).icon("database").action(note).child(Group::new().child(body)).into_any_element()

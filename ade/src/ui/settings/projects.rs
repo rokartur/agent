@@ -11,6 +11,7 @@ use serde_json::Value;
 use super::layout::{Group, Row, Section, block, hairline, native_select, press};
 use super::sidebar::listed;
 use super::{Place, others};
+use crate::ui::environments::parts::{FOLD, triangle};
 use crate::i18n::tr;
 use crate::look::{look, text};
 use crate::query;
@@ -121,7 +122,7 @@ fn own(keys: &[String], overrides: &BTreeMap<String, Grouping>, window: &mut Win
             cx.notify();
         });
     });
-    let summary = text(summary, 400, 14., 20.).w_full().gap(px(4.)).text_color(foreground).child(if shown { "▾" } else { "▸" }).child(label);
+    let summary = text(summary, 400, 14., 20.).relative().w_full().pl(px(FOLD)).text_color(foreground).child(triangle(shown)).child(label);
     let words = tr("Overrides the global grouping for this repository.", cx);
     let rows: Vec<_> = keys
         .iter()

@@ -146,9 +146,11 @@ impl Clones {
                 format!("clone:{}:{}", clone.path, self.count).into()
             });
             let (this, phase): (Entity<Clones>, _) = (cx.entity(), clone.phase);
-            let toast = toast(clone).id(id.clone()).on_close(move |_, _, cx| this.update(cx, |clones, _| {
-                clones.closed.insert(attempt.clone(), phase);
-            }));
+            let toast = toast(clone).id(id.clone()).on_close(move |_, _, cx| {
+                this.update(cx, |clones, _| {
+                    clones.closed.insert(attempt.clone(), phase);
+                })
+            });
             self.shown.insert(clone.path.clone(), (id, says));
             show(toast, window, cx);
         }

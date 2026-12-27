@@ -286,7 +286,7 @@ fn a_switch_of_the_layout_keeps_the_line_in_the_middle(cx: &mut TestAppContext) 
             let at = review.items.iter().position(|item| matches!(item, Item::Lines(..))).unwrap();
             let Item::Lines(block, range) = &review.items[at] else { unreachable!() };
             let row = block.find(Side::New, 123).unwrap().1;
-            review.list.bounds_for_item(at).unwrap().top() + review.into_lines(block, range, row) - review.list.viewport_bounds().center().y
+            review.list.bounds_for_item(at).unwrap().top() + review.down_lines(block, range, row) - review.list.viewport_bounds().center().y
         });
         assert!(away.abs() <= draw::LINE * 2., "{away:?} from the middle in {view:?}");
     }
@@ -326,7 +326,7 @@ fn what_folds_is_one_entry_until_it_is_folded(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_way_to_a_file_takes_a_while_and_ends_there(cx: &mut TestAppContext) {
-    let long = |name: &str| DiffFile { path: name.to_owned().into(), patch: Some(format!("@@ -0,0 +1,100 @@\n{}", "+line\n".repeat(100))), ..DiffFile::default() };
+    let long = |name: &str| DiffFile { path: name.to_owned(), patch: Some(format!("@@ -0,0 +1,100 @@\n{}", "+line\n".repeat(100))), ..DiffFile::default() };
     let open = open_with(false, read_only(), vec![long("a.rs"), long("b.rs"), long("c.rs")], 700., cx);
     cx.executor().advance_clock(Duration::from_secs(1));
     open.settle(cx);

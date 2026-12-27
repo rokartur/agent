@@ -44,7 +44,7 @@ impl Global for Triage {}
 
 /// What this install is and where it keeps its log and traces. It does not change while the app runs.
 pub fn about(cx: &mut App) -> Held<DiagnosticsAbout> {
-    query::query("diagnostics/about", |app: AppHandle| async move { diagnostics_about(app.state()).await }, cx)
+    query::query("diagnostics/about", |app: AppHandle| async move { diagnostics_about(app.state()).await }, cx).fresh_for(query::ALWAYS, cx)
 }
 
 /// Starts triage with the agent of the chat, as a new session takes it: no session opens twice for two clicks, and a

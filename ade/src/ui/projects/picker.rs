@@ -1,11 +1,13 @@
 //! Where a new session works: this folder, a new worktree or one that exists (`workspace-picker.tsx` and the choice of
 //! `worktrees.tsx`).
 
+use std::time::Duration;
+
 use ade_core::workspace::plan::{BranchPreview, ExistingWorktree, Mode, Options, Pick, Plan, RefChoice, RefKind, ScriptPlan};
 use ade_host::window::SessionInfo;
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::scroll::ScrollbarAxis;
-use gpui_kit::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, KeyDownEvent, SharedString, Subscription, Window, div, px, relative};
 
@@ -13,8 +15,8 @@ use super::Intent;
 use super::raw::{Text, alert, check, footer, listbox, mono, note, option, paragraph, pre, row, small, small_button, status};
 use super::script_form::visible_script;
 use super::worktrees::{
-    Choice, Remembered, available_modes, cycle_mode, filter_refs, initial_choice, locked_reason, missing, mode_label, relative_time, remember, remembered, reuse_previous, script_to_approve, short_hash,
-    sort_refs, tail, to_pick,
+    Choice, Remembered, available_modes, cycle_mode, filter_refs, initial_choice, locked_reason, missing, mode_label, relative_time, remember, remembered, reuse_previous, script_to_approve,
+    short_hash, sort_refs, tail, to_pick,
 };
 use crate::host;
 use crate::look::look;
@@ -32,7 +34,7 @@ use crate::ui::{data, drafts};
 
 pub fn options(project: &str, cx: &mut App) -> Held<Options> {
     let of = project.to_string();
-    query::query(format!("worktree-options/{project}"), move |app| ade_host::worktrees::worktree_options(app, of.clone()), cx)
+    query::query(format!("worktree-options/{project}"), move |app| ade_host::worktrees::worktree_options(app, of.clone()), cx).fresh_for(Duration::from_secs(5), cx)
 }
 
 /// Asks where the new session works and opens it.
@@ -267,13 +269,7 @@ impl Picker {
                 .when_some(locked.clone(), |button, locked| button.tooltip(locked))
                 .on_click(cx.listener(move |picker, _, _, cx| picker.change(|choice| choice.mode = mode, cx)));
             // The kit's button has no state for a reader, so the box around it says which mode is chosen.
-            div()
-                .id(("mode", at))
-                .role(gpui_kit::Role::RadioButton)
-                .aria_label(mode_label(mode))
-                .aria_toggled(chosen.into())
-                .child(button)
-                .test_support()
+            div().id(("mode", at)).role(gpui_kit::Role::RadioButton).aria_label(mode_label(mode)).aria_toggled(chosen.into()).child(button).test_support()
         });
         let modes = div().id("modes").role(gpui_kit::Role::RadioGroup).aria_label("Where the session works").flex().items_center().gap(px(4.)).children(modes);
         let base = (choice.mode == Mode::New && locked.is_none()).then(|| self.base(options, choice, inert, cx));
@@ -425,7 +421,13 @@ impl Render for Picker {
                 inner = inner.child(status("checking", "Checking the checkout…"));
             } else if let Some(error) = held.error(cx).cloned() {
                 let again = held.clone();
-                let retry = row("plan-retry", "Retry", false, false, window, cx).w_auto().px_0().py_0().text_color(danger).child("Retry").on_click(move |_, _, cx| again.update(cx, |plan, cx| plan.refetch(cx)));
+                let retry = row("plan-retry", "Retry", false, false, window, cx)
+                    .w_auto()
+                    .px_0()
+                    .py_0()
+                    .text_color(danger)
+                    .child("Retry")
+                    .on_click(move |_, _, cx| again.update(cx, |plan, cx| plan.refetch(cx)));
                 inner = inner.child(div().flex().flex_wrap().items_center().gap(px(4.)).child(alert("plan-failed", error, cx)).child(retry));
             }
             inner = inner.children(held.data(cx).map(|plan| plan_summary(plan, cx)));
@@ -524,10 +526,8 @@ fn describe_preview(preview: &BranchPreview, cx: &App) -> Option<AnyElement> {
 fn plan_summary(plan: &Plan, cx: &App) -> impl IntoElement + use<> {
     let look = look(cx);
     let secondary = look.text_secondary;
-    let mut rows: Vec<(&'static str, AnyElement)> = vec![
-        ("Branch", mono(div(), cx).child(plan.branch.clone()).into_any_element()),
-        ("Folder", mono(div(), cx).child(plan.path.clone()).into_any_element()),
-    ];
+    let mut rows: Vec<(&'static str, AnyElement)> =
+        vec![("Branch", mono(div(), cx).child(plan.branch.clone()).into_any_element()), ("Folder", mono(div(), cx).child(plan.path.clone()).into_any_element())];
     let commit: String = plan.base_commit.chars().take(8).collect();
     rows.push(("From", mono(div().flex().flex_wrap().gap(px(8.)), cx).child(plan.start_from.clone()).child(div().text_color(secondary).child(commit)).into_any_element()));
     if plan.copies_total > 0 {

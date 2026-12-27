@@ -753,7 +753,7 @@ fn allow(tools: &mut Vec<String>, group: &str, on: bool) {
 fn ask(asked: Asked, cx: &mut Context<BotForm>) -> (Asked, Held<Vec<ConfigOption>>, Subscription) {
     let (command, account, model) = asked.clone();
     let key = format!("agent-options/{}", serde_json::to_string(&asked).unwrap_or_default());
-    let held = query::query(key, move |app| bots_options(app, command.clone(), account.clone(), model.clone()), cx);
+    let held = query::query(key, move |app| bots_options(app, command.clone(), account.clone(), model.clone()), cx).fresh_for(Duration::from_secs(300), cx);
     let watched = query::watch(&held, cx);
     (asked, held, watched)
 }
