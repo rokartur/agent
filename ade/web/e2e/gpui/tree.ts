@@ -62,7 +62,7 @@ export class Node {
   ) {}
 
   /** A choice of a closed select, which is not drawn: the select tells its name, as a page's has its options. */
-  private get choice(): string | undefined {
+  get choice(): string | undefined {
     const { data, role } = this.raw;
     return role === undefined && data?.tag === "option" ? (data.label ?? "") : undefined;
   }
@@ -313,7 +313,7 @@ type Simple = (node: Node) => boolean;
 type Step = { combinator: " " | ">" | "+" | "~"; test: Simple };
 
 // No role is only theirs: the app names them, `.data("tag", "summary")`, as it can any other element.
-const NAMED = ["summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe"];
+const NAMED = ["mark", "summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe"];
 
 const TAGS: Record<string, string[]> = {
   a: ["link"],

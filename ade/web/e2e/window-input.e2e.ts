@@ -4,7 +4,7 @@ import { expect, invoke, newHome, seedIndex, test } from "./app";
 import { chat, composer, desktopHome, FAST, front, sent } from "./desktop-fixtures";
 import type { Page } from "@playwright/test";
 
-/** The sidebar's width without the line beside it, which its box in the native window has too. */
+/** Without the line on its right. */
 const width = async (page: Page) =>
   `${(await page.getByRole("complementary", { name: "Sessions" }).boundingBox())!.width - 1}px`;
 

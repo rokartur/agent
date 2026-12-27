@@ -276,13 +276,12 @@ impl Workspace {
         })
         .w(px(384.))
         .initial_focus(Initial::This(keep))
-        .on_close(move |_, cx| {
+        .on_close(move |window, cx| {
             // Closed with its tab, the next one in front has asked for the keyboard already.
-            let _ = back.update(cx, |workspace, cx| {
-                if workspace.keyboard.is_none() {
-                    workspace.focus_tab(&tab_key(&first), cx);
-                }
-            });
+            let kept = back.read_with(cx, |workspace, cx| workspace.keyboard.is_none().then(|| workspace.chip(&tab_key(&first), cx)));
+            if let Ok(Some(chip)) = kept {
+                window.defer(cx, move |window, cx| chip.focus(window, cx));
+            }
         })
         .open(window, cx);
     }

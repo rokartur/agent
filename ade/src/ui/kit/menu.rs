@@ -369,6 +369,10 @@ impl Tree {
 
     /// Moves to a row; `None` leaves the menu with no row chosen.
     fn highlight(&mut self, depth: usize, row: Option<usize>, reveal: bool, window: &mut Window, cx: &mut Context<Tree>) {
+        // On its way out it leaves the keyboard to what the choice gave it to.
+        if self.popup.upgrade().is_none_or(|popup| !popup.read(cx).is_open()) {
+            return;
+        }
         let Some(level) = self.levels.get_mut(depth) else { return };
         if level.open.is_some() && level.open != row && row.is_some() {
             level.open = None;

@@ -113,6 +113,7 @@ pub fn select(
                 .disabled(disabled)
                 .accessibility_label(name)
                 .aria_value(shown.clone())
+                .data("tag", "select")
                 .data("value", now)
                 .flex()
                 .items_center()

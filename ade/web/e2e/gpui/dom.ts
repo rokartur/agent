@@ -383,8 +383,17 @@ export async function run(
     const result: unknown = await (script as (...args: unknown[]) => unknown)(...(subject ? [given, arg] : [arg]));
     await Promise.all(look.done);
     if (result instanceof Element) throw new Unsupported("a script that gives an element back");
-    return result === undefined ? undefined : (JSON.parse(JSON.stringify(result) ?? "null") as unknown);
+    return plain(result);
   } finally {
     uninstall();
   }
+}
+
+/** What a page gives back of a value: plain, with `undefined` kept, which JSON turns into `null` in a list. */
+function plain(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(plain);
+  if (typeof value === "function") return undefined;
+  if (typeof value !== "object" || value === null) return value;
+  if ("toJSON" in value && typeof value.toJSON === "function") return plain((value.toJSON as () => unknown)());
+  return Object.fromEntries(Object.entries(value).map(([name, own]) => [name, plain(own)]));
 }

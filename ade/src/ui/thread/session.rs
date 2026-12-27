@@ -1230,6 +1230,7 @@ impl Thread {
         let project = crate::ui::kit::tooltip::tip(project, info.folder.clone().into());
         div()
             .id("welcome")
+            .data("class", "welcome")
             .flex()
             .flex_col()
             .items_center()
@@ -1335,6 +1336,12 @@ impl Thread {
         }
         self.problem = SharedString::default();
         let (path, cancels) = (clone.path.clone(), clone.cancels);
+        if discard {
+            // Without the clone nothing holds the messages that wait, and they must not go to an empty checkout.
+            let others = self.sessions.data(cx).into_iter().flat_map(|list| list.iter()).filter(|session| session.project == path).map(|session| session.id.clone());
+            let held: Vec<String> = others.chain([self.id.clone()]).collect();
+            held.iter().for_each(|id| crate::ui::composer::pause_queue(id, cx));
+        }
         let changed = host::call(
             move |app| async move {
                 use ade_host::project_sources::{project_clone_cancel, project_clone_discard, project_clone_retry};
@@ -1613,7 +1620,7 @@ impl Render for Thread {
         }
         let backdrop = blank.then(|| backdrop::behind(column, inset, window, cx)).flatten();
         let ends = (tall - px(340.)).clamp(px(0.), px(100.));
-        let body = div().data("empty", blank).relative().size_full().pr(inset).flex().flex_col().when(blank, |body| body.justify_center().pb(ends)).children(backdrop).children(top).child(transcript).children(under);
+        let body = div().data("class", "chat-body").data("empty", blank).relative().size_full().pr(inset).flex().flex_col().when(blank, |body| body.justify_center().pb(ends)).children(backdrop).children(top).child(transcript).children(under);
         ground.child(self.measure(cx)).child(elements::hook(body, Hook::Chat, cx)).children(self.composer.as_ref().map(|_| crate::ui::composer::parts::drop_zone(&self.id, cx)))
     }
 }
