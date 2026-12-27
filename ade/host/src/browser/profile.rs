@@ -1,9 +1,9 @@
-//! The profiles a browser tab keeps its cookies, storage and cache in. Each is a directory of its own beside the app's
-//! in CEF's cache, so what one profile is signed in to never meets another's or the app's own; an incognito tab has no
+//! The profiles a browser tab keeps its cookies, storage and cache in. Each is a directory of its own in the store's
+//! `browser-data`, so what one profile is signed in to never meets another's; an incognito tab has no
 //! directory and keeps nothing past its closing. Which profiles there are and what they are called is the window's to
 //! keep: it names the profile a tab opens in, and this module turns the name into a directory.
 //!
-//! A removed profile's directory is deleted only while Chromium does not hold it: at once when no tab opened in it
+//! A removed profile's directory is deleted only while no web view holds it: at once when no tab opened in it
 //! during this run of the app, and the next time the app runs otherwise. Until then the name is kept here, and no tab
 //! opens in it again.
 
@@ -43,7 +43,7 @@ impl Profile {
         }
     }
 
-    /// The profile's directory under CEF's cache; none for incognito.
+    /// The name of the profile's directory; none for incognito.
     pub fn directory(&self) -> Option<String> {
         match self {
             Profile::Default => Some(DEFAULT_DIRECTORY.into()),
@@ -75,7 +75,7 @@ fn is_name(id: &str) -> bool {
     !id.is_empty() && id.len() <= ID_MAX_LENGTH && id.bytes().all(|byte| plain(byte) || byte == b'-') && plain(id.as_bytes()[0])
 }
 
-/// What the file keeps: where CEF put each profile a tab opened in, and which of the user's were removed since.
+/// What the file keeps: where each profile a tab opened in has its directory, and which of the user's were removed since.
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Kept {
     #[serde(default)]
@@ -92,7 +92,7 @@ fn write(root: &Path, kept: &Kept) -> Result<(), String> {
     store::write_json(&root.join(FILE), &serde_json::to_value(kept).map_err(|error| error.to_string())?)
 }
 
-/// Remembers where CEF keeps `profile`, as CEF itself said when a tab opened in it.
+/// Remembers where `profile` has its directory, noted when a tab opens in it.
 pub fn located(root: &Path, profile: &Profile, directory: &Path) -> Result<(), String> {
     let Some(key) = profile.key() else { return Ok(()) };
     let mut kept = read(root)?;
@@ -103,7 +103,7 @@ pub fn located(root: &Path, profile: &Profile, directory: &Path) -> Result<(), S
     write(root, &kept)
 }
 
-/// Where CEF keeps `profile`, once a tab has opened in it.
+/// Where `profile` has its directory, once a tab has opened in it.
 pub fn directory(root: &Path, profile: &Profile) -> Result<Option<PathBuf>, String> {
     let Some(key) = profile.key() else { return Ok(None) };
     Ok(read(root)?.directories.get(key).filter(|directory| is_directory_of(directory, profile)).cloned())
@@ -123,9 +123,9 @@ pub fn remove(root: &Path, id: &str) -> Result<(), String> {
     write(root, &kept)
 }
 
-/// Chromium on Linux and Windows opens the app's window in the profile used last, and re-creates that one if its directory
-/// no longer exists. After a tab that is the tab's: the window then missed everything it had kept, and shared a profile
-/// with the pages. Run only before CEF starts. The cache root comes from the runtime configuration, never the registry.
+/// For the `Local State` of the versions on CEF: Chromium on Linux and Windows opened the app's window in the profile
+/// used last, and re-created that one if its directory no longer existed. After a tab that was the tab's, so the window
+/// missed everything it had kept. Nothing but its tests calls this since the window is no web page.
 #[cfg(any(test, target_os = "linux", windows))]
 pub fn forget_startup_profile(cache: &Path) -> Result<(), String> {
     let path = cache.join("Local State");
@@ -200,7 +200,7 @@ mod tests {
         Profile::Named(id.into())
     }
 
-    /// A profile's directory as CEF makes it, with something in it.
+    /// A profile's directory as a web view makes it, with something in it.
     fn made(root: &Path, id: &str) -> PathBuf {
         let directory = root.join("cef").join(format!("{DIRECTORY_PREFIX}{id}"));
         std::fs::create_dir_all(directory.join("Network")).unwrap();

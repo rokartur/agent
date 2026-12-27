@@ -29,7 +29,7 @@ fn windows(data: &str) -> Result<Value, String> {
         for bucket in group["buckets"].as_array().into_iter().flatten() {
             let Some(remaining) = bucket["remaining_fraction"].as_f64() else { continue };
             let Some(id) = bucket["id"].as_str() else { continue };
-            // Only send known family labels and numeric values to the webview.
+            // Only send known family labels and numeric values to the window.
             let family = if id.starts_with("gemini-") || group["name"] == "Gemini models" {
                 "Gemini"
             } else if id.starts_with("3p-") || group["name"] == "Claude and GPT models" {

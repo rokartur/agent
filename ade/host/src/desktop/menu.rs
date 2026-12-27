@@ -5,7 +5,7 @@
 //! interface is no web page.
 
 use serde::{Deserialize, Serialize};
-/// What a menu item of ours does. The page asks for the same things by name (`desktop_menu_action`).
+/// What a menu item of ours does. The window asks for the same things by name (`desktop_menu_action`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "kebab-case")]
 pub enum Action {
@@ -21,12 +21,12 @@ pub enum Action {
     Delete,
     SelectAll,
     PasteAsText,
-    /// Asks the page to save what it holds, then reloads; reloads anyway when the page does not answer.
+    /// Asks the window to save what it holds, then reloads; reloads anyway when the window does not answer.
     Reload,
     ForceReload,
-    /// The page takes the reload from here: it saves what it holds first, and stays when that fails.
+    /// The window takes the reload from here: it saves what it holds first, and stays when that fails.
     ReloadHeld,
-    /// The page saved what it holds: reload at once.
+    /// The window saved what it holds: reload at once.
     ReloadNow,
     ForceReloadNow,
     CustomFrontend,
@@ -66,7 +66,7 @@ impl Action {
         Action::Minimize,
     ];
 
-    /// The name the page uses, which is also how serde writes the action.
+    /// The name the window uses, which is also how serde writes the action.
     pub fn name(self) -> &'static str {
         match self {
             Action::Settings => "settings",
@@ -124,7 +124,7 @@ impl Platform {
         }
     }
 
-    /// The platform a name stands for; the test harness shows the page another one than the app runs on.
+    /// The platform a name stands for; the test harness shows the window another one than the app runs on.
     pub fn named(name: &str) -> Option<Platform> {
         [Platform::Macos, Platform::Windows, Platform::Linux].into_iter().find(|platform| platform.name() == name)
     }
@@ -219,7 +219,7 @@ pub fn template(platform: Platform, shown: &Shown) -> Vec<Top> {
     if !mac {
         file.extend([action(Action::Settings, "Settings...", Some("CmdOrCtrl+,")), Item::Separator]);
     }
-    // Cmd/Ctrl+W belongs to the page's tab close; it must never close the window.
+    // Cmd/Ctrl+W closes a tab of the window; it must never close the window itself.
     file.push(match platform {
         Platform::Macos => action(Action::CloseWindow, "Close Window", None),
         Platform::Windows => action(Action::Quit, "Exit", None),
@@ -227,8 +227,8 @@ pub fn template(platform: Platform, shown: &Shown) -> Vec<Top> {
     });
     menus.push(Top { text: "File".into(), items: file });
 
-    // The OS's own editing items reach Chromium through the responder chain on macOS. Elsewhere `muda` has none
-    // that reach a web view, so the same commands go to the focused frame; their keys are Chromium's own, shown here.
+    // On macOS the OS's own editing items act on what has the focus, a web view included. Elsewhere there are none, so
+    // the same commands are the app's own; their keys are the ones the fields and the pages know, shown here.
     let mut edit = if mac {
         vec![native(Native::Undo, "Undo"), native(Native::Redo, "Redo"), Item::Separator, native(Native::Cut, "Cut"), native(Native::Copy, "Copy"), native(Native::Paste, "Paste")]
     } else {

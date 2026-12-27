@@ -1,4 +1,4 @@
-//! Device preferences shared with the CLI. Never send the saved proxy token to the webview.
+//! Device preferences shared with the CLI. Never send the saved proxy token to the window.
 mod custom;
 mod limits;
 use super::{files, settings_path, update_settings};

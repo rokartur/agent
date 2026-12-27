@@ -1,5 +1,5 @@
 //! Optional GitHub App sign-in for github.com. Device and refresh grants stay
-//! in this process. No account data goes into project settings or the webview.
+//! in this process. No account data goes into project settings or the window.
 use super::run::{Cli, Program, READ};
 use serde_json::{Value, json};
 use std::sync::Mutex;

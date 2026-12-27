@@ -1,4 +1,4 @@
-//! What the page is told about background activity: one value for the settings page and the sidebar's footer, sent
+//! What the window is told about background activity: one value for the settings page and the sidebar's footer, sent
 //! whole after every change. Building it runs no system tool; the lock and the battery are `power::Schedule`'s, which
 //! is asked for apart.
 

@@ -7,7 +7,7 @@
 //! stops its stream without powering the device off. "Agents can use devices" is a second, separate setting: it
 //! decides whether new agent sessions get the device tools (`agent.rs`), and the bridge checks it again on every call.
 //! Each command takes typed values and runs fixed programs (`xcrun simctl`, `adb`, `emulator`, `axe`, `idb`, `ssh`)
-//! with checked ids, never a line of the page's text.
+//! with checked ids, never a line of the window's text.
 //!
 //! Integration: `mod devices;`, `devices::mcp::run()` for `--device-mcp` before the window opens,
 //! `.manage(devices::Devices::default())`, the commands below in `commands.rs` and `capabilities/default.json`,
@@ -45,7 +45,7 @@ use model::{
     Platform, Screenshot, StreamEvent, ToolVersion,
 };
 
-/// The event every window hears when the state changed: `{ "revision": n }`. The page reads `device_state` again.
+/// The event every window hears when the state changed: `{ "revision": n }`. The window reads `device_state` again.
 pub const EVENT: &str = "device-state";
 const TICKET_LIFE: Duration = Duration::from_secs(600);
 const VERSION_LIMIT: Duration = Duration::from_secs(20);
@@ -458,7 +458,7 @@ impl Devices {
         }
     }
 
-    /// Starts a stream of an opened device for `window`; frames and events go to the page's channels.
+    /// Starts a stream of an opened device for `window`; frames and events go to the window's channels.
     fn stream_start(&self, env: &Env, window: &str, thread: &str, host: &str, id: &str, pump: impl FnOnce(Exec, DeviceSummary) -> Result<Box<dyn stream::Pump>, String>) -> Result<u32, String> {
         let config = self.enabled_config(env)?;
         valid_thread(thread)?;
@@ -691,7 +691,7 @@ impl stream::Pump for BoxedPump {
     }
 }
 
-/// The app's stream: reads the device and sends over the page's channels.
+/// The app's stream: reads the device and sends over the window's channels.
 struct ChannelPump {
     exec: Exec,
     device: DeviceSummary,

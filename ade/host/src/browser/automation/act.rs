@@ -26,7 +26,7 @@ const MAX_VALUE: usize = 64 << 10;
 /// The widest picture an agent is shown.
 const MAX_PICTURE: f64 = 1280.;
 const POLL: Duration = Duration::from_millis(100);
-/// How long the window's page has to write a recording.
+/// How long the window has to write a recording.
 const SAVE: Duration = Duration::from_secs(120);
 
 const STALE: &str = "This element ref is stale. Navigation, handoffs, and new snapshots replace refs; take a fresh snapshot and use its refs.";
@@ -560,7 +560,7 @@ impl Hand<'_> {
         };
         super::emit(self.app);
         let (native, child) = native(self.app, &self.tab.id)?;
-        // The window's page fits a size of its own into the tab's place; out of its sight nothing does.
+        // The window fits a size of its own into the tab's place; out of its sight nothing does.
         if !shown {
             block_on(measure(&native, &child, &setting))?;
         }

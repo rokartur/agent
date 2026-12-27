@@ -300,7 +300,7 @@ fn edit_action(edit: Edit) -> Box<dyn Action> {
     }
 }
 
-/// Tauri's accelerator, `CmdOrCtrl+Shift+V`, as gpui writes a keystroke.
+/// An accelerator of the host's menu, `CmdOrCtrl+Shift+V`, as gpui writes a keystroke.
 fn keystroke(accelerator: &str) -> String {
     let parts: Vec<String> = accelerator
         .split('+')

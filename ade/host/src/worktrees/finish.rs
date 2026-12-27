@@ -1,5 +1,5 @@
 //! Review and finish the worktree belonging to a local session.
-//! The webview can confirm a snapshot but cannot supply a directory to remove.
+//! The window can confirm a snapshot but cannot supply a directory to remove.
 use super::{Worktrees, blocking};
 use ade_core::store::{SessionMeta, Store};
 use ade_core::workspace::{self, Discard, Script, Worktree};
@@ -147,7 +147,7 @@ pub(crate) async fn remove_selected(app: AppHandle, ids: &[String], confirmed: V
 }
 
 /// Include changes to already-dirty and ignored files, not just newly listed
-/// paths. Never read or send the contents of ignored files to the webview.
+/// paths. Never read or send the contents of ignored files to the window.
 fn deletion_revision(dir: &Path) -> Result<u64, String> {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut stamp = DefaultHasher::new();
