@@ -634,7 +634,7 @@ impl Sidebar {
             let focus = window.use_keyed_state(SharedString::from(format!("children:{id}")), cx, |_, cx| cx.focus_handle()).read(cx).clone();
             let ring = focus_visible(&focus, window).then(|| focus_ring(radius::SM, 0., -2., cx));
             let button = base::Button::new("children").track_focus(&focus).accessibility_label(words.clone()).relative().ml(px(12.)).px(px(8.)).py(px(2.)).rounded(radius::SM).text_color(secondary);
-            text(button, 400, 12., 16.)
+            text(button, 400, 12., 18.)
                 .hover(move |button| button.text_color(foreground))
                 .on_click(cx.listener(move |sidebar, _, window, cx| sidebar.toggle_children(&of, None, window, cx)))
                 .child(words)
