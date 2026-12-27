@@ -595,6 +595,7 @@ impl UsagePage {
                     .id("totals")
                     .role(Role::List)
                     .aria_label("Totals")
+                    .data("tag", "dl")
                     .grid()
                     .grid_cols(columns)
                     .gap_x(px(24.))

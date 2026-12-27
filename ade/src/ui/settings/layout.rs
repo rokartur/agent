@@ -303,6 +303,7 @@ impl RenderOnce for Section {
         }
         .role(Role::Group)
         .aria_label(self.title)
+        .data("tag", "section")
     }
 }
 

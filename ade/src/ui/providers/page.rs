@@ -743,6 +743,7 @@ impl Providers {
         });
         div()
             .id(("provider row", at))
+            .data("provider", entry.id.clone())
             .role(Role::ListItem)
             .aria_selected(selected)
             .flex()

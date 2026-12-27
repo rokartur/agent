@@ -113,7 +113,7 @@ pub fn hero(window: &mut Window, cx: &mut App) -> AnyElement {
     let about = held.data(cx).cloned();
     let (muted, strong) = (look(cx).text_muted, look(cx).foreground);
     let version = about.as_ref().map(|about| div().ml(px(6.)).font_weight(FontWeight::NORMAL).text_color(muted).child(format!("v{}", about.version)));
-    let machine = div().id("machine").flex().flex_none().rounded(px(4.)).text_color(strong).child(tr("This machine", cx)).children(version);
+    let machine = div().id("machine").data("machine", "").flex().flex_none().rounded(px(4.)).text_color(strong).child(tr("This machine", cx)).children(version);
     let machine = Tooltip::text(tr("The agent reads Agent's logs here, and asks before it downloads the source, applies a fix or posts anything.", cx)).side(Placement::Bottom).on(machine);
     let command = about.map(|about| {
         let command = about.triage_command.clone();
@@ -124,7 +124,7 @@ pub fn hero(window: &mut Window, cx: &mut App) -> AnyElement {
         let words = if copied.read(cx).now {
             div().child(tr("Copied", cx))
         } else {
-            div().flex().min_w_0().items_center().child(div().flex_none().child(tr("or run", cx))).child(code(program).ml(px(4.)).min_w_0().truncate()).child(code(word).flex_none())
+            div().flex().min_w_0().items_center().child(div().flex_none().child(tr("or run", cx))).child(code(program).ml(px(4.)).min_w_0().truncate()).child(code(word).id("word").data("word", "").flex_none())
         };
         let (tip, copy) = (command.clone(), command.clone());
         let tip = move |_: &mut Window, cx: &mut App| {
@@ -142,5 +142,5 @@ pub fn hero(window: &mut Window, cx: &mut App) -> AnyElement {
     });
     let line = text(div(), 500, 14., 20.).flex().h(px(20.)).w_full().min_w_0().items_center().justify_center().gap(px(6.)).child(machine).children(command.into_iter().flatten());
     let title = text(div(), 400, 30., 36.).w_full().flex().justify_center().text_color(strong).child(Label::new(tr("What went wrong?", cx)).tracking(-0.025));
-    div().flex().flex_col().items_center().w_full().gap(px(10.)).mb(px(18.)).child(title).child(line).into_any_element()
+    div().id("triage-hero").data("triage-hero", "").flex().flex_col().items_center().w_full().gap(px(10.)).mb(px(18.)).child(title).child(line).into_any_element()
 }

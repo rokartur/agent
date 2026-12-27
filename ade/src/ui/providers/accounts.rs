@@ -376,7 +376,8 @@ fn row(at: usize, account: &Account, usage: Option<&Usage>, of: &Of, window: &mu
         menu(account, &id, (up, down, own), of, cx)
     };
     div()
-        .id(SharedString::from(id))
+        .id(SharedString::from(id.clone()))
+        .data("account", id)
         .flex()
         .flex_wrap()
         .min_h(px(48.))

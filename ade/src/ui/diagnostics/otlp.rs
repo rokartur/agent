@@ -259,7 +259,7 @@ impl TelemetryExport {
             };
             text(div(), 400, 12., 16.).flex().flex_wrap().gap_x(px(4.)).text_color(muted).child(words).children(variable.map(|variable| mono(div(), cx).child(variable)))
         });
-        let block = div().flex().flex_col().gap(px(6.)).child(head).child(div().flex().gap(px(8.)).child(div().min_w_0().flex_1().child(field)).child(test)).children(runs);
+        let block = div().id(("signal", at)).data("signal", signal.name()).flex().flex_col().gap(px(6.)).child(head).child(div().flex().gap(px(8.)).child(div().min_w_0().flex_1().child(field)).child(test)).children(runs);
         Some(block.into_any_element())
     }
 
