@@ -583,7 +583,7 @@ fn in_view(scroll: &ScrollHandle) -> impl IntoElement + use<> {
 }
 
 /// A button of the rows over a document, 28 px wide.
-fn tool(id: &'static str, glyph: &'static str, label: SharedString, disabled: bool) -> Button {
+pub fn tool(id: &'static str, glyph: &'static str, label: SharedString, disabled: bool) -> Button {
     Button::new(id).size_of(Size::Sm).variant(Variant::Ghost).size(px(28.)).min_h(px(28.)).flex_none().rounded(radius::LG).p_0().name(label.clone()).tooltip(label).disabled(disabled).icon(glyph, 14.)
 }
 
