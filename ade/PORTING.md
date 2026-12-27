@@ -119,6 +119,22 @@ The 237 files of `ade/web/e2e` (about 1,570 tests) drive the native app now: `we
   list it in the report. Never weaken a test to pass.
 - A fix to `web/e2e/gpui` or `src/e2e.rs` that you need: make it, in a small commit of its own.
 
+Whose files these are:
+
+- sidebar: sidebar* (9 files) spaces-and-models app navigation empty-window agent-lifecycle
+- thread: thread thread-details thread-process transcript activity child-approvals child-sessions approval-feedback serve serve-answer serve-events serve-event-details serve-history serve-information serve-tasks serve-end-session serve-follow-ups serve-cancel serve-mouse serve-transcript-input serve-session-settings serve-review serve-peers serve-harness serve-blood serve-lsp side-chat side-chat-ui side-chat-serve mcp-app mcp-app-codex media codex-visual limit-recovery plugin-status read-aloud-voices native-subagents provider-goals acp-checkpoint command-wake
+- composer: composer-files composer-sources prompt-suggestion question serve-question-files secret-request serve-private serve-prv serve-picker serve-model-keys serve-model-preferences serve-effort-keys serve-speed serve-pr-mentions serve-commands serve-context serve-controls serve-skill-visibility paste-terminal primary-paste files-drop dictation voice voice-command voice-destinations voice-settings speech-dictionary microphone-linux
+- settings: settings settings-scope appearance pane-appearance managed-policy keys-settings text-generators serve-preferences serve-defaults serve-terminal-preferences push-notification reduced-motion accessibility phones-hidden
+- files: annotate document-preview file-comments file-launchers file-links file-preview files-format pdf local-page local-preview database remote-files preview-ports app-ports
+- terminal, browser, device: terminal-* (8 files) agent-terminal serve-shell browser browser-tabs browser-web browser-import agent-browser devices history-swipe teardown window-input
+- computers: environments environment-handoff portable-handoff delegate-machine ssh-host linked-hosts client-access external-mcp onboarding serve-fresh serve-fresh-ui serve-search-import
+- projects: add-project folder-chooser project-actions project-settings projects worktrees serve-worktrees workspaces automations background serve-workflows workflow-cli
+- review: diff-bench diff-large diff-patch review-actions review-git forge forge-actions forge-issues forge-private-drafts forge-watch thread-links agent-pull-requests onepassword-forge
+- usage: usage usage-credits usage-hub diagnostics doctor provider-* (5 files) providers agent-accounts agent-defaults agent-mcp cli-custom-providers cli-mcp-launch opencode-server antigravity-* (3 files) mcp-sign-in mcp-gateway secret-provider tool-settings tool-settings-ui acp-login acp-models acp-registry acp-instance claude-integration codex-chatgpt codex-integration grok-build kiro-v3 muse-msp pi-rpc fx-acp serve-account-choice serve-device-accounts serve-custom-api serve-profiles serve-provider-routing serve-plugin-choices serve-dynamic
+- bots: bots bots-acceptance
+- desktop: desktop desktop-frontend desktop-links desktop-native os-layer os-links snapshot-native window-snapshot system-notification updates palette-navigation host-cli quit
+- the window: window panel-failure panel-keys panel-layout panel-tabs keys keys-rules navigation-pages stability detach serve-panels migration mobile mobile-audio
+
 ## Code
 
 - Small: no wrapper with one user, no option nobody sets, no file per function. A web workaround for the browser
