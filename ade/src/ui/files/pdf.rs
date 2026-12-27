@@ -255,8 +255,8 @@ mod tests {
     #[test]
     fn a_locked_document_opens_with_its_password() {
         for file in [&include_bytes!("../../../tests/fixtures/locked-rc4.pdf")[..], include_bytes!("../../../tests/fixtures/locked-aes.pdf")] {
-            assert!(matches!(Pdf::open(file, None), Err(Refused::Password)));
-            assert!(matches!(Pdf::open(file, Some("shut")), Err(Refused::Password)));
+            assert!(matches!(Pdf::open(file, None), Err(Refused::Locked { incorrect: false })));
+            assert!(matches!(Pdf::open(file, Some("shut")), Err(Refused::Locked { incorrect: true })));
             let pdf = Pdf::open(file, Some("open")).unwrap();
             assert_eq!(pdf.text().unwrap().iter().map(|text| text.trim()).collect::<Vec<_>>(), ["Locked page"]);
             assert_eq!(pdf.draw(0, 310., 1.).unwrap().links[0].1, Target::Web("https://example.invalid/locked".into()));

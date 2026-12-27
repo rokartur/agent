@@ -7,6 +7,7 @@ mod a11y;
 mod badge;
 mod bench;
 mod broadcast;
+mod clipboard;
 #[cfg(feature = "driver")]
 mod e2e;
 mod highlight;
@@ -32,6 +33,16 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, point, px, size};
 
+
+/// On Linux through X11, also on a Wayland desktop, as the versions on Chromium were: a browser tab is an X11 window
+/// inside this one, and Wayland has nothing like it.
+fn application() -> gpui_kit::Application {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("DISPLAY").is_some_and(|display| !display.is_empty()) && std::env::var_os("GPUI_HEADLESS").is_none() {
+        return gpui_kit::platform::linux(gpui_kit::WindowingModes::X11);
+    }
+    gpui_kit::application()
+}
 
 fn main() {
     let started = Instant::now();
@@ -60,7 +71,7 @@ fn main() {
         Err(Refused::Unreadable(error)) => Err(error),
     };
     let (host, requests) = shell::app();
-    let app = gpui_kit::application().with_assets(ui::icons::Icons);
+    let app = application().with_assets(ui::icons::Icons);
     // Before `run`: a link that launches the app arrives before its window exists.
     let linked = host.clone();
     app.on_open_urls(move |urls| {

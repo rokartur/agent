@@ -4,7 +4,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use hayro::hayro_interpret::font::{FontData, FontQuery, Glyph, GlyphRun};

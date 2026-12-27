@@ -115,6 +115,8 @@ gtk = "0.19"
 # The color picker of the desktop, through the version gpui has.
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "screenshot"] }
 async-io = "2"
+# Pictures and files on the clipboard, which gpui does not pass on X11.
+arboard = "3.7"
 javascriptcore-rs = "2.1"
 soup = { package = "soup3", version = "0.9" }
 webkit2gtk = { version = "3.1", features = ["v2_40"] }
