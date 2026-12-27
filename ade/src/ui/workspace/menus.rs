@@ -70,7 +70,7 @@ impl Workspace {
                 });
                 row("Open in main view", false, |workspace, tab, window, cx| {
                     if let Tab::Lane { session } = tab {
-                        workspace.show_related(session.clone(), true, window, cx);
+                        workspace.show_related(session.clone(), false, window, cx);
                     }
                 });
             }

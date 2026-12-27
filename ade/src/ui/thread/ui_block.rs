@@ -446,10 +446,10 @@ fn draw_plot(chart: &Chart, window: &mut Window, cx: &mut App) -> AnyElement {
 
 /// The numbers of a drawing for a screen reader, as a table that takes no room.
 fn unseen_table(chart: &Chart) -> impl IntoElement {
-    let head = div().id("head").role(Role::Row).children(chart.header.iter().enumerate().map(|(at, name)| div().id(("name", at)).role(Role::ColumnHeader).aria_label(name.clone())));
+    let head = div().id("head").role(Role::Row).children(chart.header.iter().enumerate().map(|(at, name)| div().id(("name", at)).role(Role::ColumnHeader).aria_label(name.clone()).child(plain(name.clone()))));
     let rows = chart.rows.iter().enumerate().map(|(at, (label, values))| {
-        let values = values.iter().enumerate().map(|(at, value)| div().id(("value", at)).role(Role::Cell).aria_label(digits(*value)));
-        div().id(("row", at)).role(Role::Row).child(div().id("label").role(Role::RowHeader).aria_label(label.clone())).children(values)
+        let values = values.iter().enumerate().map(|(at, value)| div().id(("value", at)).role(Role::Cell).aria_label(digits(*value)).child(plain(digits(*value))));
+        div().id(("row", at)).role(Role::Row).child(div().id("label").role(Role::RowHeader).aria_label(label.clone()).child(plain(label.clone()))).children(values)
     });
     div().id("table").role(Role::Table).absolute().size_0().overflow_hidden().child(head).children(rows)
 }

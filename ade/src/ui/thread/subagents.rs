@@ -280,7 +280,7 @@ impl TabContent for Subagents {
 }
 
 impl Render for Subagents {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Subagents>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Subagents>) -> impl IntoElement {
         let ground = text(div(), 400, 14., 20.).id("subagents").track_focus(&self.focus).size_full().text_color(look(cx).foreground);
         if !self.shown {
             return ground;
