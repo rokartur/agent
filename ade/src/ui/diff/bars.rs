@@ -381,6 +381,13 @@ impl Diff {
 
 impl Render for Diff {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Diff>) -> impl IntoElement {
+        let name = if self.own { "review_diff" } else { "diff" };
+        div().id("diff-tab").data("testid", name).size_full().child(self.page(window, cx))
+    }
+}
+
+impl Diff {
+    fn page(&mut self, window: &mut Window, cx: &mut Context<Diff>) -> Stateful<Div> {
         self.follow(cx);
         let colors = if prefs::get(cx).diff_color_scheme == prefs::DiffColors::BlueOrange { "blue-orange" } else { "red-green" };
         let root = div().id("review-root").data("diff-colors", colors).debug_selector(|| "review-root".into()).track_focus(&self.focus).flex().flex_col().size_full().on_key_down(cx.listener(Diff::key_down));
