@@ -315,6 +315,11 @@ impl Pickers {
         }
     }
 
+    /// The name of the session's agent; None for one that is not offered.
+    pub fn agent_name(&self) -> Option<String> {
+        self.session.agents.iter().find(|harness| harness.command == self.session.agent).map(|harness| harness.name.clone())
+    }
+
     // --- The panel ---------------------------------------------------------------------------------------------------
 
     fn turn(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
