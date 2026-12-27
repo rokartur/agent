@@ -126,8 +126,11 @@ pub fn hero(window: &mut Window, cx: &mut App) -> AnyElement {
         } else {
             div().flex().min_w_0().items_center().child(div().flex_none().child(tr("or run", cx))).child(code(program).ml(px(4.)).min_w_0().truncate()).child(code(word).flex_none())
         };
-        let tip = div().flex().flex_col().gap(px(4.)).child(tr("Copy command, for a terminal", cx)).child(code(&command).whitespace_normal());
-        let copy = command.clone();
+        let (tip, copy) = (command.clone(), command.clone());
+        let tip = move |_: &mut Window, cx: &mut App| {
+            let code = mono(text(div(), 400, 12., 16.), cx).child(tip.clone());
+            div().flex().flex_col().gap(px(4.)).child(tr("Copy command, for a terminal", cx)).child(code)
+        };
         let button = text(press("triage-command", tr("Copy command, for a terminal", cx), radius::SM, 1., window, cx), 500, 14., 20.)
             .min_w_0()
             .px(px(4.))

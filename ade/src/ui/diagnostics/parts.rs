@@ -306,7 +306,7 @@ pub struct Table {
 impl RenderOnce for Table {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let room = Room::of(window, cx);
-        let look = look(cx).clone();
+        let look = look(cx).tokens.clone();
         let last = self.columns.len() - 1;
         let open = self.kind == Kind::Open;
         // The last cell of a fine or a dense table has the wider padding of a wide window alone.

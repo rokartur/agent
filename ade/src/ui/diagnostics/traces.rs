@@ -22,7 +22,7 @@ use crate::ui::settings::layout::{Group, Section};
 /// The agents, terminals and other processes the app started, with what each runs.
 pub fn live(snapshot: &Read<ResourceSnapshot>, processes: Processes, refresh: Act, window: &mut Window, cx: &mut App) -> AnyElement {
     let (room, format) = (Room::of(window, cx), Format::of(cx));
-    let look = look(cx).clone();
+    let look = look(cx).tokens.clone();
     let data = snapshot.data.as_deref();
     let backend = data.map(|data| &data.groups.backend);
     let numbers = [
@@ -102,7 +102,7 @@ fn history_chart(buckets: &[HistoryBucket], room: Room, cx: &App) -> Div {
 /// CPU and memory of the app's processes over the chosen period.
 pub fn history(history: &Read<ResourceHistory>, chosen: usize, choose: impl Fn(usize, &mut App) + 'static, refresh: Act, window: &mut Window, cx: &mut App) -> AnyElement {
     let (room, format) = (Room::of(window, cx), Format::of(cx));
-    let look = look(cx).clone();
+    let look = look(cx).tokens.clone();
     let data = history.data.as_deref();
     let interval = data.map_or(PENDING.into(), |data| if data.sample_interval_ms == 0 { tr("On demand", cx) } else { format.duration(data.sample_interval_ms.into()).into() });
     let numbers = [
@@ -181,7 +181,7 @@ type Words = [&'static str; 2];
 /// What the app's trace files hold: how many spans, which failed, which ran long, and what they logged.
 pub fn traces(traces: &Read<TraceDiagnostics>, opening: bool, open_error: Option<SharedString>, open: Act, refresh: Act, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let (room, format) = (Room::of(window, cx), Format::of(cx));
-    let look = look(cx).clone();
+    let look = look(cx).tokens.clone();
     let data = traces.data.as_deref();
     let loading = traces.pending && data.is_none();
     let count = |of: fn(&TraceDiagnostics) -> u32| data.map_or(PENDING.into(), |data| format.count(of(data)));

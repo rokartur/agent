@@ -173,7 +173,7 @@ impl DiagnosticsSettings {
         let unopened = self.folder.error.clone().map(|error| small(danger).id("open-failed").role(Role::Alert).aria_label(error.clone()).child(error));
         let body = match view.as_ref() {
             None => waiting(self.logs.error(cx).cloned(), "Reading the log…", cx),
-            Some(LogView { error: Some(error), .. }) => waiting(Some(error.clone().into()), "", cx),
+            Some(view) if view.error.is_some() => waiting(view.error.clone().map(Into::into), "", cx),
             Some(view) => {
                 let lines = view.lines.iter().map(|line| {
                     let words = line.at.as_ref().map_or_else(|| line.text.clone(), |at| format!("{at} {}", line.text));
@@ -228,7 +228,7 @@ impl Render for DiagnosticsSettings {
         let rows = Group::new().children(feedback).child(details).child(triage);
         let head = Section::new(tr("Diagnostics", cx)).id("diagnostics-section").hidden().child(rows);
         let (install, log) = (self.install(window, cx), self.log(window, cx));
-        div().flex().flex_col().gap(px(32.)).child(head).child(install).child(log).child(maintenance::checks(window, cx)).child(self.doctor.clone())
+        div().flex().flex_col().gap(px(32.)).child(head).children(install).child(log).child(maintenance::checks(window, cx)).child(self.doctor.clone())
     }
 }
 
