@@ -829,7 +829,8 @@ impl ListState {
         if let Some(&ListItem::Measured { size, .. }) = cursor.item()
             && cursor.start().count == ix
         {
-            let top = bounds.top() + cursor.start().height - scroll_top;
+            // Agent's change: under the list's own padding, where it is drawn.
+            let top = bounds.top() + padding.top + cursor.start().height - scroll_top;
             return Some(Bounds::from_corners(
                 point(bounds.left() + padding.left, top),
                 point(bounds.right() - padding.right, top + size.height),
