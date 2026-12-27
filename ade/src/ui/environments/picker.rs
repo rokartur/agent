@@ -348,6 +348,7 @@ impl Picker {
             .rounded(radius::MD)
             .px(px(8.))
             .py(px(6.))
+            .min_h(px(32.))
             .when(row.disabled, |button| button.opacity(0.6))
             .when(!row.disabled, |button| button.hover(move |style| style.bg(hover)))
             .children(row.icon.map(|(name, fallback)| environment_icon(&name, fallback, 16.)))

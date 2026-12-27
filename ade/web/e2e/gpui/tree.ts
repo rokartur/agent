@@ -141,7 +141,9 @@ export class Node {
   /** As the page's: an element is visible with a size, also where it is scrolled away. */
   get visible(): boolean {
     if (this.choice !== undefined) return !!this.parent?.visible;
-    return !upward(this, (node) => !!node.raw.hidden) && this.raw.box[2] > 0 && this.raw.box[3] > 0;
+    // The kit's field may have no width beside its icon, which stands in the box of the page's field.
+    const [, , width, height] = (this.fieldBox ?? this.raw).box;
+    return !upward(this, (node) => !!node.raw.hidden) && width > 0 && height > 0;
   }
 
   get disabled(): boolean {
@@ -382,13 +384,13 @@ function compound(text: string): Simple {
       if (/^h[1-6]$/.test(tag))
         tests.push((node) => node.role === "heading" && (node.raw.level ?? Number(tag[1])) === Number(tag[1]));
       else if (
-        ["div", "span", "p", "small", "strong", "em", "pre", "code", "label", "body", "kbd", "b", "i"].includes(
+        ["div", "span", "p", "small", "strong", "em", "code", "label", "body", "kbd", "b", "i"].includes(
           tag,
         )
       )
         continue;
       // A drawing has no role: it says what it is with `.data("tag", "svg")`.
-      else if (tag === "svg") tests.push((node) => node.raw.data?.tag === tag);
+      else if (tag === "svg" || tag === "pre") tests.push((node) => node.raw.data?.tag === tag);
       else {
         const roles = TAGS[tag] ?? (NAMED.includes(tag) ? [] : null);
         if (!roles) throw new Unsupported(`the app has no <${tag}> (${text})`);
@@ -426,7 +428,8 @@ function compound(text: string): Simple {
       const kind = found[1];
       const words = inner.replace(/^["']|["']$/g, "");
       if (kind === "has-text") tests.push((node) => containsText(node, words));
-      else if (kind === "text" || kind === "text-is") tests.push((node) => ownText(node, words, kind === "text-is"));
+      // The text of an element is a node of its own, which no selector names.
+      else if (kind === "text" || kind === "text-is") tests.push((node) => ownText(node, words, kind === "text-is", true));
       else if (kind === "has") tests.push((node) => select(node, inner).length > 0);
       else {
         const any = inner.split(/,(?![^(]*\))/).map((part) => compound(part.trim()));
@@ -524,9 +527,9 @@ export function select(scope: Node, selector: string): Node[] {
 export const containsText = (node: Node, wanted: Match) => matches(node.text, wanted) || matches(node.spaced, wanted);
 
 /** The innermost element with that text, as `getByText` finds it. */
-function ownText(node: Node, wanted: Match, exact: boolean): boolean {
+function ownText(node: Node, wanted: Match, exact: boolean, elements = false): boolean {
   const has = (one: Node) => matches(one.text, wanted, exact) || matches(one.spaced, wanted, exact);
-  return has(node) && !node.children.some(has);
+  return has(node) && !node.children.some((child) => (!elements || child.raw.text === undefined) && has(child));
 }
 
 export const byText = (scope: Node, wanted: Match, exact = false) =>

@@ -416,6 +416,7 @@ impl Composer {
             cx.observe(&approvals, |_, _, cx| cx.notify()),
             cx.observe(&outside, |_, _, cx| cx.notify()),
             cx.observe(&reviews, |_, _, cx| cx.notify()),
+            cx.observe_global::<crate::ui::appearance::Appearance>(|_, cx| cx.notify()),
             cx.observe_self(|this, cx| {
                 let problem = tr(&this.problem, cx);
                 this.replies.update(cx, |replies, cx| replies.wait(this.waiting, problem, cx));

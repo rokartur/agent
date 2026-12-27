@@ -200,7 +200,7 @@ const usagePage = (view: string, size: Scene["size"] = [1100, 1500], ...steps: S
 });
 
 /** A place in the sidebar's footer without a button: the switches over it show only while it is pointed at. */
-const FOOT = [252, 776] as const;
+const FOOT = [24, 776] as const;
 
 /** The sidebar over `seed` after these buttons are clicked by name, and `after` them the same pointer steps in both. */
 const clicked = (seed: Scene["seed"], names: string[], ...after: string[]): Scene => ({
