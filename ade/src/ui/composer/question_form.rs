@@ -11,8 +11,8 @@ use std::time::Duration;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardEntry, Context, Div, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, Keystroke, PathPromptOptions, Role, ScrollHandle, SharedString, Subscription, Task, Toggled, Window,
-    div, px, relative,
+    AnyElement, App, ClipboardEntry, Context, Div, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, Keystroke, PathPromptOptions, Role, ScrollHandle, SharedString, Subscription, Task, Toggled, WeakEntity,
+    Window, WindowId,     div, px, relative,
 };
 use serde_json::Value;
 
@@ -20,10 +20,11 @@ use super::answers::{self, Answers};
 use super::attachments::{Sized, Source};
 use super::question::{Asked, Draft, Kind, Question, answer_failure, ask, cancel, decline, reply};
 use super::question_files;
-use super::{file_card, held, pill};
+use super::{file_card, pill};
 use crate::host;
 use crate::look::{duration, fade, look, mix_srgb, radius, text};
 use crate::ui::icons::icon;
+use crate::ui::keys;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::markdown::Markdown;
@@ -152,7 +153,7 @@ impl Focusable for QuestionForm {
 
 /// The forms on screen, in the order they came: with nothing focused the first of a window has the digits.
 #[derive(Default)]
-struct Shown(Vec<gpui_kit::WeakEntity<QuestionForm>>);
+struct Shown(Vec<(WindowId, WeakEntity<QuestionForm>)>);
 
 impl gpui_kit::Global for Shown {}
 
@@ -170,13 +171,13 @@ impl QuestionForm {
         let keys = this.clone();
         let id = window.window_handle();
         let intercepts = cx.intercept_keystrokes(move |event, window, cx| {
-            let Some(form) = keys.upgrade().filter(|_| window.window_handle() == id) else { return };
+            let Some(form) = keys.upgrade().filter(|_| window.window_handle() == id && !keys::taken(cx)) else { return };
             if form.update(cx, |form, cx| form.key(&event.keystroke, window, cx)) {
-                cx.stop_propagation();
+                keys::take(cx);
             }
         });
-        cx.default_global::<Shown>().0.retain(|form| form.upgrade().is_some());
-        cx.global_mut::<Shown>().0.push(this);
+        cx.default_global::<Shown>().0.retain(|(_, form)| form.upgrade().is_some());
+        cx.global_mut::<Shown>().0.push((id.window_id(), this));
         let watches = cx.observe_in(&answers, window, |this: &mut QuestionForm, _, window, cx| {
             this.follow(window, cx);
             cx.notify();
@@ -498,7 +499,8 @@ impl QuestionForm {
         if overlay::any_open(window, cx) || dialog::any_open(window, cx) || self.field.as_ref().is_some_and(|(_, field, _)| field.composing(cx)) {
             return false;
         }
-        let first = cx.global::<Shown>().0.iter().filter_map(|form| form.upgrade()).any(|form| form == cx.entity());
+        let here = window.window_handle().window_id();
+        let first = cx.global::<Shown>().0.iter().find(|(window, form)| *window == here && form.upgrade().is_some()).is_some_and(|(_, form)| form.entity_id() == cx.entity_id());
         let nowhere = window.focused(cx).is_none();
         let ours = if nowhere { first } else { self.scope.contains_focused(window, cx) || self.focus.contains_focused(window, cx) };
         if !ours {
@@ -733,9 +735,13 @@ pub fn files_at(paths: Vec<PathBuf>) -> Vec<(Sized, Source)> {
 
 /// The files and pictures the clipboard holds.
 pub fn clipboard_files(cx: &App) -> Vec<(Sized, Source)> {
-    let Some(item) = cx.read_from_clipboard() else { return Vec::new() };
+    cx.read_from_clipboard().map_or(Vec::new(), |item| files_in(&item))
+}
+
+/// The files and pictures of what is pasted.
+pub fn files_in(item: &gpui_kit::ClipboardItem) -> Vec<(Sized, Source)> {
     let mut files = Vec::new();
-    for entry in item.into_entries() {
+    for entry in item.entries() {
         match entry {
             ClipboardEntry::Image(image) => {
                 let kind = image.format.mime_type();

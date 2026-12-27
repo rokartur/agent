@@ -1,15 +1,19 @@
 //! The message field of a conversation with its controls, attachments, queue, voice and questions (`composer*.ts*`,
 //! `question*.ts*`, `model-picker.tsx`).
 
-use gpui_kit::App;
+use gpui_kit::{App, BoxShadow, Hsla, Styled, px};
 
 use super::unbuilt::unbuilt;
+use crate::look::{fade, look, radius};
 
 pub mod answers;
 pub mod attachments;
 pub mod citations;
+pub mod chips;
+pub mod field;
 pub mod file_card;
 pub mod history;
+pub mod language_picker;
 pub mod layout;
 pub mod limits;
 pub mod line_keys;
@@ -18,6 +22,7 @@ pub mod mentions;
 pub mod menu_items;
 pub mod models;
 pub mod pasted_keys;
+mod pasted_key_dialog;
 pub mod pastes;
 pub mod pill;
 pub mod pull_request;
@@ -25,9 +30,12 @@ pub mod question;
 pub mod question_files;
 pub mod question_form;
 pub mod queue;
+pub mod secret_card;
 pub mod send;
+mod shell_review;
 pub mod stash;
 pub mod tokens;
+mod trigger_menu;
 pub mod triggers;
 pub mod vim;
 
@@ -36,7 +44,24 @@ unbuilt!(
     Composer(session: String, lane: bool)
 );
 
-/// Whether the key press being handled repeats one that is held down.
-fn held(_: &App) -> bool {
-    false
+/// The surface of what stands on the composer's top edge: the menu of a trigger, the stash and its tab. Its line is
+/// inside it, and it has none where it meets the composer.
+fn drawer<E: Styled>(element: E, cx: &App) -> E {
+    let look = look(cx);
+    let line = if look.choice.high_contrast { look.border_strong } else { look.composer_outline };
+    let side = |x: f32, y: f32| {
+        let mut side = crate::look::shadow(1., y, 0., 0.);
+        (side.color, side.offset.x, side.inset) = (line, px(x), true);
+        side
+    };
+    let mut lines = vec![side(1., 0.), side(-1., 0.), side(0., 1.)];
+    if !look.choice.high_contrast {
+        lines.push(crate::look::shadow(0.05, 1., 2., 0.));
+    }
+    element.min_w_0().overflow_hidden().border_0().rounded(px(0.)).rounded_t(radius::XL2).bg(fade(look.surface_raised, look.choice.glass)).shadow(lines)
+}
+
+/// `0 0 0 1px`: a line around a box that takes no room.
+fn outline(color: Hsla) -> BoxShadow {
+    BoxShadow { color, ..crate::look::shadow(0., 0., 0., 1.) }
 }

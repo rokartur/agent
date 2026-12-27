@@ -30,11 +30,11 @@ pub fn install(cx: &mut App) {
         let Some(layer) = open(window, cx).into_iter().rfind(|layer| layer.kind != Kind::Toasts) else { return };
         if matches!(layer.kind, Kind::Menu | Kind::Context) {
             if (layer.key)(&event.keystroke, window, cx) {
-                cx.stop_propagation();
+                crate::ui::keys::take(cx);
             }
         } else if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() && !layer.focus.contains_focused(window, cx) {
             (layer.close)(Reason::Escape, window, cx);
-            cx.stop_propagation();
+            crate::ui::keys::take(cx);
         }
     })
     .detach();
