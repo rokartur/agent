@@ -191,7 +191,6 @@ test("rewind to here retires that prompt and all after it and drafts it; copy ta
     thread.locator("[data-row]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-row")));
   await expect.poll(kinds).toEqual(["user", "text", "user", "text", "user", "text"]);
 
-  await app.browser.contexts()[0]!.grantPermissions(["clipboard-read", "clipboard-write"]);
   const reply = thread.locator('[data-index="1"]');
   await reply.hover();
   await reply.getByRole("button", { name: "Copy" }).click();
