@@ -143,7 +143,7 @@ impl RenderOnce for FileCard {
         let wide = self.picture.as_ref().and_then(|picture| natural_width(picture, window, cx));
         let look = look(cx);
         let failed = self.state == State::Failed;
-        let (corners, inset, gap, side, (x, y)) = if self.small { (radius::PANEL, 5., 6., 28., (6., 4.)) } else { (radius::SURFACE, 7., 10., 32., (8., 6.)) };
+        let (corners, inset, gap, side, (x, y)) = if self.small { (gpui_kit::Pixels::from(radius::PANEL), 5., 6., 28., (6., 4.)) } else { (radius::SURFACE.into(), 7., 10., 32., (8., 6.)) };
         let (muted, danger, over, progress) = (look.surface_muted, look.danger, look.surface_muted, look.accent);
         let fading = self.picture.is_some() && self.state != State::Done;
         let media = div()

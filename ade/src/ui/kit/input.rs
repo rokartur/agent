@@ -172,7 +172,7 @@ pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32
     let look = look(cx);
     let invalid = field.invalid || field.error.is_some();
     let focused = focus.is_focused(window) && !field.disabled;
-    let corners = field.style.corner_radii.top_left.map_or(radius::CONTROL, |corner| corner.to_pixels(window.rem_size()));
+    let corners = field.style.corner_radii.top_left.map_or(radius::CONTROL.into(), |corner| corner.to_pixels(window.rem_size()));
     let border = match (invalid, focused) {
         (true, _) => look.danger,
         (false, true) => look.ring,
@@ -204,6 +204,9 @@ pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32
     let said = field.error.clone().or_else(|| field.description.clone()).unwrap_or_default();
     div()
         .id(("text-field", id))
+        .data("field", "")
+        .data("aria-invalid", invalid)
+        .data("description", said)
         .flex()
         .flex_col()
         .min_w_0()

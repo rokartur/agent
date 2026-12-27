@@ -205,7 +205,7 @@ impl RenderOnce for Button {
             Size::Md => (32., 12.),
             Size::Lg => (36., 16.),
         };
-        let corners = self.style.corner_radii.top_left.map_or(radius::CONTROL, |corner| corner.to_pixels(window.rem_size()));
+        let corners = self.style.corner_radii.top_left.map_or(radius::CONTROL.into(), |corner| corner.to_pixels(window.rem_size()));
         let ring = (focus_visible(&focus, window) && !self.disabled).then(|| focus_ring(corners, 1., 1., cx));
         let mut button = base::Button::new(self.id)
             .track_focus(&focus)
