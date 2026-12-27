@@ -149,13 +149,17 @@ impl IconPicker {
     }
 
     fn choose_file(&mut self, cx: &mut Context<IconPicker>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+        let picked = host::choose(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None }, cx);
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = picked.await
-                && let Some(path) = paths.into_iter().next()
-            {
-                let _ = this.update(cx, |picker, cx| picker.save(Choice::File(path), cx));
-            }
+            let picked = picked.await;
+            let _ = this.update(cx, |picker, cx| match picked.map(|paths| paths.into_iter().next()) {
+                Ok(Some(path)) => picker.save(Choice::File(path), cx),
+                Ok(None) => {}
+                Err(error) => {
+                    picker.error = Some(error.into());
+                    cx.notify();
+                }
+            });
         })
         .detach();
     }
