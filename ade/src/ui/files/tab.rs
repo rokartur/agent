@@ -29,7 +29,7 @@ use crate::query::{self, Held};
 use crate::storage;
 use crate::ui::data;
 use crate::ui::icons::icon;
-use crate::ui::kit::{focus_ring, focus_visible, tooltip};
+use crate::ui::kit::{focus_ring, focus_visible, sideways, tooltip};
 use crate::ui::nav::{Go, OpenFile, go};
 use crate::ui::tabs::{Ask, Status, TabContent};
 
@@ -811,7 +811,18 @@ impl Files {
                     .min_h_0()
                     .overflow_hidden()
                     .child(measure.absolute().size_full())
-                    .child(div().flex().flex_col().flex_1().min_w_0().h_full().overflow_hidden().child(self.content(opened, cx)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_hidden()
+                            // Two fingers over a preview are its own; an editor keeps them where a line goes on.
+                            .map(|pane| if matches!(opened.route, None | Some(Route::Editor)) { pane } else { sideways::owns(pane) })
+                            .child(self.content(opened, cx)),
+                    )
                     .children(self.explorer_open.then_some(column)),
             )
             .child(self.download.clone())
