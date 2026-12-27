@@ -2,6 +2,7 @@
 //! (`update-ipc.ts`, `update-model.ts`). The words follow T3 Code's update pill and track switch; the channel names are
 //! the Agent CLI's.
 
+pub mod about;
 pub mod everything;
 pub mod everything_dialog;
 

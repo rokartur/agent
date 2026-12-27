@@ -40,8 +40,8 @@ pub(super) fn limit_recovery(_: &Place, _: &mut Window, _: &mut App) -> Vec<AnyE
 }
 
 /// The version, the channel and the updates (`update-settings.tsx`).
-pub(super) fn update_settings(_: &Place, _: &mut Window, cx: &mut App) -> AnyElement {
-    wait("updates", cx)
+pub(super) fn update_settings(_: &Place, window: &mut Window, cx: &mut App) -> AnyElement {
+    crate::ui::desktop::updates::about::section(window, cx)
 }
 
 /// Shows the welcome again (`onboarding-settings.tsx`).
