@@ -10,6 +10,7 @@ use gpui_kit::{App, SharedString};
 use super::model::{Act, Entry, GLOBAL, PROJECT, SESSION, action_group};
 use super::triage;
 use crate::i18n::tr;
+use crate::ui::files::Ports;
 use crate::ui::nav::{self, Go, Page, go};
 use crate::ui::navigation::is_scratch;
 use crate::ui::settings::sections;

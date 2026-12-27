@@ -661,23 +661,6 @@ export class Locator extends Queries {
     await this.owner.request("choose", { paths });
     await this.click();
   }
-
-  /** Opens it and presses the choice of that value, or of that name. */
-  async selectOption(choice: string | { value?: string; label?: string }) {
-    const { value, label } = typeof choice === "string" ? { value: choice, label: choice } : choice;
-    await this.click();
-    const open = new Locator(
-      this.owner,
-      (root) => {
-        const all = [...root.within()].filter((node) => CHOICES.includes(node.role) && node.visible);
-        const same = all.filter((node) => value !== undefined && node.raw.data?.value === value);
-        return same.length ? same : all.filter((node) => label !== undefined && node.name === label);
-      },
-      `the choice ${line(value ?? label ?? "")} of ${this.what}`,
-    );
-    await open.click();
-    return [value ?? label ?? ""];
-  }
 }
 
 export class Page extends Queries {
