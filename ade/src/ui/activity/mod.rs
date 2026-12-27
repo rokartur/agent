@@ -211,7 +211,7 @@ impl ActivityPage {
             return;
         }
         let keys = event.modifiers();
-        if keys.shift || keys.secondary() {
+        if keys.shift || keys.secondary(cx) {
             self.selected = select_rows(&self.checked(), self.shown().map(|entry| entry.id.clone()).as_deref(), &self.order(), &id, keys.shift);
         } else {
             (self.selected, self.picked) = (Vec::new(), Some(id));
@@ -255,7 +255,7 @@ impl ActivityPage {
         if self.busy || keys.alt || keys.function {
             return;
         }
-        if keys.secondary() {
+        if keys.secondary(cx) {
             if stroke.key == "a" && !shift {
                 self.selected = self.order();
                 cx.notify();

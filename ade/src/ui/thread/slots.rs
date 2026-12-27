@@ -210,3 +210,14 @@ pub fn relative_time(_at: u64, _now: u64) -> Option<String> {
 pub fn status_glyph(_status: ade_core::sidebar::Status, _: &App) -> Option<AnyElement> {
     None
 }
+
+/// Projects: the live workflows of a session, in a dialog of their own (`SessionWorkflowsPanel`). Without it the answer
+/// shows as its text and choices.
+pub fn workflows(_desk: &super::reply::Desk, _panel: &super::reply::Panel, _: &mut Window, _: &mut App) -> Option<crate::ui::kit::dialog::Handle> {
+    None
+}
+
+/// Usage: the accounts of a session's agent, in a dialog of their own (`SessionAccounts`).
+pub fn accounts(_desk: &super::reply::Desk, _panel: &super::reply::Panel, _: &mut Window, _: &mut App) -> Option<crate::ui::kit::dialog::Handle> {
+    None
+}
