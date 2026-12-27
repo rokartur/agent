@@ -10,7 +10,7 @@ import { memoryClipboard } from "./desktop-fixtures";
 import type { Page as NativePage } from "./gpui/page";
 import { fakeTools, removeFakeTools } from "./media-fixtures";
 import { expect, invoke, newHome, readSession, seedIndex, seedSession, test } from "./app";
-import { caretTo, dragOver, hues, pageCalled, roundOf, sizeOf, toTop, wordIn } from "./reading";
+import { caretTo, dragOver, hues, pageCalled, roundOf, sizeOf, toEnd, toTop, wordIn } from "./reading";
 
 const session = (cwd: string, id: string, updated: number) => ({
   id,
@@ -1083,6 +1083,8 @@ test("UI-01 UI-02 UI-03 render assistant blocks, stack narrow rows and keep inva
     await expect(plot.locator(shape).first()).toBeVisible();
     await expect(plot.locator("th").nth(1)).toHaveText("Requests");
   }
+  // A block far out of view is not built.
+  await toEnd(chat);
   await expect(chat.getByRole("button", { name: "Copy code", exact: true })).toHaveCount(4);
   for (const error of [
     "unknown node",
