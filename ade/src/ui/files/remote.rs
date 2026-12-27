@@ -353,7 +353,12 @@ mod tests {
     fn a_whole_text_with_a_grant_and_a_revision_may_be_written() {
         let revision = "0a".repeat(32);
         assert_eq!(writable(&reading(Some("x"), false, PERMISSION, &revision)), Some(revision.as_str()));
-        for refused in [reading(None, false, PERMISSION, &revision), reading(Some("x"), true, PERMISSION, &revision), reading(Some("x"), false, "filesystem:read", &revision), reading(Some("x"), false, PERMISSION, "0A")] {
+        for refused in [
+            reading(None, false, PERMISSION, &revision),
+            reading(Some("x"), true, PERMISSION, &revision),
+            reading(Some("x"), false, "filesystem:read", &revision),
+            reading(Some("x"), false, PERMISSION, "0A"),
+        ] {
             assert_eq!(writable(&refused), None);
         }
     }

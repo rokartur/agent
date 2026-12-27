@@ -56,19 +56,8 @@ impl DatabaseView {
     pub fn new(file: Source, cx: &mut Context<DatabaseView>) -> DatabaseView {
         let room = cx.new(|_| 0f32);
         let changed = cx.observe(&room, |_, _, cx| cx.notify());
-        let mut view = DatabaseView {
-            file,
-            tables: Vec::new(),
-            database: None,
-            page: None,
-            busy: true,
-            error: None,
-            hex: None,
-            room,
-            scroll: ScrollHandle::new(),
-            _working: Task::ready(()),
-            _room: changed,
-        };
+        let mut view =
+            DatabaseView { file, tables: Vec::new(), database: None, page: None, busy: true, error: None, hex: None, room, scroll: ScrollHandle::new(), _working: Task::ready(()), _room: changed };
         view.start(cx);
         view
     }
@@ -150,10 +139,12 @@ impl DatabaseView {
     }
 
     fn failed(&self, error: SharedString, cx: &mut Context<DatabaseView>) -> AnyElement {
-        let again = (self.file.stat.size <= MAX_BYTES).then(|| Button::new("again").size_of(Size::Sm).label(tr("Try again", cx)).on_click(cx.listener(|this, _, _, cx| {
-            this.start(cx);
-            cx.notify();
-        })));
+        let again = (self.file.stat.size <= MAX_BYTES).then(|| {
+            Button::new("again").size_of(Size::Sm).label(tr("Try again", cx)).on_click(cx.listener(|this, _, _, cx| {
+                this.start(cx);
+                cx.notify();
+            }))
+        });
         div()
             .flex()
             .flex_1()
@@ -164,13 +155,7 @@ impl DatabaseView {
             .gap(px(12.))
             .p(px(16.))
             .child(text(div(), 400, 14., 20.).id("failure").role(Role::Alert).aria_label(error.clone()).text_color(look(cx).danger).child(error))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .children(again)
-                    .child(Button::new("bytes").size_of(Size::Sm).label(tr("Show bytes", cx)).on_click(cx.listener(|this, _, _, cx| this.show_bytes(cx)))),
-            )
+            .child(div().flex().gap(px(8.)).children(again).child(Button::new("bytes").size_of(Size::Sm).label(tr("Show bytes", cx)).on_click(cx.listener(|this, _, _, cx| this.show_bytes(cx)))))
             .into_any_element()
     }
 

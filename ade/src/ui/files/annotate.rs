@@ -29,8 +29,7 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [(Tool, &str, &str); 5] =
-        [(Tool::Draw, "Draw", "D"), (Tool::Arrow, "Arrow", "A"), (Tool::Rectangle, "Rectangle", "R"), (Tool::Text, "Text", "T"), (Tool::Erase, "Erase", "E")];
+    pub const ALL: [(Tool, &str, &str); 5] = [(Tool::Draw, "Draw", "D"), (Tool::Arrow, "Arrow", "A"), (Tool::Rectangle, "Rectangle", "R"), (Tool::Text, "Text", "T"), (Tool::Erase, "Erase", "E")];
 
     pub fn of_key(key: &str) -> Option<Tool> {
         Self::ALL.iter().find(|(_, _, own)| own.eq_ignore_ascii_case(key)).map(|(tool, ..)| *tool)
