@@ -71,9 +71,17 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKSnapshotConfiguration"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The window's icon on X11.
+image = { version = "0.25", default-features = false, features = ["png"] }
+
 [target.'cfg(target_os = "windows")'.dependencies]
 # The update's signature check (update.rs); one crate, without its key generation.
 ed25519-compact = { version = "2.6", default-features = false, features = ["std"] }
+
+[build-dependencies]
+# The Windows program's icon; gpui embeds its manifest with the same crate.
+embed-resource = "3"
 
 [dev-dependencies]
 ade-core = { path = "core", features = ["test-support"] }

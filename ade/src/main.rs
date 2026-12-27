@@ -12,22 +12,25 @@ mod look;
 mod pages;
 mod prefs;
 mod query;
+mod recovery;
 mod storage;
 mod textmate;
 mod ui;
 
 use std::process::exit;
+use std::time::Instant;
 
 use ade_core::store::Store;
 use ade_host::shell::{self, PRODUCT};
 use ade_host::{Refused, desktop};
 use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, TitlebarOptions, WindowDecorations, WindowOptions, point, px};
+use gpui_kit::{App, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, point, px, size};
 
 use crate::ui::workspace::Workspace;
 
 fn main() {
+    let started = Instant::now();
     #[cfg(target_os = "macos")]
     {
         ade_core::terminal::prepare_pty();
@@ -63,6 +66,8 @@ fn main() {
     app.on_reopen(move |_| desktop::raise(&raised));
     app.run(move |cx| {
         gpui_kit::init(cx);
+        #[cfg(target_os = "macos")]
+        dock_icon();
         // Linux and Windows post notifications under this identity; macOS takes the bundle's.
         cx.set_app_identity(shell::IDENTIFIER, PRODUCT);
         a11y::follow_reduced_motion(cx);
@@ -77,9 +82,14 @@ fn main() {
                     eprintln!("ade: {error}");
                     exit(1);
                 }
+                if args.iter().any(|arg| arg == "--bench-start") {
+                    bench_start(started, cx);
+                }
             }
-            // The recovery window: it offers the backup and says what is wrong; nothing of the host runs.
-            Err(error) => eprintln!("ade: {error}"),
+            Err(error) => {
+                eprintln!("ade: {error}");
+                recovery::open(cx);
+            }
         }
     });
     drop(bench_home);
@@ -99,6 +109,32 @@ fn antialias() {
     }
 }
 
+/// A bare `target/*/ade` has no bundle to take its Dock icon from; build.rs compiles Agent.app's when actool is installed.
+#[cfg(target_os = "macos")]
+fn dock_icon() {
+    use objc2::AnyThread as _;
+    use objc2_foundation::{MainThreadMarker, NSString};
+    let bundled = std::env::current_exe().is_ok_and(|exe| exe.to_string_lossy().contains(".app/Contents/MacOS/"));
+    let (Some(file), Some(main), false) = (option_env!("ADE_DOCK_ICON"), MainThreadMarker::new(), bundled) else { return };
+    let icon = objc2_app_kit::NSImage::initWithContentsOfFile(objc2_app_kit::NSImage::alloc(), &NSString::from_str(file));
+    // SAFETY: the image is a plain one of AppKit's.
+    unsafe { objc2_app_kit::NSApplication::sharedApplication(main).setApplicationIconImage(icon.as_deref()) };
+}
+
+/// `--bench-start`: prints the milliseconds to the first frame on screen and quits.
+fn bench_start(started: Instant, cx: &mut App) {
+    cx.defer(move |cx| {
+        let Some(window) = host::window("main", cx) else { exit(1) };
+        let _ = window.update(cx, |_, window, _| {
+            // Runs as the second frame begins, so the first was presented.
+            window.on_next_frame(move |_, cx| {
+                println!("{}", serde_json::json!({ "first_paint_ms": started.elapsed().as_millis() as u64 }));
+                cx.quit();
+            });
+        });
+    });
+}
+
 fn start(host: &shell::AppHandle, root: &std::path::Path, store: Store, args: &[String], bench: bool, cx: &mut App) -> Result<(), String> {
     let language = store.settings(None).language;
     ade_host::start(host, root, store, args, bench)?;
@@ -107,12 +143,16 @@ fn start(host: &shell::AppHandle, root: &std::path::Path, store: Store, args: &[
     live::install(cx);
     ui::settings::install(cx);
     host::set_menu(cx);
-    open_main(cx);
+    // The login item starts Agent for its work alone; the Dock or a second launch shows the window.
+    open_main(!args.iter().any(|arg| arg == ade_host::background::stay::FLAG), cx);
     Ok(())
 }
 
-pub fn window_options() -> WindowOptions {
+pub fn window_options(cx: &App) -> WindowOptions {
     WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(1100.), px(780.)), cx)),
+        #[cfg(target_os = "linux")]
+        icon: icon(),
         // The lights stand in the middle of the 52 px title bar, as in the web interface.
         titlebar: Some(TitlebarOptions { title: Some(PRODUCT.into()), traffic_light_position: Some(point(px(16.), px(18.))), ..TitleBar::title_bar_options() }),
         // Linux draws its own frame and buttons; macOS and Windows ignore this.
@@ -121,17 +161,26 @@ pub fn window_options() -> WindowOptions {
     }
 }
 
-fn open_main(cx: &mut App) {
+/// The picture X11 shows for the window; Wayland takes the desktop entry's, macOS the bundle's, Windows the program's.
+#[cfg(target_os = "linux")]
+fn icon() -> Option<std::sync::Arc<image::RgbaImage>> {
+    static ICON: std::sync::LazyLock<Option<std::sync::Arc<image::RgbaImage>>> =
+        std::sync::LazyLock::new(|| image::load_from_memory(include_bytes!("../Icon/export/window-256.png")).ok().map(|icon| std::sync::Arc::new(icon.into_rgba8())));
+    ICON.clone()
+}
+
+fn open_main(show: bool, cx: &mut App) {
     #[cfg(feature = "driver")]
     if let Ok(name) = std::env::var("ADE_PIECE") {
-        gpui_kit::open_window(window_options(), cx, |window, cx| {
+        gpui_kit::open_window(window_options(cx), cx, |window, cx| {
             look::install(look::Choice::default(), window, cx);
             cx.new(|_| ui::pieces::Piece::new(name))
         })
         .detach_and_log_err(cx);
         return;
     }
-    gpui_kit::open_window(window_options(), cx, |window, cx| {
+    let options = WindowOptions { show, focus: show, ..window_options(cx) };
+    gpui_kit::open_window(options, cx, |window, cx| {
         look::install(look::Choice::default(), window, cx);
         host::opened("main", window, cx);
         cx.new(|cx| Workspace::new(window, cx))
