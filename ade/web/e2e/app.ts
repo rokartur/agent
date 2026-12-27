@@ -13,8 +13,15 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { chromium, expect, test as base, type Page } from "@playwright/test";
+import { chromium, expect as playwrightExpect, test as base, type Page } from "@playwright/test";
 import { connectApp, endpointFrom, reservePort, ownedBrowser, pageTargets, PortCollision } from "./app-cdp";
+import { App as NativeApp } from "./gpui/app";
+import { expect as nativeExpect } from "./gpui/expect";
+import { Page as NativePage } from "./gpui/page";
+
+/** The native app, a build with the `driver` feature: `gpui/` finds its elements as Playwright finds a page's. */
+export const NATIVE = process.env.ADE_CDP ? undefined : process.env.ADE_APP;
+export const expect: typeof playwrightExpect = NATIVE ? nativeExpect : playwrightExpect;
 
 // ADE_E2E_PORT moves every port, so two worktrees' suites can run side by side on one machine.
 const PORT = Number(process.env.ADE_E2E_PORT ?? 9333);
@@ -32,6 +39,7 @@ export type Launch = (home: string, env?: Record<string, string>, options?: Laun
 
 /** Drive the compact and desktop layouts in the same packaged window. */
 export async function workspaceViewport(page: Page, width: 720 | 1100) {
+  if (page instanceof NativePage) return page.setViewportSize({ width, height: width === 720 ? 620 : 780 });
   const cdp = await page.context().newCDPSession(page);
   const height = width === 720 ? 620 : 780;
   await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
@@ -109,6 +117,7 @@ const lastLooks = new WeakMap<Page, string>();
 
 async function look(page: Page, patience = 5_000) {
   if (page.isClosed()) return "The window had closed.";
+  if (page instanceof NativePage) return page.outline();
   const seen = page.evaluate(() => {
     const { tagName, ariaLabel } = document.activeElement ?? document.body;
     return `${innerWidth}×${innerHeight}, ${document.visibilityState}, focus on ${tagName} ${ariaLabel ?? ""}`;
@@ -265,7 +274,49 @@ async function launch(home: string, preferred?: number, env: Record<string, stri
   throw new Error(`No available DevTools port for the ADE worker starting at ${firstPort}`);
 }
 
+async function launchNative(exe: string, home: string, port: number, env: Record<string, string>, options?: LaunchOptions) {
+  // macOS drops DYLD_ variables on the way through its own programs, such as the caffeinate around the tests.
+  const libraries = [env.DYLD_INSERT_LIBRARIES, process.env.ADE_TEST_BEHIND].filter(Boolean).join(":");
+  const child = spawn(exe, ["--harness", ...(options?.args ?? [])], {
+    stdio: ["ignore", "inherit", "inherit"],
+    env: {
+      ...sandboxEnv(home, env, options),
+      ADE_E2E_LISTEN: String(port),
+      ADE_REDUCED_MOTION: "1",
+      DYLD_INSERT_LIBRARIES: libraries || undefined,
+    },
+  });
+  const exited = new Promise<number | null>((resolve) => {
+    child.once("exit", resolve);
+    child.once("error", () => resolve(null));
+  });
+  const app = await NativeApp.connect(port, () => child.exitCode === null && child.signalCode === null).catch((error: unknown) => {
+    child.kill("SIGKILL");
+    throw error;
+  });
+  const page = new NativePage(app) as unknown as Page;
+  return {
+    page,
+    browser: { close: async () => app.close() } as unknown as Awaited<ReturnType<typeof connectApp>>["browser"],
+    port,
+    process: child,
+    async quit() {
+      lastLooks.set(page, await look(page).catch(String));
+      const stuck = setTimeout(() => {
+        console.error(`ADE ${child.pid} did not exit within 30 seconds of its quit`);
+        child.kill("SIGKILL");
+      }, 30_000);
+      await invoke(page, "quit").catch(() => {});
+      const code = await exited;
+      clearTimeout(stuck);
+      if (code !== 0) throw new Error(`ADE ${child.pid} shutdown failed (${child.signalCode ?? code})`);
+      return code;
+    },
+  };
+}
+
 async function launchOnPort(home: string, port: number, env: Record<string, string>, options?: LaunchOptions) {
+  if (NATIVE) return launchNative(NATIVE, home, port, env, options);
   const exe = process.env.ADE_APP;
   if (!exe) throw new Error("ADE_APP names the built app's executable");
   const isolated = sandboxEnv(home, env, options);
@@ -347,7 +398,7 @@ export function launchAgain(home: string, args: string[]) {
   if (!exe) throw new Error("ADE_APP names the built app's executable");
   const port = live.get(home);
   if (port === undefined) throw new Error("Cannot hand a link to a test home without a running ADE instance");
-  const launch = spawn(exe, [`--remote-debugging-port=${port}`, ...args], {
+  const launch = spawn(exe, [NATIVE ? "--harness" : `--remote-debugging-port=${port}`, ...args], {
     stdio: "inherit",
     env: sandboxEnv(home, {}),
   });
@@ -384,6 +435,7 @@ export async function closeWindow(page: Page, pid: number) {
 
 /** Calls an app command from the page, as `ade/web/src/ipc.ts` does. */
 export function invoke(app: Page, command: string, args: Record<string, unknown> = {}) {
+  if (app instanceof NativePage) return app.invoke(command, args);
   type Tauri = { __TAURI_INTERNALS__: { invoke: (command: string, args: unknown) => Promise<unknown> } };
   return app.evaluate(([command, args]) => (window as unknown as Tauri).__TAURI_INTERNALS__.invoke(command, args), [
     command,
@@ -393,6 +445,7 @@ export function invoke(app: Page, command: string, args: Record<string, unknown>
 
 /** Opens `route` the way the app does, by its hash: the window runs on and keeps its state. */
 export async function show(app: Page, route: string) {
+  if (app instanceof NativePage) return app.show(route);
   await app.evaluate((hash) => {
     location.hash = hash;
   }, `#${route}`);
@@ -534,6 +587,12 @@ export const maskedText = (page: Page) =>
 
 /** Simulate a change from the Labs panel in another window of this disposable profile. */
 export async function enableThreadWindows(page: Page, enabled = true) {
+  if (page instanceof NativePage) {
+    const key = "agent.settings.device.v1";
+    const current = JSON.parse((await page.storage(key)) ?? "{}");
+    await page.storage(key, JSON.stringify({ ...current, version: 1, threadPopoutWindowsEnabled: enabled }));
+    return;
+  }
   await page.evaluate((enabled) => {
     const key = "agent.settings.device.v1";
     const current = JSON.parse(localStorage.getItem(key) ?? "{}");
@@ -543,4 +602,3 @@ export async function enableThreadWindows(page: Page, enabled = true) {
   }, enabled);
 }
 
-export { expect };

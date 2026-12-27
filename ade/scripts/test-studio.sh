@@ -1,20 +1,17 @@
 #!/bin/bash
-# Run from a logged-in Mac desktop. ADE_APP can select a prebuilt bundle. A virtual display this run creates goes away with it.
+# Runs the end to end tests from a logged-in Mac desktop. ADE_APP can name the executable of a bundle built before, with the
+# driver feature. A virtual display this run creates goes away with it.
 set -euo pipefail
 ade=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$ade/web"
+bun install --frozen-lockfile
 if [[ -z "${ADE_APP:-}" ]]; then
-  bun install --frozen-lockfile
-  bun run icons
-  bun run tauri build --debug --bundles app -- --locked
-  target=$(cargo metadata --manifest-path "$ade/Cargo.toml" --no-deps --format-version 1 --locked | jq -er .target_directory)
-  product=$(jq -er .productName "$ade/tauri/tauri.conf.json")
-  bundle="$target/debug/bundle/macos/$product.app"
-  "$ade/scripts/sign-tauri.sh" "$bundle"
-  export ADE_APP="$bundle/Contents/MacOS/ade-tauri"
+  bun run build
+  (cd "$ade" && cargo build --locked -p ade --features driver && cargo build --locked -p ade-host --bins && ADE_PROFILE=debug scripts/package.sh)
+  export ADE_APP="$ade/dist/Agent.app/Contents/MacOS/ade-tauri"
 fi
 [[ -x "$ADE_APP" && "$ADE_APP" = /* ]] || { echo "ADE_APP must be an absolute executable path" >&2; exit 1; }
-display_name=${ADE_TEST_DISPLAY:-ADE Tauri Studio 490}
+display_name=${ADE_TEST_DISPLAY:-ADE Studio}
 better=/Applications/BetterDisplay.app/Contents/MacOS/BetterDisplay
 # With -j BetterDisplay 5.4 quits at once. It misses a request sent while it starts, which fails after 16 s.
 open -g -a BetterDisplay
@@ -35,7 +32,7 @@ if ! display=$(display_id 2>/dev/null); then
   display=$(display_id)
 fi
 [[ "$display" =~ ^[0-9]+$ ]]
-run=$(mktemp -d "/tmp/ade-tauri-490-studio-e2e.XXXXXX")
+run=$(mktemp -d "/tmp/ade-studio-e2e.XXXXXX")
 export ADE_TEST_POSITIONS="$run/positions.log" ADE_E2E_PORT=${ADE_E2E_PORT:-29410}
 swiftc "$ade/scripts/e2e-display.swift" -o "$run/positions"
 "$run/positions" "$ADE_APP" "$display" --check

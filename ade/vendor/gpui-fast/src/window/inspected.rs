@@ -2,10 +2,9 @@
 //! the order they stand in the tree, with its accessibility node. The accessibility tree itself has neither the texts
 //! nor the elements without a role, and it is built only while assistive technology listens.
 
-use crate::{Bounds, Pixels, Window};
+use crate::{Bounds, FocusHandle, Pixels, WeakFocusHandle, Window};
 
 /// One element or text of the frame.
-#[derive(Debug)]
 pub struct InspectedNode {
     /// Its place among `Window::inspected` of the element it stands in.
     pub parent: Option<usize>,
@@ -18,7 +17,8 @@ pub struct InspectedNode {
     pub bounds: Bounds<Pixels>,
     /// The part of the window it can draw in.
     pub clip: Bounds<Pixels>,
-    pub focusable: bool,
+    /// What to focus for it, when it takes the focus.
+    pub focus: Option<WeakFocusHandle>,
     pub focused: bool,
 }
 
@@ -61,9 +61,9 @@ impl Window {
         }
     }
 
-    pub(crate) fn inspects_focus(&mut self, focused: bool) {
+    pub(crate) fn inspects_focus(&mut self, focus: &FocusHandle, focused: bool) {
         if let Some(node) = self.inspection.open.last().and_then(|index| self.inspection.nodes.get_mut(*index)) {
-            node.focusable = true;
+            node.focus = Some(focus.downgrade());
             node.focused = focused;
         }
     }
@@ -81,7 +81,7 @@ impl Window {
     fn inspected_node(&mut self, id: Option<String>, node: Option<accesskit::Node>, text: Option<String>, bounds: Bounds<Pixels>) -> usize {
         let clip = self.content_mask().bounds;
         let parent = self.inspection.open.last().copied();
-        self.inspection.nodes.push(InspectedNode { parent, id, node, text, bounds, clip, focusable: false, focused: false });
+        self.inspection.nodes.push(InspectedNode { parent, id, node, text, bounds, clip, focus: None, focused: false });
         self.inspection.nodes.len() - 1
     }
 }
