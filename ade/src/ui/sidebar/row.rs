@@ -9,8 +9,8 @@ use gpui_kit::component::input as kit;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Empty, Entity, Focusable as _, Hsla, KeyDownEvent, MouseButton, Pixels, Point, Render, Role, SharedString, Stateful, Subscription, Toggled,
-    Window, base, div, px,
+    AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Empty, Entity, Focusable as _, Hsla, KeyDownEvent, MouseButton, Pixels, Point, Render, Role, SharedString, Stateful, Subscription,
+    Toggled, Window, base, div, px,
 };
 
 use super::layout::{self, Layout};

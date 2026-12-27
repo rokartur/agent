@@ -393,10 +393,7 @@ impl Sidebar {
                     status: Some(thread.row.status),
                     remote: thread.info.as_ref().is_some_and(|info| info.view.host.is_some()),
                 };
-                let focus = self.list.focus(key, cx);
-                // While the title is written Escape is the field's, and an open card would take it.
-                let renames = self.renaming.as_ref().is_some_and(|renaming| renaming.id == thread.id());
-                let drawn = card::hover(SharedString::from(format!("card:{key}")), drawn, of).when(!renames, |card| card.focus(&focus)).side(Side::Right).into_any_element();
+                let drawn = card::hover(SharedString::from(format!("card:{key}")), drawn, of).side(Side::Right).into_any_element();
                 match &row.folder {
                     Some(project) if self.bots.is_some() => in_folder(drawn, project, cx),
                     _ => drawn,
