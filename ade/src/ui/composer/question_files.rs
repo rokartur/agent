@@ -72,12 +72,7 @@ pub fn is_text(bytes: &[u8]) -> bool {
 
 /// Sends `bytes` in chunks, each after the one before was acknowledged, an empty file as one empty chunk. `accepted`
 /// hears the ticket and the percent after each, and says whether the file is still wanted.
-pub async fn upload<F: Future<Output = Result<Value, String>>>(
-    file: &Sized,
-    bytes: &[u8],
-    mut send: impl FnMut(Action) -> F,
-    mut accepted: impl FnMut(&str, u8) -> bool,
-) -> Result<String, String> {
+pub async fn upload<F: Future<Output = Result<Value, String>>>(file: &Sized, bytes: &[u8], mut send: impl FnMut(Action) -> F, mut accepted: impl FnMut(&str, u8) -> bool) -> Result<String, String> {
     let (mut offset, mut ticket) = (0, None::<String>);
     loop {
         let end = bytes.len().min(offset + CHUNK);

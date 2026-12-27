@@ -60,7 +60,8 @@ fn drawing(source: &str, colors: &Colors) -> Result<String, String> {
     match merman::Renderer::new().with_presentation_engine(engine).render(merman::RenderRequest::svg(source.trim(), merman::OperationControl::new(), request)) {
         Ok(merman::RenderOutput::Svg(Some(drawing))) => Ok(drawing.svg().to_string()),
         Ok(_) | Err(merman::RenderError::NoDiagram) => Err(UNKNOWN.into()),
-        Err(error) => Err(error.to_string()),
+        // Text of no known type comes back as a parser's error, told from the others by its words alone.
+        Err(error) => Err(Some(error.to_string()).filter(|text| text != "No Mermaid diagram type detected").unwrap_or(UNKNOWN.into())),
     }
 }
 

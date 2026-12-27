@@ -16,6 +16,7 @@ fn directory(root: &Path, create: bool) -> Result<PathBuf, &'static str> {
     for segment in ["secrets", "files"] {
         path.push(segment);
         if create {
+            #[cfg_attr(windows, allow(unused_mut))]
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
             std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);

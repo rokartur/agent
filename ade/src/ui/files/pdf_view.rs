@@ -12,8 +12,8 @@ use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, Focusable as _, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent, Pixels, Point, Role, ScrollHandle, ScrollEvent, SharedString,
-    Subscription, Task, Window, base, canvas, div, fill, hsla, img, point, px, relative, rgba, white,
+    AnyElement, App, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, Focusable as _, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent,
+    Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window, base, canvas, div, fill, hsla, img, point, px, relative, rgba, white,
 };
 
 use super::download::Download;
@@ -117,6 +117,8 @@ struct Reader {
     anchor: Option<Anchor>,
     /// Where a selection began, a page and a place on it, while the button is down.
     from: Option<(usize, f32, f32)>,
+    /// Where the last press was, which shift selects from.
+    pressed: Option<(usize, f32, f32)>,
     selection: Selection,
     text: Option<Arc<Vec<String>>>,
     query: String,
@@ -247,6 +249,7 @@ impl PdfView {
             laid: (0., 0.),
             anchor: None,
             from: None,
+            pressed: None,
             selection: Selection::default(),
             text: None,
             query: String::new(),
@@ -444,7 +447,13 @@ impl PdfView {
         let Some(reader) = self.reader() else { return };
         let Some(from) = reader.from else { return };
         let pdf = reader.pdf.clone();
-        let selecting = cx.background_spawn(async move { pdf.select(from, to) });
+        self.select(move || pdf.select(from, to), cx);
+        cx.notify();
+    }
+
+    /// Selects what `work` finds, away from the main thread.
+    fn select(&mut self, work: impl FnOnce() -> Selection + Send + 'static, cx: &mut Context<PdfView>) {
+        let selecting = cx.background_spawn(async move { work() });
         self._selecting = cx.spawn(async move |this, cx| {
             let selection = selecting.await;
             let _ = this.update(cx, |view, cx| {
@@ -454,23 +463,13 @@ impl PdfView {
                 }
             });
         });
-        cx.notify();
     }
 
     fn select_all(&mut self, cx: &mut Context<PdfView>) {
         let Some(reader) = self.reader() else { return };
         let (pdf, last) = (reader.pdf.clone(), reader.ratios.len() - 1);
         let end = reader.ratios[last];
-        let selecting = cx.background_spawn(async move { pdf.select((0, 0., 0.), (last, 1., end)) });
-        self._selecting = cx.spawn(async move |this, cx| {
-            let selection = selecting.await;
-            let _ = this.update(cx, |view, cx| {
-                if let Some(reader) = view.reader() {
-                    reader.selection = selection;
-                    cx.notify();
-                }
-            });
-        });
+        self.select(move || pdf.select((0, 0., 0.), (last, 1., end)), cx);
     }
 
     fn pressed(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<PdfView>) {
@@ -604,7 +603,18 @@ impl PdfView {
             .collect();
         let name = SharedString::from(format!("{} {}", tr("Page", cx), page + 1));
         let error = sheet.and_then(|sheet| sheet.error.clone()).map(|error| {
-            text(div(), 400, 14., 20.).id("failure").role(Role::Alert).aria_label(error.clone()).absolute().left_0().right_0().top_0().bg(look(cx).surface).p(px(12.)).text_color(look(cx).danger).child(error)
+            text(div(), 400, 14., 20.)
+                .id("failure")
+                .role(Role::Alert)
+                .aria_label(error.clone())
+                .absolute()
+                .left_0()
+                .right_0()
+                .top_0()
+                .bg(look(cx).surface)
+                .p(px(12.))
+                .text_color(look(cx).danger)
+                .child(error)
         });
         div()
             .id(("page", page))
@@ -616,7 +626,11 @@ impl PdfView {
             .overflow_hidden()
             .bg(white())
             .cursor(CursorStyle::IBeam)
-            .children(sheet.and_then(|sheet| sheet.drawn.as_ref()).map(|drawn| div().id("paper").role(Role::Image).aria_label(name).absolute().inset_0().child(img(drawn.image.clone()).size_full().object_fit(ObjectFit::Fill))))
+            .children(
+                sheet
+                    .and_then(|sheet| sheet.drawn.as_ref())
+                    .map(|drawn| div().id("paper").role(Role::Image).aria_label(name).absolute().inset_0().child(img(drawn.image.clone()).size_full().object_fit(ObjectFit::Fill))),
+            )
             .child(marks)
             .children(words)
             .children(links)
@@ -692,9 +706,20 @@ impl PdfView {
         let wrong = !matches!(reader.status, "" | "Searching…");
         let asked = !reader.query.is_empty();
         let count = if reader.status.is_empty() { SharedString::from(format!("{}/{}", reader.at.map_or(0, |at| at + 1), reader.results.len())) } else { tr(reader.status, cx) };
-        let count = (asked && !wrong).then(|| text(div(), 400, 12., 16.).font_features(tabular()).id("count").role(Role::Status).aria_label(count.clone()).pr(px(4.)).text_color(look.text_secondary).child(count));
+        let count = (asked && !wrong)
+            .then(|| text(div(), 400, 12., 16.).font_features(tabular()).id("count").role(Role::Status).aria_label(count.clone()).pr(px(4.)).text_color(look.text_secondary).child(count));
         let next = asked.then(|| round("next-match", "chevron-down", tr("Next matching page", cx), reader.results.is_empty()).on_click(cx.listener(|this, _, _, cx| this.step(true, cx))));
-        let input = kit::Input::new(&self.find).appearance(false).bordered(false).focus_bordered(false).role(Role::SearchInput).aria_label(label.clone()).h(px(26.)).py_0().pl(px(15.)).pr(px(6.)).text_size(px(14.));
+        let input = kit::Input::new(&self.find)
+            .appearance(false)
+            .bordered(false)
+            .focus_bordered(false)
+            .role(Role::SearchInput)
+            .aria_label(label.clone())
+            .h(px(26.))
+            .py_0()
+            .pl(px(15.))
+            .pr(px(6.))
+            .text_size(px(14.));
         let field = text(div(), 400, 14., 20.)
             .id("find")
             .role(Role::Search)
@@ -746,12 +771,20 @@ impl PdfView {
         });
         let down = cx.listener(|this, event: &MouseDownEvent, window, cx| {
             this.file.focus.focus(window, cx);
-            let from = this.point(event.position);
-            if let Some(reader) = this.reader() {
-                if !event.modifiers.shift || reader.from.is_none() {
-                    reader.selection = Selection::default();
-                }
-                reader.from = from;
+            let Some(at) = this.point(event.position) else { return };
+            let Some(reader) = this.reader() else { return };
+            // The second click takes the word, the third its line, and shift the text from the last place to here.
+            if event.click_count > 1 {
+                let (pdf, line) = (reader.pdf.clone(), event.click_count > 2);
+                reader.from = None;
+                this.select(move || pdf.around(at, line), cx);
+            } else if let Some(from) = reader.pressed.filter(|_| event.modifiers.shift) {
+                reader.from = Some(from);
+                this.select_to(event.position, cx);
+            } else {
+                (reader.from, reader.pressed) = (Some(at), Some(at));
+                reader.selection = Selection::default();
+                this._selecting = Task::ready(());
                 cx.notify();
             }
         });
@@ -782,7 +815,14 @@ impl PdfView {
         )
         .absolute()
         .inset_0();
-        let area = ScrollArea::plain("pages", ScrollbarAxis::Both).name(self.file.path().to_string()).focusable().track_focus(&self.file.focus).track_scroll(&self.scroll).size_full().bg(fade(look(cx).foreground, 0.012)).children(content);
+        let area = ScrollArea::plain("pages", ScrollbarAxis::Both)
+            .name(self.file.path().to_string())
+            .focusable()
+            .track_focus(&self.file.focus)
+            .track_scroll(&self.scroll)
+            .size_full()
+            .bg(fade(look(cx).foreground, 0.012))
+            .children(content);
         div()
             .id("reader")
             .flex_1()

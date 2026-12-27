@@ -1185,7 +1185,11 @@ async fn send_waiting(this: &WeakEntity<Composer>, waiting: Vec<u64>, message: &
     match to_session(&id, SessionAction::SendNow, message, cx).await {
         // An older Agent CLI has no `send_now`. It took what waited as steering, and takes the draft the same way.
         Err(reason) if reason == UNKNOWN_CONTROL && (sent || !message.trim().is_empty()) => {
-            if message.trim().is_empty() { Ok(()) } else { steer_into(&id, message, cx).await }
+            if message.trim().is_empty() {
+                Ok(())
+            } else {
+                steer_into(&id, message, cx).await
+            }
         }
         answer => answer,
     }

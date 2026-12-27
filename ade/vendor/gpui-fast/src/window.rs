@@ -6469,6 +6469,14 @@ impl Window {
             .as_mut()
             .unwrap()
             .layout_bounds(layout_id, scale_factor);
+        if old_positions() {
+            // TEMPORARY k3 measurement
+            let offset = self.pixel_snap_point(self.element_offset());
+            let snapped = self.snap_edges(bounds);
+            let bounds_out = Bounds::new(snapped.origin + offset, snapped.size);
+            self.exact_bounds = Bounds::new(bounds.origin + offset, snapped.size);
+            return bounds_out;
+        }
         // Agent's change: what a node stands in may itself stand between two pixels, as a row of a list does, and a box
         // snaps by where both put it together. Scroll offsets are whole pixels (`snap_scroll_offset`).
         bounds.origin += self.element_offset();
@@ -6487,6 +6495,22 @@ impl Window {
     /// Agent's change: where layout put the element whose prepaint was given `bounds`, which are snapped to device
     /// pixels: a browser places text and nested boxes from the exact ones. Other bounds come back as they are.
     pub fn exact_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        if old_positions() {
+            return bounds;
+        }
+        self.exact_text_bounds(bounds)
+    }
+
+    pub(crate) fn exact_text_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        if old_positions() {
+            let gap = self.exact_bounds.origin - bounds.origin;
+            let most = px(0.51 / self.scale_factor());
+            return if gap.x.abs() <= most && gap.y.abs() <= most {
+                Bounds::new(self.exact_bounds.origin, bounds.size)
+            } else {
+                bounds
+            };
+        }
         if self.snap_edges(self.exact_bounds) == bounds {
             self.exact_bounds
         } else {
@@ -12954,4 +12978,11 @@ mod inspector_tests {
         })
         .expect("closed inspector has no bookkeeping and no style overrides");
     }
+}
+
+/// TEMPORARY k3 measurement
+pub(crate) fn old_positions() -> bool {
+    static OLD: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("K3_OLD").is_some());
+    *OLD
 }

@@ -133,9 +133,6 @@ impl Recorder {
             .children(meter)
             .when(phase == Phase::Transcribing, |body| body.child(says("saving", Role::Status, tr("Saving the recording…", cx))))
             .child(div().flex().justify_end().gap(px(8.)).child(cancel).child(main));
-        div()
-            .child(Header::new(dialog).title(tr("Record audio", cx)).description(tr("Record from the microphone and attach the recording to this message.", cx)))
-            .child(inside)
-            .into_any_element()
+        div().child(Header::new(dialog).title(tr("Record audio", cx)).description(tr("Record from the microphone and attach the recording to this message.", cx))).child(inside).into_any_element()
     }
 }

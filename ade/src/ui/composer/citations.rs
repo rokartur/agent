@@ -191,7 +191,11 @@ pub fn remember(markdown: &str, source: Source, persist: bool, cx: &mut App) {
     let key = key(markdown);
     // Quoted again: it is the newest.
     known.list.retain(|(other, _)| *other != key);
-    if persist { known.memory_only.remove(&key) } else { known.memory_only.insert(key.clone()) };
+    if persist {
+        known.memory_only.remove(&key)
+    } else {
+        known.memory_only.insert(key.clone())
+    };
     known.list.push((key, source));
     known.list.drain(..known.list.len().saturating_sub(REMEMBERED));
     let stored = known.list.iter().filter(|(key, _)| !known.memory_only.contains(key));

@@ -15,7 +15,10 @@ use ade_host::thread::DraftFresh;
 use ade_host::window::SessionInfo;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, Keystroke, KeyUpEvent, ModifiersChangedEvent, Pixels, Role, SharedString, Subscription, Task, WeakEntity, Window, WindowId, div, px};
+use gpui_kit::{
+    AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, KeyUpEvent, Keystroke, ModifiersChangedEvent, Pixels, Role, SharedString, Subscription, Task, WeakEntity,
+    Window, WindowId, div, px,
+};
 use serde_json::Value;
 
 use super::actions::{Action, Press, mid_turn, primary_action};
@@ -333,7 +336,7 @@ impl Composer {
         };
         let folded = super::pastes::fold(&text, &super::pastes::pastes_of(&id, cx).borrow());
         let field = cx.new(|cx| Field::new(&id, &folded, window, cx));
-        let files = cx.new(|_| Files::new(&id, &paths));
+        let files = cx.new(|cx| Files::new(&id, &paths, cx));
         let menu = cx.new(|cx| TriggerMenu::new(&id, &field, cx));
         let folders = cx.new(|cx| WorkspacePaths::new(&id, &field, cx));
         let parallel = cx.new(|_| Parallel::new(&id));
@@ -355,9 +358,16 @@ impl Composer {
         let fresh = cx.new(|_| FreshStart::new(id.clone(), armed, true));
         let saved = Saved { text, paths, fresh: armed };
         let draft = {
-            let (id, this) = (id.clone(), cx.weak_entity());
+            let (id, this, live) = (id.clone(), cx.weak_entity(), conversation.read(cx).live.downgrade());
             cx.new(|_| {
                 Writer::new(saved, move |next: &Saved, before: &Saved, cx: &mut App| {
+                    // The session as other views keep it goes along: opened again, it starts with this draft.
+                    let keep = |saved: &Saved| {
+                        let (live, saved) = (live.clone(), saved.clone());
+                        move |cx: &mut App| drop(live.update(cx, |live, _| live.drafted(saved.text, saved.paths, saved.fresh)))
+                    };
+                    keep(next)(cx);
+                    let undo = keep(before);
                     let (id, next, before) = (id.clone(), next.clone(), before.clone());
                     let fresh = DraftFresh { previous: before.fresh, value: next.fresh };
                     let saving = host::blocking(move |app| ade_host::thread::save_draft(app, id, next.text, Some(next.paths), Some(before.text), Some(before.paths), Some(fresh)), cx);
@@ -370,6 +380,8 @@ impl Composer {
                                     cx.notify();
                                 }
                             });
+                        } else {
+                            cx.update(undo);
                         }
                         saved
                     })
@@ -472,19 +484,12 @@ impl Composer {
             }
         }));
         let sent = conversation.clone();
-        let folders_keys = (menu.clone(), folders.clone(), drawer.clone());
         let (session, weak) = (id.clone(), cx.weak_entity());
         field.update(cx, |field, _| {
             field.history(move |cx| {
                 let conversation = sent.read(cx);
                 let (prompts, _) = crate::ui::thread::earlier::sent_prompts(conversation.rows(), usize::MAX);
                 super::history::entries(prompts.into_iter().map(|prompt| super::history::Entry { id: prompt.row.to_string(), text: prompt.text }))
-            });
-            field.menu(move |stroke, window, cx| {
-                let (menu, folders, drawer) = &folders_keys;
-                // One list over the field at a time: the drawer gives way to the menu of a trigger.
-                let drawn = !menu.read(cx).is_open() && drawer.update(cx, |drawer, cx| drawer.key(stroke, keys::held(cx), cx));
-                drawn || folders.update(cx, |folders, cx| folders.key(stroke, window, cx)) || menu.update(cx, |menu, cx| menu.key(stroke, window, cx))
             });
             field.on_paste(move |pasted, window, cx| {
                 let back = weak.clone();
@@ -853,6 +858,16 @@ impl Composer {
             Some(held) => Saved { text: held.text.clone(), paths: held.paths.clone(), fresh: true },
             None => Saved { text: draft_text(self.field.read(cx).full(cx)), paths: self.files.read(cx).paths(), fresh: fresh.armed() },
         };
+        if *self.draft.read(cx).latest() == saved {
+            return;
+        }
+        // Another view of the thread, as after a step back and forward, starts from here and not from what was read first.
+        let live = self.conversation.read(cx).live.clone();
+        live.update(cx, |live, _| {
+            if let Some(transcript) = &mut live.transcript {
+                (transcript.draft, transcript.draft_attachments, transcript.draft_fresh) = (saved.text.clone(), saved.paths.clone(), saved.fresh);
+            }
+        });
         self.draft.update(cx, |draft, cx| draft.update(saved, cx));
     }
 
@@ -1047,7 +1062,17 @@ impl Composer {
         if self.field.read(cx).state.read(cx).is_composing() {
             return false;
         }
-        (self.facts.state.served && (self.served_key(stroke, repeated, window, cx) || self.command_key(stroke, repeated, window, cx))) || self.field.update(cx, |field, cx| field.key(stroke, window, cx))
+        (self.facts.state.served && (self.served_key(stroke, repeated, window, cx) || self.command_key(stroke, repeated, window, cx)))
+            || (self.field.read(cx).leads_menus(cx) && self.menu_key(stroke, repeated, window, cx))
+            || self.field.update(cx, |field, cx| field.key(stroke, window, cx))
+    }
+
+    /// An open list over the field has the keys that steer it. It reads and writes the field, so the field must not be the
+    /// one that asks it. One list at a time: the drawer gives way to the menu of a trigger.
+    fn menu_key(&mut self, stroke: &Keystroke, repeated: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        (!self.menu.read(cx).is_open() && self.drawer.update(cx, |drawer, cx| drawer.key(stroke, repeated, cx)))
+            || self.paths.update(cx, |paths, cx| paths.key(stroke, window, cx))
+            || self.menu.update(cx, |menu, cx| menu.key(stroke, window, cx))
     }
 
     /// The keys that work with the focus outside the field: on the thread, on a button, or nowhere.
@@ -1229,10 +1254,21 @@ impl Composer {
         let menu = parts::add_menu(&pictures, mentions, audio, self.around.disabled, &self.field.focus_handle(cx), act, cx);
         let look = look(cx);
         let bubble = self.folder_note.as_ref().map(|(words, _)| {
-            let bubble = text(div(), 400, 12., 16.).id("folder-note").data("in", "chat").role(Role::Status).absolute().bottom(px(40.)).left_0().w(px(288.)).rounded(px(8.)).bg(look.surface_raised).p(px(8.)).text_color(look.text_secondary);
+            let bubble = text(div(), 400, 12., 16.)
+                .id("folder-note")
+                .data("owner", "composer-add")
+                .role(Role::Status)
+                .absolute()
+                .bottom(px(40.))
+                .left_0()
+                .w(px(288.))
+                .rounded(px(8.))
+                .bg(look.surface_raised)
+                .p(px(8.))
+                .text_color(look.text_secondary);
             parts::above(bubble.shadow(vec![super::outline(look.composer_outline), crate::look::shadow(0.1, 4., 12., 0.)]).child(words.clone()))
         });
-        div().relative().flex_none().child(menu).children(bubble).into_any_element()
+        div().id("add-place").data("owns", "composer-add").relative().flex_none().child(menu).children(bubble).into_any_element()
     }
 
     /// Rows of the file tree are named after the whole draft: a selection in it is kept, not written over.
@@ -1310,10 +1346,12 @@ impl Composer {
     fn notes(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let act = |act: fn(&mut Composer, &mut Window, &mut Context<Composer>)| {
             let this = cx.weak_entity();
-            move |window: &mut Window, cx: &mut App| drop(this.update(cx, |this, cx| {
-                act(this, window, cx);
-                cx.notify();
-            }))
+            move |window: &mut Window, cx: &mut App| {
+                drop(this.update(cx, |this, cx| {
+                    act(this, window, cx);
+                    cx.notify();
+                }))
+            }
         };
         let small = |id: &'static str, label: &str, variant: Variant, run| parts::small(id, tr(label, cx), variant, act(run));
         let mut notes = Vec::new();
@@ -1339,7 +1377,7 @@ impl Composer {
             let again = small("attach-again", "Attach again", Variant::Secondary, |this, window, cx| this.add(Add::Files, window, cx));
             let remove = small("remove-lost", "Remove unavailable attachments", Variant::Ghost, |this, _, _| this.lost_stash = None);
             let words = tr_with("Attachments unavailable after a restart or 24 hours: {names}", &[("names", names)], cx);
-            notes.push(parts::offer("stash-lost", words, false, vec![again, remove], cx));
+            notes.push(parts::offer("stash-lost", words, true, vec![again, remove], cx));
         }
         if !self.notice.is_empty() {
             notes.push(div().data("composer-notice", "").child(pill::note("notice", tr(&self.notice, cx), false, cx)).into_any_element());
@@ -1438,8 +1476,9 @@ impl Composer {
         } else {
             let measured = this.clone();
             let field = div().id("message").data("slot", "prompt-input-body").relative().w_full().min_w_0().child(self.field.clone()).on_prepaint(move |bounds, window, cx| {
-                let tall = bounds.size.height > ONE_LINE;
                 let _ = measured.update(cx, |this, cx| {
+                    // Other things stand in the field too, such as the mode of its vim keys, so its height alone does not tell.
+                    let tall = bounds.size.height > ONE_LINE && this.field.read(cx).wraps(cx).unwrap_or(true);
                     this.place = Some(bounds);
                     if this.tall != tall {
                         this.tall = tall;
@@ -1480,7 +1519,17 @@ impl Composer {
             let group = div().id("send-group").data("voice", phase).flex().flex_none().items_center().rounded(px(12.)).bg(fade(look(cx).foreground, 0.07)).children(voice).children(primary);
             let actions = div().flex().flex_none().items_center().gap(px(8.)).children(actions).child(group);
             let add = self.add_menu(cx);
-            let over = over.map(|over| text(div(), 400, 12., 16.).id("too-long").data("chat-composer-validation", "prompt-length").role(Role::Alert).px(px(12.)).pt(px(4.)).text_color(look(cx).danger).child(SharedString::from(over)).into_any_element());
+            let over = over.map(|over| {
+                text(div(), 400, 12., 16.)
+                    .id("too-long")
+                    .data("chat-composer-validation", "prompt-length")
+                    .role(Role::Alert)
+                    .px(px(12.))
+                    .pt(px(4.))
+                    .text_color(look(cx).danger)
+                    .child(SharedString::from(over))
+                    .into_any_element()
+            });
             if wide {
                 let row = div().flex().w_full().items_end().justify_between().child(add).child(actions);
                 strip.into_iter().chain([field.into_any_element()]).chain(over).chain([row.into_any_element()]).collect()
@@ -1539,7 +1588,18 @@ impl Composer {
         let permissions = (row && facts.state.missing_agent).then(|| {
             let foreground = fade(look(cx).foreground, 0.7);
             let over = look(cx).surface_muted;
-            let button = text(div(), 400, 12., 16.).id("permissions").role(Role::Button).tab_index(0).flex().h(px(24.)).items_center().gap(px(4.)).px(px(7.)).rounded(px(6.)).cursor_pointer().text_color(foreground);
+            let button = text(div(), 400, 12., 16.)
+                .id("permissions")
+                .role(Role::Button)
+                .tab_index(0)
+                .flex()
+                .h(px(24.))
+                .items_center()
+                .gap(px(4.))
+                .px(px(7.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .text_color(foreground);
             let button = button.hover(move |style| style.bg(over)).child(crate::ui::icons::icon("shield", 12.)).child(tr("Permissions", cx));
             let button = button.on_click(|_, window, cx| nav::go(Go::Page(Page::Settings(Some("Providers".into()))), window, cx));
             crate::ui::kit::tooltip::tip(button, tr("Configure an agent before selecting permissions", cx))
@@ -1609,7 +1669,8 @@ fn branch_menu(mut commands: Vec<Command>, served: bool) -> Vec<Command> {
         ("fork", "Fork this thread from its last reply", "", true),
     ];
     let own = own.into_iter().filter(|(name, ..)| !served || *name != "btw");
-    let own: Vec<Command> = own.map(|(name, description, hint, waits)| Command { name: name.into(), description: description.into(), hint: hint.into(), wait_for_turn: Some(waits), ..Command::default() }).collect();
+    let own: Vec<Command> =
+        own.map(|(name, description, hint, waits)| Command { name: name.into(), description: description.into(), hint: hint.into(), wait_for_turn: Some(waits), ..Command::default() }).collect();
     commands.retain(|command| !own.iter().any(|own| own.name == command.name));
     commands.extend(own);
     commands

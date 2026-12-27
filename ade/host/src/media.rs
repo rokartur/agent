@@ -315,7 +315,7 @@ fn media_file(name: String, mime: &str, bytes: &[u8]) -> MediaFile {
 
 /// A picture of `source`. A window also gives a note with its accessible text, which goes alone when the picture
 /// fails, as it does without the Screen Recording permission.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn capture(tools: &Tools, source: &CaptureSource) -> Result<Vec<MediaFile>, String> {
     capture_with_accessibility(tools, source, true)
 }

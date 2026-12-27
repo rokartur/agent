@@ -41,6 +41,9 @@ fn found<'a>(first: &str, query: &str, provider: &str, answer: &'a [SessionChoic
 
 /// The next level to the left or to the right of `level`.
 fn next(levels: &[String], level: &str, left: bool) -> Option<String> {
+    if levels.is_empty() {
+        return None;
+    }
     let at = levels.iter().position(|one| one == level).map_or(-1, |at| at as isize);
     let to = (at + if left { -1 } else { 1 }).clamp(0, levels.len() as isize - 1);
     levels.get(to as usize).cloned()

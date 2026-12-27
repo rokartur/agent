@@ -202,13 +202,12 @@ enum Marks {
 
 fn marks(language: &str) -> Option<Marks> {
     Some(match language {
-        "js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx" | "c" | "h" | "ino" | "cpp" | "c++" | "cc" | "cxx" | "hpp" | "h++" | "hh" | "hxx" | "cs" | "java" | "kt" | "kts" | "swift" | "go" | "rs" | "php"
-        | "scala" | "dart" | "groovy" | "gradle" | "jenkinsfile" | "sass" | "scss" | "less" | "styl" | "proto" | "d" | "m" | "mm" | "zig" | "glsl" | "vert" | "frag" | "v" | "sv" | "svh" | "json5" | "jsonc" | "fs" | "pas" => {
-            Marks::Line("//")
-        }
-        "sh" | "bash" | "zsh" | "fish" | "ksh" | "pkgbuild" | "py" | "pyw" | "bzl" | "bazel" | "build" | "rb" | "gemfile" | "rakefile" | "jbuilder" | "podspec" | "yaml" | "yml" | "toml" | "dockerfile" | "containerfile" | "makefile"
-        | "mk" | "cmake" | "pl" | "pm" | "r" | "ps1" | "psd1" | "psm1" | "jl" | "nix" | "conf" | "properties" | "ini" | "in" | "tcl" | "ex" | "exs" | "coffee" | "cr" | "graphql" | "gql" | "tf" | "hcl" | "gitignore"
-        | "dockerignore" | "editorconfig" | "env" => Marks::Line("#"),
+        "js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx" | "c" | "h" | "ino" | "cpp" | "c++" | "cc" | "cxx" | "hpp" | "h++" | "hh" | "hxx" | "cs" | "java" | "kt" | "kts" | "swift"
+        | "go" | "rs" | "php" | "scala" | "dart" | "groovy" | "gradle" | "jenkinsfile" | "sass" | "scss" | "less" | "styl" | "proto" | "d" | "m" | "mm" | "zig" | "glsl" | "vert" | "frag" | "v"
+        | "sv" | "svh" | "json5" | "jsonc" | "fs" | "pas" => Marks::Line("//"),
+        "sh" | "bash" | "zsh" | "fish" | "ksh" | "pkgbuild" | "py" | "pyw" | "bzl" | "bazel" | "build" | "rb" | "gemfile" | "rakefile" | "jbuilder" | "podspec" | "yaml" | "yml" | "toml"
+        | "dockerfile" | "containerfile" | "makefile" | "mk" | "cmake" | "pl" | "pm" | "r" | "ps1" | "psd1" | "psm1" | "jl" | "nix" | "conf" | "properties" | "ini" | "in" | "tcl" | "ex" | "exs"
+        | "coffee" | "cr" | "graphql" | "gql" | "tf" | "hcl" | "gitignore" | "dockerignore" | "editorconfig" | "env" => Marks::Line("#"),
         "sql" | "lua" | "hs" | "elm" | "vhd" | "vhdl" | "ada" => Marks::Line("--"),
         "clj" | "cljs" | "cljc" | "edn" | "lisp" | "el" | "cl" | "scm" | "ss" | "rkt" | "asm" | "s" | "wat" | "wast" => Marks::Line(";"),
         "tex" | "ltx" | "sty" | "cls" | "erl" | "hrl" => Marks::Line("%"),
@@ -494,7 +493,7 @@ mod tests {
             let key = |stroke: &'static str| super::key(&Keystroke::parse_with_os(stroke, os).unwrap(), true, cx);
             assert_eq!(key("alt-up"), Some(Key::MoveLine { down: false }));
             assert_eq!(key("shift-alt-down"), Some(Key::CopyLine { down: true }));
-            assert_eq!([key("secondary-/"), key("secondary-d"), key("ctrl-l")], [Some(Key::Comment), Some(Key::NextSame), Some(Key::SelectLine)]);
+            assert_eq!([key("secondary-/"), key("secondary-d"), key(if cfg!(target_os = "macos") { "ctrl-l" } else { "alt-l" })], [Some(Key::Comment), Some(Key::NextSame), Some(Key::SelectLine)]);
             assert_eq!([key("up"), key("secondary-alt-up"), key("d"), key("secondary-shift-d")], [None; 4]);
         });
     }

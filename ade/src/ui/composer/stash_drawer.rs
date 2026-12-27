@@ -46,7 +46,14 @@ pub fn now() -> u64 {
 /// A row of T3 Code's `ComposerBanner`: a column for the icon (24 px, 28 px in a narrow view), the text, the actions.
 fn row(glyph: Option<AnyElement>, narrow: bool, muted: gpui_kit::Hsla) -> Div {
     let side = if narrow { 28. } else { 24. };
-    text(div(), 400, 12., 16.).flex().w_full().min_w_0().min_h(px(side)).items_center().gap(px(4.)).child(div().flex().flex_none().w(px(side)).items_center().justify_center().text_color(muted).children(glyph))
+    text(div(), 400, 12., 16.)
+        .flex()
+        .w_full()
+        .min_w_0()
+        .min_h(px(side))
+        .items_center()
+        .gap(px(4.))
+        .child(div().flex().flex_none().w(px(side)).items_center().justify_center().text_color(muted).children(glyph))
 }
 
 fn count_of(count: usize, muted: gpui_kit::Hsla) -> Div {
@@ -220,7 +227,8 @@ impl StashDrawer {
             });
             let words = tr("Nothing stashed yet.", cx).split_inclusive(' ').map(|word| div().whitespace_nowrap().child(word.replace(' ', "\u{a0}")).into_any_element()).collect::<Vec<_>>();
             rows.child(
-                row(None, narrow, look.text_muted).child(div().flex().flex_wrap().flex_1().min_w_0().pr(px(6.)).text_color(look.text_muted).children(words).when_some(hint, |line, hint| line.child("\u{a0}").children(hint))),
+                row(None, narrow, look.text_muted)
+                    .child(div().flex().flex_wrap().flex_1().min_w_0().pr(px(6.)).text_color(look.text_muted).children(words).when_some(hint, |line, hint| line.child("\u{a0}").children(hint))),
             )
         } else {
             rows.children(list.iter().enumerate().map(|(at, entry)| self.entry(entry, active == Some(at), narrow, cx)).collect::<Vec<_>>())

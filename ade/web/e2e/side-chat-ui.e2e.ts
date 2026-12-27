@@ -14,7 +14,7 @@ import { join } from "node:path";
 import type { Relations } from "../src/side-chat-bindings";
 import { expect, invoke, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
 import type { Launch } from "./app";
-import { dragOver } from "./reading";
+import { dragOver, toTop } from "./reading";
 
 /** The folder under a test's home with the witness's script and what it was sent. It is not the app's. */
 const WITNESS = "witness-agent";
@@ -634,11 +634,13 @@ test("Fork from this response opens a fork up to that reply in a worktree of its
   const stop = main.getByRole("button", { name: "Stop", exact: true });
   await send(main, "hold");
   await expect(stop).toBeVisible();
+  await toTop(main);
   await first.hover();
   await expect(first.getByRole("button", { name: "Copy message", exact: true })).toBeVisible();
   await expect(forkFrom(first)).toHaveCount(0);
   await stop.click();
   await expect(stop).toHaveCount(0);
+  await toTop(main);
   await first.hover();
   await expect(forkFrom(first)).toBeVisible();
   expect(branches(home, false)).toEqual([id]);

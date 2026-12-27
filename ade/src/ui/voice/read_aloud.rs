@@ -240,7 +240,16 @@ impl Reader {
         let window = self.window;
         // Pausing the sound before may be this reader's own, which is being changed now: only the claim is given up.
         self.release(cx);
-        self.claim = Some(sound::claim(window, move |cx| cx.defer({ let me = me.clone(); move |cx| drop(me.update(cx, |this, cx| this.pause(cx))) }), cx));
+        self.claim = Some(sound::claim(
+            window,
+            move |cx| {
+                cx.defer({
+                    let me = me.clone();
+                    move |cx| drop(me.update(cx, |this, cx| this.pause(cx)))
+                })
+            },
+            cx,
+        ));
     }
 
     fn release(&mut self, cx: &mut Context<Reader>) {
@@ -953,7 +962,13 @@ pub fn bar(window: &Window, cx: &mut App) -> Option<gpui_kit::AnyElement> {
     let controls = (!failed).then(|| {
         let back = detached.then(|| {
             let label = tr("Return to word", cx);
-            gpui_kit::base::Button::new("return").accessibility_label(label.clone()).rounded(radius::SM).px(px(4.)).hover(move |button| button.bg(surface)).child(label).on_click(act(|reader, cx| reader.follow(true, cx)))
+            gpui_kit::base::Button::new("return")
+                .accessibility_label(label.clone())
+                .rounded(radius::SM)
+                .px(px(4.))
+                .hover(move |button| button.bg(surface))
+                .child(label)
+                .on_click(act(|reader, cx| reader.follow(true, cx)))
         });
         let speeds = {
             let reader = reader.clone();
@@ -962,7 +977,18 @@ pub fn bar(window: &Window, cx: &mut App) -> Option<gpui_kit::AnyElement> {
                 .side(Side::Top)
                 .trigger(move |trigger| {
                     let button = gpui_kit::base::Button::new("speed-shown").accessibility_label(format!("Read-aloud speed: {rate}×")).track_focus(&trigger.focus);
-                    button.flex().flex_none().items_center().gap(px(2.)).rounded(radius::MD).bg(surface).px(px(4.)).py(px(2.)).text_color(foreground).child(format!("{rate}×")).child(icon("chevron-down", 12.))
+                    button
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(2.))
+                        .rounded(radius::MD)
+                        .bg(surface)
+                        .px(px(4.))
+                        .py(px(2.))
+                        .text_color(foreground)
+                        .child(format!("{rate}×"))
+                        .child(icon("chevron-down", 12.))
                 })
                 .content(move |items, _, _| {
                     items.items(SPEEDS.map(|speed| {

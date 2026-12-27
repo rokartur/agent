@@ -68,7 +68,8 @@ fn review(preview: &Preview, dialog: &Handle, answer: &async_channel::Sender<boo
     let most = window.viewport_size().height * 0.45;
     let look = look(cx);
     let (line, secondary, mono) = (look.border, look.text_secondary, look.mono.clone());
-    let about = if preview.keep { "The command and its output will be included in the next message to the model." } else { "The command and its output will stay out of the next message to the model." };
+    let about =
+        if preview.keep { "The command and its output will be included in the next message to the model." } else { "The command and its output will stay out of the next message to the model." };
     let (cancel, run, yes) = (dialog.clone(), dialog.clone(), answer.clone());
     let place = text(div(), 400, 14., 20.).flex().flex_wrap().gap(px(4.)).text_color(secondary).child(tr("Working directory", cx)).child(div().min_w_0().font(mono.clone()).child(preview.cwd.clone()));
     let command = text(div(), 400, 14., 20.)
@@ -81,18 +82,14 @@ fn review(preview: &Preview, dialog: &Handle, answer: &async_channel::Sender<boo
         .p(px(12.))
         .font(mono)
         .child(selectable("command-text", preview.command.clone()));
-    let actions = div()
-        .flex()
-        .justify_end()
-        .gap(px(8.))
-        .child(Button::new("cancel").variant(Variant::Secondary).label(tr("Cancel", cx)).on_click(move |_, window, cx| cancel.close(window, cx)))
-        .child(Button::new("run").label(tr("Run command", cx)).on_click(move |_, window, cx| {
-            let _ = yes.try_send(true);
-            run.close(window, cx);
-        }));
-    div()
-        .child(Header::new(dialog).title(tr("Run local command?", cx)).description(tr(about, cx)))
-        .child(body().flex().flex_col().gap(px(12.)).child(place).child(command).child(actions))
+    let actions =
+        div().flex().justify_end().gap(px(8.)).child(Button::new("cancel").variant(Variant::Secondary).label(tr("Cancel", cx)).on_click(move |_, window, cx| cancel.close(window, cx))).child(
+            Button::new("run").label(tr("Run command", cx)).on_click(move |_, window, cx| {
+                let _ = yes.try_send(true);
+                run.close(window, cx);
+            }),
+        );
+    div().child(Header::new(dialog).title(tr("Run local command?", cx)).description(tr(about, cx))).child(body().flex().flex_col().gap(px(12.)).child(place).child(command).child(actions))
 }
 
 #[cfg(test)]

@@ -57,6 +57,8 @@ pub fn picture(sized: &Sized, source: &Source, cx: &mut App) -> Option<ImageSour
     }
     let bytes = match source {
         Source::Disk(path) => return Some(path.clone().into()),
+        // A private session's file, until the host has given its bytes.
+        Source::Draft(path) if path.starts_with("memory://") => return None,
         Source::Draft(path) => return Some(std::path::PathBuf::from(path).into()),
         Source::Bytes(bytes) => bytes,
     };
@@ -158,7 +160,9 @@ impl RenderOnce for FileCard {
             .text_color(if failed { danger } else { look.foreground })
             .when(fading, |media| media.opacity(0.6))
             .map(|media| match self.picture {
-                Some(picture) => media.child(div().id("picture").role(Role::Image).when_some(wide, |frame, wide| frame.data("natural-width", wide)).size_full().child(img(picture).size_full().object_fit(ObjectFit::Cover))),
+                Some(picture) => media.child(
+                    div().id("picture").role(Role::Image).when_some(wide, |frame, wide| frame.data("natural-width", wide)).size_full().child(img(picture).size_full().object_fit(ObjectFit::Cover)),
+                ),
                 None => media.child(icon(self.icon, if self.small { 14. } else { 16. })),
             });
         let title = div().flex().max_w_full().min_w_0().font_weight(gpui_kit::FontWeight::MEDIUM);
@@ -168,7 +172,11 @@ impl RenderOnce for FileCard {
         };
         let title = tooltip::tip(title.id("title"), self.name.clone());
         let color = if failed { danger } else { look.text_muted };
-        let content = text(div(), 400, 12., 15.).flex_1().min_w_0().child(title).children(self.description.map(|line| text(div(), 400, 12., 16.).mt(px(2.)).min_w_0().text_color(color).font_features(tabular()).truncate().child(line)));
+        let content = text(div(), 400, 12., 15.)
+            .flex_1()
+            .min_w_0()
+            .child(title)
+            .children(self.description.map(|line| text(div(), 400, 12., 16.).mt(px(2.)).min_w_0().text_color(color).font_features(tabular()).truncate().child(line)));
         let ring = (self.open.is_some() && focus_visible(&focus, window)).then(|| focus_ring(corners, 1., 1., cx));
         let id = self.id.clone();
         let state = match self.state {
@@ -196,12 +204,7 @@ impl RenderOnce for FileCard {
             .text_color(look.foreground)
             .transition_colors(duration::FAST)
             .when_some(self.open, |card, (name, open)| {
-                card.track_focus(&focus.tab_stop(true))
-                    .role(Role::Button)
-                    .aria_label(name)
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(over))
-                    .on_click(move |_, window, cx| open(&(), window, cx))
+                card.track_focus(&focus.tab_stop(true)).role(Role::Button).aria_label(name).cursor_pointer().hover(move |style| style.bg(over)).on_click(move |_, window, cx| open(&(), window, cx))
             })
             .child(media)
             .child(content)
@@ -209,7 +212,8 @@ impl RenderOnce for FileCard {
                 let disabled = self.disabled;
                 div().flex().flex_none().items_center().children(self.actions.into_iter().enumerate().map(move |(at, action)| {
                     let act = action.act;
-                    let button = Button::new(("action", at)).size_of(Size::Sm).variant(Variant::Ghost).name(action.name).size(px(24.)).min_h(px(24.)).p(px(0.)).icon(action.icon, 14.).disabled(disabled);
+                    let button =
+                        Button::new(("action", at)).size_of(Size::Sm).variant(Variant::Ghost).name(action.name).size(px(24.)).min_h(px(24.)).p(px(0.)).icon(action.icon, 14.).disabled(disabled);
                     let button = if let Some(tip) = action.tip { button.tooltip(tip) } else { button };
                     button.on_click(move |_, window, cx| {
                         cx.stop_propagation();

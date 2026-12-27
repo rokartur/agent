@@ -166,7 +166,7 @@ impl Broker {
     }
 
     /// Whether a request waits for the window.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn waiting(&self) -> bool {
         self.0.lock().unwrap().pending.iter().any(|pending| pending.taken_by.is_none())
     }

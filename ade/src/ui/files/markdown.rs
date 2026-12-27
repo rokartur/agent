@@ -24,7 +24,10 @@ use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::selectable::selectable;
 
 enum Content {
-    Markdown { shown: SharedString, blocks: Rc<Vec<Anchor>> },
+    Markdown {
+        shown: SharedString,
+        blocks: Rc<Vec<Anchor>>,
+    },
     /// The pictures of the outputs in their order.
     Notebook(Rc<Notebook>, Vec<Option<Arc<RenderImage>>>),
 }

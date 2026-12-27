@@ -250,7 +250,8 @@ impl Answers {
 
     /// Sends the accepted `result` with its files. Only a plain yes of the agent ends the form.
     pub fn submit(&self, result: Value, cx: &App) -> Task<Result<(), String>> {
-        let tickets: Option<Vec<Value>> = self.files.iter().map(|file| file.ticket.as_ref().filter(|_| file.state == State::Done).map(|ticket| json!({ "question": file.question, "ticket": ticket }))).collect();
+        let tickets: Option<Vec<Value>> =
+            self.files.iter().map(|file| file.ticket.as_ref().filter(|_| file.state == State::Done).map(|ticket| json!({ "question": file.question, "ticket": ticket }))).collect();
         let Some(attachments) = tickets else { return Task::ready(Err(files::INTERRUPTED.into())) };
         let action = serde_json::from_value(json!({ "operation": "answer", "result": result, "attachments": attachments })).expect("an answer reads back");
         let sending = self.command(action, cx);

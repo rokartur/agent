@@ -209,8 +209,22 @@ mod tests {
     #[test]
     fn no_scheme_host_control_character_or_bad_encoding_becomes_a_file() {
         for href in [
-            "https://example.test/a", "//host/file", "file://host/a", "file:////host/a", "\\\\host\\a", "vbscript:1", "javascript:1", "data:,123", "mailto:a@mail.test", "#L2", "%ZZ",
-            "a%00b", "a%0Ab", "https%3A%2F%2Fexample.test/file", "%2f%2fhost/file", "/work/repo",
+            "https://example.test/a",
+            "//host/file",
+            "file://host/a",
+            "file:////host/a",
+            "\\\\host\\a",
+            "vbscript:1",
+            "javascript:1",
+            "data:,123",
+            "mailto:a@mail.test",
+            "#L2",
+            "%ZZ",
+            "a%00b",
+            "a%0Ab",
+            "https%3A%2F%2Fexample.test/file",
+            "%2f%2fhost/file",
+            "/work/repo",
         ] {
             assert_eq!(file_link("/work/repo", href, ""), None, "{href}");
         }

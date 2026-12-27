@@ -201,7 +201,7 @@ pub(super) fn branch_name(cli: &Cli, dir: &Path, name: &str) -> Result<String, S
     Ok(name.to_string())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub fn act(cli: &Cli, dir: &Path, settings: &ForgeSettings, action: ForgeGitAction, confirm: Option<&str>) -> Result<ForgeOutcome, String> {
     act_for_session(cli, dir, settings, action, confirm, &|_| {})
 }
