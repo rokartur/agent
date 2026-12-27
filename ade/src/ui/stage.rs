@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use ade_core::store::Store;
 use gpui_kit::base::Root;
 use gpui_kit::prelude::*;
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{App, Entity, Render, TestAppContext, VisualTestContext, Window, px, size};
 
 use crate::host::tests::host;
