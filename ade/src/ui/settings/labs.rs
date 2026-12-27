@@ -81,7 +81,7 @@ fn warning(place: Place, window: &mut Window, cx: &mut App) -> AnyElement {
         focus
     });
     let focus = focus.read(cx).clone();
-    let shadow = crate::look::look(cx).shadow_floating();
+    let shadow = crate::look::floating();
     let line = |words: &str, cx: &App| text(div(), 400, 14., 21.).text_color(muted).child(tr(words, cx));
     let first = "Everything in Labs is still being built. Features here can change, break, or go away in any update, and some act on your threads and machines.";
     let leave = Button::new("leave").variant(Variant::Secondary).label(tr("Go back", cx)).on_click(move |_, window, cx| place.open(super::sections::GENERAL, window, cx));

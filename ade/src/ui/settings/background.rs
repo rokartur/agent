@@ -368,7 +368,7 @@ pub fn keep_awake_button(running: usize, window: &mut Window, cx: &mut App) -> O
         .p(px(6.))
         .text_color(rest)
         .hover(move |style| style.bg(over).text_color(over_text))
-        .aria_pressed(awake.enabled)
+        .aria_toggled(if awake.enabled { Toggled::True } else { Toggled::False })
         .when(!awake.enabled, |button| button.opacity(0.5))
         .on_hover(|over, _, cx| {
             if *over {

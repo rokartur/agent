@@ -170,6 +170,14 @@ pub fn caller(window: &Window, cx: &App) -> ade_host::shell::Window {
     app(cx).caller(&label(window, cx))
 }
 
+/// The labels of the open windows, the main one first.
+#[cfg(feature = "driver")]
+pub fn labels(cx: &App) -> Vec<String> {
+    let mut labels: Vec<String> = cx.global::<Shared>().0.read(cx).windows.keys().cloned().collect();
+    labels.sort_by_key(|label| (label != "main", label.clone()));
+    labels
+}
+
 pub fn window(label: &str, cx: &App) -> Option<AnyWindowHandle> {
     cx.global::<Shared>().0.read(cx).windows.get(label).copied()
 }
