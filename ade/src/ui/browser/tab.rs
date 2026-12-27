@@ -726,7 +726,7 @@ impl Browser {
 
     // What goes to the message.
 
-    fn attach(&mut self, files: Vec<Attachment>, done: String, window: &mut Window, cx: &mut Context<Browser>) {
+    fn attach(&mut self, files: Vec<Attachment>, done: String, cx: &mut Context<Browser>) {
         let Some(session) = self.session(cx) else {
             let said = tr("Open the browser from a session to attach to its message.", cx);
             return self.fail(said, cx);
@@ -759,7 +759,7 @@ impl Browser {
                     self.annotate(Some(capture::Picked { element, note, name }), window, cx);
                 } else {
                     let done = capture::attached_element(&element.tag);
-                    self.attach(vec![Attachment::markdown(name, &note)], done, window, cx);
+                    self.attach(vec![Attachment::markdown(name, &note)], done, cx);
                 }
             }
             _ => {}
@@ -793,11 +793,11 @@ impl Browser {
 
     fn ask_comment(&mut self, owner: String, shot: api::Shot, pick: Option<capture::Picked>, window: &mut Window, cx: &mut Context<Browser>) {
         let this = cx.weak_entity();
-        let attach = move |files: Vec<Attachment>, window: &mut Window, cx: &mut App| {
+        let attach = move |files: Vec<Attachment>, _: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
                 if this.session(cx).as_ref() == Some(&owner) {
                     let done = tr("Attached the comment and screenshot to the message.", cx).to_string();
-                    this.attach(files, done, window, cx);
+                    this.attach(files, done, cx);
                 }
             });
         };
@@ -836,7 +836,7 @@ impl Browser {
                     if drawing {
                         this.draw(file, url, window, cx);
                     } else {
-                        this.attach(vec![file], capture::attached_shot(&url), window, cx);
+                        this.attach(vec![file], capture::attached_shot(&url), cx);
                     }
                 });
             });
@@ -849,8 +849,8 @@ impl Browser {
         let this = cx.weak_entity();
         let Attachment { name, data, .. } = file;
         // Leaving without a mark attaches nothing.
-        let done = move |name: String, png: Vec<u8>, window: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| this.attach(vec![Attachment::png(name, png.into())], capture::attached_shot(&url), window, cx));
+        let done = move |name: String, png: Vec<u8>, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.attach(vec![Attachment::png(name, png.into())], capture::attached_shot(&url), cx));
         };
         annotate(name, data.to_vec(), done, window, cx);
     }
