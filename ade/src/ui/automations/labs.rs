@@ -1,8 +1,6 @@
 //! Settings → Labs: the switch workflows wait for, and how many skipped runs the list keeps (`WorkflowLabs` of
 //! `automations-workflows.tsx`).
 
-use std::rc::Rc;
-
 use ade_host::automations as host_automations;
 use ade_host::automations::model::{Settings, SettingsPatch, View};
 use gpui_kit::component::input::InputEvent;
@@ -18,16 +16,12 @@ use crate::ui::kit::input::Input;
 use crate::ui::kit::switch::Switch;
 use crate::ui::projects::raw::{Text, alert, small, small_button};
 
-type Opens = Rc<dyn Fn(&mut Window, &mut App)>;
-
 pub struct WorkflowLabs {
     view: Held<View>,
     kept: Text,
     /// The saved count the field was last filled with.
     seen: Option<u32>,
     failure: Option<SharedString>,
-    /// Opens the Workflows page, when the settings can.
-    opens: Option<Opens>,
     _watching: Subscription,
 }
 
@@ -39,7 +33,7 @@ fn count(written: &str) -> Option<u32> {
 }
 
 impl WorkflowLabs {
-    pub fn new(opens: Option<Opens>, window: &mut Window, cx: &mut Context<WorkflowLabs>) -> WorkflowLabs {
+    pub fn new(window: &mut Window, cx: &mut Context<WorkflowLabs>) -> WorkflowLabs {
         let view = parts::view(cx);
         let kept = Text::new("", "", window, cx, |labs: &mut WorkflowLabs, event, _, window, cx| match event {
             InputEvent::Change => cx.notify(),
@@ -48,7 +42,7 @@ impl WorkflowLabs {
             InputEvent::PressEnter { .. } => window.blur(),
             _ => {}
         });
-        WorkflowLabs { _watching: query::watch(&view, cx), view, kept, seen: None, failure: None, opens }
+        WorkflowLabs { _watching: query::watch(&view, cx), view, kept, seen: None, failure: None }
     }
 
     fn settings(&self, cx: &App) -> Option<Settings> {
@@ -104,7 +98,7 @@ impl Render for WorkflowLabs {
             .disabled(!settings.workflows)
             .description("A scheduled run that was missed by too long is listed as skipped. Older ones past this count are dropped.")
             .error(error);
-        let open = self.opens.clone().map(|opens| div().flex().child(small_button("open-workflows", "Open Workflows", Variant::Secondary).on_click(move |_, window, cx| opens(window, cx))));
+        let open = div().flex().child(small_button("open-workflows", "Open Workflows", Variant::Secondary).on_click(|_, window, cx| super::open_workflows(window, cx)));
         div().child(
             div()
                 .id("workflow-labs")
@@ -115,7 +109,7 @@ impl Render for WorkflowLabs {
                 .gap(px(12.))
                 .child(div().flex().items_center().gap(px(12.)).child(switch).child(quiet(about, cx).flex_1()))
                 .child(kept)
-                .children(open)
+                .child(open)
                 .children(self.failure.clone().map(|failure| alert("not-written", failure, cx))),
         )
     }

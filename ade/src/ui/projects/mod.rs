@@ -36,6 +36,12 @@ pub fn settings(project: String, session: Option<String>, window: &mut Window, c
     settings::open(project, session, window, cx);
 }
 
+/// Settings → Projects → Project scripts.
+pub fn settings_page(project: String, window: &mut Window, cx: &mut App) -> AnyElement {
+    let page = window.use_keyed_state(gpui_kit::SharedString::from(format!("project scripts {project}")), cx, |window, cx| cx.new(|cx| settings::ProjectSettings::new(project, None, window, cx)));
+    page.read(cx).clone().into_any_element()
+}
+
 /// Adds a script to the project of a session (`ProjectScriptDialog`).
 pub fn add_script(session: String, window: &mut Window, cx: &mut App) {
     settings::add_script(session, window, cx);
