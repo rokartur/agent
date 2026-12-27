@@ -695,3 +695,62 @@ impl Unseen {
         lines.join("\n")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::prelude::*;
+    use gpui_kit::{Context, TestAppContext, div};
+
+    use super::*;
+    use crate::look::{self, Choice};
+
+    struct Long(Cell<usize>);
+
+    impl Rows for Long {
+        fn count(&self) -> usize {
+            100_000
+        }
+
+        fn text(&self, _: usize, _: usize) -> Option<&str> {
+            Some("let one = two + three;")
+        }
+
+        fn look(&self, _: usize, _: usize, _: &Window, _: &App) -> RowLook {
+            self.0.set(self.0.get() + 1);
+            RowLook::default()
+        }
+    }
+
+    struct Page(Rc<Long>, bool);
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Page>) -> impl IntoElement {
+            let look = crate::look::look(cx);
+            let (font, back) = (look.mono.clone(), look.background);
+            let metrics = Metrics { font, size: px(14.), line: px(24.), wrap: self.1, sides: 1, gutter: px(80.), before: px(0.), after: px(0.), pad: (px(0.), px(0.)), back, rule: back };
+            div().size_full().overflow_hidden().child(code_lines("code", self.0.clone(), metrics))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_long_text_draws_only_the_rows_in_view(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        for wrap in [false, true] {
+            let rows = Rc::new(Long(Cell::new(0)));
+            let own = rows.clone();
+            let window = cx.open_window(size(px(700.), px(600.)), |window, cx| {
+                look::install(Choice::default(), window, cx);
+                Page(own, wrap)
+            });
+            cx.run_until_parked();
+            rows.0.set(0);
+            window.update(cx, |_, window, cx| {
+                cx.notify();
+                window.refresh();
+            }).unwrap();
+            cx.run_until_parked();
+            let asked = rows.0.get();
+            assert!((25..=60).contains(&asked), "{asked} rows for a window 25 rows high");
+        }
+    }
+}

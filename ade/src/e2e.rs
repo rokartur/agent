@@ -1,0 +1,238 @@
+//! The end to end tests' way in: a port of this computer, one JSON request a line, one JSON answer a line. The tests in
+//! `ade/web/e2e` were written for the web interface and drive this one through `web/e2e/gpui`, which finds elements in
+//! `tree` by role, name and text as the browser did. Only in a build with the `driver` feature, and only on ask.
+
+mod commands;
+
+use std::collections::HashMap;
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::net::TcpListener;
+
+use ade_host::shell::task;
+use gpui_kit::driver::Session;
+use gpui_kit::prelude::*;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, App, ClipboardItem, Global, Keystroke, Modifiers, Window};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use crate::host;
+
+/// The port to listen on.
+const PORT: &str = "ADE_E2E_LISTEN";
+
+type Answer = std::sync::mpsc::Sender<Value>;
+
+/// The pointer and the clicks of each window.
+#[derive(Default)]
+struct Drivers(HashMap<String, Session>);
+
+impl Global for Drivers {}
+
+pub fn listen(cx: &mut App) {
+    let Some(port) = std::env::var(PORT).ok().and_then(|port| port.parse::<u16>().ok()) else { return };
+    let listener = TcpListener::bind(("127.0.0.1", port)).expect("the port of the end to end tests is free");
+    cx.set_global(Drivers::default());
+    let (requests, asked) = async_channel::unbounded::<(Value, Answer)>();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let requests = requests.clone();
+            std::thread::spawn(move || {
+                let Ok(reading) = stream.try_clone() else { return };
+                let (answer, answers) = std::sync::mpsc::channel::<Value>();
+                let mut writing = stream;
+                std::thread::spawn(move || {
+                    for value in answers {
+                        if writeln!(writing, "{value}").is_err() {
+                            break;
+                        }
+                    }
+                });
+                for line in BufReader::new(reading).lines().map_while(Result::ok) {
+                    let request = serde_json::from_str(&line).unwrap_or(Value::Null);
+                    if requests.send_blocking((request, answer.clone())).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    cx.spawn(async move |cx| {
+        while let Ok((request, answer)) = asked.recv().await {
+            cx.update(|cx| serve(request, answer, cx));
+        }
+    })
+    .detach();
+}
+
+fn serve(request: Value, answer: Answer, cx: &mut App) {
+    let id = request["id"].clone();
+    let reply = move |result: Result<Value, String>| {
+        let _ = answer.send(match result {
+            Ok(value) => json!({ "id": id, "value": value }),
+            Err(error) => json!({ "id": id, "error": error }),
+        });
+    };
+    let label = request["window"].as_str().unwrap_or("main").to_string();
+    match request["op"].as_str() {
+        Some("invoke") => {
+            let (app, command, args) = (host::app(cx), request["command"].as_str().unwrap_or_default().to_string(), request["args"].clone());
+            if command == "quit" {
+                reply(Ok(Value::Null));
+                return cx.defer(host::quit);
+            }
+            let running = task::spawn(async move { commands::invoke(app, &label, &command, args).await });
+            cx.background_spawn(async move { reply(running.await.unwrap_or_else(|error| Err(format!("the command ended early: {error}")))) }).detach();
+        }
+        Some("windows") => reply(Ok(json!(host::labels(cx)))),
+        Some("tree") => reply(in_window(&label, cx, |window, cx| {
+            window.inspect(true);
+            window.render_frame(cx);
+            tree(window)
+        })),
+        Some("input") => reply(input(&label, request["line"].as_str().unwrap_or_default(), cx)),
+        Some("insert") => {
+            // As a paste or an input method gives it: whole, into the field with the focus.
+            let text = request["text"].as_str().unwrap_or_default().to_string();
+            reply(in_window(&label, cx, |window, cx| {
+                window.dispatch_keystroke(Keystroke { modifiers: Modifiers::default(), key: "insertion".into(), key_char: Some(text) }, cx);
+                window.render_frame(cx);
+                Value::Null
+            }));
+        }
+        Some("focus") => {
+            let node = request["node"].as_u64().unwrap_or(u64::MAX) as usize;
+            reply(in_window(&label, cx, |window, cx| {
+                let focus = window.inspected().get(node).and_then(|node| node.focus.as_ref()).and_then(|focus| focus.upgrade());
+                focus.ok_or_else(|| String::from("it does not take the focus")).map(|focus| focus.focus(window, cx))
+            }).and_then(|focused| focused).map(|()| Value::Null));
+        }
+        Some("clipboard") => {
+            if let Some(text) = request["text"].as_str() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
+            }
+            reply(Ok(json!(cx.read_from_clipboard().and_then(|item| item.text()))));
+        }
+        Some("storage") => {
+            let key = request["key"].as_str().unwrap_or_default();
+            match &request["value"] {
+                Value::String(value) => crate::storage::set(key, value.clone(), cx),
+                Value::Bool(false) => crate::storage::remove(key, cx),
+                _ => {}
+            }
+            reply(Ok(json!(crate::storage::get(key, cx))));
+        }
+        Some("page") => {
+            let page = match request["page"].as_str().unwrap_or("/") {
+                "/" => crate::ui::nav::Go::Panes,
+                route if route.starts_with("/settings") => crate::ui::nav::Go::Page(crate::ui::nav::Page::Settings(Some(route.into()))),
+                route => return reply(Err(format!("no page {route}"))),
+            };
+            reply(in_window(&label, cx, |window, cx| crate::ui::nav::go(page, window, cx)).map(|()| Value::Null));
+        }
+        _ => reply(Err("no such request".into())),
+    }
+}
+
+fn in_window<T>(label: &str, cx: &mut App, act: impl FnOnce(&mut Window, &mut App) -> T) -> Result<T, String> {
+    let handle = window(label, cx)?;
+    handle.update(cx, |_, window, cx| act(window, cx)).map_err(|error| error.to_string())
+}
+
+fn window(label: &str, cx: &App) -> Result<AnyWindowHandle, String> {
+    host::window(label, cx).ok_or_else(|| format!("no window {label}"))
+}
+
+/// One line of the kit's driver, for the window of `label`.
+fn input(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
+    let handle = window(label, cx)?;
+    let mut driver = cx.global_mut::<Drivers>().0.remove(label).unwrap_or_default();
+    driver.add_window(handle);
+    let answer = driver.execute(line, cx);
+    cx.global_mut::<Drivers>().0.insert(label.into(), driver);
+    let answer: Value = answer.and_then(|answer| serde_json::from_str(&answer).ok()).unwrap_or(Value::Null);
+    match answer["error"].as_str() {
+        Some(error) => Err(error.into()),
+        None => Ok(answer),
+    }
+}
+
+/// What the window shows: each element after the one it stands in, `parent` by its place in the list.
+fn tree(window: &Window) -> Value {
+    let rect = |bounds: gpui_kit::Bounds<gpui_kit::Pixels>| json!([f32::from(bounds.origin.x), f32::from(bounds.origin.y), f32::from(bounds.size.width), f32::from(bounds.size.height)]);
+    let nodes: Vec<Value> = window
+        .inspected()
+        .iter()
+        .map(|inspected| {
+            let mut value = json!({ "parent": inspected.parent, "box": rect(inspected.bounds), "clip": rect(inspected.clip) });
+            let mut put = |key: &str, field: Value| {
+                if !field.is_null() && field != Value::Bool(false) {
+                    value[key] = field;
+                }
+            };
+            put("id", json!(inspected.id));
+            put("text", json!(inspected.text));
+            put("focusable", json!(inspected.focus.is_some()));
+            put("focused", json!(inspected.focused));
+            if let Some(node) = &inspected.node {
+                put("role", json!(format!("{:?}", node.role())));
+                put("label", json!(node.label()));
+                put("value", json!(node.value()));
+                put("description", json!(node.description()));
+                put("placeholder", json!(node.placeholder()));
+                put("shortcut", json!(node.keyboard_shortcut()));
+                put("disabled", json!(node.is_disabled()));
+                put("hidden", json!(node.is_hidden()));
+                put("modal", json!(node.is_modal()));
+                put("busy", json!(node.is_busy()));
+                put("readonly", json!(node.is_read_only()));
+                put("required", json!(node.is_required()));
+                // These are attributes the page had with `false` too.
+                for (key, state) in [("selected", node.is_selected()), ("expanded", node.is_expanded())] {
+                    if let Some(state) = state {
+                        value[key] = state.into();
+                    }
+                }
+                if let Some(toggled) = node.toggled() {
+                    value["toggled"] = format!("{toggled:?}").to_lowercase().into();
+                }
+                if let Some(live) = node.live() {
+                    value["live"] = format!("{live:?}").to_lowercase().into();
+                }
+                if let Some(orientation) = node.orientation() {
+                    value["orientation"] = format!("{orientation:?}").to_lowercase().into();
+                }
+                if let Some(current) = node.aria_current() {
+                    value["current"] = format!("{current:?}").to_lowercase().into();
+                }
+                for (key, number) in [("now", node.numeric_value()), ("min", node.min_numeric_value()), ("max", node.max_numeric_value())] {
+                    if let Some(number) = number {
+                        value[key] = number.into();
+                    }
+                }
+                if let Some(level) = node.level() {
+                    value["level"] = level.into();
+                }
+                if let Some(place) = node.position_in_set() {
+                    value["place"] = place.into();
+                }
+                if let Some(size) = node.size_of_set() {
+                    value["of"] = size.into();
+                }
+            }
+            value
+        })
+        .collect();
+    let size = window.viewport_size();
+    json!({ "size": [f32::from(size.width), f32::from(size.height)], "title": window.window_title(), "active": window.is_window_active(), "nodes": nodes })
+}
+
+/// An argument of a command by the name the page gave it; one left out is `null`.
+fn arg<T: DeserializeOwned>(args: &Value, name: &str) -> Result<T, String> {
+    serde_json::from_value(args[name].clone()).map_err(|error| format!("{name}: {error}"))
+}
+
+fn answer<T: Serialize>(value: T) -> Result<Value, String> {
+    serde_json::to_value(value).map_err(|error| error.to_string())
+}

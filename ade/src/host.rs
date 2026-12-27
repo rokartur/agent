@@ -56,7 +56,9 @@ pub fn install(app: AppHandle, requests: async_channel::Receiver<Request>, cx: &
     .detach();
     cx.on_system_notification_response(|response, cx| notice::clicked(&crate::host::app(cx), &response.tag));
     cx.on_app_quit(|cx| {
-        ade_host::stop(&crate::host::app(cx));
+        if runs(cx) {
+            ade_host::stop(&crate::host::app(cx));
+        }
         async {}
     })
     .detach();
@@ -161,6 +163,14 @@ pub fn label(window: &Window, cx: &App) -> String {
 /// This window as the host's commands take their caller.
 pub fn caller(window: &Window, cx: &App) -> ade_host::shell::Window {
     app(cx).caller(&label(window, cx))
+}
+
+/// The labels of the open windows, the main one first.
+#[cfg(feature = "driver")]
+pub fn labels(cx: &App) -> Vec<String> {
+    let mut labels: Vec<String> = cx.global::<Shared>().0.read(cx).windows.keys().cloned().collect();
+    labels.sort_by_key(|label| (label != "main", label.clone()));
+    labels
 }
 
 pub fn window(label: &str, cx: &App) -> Option<AnyWindowHandle> {
@@ -372,8 +382,16 @@ fn about() {
 #[cfg(not(target_os = "macos"))]
 fn about() {}
 
+/// Whether the host started: over a store it cannot read only the recovery window opens.
+fn runs(cx: &App) -> bool {
+    app(cx).try_state::<ade_host::Launch>().is_some()
+}
+
 /// Quits, unless a turn runs: then the main window asks first, with the overlay of `ui::quit`.
 pub fn quit(cx: &mut App) {
+    if !runs(cx) {
+        return cx.quit();
+    }
     match ade_host::quitting(&app(cx)) {
         ade_host::Leave::Now | ade_host::Leave::Hide => cx.quit(),
         ade_host::Leave::Ask => {

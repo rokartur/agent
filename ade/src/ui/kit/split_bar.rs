@@ -78,7 +78,8 @@ fn slots(names: &[SharedString], shares: &[f64], active: Option<usize>, width: f
     let mut start = 0.;
     let slot = |(index, share): (usize, &f64)| {
         let end = f32::min(1., start + widths[index]);
-        let long = (end - start) * width;
+        // The active one is as wide as its name needs, give or take what a float loses.
+        let long = (end - start) * width + 0.01;
         let figure = percent(*share);
         let named = if end <= start {
             Named::No

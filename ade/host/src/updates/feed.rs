@@ -29,7 +29,7 @@ const NOTE_CHARS: usize = 4000;
 pub const MAX_PACKAGE: u64 = 1 << 30;
 pub const FEED_ENV: &str = "ADE_UPDATE_FEED_DIR";
 
-/// The package this build of Agent updates from, as `scripts/package-tauri.sh` names it.
+/// The package this build of Agent updates from, as `scripts/package.sh` names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Platform {
     /// The release asset.
