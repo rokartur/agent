@@ -279,9 +279,8 @@ fn answer(view: &View, job: &Job, on_use: &Option<Use>, acts: &Entity<super::sta
         button(id("cancel"), "Cancel", Variant::Ghost).disabled(busy).on_click(acts_on(acts, BotChange::Cancel { job: job.id.clone() }, ""))
     };
     let high = (f32::from(window.viewport_size().height) * 0.4).min(320.);
-    // shortcut: the plain text; `kit::markdown::Markdown` draws it once that control is in.
     let report = (over && !job.report.trim().is_empty()).then(|| {
-        ScrollArea::plain(id("report"), ScrollbarAxis::Vertical).focusable().name("Its answer").max_h(px(high)).child(SharedString::from(job.report.trim().to_string()))
+        ScrollArea::plain(id("report"), ScrollbarAxis::Vertical).focusable().name("Its answer").max_h(px(high)).child(markdown(id("answer"), &job.report))
     });
     card(id("card"), format!("{name}: {}", job.title), cx)
         .child(

@@ -18,7 +18,8 @@ use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::{self, Select};
 use crate::ui::kit::textarea::TextareaState;
-use crate::ui::kit::{focus_ring, focus_visible, tooltip};
+use crate::ui::kit::markdown::Markdown;
+use crate::ui::kit::{focus_ring, focus_visible, part, tooltip};
 use crate::ui::nav::{self, BotPlace, Go, Page};
 
 pub use gpui_kit::base::ScrollbarAxis;
@@ -271,8 +272,17 @@ pub fn dot(id: impl Into<ElementId>) -> Stateful<Div> {
 
 /// What a bot wrote, or was told: Markdown, 22rem high at most.
 pub fn written(id: impl Into<ElementId>, words: &str) -> Option<gpui_kit::AnyElement> {
-    // shortcut: the plain text; `kit::markdown::Markdown` draws it once that control is in.
-    (!words.trim().is_empty()).then(|| ScrollArea::plain(id, ScrollbarAxis::Vertical).max_h(px(352.)).child(div().child(SharedString::from(words.trim().to_string()))).into_any_element())
+    let id = id.into();
+    (!words.trim().is_empty()).then(|| ScrollArea::plain(part(&id, "scroll"), ScrollbarAxis::Vertical).max_h(px(352.)).child(markdown(id, words)).into_any_element())
+}
+
+/// Markdown of a bot, whose links to a session lead there and whose others open in the browser.
+pub fn markdown(id: impl Into<ElementId>, words: &str) -> Markdown {
+    Markdown::new(id, words.to_string()).on_link(|target, _, window, cx| match target.href.strip_prefix("ade://session/") {
+        Some(session) => open_session(session, window, cx),
+        None if ["https://", "http://", "mailto:"].iter().any(|scheme| target.href.starts_with(scheme)) => cx.open_url(&target.href),
+        None => {}
+    })
 }
 
 /// `button.bots-link`: words that lead somewhere, underlined under the pointer.

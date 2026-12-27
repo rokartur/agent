@@ -17,6 +17,7 @@ use super::form::{checks, fieldset};
 use super::model::{folder_name, job_label, job_tone, mention_at};
 use super::parts::*;
 use crate::look::{look, text};
+use crate::ui::composer::attachments::{Sized, check, mime_for};
 use crate::ui::kit::badge::Badge;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::checkbox::Checkbox;
@@ -25,40 +26,11 @@ use crate::ui::kit::textarea::{Textarea, TextareaState};
 use crate::ui::kit::tooltip;
 use crate::ui::nav::BotPlace;
 
-const MIB: u64 = 1 << 20;
-
 /// A file to send, named and measured; its bytes are read when the message leaves.
 #[derive(Clone, Debug, PartialEq)]
 struct File {
     path: PathBuf,
-    name: String,
-    size: u64,
-}
-
-/// A size as the messages about files write it.
-fn size_of(bytes: u64) -> String {
-    match bytes {
-        0..1024 => format!("{bytes} B"),
-        1024..MIB => format!("{:.1} KB", bytes as f64 / 1024.),
-        _ => format!("{:.1} MB", bytes as f64 / MIB as f64),
-    }
-}
-
-/// Why `file` cannot join `others` in one message.
-// shortcut: the composer's `attachments::check` says the same; call it once that area is in.
-fn refusal(file: &File, others: &[File]) -> Option<String> {
-    let File { name, size, .. } = file;
-    if others.len() >= 100 {
-        return Some(format!("Only 100 files fit in one message. {name} was left out."));
-    }
-    if !ade_core::prompt::is_image(name) {
-        return (*size > 50 * MIB).then(|| format!("{name} is {}. Files can be up to 50 MB.", size_of(*size)));
-    }
-    if *size > 10 * MIB {
-        return Some(format!("{name} is {}. Images can be up to 10 MB.", size_of(*size)));
-    }
-    let images: u64 = others.iter().filter(|other| ade_core::prompt::is_image(&other.name)).map(|other| other.size).sum();
-    (images + size > 80 * MIB).then(|| format!("{name} would take the images in this message over 80 MB."))
+    sized: Sized,
 }
 
 /// The members whose name the text at `cursor` begins, and where its `@` stands.
@@ -159,7 +131,8 @@ impl RoomPage {
                 .background_spawn(async move {
                     let of = |path: PathBuf| {
                         let size = std::fs::metadata(&path).ok()?.len();
-                        Some(File { name: path.file_name()?.to_string_lossy().into_owned(), size, path })
+                        let name = path.file_name()?.to_string_lossy().into_owned();
+                        Some(File { sized: Sized { kind: mime_for(&name, ""), name, size }, path })
                     };
                     paths.into_iter().filter_map(of).collect::<Vec<_>>()
                 })
@@ -172,7 +145,8 @@ impl RoomPage {
     fn take(&mut self, found: Vec<File>, cx: &mut Context<Self>) {
         let mut refused = Vec::new();
         for file in found {
-            match refusal(&file, &self.files) {
+            let others: Vec<Sized> = self.files.iter().map(|file| file.sized.clone()).collect();
+            match check(&file.sized, &others, false) {
                 Some(why) => refused.push(why),
                 None => self.files.push(file),
             }
@@ -213,8 +187,8 @@ impl RoomPage {
         let saved = crate::host::blocking(
             move |app| {
                 let keep = |file: File| {
-                    let bytes = std::fs::read(&file.path).map_err(|error| format!("{} could not be read. {error}", file.name))?;
-                    let upload = Upload::new(bytes).with("name", file.name).with("agent-room", "1");
+                    let bytes = std::fs::read(&file.path).map_err(|error| format!("{} could not be read. {error}", file.sized.name))?;
+                    let upload = Upload::new(bytes).with("name", file.sized.name).with("agent-room", "1");
                     ade_host::ipc::save_attachment(app.state(), app.state(), app.state(), &upload)
                 };
                 files.into_iter().map(keep).collect::<Result<Vec<String>, String>>()
@@ -384,7 +358,7 @@ impl RoomPage {
             .iter()
             .enumerate()
             .map(|(at, file)| {
-                link(("room-file", at), format!("{} ×", file.name), window, cx).aria_label(SharedString::from(format!("Remove {}", file.name))).on_click(cx.listener(move |page, _, _, cx| {
+                link(("room-file", at), format!("{} ×", file.sized.name), window, cx).aria_label(SharedString::from(format!("Remove {}", file.sized.name))).on_click(cx.listener(move |page, _, _, cx| {
                     page.files.remove(at);
                     cx.notify();
                 }))
@@ -490,22 +464,6 @@ impl Render for RoomPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn file(name: &str, size: u64) -> File {
-        File { path: name.into(), name: name.into(), size }
-    }
-
-    #[test]
-    fn files_past_a_limit_are_refused_with_the_reason() {
-        assert_eq!(refusal(&file("a.pdf", 50 * MIB), &[]), None);
-        assert_eq!(refusal(&file("a.pdf", 51 * MIB), &[]).unwrap(), "a.pdf is 51.0 MB. Files can be up to 50 MB.");
-        assert_eq!(refusal(&file("a.png", 11 * MIB), &[]).unwrap(), "a.png is 11.0 MB. Images can be up to 10 MB.");
-        let images: Vec<File> = (0..8).map(|at| file(&format!("{at}.png"), 10 * MIB)).collect();
-        assert_eq!(refusal(&file("a.png", 1), &images).unwrap(), "a.png would take the images in this message over 80 MB.");
-        assert_eq!(refusal(&file("a.pdf", 1), &images), None);
-        let many = vec![file("x.txt", 1); 100];
-        assert_eq!(refusal(&file("a.pdf", 1), &many).unwrap(), "Only 100 files fit in one message. a.pdf was left out.");
-    }
 
     #[test]
     fn a_name_is_offered_while_it_is_written_and_not_once_it_is_whole() {
