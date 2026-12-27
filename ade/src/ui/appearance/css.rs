@@ -73,8 +73,7 @@ enum Node {
 
 type Judged<T = ()> = Result<T, ParseError<Reason>>;
 
-const FETCHING_FUNCTIONS: [&str; 10] =
-    ["image-set", "-webkit-image-set", "image", "cross-fade", "-webkit-cross-fade", "element", "-moz-element", "paint", "expression", "src"];
+const FETCHING_FUNCTIONS: [&str; 10] = ["image-set", "-webkit-image-set", "image", "cross-fade", "-webkit-cross-fade", "element", "-moz-element", "paint", "expression", "src"];
 /// A selector that names what the person is asked. It could not reach it here either; its author learns so at once.
 const PROTECTED: [&str; 6] = ["approval", "permission", "alertdialog", "question", "consent", "secret"];
 const FETCHING_AT_RULES: [&str; 3] = ["import", "namespace", "charset"];
@@ -191,7 +190,8 @@ impl Kept {
         let target = target.trim();
         let fragment = target.strip_prefix('#').is_some_and(|id| !id.is_empty() && id.chars().all(|letter| letter.is_ascii_alphanumeric() || "-_".contains(letter)));
         let picture = target.split_once([';', ',']).map(|(kind, _)| kind.to_ascii_lowercase());
-        let picture = picture.as_deref().and_then(|kind| kind.strip_prefix("data:image/")).is_some_and(|kind| ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "x-icon", "svg+xml"].contains(&kind));
+        let picture =
+            picture.as_deref().and_then(|kind| kind.strip_prefix("data:image/")).is_some_and(|kind| ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "x-icon", "svg+xml"].contains(&kind));
         if !value || !(fragment || picture) {
             return fail(Reason::Fetches);
         }
@@ -526,8 +526,7 @@ fn select(selector: &str, parents: Option<&Named>, page: &Page) -> Selected {
     let mut selected = Selected { named: [None; 3], some: false, all: true };
     let levels = [Level::Root, Level::Body, Level::Every];
     // The parent once for each level it can be: the most specific of them there is.
-    let mut around: Vec<Option<Compound>> =
-        parents.into_iter().flatten().zip(levels).filter_map(|(points, level)| Some(Some(Compound { level, points: (*points)?, holds: true }))).collect();
+    let mut around: Vec<Option<Compound>> = parents.into_iter().flatten().zip(levels).filter_map(|(points, level)| Some(Some(Compound { level, points: (*points)?, holds: true }))).collect();
     if around.is_empty() {
         // One that names nothing now still says what the rules in it are about.
         around.push(parents.map(|_| Compound { level: Level::Root, points: 0, holds: false }));
@@ -863,7 +862,9 @@ mod tests {
 
     #[test]
     fn a_rule_that_aims_at_what_the_person_is_asked_is_left_out() {
-        for selector in ["[data-testid=\"approval-card\"]", "[role=\"alertdialog\"]", ".permission-prompt", "#consent-banner", "[data-secret-field]", ".APPROVAL", ".appr\\6fval", "[data-question-form] input"] {
+        for selector in
+            ["[data-testid=\"approval-card\"]", "[role=\"alertdialog\"]", ".permission-prompt", "#consent-banner", "[data-secret-field]", ".APPROVAL", ".appr\\6fval", "[data-question-form] input"]
+        {
             let result = clean(&format!("{selector}{{display:none}} .ok{{color:red}}"));
             assert_eq!(result.css, ".ok {\n  color: red;\n}\n", "{selector}");
             assert_eq!(result.removed[0].reason, Reason::Protected, "{selector}");
@@ -1002,11 +1003,19 @@ mod tests {
             let variables = pairs.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
             colors(&variables, &|name| (name == "--foreground").then(|| "var(--ink)".to_string()))
         };
-        let found = of(&[("--ink", "#102030"), ("--accent", "var(--foreground)"), ("--border", "color-mix(in srgb, var(--accent) 50%, transparent)"), ("--gap", "2px"), ("--a", "var(--b)"), ("--b", "var(--a)")]);
+        let found = of(&[
+            ("--ink", "#102030"),
+            ("--accent", "var(--foreground)"),
+            ("--border", "color-mix(in srgb, var(--accent) 50%, transparent)"),
+            ("--gap", "2px"),
+            ("--a", "var(--b)"),
+            ("--b", "var(--a)"),
+        ]);
         assert_eq!(found.keys().collect::<Vec<_>>(), ["--accent", "--border", "--ink"]);
         assert_eq!((found["--accent"].as_str(), found["--border"].as_str()), ("#102030ff", "#10203080"));
         // Two of the next in each: worked out once, not a million times.
-        let chain: Vec<(String, String)> = (0..30).map(|at| (format!("--v{at}"), format!("color-mix(in srgb, var(--v{0}), var(--v{0}))", at + 1))).chain([("--v30".to_string(), "red".to_string())]).collect();
+        let chain: Vec<(String, String)> =
+            (0..30).map(|at| (format!("--v{at}"), format!("color-mix(in srgb, var(--v{0}), var(--v{0}))", at + 1))).chain([("--v30".to_string(), "red".to_string())]).collect();
         let chain: Vec<(&str, &str)> = chain.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
         assert_eq!(of(&chain)["--v0"], "#ff0000ff");
         let endless: Vec<(String, String)> = (0..3000).map(|at| (format!("--v{at}"), format!("var(--v{})", at + 1))).collect();
