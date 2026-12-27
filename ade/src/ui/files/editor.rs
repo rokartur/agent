@@ -665,7 +665,7 @@ impl FileEditor {
         cx.notify();
     }
 
-    fn go_to_line(&mut self, window: &mut Window, cx: &mut Context<FileEditor>) {
+    fn go_to_line(&mut self, window: &mut Window) {
         let (Some(open), Some(row)) = (&self.open, self.file.line) else { return };
         let Some(focus) = self.reveal.take() else { return };
         let (editor, column) = (open.editor.clone(), self.file.column.unwrap_or(1));
@@ -763,7 +763,7 @@ impl FileEditor {
 
 impl Render for FileEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<FileEditor>) -> impl IntoElement {
-        self.go_to_line(window, cx);
+        self.go_to_line(window);
         self.attribute(cx);
         let conflict = (self.status == Status::Conflict).then(|| self.conflict(cx));
         let ready = self.open.is_some();

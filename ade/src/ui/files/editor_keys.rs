@@ -490,7 +490,7 @@ mod tests {
     #[gpui_kit::test]
     fn the_keys_are_codemirrors(cx: &mut gpui_kit::TestAppContext) {
         cx.update(|cx| {
-            let key = |stroke: &str| super::key(&Keystroke::parse(stroke).unwrap(), true, cx);
+            let key = |stroke: &'static str| super::key(&Keystroke::parse(stroke).unwrap(), true, cx);
             assert_eq!(key("alt-up"), Some(Key::MoveLine { down: false }));
             assert_eq!(key("shift-alt-down"), Some(Key::CopyLine { down: true }));
             assert_eq!([key("secondary-/"), key("secondary-d"), key("ctrl-l")], [Some(Key::Comment), Some(Key::NextSame), Some(Key::SelectLine)]);
