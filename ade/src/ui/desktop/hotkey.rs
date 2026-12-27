@@ -76,7 +76,10 @@ fn receive(window: &mut Window, cx: &mut Context<Desktop>) {
                 }
                 let front = nav::shown(window, cx).read(cx).session.clone();
                 // An outside picture stays on this computer, even when the last visit was to a session of another one.
-                Some(front.filter(|id| data::session(id, cx).is_some_and(|session| session.remote_host.is_none() && session.remote_cwd.is_none() && session.transfer.is_none() && !session.command.iter().any(|arg| arg == "--on"))))
+                Some(front.filter(|id| {
+                    data::session(id, cx)
+                        .is_some_and(|session| session.remote_host.is_none() && session.remote_cwd.is_none() && session.transfer.is_none() && !session.command.iter().any(|arg| arg == "--on"))
+                }))
             });
             let Some(local) = local.map_err(|error| error.to_string())? else { return Ok(()) };
             let id = match local {
@@ -188,12 +191,16 @@ pub fn flight(window: &Window, cx: &App) -> Option<AnyElement> {
         spread_radius: px(0.),
         inset: false,
     }]);
-    let moved = picture.child(img(image.clone()).size_full().rounded(px(9.))).with_animation(("snapshot-flight", *number), Animation::new(FLIGHT).with_easing(move |t| curve.sample(t)), move |picture, done| {
-        let (way, scale, clear) = frame(done);
-        let now = size(whole.width * scale, whole.height * scale);
-        let at = point(middle.x + (end.x - middle.x) * way - now.width / 2., middle.y + (end.y - middle.y) * way - now.height / 2.);
-        picture.left(at.x).top(at.y).w(now.width).h(now.height).opacity(clear)
-    });
+    let moved = picture.child(img(image.clone()).size_full().rounded(px(9.))).with_animation(
+        ("snapshot-flight", *number),
+        Animation::new(FLIGHT).with_easing(move |t| curve.sample(t)),
+        move |picture, done| {
+            let (way, scale, clear) = frame(done);
+            let now = size(whole.width * scale, whole.height * scale);
+            let at = point(middle.x + (end.x - middle.x) * way - now.width / 2., middle.y + (end.y - middle.y) * way - now.height / 2.);
+            picture.left(at.x).top(at.y).w(now.width).h(now.height).opacity(clear)
+        },
+    );
     Some(moved.into_any_element())
 }
 

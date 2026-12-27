@@ -123,8 +123,18 @@ fn preferences(id: &str, locked: bool, window: &mut Window, cx: &mut App) -> Any
 #[serde(untagged)]
 enum Launch {
     /// A command of the user's own, with where it may run.
-    Local { label: String, args: Vec<String>, accent: String, projects: BTreeMap<String, bool> },
-    BuiltIn { command: Vec<String>, args: Vec<String>, mode: String, accent: String },
+    Local {
+        label: String,
+        args: Vec<String>,
+        accent: String,
+        projects: BTreeMap<String, bool>,
+    },
+    BuiltIn {
+        command: Vec<String>,
+        args: Vec<String>,
+        mode: String,
+        accent: String,
+    },
 }
 
 const MODES: [(&str, &str); 8] = [
@@ -207,7 +217,12 @@ fn built_in(id: &str, locked: bool, kept: BuiltIn, window: &mut Window, cx: &mut
                 .description("Program first, then one literal argument per line. Leave empty to use the built-in command.")
                 .disabled(off),
         )
-        .child(Textarea::new(&args.read(cx).input.clone(), "Extra arguments").labelled().description("One argument per line, before account arguments. Keep credentials in the environment.").disabled(off))
+        .child(
+            Textarea::new(&args.read(cx).input.clone(), "Extra arguments")
+                .labelled()
+                .description("One argument per line, before account arguments. Keep credentials in the environment.")
+                .disabled(off),
+        )
         .child(pick)
         .child(muted("New local sessions must support the chosen mode before sending the first message.", cx))
         .child(Input::new(&accent.read(cx).input.clone(), "Agent accent").labelled().disabled(off))
@@ -266,7 +281,10 @@ fn local(id: &str, project: Option<String>, locked: bool, kept: Local, window: &
 
 /// The project a part of the page is about, `first` until another is picked, and the select that picks it.
 pub fn picked_project(
-    first: Option<String>, projects: &query::Held<Vec<ade_host::projects::ProjectEntry>>, window: &mut Window, cx: &mut App,
+    first: Option<String>,
+    projects: &query::Held<Vec<ade_host::projects::ProjectEntry>>,
+    window: &mut Window,
+    cx: &mut App,
 ) -> (Option<String>, Option<impl FnOnce(&'static str, bool) -> Select + use<>>) {
     let picked = window.use_keyed_state("project", cx, |_, _| first);
     let rows: Vec<(String, String)> = projects.data(cx).map(|rows| rows.iter().map(|row| (row.path.clone(), format!("{} · {}", row.name, row.path))).collect()).unwrap_or_default();
@@ -350,15 +368,8 @@ pub fn profile(id: &str, account: &str, locked: bool, launch_locked: bool, windo
         move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
             let [binary, home, shadow, compact, custom, args] = texts.clone();
             let Ok(tokens) = tokens(&compact) else { return Told::refuse(&told, "Choose 100,000 to 1,000,000 tokens.", cx) };
-            let value = Profile {
-                binary_path: binary,
-                home_path: home,
-                shadow_home_path: shadow,
-                auto_compact_window: tokens,
-                custom_models: names(&custom),
-                launch_args: arguments(&args),
-                ..now.clone()
-            };
+            let value =
+                Profile { binary_path: binary, home_path: home, shadow_home_path: shadow, auto_compact_window: tokens, custom_models: names(&custom), launch_args: arguments(&args), ..now.clone() };
             let (key, of, status) = (key.clone(), (id.clone(), account.clone()), format!("provider-status/{id}/{account}"));
             let change = move |cx: &mut App| host::blocking(move |app| read::<Shown>(provider_save_profile(app.state(), app.state(), of.0, of.1, json!(value))?), cx);
             let kept = move |shown: Shown, cx: &mut App| {
@@ -425,11 +436,8 @@ pub fn profile(id: &str, account: &str, locked: bool, launch_locked: bool, windo
         rows.push(launch.into_any_element());
     }
     // The name stands in the line over the fields, as a fieldset has its legend.
-    let legend = div()
-        .flex()
-        .items_center()
-        .child(title(format!("Manual configuration · {}", if account.is_empty() { "Default" } else { account })))
-        .child(div().h(px(1.)).flex_1().bg(look(cx).border));
+    let legend =
+        div().flex().items_center().child(title(format!("Manual configuration · {}", if account.is_empty() { "Default" } else { account }))).child(div().h(px(1.)).flex_1().bg(look(cx).border));
     let form = fields().children(rows).children(verdict(said, "Saved. New launches use this profile.", cx)).child(start(small("save", "Save profile", Variant::Primary).disabled(off).on_click(save)));
     Some(div().flex().flex_col().min_w_0().child(legend).child(form).into_any_element())
 }

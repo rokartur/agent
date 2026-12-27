@@ -16,8 +16,8 @@ use ade_host::window::SessionInfo;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Global, KeyUpEvent, Keystroke, ModifiersChangedEvent, Pixels, Role, SharedString, Stateful, Subscription,
-    Task, WeakEntity, Window, WindowId, div, px,
+    AnyElement, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Global, KeyUpEvent, Keystroke, ModifiersChangedEvent, MouseDownEvent, Pixels, Role, SharedString, Stateful,
+    Subscription, Task, WeakEntity, Window, WindowId, div, px,
 };
 use serde_json::Value;
 
@@ -216,6 +216,8 @@ pub struct Composer {
     draft: Entity<Writer<Saved>>,
     /// The open request, by its id and its row.
     asked: Option<(Value, i64, Asked)>,
+    /// The request that was open at the last single press.
+    pressed_on: Option<Value>,
     providers: Held<ProvidersView>,
     on_path: Option<Held<Vec<AgentChoice>>>,
     limits: Option<Held<SessionLimits>>,
@@ -531,6 +533,7 @@ impl Composer {
             fresh,
             draft,
             asked: None,
+            pressed_on: None,
             providers,
             on_path: None,
             limits: None,
@@ -987,9 +990,15 @@ impl Composer {
         match event {
             Heard::Words(words) => {
                 let state = self.field.read(cx).state.clone();
-                dictation::insert(&state, words, window, cx);
+                if dictation::insert(&state, words, window, cx) {
+                    self.announce("Voice input added to the message.", cx);
+                }
             }
-            Heard::Answer(field, words) => dictation::insert(field, words, window, cx),
+            Heard::Answer(field, words) => {
+                if dictation::insert(field, words, window, cx) {
+                    self.announce("Voice input added to the answer.", cx);
+                }
+            }
             Heard::Audio(sound) => {
                 let file = super::sending::sound(sound);
                 self.files.update(cx, |files, cx| files.add(vec![file], cx));
@@ -1750,6 +1759,15 @@ impl Render for Composer {
             .when(answering && !self.facts.state.blank, |wrap| wrap.mb(px(-4.)))
             .on_drop(cx.listener(|this, dropped: &FileDrag, window, cx| this.drop_files(dropped, window, cx)))
             .on_drop(cx.listener(|this, dropped: &Carried, window, cx| this.drop_session(dropped, window, cx)))
+            .capture_any_mouse_down(cx.listener(|this, press: &MouseDownEvent, _, cx| {
+                let open = this.asked.as_ref().map(|(request, ..)| request);
+                if press.click_count == 1 {
+                    this.pressed_on = open.cloned();
+                } else if this.pressed_on.as_ref() != open {
+                    // The first press of a double click answered the request: the second is not for what took its place.
+                    cx.stop_propagation();
+                }
+            }))
             .on_key_up(cx.listener(Self::released))
             .on_modifiers_changed(cx.listener(Self::modified))
             .on_prepaint(move |bounds, window, cx| {

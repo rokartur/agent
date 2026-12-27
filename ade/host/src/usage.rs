@@ -24,11 +24,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
 
+use crate::shell::State;
 use ade_core::event::{self, Event};
 use ade_core::store::{self, SessionMeta, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use crate::shell::State;
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const MAX_EDGES: usize = 1001;
@@ -1174,9 +1174,7 @@ pub async fn usage_summary(store: State<'_, Mutex<Store>>, input: UsageSummaryIn
 /// The last limits an agent reported, and what the CLI's accounts spent lately.
 pub async fn usage_limits(store: State<'_, Mutex<Store>>) -> Result<UsageLimits, String> {
     let paths = paths(&store)?;
-    crate::shell::task::spawn_blocking(move || limits(&paths, store::now_ms()))
-        .await
-        .map_err(|error| format!("Reading limits stopped early ({error}). Nothing was changed. Refresh to try again."))?
+    crate::shell::task::spawn_blocking(move || limits(&paths, store::now_ms())).await.map_err(|error| format!("Reading limits stopped early ({error}). Nothing was changed. Refresh to try again."))?
 }
 
 fn root(store: &Mutex<Store>) -> PathBuf {

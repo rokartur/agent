@@ -589,7 +589,7 @@ impl Dictation {
     /// are not read out one by one.
     fn unseen_phase(&self, cx: &App) -> impl IntoElement + use<> {
         let words = self.phase_words(cx);
-        div().id("phase").role(Role::Status).aria_label(words.clone()).absolute().size_0().child(unseen(words))
+        div().id("phase").role(Role::Status).aria_label(words.clone()).absolute().size(px(1.)).child(unseen(words))
     }
 
     /// What a running recording shows beside the words: the time, a way past the cleanup, the key that ends it and the
@@ -755,14 +755,16 @@ fn said_whole(words: String) -> impl IntoElement {
     canvas(tell, |_, (), _, _| {}).absolute().size_0()
 }
 
-/// Writes words at the caret of an answer's field, with the spaces they need around them.
-pub fn insert(field: &Entity<TextareaState>, words: &str, window: &mut Window, cx: &mut App) {
+/// Writes words at the caret of a field, with the spaces they need around them. False when there was nothing to write.
+pub fn insert(field: &Entity<TextareaState>, words: &str, window: &mut Window, cx: &mut App) -> bool {
     field.update(cx, |field, cx| {
         let words = transcript_insertion(&field.value(), field.selected_range(), words);
-        if !words.is_empty() {
+        let any = !words.is_empty();
+        if any {
             field.replace(SharedString::from(words), window, cx);
         }
-    });
+        any
+    })
 }
 
 #[cfg(test)]

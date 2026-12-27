@@ -32,6 +32,9 @@ use crate::{host, look};
 /// The port to listen on.
 const PORT: &str = "ADE_E2E_LISTEN";
 
+/// The words that are keys to the engine.
+const KEY_NAMES: [&str; 14] = ["backspace", "delete", "down", "end", "enter", "escape", "home", "left", "pagedown", "pageup", "right", "space", "tab", "up"];
+
 /// What came of the device stream a test started.
 static FRAMES: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
@@ -157,6 +160,8 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             cx.background_spawn(async move { reply(running.await.unwrap_or_else(|error| Err(format!("the command ended early: {error}")))) }).detach();
         }
         Some("entities") => reply(Ok(json!(cx.entity_count()))),
+        #[cfg(debug_assertions)]
+        Some("entity types") => reply(Ok(json!(cx.entity_types()))),
         Some("windows") => reply(Ok(json!(host::labels(cx)))),
         Some("pid") => reply(Ok(json!(std::process::id()))),
         Some("close") => reply(in_window(&label.clone(), cx, |window, cx| host::press_close(&label, window, cx)).map(|()| Value::Null)),
@@ -193,8 +198,13 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         Some("insert") => {
             // As a paste or an input method gives it: whole, into the field with the focus.
             let text = request["text"].as_str().unwrap_or_default().to_string();
+            // The engine looks for a binding of the text too, and the word "home" would be the Home key: a word that
+            // names a key goes in as two.
+            let (first, rest) = if KEY_NAMES.contains(&text.as_str()) { text.split_at(1) } else { ("", text.as_str()) };
             reply(in_window(&label, cx, |window, cx| {
-                window.dispatch_keystroke(Keystroke { modifiers: Modifiers::default(), key: "insertion".into(), key_char: Some(text) }, cx);
+                for part in [first, rest].into_iter().filter(|part| !part.is_empty()) {
+                    window.dispatch_keystroke(Keystroke { modifiers: Modifiers::default(), key: "insertion".into(), key_char: Some(part.into()) }, cx);
+                }
                 window.render_frame(cx);
                 Value::Null
             }));
@@ -568,9 +578,11 @@ fn window(label: &str, cx: &App) -> Result<AnyWindowHandle, String> {
 /// One line of the kit's driver, for the window of `label`.
 fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
     let handle = window(label, cx)?;
-    // As in Playwright, two clicks are never a double click: a driver counts those that come soon after one another.
+    // As in Playwright, two clicks or presses are never a double click: a driver counts those that come soon after one
+    // another. The button a press holds stays with the driver that pressed it.
     let alone = line.starts_with("click ");
-    let mut driver = if alone { Session::new() } else { cx.global_mut::<Drivers>().0.remove(label).unwrap_or_default() };
+    let known = cx.global_mut::<Drivers>().0.remove(label).filter(|_| !line.starts_with("down "));
+    let mut driver = if alone { Session::new() } else { known.unwrap_or_default() };
     driver.add_window(handle);
     let answer = driver.execute(&placed(line, grown(cx)), cx);
     if !alone {
@@ -593,7 +605,7 @@ fn modifiers(held: &Value) -> Modifiers {
 /// pixels; the View menu's zoom gave the page fewer, as it does here.
 fn grown(cx: &App) -> f32 {
     // The window of a store that cannot be read has no look.
-    cx.try_global::<look::Look>().map_or(1., |_| look::scale(cx))
+    cx.try_global::<look::Look>().map_or(1., |look| look.choice.interface_size / 16.)
 }
 
 /// `line` with the numbers that stand in it as places, the two after its first word and after `to`, in the interface's

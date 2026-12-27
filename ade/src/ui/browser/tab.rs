@@ -399,7 +399,7 @@ impl Browser {
     /// Gives the page the keyboard, unless a field of the tab asked for it before the page's turn came.
     fn focus_page(&self, cx: &mut Context<Browser>) {
         let (native, asked) = (self.native.clone(), self.fields_asked);
-        self.enqueue(cx, move |this, mut cx| async move {
+        self.enqueue(cx, move |this, cx| async move {
             if !this.read_with(&cx, |this, _| this.fields_asked == asked).unwrap_or(false) {
                 return Ok(());
             }
@@ -641,7 +641,7 @@ impl Browser {
             self.view_profile = Some(profile.clone());
             self.arriving = true;
         }
-        let made = fresh.then(|| Fresh { zoom: start.zoom, appearance: start.appearance, profile });
+        let made = fresh.then_some(Fresh { zoom: start.zoom, appearance: start.appearance, profile });
         let (native, session) = (self.native.clone(), self.session(cx));
         self.enqueue(cx, move |this, mut cx| async move {
             // A new view is silent before its page can play; an open one is made to agree with the panel again.
@@ -1427,7 +1427,7 @@ impl Browser {
                     let retry = move |window: &mut Window, cx: &mut App| {
                         let _ = this.update(cx, |this, cx| match &retried {
                             Problem::Crashed { .. } => this.act(BrowserAction::Reload, cx),
-                            problem => this.open(&problem.url().to_string(), true, window, cx),
+                            problem => this.open(problem.url(), true, window, cx),
                         });
                     };
                     views::problem_view(&problem, retry, cx)

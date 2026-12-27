@@ -1,7 +1,7 @@
 // The rules behind the project script editor: what the form sends, what it refuses before asking Rust, how a review
 // reads, and that the shapes it expects are the ones Rust's contract fixture holds.
 import { describe, expect, test } from "vitest";
-import contract from "../../tauri/src/project_settings/contract.json";
+import contract from "../../host/src/project_settings/contract.json";
 import {
   PREVIEW_KEYS,
   SCRIPT_INPUT_KEYS,

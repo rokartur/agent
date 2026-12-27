@@ -9,10 +9,10 @@ use ade_core::store::Store;
 use ade_host::automations as host_automations;
 use ade_host::automations::model::{Definition, Question, Run, RunStatus, Settings, SettingsPatch, View};
 use ade_host::ipc::Sessions;
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::base;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::scroll::ScrollbarAxis;
-use gpui_kit::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, FocusHandle, Focusable, KeyDownEvent, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, px};
 use serde_json::Value;
@@ -194,11 +194,16 @@ impl WorkflowsPage {
     fn answer(&mut self, run: String, choice: Option<String>, cx: &mut Context<WorkflowsPage>) {
         let reason = choice.as_ref().map(|_| self.reason.value(cx).trim().to_string()).filter(|reason| !reason.is_empty());
         let what = if choice.is_none() { "Withdrawing the question" } else { "Answering" };
-        self.change(what, move |app| host_automations::workflow_run_answer(app, run, choice, reason), |page, cx| {
-            page.pick = None;
-            page.reason_of = None;
-            cx.notify();
-        }, cx);
+        self.change(
+            what,
+            move |app| host_automations::workflow_run_answer(app, run, choice, reason),
+            |page, cx| {
+                page.pick = None;
+                page.reason_of = None;
+                cx.notify();
+            },
+            cx,
+        );
     }
 
     fn change<T: Send + 'static, F: Future<Output = Result<T, String>> + Send + 'static>(
@@ -250,7 +255,11 @@ impl WorkflowsPage {
         let typing = self.reason.state.focus_handle(cx).is_focused(window);
         if keys.key == "escape" {
             cx.stop_propagation();
-            if typing { window.focus(&self.focus.clone(), cx) } else { go(Go::Panes, window, cx) }
+            if typing {
+                window.focus(&self.focus.clone(), cx)
+            } else {
+                go(Go::Panes, window, cx)
+            }
             return;
         }
         if typing || self.tab(cx) == Shown::Definitions {
@@ -418,7 +427,13 @@ impl WorkflowsPage {
         let (label, tone) = workflow_status(run);
         let border = look(cx).border;
         let question = open_question(run).cloned();
-        let title = div().flex().flex_wrap().items_center().gap(px(8.)).child(heading(2, run.title.clone(), text(div(), 600, 15., 22.).flex_1().min_w_0().truncate())).child(Badge::new("detail-status", label).tone(tone).small());
+        let title = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(heading(2, run.title.clone(), text(div(), 600, 15., 22.).flex_1().min_w_0().truncate()))
+            .child(Badge::new("detail-status", label).tone(tone).small());
         let linked = run.session.as_ref().map(|_| {
             let toggle = small_button("linked", if self.linked { "Hide linked session" } else { "Show linked session" }, Variant::Ghost).on_click(cx.listener(|page, _, _, cx| {
                 page.linked = !page.linked;
@@ -558,7 +573,11 @@ impl WorkflowsPage {
                 keys = keys.child(Kbd::new("l")).child(said("linked session ·"));
             }
             keys = keys.child(Kbd::new("j")).child(Kbd::new("k")).child(said("move ·"));
-            keys = keys.child(div().flex().items_center().child(Kbd::new("1")).child("–").child(Kbd::new("9"))).child(said("pick an answer ·")).child(Kbd::new("enter")).child(said("send it, or open the session"));
+            keys = keys
+                .child(div().flex().items_center().child(Kbd::new("1")).child("–").child(Kbd::new("9")))
+                .child(said("pick an answer ·"))
+                .child(Kbd::new("enter"))
+                .child(said("send it, or open the session"));
             parts.push(keys.into_any_element());
         }
         parts

@@ -1,4 +1,4 @@
-// The commands of ade/tauri/src/{speech,media}.rs. They live here rather than in ipc.ts, which the integrator owns; the
+// The commands of ade/host/src/{speech,media}.rs. They live here rather than in ipc.ts, which the integrator owns; the
 // types are written by hand in the shape of the Rust ones, so the generated bindings can replace them unchanged
 // (plans/ade-t3-evidence/media.md, "Kontrakt integracji").
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -213,7 +213,7 @@ export const mediaPermissions = () => invoke<MediaPermissions>("media_permission
 
 export const mediaOpenPrivacy = (pane: PrivacyPane) => invoke<void>("media_open_privacy", { pane });
 
-/** A local voice model of ade/tauri/src/speech/voices.rs. */
+/** A local voice model of ade/host/src/speech/voices.rs. */
 export type ReadingModel = {
   id: string;
   name: string;

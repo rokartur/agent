@@ -1,4 +1,4 @@
-// WIN-14: the development server proves which checkout it is. The app's half is ade/tauri/src/desktop/frontend.rs; this
+// WIN-14: the development server proves which checkout it is. The app's half is ade/host/src/desktop/frontend.rs; this
 // drives the server's half over a real loopback socket, with a stand-in for Vite's own response.
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";

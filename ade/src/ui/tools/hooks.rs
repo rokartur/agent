@@ -50,11 +50,8 @@ fn form(tools: &Tools, view: &HooksView, window: &mut Window, cx: &mut App) -> A
     let on_start = names(&text_of(&start, cx));
     let same = hooks.len() == view.before_tool.len() && hooks.iter().zip(&view.before_tool).all(|(hook, stored)| hook.0 == stored.matches && hook.1 == stored.command);
     let dirty = !same || on_start != view.on_start;
-    let errors: Vec<Option<String>> = hooks
-        .iter()
-        .enumerate()
-        .map(|(at, hook)| view.before_tool.get(at).filter(|stored| hook.0 == stored.matches && hook.1 == stored.command).and_then(|stored| stored.error.clone()))
-        .collect();
+    let errors: Vec<Option<String>> =
+        hooks.iter().enumerate().map(|(at, hook)| view.before_tool.get(at).filter(|stored| hook.0 == stored.matches && hook.1 == stored.command).and_then(|stored| stored.error.clone())).collect();
 
     let (of, busy) = (tools.clone(), saving.clone());
     let save = small("save hooks", "Save hooks", Variant::Primary).disabled(!dirty).loading(*saving.read(cx)).on_click(move |_, _, cx| {

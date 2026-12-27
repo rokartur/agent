@@ -1,5 +1,5 @@
 // The paired device's side of the computer's terminals (MOB-05): six calls of the client access table and one stream
-// of a terminal's output, all under the scope `terminal:operate` (ade/tauri/src/mobile_terminal.rs,
+// of a terminal's output, all under the scope `terminal:operate` (ade/host/src/mobile_terminal.rs,
 // plans/ade-t3-evidence/mobile-terminal.md). A device names a session, a terminal, a size and what was typed. It
 // never names a program, a folder or a variable: the computer starts its login shell in the session's folder.
 import { byteLength, closingOf, isInterrupt, pieces, WRITE_BYTES } from "./mobile-terminal-input";

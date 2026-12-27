@@ -16,11 +16,11 @@ use super::bars::bars;
 use super::model::{account_label, banner_shows, confirm_lines, format_reset, listed_actions, outcome_text, prompt_line, resend_failed, suggestion_text};
 use super::parts::{small, status};
 use super::recovery::recovery;
-use crate::ui::diagnostics::parts::Copied;
 use crate::host;
 use crate::i18n::tr;
 use crate::look::{fade, look, mix_srgb, radius, text};
 use crate::query;
+use crate::ui::diagnostics::parts::Copied;
 use crate::ui::icons::icon;
 use crate::ui::kit::alert::{Alert, Tone};
 use crate::ui::kit::button::{Button, Variant};
@@ -317,11 +317,7 @@ fn stopped_prompt(session: &str, Stopped { resend, failed }: Stopped, state: &En
         })
     });
     let buttons = div().flex().flex_wrap().gap(px(8.)).mt(px(8.)).children(send).child(copy).child(close);
-    let words = div()
-        .child(div().truncate().child(format!("“{}”", prompt_line(&resend))))
-        .children(lines.into_iter().map(|line| div().mt(px(4.)).child(line)))
-        .children(actions)
-        .child(buttons);
+    let words = div().child(div().truncate().child(format!("“{}”", prompt_line(&resend)))).children(lines.into_iter().map(|line| div().mt(px(4.)).child(line))).children(actions).child(buttons);
     Alert::new("Stopped prompt", if refused { Tone::Danger } else { Tone::Warning })
         .name("Stopped prompt")
         .title(if refused { "The stopped prompt was not sent again" } else { "Send the stopped prompt again?" })

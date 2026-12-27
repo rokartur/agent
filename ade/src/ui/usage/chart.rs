@@ -69,17 +69,12 @@ impl RenderOnce for Chart {
             .child(div().min_w_0().truncate().child(active.map_or("Whole period".to_string(), |at| span.bucket(at, &tag))))
             .child(div().flex_none().font_weight(gpui_kit::FontWeight::MEDIUM).font_features(tabular()).text_color(look.foreground).child(show(active.map_or(total, |at| value(&periods[at])))));
 
-        let scale = text(div(), 400, 11., 16.5)
-            .flex()
-            .flex_col()
-            .flex_none()
-            .justify_between()
-            .w(px(48.))
-            .pb(px(20.))
-            .text_right()
-            .font_features(tabular())
-            .text_color(look.text_secondary)
-            .children([figure(top), figure(top / 2.), "0".into()]);
+        let scale =
+            text(div(), 400, 11., 16.5).flex().flex_col().flex_none().justify_between().w(px(48.)).pb(px(20.)).text_right().font_features(tabular()).text_color(look.text_secondary).children([
+                figure(top),
+                figure(top / 2.),
+                "0".into(),
+            ]);
 
         let bars = periods.iter().enumerate().map(|(at, period)| {
             let amount = value(period);
@@ -165,7 +160,14 @@ impl RenderOnce for Chart {
         });
         let below = text(div(), 400, 11., 16.5).relative().h(px(16.)).font_features(tabular()).text_color(look.text_secondary).children(ticks);
         let legend = providers.iter().map(|provider| {
-            div().id(SharedString::from(provider.clone())).role(Role::ListItem).flex().items_center().gap(px(6.)).child(div().size(px(8.)).rounded_full().bg(color(provider, &providers, cx))).child(provider_label(provider))
+            div()
+                .id(SharedString::from(provider.clone()))
+                .role(Role::ListItem)
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(div().size(px(8.)).rounded_full().bg(color(provider, &providers, cx)))
+                .child(provider_label(provider))
         });
         div()
             .id(id.clone())

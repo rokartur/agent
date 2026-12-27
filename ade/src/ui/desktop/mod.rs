@@ -41,8 +41,8 @@ use super::{data, drafts, keys::Command};
 use crate::query::Held;
 use crate::{host, query};
 
-pub use arrivals::{Question, open_question};
 pub use application_menu::{hears_paste, listens};
+pub use arrivals::{Question, open_question};
 
 /// The commands that are items of the application menu too: the app does them on the same way as a click there.
 const MENU: [(&str, Action); 7] = [
@@ -108,8 +108,19 @@ impl Desktop {
         let page = format!("{:?}", window.window_handle().window_id());
         let frontend = cx.new(|cx| frontend::Layer::new(window, cx));
         changes.push(cx.observe(&frontend, |_, _, cx| cx.notify()));
-        let mut desktop =
-            Desktop { links: VecDeque::new(), opening: false, paired: HashSet::new(), page, sessions, ready: false, activity, waiting: None, said: SharedString::default(), frontend, _changes: changes };
+        let mut desktop = Desktop {
+            links: VecDeque::new(),
+            opening: false,
+            paired: HashSet::new(),
+            page,
+            sessions,
+            ready: false,
+            activity,
+            waiting: None,
+            said: SharedString::default(),
+            frontend,
+            _changes: changes,
+        };
         desktop.begin(window, cx);
         desktop.attend(window, cx);
         desktop

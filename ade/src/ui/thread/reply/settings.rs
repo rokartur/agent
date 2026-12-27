@@ -710,6 +710,11 @@ impl Render for Settings {
                 let editing = !self.editing.is_empty();
                 let tabs = (!editing).then(|| self.tabs(busy, cx));
                 let filter = if editing { "Filter skills" } else { "Filter choices" };
+                self.field.update(cx, |field, cx| {
+                    if field.presentation().placeholder().as_ref() != filter {
+                        field.set_placeholder(filter, window, cx);
+                    }
+                });
                 let search = self.searching().then(|| {
                     let clicked = cx.listener(|this: &mut Settings, _: &gpui_kit::MouseDownEvent, _, _| this.typing |= this.config());
                     div().id("filter").capture_any_mouse_down(clicked).child(Input::new(&self.field, filter).labelled())

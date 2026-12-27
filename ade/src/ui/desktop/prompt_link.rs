@@ -213,7 +213,9 @@ pub fn read_pull_request_url(value: &str, hosts: &[&str]) -> Option<PullRequest>
 fn read_repository(value: &str, hosts: &[&str]) -> Option<Repository> {
     let value = value.trim();
     match value.split_once('/') {
-        Some((owner, name)) if !owner.is_empty() && !name.is_empty() && !owner.contains(|char: char| char == ':' || char.is_whitespace()) && !name.contains(|char: char| char == '/' || char.is_whitespace()) => {
+        Some((owner, name))
+            if !owner.is_empty() && !name.is_empty() && !owner.contains(|char: char| char == ':' || char.is_whitespace()) && !name.contains(|char: char| char == '/' || char.is_whitespace()) =>
+        {
             read_repository_url(&short_form_url(owner, name)?, hosts)
         }
         _ => read_repository_url(value, hosts),

@@ -127,6 +127,15 @@ pub fn watch_in<T: 'static, V: 'static>(held: &Held<T>, window: &mut Window, cx:
     cx.observe_in(&held.query, window, move |view, _, window, cx| changed(view, window, cx))
 }
 
+/// Asks again for an answer that was there before the view that opens now: with nobody looking it may have changed.
+/// The old one is shown until then.
+pub fn reopened<T: Send + 'static>(held: &Held<T>, cx: &mut App) {
+    let query = held.query.read(cx);
+    if query.data.is_some() && !query.loading {
+        held.query.update(cx, |query, cx| query.refetch(cx));
+    }
+}
+
 fn forget(cx: &mut App) {
     let cache = cx.global_mut::<Cache>();
     let (entries, mut dropped) = (&mut cache.entries, Vec::new());
@@ -282,6 +291,10 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         let third = cx.update(ask);
         until(cx, |cx| third.data(cx).is_some_and(|count| **count == 2)).await;
+        // A page that opens on an answer from before shows it, and asks again.
+        cx.update(|cx| reopened(&third, cx));
+        assert!(cx.update(|cx| third.data(cx).is_some()));
+        until(cx, |cx| third.data(cx).is_some_and(|count| **count == 3)).await;
     }
 
     #[gpui_kit::test]

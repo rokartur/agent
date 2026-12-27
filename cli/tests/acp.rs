@@ -1916,6 +1916,60 @@ fn an_agent_started_by_a_reload_waits_until_the_previous_server_is_gone() {
     assert!(status.success() && ended.elapsed() < Duration::from_secs(6), "{status}, {:?} after the previous server", ended.elapsed());
 }
 
+/// Ends a session with `end` while its account's token refresh waits for the server, and returns the refresh token saved after that.
+fn refresh_token_after(name: &str, end: impl FnOnce(&mut Editor, Value)) -> Value {
+    let home = Home::new(name);
+    let api = fake_api(Vec::new());
+    // The first session caches the model list, so the next one answers while its own list, and the refresh, still run.
+    Editor::start_with_args(&home, &api, json!({}), "sk-fake", &["--model", "claude-sonnet-9"]).request("session/new", json!({"cwd": home.project(), "mcpServers": []})).unwrap();
+    assert!(home.dir.join(".agents/cache/models.json").exists());
+    let accounts = home.dir.join(".agents/accounts.json");
+    let login = json!({"name": "login", "type": "oauth", "access": "a", "refresh": "used", "expires": 0});
+    std::fs::write(&accounts, json!({"anthropic": [login, {"name": "test", "type": "api_key", "key": "sk-fake"}]}).to_string()).unwrap();
+
+    let tokens = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut command = Editor::command(Path::new(env!("CARGO_BIN_EXE_agent")), &home, &api, "");
+    command.args(["--model", "claude-sonnet-9"]).env("AGENT_TEST_CLAUDE_TOKEN_URL", format!("http://{}", tokens.local_addr().unwrap()));
+    let mut editor = Editor::run(command, json!({}));
+    let session = editor.request("session/new", json!({"cwd": home.project(), "mcpServers": []})).unwrap()["sessionId"].clone();
+    let (mut refresh, _) = tokens.accept().unwrap();
+    let mut request = Vec::new();
+    while !String::from_utf8_lossy(&request).contains(r#""refresh_token":"used""#) {
+        let mut part = [0; 1024];
+        let read = refresh.read(&mut part).unwrap();
+        assert!(read > 0, "the refresh request broke off");
+        request.extend(&part[..read]);
+    }
+    end(&mut editor, session);
+    // Longer than the 600 ms a signalled agent gives its children.
+    std::thread::sleep(Duration::from_secs(1));
+    let body = json!({"access_token": "b", "refresh_token": "next", "expires_in": 28800}).to_string();
+    let _ = write!(refresh, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+    let saved = || serde_json::from_str::<Value>(&std::fs::read_to_string(&accounts).unwrap()).unwrap()["anthropic"][0]["refresh"].clone();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while saved() == "used" && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    saved()
+}
+
+#[test]
+fn a_session_closed_during_a_token_refresh_saves_the_new_token() {
+    let saved = refresh_token_after("refresh-close", |editor, session| {
+        editor.request("session/close", json!({"sessionId": session})).unwrap();
+    });
+    assert_eq!(saved, "next");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_signal_during_a_token_refresh_saves_the_new_token() {
+    let saved = refresh_token_after("refresh-signal", |editor, _| {
+        assert!(Command::new("kill").arg(editor.child.id().to_string()).status().unwrap().success());
+    });
+    assert_eq!(saved, "next");
+}
+
 /// `agent -p` with no HOME, and on Windows the profile at the throwaway home.
 fn print_without_home(home: &Home, api: &FakeApi) -> std::process::Output {
     home.save_key("sk-fake");

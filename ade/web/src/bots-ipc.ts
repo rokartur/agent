@@ -1,4 +1,4 @@
-// The commands of `ade/tauri/src/bots.rs`. Rust keeps the bots and decides every change; the pages read one view and
+// The commands of `ade/host/src/bots.rs`. Rust keeps the bots and decides every change; the pages read one view and
 // read it again whenever Rust says it changed.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";

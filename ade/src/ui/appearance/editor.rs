@@ -194,15 +194,20 @@ impl Editor {
         let row = plain_row(true);
         let look = look(cx);
         let bullets = |name: &'static str, items: Vec<String>| {
-            let items = items.into_iter().take(12).enumerate().map(|(at, words)| {
-                div().id(at).role(Role::ListItem).aria_label(words.clone()).flex().gap(px(8.)).pl(px(8.)).child("•").child(div().min_w_0().flex_1().child(words))
-            });
+            let items = items
+                .into_iter()
+                .take(12)
+                .enumerate()
+                .map(|(at, words)| div().id(at).role(Role::ListItem).aria_label(words.clone()).flex().gap(px(8.)).pl(px(8.)).child("•").child(div().min_w_0().flex_1().child(words)));
             text(div(), 400, 12., 16.).text_color(look.text_secondary).id(name).role(Role::List).aria_label(name).children(items)
         };
         let Read { cleaned, note, skipped } = &self.read;
         let does_not = (!skipped.is_empty()).then(|| {
             let count = css::items(skipped.len());
-            let about = format!("{count} of this CSS {} here. Colors, backgrounds, borders, corners, outlines, opacity and fonts apply to the elements the theme guide names.", if skipped.len() == 1 { "does not apply" } else { "do not apply" });
+            let about = format!(
+                "{count} of this CSS {} here. Colors, backgrounds, borders, corners, outlines, opacity and fonts apply to the elements the theme guide names.",
+                if skipped.len() == 1 { "does not apply" } else { "do not apply" }
+            );
             div().flex().flex_col().gap(px(4.)).child(aside(about, cx).id("css not applied").role(Role::Note)).child(bullets("Not applied from the CSS", skipped.clone()))
         });
         let note = (does_not.is_some() || note.is_some()).then(|| div().flex().flex_col().gap(px(8.)).children(does_not).children(note.map(|note| aside(note, cx).id("css note").role(Role::Note))));
@@ -481,11 +486,25 @@ mod sampler {
     fn pick() -> windows::core::Result<Option<[f32; 3]>> {
         // SAFETY: the window lives and dies on this thread, and gets only what each call names.
         unsafe {
-            let class = WNDCLASSW { lpfnWndProc: Some(hear), hInstance: GetModuleHandleW(None)?.into(), hCursor: LoadCursorW(None, IDC_CROSS)?, lpszClassName: w!("AgentColorPicker"), ..Default::default() };
+            let class =
+                WNDCLASSW { lpfnWndProc: Some(hear), hInstance: GetModuleHandleW(None)?.into(), hCursor: LoadCursorW(None, IDC_CROSS)?, lpszClassName: w!("AgentColorPicker"), ..Default::default() };
             // A second time it is there already.
             RegisterClassW(&class);
             let [left, top, width, height] = [SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN].map(|which| GetSystemMetrics(which));
-            let layer = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, class.lpszClassName, w!(""), WS_POPUP | WS_VISIBLE, left, top, width, height, None, None, Some(class.hInstance), None)?;
+            let layer = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                class.lpszClassName,
+                w!(""),
+                WS_POPUP | WS_VISIBLE,
+                left,
+                top,
+                width,
+                height,
+                None,
+                None,
+                Some(class.hInstance),
+                None,
+            )?;
             // At 0 Windows would let the click through; 1 of 255 cannot be seen.
             SetLayeredWindowAttributes(layer, COLORREF(0), 1, LWA_ALPHA)?;
             let _ = SetForegroundWindow(layer);

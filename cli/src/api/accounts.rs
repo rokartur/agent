@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::oauth::Tokens;
 
@@ -177,6 +178,19 @@ pub fn update(home: &Path, change: impl FnOnce(&mut Vec<Account>) -> Result<(), 
         save(home, &accounts)?;
         Ok(accounts)
     })
+}
+
+/// Longer than a refresh takes, short enough to quit while the network hangs.
+const REFRESH_GRACE: Duration = Duration::from_secs(10);
+
+/// Waits for a token refresh, which holds the accounts lock, in this process or a child about to be killed. The server has
+/// already retired the old refresh token, so ending the process before the new one is saved signs the account out.
+pub fn finish_refresh(home: &Path) {
+    let Ok(lock) = std::fs::File::options().write(true).open(path(home).with_extension("json.lock")) else { return };
+    let deadline = Instant::now() + REFRESH_GRACE;
+    while matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Runs `change` holding the `<path>.lock` file lock, which every agent process takes before it writes `path`.

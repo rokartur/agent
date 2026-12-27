@@ -110,12 +110,17 @@ impl Render for Writes {
 #[gpui_kit::test]
 fn paste_as_text_types_the_clipboard_into_the_field_with_the_focus(cx: &mut TestAppContext) {
     let mut field = None;
-    let (_stage, cx) = stage(cx, vec![session("one")], |_, _| {}, |window, cx| {
-        let state = cx.new(|cx| InputState::new(window, cx));
-        state.update(cx, |state, cx| state.focus(window, cx));
-        field = Some(state.clone());
-        Some(cx.new(|_| Writes(state)).into())
-    });
+    let (_stage, cx) = stage(
+        cx,
+        vec![session("one")],
+        |_, _| {},
+        |window, cx| {
+            let state = cx.new(|cx| InputState::new(window, cx));
+            state.update(cx, |state, cx| state.focus(window, cx));
+            field = Some(state.clone());
+            Some(cx.new(|_| Writes(state)).into())
+        },
+    );
     cx.write_to_clipboard(ClipboardItem::new_string("a <b> c".into()));
     cx.dispatch_action(PasteAsText);
     cx.run_until_parked();

@@ -1,5 +1,5 @@
 // The servers listening in a session's worktree: the browser's start page lists them, and the workspace's footer offers
-// them while the browser tab is closed. ade/tauri/src/browser.rs finds them from the worktree's processes, never over
+// them while the browser tab is closed. ade/host/src/browser.rs finds them from the worktree's processes, never over
 // the network, and none for a session on another host.
 
 import { ContextMenuPanel, ContextMenuRoot, ContextMenuTrigger } from "@rokartur/ui/context-menu";

@@ -252,7 +252,13 @@ fn to_hsl([r, g, b, alpha]: Color) -> Color {
     if range == 0. {
         return [0., 0., lightness, alpha];
     }
-    let hue = if most == r { ((g - b) / range).rem_euclid(6.) } else if most == g { (b - r) / range + 2. } else { (r - g) / range + 4. };
+    let hue = if most == r {
+        ((g - b) / range).rem_euclid(6.)
+    } else if most == g {
+        (b - r) / range + 2.
+    } else {
+        (r - g) / range + 4.
+    };
     [hue * 60., range / (1. - (2. * lightness - 1.).abs()), lightness, alpha]
 }
 

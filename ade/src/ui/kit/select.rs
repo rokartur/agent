@@ -397,7 +397,23 @@ impl RenderOnce for Select {
         });
         let this = popup.read(cx);
         let (open, focus, at) = (this.is_open(), this.trigger.clone(), this.at.clone());
-        let control = control(&self.id, self.label.clone(), &self.value, chosen, self.placeholder, self.shown, self.disabled, self.native.is_some(), self.description.clone().or(self.described_by), open, &focus, &own, &state, window, cx);
+        let control = control(
+            &self.id,
+            self.label.clone(),
+            &self.value,
+            chosen,
+            self.placeholder,
+            self.shown,
+            self.disabled,
+            self.native.is_some(),
+            self.description.clone().or(self.described_by),
+            open,
+            &focus,
+            &own,
+            &state,
+            window,
+            cx,
+        );
         let floating = MOTION.sample(&self.id, open, window, cx).map(|(opacity, shift)| {
             let (state, popup, options, style) = (state.clone(), popup.clone(), self.options, self.list);
             Floating {
@@ -593,10 +609,14 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
             .when(chosen, |option| option.child(div().absolute().right(px(10.)).top_0().bottom_0().flex().items_center().child(icon("check", 16.))))
             .map(|option| match heading {
                 // Both are one child of the list, so that a row keeps its place among them.
-                Some(heading) => {
-                    div().flex().flex_none().flex_col().child(text(div(), 400, 12., 16.).px(px(10.)).pt(px(6.)).pb(px(4.)).text_color(muted).child(heading)).child(option).into_any_element()
-                }
-                None => option.into_any_element(),
+                Some(heading) => div()
+                    .flex()
+                    .flex_none()
+                    .flex_col()
+                    .child(text(div(), 400, 12., 16.).px(px(10.)).pt(px(6.)).pb(px(4.)).text_color(muted).child(heading))
+                    .child(option.test_support())
+                    .into_any_element(),
+                None => option.test_support().into_any_element(),
             })
     });
     let mut panel = text(popup(cx), 400, 14., 20.)

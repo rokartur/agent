@@ -20,6 +20,7 @@ use crate::host;
 use crate::i18n::tr;
 use crate::look::{duration, fade, look, mix, radius, text};
 use crate::query::{self, Held};
+use crate::ui::browser::ServersStatus;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
@@ -27,7 +28,6 @@ use crate::ui::kit::overlay::Popup;
 use crate::ui::kit::popover::Popover;
 use crate::ui::kit::tooltip::tip;
 use crate::ui::nav::{Go, go, shown};
-use crate::ui::browser::ServersStatus;
 use crate::ui::terminal::{self, Prepared};
 use crate::ui::{data, environments};
 
@@ -132,7 +132,9 @@ impl Render for Question {
                 handle.close(window, cx);
             }
         }));
-        let run = small_button("run", if self.busy { "Checking script…" } else { "Run in terminal" }, Variant::Primary).disabled(self.busy).on_click(cx.listener(|question, _, window, cx| question.run(window, cx)));
+        let run = small_button("run", if self.busy { "Checking script…" } else { "Run in terminal" }, Variant::Primary)
+            .disabled(self.busy)
+            .on_click(cx.listener(|question, _, window, cx| question.run(window, cx)));
         small(div())
             .flex()
             .flex_col()
@@ -179,7 +181,18 @@ pub fn controls(session: &SessionInfo, window: &mut Window, cx: &mut App) -> Any
     });
     let of = session.id.clone();
     let servers = window.use_keyed_state(ElementId::from(SharedString::from(format!("servers-{of}"))), cx, |window, cx| ServersStatus::new(of, window, cx));
-    div().flex().min_w_0().mr_auto().items_center().gap(px(4.)).child(branch_menu(branch, choose)).child(elsewhere).child(servers).children(others).children(menu(session, window, cx)).into_any_element()
+    div()
+        .flex()
+        .min_w_0()
+        .mr_auto()
+        .items_center()
+        .gap(px(4.))
+        .child(branch_menu(branch, choose))
+        .child(elsewhere)
+        .child(servers)
+        .children(others)
+        .children(menu(session, window, cx))
+        .into_any_element()
 }
 
 /// Whether the session works in a folder over several repositories, to which another can be added.
@@ -345,7 +358,10 @@ impl Render for Others {
             .enumerate()
             .map(|(at, path)| {
                 let of = path.clone();
-                let add = small_button(("add", at), "Add", Variant::Secondary).name(format!("Add {path}")).disabled(self.adding || loading).on_click(cx.listener(move |others, _, _, cx| others.add(of.clone(), cx)));
+                let add = small_button(("add", at), "Add", Variant::Secondary)
+                    .name(format!("Add {path}"))
+                    .disabled(self.adding || loading)
+                    .on_click(cx.listener(move |others, _, _, cx| others.add(of.clone(), cx)));
                 div().flex().items_center().justify_between().gap(px(8.)).py(px(4.)).child(div().min_w_0().child(path.clone())).child(add)
             })
             .collect();

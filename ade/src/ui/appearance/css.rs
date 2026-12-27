@@ -704,8 +704,7 @@ impl<'a> Cascade<'a> {
                 Node::Declaration { name, value, important } => {
                     let Some((named, selector)) = named else { continue };
                     for (hook, points) in &named.hooks {
-                        let declared =
-                            Declared { hook: *hook, name: name.clone(), value: value.clone(), important: *important, holds: on && points.is_some(), at: self.at, selector: cut(selector) };
+                        let declared = Declared { hook: *hook, name: name.clone(), value: value.clone(), important: *important, holds: on && points.is_some(), at: self.at, selector: cut(selector) };
                         self.elements.push(((*important, points.unwrap_or_default()), declared));
                     }
                     if !named.root {

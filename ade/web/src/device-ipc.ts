@@ -1,4 +1,4 @@
-// The Device panel's commands, `ade/tauri/src/devices.rs`. No device tool runs until `deviceConfigure` turns devices
+// The Device panel's commands, `ade/host/src/devices.rs`. No device tool runs until `deviceConfigure` turns devices
 // on. A device streams only while a panel shows it: `openDeviceStream` starts its stream and `stop` ends it, which
 // never powers the device off.
 import { Channel, invoke } from "@tauri-apps/api/core";

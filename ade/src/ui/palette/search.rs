@@ -128,7 +128,8 @@ impl Search {
         .detach();
         let Some(view) = self.hosts.as_ref().and_then(|(hosts, _)| hosts.data(cx)).filter(|view| view.enabled && view.locked.is_empty()) else { return };
         let read = view.links.iter().filter(|link| matches!(link.status, Status::Reachable | Status::Unchecked));
-        self.links = read.map(|link| Link { id: link.id.clone(), label: link.label.clone(), key: format!("{}/{}/{:?}/{:?}/{:?}", link.id, link.created, link.access, link.pr, link.remote_pr) }).collect();
+        self.links =
+            read.map(|link| Link { id: link.id.clone(), label: link.label.clone(), key: format!("{}/{}/{:?}/{:?}/{:?}", link.id, link.created, link.access, link.pr, link.remote_pr) }).collect();
         for _ in 0..AT_ONCE.min(self.links.len()) {
             let needle = needle.to_lowercase();
             cx.spawn(async move |this, cx| while scan(&this, run, &needle, cx).await.is_some() {}).detach();

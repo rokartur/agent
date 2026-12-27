@@ -128,7 +128,12 @@ pub fn row() -> Div {
 
 /// The words of a row beside its controls.
 pub fn row_main(words: Div, controls: Option<AnyElement>) -> Div {
-    div().flex().items_start().gap(px(16.)).child(words.flex().flex_col().flex_1().min_w_0().gap(px(2.))).children(controls.map(|controls| div().flex().flex_none().items_center().gap(px(4.)).child(controls)))
+    div()
+        .flex()
+        .items_start()
+        .gap(px(16.))
+        .child(words.flex().flex_col().flex_1().min_w_0().gap(px(2.)))
+        .children(controls.map(|controls| div().flex().flex_none().items_center().gap(px(4.)).child(controls)))
 }
 
 /// `h3` of a row.
@@ -163,9 +168,7 @@ pub fn run_list(runs: &[Run], now: u64, name: impl Into<SharedString>, empty: &'
         let when = format_when(run.created_at);
         let attempt = if run.attempts > 1 { format!(" · attempt {}", run.attempts) } else { String::new() };
         let first = div().id(("when", at)).truncate().child(format!("{} · {when}{attempt}", cause_label(run.cause)));
-        let open = run.session.clone().map(|session| {
-            small_button(("open", at), "Open session", Variant::Ghost).on_click(move |_, window, cx| go(Go::Session(session.clone()), window, cx))
-        });
+        let open = run.session.clone().map(|session| small_button(("open", at), "Open session", Variant::Ghost).on_click(move |_, window, cx| go(Go::Session(session.clone()), window, cx)));
         let stop = (!run.status.ended()).then(|| {
             let (run, cancel) = (run.clone(), cancel.clone());
             let label = if matches!(run.status, RunStatus::Running | RunStatus::Waiting) { "Stop" } else { "Cancel" };
@@ -191,7 +194,14 @@ pub fn run_list(runs: &[Run], now: u64, name: impl Into<SharedString>, empty: &'
 type Doing = Rc<dyn Fn(&mut Window, &mut App) -> Task<bool>>;
 
 /// Asks before a change that is hard to take back; the question stays when the change fails.
-pub fn confirm(title: impl Into<SharedString>, description: impl Into<SharedString>, label: impl Into<SharedString>, act: impl Fn(&mut Window, &mut App) -> Task<bool> + 'static, window: &mut Window, cx: &mut App) {
+pub fn confirm(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    act: impl Fn(&mut Window, &mut App) -> Task<bool> + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let (title, description): (SharedString, SharedString) = (title.into(), description.into());
     let view = cx.new(|_| Confirm { label: label.into(), act: Rc::new(act), working: false, handle: None });
     let (content, asked, name) = (view.clone(), view.clone(), title.clone());
@@ -258,11 +268,7 @@ pub fn reveal(scroll: &ScrollHandle) -> impl IntoElement + use<> {
     let scroll = scroll.clone();
     let bring = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
         let view = scroll.bounds();
-        let past = if bounds.top() < view.top() || bounds.size.height > view.size.height {
-            view.top() - bounds.top()
-        } else {
-            (view.bottom() - bounds.bottom()).min(px(0.))
-        };
+        let past = if bounds.top() < view.top() || bounds.size.height > view.size.height { view.top() - bounds.top() } else { (view.bottom() - bounds.bottom()).min(px(0.)) };
         if past != px(0.) {
             let offset = scroll.offset();
             scroll.set_offset(point(offset.x, offset.y + past));

@@ -1,5 +1,5 @@
 // Settings of several computers at once: whose settings a scope names, the same key read on each of them as one row,
-// and a change made on each. Each computer checks the change itself (ade/tauri/src/linked_hosts/settings.rs, ADR
+// and a change made on each. Each computer checks the change itself (ade/host/src/linked_hosts/settings.rs, ADR
 // 0010); here is only what the page shows of their answers. The scopes are T3 Code's
 // (apps/web/src/components/settings/SettingsScopeContext.tsx at 3f4e5a218213c8885d9fe10f2c4478829385e5fc,
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt): every computer, one computer, a

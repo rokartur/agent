@@ -139,9 +139,8 @@ pub fn line(children: impl IntoIterator<Item = AnyElement>) -> Div {
 
 /// A list of `count` rows of `height` px each, up to `most` px high, which draws those in view and five beside them.
 /// The rows of a `ListBox` are its options.
-pub fn long_list(
-    id: &'static str, role: Role, count: usize, height: f32, most: f32, row: impl Fn(usize, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App,
-) -> ScrollArea {
+#[allow(clippy::too_many_arguments)]
+pub fn long_list(id: &'static str, role: Role, count: usize, height: f32, most: f32, row: impl Fn(usize, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> ScrollArea {
     let handle = window.use_keyed_state(ElementId::Name(format!("{id} place").into()), cx, |_, _| ScrollHandle::new()).read(cx).clone();
     let (total, view) = (count as f32 * height, (count as f32 * height).min(most));
     let top = (-f32::from(handle.offset().y)).clamp(0., total - view);
@@ -175,12 +174,14 @@ pub fn summary(id: &'static str, words: impl Into<SharedString>, window: &mut Wi
     let open = window.use_keyed_state(id, cx, |_, _| false);
     let shown = *open.read(cx);
     let button = press(ElementId::Name(format!("{id} summary").into()), words.clone(), radius::SM, 1., window, cx);
-    let button = button.text_size(px(14.)).line_height(px(20.)).min_w_0().data("tag", "summary").pl(px(FOLD)).aria_expanded(shown).child(triangle(shown)).child(div().min_w_0().child(words)).on_click(move |_, _, cx| {
-        open.update(cx, |open, cx| {
-            *open = !*open;
-            cx.notify();
-        })
-    });
+    let button = button.text_size(px(14.)).line_height(px(20.)).min_w_0().data("tag", "summary").pl(px(FOLD)).aria_expanded(shown).child(triangle(shown)).child(div().min_w_0().child(words)).on_click(
+        move |_, _, cx| {
+            open.update(cx, |open, cx| {
+                *open = !*open;
+                cx.notify();
+            })
+        },
+    );
     (div().font_weight(FontWeight::MEDIUM).flex().child(button), shown)
 }
 
@@ -326,23 +327,6 @@ pub fn reference(text: &str) -> bool {
     rest.is_some_and(|rest| rest.starts_with(|first: char| !first.is_whitespace())) && !text.contains(['\r', '\n'])
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_reference_passes_for_a_secret() {
-        assert!(["keychain:grok", "op://vault/item/field"].iter().all(|text| reference(text)));
-        assert!(["", "keychain:", "op://", "keychain: x", "sk-123", "keychain:a\nb"].iter().all(|text| !reference(text)));
-    }
-
-    #[test]
-    fn lines_keep_their_spaces_as_arguments_and_lose_them_as_names() {
-        assert_eq!(arguments("--a\n two words \n\n"), ["--a", " two words "]);
-        assert_eq!(names(" gpt \n\n  \nother"), ["gpt", "other"]);
-    }
-}
-
 type Pressed = Rc<dyn Fn(&Keystroke, &mut Window, &mut App) -> bool>;
 
 struct Keys {
@@ -371,4 +355,21 @@ pub fn keys(root: &FocusHandle, pressed: impl Fn(&Keystroke, &mut Window, &mut A
 /// A field without the look of a form's (`rounded-md border p-2`).
 pub fn plain(state: &Entity<InputState>, label: impl Into<SharedString>, cx: &App) -> Input {
     Input::new(state, label).rounded(radius::MD).border_color(look(cx).border).bg(gpui_kit::transparent_black()).p(px(8.))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_reference_passes_for_a_secret() {
+        assert!(["keychain:grok", "op://vault/item/field"].iter().all(|text| reference(text)));
+        assert!(["", "keychain:", "op://", "keychain: x", "sk-123", "keychain:a\nb"].iter().all(|text| !reference(text)));
+    }
+
+    #[test]
+    fn lines_keep_their_spaces_as_arguments_and_lose_them_as_names() {
+        assert_eq!(arguments("--a\n two words \n\n"), ["--a", " two words "]);
+        assert_eq!(names(" gpt \n\n  \nother"), ["gpt", "other"]);
+    }
 }

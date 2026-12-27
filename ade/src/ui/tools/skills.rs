@@ -28,7 +28,7 @@ use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::segmented_control::SegmentedControl;
 use crate::ui::kit::switch::Switch;
 use crate::ui::providers::parts::{alert, put, typed};
-use crate::ui::settings::forms::{Draft, starts_at};
+use crate::ui::settings::forms::{Draft, Submit, starts_at};
 use crate::ui::settings::layout::follow;
 
 const NAME: &str = "Use up to 40 letters, digits, - and _.";
@@ -154,12 +154,18 @@ fn profiles(tools: &Tools, view: &SkillsView, window: &mut Window, cx: &mut App)
 fn new_profile(tools: &Tools, view: &SkillsView, window: &mut Window, cx: &mut App) -> AnyElement {
     let draft = Draft::of("new profile", "", "frontend", window, cx);
     let problem = window.use_keyed_state("profile problem", cx, |_, _| "");
-    let create: Rc<dyn Fn(String, &mut Window, &mut App)> = {
+    let create: Submit = {
         let (tools, draft, problem) = (tools.clone(), draft.clone(), problem.clone());
         let taken: Vec<String> = view.profiles.iter().map(|profile| profile.name.clone()).collect();
         Rc::new(move |name, window, cx| {
             let name = name.trim().to_string();
-            let wrong = if !plain_name(&name, 40) { NAME } else if taken.contains(&name) { TAKEN } else { "" };
+            let wrong = if !plain_name(&name, 40) {
+                NAME
+            } else if taken.contains(&name) {
+                TAKEN
+            } else {
+                ""
+            };
             put(&problem, wrong, cx);
             if !wrong.is_empty() {
                 return;
@@ -187,13 +193,8 @@ fn new_profile(tools: &Tools, view: &SkillsView, window: &mut Window, cx: &mut A
 }
 
 fn delete(tools: &Tools, name: &str, window: &mut Window, cx: &mut App) {
-    let ask = Confirm {
-        title: format!("Delete {name}?").into(),
-        description: Some("The profile and its list go; the skills stay installed.".into()),
-        label: "Delete".into(),
-        danger: true,
-        more: None,
-    };
+    let ask =
+        Confirm { title: format!("Delete {name}?").into(), description: Some("The profile and its list go; the skills stay installed.".into()), label: "Delete".into(), danger: true, more: None };
     let (tools, name) = (tools.clone(), name.to_string());
     ask.open(move |_, cx| change(&tools, "Deleting the profile", SkillChange::DeleteProfile { name: name.clone() }, cx), window, cx);
 }
@@ -265,12 +266,18 @@ fn rename(tools: &Tools, from: &str, window: &mut Window, cx: &mut App) {
     let (head, most) = (title.clone(), window.viewport_size().width * 0.96);
     Dialog::new(move |dialog, window, cx| {
         let draft = Draft::of("name", &from, "", window, cx);
-        let submit: Rc<dyn Fn(String, &mut Window, &mut App)> = {
+        let submit: Submit = {
             let (tools, from, state, dialog) = (tools.clone(), from.clone(), state.clone(), dialog.clone());
             Rc::new(move |name, window, cx| {
                 let name = name.trim().to_string();
                 let taken = name != from && tools.view(cx).is_some_and(|view| view.skills.profiles.iter().any(|profile| profile.name == name));
-                let problem = if !plain_name(&name, 40) { NAME } else if taken { TAKEN } else { "" };
+                let problem = if !plain_name(&name, 40) {
+                    NAME
+                } else if taken {
+                    TAKEN
+                } else {
+                    ""
+                };
                 if !problem.is_empty() {
                     return put(&state, State { problem, working: false }, cx);
                 }

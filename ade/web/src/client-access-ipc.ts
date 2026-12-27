@@ -1,4 +1,4 @@
-// Client access, `ade/tauri/src/client_access.rs`: the owner's other devices reach this computer's sessions. It is
+// Client access, `ade/host/src/client_access.rs`: the owner's other devices reach this computer's sessions. It is
 // off until `clientAccessEnable(true)`, and then listens on this computer alone until `clientAccessSetNetworks` lets
 // local networks in. A pairing's code leaves the app only in the `PairingTicket` these calls return to the owner's own window: nothing here logs or stores one.
 import { invoke } from "@tauri-apps/api/core";

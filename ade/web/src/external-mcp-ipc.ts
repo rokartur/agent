@@ -1,4 +1,4 @@
-// Agent for an outside app that speaks MCP, `ade/tauri/src/external_mcp.rs`: the endpoint is a set of addresses of
+// Agent for an outside app that speaks MCP, `ade/host/src/external_mcp.rs`: the endpoint is a set of addresses of
 // client access's listener, so it answers only while client access is on. These calls are the owner's side of it:
 // the view Settings shows, a one-time code for an app, the answer to a sign-in that waits, and webhook delivery.
 // A code leaves the app only in the `PairingTicket` `externalMcpPair` returns to the owner's own window.

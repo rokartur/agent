@@ -52,9 +52,12 @@ pub fn mark(label: &str, icon_of: Option<&str>, window: &mut Window, cx: &mut Ap
             tile.children(picture.map(|picture| {
                 let picture = img(picture).size_full().object_fit(ObjectFit::Contain);
                 div().id("picture").role(gpui_kit::Role::Image).data("src", address).size_full().child(picture)
-            })).into_any_element()
+            }))
+            .into_any_element()
         }
-        Some(address) if ["/", "https:", "http:"].iter().any(|start| address.starts_with(start)) => tile.child(img(SharedString::from(address.to_string())).size_full().object_fit(ObjectFit::Contain)).into_any_element(),
+        Some(address) if ["/", "https:", "http:"].iter().any(|start| address.starts_with(start)) => {
+            tile.child(img(SharedString::from(address.to_string())).size_full().object_fit(ObjectFit::Contain)).into_any_element()
+        }
         Some(emoji) => text(tile, 500, 13., 13.).child(emoji.to_string()).into_any_element(),
         None => project_mark(label, None, false, cx).data("class", "sb-mark").into_any_element(),
     }
@@ -181,9 +184,14 @@ impl IconPicker {
             })
             .collect();
         let symbol = self.emoji.value(cx).trim().to_string();
-        let use_emoji = Button::new("use-emoji").variant(Variant::Secondary).label("Use emoji").disabled(off || !is_emoji(&symbol)).on_click(cx.listener(move |picker, _, _, cx| picker.save(Choice::Icon(symbol.clone()), cx)));
+        let use_emoji = Button::new("use-emoji")
+            .variant(Variant::Secondary)
+            .label("Use emoji")
+            .disabled(off || !is_emoji(&symbol))
+            .on_click(cx.listener(move |picker, _, _, cx| picker.save(Choice::Icon(symbol.clone()), cx)));
         let file = Button::new("icon-file").variant(Variant::Secondary).label("Choose file").disabled(off).on_click(cx.listener(|picker, _, _, cx| picker.choose_file(cx)));
-        let monogram = Button::new("icon-monogram").variant(Variant::Ghost).label("Use monogram").disabled(off || chosen.is_none()).on_click(cx.listener(|picker, _, _, cx| picker.save(Choice::Monogram, cx)));
+        let monogram =
+            Button::new("icon-monogram").variant(Variant::Ghost).label("Use monogram").disabled(off || chosen.is_none()).on_click(cx.listener(|picker, _, _, cx| picker.save(Choice::Monogram, cx)));
         div()
             .mt(px(8.))
             .flex()
