@@ -329,6 +329,8 @@ impl Render for Replies {
             }
         });
         let content = if shown.padded { dialog::body().child(shown.view) } else { div().child(shown.view) };
-        div().w(parts::outer(shown.width, window)).capture_key_down(cx.listener(Self::pressed)).children(header).child(content)
+        // The end to end tests know the page of `/git` by this.
+        let name = if shown.key.0 == Kind::Git { "session-git" } else { "session-reply" };
+        div().id("reply").data("testid", name).w(parts::outer(shown.width, window)).capture_key_down(cx.listener(Self::pressed)).children(header).child(content)
     }
 }
