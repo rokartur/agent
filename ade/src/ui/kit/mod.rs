@@ -14,6 +14,7 @@ pub mod combobox;
 pub mod command_palette;
 pub mod context_menu;
 pub mod dialog;
+pub mod diff_review;
 pub mod dropdown_menu;
 pub mod empty_state;
 pub mod hover_card;

@@ -1,6 +1,7 @@
 //! The review of changes: the diff, comments, staging and commits (`diff-*.ts*`, `review-*.ts*`, `recorded-diff.tsx`).
 
 mod kind;
+pub mod voice;
 
 use super::unbuilt::unbuilt;
 

@@ -15,6 +15,7 @@ use crate::look::{duration, fade, look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::input::{Input, InputState};
+use crate::ui::kit::markdown::Markdown;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::{focus_ring, focus_visible, part};
 
@@ -233,10 +234,17 @@ pub fn field(
 }
 
 /// A pull request's or issue's text, which anyone can write on a public repository: only its web links open.
-pub fn body(id: impl Into<ElementId>, session: &str, source: &str, cx: &mut App) -> Option<AnyElement> {
-    // shortcut: the kit's Markdown is not merged yet, so the text shows as it is written.
-    let _ = (session, data::open_link as fn(&str, &str, &mut Window, &mut App), is_web as fn(&str) -> bool);
-    (!source.is_empty()).then(|| sm(div()).id(id).text_color(look(cx).foreground).child(source.to_string()).into_any_element())
+pub fn body(id: impl Into<ElementId>, session: &str, source: &str) -> Option<AnyElement> {
+    let session = session.to_string();
+    (!source.is_empty()).then(|| {
+        Markdown::new(id, source.to_string())
+            .on_link(move |target, _, window, cx| {
+                if is_web(&target.href) {
+                    data::open_link(&session, &target.href, window, cx);
+                }
+            })
+            .into_any_element()
+    })
 }
 
 /// One of the tabs over a page or a pull request.
