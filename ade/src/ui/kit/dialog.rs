@@ -172,18 +172,21 @@ impl Handle {
         });
     }
 
-    /// Its header shows this title.
-    fn titled(&self, title: &SharedString, cx: &mut App) {
-        let Some(host) = self.host.upgrade() else { return };
-        let known = host.read(cx).stack.iter().any(|shown| shown.id == self.id && shown.title.as_ref() == Some(title));
-        if !known {
+    /// The title it shows names it where nothing else does, as `aria-labelledby` did.
+    fn titled(&self, title: &SharedString, window: &mut Window, cx: &mut App) {
+        let (Some(host), id, title) = (self.host.upgrade(), self.id, title.clone()) else { return };
+        let same = |shown: &Shown| shown.id != id || shown.title.as_ref() == Some(&title);
+        if host.read(cx).stack.iter().all(same) {
+            return;
+        }
+        window.defer(cx, move |_, cx| {
             host.update(cx, |host, cx| {
-                if let Some(shown) = host.stack.iter_mut().find(|shown| shown.id == self.id) {
-                    shown.title = Some(title.clone());
+                if let Some(shown) = host.stack.iter_mut().find(|shown| shown.id == id) {
+                    shown.title = Some(title);
                     cx.notify();
                 }
             });
-        }
+        });
     }
 
     pub fn is_open(&self, cx: &App) -> bool {
@@ -202,7 +205,6 @@ impl Handle {
 struct Shown {
     id: usize,
     name: Option<SharedString>,
-    /// The title it shows, its name where it was given none.
     title: Option<SharedString>,
     dialog: Rc<Dialog>,
     /// Gone once it closes; it stays in the stack until it has faded.
@@ -309,7 +311,7 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
         },
     );
     let mut layer = base::Dialog::new(cx).stacked_layer(shown.id, index, top).focus_handle(shown.focus.clone()).close_on_escape(false).close_on_backdrop_press(false);
-    if let Some(name) = shown.dialog.names.as_ref().map(|names| names(cx)).or_else(|| shown.name.clone()).or_else(|| shown.title.clone()) {
+    if let Some(name) = shown.dialog.names.as_ref().map(|names| names(cx)).or_else(|| shown.name.clone().or(shown.title.clone())) {
         layer = layer.accessibility_label(name);
     }
     layer
@@ -363,9 +365,9 @@ impl ParentElement for Header {
 }
 
 impl RenderOnce for Header {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         if let Some(title) = &self.title {
-            self.dialog.titled(title, cx);
+            self.dialog.titled(title, window, cx);
         }
         let look = look(cx);
         div()

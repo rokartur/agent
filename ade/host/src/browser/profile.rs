@@ -123,25 +123,6 @@ pub fn remove(root: &Path, id: &str) -> Result<(), String> {
     write(root, &kept)
 }
 
-/// For the `Local State` of the versions on CEF: Chromium on Linux and Windows opened the app's window in the profile
-/// used last, and re-created that one if its directory no longer existed. After a tab that was the tab's, so the window
-/// missed everything it had kept. Nothing but its tests calls this since the window is no web page.
-#[cfg(any(test, target_os = "linux", windows))]
-pub fn forget_startup_profile(cache: &Path) -> Result<(), String> {
-    let path = cache.join("Local State");
-    if path.is_symlink() {
-        return Err("Refusing to edit a linked Chromium Local State file.".into());
-    }
-    let Some(mut state) = store::read_json::<serde_json::Value>(&path)? else { return Ok(()) };
-    let Some(last) = state.pointer_mut("/profile/last_used") else { return Ok(()) };
-    if last.as_str().is_some_and(|name| name == DEFAULT_DIRECTORY || name.starts_with(DIRECTORY_PREFIX)) {
-        // Chromium's global profile, distinct from the browser tab profile called "browser".
-        *last = serde_json::Value::from("Default");
-        store::write_json(&path, &state)?;
-    }
-    Ok(())
-}
-
 /// Deletes the directories of removed profiles that no tab opened in during this run, `loaded` being those one did,
 /// and forgets them. The names it deleted for.
 pub fn sweep(root: &Path, loaded: &HashSet<String>) -> Result<Vec<String>, String> {
@@ -206,22 +187,6 @@ mod tests {
         std::fs::create_dir_all(directory.join("Network")).unwrap();
         std::fs::write(directory.join("Network").join("Cookies"), "made up").unwrap();
         directory
-    }
-
-    #[test]
-    fn the_app_never_starts_in_the_profile_of_a_tab() {
-        let cache = home("startup");
-        let path = cache.join("Local State");
-        forget_startup_profile(&cache).unwrap();
-        assert!(!path.exists());
-        for (last, starts) in [("browser", "Default"), (&*format!("{DIRECTORY_PREFIX}{ID}"), "Default"), ("Default", "Default"), ("Profile 1", "Profile 1")] {
-            let mut state = serde_json::json!({"profile": {"last_used": last, "other": true}, "unknown": [42]});
-            store::write_json(&path, &state).unwrap();
-            forget_startup_profile(&cache).unwrap();
-            state["profile"]["last_used"] = starts.into();
-            assert_eq!(store::read_json(&path).unwrap(), Some(state), "{last}");
-        }
-        std::fs::remove_dir_all(cache).unwrap();
     }
 
     #[test]

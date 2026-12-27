@@ -349,7 +349,7 @@ impl Volume {
     fn read(&self, file: u32, fork: &Fork, stop: &AtomicBool) -> Result<Vec<u8>, Refusal> {
         let length = fork.size as usize;
         let listed: u64 = fork.extents.iter().map(|(_, count)| u64::from(*count)).sum();
-        let more = self.overflow.get(&file).filter(|_| listed < fork.blocks.into());
+        let more = self.overflow.get(&file).filter(|_| listed < u64::from(fork.blocks));
         let mut out = Vec::new();
         for (start, count) in fork.extents.iter().chain(more.into_iter().flatten()) {
             if out.len() >= length {

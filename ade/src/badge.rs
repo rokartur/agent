@@ -21,7 +21,6 @@ pub fn set(count: Option<u32>, _: &mut App) {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    use gtk::gio::prelude::DBusConnectionExt as _;
     use gtk::gio::{BusType, Cancellable, DBusConnection, bus_get_sync};
     use gtk::glib::prelude::ToVariant as _;
 
