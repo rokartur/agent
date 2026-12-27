@@ -1182,6 +1182,11 @@ impl TabContent for Browser {
     }
 }
 
+/// The buttons of the toolbar are as high as a line of text around them, with the icon on its baseline.
+fn line_button<B: Styled>(button: B) -> B {
+    button.pt(px(8.)).pb(px(12.))
+}
+
 impl Browser {
     fn bar(&mut self, window: &mut Window, cx: &mut Context<Browser>) -> AnyElement {
         let state = self.state.as_ref();
@@ -1193,7 +1198,7 @@ impl Browser {
         let session = self.session(cx).is_some();
         let button = |id: &'static str, label: &'static str, glyph: &str, off: bool, window: &mut Window, cx: &mut Context<Browser>| {
             let name = tr(label, cx);
-            tool(id, name, glyph, window, cx).disabled(off).when(off, |button| button.opacity(0.4).hover(|style| style.bg(gpui_kit::transparent_black())))
+            line_button(tool(id, name, glyph, window, cx)).disabled(off).when(off, |button| button.opacity(0.4).hover(|style| style.bg(gpui_kit::transparent_black())))
         };
         let back = button("back", "Back", "arrow-left", !back, window, cx).on_click(does(|| BrowserAction::Back, cx));
         let forward = button("forward", "Forward", "arrow-right", !forward, window, cx).on_click(does(|| BrowserAction::Forward, cx));
@@ -1244,7 +1249,7 @@ impl Browser {
     fn address_field(&mut self, window: &mut Window, cx: &mut Context<Browser>) -> impl IntoElement + use<> {
         let shown = self.state.as_ref().filter(|_| self.opened).map(|state| state.shown.clone()).filter(|shown| views::is_web(shown));
         let focused = self.address.focus_handle(cx).contains_focused(window, cx);
-        let field = Input::new(&self.address, tr("Address", cx)).min_h(px(28.)).text_size(px(13.)).when(shown.is_some(), |field| field.pr(px(32.)));
+        let field = Input::new(&self.address, tr("Address", cx)).text_size(px(13.)).when(shown.is_some(), |field| field.pr(px(32.)));
         let outside = shown.map(|url| {
             let name = tr("Open in system browser", cx);
             let look = look(cx);
@@ -1289,12 +1294,7 @@ impl Browser {
         let (muted, foreground, secondary) = (look.surface_muted, look.foreground, look.text_secondary);
         Menu::new("more")
             .trigger(move |trigger| {
-                let button = gpui_kit::base::Button::new("more-actions")
-                    .track_focus(&trigger.focus)
-                    .accessibility_label(name)
-                    .flex_none()
-                    .rounded(crate::look::radius::MD)
-                    .p(px(6.))
+                let button = line_button(gpui_kit::base::Button::new("more-actions").track_focus(&trigger.focus).accessibility_label(name).flex_none().rounded(crate::look::radius::MD).p(px(6.)))
                     .text_color(secondary)
                     .hover(move |style| style.bg(muted).text_color(foreground))
                     .child(icon("ellipsis-vertical", 16.));
