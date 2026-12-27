@@ -268,7 +268,7 @@ impl Render for Editor {
             .other(div().px(px(16.)).children((!self.error.is_empty()).then(|| problem(self.error.clone(), cx).pb(px(8.)))))
             .other(buttons)
             .row(plain_row(false).child(css));
-        card(lines, cx).id("theme editor").role(Role::Group).aria_label(title)
+        card(lines, cx).id("theme editor").data("testid", "theme-editor").role(Role::Group).aria_label(title)
     }
 }
 
