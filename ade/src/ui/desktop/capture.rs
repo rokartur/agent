@@ -372,7 +372,7 @@ mod tests {
     use ade_host::media::{Permission, WindowSource};
     use gpui_kit::{TestAppContext, VisualTestContext};
 
-    use super::super::stage::{Stage, press, says, stage};
+    use super::super::stage::{Stage, press, says, stage, wait};
     use super::*;
 
     #[test]
@@ -430,7 +430,8 @@ mod tests {
         change(&view, cx, |view| view.doing = Doing::Saving { info, elapsed: 500 });
         assert!(says("3:00 / 3:00", cx));
         change(&view, cx, |view| view.doing = Doing::Choosing);
-        press("Close", cx);
+        press("Close dialog", cx);
+        wait(cx, 500);
         assert!(!says("Record a window", cx));
     }
 }

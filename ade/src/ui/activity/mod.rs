@@ -387,7 +387,7 @@ impl ActivityPage {
         };
         let mark = button("mark-read", label, self.busy || unread.is_empty()).on_click(cx.listener(move |this, _, _, cx| this.change(Change::Read(unread.clone(), false), cx)));
         let header = div().flex().flex_wrap().items_center().gap(px(6.)).border_b_1().border_color(border).px(px(12.)).py(px(6.));
-        let title = text(div(), 500, 14., 20.).id("title").role(Role::Heading).aria_label("Activity").mr_auto().child("Activity");
+        let title = text(div(), 500, 14., 20.).id("title").role(Role::Heading).aria_level(1).aria_label("Activity").mr_auto().child("Activity");
         let count: Option<SharedString> = (!checked.is_empty()).then(|| format!("{} selected", checked.len()).into());
         let count = count.map(|count| text(div(), 400, 12., 16.).id("selected").role(Role::Status).aria_label(count.clone()).text_color(secondary).child(count));
         let selection = (!checked.is_empty()).then(|| {
@@ -475,7 +475,7 @@ impl ActivityPage {
             let back = Button::new("back").size_of(Size::Sm).variant(Variant::Ghost).name("Back to the list").track_focus(&self.back).icon("arrow-left", 16.);
             back.on_click(cx.listener(|this, _, window, cx| this.focus_row(this.active() as isize, false, window, cx)))
         });
-        let title = text(div(), 500, 14., 20.).id("reply-title").role(Role::Heading).aria_label(entry.title.clone()).truncate().child(entry.title.clone());
+        let title = text(div(), 500, 14., 20.).id("reply-title").role(Role::Heading).aria_level(2).aria_label(entry.title.clone()).truncate().child(entry.title.clone());
         let title = super::kit::tooltip::tip(title, entry.title.clone().into());
         let where_ = text(div(), 400, 12., 16.).truncate().text_color(secondary).child(format!("{} in {}, {}", entry.kind.label(), entry.project, entry.ago));
         let open = Button::new("open").size_of(Size::Sm).variant(Variant::Secondary).label("Open session").on_click(cx.listener(|this, _, window, cx| this.open(window, cx)));

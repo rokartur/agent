@@ -307,7 +307,6 @@ impl Sidebar {
                 tooltip::tip(button, title)
             })
             .content(move |_, window, cx| panel.update(cx, |sidebar, cx| sidebar.update_panel(&view, window, cx)))
-            .name(tr("Agent update", cx))
             .open(pill.open)
             .on_change(move |open, _, cx| {
                 let _ = this.update(cx, |sidebar, cx| {
@@ -365,7 +364,11 @@ impl Sidebar {
         };
         let failure = pill.failure.clone().map(|says| line(says.clone()).text_color(danger).id("failure").role(Role::Alert).aria_label(says));
         let notes = pill.state.as_ref().filter(|state| !state.release_notes.is_empty()).map(|state| release_notes(state, window, cx));
-        div()
+        div().child(
+            div()
+            .id("update-panel")
+            .role(Role::Region)
+            .aria_label(tr("Agent update", cx))
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -376,7 +379,8 @@ impl Sidebar {
             .children(failure)
             .children(progress)
             .children(notes)
-            .child(buttons)
+            .child(buttons),
+        )
     }
 }
 

@@ -43,7 +43,7 @@ test("a long Unix home keeps single-instance handoff and session storage through
   seedIndex(home, [{ id: "unicode", title: "Long workspace", updated: 1, cwd: home, command: [] }]);
   const app = await launch(home, {}, { inheritEnv: false });
   await show(app.page, "/about");
-  await expect(app.page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(app.page.getByRole("heading", { level: 1 }).first()).toBeVisible();
   const url = "agent://new?prompt=fixture+only";
   expect(await launchAgain(home, [url])).toBe(0);
   await expect.poll(() => invoke(app.page, "desktop_take_links")).toEqual([url]);

@@ -104,9 +104,7 @@ impl Approval {
     /// How a reviewed sign-in ended: answered here, or over before the owner answered.
     fn ended(&self, cx: &mut Context<Approval>) -> Div {
         let said = match self.decided {
-            Some(Answer::Approved) => {
-                "Approved. Go back to the browser that asked: its page continues by itself, and the app is connected once it does. Nothing is paired before that."
-            }
+            Some(Answer::Approved) => "Approved. Go back to the browser that asked: its page continues by itself, and the app is connected once it does. Nothing is paired before that.",
             Some(Answer::Denied) => "Denied. The browser that asked sends the app back with the refusal. Nothing was paired.",
             None => "This sign-in is over: it was answered on the page the app opened, or its time ran out. Nothing is left to approve.",
         };
@@ -132,12 +130,8 @@ impl Approval {
         let this = cx.weak_entity();
         let offered = mcp.levels.iter().map(|level| level.level).collect::<Vec<_>>();
         let chosen = self.picked.and_then(|picked| offered.iter().position(|level| *level == picked));
-        let options = Levels {
-            name: "What it may do".into(),
-            levels: mcp.levels.iter().map(|level| (level.title.clone(), level.description.clone(), None)).collect(),
-            chosen,
-            off: self.sending.is_some(),
-        };
+        let options =
+            Levels { name: "What it may do".into(), levels: mcp.levels.iter().map(|level| (level.title.clone(), level.description.clone(), None)).collect(), chosen, off: self.sending.is_some() };
         let pick = move |at: usize, _: &mut Window, cx: &mut App| {
             let level = offered[at];
             let _ = this.update(cx, |this, cx| {
@@ -150,18 +144,14 @@ impl Approval {
             None => "Choose what it may do".into(),
             Some(at) => format!("Approve {}", mcp.levels[at].title),
         };
-        let approve = Button::new("approve")
-            .label(approve)
-            .disabled(!self.armed || chosen.is_none() || self.sending.is_some())
-            .on_click(cx.listener(|this, _, _, cx| this.answer(Answer::Approved, cx)));
+        let approve =
+            Button::new("approve").label(approve).disabled(!self.armed || chosen.is_none() || self.sending.is_some()).on_click(cx.listener(|this, _, _, cx| this.answer(Answer::Approved, cx)));
         let deny = Button::new("deny")
             .variant(Variant::Secondary)
             .label(if self.sending == Some(Answer::Denied) { "Denying…" } else { "Deny" })
             .disabled(self.sending.is_some())
             .on_click(cx.listener(|this, _, _, cx| this.answer(Answer::Denied, cx)));
-        let title = stack(4.)
-            .child(text(div(), 500, 16., 24.).child(format!("Connect {}", pending.app)))
-            .child(about("This app wants to use the threads in every project on this computer.", cx));
+        let title = stack(4.).child(text(div(), 500, 16., 24.).child(format!("Connect {}", pending.app))).child(about("This app wants to use the threads in every project on this computer.", cx));
         stack(16.)
             .child(title)
             .child(facts)

@@ -53,11 +53,11 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::shell::{AppHandle, State};
 use ade_core::agents::{self, attach};
 use ade_core::store::{self, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use crate::shell::{AppHandle, State};
 
 #[cfg(windows)]
 pub use askpass::helper as askpass_helper;
@@ -1365,9 +1365,6 @@ mod tests {
         }
         // The web's formatter rewrites the file, as it has no exception for it: layout and separators are not compared.
         let plain = |text: &str| text.chars().filter(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | '|' | '*' | '/')).collect::<String>();
-        assert!(
-            plain(&std::fs::read_to_string(BINDINGS).unwrap()) == plain(&bindings),
-            "ade/web/src/environment-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-host, then oxfmt on it"
-        );
+        assert!(plain(&std::fs::read_to_string(BINDINGS).unwrap()) == plain(&bindings), "ade/web/src/environment-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-host, then oxfmt on it");
     }
 }

@@ -144,7 +144,17 @@ impl Pickers {
         if self.session == session {
             return;
         }
+        let before = self.rows(cx).len();
         self.session = session;
+        // The panel was opened before the agent told its models.
+        if before == 0 && self.panel.is_some() {
+            let rows = self.rows(cx);
+            let provider = self.first_provider(&rows);
+            if let Some(panel) = &mut self.panel {
+                panel.provider = provider;
+                panel.rail = (0..=names(&rows).len()).map(|_| cx.focus_handle()).collect();
+            }
+        }
         if let Some((model, effort)) = &self.wanted
             && self.model().is_some_and(|option| option.current == *model)
         {
@@ -154,6 +164,12 @@ impl Pickers {
             self.wanted = None;
         }
         cx.notify();
+    }
+
+    /// The tab the panel opens with: that of the model in use.
+    fn first_provider(&self, rows: &[Choice]) -> String {
+        let current = self.model().and_then(|option| rows.iter().find(|row| row.value == option.current)).or(rows.first());
+        current.map(|row| models::provider_of(row).to_string()).unwrap_or_default()
     }
 
     fn model(&self) -> Option<&ConfigOption> {
@@ -350,8 +366,7 @@ impl Pickers {
             }
         });
         let rows = self.rows(cx);
-        let current = self.model().and_then(|option| rows.iter().find(|row| row.value == option.current)).or(rows.first());
-        let provider = current.map(|row| models::provider_of(row).to_string()).unwrap_or_default();
+        let provider = self.first_provider(&rows);
         self.error = SharedString::default();
         let rail = (0..=names(&rows).len()).map(|_| cx.focus_handle()).collect();
         self.panel = Some(Panel { search, provider, list: cx.focus_handle(), at: None, rail, over: None, managing: None, scroll: ScrollHandle::new(), follows: false, _heard: vec![written, pressed] });
@@ -732,10 +747,8 @@ impl Pickers {
         let followed = this.clone();
         let look = look(cx);
         let (over, picked) = (this.clone(), this.clone());
-        let model = matches!(act, Act::Model(_));
         div()
             .id(("act", at))
-            .when(model, |row| row.data("model-picker-row", ""))
             .role(if checked.is_some() { Role::MenuItemRadio } else { Role::MenuItem })
             .when_some(checked, |row, checked| row.aria_toggled(if checked { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False }))
             .aria_label(name)
@@ -828,6 +841,7 @@ impl Pickers {
             drawn.push(
                 div()
                     .id(("model", at))
+                    .data("model-picker-row", "")
                     .flex()
                     .flex_none()
                     .items_center()

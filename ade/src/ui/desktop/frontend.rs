@@ -239,7 +239,7 @@ impl Layer {
             .gap(px(12.))
             .max_w(px(512.))
             .p(px(24.))
-            .child(text(div().id("heading").role(Role::Heading), 500, 18., 28.).child("Custom frontend unavailable"))
+            .child(text(div().id("heading").role(Role::Heading).aria_level(1), 500, 18., 28.).child("Custom frontend unavailable"))
             .child(div().child(about))
             .child(div().font_family(mono_family(cx)).child(saved.label().to_string()))
             .child(div().flex().gap(px(8.)).child(again).child(back));

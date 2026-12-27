@@ -32,7 +32,7 @@ pub fn tip<E: StatefulInteractiveElement + ParentElement + Styled>(element: E, t
 /// The `title` of an element on the web: the pointer goes through its text to what is under it, and only the pointer brings
 /// it, never the focus.
 pub fn title<E: StatefulInteractiveElement + ParentElement + Styled>(element: E, text: SharedString) -> E {
-    Tooltip::text(text).through().on(element)
+    Tooltip::text(text.clone()).through().on(element.data("title", text))
 }
 
 type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -246,6 +246,9 @@ impl RenderOnce for Tooltip {
                     state.show(true, cx);
                 } else if !focused && state.by_focus {
                     state.hide(cx);
+                } else if focused && given_back && state.over {
+                    // On the web an open menu has the pointer too, which comes back to the control as if it had just come.
+                    state.moved(cx);
                 }
             });
         }

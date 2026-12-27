@@ -92,23 +92,20 @@ fn ask(plan: Plan, action: Entity<HostAction>, window: &mut Window, cx: &mut App
     let content = move |dialog: &Handle, _: &mut Window, _: &mut App| {
         let steps = plan.effects.iter().enumerate().map(|(index, effect)| {
             let number = div().flex_none().w(px(20.)).text_right().child(format!("{}.\u{a0}", index + 1));
-            div().flex().child(number).child(div().flex_1().min_w_0().child(effect.clone()))
+            div().id(("effect", index)).role(Role::ListItem).flex().child(number).child(div().flex_1().min_w_0().child(effect.clone()))
         });
         let (cancel, run, action, plan_run) = (dialog.clone(), dialog.clone(), action.clone(), plan.clone());
         let (variant, label) = if plan.danger { (Variant::Danger, "Stop accepting") } else { (Variant::Primary, "Continue") };
-        div()
-            .child(Header::new(dialog).title(plan.title.clone()).description("Nothing has changed yet. This is what continuing does:"))
-            .child(
-                body().child(div().id("effects").role(Role::List).aria_label("What this does").flex().flex_col().gap(px(8.)).children(steps)).child(
-                    footer()
-                        .mt(px(16.))
-                        .child(Button::new("cancel").variant(Variant::Ghost).label("Cancel").on_click(move |_, window, cx| cancel.close(window, cx)))
-                        .child(Button::new("confirm").variant(variant).label(label).on_click(move |_, window, cx| {
-                            run.close(window, cx);
-                            action.update(cx, |action, cx| action.run(plan_run.clone(), window, cx));
-                        })),
+        div().child(Header::new(dialog).title(plan.title.clone()).description("Nothing has changed yet. This is what continuing does:")).child(
+            body().child(div().id("effects").role(Role::List).aria_label("What this does").flex().flex_col().gap(px(8.)).children(steps)).child(
+                footer().mt(px(16.)).child(Button::new("cancel").variant(Variant::Ghost).label("Cancel").on_click(move |_, window, cx| cancel.close(window, cx))).child(
+                    Button::new("confirm").variant(variant).label(label).on_click(move |_, window, cx| {
+                        run.close(window, cx);
+                        action.update(cx, |action, cx| action.run(plan_run.clone(), window, cx));
+                    }),
                 ),
-            )
+            ),
+        )
     };
     wide(Dialog::new(content), 34., window).name(title).open(window, cx);
 }
@@ -222,13 +219,12 @@ impl JobView {
             .track_scroll(&self.scroll)
             .bg(tokens.surface_muted)
             .p(px(8.));
-        let log = text(log, 400, 12., 16.)
-            .font_family(mono_family(cx))
-            .when(state.lines.is_empty() && state.end.is_none(), |log| log.child(div().text_color(secondary).child("Starting…")))
-            .children(state.lines.iter().map(|line| {
+        let log = text(log, 400, 12., 16.).font_family(mono_family(cx)).when(state.lines.is_empty() && state.end.is_none(), |log| log.child(div().text_color(secondary).child("Starting…"))).children(
+            state.lines.iter().map(|line| {
                 let said = if line.text.is_empty() { " ".into() } else { line.text.clone() };
                 div().when(line.error, |row| row.text_color(secondary)).child(words(("line", line.seq), said, cx))
-            }));
+            }),
+        );
         let done = state.end.clone().map(|(ok, message)| if ok { status("end", sm()).child(words("message", message, cx)) } else { problem("end", message, cx) });
         let offline = state.end.as_ref().filter(|(ok, _)| !ok).and_then(|(_, message)| OfflineCommand::of(message));
         let last = if state.end.is_some() {
@@ -317,11 +313,7 @@ impl PromptForm {
 impl Render for PromptForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<PromptForm>) -> impl IntoElement {
         let answer = |id: &'static str, label: &'static str, variant, answer: Option<&'static str>, cx: &mut Context<PromptForm>| {
-            Button::new(id)
-                .variant(variant)
-                .label(label)
-                .disabled(self.sending)
-                .on_click(cx.listener(move |this, _, window, cx| this.send(answer.map(String::from), window, cx)))
+            Button::new(id).variant(variant).label(label).disabled(self.sending).on_click(cx.listener(move |this, _, window, cx| this.send(answer.map(String::from), window, cx)))
         };
         let frame = |name: &'static str, cx: &App| framed(cx).id("prompt").data("prompt", &self.prompt.prompt).role(Role::Region).aria_label(name).flex().flex_col().gap(px(8.)).p(px(12.));
         let asked = |cx: &App| xs().data("class", "ssh-asks").font_family(mono_family(cx)).child(words("text", self.prompt.text.clone(), cx));

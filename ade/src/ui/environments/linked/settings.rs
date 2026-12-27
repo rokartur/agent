@@ -149,11 +149,7 @@ impl LinkedHostsSettings {
 
     fn check(&mut self, cx: &mut Context<LinkedHostsSettings>) {
         self.checking = true;
-        self.run(
-            |app| async move { host_side::linked_hosts_check(app.state()).await },
-            |this, error| (this.checking, this.error) = (false, error),
-            cx,
-        );
+        self.run(|app| async move { host_side::linked_hosts_check(app.state()).await }, |this, error| (this.checking, this.error) = (false, error), cx);
         // Looking at the others changes nothing here, so the rest stays usable.
         self.busy = false;
     }
@@ -175,14 +171,7 @@ impl LinkedHostsSettings {
         if enabled || !used {
             return self.change(move |app| async move { host_side::linked_hosts_enable(app.state(), enabled).await }, cx);
         }
-        let question = Question {
-            title: "Turn off linked environments?".into(),
-            note: off_note(view).into(),
-            action: "Turn off".into(),
-            doing: "Turning off…".into(),
-            danger: true,
-            width: 32.,
-        };
+        let question = Question { title: "Turn off linked environments?".into(), note: off_note(view).into(), action: "Turn off".into(), doing: "Turning off…".into(), danger: true, width: 32. };
         let off = |_: &mut Window, cx: &mut App| {
             let off = host::call(|app| async move { host_side::linked_hosts_enable(app.state(), false).await }, cx);
             cx.spawn(async move |cx| off.await.map(|view| cx.update(|cx| show(view, cx))))
@@ -302,14 +291,7 @@ impl LinkedHostsSettings {
         let line = |words: &'static str| sm().text_color(look(cx).text_secondary).child(words);
         let locked = (!view.locked.is_empty())
             .then(|| Alert::new("locked", alert::Tone::Warning).title("Linked environments are managed on this computer").description(panel_text("policy", view.locked.clone(), cx)));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(div().flex().child(switch))
-            .child(line(what))
-            .children(locked)
-            .when(view.enabled && !view.sharing.on, |top| top.child(line(unreached)))
+        div().flex().flex_col().gap(px(8.)).child(div().flex().child(switch)).child(line(what)).children(locked).when(view.enabled && !view.sharing.on, |top| top.child(line(unreached)))
     }
 
     fn requests(&self, view: &LinkedHostsView, cx: &mut Context<LinkedHostsSettings>) -> Option<impl IntoElement + use<>> {
@@ -389,12 +371,13 @@ impl LinkedHostsSettings {
         let inbound: Vec<_> = view.inbound.iter().map(|inbound| self.inbound_row(inbound, view, cx)).collect();
         let waiting: Vec<_> = view.invitations.iter().map(|invitation| self.invitation_row(invitation, view, cx)).collect();
         let into = inbound.into_iter().chain(waiting).collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(part("Linked from here", "links", links, "No computer yet. Link one with a pairing code made on it.", cx))
-            .child(part("Linked to this computer", "inbound", into, "No computer. Invite one: it links with a code made here, and shows under Authorized clients too.", cx))
+        div().flex().flex_col().gap(px(16.)).child(part("Linked from here", "links", links, "No computer yet. Link one with a pairing code made on it.", cx)).child(part(
+            "Linked to this computer",
+            "inbound",
+            into,
+            "No computer. Invite one: it links with a code made here, and shows under Authorized clients too.",
+            cx,
+        ))
     }
 
     fn mapped(&mut self, view: &LinkedHostsView, window: &mut Window, cx: &mut Context<LinkedHostsSettings>) -> AnyElement {
@@ -455,10 +438,14 @@ impl LinkedHostsSettings {
             let end = if placement.reason.is_empty() { ".".into() } else { format!(": {}", placement.reason) };
             let named = gpui_kit::HighlightStyle { font_weight: Some(FontWeight::MEDIUM), color: Some(look(cx).foreground), ..Default::default() };
             let line = StyledText::new(format!("{before}{on}{end}")).with_highlights([(before.len()..before.len() + on.len(), named)]);
-            let skipped: Vec<_> = placement.considered.iter().filter(|each| !each.skipped.is_empty()).map(|each| div().child(format!("{}: {} ({})", each.name, each.skipped, weight_title(each.weight)))).collect();
-            xs().flex().flex_col().gap(px(4.)).text_color(secondary).child(status("next", div().child(line))).when(!skipped.is_empty(), |place| {
-                place.child(div().id("skipped").role(Role::List).aria_label("Passed over").flex().flex_col().gap(px(2.)).children(skipped))
-            })
+            let skipped: Vec<_> =
+                placement.considered.iter().filter(|each| !each.skipped.is_empty()).map(|each| div().child(format!("{}: {} ({})", each.name, each.skipped, weight_title(each.weight)))).collect();
+            xs().flex()
+                .flex_col()
+                .gap(px(4.))
+                .text_color(secondary)
+                .child(status("next", div().child(line)))
+                .when(!skipped.is_empty(), |place| place.child(div().id("skipped").role(Role::List).aria_label("Passed over").flex().flex_col().gap(px(2.)).children(skipped)))
         });
         let about = "New sessions start on the computer with the least work for its weight: this one, or a linked computer whose link may start sessions.";
         Section::new("balancing", "Load balancing with linked computers", about)
@@ -538,6 +525,9 @@ mod tests {
 
     #[test]
     fn turning_it_off_says_what_stops_on_both_sides() {
-        assert_eq!(off_note(&linked()), "Until it is on again, agents here stop working on 1 linked computer, and 1 computer linked to this one is refused. The links stay, and can be forgotten or revoked at any time.");
+        assert_eq!(
+            off_note(&linked()),
+            "Until it is on again, agents here stop working on 1 linked computer, and 1 computer linked to this one is refused. The links stay, and can be forgotten or revoked at any time."
+        );
     }
 }

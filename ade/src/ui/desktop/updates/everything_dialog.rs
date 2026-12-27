@@ -285,9 +285,10 @@ impl UpdateEverything {
             Some(view) => update_item(&view, item.clone(), said, cx),
             None => Task::ready(Err("Closed.".into())),
         };
-        let ran = everything::run(&self.plan, only.as_ref(), Rc::new(update), Rc::new(heard), cx);
+        let plan = self.plan.clone();
         cx.spawn(async move |this, cx| {
-            ran.await;
+            // It tells of each item at once, so this view has to be free.
+            cx.update(|cx| everything::run(&plan, only.as_ref(), Rc::new(update), Rc::new(heard), cx)).await;
             let _ = this.update(cx, |this, cx| {
                 this.phase = Phase::Ended;
                 query::invalidate("environments", cx);
@@ -379,7 +380,7 @@ impl UpdateEverything {
         let does = if ready { effects(&self.plan, &|source| tr(source, cx)) } else { Vec::new() };
         let does = (!does.is_empty()).then(|| {
             let (muted, rows) = (look(cx).text_secondary, does.into_iter());
-            let rows = rows.map(|effect| div().relative().pl(px(20.)).child(div().absolute().left(px(8.)).top(px(6.)).size(px(4.)).rounded_full().bg(muted)).child(prose(effect, 12., 16., muted).pretty()));
+            let rows = rows.enumerate().map(|(at, effect)| div().id(("does", at)).role(Role::ListItem).relative().pl(px(20.)).child(div().absolute().left(px(8.)).top(px(6.)).size(px(4.)).rounded_full().bg(muted)).child(prose(effect, 12., 16., muted).pretty()));
             xs().id("does").role(Role::List).aria_label(tr("What this does", cx)).flex().flex_col().gap(px(4.)).text_color(muted).children(rows)
         });
         let scroll = div()
@@ -400,7 +401,7 @@ impl UpdateEverything {
 
     /// `<details>` with what is left out and why.
     fn skipped_view(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focus = window.use_keyed_state("skipped-focus", cx, |_, cx| cx.focus_handle()).read(cx).clone();
+        let focus = window.use_keyed_state("skipped-focus", cx, |_, cx| cx.focus_handle().tab_stop(true)).read(cx).clone();
         let (muted, ring) = (look(cx).text_secondary, focus_visible(&focus, window).then_some(look(cx).ring));
         let label = tr_with("Skipped: {count}", &[("count", &self.plan.skipped.len())], cx);
         let summary = div()
@@ -501,8 +502,11 @@ fn item_row(item: &Item, progress: Option<&Progress>, cx: &App) -> AnyElement {
         _ => (SharedString::default(), false),
     };
     // The web's Inter has no such arrow: on macOS it comes from this font.
-    let arrow = cfg!(target_os = "macos").then(|| (item.from.len() + 1..item.from.len() + 1 + '→'.len_utf8(), "Lucida Grande".into()));
-    let versions = StyledText::new(format!("{} → {to}{last}", item.from)).with_font_family_overrides(arrow);
+    let arrow = cfg!(target_os = "macos").then(|| item.from.len() + 1..item.from.len() + 1 + '→'.len_utf8());
+    // The highlight changes nothing: it makes the arrow a run of its own, which a family is given to as a whole.
+    let versions = StyledText::new(format!("{} → {to}{last}", item.from))
+        .with_highlights(arrow.clone().map(|at| (at, HighlightStyle::default())))
+        .with_font_family_overrides(arrow.map(|at| (at, "Lucida Grande".into())));
     div()
         .id(SharedString::from(item.id.clone()))
         .role(Role::Group)
@@ -675,7 +679,7 @@ fn update_item(this: &Entity<UpdateEverything>, item: Item, said: Said, cx: &mut
 mod tests {
     use gpui_kit::{TestAppContext, VisualTestContext};
 
-    use super::super::super::stage::{Stage, press, says, stage, wait};
+    use super::super::super::stage::{Stage, press, says, stage, until, wait};
     use super::everything::{Machine, Skipped};
     use super::*;
 
@@ -685,7 +689,7 @@ mod tests {
 
     /// The dialog with `items` found for this computer.
     fn found(items: Vec<Item>, cx: &mut TestAppContext) -> (Stage, Entity<UpdateEverything>, &mut VisualTestContext) {
-        let (stage, cx) = stage(cx, Vec::new(), |_, _| {}, |_, _| None);
+        let (stage, cx) = stage(cx, Vec::new(), |app, root| assert!(app.manage(app_updates::init(app, root, false))), |_, _| None);
         let machines = if items.is_empty() { Vec::new() } else { vec![Machine { id: "local".into(), label: "This computer".into(), items }] };
         let plan = Plan { machines, skipped: vec![Skipped { label: "studio".into(), reason: "Not connected.".into() }] };
         let view = cx.update(|window, cx| sample(plan, Phase::Ready, Progresses::default(), window, cx));
@@ -702,7 +706,16 @@ mod tests {
         press("Skipped: 1", cx);
         assert!(says("studio: Not connected.", cx));
         press("Cancel", cx);
+        wait(cx, 500);
         assert!(!says("Update 1 computer?", cx));
+    }
+
+    #[gpui_kit::test]
+    fn update_starts_what_the_plan_lists(cx: &mut TestAppContext) {
+        let (_stage, _, cx) = found(vec![item(APP_ITEM, Kind::App, "Agent")], cx);
+        press("Update", cx);
+        // There is no release to download here, so it ends at once and can be tried again.
+        until(cx, |cx| says("0 of 1 updated", cx) && says("Try again", cx));
     }
 
     #[gpui_kit::test]
