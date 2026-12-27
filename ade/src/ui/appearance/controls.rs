@@ -574,7 +574,7 @@ pub(super) enum Sample {
 
 /// Small words in the second color, `text-xs text-secondary`.
 pub(super) fn aside(words: impl Into<SharedString>, cx: &App) -> Div {
-    text(div(), 400, 12., 16.).text_color(look(cx).text_secondary).child(words.into())
+    crate::look::text(div(), 400, 12., 16.).text_color(look(cx).text_secondary).child(words.into())
 }
 
 /// The ring of the card that is chosen: 2 px of the accent, one of them past its edge.
