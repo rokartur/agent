@@ -465,6 +465,7 @@ impl Draw {
             .items_end()
             .pt(px(over))
             .role(gpui_kit::Role::Heading)
+            .aria_level(depth)
             .aria_label(name.clone())
             .child(heading)
             .children(anchor.map(|(slug, name)| {
@@ -586,6 +587,7 @@ impl Draw {
         let toggle = state.clone();
         let head = div()
             .id("summary")
+            .data("tag", "summary")
             .flex()
             .items_center()
             .gap(px(2.8))
@@ -602,7 +604,7 @@ impl Draw {
             })
             .child(triangle.flex_none().mt(px(1.4)).size(px(9.24)))
             .child(text(div(), 500, 14., 20.).text_color(color).min_w_0().child(summary.clone()));
-        let frame = div().id(id).rounded(radius::LG).border_1().border_color(look.border).px(px(12.)).py(px(8.)).child(head);
+        let frame = div().id(id).data("tag", "details").rounded(radius::LG).border_1().border_color(look.border).px(px(12.)).py(px(8.)).child(head);
         if !open {
             return frame.into_any_element();
         }

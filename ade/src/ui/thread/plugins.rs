@@ -94,7 +94,7 @@ pub fn indicator(id: &str, window: &mut Window, cx: &mut App) -> Option<AnyEleme
     let plugins = shown.into_iter().enumerate().map(|(nth, plugin)| {
         let words: String = plugin.parts.iter().map(|part| part.text.as_str()).collect();
         let title = format!("{} · {words}", plugin.plugin);
-        let parts = plugin.parts.iter().map(|part| div().flex_none().whitespace_nowrap().text_color(color(&part.tone)).child(part.text.clone()));
+        let parts = plugin.parts.iter().map(|part| div().data("tone", &part.tone).flex_none().whitespace_nowrap().text_color(color(&part.tone)).child(part.text.clone()));
         tip(div().id(nth).flex().min_w_0().overflow_hidden().children(parts), title.into())
     });
     let widest = window.viewport_size().width * 0.25;

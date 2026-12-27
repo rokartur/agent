@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Corners, Element, ElementId, Entity, Font, FontFeatureTag, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, ShapedLine, SharedString, Size, Style, StyledText, TextRun,
+    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Corners, Element, ElementId, Entity, Font, FontFeatureTag, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hsla, InspectedPart, InspectorElementId, LayoutId, Pixels, ShapedLine, SharedString, Size, Style, StyledText, TextRun,
     Window, div, fill, point, px, quad, size, transparent_black,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
@@ -523,6 +523,7 @@ struct Shown {
 pub struct Prepaint {
     shown: Vec<Shown>,
     links: Vec<AnyElement>,
+    formulas: Vec<AnyElement>,
     hovered: Entity<Option<usize>>,
 }
 
@@ -562,6 +563,7 @@ impl Element for Flow {
         selectable::separate(self.before);
         let mut shown = Vec::new();
         let mut links = Vec::new();
+        let mut formulas = Vec::new();
         for line in &laid.lines {
             let shift = match self.side {
                 Side::Start => px(0.),
@@ -597,6 +599,9 @@ impl Element for Flow {
                 let origin = point(left + pad, snapped(baseline - raised, window) - up);
                 if let Some(formula) = formula {
                     let place = selectable::object(area, formula.copied(), window, cx);
+                    let mut spoken = super::math::spoken(formulas.len(), formula, area.size);
+                    spoken.prepaint_as_root(area.origin, area.size.map(AvailableSpace::Definite), window, cx);
+                    formulas.push(spoken);
                     shown.push(Shown { bounds: area, line: top..area.bottom(), baseline, kind: piece.kind, text: None, spaced: None, pads: piece.pads, place, links: Vec::new(), struck: Vec::new() });
                     continue;
                 }
@@ -609,7 +614,10 @@ impl Element for Flow {
                     window.compute_layout(id, Size { width: AvailableSpace::MaxContent, height: AvailableSpace::MaxContent }, cx);
                     let size = window.layout_bounds(id).size;
                     let bounds = Bounds::new(origin, size);
-                    element.prepaint(None, None, bounds, &mut (), window, cx);
+                    // What is no formula KaTeX can set is still told as one.
+                    let data = if piece.kind == PieceKind::Tex && window.is_inspected() { vec![("tex", text.to_string())] } else { Vec::new() };
+                    let mut draw = |window: &mut Window| element.prepaint(None, None, bounds, &mut (), window, cx);
+                    if data.is_empty() { draw(window) } else { window.inspects_part(InspectedPart { data, bounds, ..Default::default() }, draw) }
                     bounds
                 });
                 for (range, mark) in &own {
@@ -644,7 +652,7 @@ impl Element for Flow {
             }
         }
         let links = links.into_iter().enumerate().map(|(index, (link, bounds, _))| self.link(index, link, bounds, &hovered, window, cx)).collect();
-        Prepaint { shown, links, hovered }
+        Prepaint { shown, links, formulas, hovered }
     }
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut Self::RequestLayoutState, state: &mut Prepaint, window: &mut Window, cx: &mut App) {
@@ -683,7 +691,7 @@ impl Element for Flow {
                 self.content.formulas[index].1.paint(point(piece.bounds.left(), piece.baseline), self.look.size, self.look.color, window, cx);
             }
         }
-        for link in &mut state.links {
+        for link in state.links.iter_mut().chain(&mut state.formulas) {
             link.paint(window, cx);
         }
     }

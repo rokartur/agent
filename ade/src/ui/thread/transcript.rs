@@ -935,11 +935,13 @@ impl Transcript {
         let command = self.command.as_ref().filter(|command| command.prompt == prompt);
         let words = command.map(|command| {
             let look = look(cx);
-            let head = text(div(), 400, 14., 20.).id("command").cursor_pointer().child(format!("* {} · Only in this tab", command.command)).on_click(cx.listener(|this, _, _, cx| this.toggle(i64::MIN, None, cx)));
-            let output = self.open.contains(&(i64::MIN, None)).then(|| {
+            let open = self.open.contains(&(i64::MIN, None));
+            let line = SharedString::from(format!("* {} · Only in this tab", command.command));
+            let head = text(super::controls::plain_button("command", line.clone()), 400, 14., 20.).data("tag", "summary").aria_expanded(open).cursor_pointer().child(line).on_click(cx.listener(|this, _, _, cx| this.toggle(i64::MIN, None, cx)));
+            let output = open.then(|| {
                 div().id("output").mt(px(8.)).max_h(px(240.)).overflow_scroll().font(look.mono.clone()).text_size(px(12.)).line_height(px(20.)).child(super::prose::plain(command.text.clone()))
             });
-            div().mx_auto().w_full().max_w(LANE).px(px(12.)).py(px(8.)).text_color(look.text_secondary).child(head).children(output)
+            div().data("tag", "details").mx_auto().w_full().max_w(LANE).px(px(12.)).py(px(8.)).text_color(look.text_secondary).child(head).children(output)
         });
         div().children(words).child(div().h(self.room)).into_any_element()
     }

@@ -26,8 +26,7 @@ use crate::ui::kit::segmented_control::SegmentedControl;
 use crate::ui::kit::textarea::{Textarea, TextareaState};
 use crate::ui::nav::BotPlace;
 
-const TABS: [(&str, &str); 6] =
-    [("chats", "Conversations"), ("work", "Work"), ("memory", "Memory"), ("routines", "Routines"), ("computer", "Computer"), ("activity", "History")];
+const TABS: [(&str, &str); 6] = [("chats", "Conversations"), ("work", "Work"), ("memory", "Memory"), ("routines", "Routines"), ("computer", "Computer"), ("activity", "History")];
 
 pub struct BotPage {
     ctx: Ctx,
@@ -198,26 +197,21 @@ impl BotPage {
             let own = bot.worktree;
             let starts = self.ctx.acts.read(cx).busy == "start";
             let ready = !self.job.prompt.read(cx).value().trim().is_empty() && !view.read_only;
-            let form = card("new-job", "New job", cx)
-                .child(Textarea::new(&self.job.prompt, if bot.captain { "Give the team a job" } else { "Give it a job" }).labelled())
-                .child(
-                    line()
-                        .child(
-                            Checkbox::new("job-worktree", self.job.worktree || own)
-                                .label("Work in a new worktree")
-                                .disabled(bot.project.is_empty() || own)
-                                .on_change(cx.processor(|page, on, _, cx| {
-                                    page.job.worktree = on;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(Checkbox::new("job-no-merge", !self.job.may_merge).label("Nothing may be merged").on_change(cx.processor(|page, on: bool, _, cx| {
-                            page.job.may_merge = !on;
+            let form = card("new-job", "New job", cx).child(Textarea::new(&self.job.prompt, if bot.captain { "Give the team a job" } else { "Give it a job" }).labelled()).child(
+                line()
+                    .child(Checkbox::new("job-worktree", self.job.worktree || own).label("Work in a new worktree").disabled(bot.project.is_empty() || own).on_change(cx.processor(
+                        |page, on, _, cx| {
+                            page.job.worktree = on;
                             cx.notify();
-                        })))
-                        .child(spacer())
-                        .child(button("job-start", "Start", Variant::Primary).disabled(!ready).loading(starts).on_click(cx.listener(|page, _, window, cx| page.start(window, cx)))),
-                );
+                        },
+                    )))
+                    .child(Checkbox::new("job-no-merge", !self.job.may_merge).label("Nothing may be merged").on_change(cx.processor(|page, on: bool, _, cx| {
+                        page.job.may_merge = !on;
+                        cx.notify();
+                    })))
+                    .child(spacer())
+                    .child(button("job-start", "Start", Variant::Primary).disabled(!ready).loading(starts).on_click(cx.listener(|page, _, window, cx| page.start(window, cx)))),
+            );
             parts.push(form.into_any_element());
         }
         let mut jobs: Vec<_> = view.jobs.iter().filter(|job| job.bot == bot.id).collect();
@@ -280,8 +274,7 @@ impl BotPage {
     fn write(&mut self, memory: Memory, window: &mut Window, cx: &mut Context<Self>) {
         let rows = if memory.kind == Kind::Procedure { 8 } else { 2 };
         let held = memory.versions.last().map(|version| version.text.clone()).unwrap_or_default();
-        self.memories.form =
-            Some(MemoryForm { title: field(memory.title.clone(), window, cx), text: area(held, rows, window, cx), scope: memory.scope, memory });
+        self.memories.form = Some(MemoryForm { title: field(memory.title.clone(), window, cx), text: area(held, rows, window, cx), scope: memory.scope, memory });
         cx.notify();
     }
 
@@ -305,9 +298,10 @@ impl BotPage {
                 .aria_label(title)
                 .flex()
                 .flex_col()
-                .child(subhead(title).when(!add.is_empty(), |head| {
-                    head.child(button(add, add, Variant::Ghost).on_click(cx.listener(move |page, _, window, cx| page.write(new_memory(&of, kind), window, cx))))
-                }))
+                .child(
+                    subhead(title)
+                        .when(!add.is_empty(), |head| head.child(button(add, add, Variant::Ghost).on_click(cx.listener(move |page, _, window, cx| page.write(new_memory(&of, kind), window, cx))))),
+                )
                 .children(adding.map(|form| self.memory_form(form, bot, cx)))
                 .when(own.is_empty() && adding.is_none(), |section| section.child(quiet("None.", cx)))
                 .child(list);
@@ -342,10 +336,7 @@ impl BotPage {
         let off = self.memories.session.is_empty() || self.ctx.busy(cx) || view.read_only;
         let this = cx.weak_entity();
         let form = card("lesson", "Show it how", cx)
-            .child(quiet(
-                "Do the task once in a session, by hand or with the bot. It reads the session, writes the steps down and asks you before it keeps them. You can test them first.",
-                cx,
-            ))
+            .child(quiet("Do the task once in a session, by hand or with the bot. It reads the session, writes the steps down and asks you before it keeps them. You can test them first.", cx))
             .child(Choice::new("lesson-session", "Session", self.memories.session.clone()).options(options).on_change(move |session, _, cx| {
                 let _ = this.update(cx, |page, cx| {
                     page.memories.session = session;
@@ -385,26 +376,19 @@ impl BotPage {
                     });
                 },
             ))
-            .child(
-                line()
-                    .child(button("memory-save", "Save", Variant::Primary).disabled(!ready || self.ctx.busy(cx)).on_click(cx.listener(|page, _, _, cx| page.remember(cx))))
-                    .child(button("memory-cancel", "Cancel", Variant::Ghost).on_click(cx.listener(|page, _, _, cx| {
-                        page.memories.form = None;
-                        cx.notify();
-                    }))),
-            )
+            .child(line().child(button("memory-save", "Save", Variant::Primary).disabled(!ready || self.ctx.busy(cx)).on_click(cx.listener(|page, _, _, cx| page.remember(cx)))).child(
+                button("memory-cancel", "Cancel", Variant::Ghost).on_click(cx.listener(|page, _, _, cx| {
+                    page.memories.form = None;
+                    cx.notify();
+                })),
+            ))
             .into_any_element()
     }
 
     fn remember(&mut self, cx: &mut Context<Self>) {
         let Some(form) = &self.memories.form else { return };
         let project = self.ctx.view(cx).and_then(|view| view.bots.iter().find(|bot| bot.id == self.id).map(|bot| bot.project.clone())).unwrap_or_default();
-        let memory = Memory {
-            title: form.title.read(cx).value().to_string(),
-            scope: form.scope,
-            project: if form.scope == Scope::Project { project } else { String::new() },
-            ..form.memory.clone()
-        };
+        let memory = Memory { title: form.title.read(cx).value().to_string(), scope: form.scope, project: if form.scope == Scope::Project { project } else { String::new() }, ..form.memory.clone() };
         let (change, this) = (BotChange::Remember { memory, text: form.text.read(cx).value().to_string() }, cx.weak_entity());
         self.ctx.acts.update(cx, |acts, cx| {
             acts.change(change, "Saved. The next prompt follows it.", cx, move |_, cx| {
@@ -436,7 +420,9 @@ impl BotPage {
         }
         if let Some(proposed) = &memory.proposed {
             let words = if proposed.text.is_empty() { "forget it" } else { &proposed.text };
-            card = card.child(gpui_kit::StyledText::new(format!("Proposed: {words}")).with_highlights([(0..9, gpui_kit::HighlightStyle { font_weight: Some(gpui_kit::FontWeight::BOLD), ..Default::default() })]));
+            card = card.child(
+                gpui_kit::StyledText::new(format!("Proposed: {words}")).with_highlights([(0..9, gpui_kit::HighlightStyle { font_weight: Some(gpui_kit::FontWeight::BOLD), ..Default::default() })]),
+            );
         }
         card = card.children(self.source(now.or(memory.proposed.as_ref()), memory, view, window, cx));
         let several = memory.versions.len() > 1;

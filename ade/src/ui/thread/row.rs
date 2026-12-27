@@ -447,7 +447,7 @@ impl Transcript {
             let shown: SharedString = if long && !open { prompt.split('\n').take(FOLDED_LINES).collect::<Vec<_>>().join("\n").into() } else { self.words(row, prompt) };
             div().child(plain(shown))
         };
-        let bubble = text(div(), 400, 14., 22.75).relative().max_w(gpui_kit::relative(0.8)).min_w_0().rounded(radius::XL2).bg(bubble).p(px(12.)).child(document("text", words, self.marks(ix), None, cx)).children(fold);
+        let bubble = text(div(), 400, 14., 22.75).data("class", "bubble").relative().max_w(gpui_kit::relative(0.8)).min_w_0().rounded(radius::XL2).bg(bubble).p(px(12.)).child(document("text", words, self.marks(ix), None, cx)).children(fold);
         let named = mentions(prompt);
         let chips: Vec<AnyElement> = named
             .into_iter()

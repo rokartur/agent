@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, HighlightStyle, InspectorElementId, InteractiveText, LayoutId, Pixels, SharedString, StyledText, TextLayout, UnderlineStyle, Window, fill, px,
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, HighlightStyle, InspectedPart, InspectorElementId, InteractiveText, LayoutId, Pixels, SharedString, StyledText, TextLayout, UnderlineStyle, Window, fill, px,
 };
 
 use super::links::panel_links;
@@ -69,7 +69,9 @@ pub fn document(id: impl Into<ElementId>, child: impl IntoElement, marks: Option
     document.over(move |texts, window, cx| {
         let whole = texts.whole();
         for (nth, range) in marks.iter().flat_map(|marks| places(&whole, &marks.query).into_iter().map(|range| (marks.current, range))).enumerate().map(|(nth, (current, range))| (current == Some(nth), range)) {
-            for bounds in texts.boxes(range) {
+            let boxes = texts.boxes(range.clone());
+            told(if nth { "find-current" } else { "find" }, &whole[range], &boxes, window);
+            for bounds in boxes {
                 window.paint_quad(fill(bounds, if nth { current } else { found }));
             }
         }
@@ -77,7 +79,8 @@ pub fn document(id: impl Into<ElementId>, child: impl IntoElement, marks: Option
             *spoken.seen.borrow_mut() = Some(texts.clone());
             let place = drawn_word(&whole, &spoken.text, spoken.range.clone());
             if let Some(first) = place.and_then(|range| {
-                let boxes = texts.boxes(range);
+                let boxes = texts.boxes(range.clone());
+                told("read-aloud", &whole[range], &boxes, window);
                 for bounds in &boxes {
                     window.paint_quad(fill(*bounds, word));
                 }
@@ -87,6 +90,13 @@ pub fn document(id: impl Into<ElementId>, child: impl IntoElement, marks: Option
             }
         }
     })
+}
+
+/// Tells the end to end tests what is marked here, as a page's highlights did.
+fn told(name: &'static str, said: &str, boxes: &[Bounds<Pixels>], window: &mut Window) {
+    if let Some(bounds) = boxes.first().filter(|_| window.is_inspected()) {
+        window.inspects_part(InspectedPart { data: vec![("highlight", name.into()), ("said", said.into())], bounds: *bounds, ..Default::default() }, |_| {});
+    }
 }
 
 /// Each place of `query`, which is in lower case, in `text`, whatever the case there.

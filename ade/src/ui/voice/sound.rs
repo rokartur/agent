@@ -87,6 +87,8 @@ mod mac {
 
     /// The rate of an utterance at the speed 1, `AVSpeechUtteranceDefaultSpeechRate`.
     const SPEECH_RATE: f32 = 0.5;
+    /// The end to end tests really play and speak, unheard by whoever sits at that computer.
+    const QUIET: bool = cfg!(feature = "driver");
 
     struct Player(Retained<AVAudioPlayer>);
 
@@ -97,6 +99,9 @@ mod mac {
         let player = unsafe {
             let player = AVAudioPlayer::initWithData_error(AVAudioPlayer::alloc(), &data).ok()?;
             player.setEnableRate(true);
+            if QUIET {
+                player.setVolume(0.);
+            }
             player.prepareToPlay().then_some(player)?
         };
         Some(Box::new(Player(player)))
@@ -209,6 +214,9 @@ mod mac {
             unsafe {
                 let utterance = AVSpeechUtterance::speechUtteranceWithString(&NSString::from_str(text));
                 utterance.setRate(SPEECH_RATE * rate);
+                if QUIET {
+                    utterance.setVolume(0.);
+                }
                 if let Some(wanted) = voice {
                     let known = AVSpeechSynthesisVoice::speechVoices();
                     let voice = known.iter().find(|voice| voice.identifier().to_string() == wanted || voice.name().to_string() == wanted)?;

@@ -166,28 +166,24 @@ impl Stage {
 impl Render for Stage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.weak_entity();
-        let follows = canvas(|_, _, _| (), move |bounds, _, window, cx| {
-            let _ = this.update(cx, |stage, cx| stage.place(bounds, window, cx));
-        });
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .gap(px(8.))
-            .when(!self.error.is_empty(), |stage| stage.child(div().id("stage-error").role(Role::Alert).child(self.error.clone())))
-            .child(
-                div()
-                    .id("stage")
-                    .role(Role::Region)
-                    .aria_label("The bot's browser")
-                    .relative()
-                    .flex_1()
-                    .min_h(px(200.))
-                    .border_1()
-                    .border_color(look(cx).border)
-                    .rounded(radius::LG)
-                    .child(follows.size_full()),
-            )
+        let follows = canvas(
+            |_, _, _| (),
+            move |bounds, _, window, cx| {
+                let _ = this.update(cx, |stage, cx| stage.place(bounds, window, cx));
+            },
+        );
+        div().flex().flex_col().flex_1().min_h_0().gap(px(8.)).when(!self.error.is_empty(), |stage| stage.child(div().id("stage-error").role(Role::Alert).child(self.error.clone()))).child(
+            div()
+                .id("stage")
+                .role(Role::Region)
+                .aria_label("The bot's browser")
+                .relative()
+                .flex_1()
+                .min_h(px(200.))
+                .border_1()
+                .border_color(look(cx).border)
+                .rounded(radius::LG)
+                .child(follows.size_full()),
+        )
     }
 }

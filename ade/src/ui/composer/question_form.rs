@@ -919,7 +919,7 @@ impl QuestionForm {
             .when(custom, |row| {
                 let name = "Attach files to answer";
                 let button = small("attach", name, "paperclip", 16.).tooltip(if takes_files { name } else { question_files::UNAVAILABLE });
-                row.child(button.on_click(cx.listener(move |this, _, _, cx| {
+                row.child(button.data("chooser", "").on_click(cx.listener(move |this, _, _, cx| {
                     if takes_files { this.pick_files(cx) } else { this.explains = true }
                     cx.notify();
                 })))

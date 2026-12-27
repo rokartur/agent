@@ -204,7 +204,7 @@ struct Asked {
     actions: Option<Held<ActionsView>>,
     can_mark: Option<Held<bool>>,
     servers: Option<Held<Vec<LocalServer>>>,
-    ports: Option<Held<Ports>>,
+    ports: Option<Held<files::Ports>>,
 }
 
 struct Palette {

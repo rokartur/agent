@@ -95,6 +95,17 @@ function keystroke(key: string) {
 
 const line = (text: string) => JSON.stringify(text);
 
+type Press = {
+  key?: string;
+  code?: string;
+  isComposing?: boolean;
+  repeat?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  shiftKey?: boolean;
+  metaKey?: boolean;
+};
+
 type Upload = string | { name: string; mimeType?: string; buffer: Buffer };
 
 /** The rows of a list or menu that chooses a value. */
@@ -282,7 +293,14 @@ abstract class Queries {
   }
 
   getByTitle(text: Match, options: { exact?: boolean } = {}) {
-    return this.getByLabel(text, options);
+    // A title is what an element says beside its name, or its name when it has no other.
+    return this.from(
+      (scope) =>
+        [...scope.within()].filter(({ raw }) =>
+          [raw.label, raw.description].some((said) => said !== undefined && matches(said, text, options.exact)),
+        ),
+      `getByTitle(${String(text)})`,
+    );
   }
 
   getByAltText(text: Match, options: { exact?: boolean } = {}) {
@@ -634,17 +652,20 @@ export class Locator extends Queries {
     return run(this.owner, script, (root) => this.find(root), arg);
   }
 
-  async dispatchEvent(type: string, init: Wheel & { key?: string; code?: string; repeat?: boolean } = {}) {
+  async dispatchEvent(type: string, init: Wheel & Press = {}) {
     if (type === "click") return this.click();
     if (type === "contextmenu") return this.click({ button: "right" });
     if (type === "wheel") {
       const [x, y, width, height] = (await this.ready({}, () => null)).raw.box;
       return this.owner.mouse.gesture({ x: x + width / 2, y: y + height / 2 }, init);
     }
-    // A key the keyboard says is still down.
-    if (type === "keydown" && init.repeat) {
+    if ((type === "keydown" || type === "keyup") && (init.key ?? init.code)) {
       await this.focusIn(await this.ready({}, () => null));
-      return this.owner.request("key", { key: keystroke(init.code ?? init.key ?? ""), held: true });
+      // The system's input method keeps a key without a character, such as Enter, while it composes.
+      if (init.isComposing && (init.key ?? "").length > 1) return;
+      const held = [init.ctrlKey && "ctrl", init.altKey && "alt", init.shiftKey && "shift", init.metaKey && "cmd"];
+      const key = [...held.filter(Boolean), keystroke(init.code ?? init.key ?? "")].join("-");
+      return this.owner.request("key", { key, up: type === "keyup", held: !!init.repeat, composing: !!init.isComposing });
     }
     throw new Unsupported(`${this.what}.dispatchEvent(${type}): the app has no DOM events`);
   }
@@ -659,24 +680,10 @@ export class Locator extends Queries {
       return path;
     });
     await this.owner.request("choose", { paths });
+    const menu = await this.getAttribute("data-chooser");
     await this.click();
-  }
-
-  /** Opens it and presses the choice of that value, or of that name. */
-  async selectOption(choice: string | { value?: string; label?: string }) {
-    const { value, label } = typeof choice === "string" ? { value: choice, label: choice } : choice;
-    await this.click();
-    const open = new Locator(
-      this.owner,
-      (root) => {
-        const all = [...root.within()].filter((node) => CHOICES.includes(node.role) && node.visible);
-        const same = all.filter((node) => value !== undefined && node.raw.data?.value === value);
-        return same.length ? same : all.filter((node) => label !== undefined && node.name === label);
-      },
-      `the choice ${line(value ?? label ?? "")} of ${this.what}`,
-    );
-    await open.click();
-    return [value ?? label ?? ""];
+    // The composer's chooser is an item of its add menu.
+    if (menu) await this.owner.getByRole("menuitem", { name: menu, exact: true }).click();
   }
 }
 
@@ -761,6 +768,11 @@ export class Page extends Queries {
   /** Drops files of the system at a point of the window. */
   async dropFiles(at: { x: number; y: number }, paths: string[]) {
     await this.request("files", { at: [at.x, at.y], paths });
+  }
+
+  /** Holds files of the system over a point of the window; without files the drag leaves it. */
+  async dragFiles(at: { x: number; y: number }, paths: string[]) {
+    await this.request("files", { at: [at.x, at.y], paths, drag: true });
   }
 
   clipboard(text?: string) {

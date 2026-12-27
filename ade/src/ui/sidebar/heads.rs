@@ -121,7 +121,7 @@ impl Sidebar {
         let (line, shown) = self.heading(item, cx);
         let focus = self.list.focus(item, cx);
         let shown = shown || focus.is_focused(window);
-        let target = self.target.as_deref() == Some(item);
+        let target = self.target.as_deref() == Some(item) || bots::landing_project(cx).as_deref() == Some(&*folder.project);
         let own = self.facts.prefs.project_icons.get(&folder.project).cloned();
         let look_now = look(cx);
         let (muted, foreground, secondary) = (look_now.text_muted, look_now.foreground, look_now.text_secondary);
