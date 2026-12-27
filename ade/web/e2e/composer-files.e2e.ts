@@ -65,7 +65,7 @@ test("CHAT-30: a large file is sent in pieces, survives a restart and has no dat
   const input = chat.locator('input[type="file"]');
   const composer = chat.getByRole("textbox", { name: "Message" });
   await composer.fill("read the archive");
-  // That Enter waits for a file on its way is `a_message_waits_for_its_files` of `ui/composer/view_tests.rs`: nothing
+  // That Enter waits for a file on its way is `a_message_waits_for_its_files` of `src/ui/composer/view_tests.rs`: nothing
   // here can hold the upload of the native app.
   await input.setInputFiles({
     name: "archive.bin",
