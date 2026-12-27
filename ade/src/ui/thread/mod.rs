@@ -18,6 +18,7 @@ mod controls;
 pub mod conversation;
 pub mod details;
 pub mod earlier;
+mod diagram;
 mod fences;
 mod frames;
 pub mod ground;
@@ -47,6 +48,7 @@ mod subagents;
 pub mod times;
 mod tools;
 mod transcript;
+mod ui_block;
 
 /// What the session's plugins say in the title bar, None when they say nothing (`ThreadPluginStatus`).
 pub fn plugin_status(session: &str, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
