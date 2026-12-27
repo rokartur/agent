@@ -288,6 +288,7 @@ impl Text {
     }
 
     pub fn set(&self, value: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+        let value: SharedString = value.into();
         self.state.update(cx, |state, cx| state.set_value(value, window, cx));
     }
 }

@@ -391,7 +391,7 @@ impl Editor {
             editor.filters.remove(&id);
             cx.notify();
         }));
-        let cell = |grow: f32| div().min_w_0().when(!narrow, |cell| cell.flex_grow(grow).flex_shrink().flex_basis(px(0.)));
+        let cell = |grow: f32| div().min_w_0().when(!narrow, |cell| cell.flex_grow(grow).flex_shrink_1().flex_basis(px(0.)));
         div()
             .id(("filter", at))
             .role(Role::Group)

@@ -444,7 +444,7 @@ impl Render for Picker {
             .gap(px(12.))
             .capture_key_down(cx.listener(|picker, event: &KeyDownEvent, _, cx| {
                 let keys = &event.keystroke;
-                if keys.key.eq_ignore_ascii_case("x") && keys.modifiers.secondary() && keys.modifiers.shift && !picker.busy && picker.created.is_none() {
+                if keys.key.eq_ignore_ascii_case("x") && keys.modifiers.secondary(cx) && keys.modifiers.shift && !picker.busy && picker.created.is_none() {
                     let next = picker.options.data(cx).zip(picker.choice.as_ref()).and_then(|(options, choice)| cycle_mode(options, choice.mode));
                     if let Some(mode) = next {
                         picker.change(|choice| choice.mode = mode, cx);

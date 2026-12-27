@@ -290,6 +290,7 @@ impl Editor {
             });
             discard_question(keep, drop)
         });
+        let icons = self.icons(&form.icon, locked, cx);
         let this = cx.entity();
         let switch = |id: &'static str, label: &'static str, on: bool, off: bool, set: fn(&mut ScriptInput, bool)| {
             let this = this.clone();
@@ -335,7 +336,7 @@ impl Editor {
             .flex_col()
             .gap(px(12.))
             .children(discard)
-            .child(div().flex().items_end().gap(px(8.)).child(self.icons(&form.icon, locked, cx)).child(div().min_w_0().flex_1().child(name)))
+            .child(div().flex().items_end().gap(px(8.)).child(icons).child(div().min_w_0().flex_1().child(name)))
             .child(command)
             .children(shortcut)
             .children(reason.map(|reason| note(reason, cx)))

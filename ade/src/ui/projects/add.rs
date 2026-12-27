@@ -218,16 +218,14 @@ impl Palette {
         let info = query::blocking("project-sources-info", |app| Ok(host_sources::project_sources_info(app.state())), cx);
         let hosts = query::blocking("forge-settings", |app| ade_host::forge::forge_settings(app.state()), cx);
         let github = query::query("project-github-status", |_| host_sources::project_github_status(), cx);
-        let intercept = cx.intercept_keystrokes({
-            let (this, of) = (cx.weak_entity(), window.window_handle());
-            move |event, window, cx| {
-                if window.window_handle() != of {
-                    return;
-                }
-                let keys = event.keystroke.clone();
-                if this.update(cx, |palette, cx| palette.key(&keys, window, cx)).unwrap_or_default() {
-                    cx.stop_propagation();
-                }
+        let (this, of) = (cx.weak_entity(), window.window_handle());
+        let intercept = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() != of {
+                return;
+            }
+            let keys = event.keystroke.clone();
+            if this.update(cx, |palette, cx| palette.key(&keys, window, cx)).unwrap_or_default() {
+                cx.stop_propagation();
             }
         });
         let _watching = [query::watch(&info, cx), query::watch(&hosts, cx), query::watch(&github, cx), intercept];
@@ -544,7 +542,7 @@ impl Palette {
         let on_folder = at.is_some_and(|at| matches!(rows[at], Row::Up | Row::Folder(_)));
         let has_action = matches!(self.flow, Flow::New | Flow::Repository(_)) || browsing.can_submit();
         if keys.key == "enter" {
-            if keys.modifiers.secondary() {
+            if keys.modifiers.secondary(cx) {
                 if has_action {
                     self.submit(window, cx);
                 }

@@ -42,9 +42,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use crate::shell::State;
 
-#[cfg(test)]
-pub use confirm::ForgeConfirm;
-pub use confirm::ForgeOutcome;
+pub use confirm::{ForgeConfirm, ForgeOutcome};
 pub use git::{ForgeGitAction, ForgeGitStatus};
 pub use host::{ForgeHostsView, ForgeRepo, Provider};
 pub use pr::{ForgeCiAction, ForgeEvent, ForgeIssueInput, ForgeIssueTemplate, ForgeLineComment, ForgeQuery};

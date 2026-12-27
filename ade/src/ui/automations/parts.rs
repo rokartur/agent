@@ -10,7 +10,7 @@ use ade_host::automations::model::{Definition, Run, RunStatus, View};
 use ade_host::automations::{self as host_automations, EVENT};
 use ade_host::shell::AppHandle;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, Hsla, Role, SharedString, Stateful, Task, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, Bounds, Context, Div, ElementId, Entity, Hsla, Pixels, Role, ScrollHandle, SharedString, Stateful, Task, Window, canvas, div, point, px, relative};
 
 use super::model::{cause_label, format_when, run_detail, status_badge};
 use crate::host;
@@ -251,6 +251,25 @@ pub fn code_line(id: &'static str, code: String, cx: &App) -> Div {
     let copy = Button::new(id).variant(Variant::Ghost).size_of(Size::Sm).label("Copy").on_click(move |_, _, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copied.clone())));
     let words = text(div(), 400, 12., 16.).flex_1().min_w_0().font(look.mono.clone()).child(code);
     div().flex().items_center().gap(px(8.)).py(px(6.)).pl(px(10.)).pr(px(6.)).border_1().border_color(look.border).rounded(radius::LG).bg(look.surface_muted).child(words).child(copy)
+}
+
+/// Inside the element that has the selection: brings it into the scrolled view, by as little as it takes.
+pub fn reveal(scroll: &ScrollHandle) -> impl IntoElement + use<> {
+    let scroll = scroll.clone();
+    let bring = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+        let view = scroll.bounds();
+        let past = if bounds.top() < view.top() || bounds.size.height > view.size.height {
+            view.top() - bounds.top()
+        } else {
+            (view.bottom() - bounds.bottom()).min(px(0.))
+        };
+        if past != px(0.) {
+            let offset = scroll.offset();
+            scroll.set_offset(point(offset.x, offset.y + past));
+            window.refresh();
+        }
+    };
+    canvas(bring, |_, (), _, _| {}).absolute().inset_0()
 }
 
 /// What the pages read times from.

@@ -388,7 +388,7 @@ pub fn postpone(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let title = tr_with("Postpone {title}", &[("title", title)], cx);
+    let title = tr_with("Postpone {title}", &[("title", &title)], cx);
     let view = cx.new(|cx| Postpone {
         at: Text::new(local_input(next.unwrap_or_else(now) + HOUR), "", window, cx, |postpone: &mut Postpone, event, _, window, cx| match event {
             InputEvent::Change => cx.notify(),

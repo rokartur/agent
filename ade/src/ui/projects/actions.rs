@@ -165,7 +165,7 @@ pub fn controls(session: &SessionInfo, window: &mut Window, cx: &mut App) -> Any
     let shown = if branch.is_empty() { "Local".into() } else { branch.clone() };
     let (id, project) = (session.id.clone(), session.project.clone());
     let choose = bare("choose-workspace", format!("Choose workspace, {shown}"), window, cx)
-        .flex_shrink()
+        .flex_shrink_1()
         .min_w_0()
         .child(icon("folder", 12.))
         .child(div().min_w_0().truncate().child(shown))
