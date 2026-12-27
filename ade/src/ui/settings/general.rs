@@ -84,11 +84,8 @@ fn sidebar_rows(read_only: bool, window: &mut Window, cx: &mut App) -> Vec<AnyEl
     let switch = Switch::new("switch", shown).name(title.clone()).disabled(locked || read_only).on_change(|on, _, cx| prefs::change(cx, |prefs| prefs.thread_details = Some(on)));
     let words = tr("Show a card with the thread's details beside the chat.", cx);
     let details = Row::new(title.clone()).id("thread-details").description(words).managed(locked).control(guard(read_only, title, switch, window, cx));
-    let details = if chosen.is_some() && !locked && !read_only {
-        details.reset(tr("Reset thread details to default", cx), |_, cx| prefs::change(cx, |prefs| prefs.thread_details = None))
-    } else {
-        details
-    };
+    let details =
+        if chosen.is_some() && !locked && !read_only { details.reset(tr("Reset thread details to default", cx), |_, cx| prefs::change(cx, |prefs| prefs.thread_details = None)) } else { details };
 
     let title = tr("Thread details items", cx);
     let items = others::details_items(window, cx);
@@ -158,11 +155,7 @@ fn display(read_only: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement
     let now = i18n::LANGUAGES.iter().map(|(code, _)| *code).find(|code| *code == chosen).unwrap_or(i18n::SYSTEM);
     let choice = select(title.clone(), now, options.collect(), read_only, |code, cx| choose_language(Some(code.into()), cx));
     let language = Row::new(title.clone()).id("language").description(tr("System default follows your browser or OS language.", cx)).control(guard(read_only, title, choice, window, cx));
-    let language = if prefs::get(cx).language.is_some() && !read_only {
-        language.reset(tr("Reset language to default", cx), |_, cx| choose_language(None, cx))
-    } else {
-        language
-    };
+    let language = if prefs::get(cx).language.is_some() && !read_only { language.reset(tr("Reset language to default", cx), |_, cx| choose_language(None, cx)) } else { language };
 
     let title = tr("Time format", cx);
     let now = prefs::get(cx).timestamp_format;

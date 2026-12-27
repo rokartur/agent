@@ -157,7 +157,13 @@ pub(super) fn licenses(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         .map(|(at, notice)| {
             let shown = *open.read(cx) == Some(at);
             let open = open.clone();
-            let turn = transition(gpui_kit::ElementId::from(("notice turn", at)), if shown { 0.25 } else { 0. }, Transition::new(Duration::from_millis(150)).easing(motion::easing([0.2, 0., 0., 1.])), window, cx);
+            let turn = transition(
+                gpui_kit::ElementId::from(("notice turn", at)),
+                if shown { 0.25 } else { 0. },
+                Transition::new(Duration::from_millis(150)).easing(motion::easing([0.2, 0., 0., 1.])),
+                window,
+                cx,
+            );
             let (muted, border, sunken, mono) = {
                 let look = look(cx);
                 (look.text_muted, look.border, look.surface_muted, look.mono.clone())

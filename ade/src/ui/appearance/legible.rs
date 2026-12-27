@@ -436,8 +436,7 @@ mod tests {
         // White on the blue macOS ships stays under the app's own label, and is held to AA once a theme names it.
         assert_eq!(fix(&light(), false), []);
         assert_eq!(fix(&light(), true), want(&[(LABEL, "#000000")]));
-        let through =
-            Palette::from([(WINDOW, color("#000000")), ("--surface", color("#ffffff")), (BODY, color("#767676")), (BUTTON, clear("#767676", 0.5)), (LABEL, color("#767676"))]);
+        let through = Palette::from([(WINDOW, color("#000000")), ("--surface", color("#ffffff")), (BODY, color("#767676")), (BUTTON, clear("#767676", 0.5)), (LABEL, color("#767676"))]);
         assert_eq!(fixed(&through), want(&[(BUTTON, "#3b3b3b"), (LABEL, "#ffffff")]));
     }
 

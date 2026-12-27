@@ -92,7 +92,8 @@ impl SettingsPage {
                 };
                 // The scope is part of the rows' place: a draft typed at one scope is not the other's.
                 let key: SharedString = format!("scope {}", place.project.as_deref().unwrap_or_default()).into();
-                generated = window.with_id(key.clone(), |window| fields::generated(rows, window, cx)).map(|rows| Titled::new(title.clone()).hidden().child(div().id(key).child(rows)).into_any_element());
+                generated =
+                    window.with_id(key.clone(), |window| fields::generated(rows, window, cx)).map(|rows| Titled::new(title.clone()).hidden().child(div().id(key).child(rows)).into_any_element());
             }
         } else if let Some(page) = remote.as_ref().and_then(on) {
             notes = page.note.map(page_note);
@@ -290,7 +291,8 @@ fn below(rows: Vec<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement
     // No scrollbar is drawn over what else is under the page.
     let scroll = window.use_keyed_state("below", cx, |_, _| ScrollHandle::new()).read(cx).clone();
     super::layout::scrolls(&scroll, window, cx);
-    let list = ScrollArea::plain("below", ScrollbarAxis::Vertical).track_scroll(&scroll).max_h(gpui_kit::relative(0.4)).flex_none().w_full().max_w(px(COLUMN)).mx_auto().border_t_1().border_color(line);
+    let list =
+        ScrollArea::plain("below", ScrollbarAxis::Vertical).track_scroll(&scroll).max_h(gpui_kit::relative(0.4)).flex_none().w_full().max_w(px(COLUMN)).mx_auto().border_t_1().border_color(line);
     list.child(div().flex().flex_col().gap(px(8.)).pt(px(12.)).pb(px(16.)).px(px(frame.gutter)).children(rows)).into_any_element()
 }
 

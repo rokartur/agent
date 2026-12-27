@@ -61,7 +61,9 @@ mod tests {
 
     #[test]
     fn the_arrows_move_one_section_and_stop_at_the_ends() {
-        for (key, index, expected) in [("down", 0, Some(1)), ("down", 23, Some(23)), ("up", 0, Some(0)), ("up", 5, Some(4)), ("home", 17, Some(0)), ("end", 3, Some(23)), ("enter", 3, None), ("a", 3, None)] {
+        for (key, index, expected) in
+            [("down", 0, Some(1)), ("down", 23, Some(23)), ("up", 0, Some(0)), ("up", 5, Some(4)), ("home", 17, Some(0)), ("end", 3, Some(23)), ("enter", 3, None), ("a", 3, None)]
+        {
             assert_eq!(focus_target(key, index, 24), expected, "{key} at {index}");
         }
         assert_eq!(focus_target("down", 0, 0), None);

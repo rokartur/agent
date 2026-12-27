@@ -34,5 +34,6 @@ fn streaming(cx: &mut App) -> AnyElement {
     let options = modes.map(|(mode, label)| (mode, tr(label, cx))).to_vec();
     let choice = select(title.clone(), now, options, false, |mode, cx| prefs::change(cx, |prefs| prefs.response_streaming_mode = mode));
     let row = Row::new(title).id(STREAMING).description(tr(words, cx)).control(choice);
-    if now == Streaming::default() { row } else { row.reset(tr("Reset response streaming to default", cx), |_, cx| prefs::change(cx, |prefs| prefs.response_streaming_mode = Default::default())) }.into_any_element()
+    if now == Streaming::default() { row } else { row.reset(tr("Reset response streaming to default", cx), |_, cx| prefs::change(cx, |prefs| prefs.response_streaming_mode = Default::default())) }
+        .into_any_element()
 }

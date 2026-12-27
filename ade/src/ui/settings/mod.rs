@@ -26,10 +26,10 @@ pub mod inheritance;
 mod labs;
 pub mod layout;
 pub mod limits;
-mod nav;
-pub mod nav_model;
 pub mod memory;
 mod messages;
+mod nav;
+pub mod nav_model;
 mod others;
 #[cfg(test)]
 mod page_tests;

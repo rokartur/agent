@@ -115,8 +115,26 @@ fn has_font(family: &str, cx: &App) -> bool {
 /// generic one: that is the system's font of its kind, or the one the app ships with.
 fn drawn(list: &str, cx: &App) -> Vec<String> {
     let system = |name: String| match name.as_str() {
-        "serif" | "ui-serif" => Some(if cfg!(target_os = "macos") { "Times" } else if cfg!(windows) { "Times New Roman" } else { "DejaVu Serif" }.to_string()),
-        "monospace" | "ui-monospace" => Some(if cfg!(target_os = "macos") { "Menlo" } else if cfg!(windows) { "Consolas" } else { "DejaVu Sans Mono" }.to_string()),
+        "serif" | "ui-serif" => Some(
+            if cfg!(target_os = "macos") {
+                "Times"
+            } else if cfg!(windows) {
+                "Times New Roman"
+            } else {
+                "DejaVu Serif"
+            }
+            .to_string(),
+        ),
+        "monospace" | "ui-monospace" => Some(
+            if cfg!(target_os = "macos") {
+                "Menlo"
+            } else if cfg!(windows) {
+                "Consolas"
+            } else {
+                "DejaVu Sans Mono"
+            }
+            .to_string(),
+        ),
         name if model::is_generic(name) => None,
         _ => has_font(&name, cx).then_some(name),
     };
@@ -370,7 +388,8 @@ mod tests {
                 assert_eq!(colors_of(theme, mode, "#3584e4").len(), theme.palette(mode).unwrap().len());
                 // And would pass if it were.
                 let measured = colors_of(&Theme { builtin: false, ..theme.clone() }, mode, "#3584e4");
-                let changed: Vec<_> = measured.iter().filter(|(name, value)| themes::TOKENS.iter().any(|(token, variable, _)| variable == name && theme.palette(mode).unwrap().get(*token) != Some(value))).collect();
+                let changed: Vec<_> =
+                    measured.iter().filter(|(name, value)| themes::TOKENS.iter().any(|(token, variable, _)| variable == name && theme.palette(mode).unwrap().get(*token) != Some(value))).collect();
                 assert!(changed.iter().all(|(name, _)| *name == "--accent-foreground"), "{} {mode:?}: {changed:?}", theme.id);
             }
         }

@@ -213,7 +213,10 @@ impl AppearancePage {
             "reset color",
             "Reset color settings",
             "Color settings reset.",
-            |settings, d| (settings.scheme, settings.light_theme, settings.dark_theme, settings.contrast, settings.high_contrast, settings.glass) = (d.scheme, d.light_theme, d.dark_theme, d.contrast, d.high_contrast, d.glass),
+            |settings, d| {
+                (settings.scheme, settings.light_theme, settings.dark_theme, settings.contrast, settings.high_contrast, settings.glass) =
+                    (d.scheme, d.light_theme, d.dark_theme, d.contrast, d.high_contrast, d.glass)
+            },
             cx,
         );
         let lines = Lines::default()
@@ -222,7 +225,14 @@ impl AppearancePage {
             .row(dark)
             .row(row(Some(rows::CONTRAST), "Contrast", "Text and borders, 50–200%. 100% is the theme as designed.", contrast, window, cx))
             .row(row(None, "High contrast", said, high, window, cx))
-            .row(row(Some(rows::GLASS), "Glass", "How solid menus and panels are in the web interface, 40–100%. Menus and panels stay solid here: this version of Agent cannot blur what is behind them.", glass, window, cx))
+            .row(row(
+                Some(rows::GLASS),
+                "Glass",
+                "How solid menus and panels are in the web interface, 40–100%. Menus and panels stay solid here: this version of Agent cannot blur what is behind them.",
+                glass,
+                window,
+                cx,
+            ))
             .row(plain_row(false).child(reset));
         section("Color", None, lines, window, cx)
     }
@@ -303,7 +313,8 @@ impl AppearancePage {
             "Reset layout and motion",
             "Layout and motion reset.",
             |settings, d| {
-                (settings.chat_width, settings.html_preview_width, settings.shared_panel_width, settings.persist_composer_context_strip) = (d.chat_width, d.html_preview_width, d.shared_panel_width, d.persist_composer_context_strip);
+                (settings.chat_width, settings.html_preview_width, settings.shared_panel_width, settings.persist_composer_context_strip) =
+                    (d.chat_width, d.html_preview_width, d.shared_panel_width, d.persist_composer_context_strip);
                 (settings.environment_identification, settings.reduced_motion, settings.panel_animation_ms) = (d.environment_identification, d.reduced_motion, d.panel_animation_ms);
             },
             cx,
@@ -341,12 +352,28 @@ impl AppearancePage {
             }
         };
         let interface = sized(
-            Kind { id: rows::INTERFACE_FONT, title: "Interface", description: "Text of the window, 12–20 px.", limits: model::SIZE_INTERFACE, size: |settings| &mut settings.font_size_interface, kind: Sample::Interface, field: sans },
+            Kind {
+                id: rows::INTERFACE_FONT,
+                title: "Interface",
+                description: "Text of the window, 12–20 px.",
+                limits: model::SIZE_INTERFACE,
+                size: |settings| &mut settings.font_size_interface,
+                kind: Sample::Interface,
+                field: sans,
+            },
             window,
             cx,
         );
         let code = sized(
-            Kind { id: rows::CODE_FONT, title: "Code", description: "Code blocks, files and diffs, 10–18 px.", limits: model::SIZE_CODE, size: |settings| &mut settings.font_size_code, kind: Sample::Code, field: code },
+            Kind {
+                id: rows::CODE_FONT,
+                title: "Code",
+                description: "Code blocks, files and diffs, 10–18 px.",
+                limits: model::SIZE_CODE,
+                size: |settings| &mut settings.font_size_code,
+                kind: Sample::Code,
+                field: code,
+            },
             window,
             cx,
         );
@@ -356,14 +383,37 @@ impl AppearancePage {
             let on = toggle("Separate fonts", separate, |on, settings| settings.separate_fonts = on);
             let mut lines = Lines::default().row(row(Some(rows::SEPARATE_FONTS), "Separate fonts", words, on, window, cx));
             if separate {
-                let prompt = Kind { id: rows::PROMPT_FONT, title: "Composer", description: "The prompt you type, 12–20 px.", limits: model::SIZE_PROMPT, size: |settings| &mut settings.font_size_prompt, kind: Sample::Prompt, field: composer };
-                let terminal = Kind { id: rows::TERMINAL_FONT, title: "Terminal", description: "The terminal, 8–20 px.", limits: model::SIZE_TERMINAL, size: |settings| &mut settings.font_size_terminal, kind: Sample::Terminal, field: terminal };
+                let prompt = Kind {
+                    id: rows::PROMPT_FONT,
+                    title: "Composer",
+                    description: "The prompt you type, 12–20 px.",
+                    limits: model::SIZE_PROMPT,
+                    size: |settings| &mut settings.font_size_prompt,
+                    kind: Sample::Prompt,
+                    field: composer,
+                };
+                let terminal = Kind {
+                    id: rows::TERMINAL_FONT,
+                    title: "Terminal",
+                    description: "The terminal, 8–20 px.",
+                    limits: model::SIZE_TERMINAL,
+                    size: |settings| &mut settings.font_size_terminal,
+                    kind: Sample::Terminal,
+                    field: terminal,
+                };
                 lines = lines.row(sized(prompt, window, cx)).row(sized(terminal, window, cx));
             }
             if cfg!(target_os = "macos") {
                 let on = toggle("Font smoothing", smoothing, |on, settings| settings.font_smoothing = on);
                 // The text system asks once, so the row says when a change is seen.
-                lines = lines.row(row(Some(rows::FONT_SMOOTHING), "Font smoothing", "Antialiased text, as macOS draws light text on dark. Applies on macOS only, from the next start of Agent.", on, window, cx));
+                lines = lines.row(row(
+                    Some(rows::FONT_SMOOTHING),
+                    "Font smoothing",
+                    "Antialiased text, as macOS draws light text on dark. Applies on macOS only, from the next start of Agent.",
+                    on,
+                    window,
+                    cx,
+                ));
             }
             lines
         };
@@ -380,8 +430,10 @@ impl AppearancePage {
             "Reset typography",
             "Typography reset.",
             |settings, d| {
-                (settings.font_size_interface, settings.font_size_prompt, settings.font_size_code, settings.font_size_terminal) = (d.font_size_interface, d.font_size_prompt, d.font_size_code, d.font_size_terminal);
-                (settings.font_family_sans, settings.font_family_composer, settings.font_family_code, settings.font_family_terminal) = (d.font_family_sans, d.font_family_composer, d.font_family_code, d.font_family_terminal);
+                (settings.font_size_interface, settings.font_size_prompt, settings.font_size_code, settings.font_size_terminal) =
+                    (d.font_size_interface, d.font_size_prompt, d.font_size_code, d.font_size_terminal);
+                (settings.font_family_sans, settings.font_family_composer, settings.font_family_code, settings.font_family_terminal) =
+                    (d.font_family_sans, d.font_family_composer, d.font_family_code, d.font_family_terminal);
                 (settings.separate_fonts, settings.font_smoothing) = (d.separate_fonts, d.font_smoothing);
             },
             cx,
@@ -392,7 +444,6 @@ impl AppearancePage {
         section("Typography", None, lines, window, cx)
     }
 }
-
 
 impl Render for AppearancePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -423,7 +474,9 @@ impl Render for AppearancePage {
             .child(quiet("done", "Done").on_click(move |_, window, cx| place.close(window, cx)));
         let secondary = look(cx).text_secondary;
         let message = text(div(), 400, 14., 20.).id("message").role(Role::Status).aria_label(self.message.clone()).min_h(px(20.)).text_color(secondary).child(self.message.clone());
-        let damaged = damaged.then(|| text(div(), 400, 14., 20.).id("damaged").role(Role::Status).text_color(secondary).child("The saved appearance could not be read, so the defaults are shown. The next change replaces it."));
+        let damaged = damaged.then(|| {
+            text(div(), 400, 14., 20.).id("damaged").role(Role::Status).text_color(secondary).child("The saved appearance could not be read, so the defaults are shown. The next change replaces it.")
+        });
         let body = div()
             .flex()
             .flex_col()

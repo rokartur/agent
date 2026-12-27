@@ -265,13 +265,14 @@ pub(super) fn rows(_: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyEleme
     };
     let toggle = recorder.clone();
     let held = focus.clone();
-    let button = Button::new("record").variant(Variant::Secondary).size_of(Size::Sm).track_focus(&focus).name(tr("Record snapshot shortcut", cx)).label(label).disabled(busy).on_click(move |_, window, cx| {
-        if toggle.read(cx).keys.is_some() {
-            stop(&toggle, cx);
-        } else {
-            record(&toggle, &held, window, cx);
-        }
-    });
+    let button =
+        Button::new("record").variant(Variant::Secondary).size_of(Size::Sm).track_focus(&focus).name(tr("Record snapshot shortcut", cx)).label(label).disabled(busy).on_click(move |_, window, cx| {
+            if toggle.read(cx).keys.is_some() {
+                stop(&toggle, cx);
+            } else {
+                record(&toggle, &held, window, cx);
+            }
+        });
     let listener = recorder.clone();
     let button = div().child(button).on_modifiers_changed(move |_, _, cx| pressed(&listener, cx));
     let reset = Button::new("reset").variant(Variant::Ghost).size_of(Size::Sm).label(tr("Reset shortcut", cx)).disabled(busy || recording);
@@ -286,7 +287,14 @@ pub(super) fn rows(_: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyEleme
         let switch = Switch::new("switch", on).name(title.clone()).on_change(move |on, _, cx| drop(change(cx, |kept| *set(kept) = on)));
         Row::new(title).id(id).description(tr(words, cx)).control(switch)
     };
-    let text = toggle("snap-shot-accessibility", "Include accessibility text", "Describe the captured window's elements and text in its note.", kept.snap_shot_include_accessibility, |kept| &mut kept.snap_shot_include_accessibility, cx);
+    let text = toggle(
+        "snap-shot-accessibility",
+        "Include accessibility text",
+        "Describe the captured window's elements and text in its note.",
+        kept.snap_shot_include_accessibility,
+        |kept| &mut kept.snap_shot_include_accessibility,
+        cx,
+    );
     let title = tr("Snapshot sound", cx);
     let sounds = vec![(None, tr("Off", cx)), (Some(Sound::SoftPop), tr("Pop", cx)), (Some(Sound::CameraShutter), tr("Click", cx))];
     let sound = select(title.clone(), kept.snap_shot_play_sound.then_some(kept.snap_shot_sound), sounds, false, |sound, cx| {

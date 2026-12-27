@@ -398,7 +398,22 @@ impl Row {
     /// A row nothing links to.
     pub fn new(title: impl Into<SharedString>) -> Row {
         let title = title.into();
-        Row { id: title.clone(), linked: false, title, badge: None, description: None, status: None, says: None, managed: false, reset: None, inheritance: None, quiet: false, beside: false, control: None, children: Vec::new() }
+        Row {
+            id: title.clone(),
+            linked: false,
+            title,
+            badge: None,
+            description: None,
+            status: None,
+            says: None,
+            managed: false,
+            reset: None,
+            inheritance: None,
+            quiet: false,
+            beside: false,
+            control: None,
+            children: Vec::new(),
+        }
     }
 
     /// The name a link and the search have for it.
@@ -507,16 +522,11 @@ impl RenderOnce for Row {
             )
             .children(self.description.map(|line| described(line, cx).mt(px(4.))))
             .children(status);
-        let control = self.control.map(|control| div().flex().min_w_0().flex_none().items_center().gap(px(8.)).map(|slot| if frame.beside { slot.justify_end() } else { slot.w_full() }).child(control));
+        let control =
+            self.control.map(|control| div().flex().min_w_0().flex_none().items_center().gap(px(8.)).map(|slot| if frame.beside { slot.justify_end() } else { slot.w_full() }).child(control));
         let main = div().flex().map(|main| if frame.beside { main.items_center().gap(px(32.)) } else { main.flex_col().gap(px(12.)) }).child(words).children(control);
         let more = !self.children.is_empty();
-        let row = div()
-            .group(hover)
-            .px(px(frame.inset))
-            .pt(px(12.))
-            .pb(px(if more { 4. } else { 12. }))
-            .child(main)
-            .when(more, |row| row.child(div().pt(px(12.)).pb(px(8.)).children(self.children)));
+        let row = div().group(hover).px(px(frame.inset)).pt(px(12.)).pb(px(if more { 4. } else { 12. })).child(main).when(more, |row| row.child(div().pt(px(12.)).pb(px(8.)).children(self.children)));
         let row = if self.linked { anchored(row, self.id, &focus, true, window, cx) } else { row.id(ElementId::Name(self.id)).track_focus(&focus) };
         let row = row.data("slot", "settings-row").role(Role::Group).aria_label(self.title);
         match self.says {
@@ -621,7 +631,15 @@ pub fn follow<T: 'static>(held: &Held<T>, window: &mut Window, cx: &mut App) {
 }
 
 /// A number field as the web's: a value outside `range` is not taken, and leaving the field shows what is kept.
-pub fn number_field(id: &'static str, name: SharedString, value: i64, range: std::ops::RangeInclusive<i64>, change: impl Fn(i64, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn number_field(
+    id: &'static str,
+    name: SharedString,
+    value: i64,
+    range: std::ops::RangeInclusive<i64>,
+    change: impl Fn(i64, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     struct Number {
         input: Entity<InputState>,
         value: i64,
@@ -679,7 +697,15 @@ pub fn link(id: impl Into<ElementId>, label: impl Into<SharedString>, window: &m
     let label = label.into();
     let button = press(id, label.clone(), radius::MD, 1., window, cx);
     let strong = look(cx).foreground;
-    button.flex_none().text_color(strong).font_weight(gpui_kit::FontWeight::MEDIUM).line_height(gpui_kit::relative(1.43)).underline().text_decoration_color(fade(strong, 0.35)).hover(move |style| style.text_decoration_color(strong)).child(label)
+    button
+        .flex_none()
+        .text_color(strong)
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
+        .line_height(gpui_kit::relative(1.43))
+        .underline()
+        .text_decoration_color(fade(strong, 0.35))
+        .hover(move |style| style.text_decoration_color(strong))
+        .child(label)
 }
 
 /// `control`, which this scope cannot change: it shows its value, takes no input and says why.
@@ -740,7 +766,15 @@ pub fn advanced(targets: &[SharedString], rows: impl FnOnce(&mut Window, &mut Ap
 }
 
 /// A text field that keeps what `take` accepts, when it is left or Enter is pressed; anything else goes back.
-pub fn text_field(id: &'static str, name: SharedString, value: SharedString, width: f32, take: impl Fn(&str, &mut Window, &mut App) -> bool + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn text_field(
+    id: &'static str,
+    name: SharedString,
+    value: SharedString,
+    width: f32,
+    take: impl Fn(&str, &mut Window, &mut App) -> bool + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     struct Typed {
         input: Entity<InputState>,
         value: SharedString,
@@ -781,7 +815,13 @@ pub fn embedded(title: SharedString, body: impl IntoElement) -> AnyElement {
 
 /// A `<select>` of the system in the web's page: a bordered control as wide as what it shows.
 pub fn native_select(
-    id: impl Into<ElementId>, name: impl Into<SharedString>, value: impl Into<SharedString>, choices: Vec<Choice>, change: impl Fn(&SharedString, &mut Window, &mut App) + 'static, _: &mut Window, cx: &mut App,
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    choices: Vec<Choice>,
+    change: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
+    _: &mut Window,
+    cx: &mut App,
 ) -> Select {
     let border = look(cx).border;
     Select::new(id, name, value).options(choices).on_change(change).w_auto().h(px(32.)).min_h(px(32.)).px(px(8.)).border_1().border_color(border).rounded(radius::LG)

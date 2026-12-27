@@ -144,8 +144,7 @@ pub const SIZE_TERMINAL: Limits = (8, 20);
 
 // ---- font families ----
 
-const GENERIC: [&str; 12] =
-    ["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "emoji", "math"];
+const GENERIC: [&str; 12] = ["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "emoji", "math"];
 const KEYWORDS: [&str; 6] = ["inherit", "initial", "unset", "revert", "revert-layer", "default"];
 
 pub fn is_generic(name: &str) -> bool {
