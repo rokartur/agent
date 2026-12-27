@@ -4,6 +4,7 @@ use crate::{
     SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
     WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
 };
+use super::covered::paint_covers;
 use derive_more::{Deref, DerefMut};
 use smallvec::SmallVec;
 use std::{ops::Range, sync::Arc};
@@ -152,7 +153,9 @@ impl ShapedLine {
             &[],
             window,
             &mut paint_underline,
-        )
+        )?;
+        paint_covers(&self.text, origin, &self.layout, line_height, align, align_width, &[], window);
+        Ok(())
     }
 
     /// Paint the background of the line to the window.
@@ -483,6 +486,16 @@ impl WrappedLine {
             window,
             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
         )?;
+        paint_covers(
+            &self.text,
+            origin,
+            &self.layout.unwrapped_layout,
+            line_height,
+            align,
+            align_width,
+            &self.wrap_boundaries,
+            window,
+        );
 
         Ok(())
     }
@@ -882,7 +895,7 @@ fn has_background(decoration_runs: &[DecorationRun]) -> bool {
         .any(|run| run.background_color.is_some())
 }
 
-fn paint_line_background(
+pub(super) fn paint_line_background(
     origin: Point<Pixels>,
     layout: &LineLayout,
     line_height: Pixels,

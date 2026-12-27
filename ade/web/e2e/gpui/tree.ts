@@ -46,7 +46,8 @@ export function matches(text: string, wanted: Match, exact = false) {
 }
 
 /** Whether `node` or something it stands in is so. */
-const upward = (node: Node | null, is: (node: Node) => boolean): boolean => !!node && (is(node) || upward(node.parent, is));
+const upward = (node: Node | null, is: (node: Node) => boolean): boolean =>
+  !!node && (is(node) || upward(node.parent, is));
 
 export class Node {
   readonly children: Node[] = [];
