@@ -56,7 +56,7 @@ impl Rows {
         self.keys = keys;
     }
 
-    fn draw(&self, id: &'static str, name: &'static str, row: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static) -> impl IntoElement + use<> {
+    fn draw(&self, id: &'static str, name: &'static str, row: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static) -> AnyElement {
         div()
             .id(id)
             .role(Role::List)
@@ -66,6 +66,7 @@ impl Rows {
             .min_h_0()
             .child(list(self.state.clone(), row).size_full())
             .child(Scrollbars::new(part(&id.into(), "bars"), &self.state, ScrollbarAxis::Vertical, Bars::System))
+            .into_any_element()
     }
 }
 

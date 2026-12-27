@@ -505,7 +505,7 @@ pub fn group_names<'a>(bots: impl IntoIterator<Item = &'a Bot>) -> Vec<String> {
 pub fn rooms_of<'a>(view: &'a View, search: &str) -> Vec<&'a Room> {
     let words = search.trim().to_lowercase();
     let name = |id: &String| view.bots.iter().find(|bot| bot.id == *id).map_or("", |bot| &bot.name);
-    let found = |room: &&Room| std::iter::once(room.name.as_str()).chain(room.members.iter().map(name)).collect::<Vec<_>>().join(" ").to_lowercase().contains(&words);
+    let found = |room: &&Room| [room.name.as_str()].into_iter().chain(room.members.iter().map(name)).collect::<Vec<&str>>().join(" ").to_lowercase().contains(&words);
     let mut rooms: Vec<&Room> = view.rooms.iter().filter(found).collect();
     rooms.sort_by_key(|room| std::cmp::Reverse(room_at(room)));
     rooms

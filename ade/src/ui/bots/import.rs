@@ -410,7 +410,7 @@ fn conversation(id: &str, found: &Found, cx: &App) -> Div {
 }
 
 /// `.bots-pre`; `side` is the color of an old or a new text.
-fn pre(id: impl Into<gpui_kit::ElementId>, words: &str, side: Option<gpui_kit::Hsla>, cx: &App) -> impl IntoElement + use<> {
+fn pre(id: impl Into<gpui_kit::ElementId>, words: &str, side: Option<gpui_kit::Hsla>, cx: &App) -> AnyElement {
     let ground = side.map_or(look(cx).surface_muted, |color| fade(color, 0.09));
     text(ScrollArea::plain(id, ScrollbarAxis::Vertical), 400, 12., 17.)
         .flex_none()
@@ -419,6 +419,7 @@ fn pre(id: impl Into<gpui_kit::ElementId>, words: &str, side: Option<gpui_kit::H
         .bg(ground)
         .font_family(mono_family(cx))
         .child(div().px(px(10.)).py(px(8.)).child(SharedString::from(words.to_string())))
+        .into_any_element()
 }
 
 // ---- One import -----------------------------------------------------------------------------------------------------

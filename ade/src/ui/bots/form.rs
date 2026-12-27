@@ -118,7 +118,7 @@ pub struct BotForm {
     daily_cost: Entity<InputState>,
     agents: Held<Vec<AgentChoice>>,
     projects: Held<Vec<ade_host::projects::ProjectEntry>>,
-    devices: Held<ade_host::devices::DeviceState>,
+    devices: Held<ade_host::devices::model::DeviceState>,
     shared: Option<(String, Held<Vec<Bot>>, Subscription)>,
     options: (Asked, Held<Vec<ConfigOption>>, Subscription),
     /// The pickers of the last answer, while the next is on its way.

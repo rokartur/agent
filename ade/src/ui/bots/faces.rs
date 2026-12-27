@@ -203,7 +203,7 @@ pub fn marked(id: impl Into<ElementId>, bot: &Bot, size: f32, status: BotStatus,
 
 /// A bot at work glows in its color.
 pub fn glow(color: Hsla) -> impl IntoElement {
-    radial(color.opacity(0.42 * 0.8)).absolute().top(px(-6.)).bottom(px(8.)).inset_x_0()
+    radial(color.opacity(0.42 * 0.8)).absolute().top(px(-6.)).bottom(px(8.)).left_0().right_0()
 }
 
 /// `radial-gradient(closest-side, color, transparent)`.

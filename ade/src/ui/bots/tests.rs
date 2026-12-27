@@ -252,7 +252,7 @@ fn an_answer_stays_over_the_composer_until_it_is_put_away(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn a_bots_own_session_names_no_other_bot(cx: &mut TestAppContext) {
+async fn a_bots_own_session_names_no_other_bot(cx: &mut TestAppContext) {
     let (desk, cx) = open(json!({ "bots": [bot("a", "Ana"), { "id": "b", "name": "Bo", "state": "paused" }] }), None, None, cx);
     let names = |session: &str, off: bool, cx: &mut VisualTestContext| cx.update(|_, cx| bots_to_ask(session, off, cx).bots.into_iter().map(|bot| bot.name).collect::<Vec<_>>());
     assert_eq!(names("s", false, cx), ["Ana"], "a paused bot takes no work");
@@ -260,7 +260,7 @@ fn a_bots_own_session_names_no_other_bot(cx: &mut TestAppContext) {
     let asking = cx.update(|_, cx| bots_to_ask("s", false, cx));
     assert!(cx.update(|_, cx| asking.ask("hello", Vec::new(), cx)).is_none(), "it is for the session");
     let refused = cx.update(|_, cx| asking.ask("@Ana ", Vec::new(), cx)).unwrap();
-    let said = cx.executor().block_test(refused);
+    let said = refused.await;
     assert_eq!(said, Err("Write what Ana should do.".into()));
     assert!(desk.view(cx).jobs.is_empty());
     let mut view = (*desk.view(cx)).clone();

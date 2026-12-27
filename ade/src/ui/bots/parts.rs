@@ -270,9 +270,9 @@ pub fn dot(id: impl Into<ElementId>) -> Stateful<Div> {
 }
 
 /// What a bot wrote, or was told: Markdown, 22rem high at most.
-pub fn written(id: impl Into<ElementId>, words: &str) -> Option<impl IntoElement + use<>> {
+pub fn written(id: impl Into<ElementId>, words: &str) -> Option<gpui_kit::AnyElement> {
     // shortcut: the plain text; `kit::markdown::Markdown` draws it once that control is in.
-    (!words.trim().is_empty()).then(|| ScrollArea::plain(id, ScrollbarAxis::Vertical).max_h(px(352.)).child(div().child(SharedString::from(words.trim().to_string()))))
+    (!words.trim().is_empty()).then(|| ScrollArea::plain(id, ScrollbarAxis::Vertical).max_h(px(352.)).child(div().child(SharedString::from(words.trim().to_string()))).into_any_element())
 }
 
 /// `button.bots-link`: words that lead somewhere, underlined under the pointer.

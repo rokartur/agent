@@ -55,8 +55,8 @@ impl BotsPage {
                 cx.background_executor().timer(Duration::from_secs(30)).await;
                 let drawn = this.update(cx, |page: &mut BotsPage, cx| {
                     match &page.page {
-                        Some(Shown::Bot(page)) => cx.notify(page.entity_id()),
-                        Some(Shown::Other(page)) => cx.notify(page.entity_id()),
+                        Some(Shown::Bot(page)) => App::notify(cx, page.entity_id()),
+                        Some(Shown::Other(page)) => App::notify(cx, page.entity_id()),
                         None => {}
                     }
                 });

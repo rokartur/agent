@@ -933,7 +933,7 @@ impl Panel {
         let hover = tones.hover;
         let name_of: SharedString = format!("under-{key}").into();
         // The ground under the pointer starts beside the line.
-        let ground = div().absolute().inset_y_0().right_0().left(px(16.)).rounded(px(8.)).group_hover(name_of.clone(), move |ground| ground.bg(hover));
+        let ground = div().absolute().top_0().bottom_0().right_0().left(px(16.)).rounded(px(8.)).group_hover(name_of.clone(), move |ground| ground.bg(hover));
         text(div(), 400, 13., 18.)
             .id(SharedString::from(key.to_string()))
             .group(name_of)
@@ -1073,7 +1073,7 @@ impl Panel {
         let (current, aimed) = (is_open(bot, listed.open.as_deref(), window, cx), target(cx) == Some(&bot.id));
         let focused = crate::ui::kit::focus_visible(&focus, window);
         let said = line_of(bot, of, status).text;
-        let name = [&bot.name, if bot.captain { "captain" } else { "" }, if status == BotStatus::Idle { "" } else { status.label() }, &said];
+        let name = [bot.name.as_str(), if bot.captain { "captain" } else { "" }, if status == BotStatus::Idle { "" } else { status.label() }, &said];
         let name = name.into_iter().filter(|part| !part.is_empty()).collect::<Vec<&str>>().join(", ");
         let group: SharedString = format!("face-{}", bot.id).into();
 
@@ -1192,7 +1192,7 @@ impl Panel {
 
 /// The line in a bot's color that what unfolds under its face stands on.
 fn line(color: gpui_kit::Hsla) -> Div {
-    div().absolute().inset_y_0().left(px(11.)).w(px(2.)).bg(fade(color, 0.6))
+    div().absolute().top_0().bottom_0().left(px(11.)).w(px(2.)).bg(fade(color, 0.6))
 }
 
 /// `.bots-chevron`, which turns down when what it stands for is open.
