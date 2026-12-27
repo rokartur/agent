@@ -46,12 +46,23 @@ test("FILE-04: Mod+S runs the project's approved format command and loads its re
   await expect(editor).toHaveText("HELLO!abc THERE");
   await expect(files.getByRole("alert")).toHaveCount(0);
 
+  // Mod+S while the formatter runs formats them once it is done.
+  await app.page.keyboard.press("ControlOrMeta+s");
+  await expect(editor).toHaveText("HELLO!ABC THERE");
+  await app.page.keyboard.type("d");
+  await app.page.keyboard.press("ControlOrMeta+s");
+  await expect.poll(saved).toBe("HELLO!ABCd THERE");
+  await app.page.waitForTimeout(500);
+  await app.page.keyboard.type("e");
+  await app.page.keyboard.press("ControlOrMeta+s");
+  await expect(editor).toHaveText("HELLO!ABCDE THERE", { timeout: 10_000 });
+
   const broken = "sh -c 'echo broken >&2; exit 3'";
   setFormat(broken);
   await invoke(app.page, "worktree_approve", { project: folder, script: broken });
-  await app.page.keyboard.type("d");
+  await app.page.keyboard.type("f");
   await app.page.keyboard.press("ControlOrMeta+s");
   await expect(files.getByRole("alert")).toContainText("failed: broken");
-  expect(saved()).toBe("HELLO!abcd THERE");
+  expect(saved()).toBe("HELLO!ABCDEf THERE");
   await app.quit();
 });

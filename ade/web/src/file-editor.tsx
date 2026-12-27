@@ -163,6 +163,8 @@ export function FileEditor({
   const saveAndFormat = async () => {
     const open = editor.current;
     await save();
+    // Pressed while the formatter ran: the press before this one now saves what was typed since.
+    if (open?.dirty && open.saving) await open.saving;
     if (remote || !open || open.dirty || open.blocked || open.saving) return;
     setError(null);
     let failure = "";
