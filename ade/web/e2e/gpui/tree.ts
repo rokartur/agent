@@ -187,6 +187,7 @@ export class Node {
     if (this.index < 0) return this.shown.look?.attributes[name] ?? (name === "data-theme" ? (this.shown.theme ?? null) : null);
     const box = this.fieldBox?.data;
     if (name.startsWith("aria-") && box && box[name] !== undefined) return box[name];
+    if (name === "data-slot" && box?.slot !== undefined) return box.slot;
     switch (name) {
       case "id":
       case "data-testid":
@@ -312,7 +313,7 @@ type Simple = (node: Node) => boolean;
 type Step = { combinator: " " | ">" | "+" | "~"; test: Simple };
 
 // No role is only theirs: the app names them, `.data("tag", "summary")`, as it can any other element.
-const NAMED = ["summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe"];
+const NAMED = ["mark", "summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe"];
 
 const TAGS: Record<string, string[]> = {
   a: ["link"],
