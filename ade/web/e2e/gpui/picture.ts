@@ -23,7 +23,10 @@ export class Picture {
   /** How many pixels of it a pixel of the window is wide. */
   readonly scale: number;
   private readonly channels: number;
+  /** The rows as the file has them, and as colors: read down to `known`, as far as anything was asked for. */
+  private readonly raw: Buffer;
   private readonly bytes: Buffer;
+  private known = 0;
 
   /** Reads a PNG of eight bits a channel, which is what the driver writes. */
   constructor(png: Buffer, across: number) {
@@ -39,43 +42,64 @@ export class Picture {
       if (png.toString("latin1", at + 4, at + 8) === "IDAT") parts.push(png.subarray(at + 8, at + 8 + length));
       at += length + 12;
     }
-    const raw = inflateSync(Buffer.concat(parts));
-    const row = this.width * this.channels;
-    this.bytes = Buffer.alloc(row * this.height);
-    for (let y = 0; y < this.height; y++) {
-      const filter = raw[y * (row + 1)]!;
+    this.raw = inflateSync(Buffer.concat(parts));
+    this.bytes = Buffer.alloc(this.width * this.channels * this.height);
+  }
+
+  /** Reads the rows down to and with `last`: each one builds on the one above it. */
+  private readTo(last: number) {
+    const { raw, bytes, channels: step } = this;
+    const row = this.width * step;
+    for (; this.known <= last; this.known++) {
+      const y = this.known;
+      const [from, to] = [y * (row + 1) + 1, y * row];
+      const filter = raw[from - 1]!;
+      if (filter === 0) {
+        raw.copy(bytes, to, from, from + row);
+        continue;
+      }
+      // Outside of the picture a neighbor counts as 0.
       for (let x = 0; x < row; x++) {
-        const at = y * row + x;
-        const left = x >= this.channels ? this.bytes[at - this.channels]! : 0;
-        const up = y ? this.bytes[at - row]! : 0;
-        const corner = y && x >= this.channels ? this.bytes[at - row - this.channels]! : 0;
-        const guess = [0, left, up, (left + up) >> 1, paeth(left, up, corner)][filter]!;
-        this.bytes[at] = raw[y * (row + 1) + 1 + x]! + guess;
+        const left = x >= step ? bytes[to + x - step]! : 0;
+        const up = y ? bytes[to + x - row]! : 0;
+        let guess = up;
+        if (filter === 1) guess = left;
+        else if (filter === 3) guess = (left + up) >> 1;
+        else if (filter === 4) guess = paeth(left, up, y && x >= step ? bytes[to + x - row - step]! : 0);
+        bytes[to + x] = raw[from + x]! + guess;
       }
     }
   }
 
-  /** The color at a point of the window. */
-  at(x: number, y: number): Color {
-    const [column, row] = [Math.floor(x * this.scale), Math.floor(y * this.scale)];
+  /** Where the color at a point of the window starts. */
+  private place(x: number, y: number) {
+    const column = Math.floor(x * this.scale);
+    const row = Math.floor(y * this.scale);
     if (column < 0 || row < 0 || column >= this.width || row >= this.height)
       throw new Error(`${x}, ${y} is not in the window`);
-    const at = (row * this.width + column) * this.channels;
+    if (row >= this.known) this.readTo(row);
+    return (row * this.width + column) * this.channels;
+  }
+
+  /** The color at a point of the window. */
+  at(x: number, y: number): Color {
+    const at = this.place(x, y);
     return [this.bytes[at]!, this.bytes[at + 1]!, this.bytes[at + 2]!];
   }
 
   /** Every color in a box of the window, with how many pixels have it, the most first. */
   colors([left, top, width, height]: readonly [number, number, number, number]): [Color, number][] {
-    const seen = new Map<string, [Color, number]>();
+    const seen = new Map<number, number>();
     const step = 1 / this.scale;
     for (let y = top; y < top + height; y += step)
       for (let x = left; x < left + width; x += step) {
-        const color = this.at(x, y);
-        const known = seen.get(color.join());
-        if (known) known[1]++;
-        else seen.set(color.join(), [color, 1]);
+        const at = this.place(x, y);
+        const color = (this.bytes[at]! << 16) | (this.bytes[at + 1]! << 8) | this.bytes[at + 2]!;
+        seen.set(color, (seen.get(color) ?? 0) + 1);
       }
-    return [...seen.values()].sort((a, b) => b[1] - a[1]);
+    return [...seen]
+      .map(([color, count]): [Color, number] => [[color >> 16, (color >> 8) & 255, color & 255], count])
+      .sort((a, b) => b[1] - a[1]);
   }
 
   /** The contrast of what is written in a box with its ground: the color most of it has, and the one farthest from it. */
@@ -88,6 +112,8 @@ export class Picture {
 
 function paeth(left: number, up: number, corner: number) {
   const guess = left + up - corner;
-  const [a, b, c] = [Math.abs(guess - left), Math.abs(guess - up), Math.abs(guess - corner)];
+  const a = Math.abs(guess - left);
+  const b = Math.abs(guess - up);
+  const c = Math.abs(guess - corner);
   return a <= b && a <= c ? left : b <= c ? up : corner;
 }
