@@ -443,7 +443,13 @@ export class Locator extends Queries {
     let before = "";
     for (let turn = 0; ; turn++) {
       const node = await this.ready({ timeout: Math.max(0, until - Date.now()) }, (node) =>
-        !node.visible ? "it is not visible" : options.force || !node.disabled ? null : "it is disabled",
+        // A closed select's choice is not drawn, so there is nothing to press until the list is open. A plain text is
+        // not disabled with what it stands in, only an element with a role is, as Playwright has it.
+        !node.visible || node.choice !== undefined
+          ? "it is not visible"
+          : options.force || !node.disabled || !node.role
+            ? null
+            : "it is disabled",
       );
       const shows = node.visibleBox;
       const box = String(node.raw.box);

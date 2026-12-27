@@ -62,7 +62,7 @@ export class Node {
   ) {}
 
   /** A choice of a closed select, which is not drawn: the select tells its name, as a page's has its options. */
-  private get choice(): string | undefined {
+  get choice(): string | undefined {
     const { data, role } = this.raw;
     return role === undefined && data?.tag === "option" ? (data.label ?? "") : undefined;
   }
