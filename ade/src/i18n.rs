@@ -202,6 +202,31 @@ fn clock(time: jiff::civil::Time, seconds: bool, format: TimestampFormat, tag: &
     }
 }
 
+/// A day in figures, as the chosen language writes it.
+pub fn day(date: jiff::civil::Date, cx: &App) -> String {
+    let tag = cx.try_global::<Language>().map_or(DEFAULT.to_string(), |language| language.formats.clone());
+    figures(date, &tag)
+}
+
+fn figures(date: jiff::civil::Date, tag: &str) -> String {
+    let (year, month, day) = (date.year(), date.month(), date.day());
+    match tag {
+        "en-US" | "en" => format!("{month}/{day}/{year}"),
+        "en-CA" => format!("{year}-{month:02}-{day:02}"),
+        _ => match tag.split('-').next().unwrap_or_default() {
+            "en" | "fr" | "pt" => format!("{day:02}/{month:02}/{year}"),
+            "es" => format!("{day}/{month}/{year}"),
+            "de" => format!("{day}.{month}.{year}"),
+            "pl" => format!("{day}.{month:02}.{year}"),
+            "ru" => format!("{day:02}.{month:02}.{year}"),
+            "sv" => format!("{year}-{month:02}-{day:02}"),
+            "ko" => format!("{year}. {month}. {day}."),
+            "ja" | "zh" => format!("{year}/{month}/{day}"),
+            _ => format!("{month}/{day}/{year}"),
+        },
+    }
+}
+
 /// Speaks the message catalog's language to the host's own texts, such as the application menu.
 pub fn tell_host(cx: &App) {
     let app = crate::host::app(cx);
@@ -219,6 +244,12 @@ mod tests {
     use jiff::civil::time;
 
     use super::*;
+
+    #[test]
+    fn a_day_reads_as_the_language_writes_it() {
+        let of = |tag| figures(jiff::civil::date(2026, 3, 7), tag);
+        assert_eq!([of("en-US"), of("en-GB"), of("pl"), of("de-DE"), of("ja")], ["3/7/2026", "07/03/2026", "7.03.2026", "7.3.2026", "2026/3/7"]);
+    }
 
     #[test]
     fn a_device_choice_wins_over_the_settings_and_the_system_is_asked_only_when_chosen() {

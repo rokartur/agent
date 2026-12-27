@@ -70,7 +70,7 @@ fn tables(data: &[u8]) -> Option<Tables> {
 /// WOFF2 keeps its outlines in a form of its own, which macOS reads.
 #[cfg(target_os = "macos")]
 fn unpacked(data: &[u8]) -> Option<Tables> {
-    use objc2_core_foundation::{CFArray, CFData, CFRetained, CFString};
+    use objc2_core_foundation::{CFArray, CFData, CFRetained};
     use std::ffi::c_void;
     use std::ptr::NonNull;
 
@@ -84,7 +84,6 @@ fn unpacked(data: &[u8]) -> Option<Tables> {
     unsafe extern "C" {
         fn CFRelease(object: NonNull<c_void>);
     }
-    let _ = std::marker::PhantomData::<CFString>;
     // SAFETY: each function gets what its signature in CTFont.h and CTFontManager.h names, and what the ones named
     // Create or Copy give is released once. The array holds numbers in the place of its pointers.
     unsafe {
@@ -284,12 +283,12 @@ mod tests {
         let mut file = b"wOFF\0\x01\0\0\0\0\0\0".to_vec();
         file.extend((old.len() as u16).to_be_bytes());
         file.resize(44, 0);
-        let mut body = Vec::new();
+        let mut body: Vec<u8> = Vec::new();
         for (tag, table) in &old {
             let mut packed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
             packed.write_all(table).unwrap();
             let packed = packed.finish().unwrap();
-            let packed = if packed.len() < table.len() { &packed } else { table };
+            let packed = if packed.len() < table.len() { &packed[..] } else { &table[..] };
             file.extend(tag);
             for value in [44 + 20 * old.len() + body.len(), packed.len(), table.len(), 0] {
                 file.extend((value as u32).to_be_bytes());

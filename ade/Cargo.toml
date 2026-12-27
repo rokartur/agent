@@ -46,7 +46,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 markdown = "1"
 quick-xml = "0.41"
 ring = "0.17"
-rusqlite = { version = "0.44", default-features = false, features = ["bundled", "serialize"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "hooks", "serialize"] }
 url = "2"
 # Diagrams of Mermaid files, parsed and laid out here; Zed draws its own with it. The default features leave out ELK (EPL).
 merman = "0.14"

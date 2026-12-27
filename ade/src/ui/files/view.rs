@@ -1,7 +1,11 @@
 //! What the previews share: their notes, the small buttons of a toolbar, the find field (`find-bar.tsx`) and reading a
 //! file for one.
 
+use std::future::Future as _;
+use std::pin::Pin;
 use std::rc::Rc;
+use std::task::Poll;
+use std::time::Duration;
 
 use ade_host::file_preview::{PreviewStat, preview_read};
 use gpui_kit::component::input as kit;
@@ -15,20 +19,31 @@ use crate::ui::icons::icon;
 use crate::ui::kit::input::InputState;
 use crate::ui::kit::selectable::Texts;
 use crate::ui::kit::{focus_ring, focus_visible, tooltip};
+use crate::ui::nav::OpenFile;
 
 /// The most one read asks for.
 const READ: u64 = 16 << 20;
+
+/// Shows another file of the workspace: what a link in a preview leads to.
+pub type OpenPath = Rc<dyn Fn(OpenFile, &mut Window, &mut App)>;
 
 /// A file as its preview gets it.
 #[derive(Clone)]
 pub struct Source {
     pub session: String,
     pub stat: Rc<PreviewStat>,
+    pub open: OpenPath,
     /// The surface of the preview, which takes the keyboard when the file opens.
     pub focus: FocusHandle,
 }
 
 impl Source {
+    /// The folder of the session, as the host names it.
+    pub fn folder(&self) -> String {
+        let absolute = self.stat.absolute.replace('\\', "/");
+        absolute.strip_suffix(self.path()).unwrap_or(&absolute).to_string()
+    }
+
     pub fn path(&self) -> &str {
         &self.stat.path
     }
@@ -128,6 +143,29 @@ pub fn load<V: 'static, T: Send + 'static>(
         };
         let _ = this.update(cx, |view, cx| {
             place(view, made.map_or_else(|error| Load::Failed(error.into()), Load::Ready), cx);
+            cx.notify();
+        });
+    })
+}
+
+/// Runs `work` off the main thread and puts its answer where `place` says; None once `limit` is over, when nobody waits
+/// for it any more.
+pub fn limited<V: 'static, T: Send + 'static>(
+    limit: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+    place: impl FnOnce(&mut V, Option<T>, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> Task<()> {
+    let mut working = cx.background_spawn(async move { work() });
+    let mut over = cx.background_executor().timer(limit);
+    cx.spawn(async move |this, cx| {
+        let done = std::future::poll_fn(|context| match Pin::new(&mut working).poll(context) {
+            Poll::Ready(done) => Poll::Ready(Some(done)),
+            Poll::Pending => Pin::new(&mut over).poll(context).map(|()| None),
+        });
+        let done = done.await;
+        let _ = this.update(cx, |view, cx| {
+            place(view, done, cx);
             cx.notify();
         });
     })
@@ -279,7 +317,7 @@ impl Find {
     /// mod+F in a preview opens the field: for the capture of its keys.
     pub fn key(this: &Entity<Find>, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
         let keys = &event.keystroke;
-        if keys.key == "f" && keys.modifiers.secondary() && !keys.modifiers.alt && !keys.modifiers.shift {
+        if keys.key == "f" && keys.modifiers.secondary(cx) && !keys.modifiers.alt && !keys.modifiers.shift {
             cx.stop_propagation();
             window.prevent_default();
             this.update(cx, |find, cx| find.show(window, cx));
@@ -320,7 +358,7 @@ impl Render for Find {
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 match event.keystroke.key.as_str() {
                     "escape" => this.close(window, cx),
-                    "enter" if !event.keystroke.modifiers.secondary() => this.step(!event.keystroke.modifiers.shift, cx),
+                    "enter" if !event.keystroke.modifiers.secondary(cx) => this.step(!event.keystroke.modifiers.shift, cx),
                     _ => return,
                 }
                 cx.stop_propagation();

@@ -158,14 +158,6 @@ impl Element for Rows {
     }
 }
 
-impl IntoElement for Rows {
-    type Element = Rows;
-
-    fn into_element(self) -> Rows {
-        self
-    }
-}
-
 /// The text of those of `range` between the ends of a selection. `top` is where the row `first` stands.
 fn between(own: &Unseen, ends: Ends, range: Range<usize>, left: Pixels, top: Pixels, first: usize, row: Pixels) -> String {
     let at = |end: Point<Pixels>| (first as f64 + f64::from((end.y - top) / row)).floor();
@@ -250,14 +242,6 @@ impl Element for Words {
             }
         }
         self.drawn.paint(None, None, bounds, &mut (), &mut (), window, cx);
-    }
-}
-
-impl IntoElement for Words {
-    type Element = Words;
-
-    fn into_element(self) -> Words {
-        self
     }
 }
 

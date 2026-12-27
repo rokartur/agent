@@ -2,6 +2,7 @@
 //! `annotate*.ts*`).
 
 mod annotate;
+mod archive;
 mod binary;
 pub mod comments;
 mod crypto;
@@ -13,19 +14,20 @@ pub mod editors;
 mod explorer;
 mod find;
 mod font;
-pub mod image;
 mod hex;
+pub mod image;
 mod kind;
 mod lines;
 pub mod link;
 mod markdown;
 mod notebook;
-mod outside;
-mod review;
 mod office;
+mod outside;
 mod package;
+mod password;
 mod pdf;
 pub mod ports;
+pub mod review;
 mod rows;
 mod text;
 mod view;
