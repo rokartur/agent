@@ -10,6 +10,8 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
   own takes the exact ones from `Window::exact_bounds` (`src/util.rs`, `src/window.rs`, `src/element.rs`,
   `src/fast/taffy.rs`, `text.rs`, `retained.rs`, `splice.rs`, `src/elements/list.rs`, `uniform_list.rs`,
   `container_query.rs`);
+- how far a scroll container scrolls comes from exact sizes, so one that fits does not scroll by a pixel
+  (`src/elements/div.rs`), and a line under text ends on the nearest device pixel (`src/window.rs`);
 - `ListState::set_item_heights` says how high each row of a list will about be before it is drawn, and a jump past the
   end over such rows is laid out back from the end (`src/elements/list.rs`, `src/fast/list_height_hint.rs`); `bounds_for_item` counts the padding above;
 - weight 500 of a macOS font is its medium face, not the regular one and 500 and 600 of the

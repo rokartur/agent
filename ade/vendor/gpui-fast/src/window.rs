@@ -4037,8 +4037,14 @@ impl Window {
         };
         Bounds {
             origin: origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor))),
-            size: size(self.snap_stroke(width), height),
+            size: size(self.snap_line_width(width), height),
         }
+    }
+
+    /// Agent's change: a line under or through text ends on the nearest device pixel; only its thickness goes down to a
+    /// whole one, as a border's (`snap_stroke`).
+    fn snap_line_width(&self, width: Pixels) -> ScaledPixels {
+        ScaledPixels(if width > px(0.) { round_to_device_pixel(width.0, self.scale_factor()).max(1.) } else { 0. })
     }
 
     /// Paints an underline excluding absolute device-space horizontal spans.
@@ -5846,7 +5852,7 @@ impl Window {
         let height = style.thickness;
         let bounds = Bounds {
             origin: origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor))),
-            size: size(self.snap_stroke(width), self.snap_stroke(height)),
+            size: size(self.snap_line_width(width), self.snap_stroke(height)),
         };
         let opacity = self.element_opacity();
 
@@ -11390,15 +11396,21 @@ mod tests {
             let snap = |quarters: i32| {
                 let scaled = quarters * numerator;
                 let divisor = 4 * denominator;
-                let rounded =
-                    scaled.abs() / divisor + i32::from(2 * (scaled.abs() % divisor) > divisor);
-                ScaledPixels((scaled.signum() * rounded) as f32)
+                // Agent's change: a half goes up, and a stroke's thickness down.
+                ScaledPixels((2 * scaled + divisor).div_euclid(2 * divisor) as f32)
             };
-            let stroke = |quarters| {
+            let line = |quarters| {
                 if quarters == 0 {
                     ScaledPixels(0.)
                 } else {
                     snap(quarters).max(ScaledPixels(1.))
+                }
+            };
+            let stroke = |quarters: i32| {
+                if quarters == 0 {
+                    ScaledPixels(0.)
+                } else {
+                    ScaledPixels((quarters * numerator / (4 * denominator)).max(1) as f32)
                 }
             };
 
@@ -11414,7 +11426,7 @@ mod tests {
                             let bounds = Bounds::new(
                                 point(snap(origin), snap(-origin)),
                                 size(
-                                    stroke(width),
+                                    line(width),
                                     if wavy {
                                         ScaledPixels(thickness as f32 / 4. * window.scale_factor())
                                             * 3.

@@ -2139,6 +2139,10 @@ impl Element for Div {
             0
         });
 
+        // Agent's change: the exact sizes of the element and of what it holds, for how far it scrolls.
+        let exact_size = window.exact_bounds(bounds).size;
+        let mut exact_min = point(Pixels::MAX, Pixels::MAX);
+        let mut exact_max = Point::default();
         let mut child_min = point(Pixels::MAX, Pixels::MAX);
         let mut child_max = Point::default();
         if let Some(handle) = self.interactivity.scroll_anchor.as_ref() {
@@ -2156,6 +2160,8 @@ impl Element for Div {
                 let child_bounds = window.layout_bounds(*child_layout_id);
                 child_min = child_min.min(&child_bounds.origin);
                 child_max = child_max.max(&child_bounds.bottom_right());
+                exact_min = exact_min.min(&window.exact_bounds.origin);
+                exact_max = exact_max.max(&window.exact_bounds.bottom_right());
                 children.push(child_bounds);
             }
             scroll_handle.0.borrow_mut().child_bounds = ChildBounds::Explicit(children);
@@ -2165,6 +2171,8 @@ impl Element for Div {
                 let child_bounds = window.layout_bounds(*child_layout_id);
                 child_min = child_min.min(&child_bounds.origin);
                 child_max = child_max.max(&child_bounds.bottom_right());
+                exact_min = exact_min.min(&window.exact_bounds.origin);
+                exact_max = exact_max.max(&window.exact_bounds.bottom_right());
 
                 if has_prepaint_listener {
                     children_bounds.push(child_bounds);
@@ -2172,6 +2180,9 @@ impl Element for Div {
             }
             (child_max - child_min).into()
         };
+        if !request_layout.child_layout_ids.is_empty() {
+            self.interactivity.exact_sizes = Some((exact_size, (exact_max - exact_min).into()));
+        }
 
         self.interactivity.prepaint(
             global_id,
@@ -2309,6 +2320,8 @@ pub struct Interactivity {
     pub hovered: Option<bool>,
     pub(crate) tooltip_id: Option<TooltipId>,
     pub(crate) content_size: Size<Pixels>,
+    /// Agent's change: the element's own size and its content's, not snapped to device pixels as `content_size` is.
+    pub(crate) exact_sizes: Option<(Size<Pixels>, Size<Pixels>)>,
     pub(crate) key_context: Option<KeyContext>,
     pub(crate) focusable: bool,
     pub(crate) tracked_focus_handle: Option<FocusHandle>,
@@ -2650,11 +2663,6 @@ impl Interactivity {
         window: &mut Window,
         _cx: &mut App,
     ) -> Point<Pixels> {
-        fn round_to_two_decimals(pixels: Pixels) -> Pixels {
-            const ROUNDING_FACTOR: f32 = 100.0;
-            (pixels * ROUNDING_FACTOR).round() / ROUNDING_FACTOR
-        }
-
         if let Some(scroll_offset) = self.scroll_offset.as_ref() {
             let mut scroll_to_bottom = false;
             if let Some(scroll_handle) = self.tracked_scroll_handle.as_ref() {
@@ -2675,24 +2683,18 @@ impl Interactivity {
                 .map(|handle| handle.0.borrow_mut());
 
             let rem_size = window.rem_size();
-            // Taffy lays the box out with the padding snapped to the device pixel
-            // grid (`to_taffy`); recomputed unsnapped, e.g. py_1 at a fractional
-            // rem size, it exceeds `bounds` and leaves the box scrollable by the
-            // sub-pixel difference.
+            // Agent's change: how far it scrolls comes from the exact sizes, rounded once at the end: from snapped
+            // ones a box that fits is scrollable by a device pixel. The padding is cut as layout cuts it.
+            let (own_size, content_size) =
+                self.exact_sizes.unwrap_or((bounds.size, self.content_size));
+            let scale_factor = window.scale_factor();
             let padding = style
                 .padding
-                .to_pixels(bounds.size.into(), rem_size)
-                .map(|edge| window.pixel_snap(*edge));
+                .to_pixels(own_size.into(), rem_size)
+                .map(|edge| px(crate::util::layout_unit(edge.0, scale_factor) / scale_factor));
             let padding_size = size(padding.left + padding.right, padding.top + padding.bottom);
-            // The floating point values produced by Taffy and ours often vary
-            // slightly after ~5 decimal places. This can lead to cases where after
-            // subtracting these, the container becomes scrollable for less than
-            // 0.00000x pixels. As we generally don't benefit from a precision that
-            // high for the maximum scroll, we round the scroll max to 2 decimal
-            // places here.
-            let padded_content_size = self.content_size + padding_size;
-            let scroll_max = Point::from(padded_content_size - bounds.size)
-                .map(round_to_two_decimals)
+            let scroll_max = Point::from(content_size + padding_size - own_size)
+                .map(|overflow| window.pixel_snap(overflow))
                 .max(&Default::default());
             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
             // were removed or the bounds became larger).
@@ -3610,8 +3612,6 @@ impl Interactivity {
             let allow_concurrent_scroll = style.allow_concurrent_scroll;
             let restrict_scroll_to_axis = style.restrict_scroll_to_axis;
             let line_height = window.line_height();
-            let fast_scroll_max =
-                crate::fast::layers::wheel::scroll_max(self, hitbox.bounds, style, window);
             let hitbox = hitbox.clone();
             let current_view = window.current_view();
             let subtrees = crate::fast::retained::enclosing_retained_subtrees(window);
@@ -3672,7 +3672,7 @@ impl Interactivity {
                     if !crate::fast::layers::wheel::moves(
                         old_scroll_offset,
                         point(delta_x, delta_y),
-                        fast_scroll_max,
+                        scroll_max,
                     ) {
                         return;
                     }
@@ -3681,7 +3681,7 @@ impl Interactivity {
                             *scroll_offset,
                             event.delta,
                             point(delta_x, delta_y),
-                            fast_scroll_max,
+                            scroll_max,
                         );
                     } else {
                         // A stationary axis may have a programmatic offset for the next layout.
@@ -6332,8 +6332,8 @@ mod tests {
                 _window: &mut Window,
                 _cx: &mut Context<Self>,
             ) -> impl IntoElement {
-                // 4.25px of padding snaps to 4px in layout, so a 42px child
-                // fits the 50px box exactly.
+                // Agent's change: layout keeps the 4.25px of padding, so the child
+                // that fits the 50px box exactly is 41.5px high.
                 div().size_full().child(
                     div()
                         .id("container")
@@ -6342,7 +6342,7 @@ mod tests {
                         .py(px(4.25))
                         .overflow_y_scroll()
                         .track_scroll(&self.scroll_handle)
-                        .child(div().w_full().h(px(42.))),
+                        .child(div().w_full().h(px(41.5))),
                 )
             }
         }

@@ -1097,7 +1097,8 @@ mod tests {
                     format!("a{cluster}zzzz"),
                     cluster_width + 3.,
                     TruncateFrom::End,
-                    format!("a{cluster}…"),
+                    // Agent's change: what fits exactly stays.
+                    format!("a{cluster}z…"),
                 ),
                 (
                     format!("zzzz{cluster}a"),
@@ -1128,7 +1129,9 @@ mod tests {
                 let runs = generate_test_runs(&[cluster.len()]);
                 let (result, result_runs) =
                     wrapper.truncate_line(cluster.into(), px(1.), "…", &runs, direction);
-                assert_eq!(result.as_ref(), "…", "{cluster:?}, {direction:?}");
+                // Agent's change: the first character stays beside an ellipsis at the end.
+                let kept = if matches!(direction, TruncateFrom::End) { cluster } else { "" };
+                assert_eq!(result.as_ref(), format!("{kept}…"), "{cluster:?}, {direction:?}");
                 assert_eq!(
                     result_runs.iter().map(|run| run.len).sum::<usize>(),
                     result.len(),
