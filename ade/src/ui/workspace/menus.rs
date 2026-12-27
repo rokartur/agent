@@ -181,9 +181,8 @@ impl Workspace {
                         items = items.item(item);
                         continue;
                     }
-                    // The web has a second control on this row for the profiles.
                     let this = this.clone();
-                    items = items.submenu(item, move |items, _, cx| {
+                    items = items.beside(item, Item::new(tr("Open browser in a profile", cx)), move |items, _, cx| {
                         items.items(browser::profiles(cx).into_iter().map(|(id, name)| {
                             let this = this.clone();
                             Item::new(name).on_select(move |_, cx| {

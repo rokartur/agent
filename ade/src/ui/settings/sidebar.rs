@@ -4,20 +4,16 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, Window, div, px};
 use jiff::Zoned;
 
 use super::layout::{Row, described, ruled, glyph_button, native_select, number_field, text_button, text_field};
-use crate::look::{look, radius, text};
-use crate::ui::icons::icon;
-use crate::ui::kit::dropdown_menu::dropdown_menu;
+use crate::look::look;
 use crate::ui::kit::markdown::prose;
-use crate::ui::kit::menu::{Item, Trigger};
 use crate::ui::kit::select::Choice;
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::tooltip::Tooltip;
-use crate::ui::kit::{focus_ring, focus_visible};
-use crate::ui::sidebar::prefs::{self, Entry, Prefs, key};
+use crate::ui::sidebar::prefs::{self, Prefs, key};
 use crate::ui::sidebar::snooze::{self, Day, Preset};
 
 /// The preferences the settings edit, as "Restore device defaults" names them, and whether two documents agree on one.
@@ -65,64 +61,6 @@ fn switch(title: &'static str, description: &'static str, on: bool, change: impl
 
 fn flag(key: &'static str, title: &'static str, description: &'static str, on: bool) -> AnyElement {
     switch(title, description, on, move |on, cx| prefs::set(key, on, cx))
-}
-
-/// "2 of 3 on" and the menu that turns the footer's links on and off.
-pub(super) fn navigation_entries(window: &mut Window, cx: &mut App) -> AnyElement {
-    let prefs = prefs::prefs(cx);
-    let summary: SharedString = prefs.navigation_summary().into();
-    let reset = (!prefs.hidden_navigation.is_empty()).then(|| {
-        let button = glyph_button("show all", "undo-2", 14., "Show all navigation entries", window, cx).on_click(|_, _, cx| prefs::set(key::HIDDEN_NAVIGATION, Vec::<Entry>::new(), cx));
-        Tooltip::text("Show all navigation entries").on(button)
-    });
-    let menu = dropdown_menu("navigation entries").trigger(move |trigger| Bordered { label: summary, trigger }).content(move |items, _, cx| {
-        let hidden = prefs::prefs(cx).hidden_navigation;
-        items.items(prefs::ENTRIES.map(|entry| {
-            let (shown, hidden) = (!hidden.contains(&entry), hidden.clone());
-            Item::new(entry.label()).checked(shown).stays_open().on_select(move |_, cx| {
-                let mut next = hidden.clone();
-                next.retain(|each| *each != entry);
-                if shown {
-                    next.push(entry);
-                }
-                prefs::set(key::HIDDEN_NAVIGATION, next, cx);
-            })
-        }))
-    });
-    div().flex().items_center().gap(px(8.)).children(reset).child(menu).into_any_element()
-}
-
-/// The bordered button of a menu in a row: its words and a chevron.
-#[derive(IntoElement)]
-struct Bordered {
-    label: SharedString,
-    trigger: Trigger,
-}
-
-impl RenderOnce for Bordered {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let look = look(cx);
-        let (border, over, strong) = (look.border, look.surface_muted, look.foreground);
-        let ring = focus_visible(&self.trigger.focus, window).then(|| focus_ring(radius::LG, 1., 1., cx));
-        let button = gpui_kit::base::Button::new("menu").track_focus(&self.trigger.focus).accessibility_label(format!("Navigation entries: {}", self.label));
-        text(button, 400, 14., 20.)
-            .relative()
-            .h(px(32.))
-            .min_w(px(160.))
-            .justify_between()
-            .gap(px(8.))
-            .px(px(10.))
-            .rounded(radius::LG)
-            .border_1()
-            .border_color(border)
-            .text_color(strong)
-            .cursor_pointer()
-            .aria_expanded(self.trigger.open)
-            .hover(move |style| style.bg(over))
-            .child(self.label)
-            .child(icon("chevron-down", 14.))
-            .children(ring)
-    }
 }
 
 /// The rows of the sidebar's own settings one under the other: besides the group's hairline over each but the first they
