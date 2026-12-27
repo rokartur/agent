@@ -13,7 +13,7 @@ const answers: Record<string, unknown> = {
   bots_shared: [],
   bots_options: [],
   bots_import_local: "",
-  bots_import_prompt: "",
+  bots_import_prompt: "Export this conversation.",
   agents_on_path: [],
   projects_list: [],
   automations_view: { tasks: [], revision: 1 },
