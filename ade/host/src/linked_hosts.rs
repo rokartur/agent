@@ -40,10 +40,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::shell::{AppHandle, State};
 use ade_core::store::{SessionMeta, Store};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use crate::shell::{AppHandle, State};
 
 pub use access::{Access, AccessOption};
 pub use address::normalize as normalize_address;
@@ -51,8 +51,8 @@ pub use batch::{BatchReport, Outcome, Report};
 pub use health::Status;
 pub use hosts::{Hosts, InboundView, InvitationTicket, InvitationView, LinkResult, LinkView, LinkedHostsView, RouteView, SessionEvent, Sharing};
 pub use model::Pr;
-pub use peer::{Forgotten, Linked, There};
 pub(crate) use peer::said;
+pub use peer::{Forgotten, Linked, There};
 pub use place::{Considered, Placement};
 pub use requests::{Answer, RequestState, RequestView};
 pub use settings::{Change, Edit, HostProject, HostSettings};

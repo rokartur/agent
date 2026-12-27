@@ -65,11 +65,7 @@ fn open(purpose: Purpose, asked: PairReview, ticket: Option<PairingTicket>, clos
     let content = move |dialog: &Handle, _: &mut Window, cx: &mut App| {
         let made = inside.read(cx).ticket.is_some();
         let header = Header::new(dialog).title(purpose.title(made));
-        let header = if made {
-            header
-        } else {
-            header.description("Generate a one-time link that another device can use to pair with this computer as an authorized client.")
-        };
+        let header = if made { header } else { header.description("Generate a one-time link that another device can use to pair with this computer as an authorized client.") };
         div().child(header).child(body().child(inside.clone()))
     };
     let dialog = wide(Dialog::new(content), 32., window).names(move |cx| purpose.title(named.read(cx).ticket.is_some()).into()).on_ask(move |_, _, cx| !busy.read(cx).busy).on_close(closed);
@@ -132,7 +128,21 @@ impl Pairing {
             }),
         ];
         let listed = ticket.is_some();
-        Pairing { dialog: None, purpose, access, label, scopes: asked.scopes, address: asked.address, confirmed: false, ticket, listed, copied: None, busy: false, error: SharedString::default(), _hears: hears }
+        Pairing {
+            dialog: None,
+            purpose,
+            access,
+            label,
+            scopes: asked.scopes,
+            address: asked.address,
+            confirmed: false,
+            ticket,
+            listed,
+            copied: None,
+            busy: false,
+            error: SharedString::default(),
+            _hears: hears,
+        }
     }
 
     fn waits(&self, cx: &App) -> bool {
@@ -233,17 +243,15 @@ impl Pairing {
         let scopes = view.scopes.iter().map(|option| {
             let (this, scope) = (cx.weak_entity(), option.scope);
             let about = if option.required { format!("{} Every client has it.", option.description) } else { option.description.clone() };
-            Checkbox::new(scope.name(), option.required || self.scopes.contains(&scope))
-                .label(option.title.clone())
-                .description(about)
-                .disabled(option.required || self.busy)
-                .on_change(move |checked, _, cx| {
+            Checkbox::new(scope.name(), option.required || self.scopes.contains(&scope)).label(option.title.clone()).description(about).disabled(option.required || self.busy).on_change(
+                move |checked, _, cx| {
                     let _ = this.update(cx, |this, cx| {
                         let options = this.access.data(cx).map(|view| view.scopes.clone()).unwrap_or_default();
                         let scopes = toggle_scope(&this.scopes, scope, checked, &options);
                         this.asks(|this| this.scopes = scopes, cx);
                     });
-                })
+                },
+            )
         });
         let fixed = "Permissions are fixed when the device pairs. To change them later, revoke the device and pair it again.";
         div().flex().flex_col().gap(px(8.)).child(top).children(scopes.collect::<Vec<_>>()).child(sm().text_color(secondary).child(paragraph(fixed)))
@@ -392,10 +400,7 @@ impl Render for Pairing {
         let reviewed = (self.purpose == Purpose::Review)
             .then(|| self.sure("reviewed", "I requested this pairing and reviewed its permissions", "A local command requested this link. Cancel if you did not run it.", self.busy, cx));
         let cancel = Button::new("cancel").variant(Variant::Ghost).label("Cancel").disabled(self.busy).on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
-        let create = Button::new("create")
-            .label(if self.busy { "Creating…" } else { "Create link" })
-            .disabled(!self.can_create(&view))
-            .on_click(cx.listener(|this, _, _, cx| this.create(cx)));
+        let create = Button::new("create").label(if self.busy { "Creating…" } else { "Create link" }).disabled(!self.can_create(&view)).on_click(cx.listener(|this, _, _, cx| this.create(cx)));
         let reach = self.reach(&view, window, cx);
         form()
             .child(Input::new(&self.label, "Client label (optional)").labelled().disabled(self.busy))

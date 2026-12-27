@@ -7,8 +7,8 @@ use gpui_kit::base::SelectableText;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Bounds, Div, ElementId, FocusHandle, HighlightStyle, Hsla, InteractiveText, PathBuilder, Pixels, Role, SharedString, Stateful, StyledText, TextRun, Transformation,
-    UnderlineStyle, Window, canvas, div, percentage, point, px,
+    Animation, AnimationExt as _, AnyElement, App, Bounds, Div, ElementId, FocusHandle, HighlightStyle, Hsla, InteractiveText, PathBuilder, Pixels, Role, SharedString, Stateful, StyledText, TextRun,
+    Transformation, UnderlineStyle, Window, canvas, div, percentage, point, px,
 };
 
 pub use super::paragraph::{paragraph, span};
@@ -212,23 +212,14 @@ pub fn details<E: IntoElement>(id: &'static str, summary: Div, inside: impl FnOn
     let state = window.use_keyed_state(id, cx, |_, cx| (false, cx.focus_handle()));
     let (open, focus) = state.read(cx).clone();
     let ring = focus_visible(&focus, window).then(|| focus_ring(px(0.), 0., 0., cx));
-    let summary = summary
-        .id(id)
-        .role(Role::Button)
-        .aria_expanded(open)
-        .track_focus(&focus)
-        .tab_index(0)
-        .relative()
-        .pl(px(FOLD))
-        .cursor_pointer()
-        .child(triangle(open))
-        .children(ring)
-        .on_click(move |_, _, cx| {
+    let summary = summary.id(id).role(Role::Button).aria_expanded(open).track_focus(&focus).tab_index(0).relative().pl(px(FOLD)).cursor_pointer().child(triangle(open)).children(ring).on_click(
+        move |_, _, cx| {
             state.update(cx, |state, cx| {
                 state.0 = !state.0;
                 cx.notify();
             });
-        });
+        },
+    );
     let inside = open.then(|| inside(window, cx));
     div().child(summary).children(inside)
 }
