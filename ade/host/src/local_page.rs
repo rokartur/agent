@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use crate::shell::{State, Url, Window};
 
-pub use app_document::McpAppCsp;
+pub use app_document::{McpAppCsp, content_policy};
 use server::{Content, Route, Server};
 
 /// T3 Code's limit on an app's document.

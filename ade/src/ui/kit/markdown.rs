@@ -633,7 +633,7 @@ impl Draw {
 }
 
 /// An image on the web, or one written into the text itself.
-fn image_source(src: &str) -> Option<ImageSource> {
+pub fn image_source(src: &str) -> Option<ImageSource> {
     if src.starts_with("http://") || src.starts_with("https://") {
         return Some(ImageSource::from(SharedString::from(src.to_owned())));
     }

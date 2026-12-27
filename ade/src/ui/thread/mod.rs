@@ -7,6 +7,21 @@ use gpui_kit::{AnyElement, App, Empty, Window};
 
 use super::unbuilt::unbuilt;
 
+pub mod calls;
+mod controls;
+pub mod conversation;
+pub mod earlier;
+mod fences;
+pub mod links;
+pub mod mcp_app;
+pub mod mcp_app_host;
+pub mod mentions;
+mod prose;
+pub mod rows;
+pub mod shown;
+pub mod speech;
+pub mod times;
+
 unbuilt!(
     /// A session over its composer, in the chat or in a lane beside it.
     Thread(session: String, lane: bool)
