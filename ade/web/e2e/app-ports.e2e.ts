@@ -1,8 +1,10 @@
+import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import type { Page } from "@playwright/test";
 import { closeTarget, expect, newHome, pageTargets, test } from "./app";
 
-test("a busy port never receives CDP requests and the worker drives only its own window", async ({ launch }) => {
+test("a busy port never receives a request and the worker drives only its own window", async ({ launch }) => {
   let hits = 0;
   const other = createServer((_request, reply) => {
     hits++;
@@ -18,10 +20,8 @@ test("a busy port never receives CDP requests and the worker drives only its own
     await expect(closeTarget(port, "unknown")).rejects.toThrow("not owned");
     const app = await launch(newHome(), {}, { preferredPort: port });
     expect(app.port).not.toBe(port);
-    const cdp = await app.browser.newBrowserCDPSession();
-    const { processInfo } = await cdp.send("SystemInfo.getProcessInfo");
-    expect(processInfo.find((row) => row.type === "browser")?.id).toBe(app.process.pid);
-    await cdp.detach();
+    const listens = execFileSync("lsof", ["-nP", `-iTCP:${app.port}`, "-sTCP:LISTEN", "-t"], { encoding: "utf8" });
+    expect(Number(listens)).toBe(app.process.pid);
     expect(await pageTargets(app.port)).toHaveLength(1);
     expect(await app.quit()).toBe(0);
     await expect(pageTargets(app.port)).rejects.toThrow("not owned");
@@ -32,27 +32,27 @@ test("a busy port never receives CDP requests and the worker drives only its own
   }
 });
 
-test("two simultaneous launches requesting the same CEF port see independent main windows", async ({ launch }) => {
+test("two simultaneous launches requesting the same port see independent main windows", async ({ launch }) => {
   const preferredPort = Number(process.env.ADE_E2E_PORT ?? 9333) + 2;
   const [first, second] = await Promise.all([
     launch(newHome(), {}, { preferredPort }),
     launch(newHome(), {}, { preferredPort }),
   ]);
   expect(second.port).not.toBe(first.port);
-  const [a] = await pageTargets(first.port);
-  const [b] = await pageTargets(second.port);
-  expect(a?.id).toBeTruthy();
-  expect(b?.id).toBeTruthy();
-  expect(b!.id).not.toBe(a!.id);
-  await first.page.evaluate(() => document.documentElement.setAttribute("data-owner", "first"));
-  await second.page.evaluate(() => document.documentElement.setAttribute("data-owner", "second"));
-  await expect(first.page.locator("html")).toHaveAttribute("data-owner", "first");
+  expect(await pageTargets(first.port)).toHaveLength(1);
+  expect(await pageTargets(second.port)).toHaveLength(1);
+  // Each window answers for itself: what one keeps, the other does not have.
+  const owner = (page: Page) => page.evaluate(() => localStorage.getItem("owner"));
+  await first.page.evaluate(() => localStorage.setItem("owner", "first"));
+  expect(await owner(second.page)).toBeNull();
+  await second.page.evaluate(() => localStorage.setItem("owner", "second"));
+  expect(await owner(first.page)).toBe("first");
   expect(await first.quit()).toBe(0);
-  await expect(second.page.locator("html")).toHaveAttribute("data-owner", "second");
+  expect(await owner(second.page)).toBe("second");
   expect(await second.quit()).toBe(0);
 });
 
-test("reusing a CEF port for a new home cannot carry over the previous window's settings", async ({ launch }) => {
+test("reusing a port for a new home cannot carry over the previous window's settings", async ({ launch }) => {
   const first = await launch(newHome());
   const marker = "ade-e2e-isolated-home";
   await first.page.evaluate((key) => localStorage.setItem(key, "first home"), marker);
@@ -63,7 +63,7 @@ test("reusing a CEF port for a new home cannot carry over the previous window's 
   expect(await next.quit()).toBe(0);
 });
 
-test("a test home keeps its own preferences even if another window takes its old CEF port", async ({ launch }) => {
+test("a test home keeps its own preferences even if another window takes its old port", async ({ launch }) => {
   const home = newHome();
   const first = await launch(home);
   const marker = "ade-e2e-same-home";

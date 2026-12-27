@@ -1,11 +1,12 @@
 // Drawing on a picture of the draft before it is sent (plans/ade-t3-evidence/media.md, AN-01…AN-08): the strokes,
 // arrows and labels land where the pointer put them, the keys choose the tool wherever the dialog's focus is, and Done
 // puts the marked copy in the original's place. The pictures are one-colour PNGs made here; what is drawn is read back
-// from the canvas and from the copy the app stored, so nothing is judged by eye.
+// from the window and from the copy the app stored, so nothing is judged by eye.
 import { readFileSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
 import { expect, newHome, seedIndex, test } from "./app";
 import { addMenu, attached, png, pngSize, storedBlobs } from "./media-fixtures";
+import { painted, PNG } from "./native";
 
 const session = (home: string) => ({
   id: "annotate",
@@ -48,49 +49,53 @@ async function click(page: Page, picture: Locator, at: Spot) {
   await page.mouse.click(box.x + box.width * at[0], box.y + box.height * at[1]);
 }
 
+type Seen = readonly [number | undefined, number | undefined, number | undefined];
+/** Whether a pixel shows the paper and no mark: the engine's own rounding aside. */
+const same = (one: Seen, other: Seen) => one.every((part, index) => Math.abs(part! - other[index]!) <= 2);
+
+/** The picture as the window draws it. Every mark is over one color, the one at its right edge, where none is made. */
+async function shown(picture: Locator) {
+  const [box, color] = [(await picture.boundingBox())!, await painted(picture.page())];
+  const at = (x: number, y: number) => color(box.x + x, box.y + y);
+  return { box, at, paper: at(box.width * 0.98, box.height / 2) };
+}
+
 /**
  * The colour of the drawing alone at a point of the picture; transparent where nothing is drawn. The pointer lands on
  * whole pixels of the window, so the line may miss the point's own pixel by one: the most covered of its neighbours
  * counts.
  */
-const inkAt = (picture: Locator, at: Spot) =>
-  picture.evaluate((ink: HTMLCanvasElement, [x, y]) => {
-    const context = ink.getContext("2d")!;
-    const { data } = context.getImageData(Math.floor(ink.width * x) - 1, Math.floor(ink.height * y) - 1, 3, 3);
-    const pixels = Array.from({ length: 9 }, (_, index) => data.slice(index * 4, index * 4 + 4));
-    const [red, green, blue, alpha] = pixels.reduce((most, pixel) => (pixel[3]! > most[3]! ? pixel : most));
-    // A line's edge in a small picture may cover the pixel in part.
-    return [red!, green!, blue!, alpha! > 128 ? 255 : alpha!];
-  }, at);
+async function inkAt(picture: Locator, [x, y]: Spot) {
+  const { box, at, paper } = await shown(picture);
+  const [left, top] = [Math.floor(box.width * x) - 1, Math.floor(box.height * y) - 1];
+  const pixels = Array.from({ length: 9 }, (_, index) =>
+    at(left + (index % 3) + 0.5, top + Math.floor(index / 3) + 0.5),
+  );
+  const far = (pixel: Seen) => pixel.reduce<number>((sum, part, index) => sum + Math.abs(part! - paper[index]!), 0);
+  const most = pixels.reduce((most, pixel) => (far(pixel) > far(most) ? pixel : most));
+  if (same(most, paper)) return NOTHING;
+  return [RED, GREEN].find((ink) => same(most, [ink[0], ink[1], ink[2]])) ?? [...most, 255];
+}
 
 /** How many pixels of the drawing are painted between two heights of the picture. */
-const inkBetween = (picture: Locator, top: number, bottom: number) =>
-  picture.evaluate(
-    (ink: HTMLCanvasElement, [from, to]) => {
-      const first = Math.floor(ink.height * from);
-      const { data } = ink.getContext("2d")!.getImageData(0, first, ink.width, Math.floor(ink.height * to) - first);
-      let painted = 0;
-      for (let alpha = 3; alpha < data.length; alpha += 4) if (data[alpha]) painted++;
-      return painted;
-    },
-    [top, bottom] as const,
-  );
+async function inkBetween(picture: Locator, top: number, bottom: number) {
+  const { box, at, paper } = await shown(picture);
+  let marked = 0;
+  // The picture's corners are round: the window shows there.
+  for (
+    let y = Math.max(8, Math.floor(box.height * top));
+    y < Math.min(box.height - 8, Math.floor(box.height * bottom));
+    y++
+  )
+    for (let x = 0; x < box.width; x++) if (!same(at(x + 0.5, y + 0.5), paper)) marked++;
+  return marked;
+}
 
-/** The colours of a stored picture at `points`, decoded by the page the way the dialog decodes one. */
-const coloursOf = (page: Page, bytes: Buffer, points: Spot[]) =>
-  page.evaluate(
-    async ({ base64, points }) => {
-      const raw = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
-      const bitmap = await createImageBitmap(new Blob([raw], { type: "image/png" }));
-      const canvas = document.createElement("canvas");
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      const context = canvas.getContext("2d")!;
-      context.drawImage(bitmap, 0, 0);
-      return points.map(([x, y]) => Array.from(context.getImageData(x, y, 1, 1).data));
-    },
-    { base64: bytes.toString("base64"), points },
-  );
+/** The colours of a stored picture at `points`. */
+function coloursOf(bytes: Buffer, points: Spot[]) {
+  const { width, data } = PNG.sync.read(bytes) as { width: number; data: Buffer };
+  return points.map(([x, y]) => [...data.subarray((y * width + x) * 4, (y * width + x) * 4 + 4)]);
+}
 
 const storedPictures = (home: string) => storedBlobs(home, ".png").map((path) => readFileSync(path));
 
@@ -125,8 +130,8 @@ test("a picture of the draft is drawn on by pointer and keys, and Done attaches 
   // With one picture there is nothing to choose: the drawing opens on it, with the pen in red.
   await addMenu(page, "Annotate an image");
   await expect(picture).toBeVisible();
-  await expect(picture).toHaveJSProperty("width", 320);
-  await expect(picture).toHaveJSProperty("height", 200);
+  await expect(picture).toHaveAttribute("data-width", "320");
+  await expect(picture).toHaveAttribute("data-height", "200");
   await expect(tool("Draw")).toHaveAttribute("aria-pressed", "true");
   await expect(colour("Red")).toHaveAttribute("aria-pressed", "true");
   await expect(undo).toBeDisabled();
@@ -232,7 +237,7 @@ test("a picture of the draft is drawn on by pointer and keys, and Done attaches 
     .poll(() => marked().map((bytes) => (bytes.length > 24 ? pngSize(bytes) : null)))
     .toEqual([{ width: 320, height: 200 }]);
   expect(
-    await coloursOf(page, marked()[0], [
+    coloursOf(marked()[0]!, [
       [160, 100],
       [128, 50],
       [160, 170],
@@ -295,7 +300,7 @@ test("the picture to draw on is chosen among several, and leaving without a mark
 
   // Cancel drops what was drawn.
   await open("second.png");
-  await expect(pictureOf("second.png")).toHaveJSProperty("width", 80);
+  await expect(pictureOf("second.png")).toHaveAttribute("data-width", "80");
   await drag(page, pictureOf("second.png"), [0.2, 0.5], [0.8, 0.5]);
   await expect.poll(() => inkAt(pictureOf("second.png"), [0.5, 0.5])).toEqual(RED);
   await drawing("second.png").getByRole("button", { name: "Cancel", exact: true }).click();
@@ -304,7 +309,7 @@ test("the picture to draw on is chosen among several, and leaving without a mark
 
   // So does Escape.
   await open("first.png");
-  await expect(pictureOf("first.png")).toHaveJSProperty("width", 64);
+  await expect(pictureOf("first.png")).toHaveAttribute("data-width", "64");
   await drag(page, pictureOf("first.png"), [0.2, 0.5], [0.8, 0.5]);
   await expect.poll(() => inkAt(pictureOf("first.png"), [0.5, 0.5])).toEqual(RED);
   await page.keyboard.press("Escape");
