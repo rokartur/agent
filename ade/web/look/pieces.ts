@@ -9,12 +9,14 @@ import { PIECES, steps } from "./steps";
 const out = process.env.LOOK_OUT!;
 mkdirSync(out, { recursive: true });
 for (const name of PIECES) {
-  const { size = [640, 480], then = {} } = await steps(name);
+  const { size = [640, 480], then = {}, seed } = await steps(name);
   for (const theme of ["light", "dark"]) {
     const shot = (step: string) => `screenshot ${join(out, `piece-${name}-${theme}${step}.gpui.png`)}`;
     const lines = ["wait 500", `appearance ${theme}`, `move ${size[0] - 1} ${size[1] - 1}`, "wait 400", shot("")];
     for (const [step, { gpui }] of Object.entries(then)) lines.push(...gpui, "wait 300", shot(`-${step}`));
-    const env = { ...sandboxEnv(newHome(), {}), GPUI_KIT_DRIVER: "stdin", GPUI_KIT_DRIVER_SIZE: size.join("x"), ADE_REDUCED_MOTION: "1", ADE_PIECE: name };
+    const home = newHome();
+    seed?.(home);
+    const env = { ...sandboxEnv(home, {}), GPUI_KIT_DRIVER: "stdin", GPUI_KIT_DRIVER_SIZE: size.join("x"), ADE_REDUCED_MOTION: "1", ADE_PIECE: name };
     const app = spawn(process.env.ADE_GPUI!, ["--harness"], { env, stdio: ["pipe", "inherit", "inherit"] });
     app.stdin.end(lines.join("\n") + "\n");
     const code = await new Promise((resolve) => app.once("exit", resolve));

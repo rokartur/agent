@@ -207,14 +207,9 @@ fn serve(request: Request, cx: &mut App) {
         Request::Pick { folder, start, answer, .. } => {
             // shortcut: gpui's chooser opens where the last one was; pass `start` once it takes a folder.
             let _ = start;
-            let picked = cx.prompt_for_paths(PathPromptOptions { files: !folder, directories: folder, multiple: false, prompt: None });
+            let picked = choose(PathPromptOptions { files: !folder, directories: folder, multiple: false, prompt: None }, cx);
             cx.background_spawn(async move {
-                let picked = match picked.await {
-                    Ok(Ok(paths)) => Ok(paths.and_then(|paths| paths.into_iter().next())),
-                    Ok(Err(error)) => Err(error.to_string()),
-                    Err(_) => Ok(None),
-                };
-                let _ = answer.send(picked).await;
+                let _ = answer.send(picked.await.map(|paths| paths.into_iter().next())).await;
             })
             .detach();
         }
@@ -232,6 +227,30 @@ fn serve(request: Request, cx: &mut App) {
             }
         }
     }
+}
+
+/// The files the end to end tests choose next, in place of the system's chooser.
+#[cfg(feature = "driver")]
+#[derive(Default)]
+pub struct Chosen(pub Option<Vec<std::path::PathBuf>>);
+
+#[cfg(feature = "driver")]
+impl Global for Chosen {}
+
+/// What was picked in the system's chooser of files or folders; nothing when it was cancelled.
+pub fn choose(options: PathPromptOptions, cx: &mut App) -> Task<Result<Vec<std::path::PathBuf>, String>> {
+    #[cfg(feature = "driver")]
+    if let Some(chosen) = cx.default_global::<Chosen>().0.take() {
+        return Task::ready(Ok(chosen));
+    }
+    let picked = cx.prompt_for_paths(options);
+    cx.background_spawn(async move {
+        match picked.await {
+            Ok(Ok(paths)) => Ok(paths.unwrap_or_default()),
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(_) => Ok(Vec::new()),
+        }
+    })
 }
 
 /// The size of the whole interface, set by the View menu; `look` multiplies it into the rem.
@@ -310,7 +329,6 @@ fn menu_items(items: Vec<Item>, shown: &mut Vec<(String, Box<dyn Action>)>, cx: 
         .map(|item| match item {
             Item::Separator => MenuItem::Separator,
             Item::Submenu { text, items } => MenuItem::submenu(Menu::new(text).items(menu_items(items, shown, cx))),
-            Item::Label(text) => MenuItem::action(text, gpui_kit::NoAction).disabled(true),
             Item::Action { action, text, accelerator } => {
                 let chosen = MenuItemChosen(action.name().into());
                 let key = match keys::menu_command(action.name()) {
@@ -439,7 +457,6 @@ pub fn quit(cx: &mut App) {
     }
 }
 
-/// The user closes `window`: whether it may go. A main window whose work goes on only hides.
 /// What the window's close button does.
 #[cfg(feature = "driver")]
 pub fn press_close(label: &str, window: &mut Window, cx: &mut App) {
@@ -448,7 +465,8 @@ pub fn press_close(label: &str, window: &mut Window, cx: &mut App) {
     }
 }
 
-fn may_close(label: &str, window: &mut Window, cx: &mut App) -> bool {
+/// The user closes `window`: whether it may go. A main window whose work goes on only hides.
+pub fn may_close(label: &str, window: &mut Window, cx: &mut App) -> bool {
     if label != "main" || cx.global::<Shared>().0.read(cx).leaving {
         return true;
     }

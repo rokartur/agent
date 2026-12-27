@@ -1,240 +1,205 @@
-//! The background work of a session over the message field, opened with the arrow down in an empty one: its shells,
-//! agents, sessions and scheduled tasks by kind, and each workflow that runs (`composer-background.tsx`).
+//! The arrow down in an empty field shows what a served session runs in the background, one button for each kind of task
+//! and each workflow (`composer-background.tsx`).
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use ade_host::ipc::{SessionAction, SessionChoice, SessionReply, SessionTask, SessionWorkflow, session_action};
-use ade_host::shell::AppHandle;
+use ade_host::ipc::{SessionAction, SessionReply, SessionTask, session_action};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, EventEmitter, FocusHandle, KeyDownEvent, Role, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, EventEmitter, FocusHandle, Keystroke, Role, SharedString, Subscription, Task, Window, div, px};
 
+use crate::host;
+use crate::i18n::tr;
+use crate::ui::keys;
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::thread::reply::Panel;
 
 const GROUPS: [(&str, &str); 4] = [("shell", "Shells"), ("agent", "Agents"), ("session", "Sessions"), ("job", "Scheduled")];
-
-/// What a row opens: the panel of `command` over an answer already here, with `scope` the kind of task it shows.
-#[derive(Clone)]
-pub struct Target {
-    pub command: &'static str,
-    pub scope: Option<&'static str>,
-    pub choices: Rc<Vec<SessionChoice>>,
-    /// The tasks, those that run first. The order holds while the panel is open, so its selection does not move.
-    pub tasks: Rc<Vec<SessionTask>>,
-    /// The workflows, the one of the row first.
-    pub workflows: Rc<Vec<Rc<SessionWorkflow>>>,
-}
 
 #[derive(Clone)]
 pub struct Row {
     pub label: SharedString,
-    pub target: Target,
-    /// The command that stops the workflow.
-    pub stop: Option<String>,
+    pub panel: Panel,
+    /// The command that stops it.
+    stop: Option<String>,
 }
 
-/// Asks the session for its work.
-pub async fn rows(app: AppHandle, session: String) -> Result<Vec<Row>, String> {
-    let tasks = session_action(app.clone(), session.clone(), SessionAction::Command, "/tasks".into()).await?;
-    // A host from before workflows still has its ordinary tasks.
-    let flows = session_action(app, session, SessionAction::Command, "/workflows".into()).await.ok();
-    Ok(rows_of(tasks, flows))
+/// The tasks that can still be stopped or run on their own, but not the agents a workflow already shows.
+fn live(task: &SessionTask, commands: &BTreeSet<&str>, agents: &BTreeSet<&str>) -> bool {
+    matches!(task.kind.as_str(), "session" | "job") || (commands.contains(&*format!("/tasks stop {} {}", task.kind, task.id)) && !(task.kind == "agent" && agents.contains(&*task.id)))
 }
 
-fn rows_of(reply: SessionReply, flows: Option<SessionReply>) -> Vec<Row> {
-    let (runs, flow_choices) = flows.map(|flows| (flows.workflows.unwrap_or_default(), flows.choices)).unwrap_or_default();
-    let runs: Vec<Rc<SessionWorkflow>> = runs.into_iter().map(Rc::new).collect();
+fn rows_of(mut tasks: SessionReply, flows: Option<SessionReply>, words: impl Fn(&str) -> SharedString) -> Vec<Row> {
+    let runs = flows.as_ref().and_then(|flows| flows.workflows.as_deref()).unwrap_or_default();
     let agents: BTreeSet<&str> = runs.iter().flat_map(|run| &run.phases).flat_map(|phase| &phase.steps).filter_map(|step| step.agent.as_deref()).collect();
-    let live = |task: &SessionTask| match task.kind.as_str() {
-        "session" | "job" => true,
-        // An agent of a workflow is that workflow's row.
-        "agent" if agents.contains(task.id.as_str()) => false,
-        kind => reply.choices.iter().any(|choice| choice.command == format!("/tasks stop {kind} {}", task.id)),
+    let mut entries = tasks.tasks.take().unwrap_or_default();
+    let counts = {
+        let commands: BTreeSet<&str> = tasks.choices.iter().map(|choice| &*choice.command).collect();
+        // Sorted once, as in the CLI, so that the selection cannot move while it is steered.
+        entries.sort_by_key(|task| !live(task, &commands, &agents));
+        GROUPS.map(|(scope, _)| entries.iter().filter(|task| task.kind == scope && live(task, &commands, &agents)).count())
     };
-    let (mut tasks, rest): (Vec<_>, Vec<_>) = reply.tasks.unwrap_or_default().into_iter().partition(live);
-    let counts = GROUPS.map(|(kind, _)| tasks.iter().filter(|task| task.kind == kind).count());
-    tasks.extend(rest);
-    let (choices, tasks, flow_choices) = (Rc::new(reply.choices), Rc::new(tasks), Rc::new(flow_choices));
-    let groups = GROUPS.iter().zip(counts).filter(|(_, count)| *count > 0).map(|((kind, label), count)| Row {
-        label: format!("{label} · {count}").into(),
-        target: Target { command: "/tasks", scope: Some(kind), choices: choices.clone(), tasks: tasks.clone(), workflows: Rc::default() },
-        stop: None,
-    });
-    let runs_on = |run: &&Rc<SessionWorkflow>| {
-        matches!(run.status.as_str(), "running" | "paused") || run.phases.iter().flat_map(|phase| &phase.steps).any(|step| step.agent.as_ref().is_some_and(|agent| !agent.is_empty()) && step.status == "running")
-    };
-    let flows = runs.iter().filter(runs_on).map(|run| {
-        let stop = format!("/workflows stop {}", run.id);
-        let first = std::iter::once(run.clone()).chain(runs.iter().filter(|other| !Rc::ptr_eq(other, run)).cloned());
-        Row {
-            label: format!("{} · {}", run.name, run.summary).into(),
-            stop: flow_choices.iter().any(|choice| choice.command == stop).then_some(stop),
-            target: Target { command: "/workflows", scope: None, choices: flow_choices.clone(), tasks: Rc::default(), workflows: Rc::new(first.collect()) },
+    tasks.tasks = Some(entries);
+    let tasks = Rc::new(tasks);
+    let panel = |command: &str, reply: &Rc<SessionReply>| Panel::new(command, reply.clone());
+    let mut rows: Vec<Row> = GROUPS
+        .iter()
+        .zip(counts)
+        .filter(|(_, count)| *count > 0)
+        .map(|((scope, label), count)| Row { label: format!("{} · {count}", words(label)).into(), panel: Panel { scope: Some((*scope).into()), ..panel("/tasks", &tasks) }, stop: None })
+        .collect();
+    if let Some(flows) = flows.map(Rc::new) {
+        for run in flows.workflows.iter().flatten() {
+            let works = run.phases.iter().flat_map(|phase| &phase.steps).any(|step| step.agent.is_some() && step.status == "running");
+            if !matches!(run.status.as_str(), "running" | "paused") && !works {
+                continue;
+            }
+            let stop = format!("/workflows stop {}", run.id);
+            rows.push(Row {
+                label: format!("{} · {}", run.name, run.summary).into(),
+                panel: Panel { first: Some(run.id.clone()), ..panel("/workflows", &flows) },
+                stop: flows.choices.iter().any(|choice| choice.command == stop).then_some(stop),
+            });
         }
-    });
-    groups.chain(flows).collect()
+    }
+    rows
 }
 
-pub enum Event {
-    /// It closes; the message field has the focus again if `restore`.
-    Close { restore: bool },
-    Open(Target),
-    /// Runs the command that stops a workflow.
+/// What runs behind session `id`. A host older than workflows still says its tasks.
+pub fn read(id: &str, cx: &App) -> Task<Result<Vec<Row>, String>> {
+    let ask = |text: &'static str| {
+        let id = id.to_string();
+        host::call(move |app| session_action(app, id, SessionAction::Command, text.into()), cx)
+    };
+    let (tasks, flows) = (ask("/tasks"), ask("/workflows"));
+    cx.spawn(async move |cx| {
+        let tasks = tasks.await?;
+        let flows = flows.await.ok();
+        Ok(cx.update(|cx| rows_of(tasks, flows, |label| tr(label, cx))))
+    })
+}
+
+pub enum BackgroundEvent {
+    /// The field has the keyboard again when `restore`.
+    Closed { restore: bool },
+    Open(Panel),
     Stop(String),
 }
 
-/// The rows as buttons in a line that wraps.
 pub struct Background {
-    rows: Vec<(Row, FocusHandle)>,
-    closed: bool,
+    rows: Vec<Row>,
+    focus: Vec<FocusHandle>,
+    _keys: Subscription,
 }
 
-impl EventEmitter<Event> for Background {}
+impl EventEmitter<BackgroundEvent> for Background {}
 
 impl Background {
-    /// `rows` is not empty: with no work there is nothing to open.
     pub fn new(rows: Vec<Row>, window: &mut Window, cx: &mut Context<Background>) -> Background {
-        let rows: Vec<_> = rows.into_iter().map(|row| (row, cx.focus_handle())).collect();
-        for (_, focus) in &rows {
-            cx.on_blur(focus, window, |this, window, cx| {
-                if !this.rows.iter().any(|(_, focus)| focus.is_focused(window)) {
-                    this.close(false, cx);
-                }
-            })
-            .detach();
+        let focus: Vec<FocusHandle> = rows.iter().map(|_| cx.focus_handle()).collect();
+        if let Some(first) = focus.first() {
+            first.focus(window, cx);
         }
-        if let Some((_, first)) = rows.first() {
-            let first = first.clone();
-            window.defer(cx, move |window, cx| first.focus(window, cx));
-        }
-        Background { rows, closed: false }
+        let this = cx.weak_entity();
+        let pressed = cx.intercept_keystrokes(move |event, window, cx| {
+            if !keys::taken(cx) && this.update(cx, |this, cx| this.key(&event.keystroke, window, cx)).unwrap_or(false) {
+                keys::take(cx);
+            }
+        });
+        Background { rows, focus, _keys: pressed }
     }
 
-    fn close(&mut self, restore: bool, cx: &mut Context<Self>) {
-        if !std::mem::replace(&mut self.closed, true) {
-            cx.emit(Event::Close { restore });
+    fn key(&mut self, stroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(at) = self.focus.iter().position(|focus| focus.is_focused(window)) else { return false };
+        if stroke.modifiers.modified() {
+            return false;
         }
-    }
-
-    fn key(&mut self, index: usize, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let key = event.keystroke.key.as_str();
-        // Enter and Space are the button's own click.
-        if event.keystroke.modifiers.modified() || !matches!(key, "left" | "right" | "up" | "down" | "escape" | "x") {
-            return;
-        }
-        cx.stop_propagation();
-        match key {
-            "escape" => self.close(true, cx),
-            "up" if index == 0 => self.close(true, cx),
+        let repeats = keys::held(cx);
+        let to = match stroke.key.as_str() {
+            "escape" => None,
+            "up" if at == 0 => None,
+            "left" | "up" => Some(at.wrapping_sub(1)),
+            "right" | "down" => Some(at + 1),
             "x" => {
-                if let Some(command) = self.rows[index].0.stop.clone().filter(|_| !event.is_held) {
-                    cx.emit(Event::Stop(command));
+                if let Some(stop) = self.rows[at].stop.clone().filter(|_| !repeats) {
+                    cx.emit(BackgroundEvent::Stop(stop));
                 }
+                return true;
             }
-            _ => {
-                let back = matches!(key, "left" | "up");
-                let next = if back { index.checked_sub(1) } else { Some(index + 1) }.and_then(|next| self.rows.get(next));
-                let Some((row, focus)) = next else { return };
-                // Sideways only between the kinds of task, which stand in one line.
-                if matches!(key, "left" | "right") && (self.rows[index].0.target.scope.is_none() || row.target.scope.is_none()) {
-                    return;
-                }
-                focus.focus(window, cx);
-            }
+            // The Enter that opened the row's panel is still held.
+            "enter" => return repeats,
+            _ => return false,
+        };
+        let Some(to) = to else {
+            cx.emit(BackgroundEvent::Closed { restore: true });
+            return true;
+        };
+        // Sideways only among the kinds of tasks, which stand in one row.
+        let sideways = matches!(stroke.key.as_str(), "left" | "right");
+        let grouped = |at: usize| self.rows.get(at).is_some_and(|row| row.panel.scope.is_some());
+        if let Some(focus) = self.focus.get(to).filter(|_| !sideways || (grouped(at) && grouped(to))) {
+            focus.focus(window, cx);
         }
+        true
+    }
+
+    fn row(&self, at: usize, row: &Row, cx: &mut Context<Self>) -> AnyElement {
+        let panel = row.panel.clone();
+        Button::new(("background", at))
+            .size_of(Size::Sm)
+            .variant(Variant::Secondary)
+            .track_focus(&self.focus[at])
+            .label(row.label.clone())
+            .min_w_0()
+            .max_w_full()
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(BackgroundEvent::Open(panel.clone()))))
+            .into_any_element()
     }
 }
 
 impl Render for Background {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows = self.rows.iter().enumerate().map(|(index, (row, focus))| {
-            let target = row.target.clone();
-            let button = Button::new(("work", index))
-                .variant(Variant::Secondary)
-                .size_of(Size::Sm)
-                .label(row.label.clone())
-                .track_focus(focus)
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Event::Open(target.clone()))));
-            div().min_w_0().max_w_full().on_key_down(cx.listener(move |this, event, window, cx| this.key(index, event, window, cx))).child(button)
-        });
-        div().id("background-work").role(Role::Group).aria_label("Background work").flex().flex_wrap().gap(px(4.)).max_h(px(128.)).overflow_y_scroll().py(px(4.)).children(rows)
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The keyboard went elsewhere: the row is for a glance.
+        if window.is_window_active() && !self.focus.iter().any(|focus| focus.is_focused(window)) && window.focused(cx).is_some() {
+            cx.defer_in(window, |this, window, cx| {
+                if !this.focus.iter().any(|focus| focus.is_focused(window)) {
+                    cx.emit(BackgroundEvent::Closed { restore: false });
+                }
+            });
+        }
+        let rows: Vec<_> = self.rows.iter().enumerate().map(|(at, row)| self.row(at, row, cx)).collect();
+        div().id("background").role(Role::Group).aria_label(tr("Background work", cx)).flex().flex_wrap().flex_none().gap(px(4.)).max_h(px(128.)).overflow_y_scroll().py(px(4.)).children(rows)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-
-    use gpui_kit::TestAppContext;
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::ui::stage;
 
     fn reply(value: Value) -> SessionReply {
         serde_json::from_value(value).unwrap()
     }
 
-    fn choice(command: &str) -> Value {
-        json!({ "label": command, "command": command })
-    }
-
-    fn work() -> Vec<Row> {
+    #[test]
+    fn a_row_for_each_kind_of_task_and_each_workflow_that_runs() {
         let tasks = reply(json!({
-            "choices": [choice("/tasks stop shell 1"), choice("/tasks stop agent a1"), choice("/tasks stop agent a2")],
+            "text": "",
+            "choices": [{ "label": "Stop", "command": "/tasks stop shell 1" }, { "label": "Stop", "command": "/tasks stop agent a" }],
             "tasks": [
                 { "kind": "shell", "id": "0", "summary": "done" },
-                { "kind": "shell", "id": "1", "summary": "runs" },
-                { "kind": "agent", "id": "a1", "summary": "of the workflow" },
-                { "kind": "agent", "id": "a2", "summary": "runs" },
-                { "kind": "job", "id": "j", "summary": "daily" },
+                { "kind": "shell", "id": "1", "summary": "sleep" },
+                { "kind": "agent", "id": "a", "summary": "in the workflow" },
+                { "kind": "job", "id": "j", "summary": "nightly" },
             ],
         }));
-        let run = |id: &str, status: &str, step: &str| {
-            json!({ "id": id, "name": id, "summary": "1/2", "status": status, "description": "", "logs": [],
-                "phases": [{ "title": "p", "summary": "", "steps": [{ "label": "s", "summary": "", "status": step, "agent": "a1" }] }] })
-        };
-        let flows = reply(json!({
-            "choices": [choice("/workflows stop two")],
-            "workflows": [run("one", "completed", "done"), run("two", "running", "running"), run("three", "failed", "running")],
-        }));
-        rows_of(tasks, Some(flows))
-    }
-
-    #[test]
-    fn work_is_counted_by_kind_and_a_workflows_agent_is_the_workflows() {
-        let rows = work();
-        assert_eq!(rows.iter().map(|row| row.label.as_ref()).collect::<Vec<_>>(), ["Shells · 1", "Agents · 1", "Scheduled · 1", "two · 1/2", "three · 1/2"]);
-        assert_eq!(rows[0].target.tasks.iter().map(|task| task.id.as_str()).collect::<Vec<_>>(), ["1", "a2", "j", "0", "a1"]);
-        assert_eq!((rows[3].stop.as_deref(), rows[4].stop.as_deref()), (Some("/workflows stop two"), None));
-        assert_eq!(rows[4].target.workflows.iter().map(|run| run.id.as_str()).collect::<Vec<_>>(), ["three", "one", "two"]);
-        assert!(rows_of(SessionReply::default(), None).is_empty());
-    }
-
-    #[gpui_kit::test]
-    fn the_arrows_walk_the_work_and_x_stops_a_workflow(cx: &mut TestAppContext) {
-        let (_home, view, cx) = stage::open(cx, |window, cx| cx.new(|cx| Background::new(work(), window, cx)));
-        let heard = Rc::<RefCell<Vec<String>>>::default();
-        let hears = heard.clone();
-        cx.update(|_, cx| {
-            cx.subscribe(&view, move |_, event, _| {
-                hears.borrow_mut().push(match event {
-                    Event::Close { restore } => format!("close {restore}"),
-                    Event::Open(target) => format!("open {} {:?}", target.command, target.scope),
-                    Event::Stop(command) => command.clone(),
-                })
-            })
-            .detach()
-        });
-        let at = |cx: &mut gpui_kit::VisualTestContext| cx.update(|window, cx| view.read(cx).rows.iter().position(|(_, focus)| focus.is_focused(window)));
-        assert_eq!(at(cx), Some(0));
-        cx.simulate_keystrokes("right right right");
-        // Sideways stops at the last kind of task.
-        assert_eq!(at(cx), Some(2));
-        cx.simulate_keystrokes("x down x enter");
-        assert_eq!(at(cx), Some(3));
-        assert_eq!(heard.take(), ["/workflows stop two", "open /workflows None"]);
-        cx.simulate_keystrokes("up up up up");
-        assert_eq!(heard.take(), ["close true"]);
+        let run = |id: &str, status: &str| json!({ "id": id, "name": "Review", "summary": "1/2", "status": status, "description": "", "logs": [], "resumeFromRunId": null, "phases": [{ "title": "", "summary": "", "steps": [{ "label": "", "summary": "", "status": "done", "agent": "a" }] }] });
+        let flows = reply(json!({ "text": "", "choices": [{ "label": "Stop", "command": "/workflows stop w" }], "workflows": [run("w", "running"), run("old", "done")] }));
+        let rows = rows_of(tasks, Some(flows), |label| label.to_string().into());
+        assert_eq!(rows.iter().map(|row| row.label.as_ref()).collect::<Vec<_>>(), ["Shells · 1", "Scheduled · 1", "Review · 1/2"]);
+        assert_eq!(rows[2].stop.as_deref(), Some("/workflows stop w"));
+        // What can be stopped comes first in the panel.
+        assert_eq!(rows[0].panel.reply.tasks.as_ref().unwrap()[0].id, "1");
     }
 }

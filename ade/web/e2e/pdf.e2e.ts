@@ -3,9 +3,11 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, seedIndex, test, type Launch } from "./app";
 
+import { bait, painted, pinch, previews } from "./native";
 import { sample } from "./pdf-fixture";
 
-async function setup(launch: Launch, prepare: (path: string) => void) {
+async function setup(launch: Launch, prepare: (path: string, address: string) => void) {
+  const outside = await bait();
   const home = newHome();
   const cwd = join(home, "repo");
   mkdirSync(cwd);
@@ -14,42 +16,44 @@ async function setup(launch: Launch, prepare: (path: string) => void) {
     env: { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: "1" },
   });
   const path = join(cwd, "paper.pdf");
-  prepare(path);
+  prepare(path, outside.url);
   seedIndex(home, [{ id: "pdf", title: "PDF", cwd, updated: 1, command: [] }]);
   const app = await launch(home, {}, { inheritEnv: false });
   const { page } = app;
-  const external: string[] = [];
-  page.on("request", (request) => {
-    if (new URL(request.url()).hostname === "example.invalid") external.push(request.method());
-  });
   await page.locator('[data-tab="files"]').click();
   const files = page.getByTestId("files");
   const open = () => files.getByRole("treeitem", { name: /paper\.pdf/ }).click();
   const back = () => files.getByRole("button", { name: "Back to the files" }).click();
   await open();
-  return { app, page, files, home, path, open, back, external };
+  return { app, page, files, home, path, open, back, external: outside.fetched };
 }
 
 test("a local PDF renders, finds distant pages, zooms and returns without loading a link", async ({ launch }) => {
-  const { app, page, files, open, back, external } = await setup(launch, (path) => writeFileSync(path, sample(80)));
+  const { app, page, files, open, back, external } = await setup(launch, (path, address) =>
+    writeFileSync(path, sample(80, address)),
+  );
   const pdf = files.getByRole("region", { name: "paper.pdf" });
   await expect(pdf).toBeVisible();
-  await expect(files.locator("iframe, object, embed")).toHaveCount(0);
+  expect(await previews(page)).toEqual([]);
   await expect(pdf.getByText("Sample page 1", { exact: true })).toBeVisible();
-  const first = pdf.locator('canvas[aria-label="Page 1"]');
+  const first = pdf.getByRole("img", { name: "Page 1", exact: true });
+  await first.scrollIntoViewIfNeeded();
   await expect
-    .poll(() =>
-      first.evaluate((node: HTMLCanvasElement) => {
-        const context = node.getContext("2d");
-        return context?.getImageData((node.width * 50) / 310, (node.height * 325) / 400, 1, 1).data[0];
-      }),
-    )
+    .poll(async () => {
+      const box = (await first.boundingBox())!;
+      // A line of the drawing high enough on the page to show in the window.
+      return (await painted(page))(box.x + (box.width * 50) / 310, box.y + (box.height * 310) / 400)[0];
+    })
     .toBeCloseTo(128, -1);
-  expect(await pdf.locator("canvas").count()).toBeLessThan(12);
+  expect(await pdf.getByRole("img").count()).toBeLessThan(12);
   await expect(files.getByRole("button", { name: "Previous page" })).toBeDisabled();
   await files.getByRole("button", { name: "Next page" }).click();
   await expect(files).toContainText("2 / 80 pages");
-  const width = () => pdf.locator('canvas[aria-label="Page 2"]').evaluate((node) => node.clientWidth);
+  const width = () =>
+    pdf
+      .getByRole("img", { name: "Page 2", exact: true })
+      .boundingBox()
+      .then((box) => box!.width);
   const fit = await width();
   await files.getByRole("button", { name: "Zoom in" }).click();
   await expect.poll(width).toBeGreaterThan(fit);
@@ -62,8 +66,8 @@ test("a local PDF renders, finds distant pages, zooms and returns without loadin
   await field.fill("needle");
   await expect(files.getByRole("search")).toContainText("1/2");
   const search = files.getByRole("search", { name: "Find in PDF" });
-  await expect(search).toHaveCSS("height", "36px");
   const controls = await search.boundingBox();
+  expect(controls!.height).toBe(36);
   const viewport = await pdf.boundingBox();
   expect(controls!.x).toBeGreaterThanOrEqual(viewport!.x);
   expect(controls!.x + controls!.width).toBeLessThanOrEqual(viewport!.x + viewport!.width);
@@ -91,27 +95,19 @@ test("a local PDF renders, finds distant pages, zooms and returns without loadin
 });
 
 test("pinching a PDF keeps the same point on the page and leaves the application zoom alone", async ({ launch }) => {
-  const { app, files, external } = await setup(launch, (path) => writeFileSync(path, sample(80)));
-  const viewport = files.locator('[aria-label="paper.pdf"][tabindex="0"]');
-  const page = viewport.locator('canvas[aria-label="Page 1"]');
+  const { app, files, external } = await setup(launch, (path, address) => writeFileSync(path, sample(80, address)));
+  const viewport = files.getByRole("region", { name: "paper.pdf" });
+  const page = viewport.getByRole("img", { name: "Page 1", exact: true });
+  const control = files.getByRole("button", { name: "Zoom in" });
   await expect(page).toBeVisible();
   const before = await page.boundingBox();
-  const event = await viewport.evaluate((host, box) => {
-    const zoom = new WheelEvent("wheel", {
-      ctrlKey: true,
-      cancelable: true,
-      bubbles: true,
-      deltaY: -25,
-      clientX: box.x + box.width / 2,
-      clientY: box.y + box.height / 2,
-    });
-    return host.dispatchEvent(zoom);
-  }, before!);
-  expect(event).toBe(false);
+  const size = (await control.boundingBox())!;
+  await pinch(app.page, before!.x + before!.width / 2, before!.y + before!.height / 2, 0.25);
   await expect.poll(async () => (await page.boundingBox())?.width).toBeGreaterThan(before!.width);
   const after = (await page.boundingBox())!;
   expect(Math.abs(after.y + after.height / 2 - (before!.y + before!.height / 2))).toBeLessThan(3);
   expect(Math.abs(after.x + after.width / 2 - (before!.x + before!.width / 2))).toBeLessThan(3);
+  expect(await control.boundingBox()).toMatchObject({ width: size.width, height: size.height });
   expect(external).toEqual([]);
   expect(await app.quit()).toBe(0);
 });

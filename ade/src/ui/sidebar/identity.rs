@@ -1,8 +1,7 @@
 //! A project's letters and their color, made from its name (T3 Code's `projectMonogram.ts` and `projectIdentity.ts`).
 
 /// The names of T3 Code's project colors in its order; a name's hash picks one.
-pub const COLORS: [&str; 18] =
-    ["gray", "red", "orange", "amber", "yellow", "lime", "green", "emerald", "teal", "cyan", "sky", "blue", "indigo", "violet", "purple", "fuchsia", "pink", "rose"];
+pub const COLORS: [&str; 18] = ["gray", "red", "orange", "amber", "yellow", "lime", "green", "emerald", "teal", "cyan", "sky", "blue", "indigo", "violet", "purple", "fuchsia", "pink", "rose"];
 
 /// Han, Hiragana, Katakana and Hangul: one glyph says enough.
 fn single(letter: char) -> bool {

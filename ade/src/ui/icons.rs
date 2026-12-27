@@ -313,6 +313,11 @@ pub fn brand(name: &str, size: f32) -> Icon {
     Icon::empty().path(format!("brands/{name}.svg")).flex_none().size(px(size))
 }
 
+/// Whether an agent or provider has a mark of its own.
+pub fn has_brand(name: &str) -> bool {
+    BRANDS.iter().any(|(path, _)| path.strip_prefix("brands/").and_then(|path| path.strip_suffix(".svg")) == Some(name))
+}
+
 #[cfg(iconly)]
 fn lucide(path: &str) -> Result<Option<Cow<'static, [u8]>>> {
     gpui_kit::assets::Assets.load(path)

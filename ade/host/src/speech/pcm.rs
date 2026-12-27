@@ -67,7 +67,7 @@ pub(super) fn seconds(wav: &[u8]) -> f32 {
 }
 
 /// A 16-bit mono WAV of `samples`.
-pub(super) fn wav(samples: &[i16], rate: u32) -> Vec<u8> {
+pub fn wav(samples: &[i16], rate: u32) -> Vec<u8> {
     let data = (samples.len() * 2) as u32;
     let mut bytes = Vec::with_capacity(44 + samples.len() * 2);
     bytes.extend_from_slice(b"RIFF");

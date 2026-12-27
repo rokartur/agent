@@ -125,6 +125,16 @@ pub fn scrolls(handle: &ScrollHandle, window: &Window, cx: &mut App) {
     page.scrolls.drain(..extra);
 }
 
+/// Scrolls the page until `bounds` stand at its top, or as far as it goes (`scrollIntoView`).
+pub fn scroll_to_top(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    let scroll = page(window, cx).scrolls.iter().rev().find(|scroll| scroll.bounds().left() <= bounds.left() && scroll.bounds().right() >= bounds.right()).cloned();
+    if let Some(scroll) = scroll {
+        let to = (scroll.offset().y + scroll.bounds().top() - bounds.top()).clamp(-scroll.max_offset().y, px(0.));
+        scroll.set_offset(gpui_kit::point(scroll.offset().x, to));
+        window.refresh();
+    }
+}
+
 pub(super) struct Found {
     pub scroll: Option<ScrollHandle>,
     pub bounds: Bounds<Pixels>,
@@ -183,7 +193,8 @@ pub fn anchor(element: Div, id: impl Into<SharedString>, window: &mut Window, cx
 fn anchored(element: Div, id: SharedString, focus: &FocusHandle, lights: bool, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let light = if lights { pulsing(&id, focus, window, cx) } else { None };
     let (name, handle) = (id.clone(), focus.clone());
-    element.id(ElementId::Name(id)).relative().track_focus(focus).children(light).on_prepaint(move |bounds, window, cx| {
+    let lit = light.is_some();
+    element.id(ElementId::Name(id)).when(lit, |element| element.data("class", "settings-search-target-pulse")).relative().track_focus(focus).children(light).on_prepaint(move |bounds, window, cx| {
         let (seen, drawn) = (window.content_mask().bounds, cx.background_executor().now());
         page(window, cx).anchors.insert(name, Anchor { bounds, seen, focus: handle, drawn });
     })
@@ -213,7 +224,9 @@ pub fn problem(words: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
 pub struct Section {
     id: Option<SharedString>,
     title: SharedString,
+    icon: Option<&'static str>,
     hidden: bool,
+    region: bool,
     description: Option<AnyElement>,
     action: Option<AnyElement>,
     children: Vec<AnyElement>,
@@ -221,7 +234,7 @@ pub struct Section {
 
 impl Section {
     pub fn new(title: impl Into<SharedString>) -> Section {
-        Section { id: None, title: title.into(), hidden: false, description: None, action: None, children: Vec::new() }
+        Section { id: None, title: title.into(), icon: None, hidden: false, region: false, description: None, action: None, children: Vec::new() }
     }
 
     pub fn id(mut self, id: impl Into<SharedString>) -> Section {
@@ -229,9 +242,21 @@ impl Section {
         self
     }
 
+    /// What stands before the title.
+    pub fn icon(mut self, icon: &'static str) -> Section {
+        self.icon = Some(icon);
+        self
+    }
+
     /// Only a screen reader hears the title: the page's header names the section already.
     pub fn hidden(mut self) -> Section {
         self.hidden = true;
+        self
+    }
+
+    /// A screen reader lists it among the places of the window.
+    pub fn region(mut self) -> Section {
+        self.region = true;
         self
     }
 
@@ -273,7 +298,18 @@ impl RenderOnce for Section {
                 .gap_x(px(16.))
                 .gap_y(px(4.))
                 .px(px(frame.inset))
-                .child(text(div(), 600, 16., 24.).flex().min_h(px(28.)).items_center().when(!self.hidden, |line| line.child(self.title.clone())))
+                .child(
+                    text(div(), 600, 16., 24.)
+                        .id("title")
+                        .role(Role::Heading)
+                        .aria_level(2)
+                        .aria_label(self.title.clone())
+                        .flex()
+                        .min_h(px(28.))
+                        .items_center()
+                        .gap(px(8.))
+                        .when(!self.hidden, |line| line.children(self.icon.map(|glyph| div().text_color(muted).child(icon(glyph, 16.)))).child(self.title.clone())),
+                )
                 .children(self.action.map(|action| div().flex().min_w(px(28.)).min_h(px(28.)).items_center().justify_end().child(action)))
                 .children(self.description.map(|line| text(div(), 400, 12., 16.).w_full().text_color(muted).child(line)))
                 .children(light)
@@ -283,8 +319,9 @@ impl RenderOnce for Section {
             Some(id) => anchored(body, id, &focus, false, window, cx),
             None => body.id(ElementId::Name(name)),
         }
-        .role(Role::Group)
+        .role(if self.region { Role::Region } else { Role::Group })
         .aria_label(self.title)
+        .data("tag", "section")
     }
 }
 
@@ -347,6 +384,7 @@ pub struct Row {
     badge: Option<AnyElement>,
     description: Option<AnyElement>,
     status: Option<AnyElement>,
+    says: Option<SharedString>,
     managed: bool,
     reset: Option<Reset>,
     inheritance: Option<AnyElement>,
@@ -360,7 +398,7 @@ impl Row {
     /// A row nothing links to.
     pub fn new(title: impl Into<SharedString>) -> Row {
         let title = title.into();
-        Row { id: title.clone(), linked: false, title, badge: None, description: None, status: None, managed: false, reset: None, inheritance: None, quiet: false, beside: false, control: None, children: Vec::new() }
+        Row { id: title.clone(), linked: false, title, badge: None, description: None, status: None, says: None, managed: false, reset: None, inheritance: None, quiet: false, beside: false, control: None, children: Vec::new() }
     }
 
     /// The name a link and the search have for it.
@@ -383,6 +421,12 @@ impl Row {
     /// Where the value comes from, or what state the row is in.
     pub fn status(mut self, status: Option<impl IntoElement>) -> Row {
         self.status = status.map(IntoElement::into_any_element);
+        self
+    }
+
+    /// The status as a screen reader hears it with the row.
+    pub fn says(mut self, status: impl Into<SharedString>) -> Row {
+        self.says = Some(status.into());
         self
     }
 
@@ -473,7 +517,12 @@ impl RenderOnce for Row {
             .pb(px(if more { 4. } else { 12. }))
             .child(main)
             .when(more, |row| row.child(div().pt(px(12.)).pb(px(8.)).children(self.children)));
-        if self.linked { anchored(row, self.id, &focus, true, window, cx) } else { row.id(ElementId::Name(self.id)).track_focus(&focus) }.role(Role::Group).aria_label(self.title)
+        let row = if self.linked { anchored(row, self.id, &focus, true, window, cx) } else { row.id(ElementId::Name(self.id)).track_focus(&focus) };
+        let row = row.data("slot", "settings-row").role(Role::Group).aria_label(self.title);
+        match self.says {
+            Some(says) => row.data("field", "").aria_description(says),
+            None => row,
+        }
     }
 }
 
@@ -643,6 +692,7 @@ pub fn inert(id: impl Into<ElementId>, reason: SharedString, name: SharedString,
         .track_focus(&focus.clone().tab_stop(true))
         .role(Role::Group)
         .aria_label(format!("{name}. {reason}"))
+        .aria_disabled(true)
         .relative()
         .flex()
         .items_center()

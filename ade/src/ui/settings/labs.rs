@@ -28,7 +28,7 @@ pub(super) fn rows(place: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyE
     let accepted = prefs::get(cx).labs_warning_accepted;
     let content = Section::new(tr("Beta", cx)).id("beta").child(Group::new().children(beta(window, cx)));
     // The engine has no blur: the rows behind the warning fade, take no input and are not told to a screen reader.
-    let content = div().when(!accepted, |content| content.opacity(0.4)).child(content);
+    let content = div().id("rows").data("class", "settings-labs-content").when(!accepted, |content| content.data("inert", "").opacity(0.4)).child(content);
     let shield = (!accepted).then(|| div().id("shield").absolute().inset_0().occlude());
     let warning = (!accepted).then(|| div().absolute().inset_0().flex().items_start().justify_center().px(px(16.)).py(px(24.)).child(warning(place.clone(), window, cx)));
     let beta = div().relative().flex().flex_col().child(content).children(shield).children(warning);

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, invoke, newHome, seedIndex, test } from "./app";
+import { onLine } from "./editor";
 
 // Keep this independent of both implementations of the catalog. Each shim
 // writes its real argv as NUL-delimited entries. No installed IDE is opened.
@@ -51,7 +52,7 @@ test("all 22 Open in choices use the selected document and the correct positiona
   await files.getByRole("treeitem").filter({ hasText: "README.md" }).click();
   await files.getByRole("button", { name: "Show rendered Markdown" }).click();
   await files.getByRole("link", { name: "Jump" }).click();
-  await expect(files.locator(".cm-activeLine")).toHaveText("let title = 1;");
+  await onLine(files, "let title = 1;");
   const root = realpathSync(cwd);
   const absolute = join(root, file);
   const position = absolute + ":3:5";

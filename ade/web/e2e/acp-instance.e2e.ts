@@ -72,7 +72,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
     await project("Disabled here");
     const row = page.locator('[data-provider="custom:Fixture"]');
     await expect(row).toContainText("Night shift");
-    await expect(row.locator('[style*="color"]')).toHaveCSS("color", "rgb(145, 132, 254)");
+    await expect(row.locator('[data-accent="#9184fe"]')).toHaveText("N");
     const start = () => invoke(page, "start_session", { command, cwd: home });
     await expect(start()).rejects.toThrow("disabled for this project");
     writeFileSync(gate, "go");

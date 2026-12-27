@@ -125,13 +125,13 @@ pub fn chosen(cx: &App) -> String {
 
 /// The system's languages, most preferred first.
 #[cfg(target_os = "macos")]
-fn system_languages() -> Vec<String> {
+pub fn system_languages() -> Vec<String> {
     objc2_foundation::NSLocale::preferredLanguages().iter().map(|tag| tag.to_string()).collect()
 }
 
 /// shortcut: off macOS the first language alone, from the environment; ask Windows for its list once it matters.
 #[cfg(not(target_os = "macos"))]
-fn system_languages() -> Vec<String> {
+pub fn system_languages() -> Vec<String> {
     let named = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()));
     named.map(|tag| tag.split('.').next().unwrap_or_default().to_string()).into_iter().collect()
 }
@@ -259,6 +259,31 @@ fn clock(time: jiff::civil::Time, seconds: bool, format: TimestampFormat, tag: &
     }
 }
 
+/// A day in figures, as the chosen language writes it.
+pub fn day(date: jiff::civil::Date, cx: &App) -> String {
+    let tag = cx.try_global::<Language>().map_or(DEFAULT.to_string(), |language| language.formats.clone());
+    figures(date, &tag)
+}
+
+fn figures(date: jiff::civil::Date, tag: &str) -> String {
+    let (year, month, day) = (date.year(), date.month(), date.day());
+    match tag {
+        "en-US" | "en" => format!("{month}/{day}/{year}"),
+        "en-CA" => format!("{year}-{month:02}-{day:02}"),
+        _ => match tag.split('-').next().unwrap_or_default() {
+            "en" | "fr" | "pt" => format!("{day:02}/{month:02}/{year}"),
+            "es" => format!("{day}/{month}/{year}"),
+            "de" => format!("{day}.{month}.{year}"),
+            "pl" => format!("{day}.{month:02}.{year}"),
+            "ru" => format!("{day:02}.{month:02}.{year}"),
+            "sv" => format!("{year}-{month:02}-{day:02}"),
+            "ko" => format!("{year}. {month}. {day}."),
+            "ja" | "zh" => format!("{year}/{month}/{day}"),
+            _ => format!("{month}/{day}/{year}"),
+        },
+    }
+}
+
 /// Speaks the message catalog's language to the host's own texts, such as the application menu.
 pub fn tell_host(cx: &App) {
     let app = crate::host::app(cx);
@@ -276,6 +301,12 @@ mod tests {
     use jiff::civil::time;
 
     use super::*;
+
+    #[test]
+    fn a_day_reads_as_the_language_writes_it() {
+        let of = |tag| figures(jiff::civil::date(2026, 3, 7), tag);
+        assert_eq!([of("en-US"), of("en-GB"), of("pl"), of("de-DE"), of("ja")], ["3/7/2026", "07/03/2026", "7.03.2026", "7.3.2026", "2026/3/7"]);
+    }
 
     #[test]
     fn a_whole_number_is_grouped_as_the_language_groups_it() {

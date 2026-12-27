@@ -6,12 +6,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::motion::{Easing, LinearStop, Presence, Transition};
+use gpui_kit::base::motion::{Easing, LinearStop, Presence, Transition, transition};
 use gpui_kit::base::{POPUP_PRIORITY, TOP_PRIORITY, layer_priority};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, Context, DispatchPhase, Element, ElementId, Entity, FocusHandle, Global, GlobalElementId, Hitbox, HitboxBehavior,
-    InspectorElementId, KeyBinding, KeyDownEvent, Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Size, Style, Subscription, WeakEntity,
+    InspectorElementId, KeyBinding, KeyDownEvent, Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Size, Style, Subscription, Task, WeakEntity,
     Window, WindowId, actions, canvas, div, point, px, size,
 };
 
@@ -27,17 +27,29 @@ pub fn install(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", Close, Some(CONTEXT))]);
     // A menu has the whole keyboard, whatever the window binds; what opens without taking the focus still hears Escape.
     cx.intercept_keystrokes(|event, window, cx| {
+        cx.default_global::<Layers>().answered = false;
         let Some(layer) = open(window, cx).into_iter().rfind(|layer| layer.kind != Kind::Toasts) else { return };
         if matches!(layer.kind, Kind::Menu | Kind::Context) {
             if (layer.key)(&event.keystroke, window, cx) {
-                cx.stop_propagation();
+                answer(cx);
             }
         } else if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() && !layer.focus.contains_focused(window, cx) {
             (layer.close)(Reason::Escape, window, cx);
-            cx.stop_propagation();
+            answer(cx);
         }
     })
     .detach();
+}
+
+fn answer(cx: &mut App) {
+    cx.default_global::<Layers>().answered = true;
+    crate::ui::keys::take(cx);
+}
+
+/// Whether something open took the key press being dispatched. The engine calls every interceptor of a press, also after
+/// one stopped it, so those that come later ask here.
+pub fn answered(cx: &App) -> bool {
+    cx.try_global::<Layers>().is_some_and(|layers| layers.answered)
 }
 
 /// Why something closed.
@@ -60,6 +72,8 @@ pub(super) enum Kind {
     Context,
     /// Leaves the window usable, with the same press.
     Popover,
+    /// A popover that only tells about its trigger: it is no reason for another to wait.
+    Card,
     Dialog,
     /// Belongs to no layer: a press on it closes nothing.
     Toasts,
@@ -106,7 +120,7 @@ impl Layer {
     }
 
     fn holds(&self, at: Point<Pixels>) -> bool {
-        self.bounds.borrow().iter().any(|bounds| bounds.contains(&at)) || self.kind == Kind::Popover && self.trigger.get().contains(&at)
+        self.bounds.borrow().iter().any(|bounds| bounds.contains(&at)) || matches!(self.kind, Kind::Popover | Kind::Card) && self.trigger.get().contains(&at)
     }
 }
 
@@ -116,6 +130,8 @@ struct Layers {
     open: Vec<Weak<Layer>>,
     /// The press under way was answered by the first panel that heard it.
     pressed: bool,
+    /// The key press under way was taken by what is open.
+    answered: bool,
 }
 
 impl Global for Layers {}
@@ -263,6 +279,9 @@ pub struct Popup {
     /// Where and when the press that opened it began, until it is let go.
     pub(super) pressed: Option<(Point<Pixels>, Instant)>,
     blur: Option<Subscription>,
+    /// The pointer resting on its trigger opened it, and leaving closes it.
+    pub(super) hovered: bool,
+    pub(super) waiting: Option<Task<()>>,
 }
 
 impl Popup {
@@ -289,6 +308,8 @@ impl Popup {
             loose: false,
             pressed: None,
             blur: None,
+            hovered: false,
+            waiting: None,
         }
     }
 
@@ -328,7 +349,7 @@ impl Popup {
     fn turn(popup: &Entity<Popup>, open: bool, window: &mut Window, cx: &mut App) {
         if !open {
             let this = popup.update(cx, |this, cx| {
-                this.open = false;
+                (this.open, this.hovered) = (false, false);
                 this.blur = None;
                 cx.notify();
                 (this.layer.take(), this.panel.clone())
@@ -357,8 +378,9 @@ impl Popup {
             this.open = true;
             this.session += 1;
             this.layer = Some(layer);
-            this.initial = Some(this.wants.clone());
-            this.blur = (kind == Kind::Menu).then(|| {
+            this.waiting = None;
+            this.initial = Some(if this.hovered { Initial::None } else { this.wants.clone() });
+            this.blur = matches!(kind, Kind::Menu | Kind::Card).then(|| {
                 cx.observe_window_activation(window, |_, window, cx| {
                     if !window.is_window_active() {
                         let popup = cx.entity();
@@ -635,7 +657,20 @@ pub(super) struct Anchored {
     /// Where the child's bounds go.
     pub at: Rc<Cell<Bounds<Pixels>>>,
     pub floating: Option<Floating>,
+    /// Hears the pointer.
+    pub over: Option<Over>,
 }
+
+/// What the pointer does about a trigger, and where.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pointer {
+    /// It moved, over the trigger or elsewhere.
+    Inside,
+    Outside,
+    Click,
+}
+
+pub(super) type Over = Rc<dyn Fn(Pointer, Point<Pixels>, &mut Window, &mut App)>;
 
 impl Element for Anchored {
     type RequestLayoutState = ();
@@ -655,7 +690,7 @@ impl Element for Anchored {
 
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Option<Hitbox> {
         self.at.set(bounds);
-        let hitbox = (self.opens != Opens::Never).then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
+        let hitbox = (self.opens != Opens::Never || self.over.is_some()).then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
         self.child.prepaint(window, cx);
         if let Some(floating) = self.floating.take() {
             floating.draw(window, cx);
@@ -665,10 +700,40 @@ impl Element for Anchored {
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), hitbox: &mut Option<Hitbox>, window: &mut Window, cx: &mut App) {
         if let Some(hitbox) = hitbox.take() {
-            opener(self.popup.downgrade(), self.opens, hitbox, window);
+            if let Some(over) = self.over.take() {
+                hear(over, hitbox.clone(), window);
+            }
+            if self.opens != Opens::Never {
+                opener(self.popup.downgrade(), self.opens, hitbox, window);
+            }
         }
         self.child.paint(window, cx);
     }
+}
+
+fn hear(over: Over, hitbox: Hitbox, window: &mut Window) {
+    window.on_mouse_event({
+        let (over, hitbox) = (over.clone(), hitbox.clone());
+        move |event: &MouseMoveEvent, phase, window, cx| {
+            if phase.capture() {
+                over(if hitbox.is_hovered(window) { Pointer::Inside } else { Pointer::Outside }, event.position, window, cx);
+            }
+        }
+    });
+    window.on_mouse_event({
+        let over = over.clone();
+        move |event: &MouseExitEvent, phase, window, cx| {
+            if phase.capture() {
+                over(Pointer::Outside, event.position, window, cx);
+            }
+        }
+    });
+    // In the bubbling phase, so that a child can keep its click to itself.
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+        if phase.bubble() && event.button == MouseButton::Left && hitbox.is_hovered(window) {
+            over(Pointer::Click, event.position, window, cx);
+        }
+    });
 }
 
 /// A press this long that has moved this far chooses the row it is let go on.
@@ -703,7 +768,9 @@ fn opener(popup: WeakEntity<Popup>, opens: Opens, hitbox: Hitbox, window: &mut W
             let inside = this.layer.as_ref().is_some_and(|layer| layer.bounds.borrow().iter().any(|bounds| bounds.contains(&event.position)));
             if opens == Opens::Click {
                 if hitbox.is_hovered(window) {
-                    Popup::ask(&popup, !open, window, cx);
+                    // A click on the trigger of one that the pointer opened keeps it.
+                    let kept = popup.update(cx, |popup, _| std::mem::take(&mut popup.hovered));
+                    Popup::ask(&popup, kept || !open, window, cx);
                 }
             } else if open && !inside && !hitbox.bounds.contains(&event.position) && dragged(pressed, event.position) {
                 Popup::ask(&popup, false, window, cx);
@@ -748,6 +815,19 @@ pub(super) fn ease_standard() -> Easing {
     Easing::cubic_bezier(0.2, 0., 0., 1.).expect("the curve is one")
 }
 
+/// How far something shown for the first time has come in, from 0 to 1. What is `still` is there at once.
+pub(super) fn arrive(id: ElementId, still: bool, motion: Transition, window: &mut Window, cx: &mut App) -> f32 {
+    let there = window.use_keyed_state(id.clone(), cx, |_, _| still);
+    let before = *there.read(cx);
+    if !before {
+        there.update(cx, |there, cx| {
+            *there = true;
+            cx.notify();
+        });
+    }
+    transition(id, if before { 1. } else { 0. }, motion, window, cx)
+}
+
 /// How a panel comes and goes: it fades, and slides from and towards its trigger.
 #[derive(Clone, Copy)]
 pub(super) struct Motion {
@@ -777,50 +857,4 @@ impl Motion {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const WINDOW: Size<Pixels> = Size { width: px(500.), height: px(400.) };
-
-    fn place(side: Side, align: Align) -> Place {
-        Place { side, align, offset: 6., align_offset: 0., padding: 12., corner: false }
-    }
-
-    fn anchor(x: f32, y: f32) -> Bounds<Pixels> {
-        Bounds::new(point(px(x), px(y)), size(px(80.), px(32.)))
-    }
-
-    #[test]
-    fn a_panel_stands_on_the_wanted_side_and_turns_only_where_more_of_it_fits() {
-        let panel = size(px(200.), px(120.));
-        let below = place(Side::Bottom, Align::Start);
-        assert_eq!(below.find(anchor(40., 40.), panel, WINDOW), (point(px(40.), px(78.)), Side::Bottom));
-        assert_eq!(below.find(anchor(40., 340.), panel, WINDOW), (point(px(40.), px(214.)), Side::Top));
-        // It fits on neither side, and less of it is lost below.
-        assert_eq!(below.find(anchor(40., 100.), size(px(200.), px(380.)), WINDOW).1, Side::Bottom);
-        assert_eq!(below.room(anchor(40., 100.), WINDOW, Side::Bottom).height, px(250.));
-        assert_eq!(below.room(anchor(40., 100.), WINDOW, Side::Top).height, px(82.));
-        assert_eq!(place(Side::Right, Align::Start).find(anchor(380., 40.), panel, WINDOW), (point(px(174.), px(40.)), Side::Left));
-    }
-
-    #[test]
-    fn a_panel_moves_along_its_trigger_to_stay_in_the_window() {
-        let panel = size(px(200.), px(120.));
-        assert_eq!(place(Side::Bottom, Align::Start).find(anchor(400., 40.), panel, WINDOW).0.x, px(288.));
-        assert_eq!(place(Side::Bottom, Align::End).find(anchor(20., 40.), panel, WINDOW).0.x, px(12.));
-        assert_eq!(place(Side::Bottom, Align::Center).find(anchor(200., 40.), panel, WINDOW).0.x, px(140.));
-        // A trigger scrolled out of the window takes its panel with it.
-        assert_eq!(place(Side::Bottom, Align::Start).find(anchor(-300., 40.), panel, WINDOW).0.x, px(-220.));
-        assert_eq!(Place { align_offset: -5., ..place(Side::Right, Align::Start) }.find(anchor(40., 40.), panel, WINDOW).0, point(px(126.), px(35.)));
-    }
-
-    #[test]
-    fn a_menu_at_the_pointer_moves_off_the_edges() {
-        let at = |x, y| Bounds::new(point(px(x), px(y)), Size::default());
-        let corner = Place { padding: 8., corner: true, ..place(Side::Bottom, Align::Start) };
-        let panel = size(px(208.), px(110.));
-        assert_eq!(corner.find(at(100., 50.), panel, WINDOW).0, point(px(100.), px(50.)));
-        assert_eq!(corner.find(at(490., 390.), panel, WINDOW).0, point(px(284.), px(282.)));
-        assert_eq!(corner.find(at(0., 0.), panel, WINDOW).0, point(px(8.), px(8.)));
-    }
-}
+mod tests;

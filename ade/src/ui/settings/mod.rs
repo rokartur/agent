@@ -23,7 +23,6 @@ mod general;
 pub mod generators;
 pub mod hosts;
 pub mod inheritance;
-pub mod keybindings;
 mod labs;
 pub mod layout;
 pub mod limits;
@@ -35,6 +34,7 @@ mod others;
 #[cfg(test)]
 mod page_tests;
 pub mod policy;
+mod projects;
 pub mod routes;
 mod scopes;
 pub mod search;
@@ -149,7 +149,7 @@ pub struct SettingsPage {
     _changes: Vec<Subscription>,
 }
 
-fn view(project: Option<String>, cx: &mut App) -> View {
+pub fn view(project: Option<String>, cx: &mut App) -> View {
     let key = format!("settings/view/{}", project.as_deref().unwrap_or_default());
     query::blocking(key, move |app| Ok(settings_view(app.state(), project.clone())), cx)
 }
@@ -444,7 +444,7 @@ impl SettingsPage {
             .text_color(muted)
             .child(div().flex_none().child(tr("Settings", cx)))
             .child(nav::chevron(cx))
-            .child(div().min_w_0().truncate().text_color(strong).child(tr(&section.title, cx)));
+            .child(div().id("settings-breadcrumb-current").min_w_0().truncate().text_color(strong).child(tr(&section.title, cx)));
         div()
             .flex()
             .h(px(48.))

@@ -6,7 +6,7 @@ mod popout;
 mod menus;
 mod recent;
 mod swipe;
-mod title;
+pub mod title;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -80,6 +80,8 @@ pub struct Workspace {
     /// The list as it was last drawn.
     list: Rc<Vec<SessionInfo>>,
     activity: Held<Vec<Entry>>,
+    /// Tells of sessions in the background.
+    notices: Entity<super::activity::Notices>,
     badge: Option<usize>,
     details_setting: Held<(bool, bool)>,
     scripts: Option<(String, Held<ActionsView>)>,
@@ -135,6 +137,7 @@ pub struct Workspace {
     swipe: swipe::Swipe,
     /// The folders whose first scripts were offered.
     offered: HashSet<String>,
+    _clones: Entity<projects::toasts::Clones>,
     _changes: Vec<Subscription>,
 }
 
@@ -224,6 +227,7 @@ impl Workspace {
             sessions,
             list: Rc::default(),
             activity,
+            notices: cx.new(|cx| super::activity::Notices::new(window, cx)),
             badge: None,
             details_setting,
             scripts: None,
@@ -267,6 +271,7 @@ impl Workspace {
             renaming: None,
             swipe: swipe::Swipe::default(),
             offered: HashSet::new(),
+            _clones: cx.new(|cx| projects::toasts::Clones::new(window, cx)),
             _changes: changes,
         }
     }
@@ -876,6 +881,14 @@ impl Workspace {
         {
             return view.update(cx, |settings, cx| settings.reveal(at, window, cx));
         }
+        if let (Page::Bots(place), Some(open)) = (&page, &mut self.page)
+            && let (Page::Bots(_), Ok(view)) = (&open.page, open.view.clone().downcast::<bots::BotsPage>())
+        {
+            let place = place.clone();
+            open.page = page;
+            view.update(cx, |bots, cx| bots.reveal(place, window, cx));
+            return cx.notify();
+        }
         macro_rules! view {
             ($new:expr) => {{
                 let view = cx.new($new);
@@ -1233,11 +1246,12 @@ impl Render for Workspace {
         self.give_keyboard(window, cx);
         let (compact, shown) = (Self::compact(window), self.sidebar_shown(window));
         let root = super::root(cx).id("workspace").role(gpui_kit::Role::Main).data("class", "workspace").data("compact", compact).data("sidebar", shown).relative().flex().overflow_hidden().on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
+        let root = desktop::listens(root, window, cx);
         if self.panes.is_none() {
             return root;
         }
         let listener = self.swipe_listener(cx);
         let toasts = crate::ui::kit::toast_stack::stack(window, cx);
-        self.window(root.child(listener), window, cx).child(toasts)
+        self.window(root.child(listener).child(self.notices.clone()), window, cx).child(toasts)
     }
 }

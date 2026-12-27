@@ -1,5 +1,5 @@
 //! The application menu, after T3 Code's `apps/desktop/src/window/DesktopApplicationMenu.ts` at 3f4e5a2: the same
-//! menus, items, order and accelerators, with "T3 Code" read as the app's own name.
+//! menus, items, order and accelerators, with "T3 Code" read as the app's own name, but for its custom frontend.
 //!
 //! Its hidden duplicates (the extra zoom accelerators) are the window's own keys, and it has no developer tools: the
 //! interface is no web page.
@@ -165,8 +165,6 @@ pub enum Item {
         text: String,
         accelerator: Option<&'static str>,
     },
-    /// A row that only says something.
-    Label(String),
     Submenu {
         text: String,
         items: Vec<Item>,
@@ -183,10 +181,6 @@ pub struct Top {
 /// What the menu depends on besides the platform.
 pub struct Shown<'a> {
     pub app: &'a str,
-    /// The saved custom frontend's folder or address, and whether the window uses it now.
-    pub frontend: Option<(&'a str, bool)>,
-    /// A development run loads the frontend of its own dev server, so "bundled" would be the wrong word.
-    pub development: bool,
 }
 
 fn action(action: Action, text: &str, accelerator: Option<&'static str>) -> Item {
@@ -258,14 +252,6 @@ pub fn template(platform: Platform, shown: &Shown) -> Vec<Top> {
     menus.push(Top { text: "Edit".into(), items: edit });
 
     let mut view = vec![action(Action::Reload, "Reload", Some("CmdOrCtrl+R")), action(Action::ForceReload, "Force Reload", Some("Shift+CmdOrCtrl+R"))];
-    view.push(action(Action::CustomFrontend, "Use Custom Frontend…", None));
-    if let Some((source, active)) = shown.frontend {
-        view.push(Item::Label(source.into()));
-        if !active {
-            view.push(Item::Label("Saved frontend unavailable".into()));
-        }
-        view.push(action(Action::RestoreFrontend, if shown.development { "Restore Default Frontend" } else { "Restore Bundled Frontend" }, None));
-    }
     view.extend([
         Item::Separator,
         action(Action::ZoomReset, "Actual Size", Some("CmdOrCtrl+0")),
@@ -296,7 +282,6 @@ pub fn outline(menus: &[Top]) -> Vec<String> {
                 Item::Native { text, .. } => lines.push(format!("{path} › {text}")),
                 Item::Action { text, accelerator: Some(accelerator), .. } => lines.push(format!("{path} › {text} [{accelerator}]")),
                 Item::Action { text, accelerator: None, .. } => lines.push(format!("{path} › {text}")),
-                Item::Label(text) => lines.push(format!("{path} › ({text})")),
                 Item::Submenu { text, items } => {
                     lines.push(format!("{path} › {text}"));
                     rows(&format!("{path} › {text}"), items, lines);
@@ -353,7 +338,6 @@ fn labelled_item(item: Item, labels: &Labels) -> Item {
     match item {
         Item::Native { role, text } => Item::Native { role, text: labels.native(role, &text) },
         Item::Action { action, text, accelerator } => Item::Action { action, text: labels.get(&text).into(), accelerator },
-        Item::Label(text) if text == "Saved frontend unavailable" => Item::Label(labels.get(&text).into()),
         Item::Submenu { text, items } => Item::Submenu { text: labels.get(&text).into(), items: items.into_iter().map(|item| labelled_item(item, labels)).collect() },
         item => item,
     }
@@ -370,7 +354,7 @@ mod tests {
     use super::*;
 
     fn shown() -> Shown<'static> {
-        Shown { app: "Agent", frontend: None, development: false }
+        Shown { app: "Agent" }
     }
 
     #[test]
@@ -492,23 +476,6 @@ mod tests {
     }
 
     #[test]
-    fn the_view_menu_shows_the_saved_frontend() {
-        let view = |frontend, development| {
-            let menus = template(Platform::Macos, &Shown { app: "Agent", frontend, development });
-            let lines = outline(&menus);
-            let from = lines.iter().position(|line| line == "View › Use Custom Frontend…").unwrap();
-            lines[from..from + 5].to_vec()
-        };
-        assert_eq!(view(None, false)[1], "View › ---");
-        assert_eq!(view(Some(("http://127.0.0.1:5173", true)), false)[..4], ["View › Use Custom Frontend…", "View › (http://127.0.0.1:5173)", "View › Restore Bundled Frontend", "View › ---"]);
-        assert_eq!(
-            view(Some(("/work/R&D/dist", false)), false),
-            ["View › Use Custom Frontend…", "View › (/work/R&D/dist)", "View › (Saved frontend unavailable)", "View › Restore Bundled Frontend", "View › ---"]
-        );
-        assert_eq!(view(Some(("/work/dist", true)), true)[2], "View › Restore Default Frontend");
-    }
-
-    #[test]
     fn every_action_has_one_name() {
         for action in Action::ALL {
             assert_eq!(serde_json::to_value(action).unwrap(), action.name(), "the page and the menu use one name");
@@ -529,7 +496,7 @@ mod tests {
         const KEYS: [&str; 16] = [",", "=", "-", "0", "A", "C", "F", "I", "R", "V", "W", "X", "Y", "Z", "F11", "+"];
         let mut seen = 0;
         for platform in [Platform::Macos, Platform::Windows, Platform::Linux] {
-            for line in outline(&template(platform, &Shown { app: "Agent", frontend: Some(("x", false)), development: true })) {
+            for line in outline(&template(platform, &Shown { app: "Agent" })) {
                 let Some(accelerator) = line.strip_suffix(']').and_then(|line| line.rsplit_once(" [")).map(|(_, accelerator)| accelerator) else { continue };
                 let (modifiers, key) = accelerator.rsplit_once('+').unwrap_or(("", accelerator));
                 assert!(KEYS.contains(&key.to_uppercase().as_str()), "{line}");

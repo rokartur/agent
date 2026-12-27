@@ -98,8 +98,7 @@ async function prompt(page: Page, prompt: string) {
 
 const picked = (form: Locator) => form.locator('[aria-pressed="true"]');
 const own = (form: Locator) => form.getByRole("textbox", { name: "Your own answer" });
-// The library's field keeps an error's text for screen readers next to an animated copy hidden from them.
-const errorOf = (form: Locator) => form.getByRole("alert").locator(".sr-only");
+const errorOf = (form: Locator) => form.getByRole("alert");
 /** The answers in the session's log on disk. None while the app is in the middle of a write, or before the first. */
 function stored(home: string) {
   let records: ReturnType<typeof readSession>;

@@ -38,11 +38,18 @@ use crate::shell::{AppHandle, State, Window};
 
 use env::{Env, Layers};
 use feedback::{Answered, Feedback, FeedbackAnswer, FeedbackMode, FeedbackReport, FeedbackRequest, FeedbackSettings, FeedbackSource, Outcome};
-use logs::LogView;
-use otlp::{MetricPoint, OtlpCheck, OtlpSignal, OtlpState};
-use process::{Monitor, MonitorStatus, Probe, ProcessSignal, ResourceHistory, ResourceSnapshot, SignalResult};
-use trace::{Span, TraceDiagnostics, Tracer};
-use triage::TriageSession;
+use otlp::MetricPoint;
+use process::{Monitor, Probe};
+use trace::{Span, Tracer};
+
+pub use logs::{LogLevel, LogLine, LogView};
+pub use otlp::{OtlpCheck, OtlpSignal, OtlpSignalState, OtlpSource, OtlpState};
+pub use process::{
+    HistoryBucket, HostState, IoAttribution, MonitorHealth, MonitorStatus, ProcessCategory, ProcessInfo, ProcessSignal, ProcessSummary, ResourceAggregate, ResourceGroups, ResourceHistory,
+    ResourceSnapshot, SignalResult,
+};
+pub use trace::{FailureGroup, SpanFailure, SpanLog, SpanOccurrence, SpanStat, TraceDiagnostics, TraceError, TraceErrorKind};
+pub use triage::TriageSession;
 
 /// A `ResourceSnapshot`, sent while a window shows the page.
 pub const RESOURCES_EVENT: &str = "diagnostics-resources";

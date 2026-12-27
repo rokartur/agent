@@ -34,6 +34,16 @@ pub fn flush(cx: &mut App) -> Task<Result<(), String>> {
     })
 }
 
+/// Keeps `flush` for the next one of all drafts, until `release` with the same `id`: for a draft with its own way to be
+/// saved.
+pub fn hold(id: EntityId, flush: impl Fn(&mut App) -> Task<Result<(), String>> + 'static, cx: &mut App) {
+    cx.default_global::<Pending>().0.insert(id, Rc::new(flush));
+}
+
+pub fn release(id: EntityId, cx: &mut App) {
+    cx.default_global::<Pending>().0.remove(&id);
+}
+
 /// Saves the draft that is the first argument over the saved one, the second.
 type Save<T> = Rc<dyn Fn(&T, &T, &mut App) -> Task<Result<(), String>>>;
 

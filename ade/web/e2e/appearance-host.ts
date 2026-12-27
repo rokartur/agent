@@ -56,7 +56,6 @@ export const test = appTest.extend<Fixtures>({
       },
       open: () => open(page),
       leave: async () => {
-        // Asked of the document, not of what is drawn: custom CSS may be hiding all of it, and the key still works.
         const region = page.locator('section[aria-label="Appearance"]');
         for (let press = 0; press < 4 && (await region.count()) > 0; press++) {
           await page.keyboard.press("Escape");
@@ -84,7 +83,7 @@ export const saved = (page: Page) =>
       : null;
   }, STORAGE_KEY);
 
-/** A CSS custom property on the root element, as set inline. */
+/** A color or a size of the appearance in use, by the name of the CSS variable the web interface had for it. */
 export const rootVar = (page: Page, name: string) =>
   page.evaluate((property) => document.documentElement.style.getPropertyValue(property).trim(), name);
 

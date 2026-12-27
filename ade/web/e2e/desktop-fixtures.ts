@@ -1,21 +1,20 @@
 // What the desktop suites share (plans/ade-t3-evidence/desktop.md, WIN-01…22 and CHAT-83…85): homes with fake-agent
 // sessions, the shell's commands as the page calls them, a git and a gh that reach nothing but the test's own home, a
-// client for the `agent app` socket, a development server with an identity, and the pages a custom frontend shows.
+// client for the `agent app` socket, and a build folder of a custom frontend.
 //
 // Nothing here reads or writes the desktop's clipboard, opens an `agent://` link through the OS, or reaches a network:
-// links arrive as a launch's arguments, the clipboard is a variable of the page, and every server is on 127.0.0.1.
+// links arrive as a launch's arguments, the clipboard is the test's own, and every server is on 127.0.0.1.
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect } from "node:net";
 import { delimiter, join } from "node:path";
 import type { Page } from "@playwright/test";
 import type { Action, CliCommandState_Serialize, DesktopState, FrontendState_Serialize } from "../src/desktop-bindings";
-import { desktopFrontendMiddleware, worktreeKey } from "../src/desktop-frontend-vite";
 import type { SessionInfo_Serialize, Transcript_Serialize } from "../src/bindings";
 import { expect, invoke, newHome, seedIndex, type Launch } from "./app";
+import { Page as NativePage } from "./gpui/page";
 
 /** The fake agent answers in three chunks, at once. */
 export const FAST = { ADE_FAKE_CHUNKS: "3", ADE_FAKE_RATE: "1000" };
@@ -108,8 +107,21 @@ export async function run(page: Page, title: string) {
   await page.keyboard.press("Enter");
 }
 
-/** `navigator.clipboard.writeText` of the page writes to a variable: no test touches the desktop's clipboard. */
+/**
+ * What the app copied so far, oldest first. The page writes to a variable, and the native app has a clipboard of its own
+ * (scripts/e2e-behind.m), read at each look: no test touches the desktop's clipboard.
+ */
 export async function memoryClipboard(page: Page) {
+  if (page instanceof NativePage) {
+    const kept: string[] = [];
+    let last = (await page.clipboard("")) || "";
+    return async () => {
+      const now = (await page.clipboard()) || "";
+      if (now !== last) kept.push(now);
+      last = now;
+      return kept.slice();
+    };
+  }
   await page.evaluate(() => {
     const kept: string[] = [];
     Object.defineProperty(window, "__copied", { value: kept, configurable: true });
@@ -255,9 +267,6 @@ export function hostPlatform() {
   return process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "linux";
 }
 
-/** The custom frontend's frame, as the window draws it. */
-export const FRAME = 'iframe[title="Custom frontend"]';
-
 /**
  * A frontend's page: it shows `mark`, and says so when the window asks, with a number of this load of the page, so a
  * test can tell a page that was loaded again from one that stayed.
@@ -267,90 +276,9 @@ export const frontendPage = (mark: string) =>
   `<script>const load = String(Math.random()).slice(2); addEventListener("message", (event) => {` +
   ` if (event.data === "agent-test:which") event.source.postMessage({ shows: ${JSON.stringify(mark)}, load }, "*"); });</script>`;
 
-/** What the frame shows now: its page's mark and load number; null while no page of `frontendPage` answers in it. */
-export function frameShows(page: Page) {
-  return page.evaluate(
-    (selector) =>
-      new Promise<{ shows: string; load: string } | null>((resolve) => {
-        const frame = document.querySelector<HTMLIFrameElement>(selector);
-        if (!frame?.contentWindow) return resolve(null);
-        const done = (answer: { shows: string; load: string } | null) => {
-          clearTimeout(timer);
-          removeEventListener("message", heard);
-          resolve(answer);
-        };
-        const heard = (event: MessageEvent) => {
-          if (event.source === frame.contentWindow && typeof event.data?.shows === "string") done(event.data);
-        };
-        const timer = setTimeout(() => done(null), 700);
-        addEventListener("message", heard);
-        frame.contentWindow.postMessage("agent-test:which", "*");
-      }),
-    FRAME,
-  );
-}
-
 /** A build folder whose `index.html` shows `mark`. */
 export function buildFolder(path: string, mark: string) {
   mkdirSync(path, { recursive: true });
   writeFileSync(join(path, "index.html"), frontendPage(mark));
   return path;
-}
-
-/**
- * A development server on 127.0.0.1 with the identity `desktopFrontend()` gives Vite's: the key belongs to `root` and
- * lives in `keys`, so the same two start the same server again and other `keys` start a stranger at its address.
- * `page()` is what it serves at each request.
- */
-export async function devServer(options: {
-  root: string;
-  keys: string;
-  port?: number;
-  page: () => string | Promise<string>;
-}) {
-  const log: string[] = [];
-  const identify = desktopFrontendMiddleware({
-    root: options.root,
-    keyDirectory: options.keys,
-    log: (line) => log.push(line),
-  });
-  const server = createServer((request: IncomingMessage, response: ServerResponse) =>
-    identify(request, response, async () => {
-      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      response.end(await options.page());
-    }),
-  );
-  // A port that was just given up can stay taken for a moment, so a named port is tried for a few seconds.
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await new Promise<void>((resolve, reject) => {
-        server.once("error", reject);
-        server.listen(options.port ?? 0, "127.0.0.1", () => {
-          server.off("error", reject);
-          resolve();
-        });
-      });
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE" || attempt === 40) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-  }
-  const address = server.address();
-  if (address === null || typeof address === "string") throw new Error("The fixture server has no port");
-  return {
-    port: address.port,
-    origin: `http://127.0.0.1:${address.port}`,
-    /** What the server printed for the person to compare. */
-    log,
-    fingerprint: worktreeKey(options.root, options.keys).fingerprint,
-    /** The key the app saves once the server is trusted. */
-    publicKey: worktreeKey(options.root, options.keys).publicKey,
-    /** Stops it as a killed Vite does: every connection ends, the app's held one included. */
-    stop: () =>
-      new Promise<void>((resolve) => {
-        server.close(() => resolve());
-        server.closeAllConnections();
-      }),
-  };
 }

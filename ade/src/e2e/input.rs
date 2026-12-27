@@ -8,10 +8,12 @@ use gpui_kit::{
 };
 use serde_json::Value;
 
-/// One half of a key press; `held` for a key that repeats.
+/// One half of a key press; `held` for a key that repeats, `composing` for one an input method takes.
 pub fn key(request: &Value, window: &mut Window, cx: &mut App) -> Result<(), String> {
     let name = request["key"].as_str().unwrap_or_default();
     let keystroke = Keystroke::parse_with_os(name, cx.platform_info().os).map_err(|error| error.to_string())?;
+    // A key that writes nothing is the input method's: every other one says what it would write.
+    let keystroke = if request["composing"] == true { keystroke } else { keystroke.with_simulated_ime() };
     let event = if request["up"] == true {
         PlatformInput::KeyUp(KeyUpEvent { keystroke })
     } else {

@@ -8,11 +8,14 @@
 //!     .w(px(320.))
 //! ```
 
+use std::rc::Rc;
+use std::time::Duration;
+
 use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ClickEvent, ElementId, Entity, FocusHandle, Pixels, Role, SharedString, StyleRefinement, Window, div, px};
+use gpui_kit::{AnyElement, App, Bounds, ClickEvent, ElementId, Entity, FocusHandle, Pixels, Point, Role, SharedString, StyleRefinement, Window, div, px};
 
-use super::overlay::{Anchored, CONTEXT, Change, Close, Floating, Kind, Motion, Opens, Place, Popup};
+use super::overlay::{Anchored, CONTEXT, Change, Close, Floating, Kind, Motion, Opens, Over, Place, Pointer, Popup};
 pub use super::overlay::{Align, Initial, Side, Trigger};
 use crate::look::{look, radius, raised, text};
 use crate::ui::popup;
@@ -32,6 +35,7 @@ pub struct Popover {
     initial: Initial,
     returns: Option<FocusHandle>,
     flows: bool,
+    hovers: bool,
     name: Option<SharedString>,
     style: StyleRefinement,
 }
@@ -49,6 +53,7 @@ impl Popover {
             initial: Initial::default(),
             returns: None,
             flows: false,
+            hovers: false,
             name: None,
             style: StyleRefinement::default(),
         }
@@ -95,7 +100,7 @@ impl Popover {
     }
 
     pub fn on_change(mut self, change: impl Fn(bool, &mut Window, &mut App) + 'static) -> Popover {
-        self.change = Some(std::rc::Rc::new(change));
+        self.change = Some(Rc::new(change));
         self
     }
 
@@ -113,6 +118,12 @@ impl Popover {
     /// Tab leaves it for the rest of the window, `modal={false}`.
     pub fn flows(mut self) -> Popover {
         self.flows = true;
+        self
+    }
+
+    /// The pointer resting on its trigger opens it too, `openOnHover`, and it closes as the pointer leaves both.
+    pub fn hovers(mut self) -> Popover {
+        self.hovers = true;
         self
     }
 
@@ -135,6 +146,38 @@ pub fn closes(popup: &Entity<Popup>) -> impl Fn(&ClickEvent, &mut Window, &mut A
     move |_, window, cx| Popup::close(&popup, window, cx)
 }
 
+/// How long the pointer rests on the trigger of a popover that [`Popover::hovers`].
+const REST: Duration = Duration::from_millis(300);
+
+fn over(popup: &Entity<Popup>, pointer: Pointer, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let this = popup.read(cx);
+    match pointer {
+        Pointer::Inside if !this.is_open() && this.waiting.is_none() => {
+            let weak = popup.downgrade();
+            let waiting = window.spawn(cx, async move |cx| {
+                cx.background_executor().timer(REST).await;
+                let _ = cx.update(|window, cx| {
+                    if let Some(popup) = weak.upgrade() {
+                        popup.update(cx, |popup, _| popup.hovered = true);
+                        Popup::ask(&popup, true, window, cx);
+                    }
+                });
+            });
+            popup.update(cx, |popup, _| popup.waiting = Some(waiting));
+        }
+        Pointer::Outside => {
+            let (trigger, panel) = (this.at.get(), this.layer.as_ref().and_then(|layer| layer.bounds.borrow().first().copied()));
+            // The gap between the two is on the way from one to the other.
+            let on_the_way = |panel: Bounds<Pixels>| panel.contains(&at) || panel.union(&trigger).contains(&at) && (at.y < trigger.top() || at.y > trigger.bottom());
+            if this.hovered && this.is_open() && !panel.is_some_and(on_the_way) {
+                Popup::close(popup, window, cx);
+            }
+            popup.update(cx, |popup, _| popup.waiting = None);
+        }
+        _ => {}
+    }
+}
+
 impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let popup_state = Popup::of(self.id.clone(), Kind::Popover, window, cx);
@@ -151,7 +194,7 @@ impl RenderOnce for Popover {
         let floating = motion.zip(self.content).map(|((opacity, shift), content)| {
             let (state, flows, name, style) = (popup_state.clone(), self.flows, self.name, self.style);
             Floating {
-                at: self.anchor.map_or_else(|| at.clone(), |bounds| std::rc::Rc::new(std::cell::Cell::new(bounds))),
+                at: self.anchor.map_or_else(|| at.clone(), |bounds| Rc::new(std::cell::Cell::new(bounds))),
                 place: self.place,
                 popup: popup_state.clone(),
                 depth: 0,
@@ -180,6 +223,10 @@ impl RenderOnce for Popover {
                 })),
             }
         });
-        Anchored { child, popup: popup_state, opens, at, floating }
+        let over = self.hovers.then(|| {
+            let popup = popup_state.clone();
+            Rc::new(move |pointer, at, window: &mut Window, cx: &mut App| over(&popup, pointer, at, window, cx)) as Over
+        });
+        Anchored { child, popup: popup_state, opens, at, floating, over }
     }
 }
