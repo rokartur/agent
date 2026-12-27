@@ -241,18 +241,6 @@ export type AuthState =
 
 export type Axis = "row" | "column";
 
-/**
- *  A bench the page runs, then reports with `first_paint` or `finish_bench`, and the app quits. `ade/web/bench/run.ts`
- *  reads the marks and the report from stdout.
- */
-export type Bench = 
-/**  `--bench-start`: the milliseconds to the first painted frame. */
-"start" | 
-/**  `--bench-streams`: 8 fake agent sessions stream at once, then idle. */
-"streams" | 
-/**  `--bench-terminal`: a terminal printing 10 MB/s, the key to painted echo time, then 16 full terminals. */
-"terminal";
-
 /**  Who last changed one line, from `git blame`. */
 export type Blame = {
 	author: string,
@@ -398,7 +386,7 @@ export type BrowserAddress = { kind: "web"; url: string } | { kind: "file"; path
 /**  The colour scheme a tab's page sees: the app's, or one the user chose for the tab. */
 export type BrowserAppearance = "system" | "light" | "dark";
 
-/**  Where a tab's page sits in the window, in CSS pixels of the window's page. */
+/**  Where a tab's page sits in the window, in logical pixels of the window. */
 export type BrowserBounds = {
 	x: number | null,
 	y: number | null,
@@ -573,10 +561,10 @@ export type BrowserProblem = { kind: "unreachable"; url: string } | { kind: "cra
 /**  The page went to an address the tab does not open: another scheme, or the app itself. */
 { kind: "blocked"; url: string } | { kind: "download"; url: string };
 
-/**  What the window's page shows of a tab. */
+/**  What the window shows of a tab. */
 export type BrowserState = BrowserState_Serialize | BrowserState_Deserialize;
 
-/**  What the window's page shows of a tab. */
+/**  What the window shows of a tab. */
 export type BrowserState_Deserialize = {
 	tab: string,
 	/**  The page's address. */
@@ -591,7 +579,7 @@ export type BrowserState_Deserialize = {
 	appearance: BrowserAppearance,
 	picking: boolean,
 	problem?: BrowserProblem | null,
-	/**  Whether CEF holds the page's sound muted, as the browser itself says. */
+	/**  Whether the page's sound is held muted, as the web view itself says. */
 	muted: boolean,
 	/**  Whether a media element of the page's document plays with sound, as its own world reports. */
 	audible: boolean,
@@ -605,7 +593,7 @@ export type BrowserState_Deserialize = {
 	devTools: boolean,
 };
 
-/**  What the window's page shows of a tab. */
+/**  What the window shows of a tab. */
 export type BrowserState_Serialize = {
 	tab: string,
 	/**  The page's address. */
@@ -620,7 +608,7 @@ export type BrowserState_Serialize = {
 	appearance: BrowserAppearance,
 	picking: boolean,
 	problem: BrowserProblem | null,
-	/**  Whether CEF holds the page's sound muted, as the browser itself says. */
+	/**  Whether the page's sound is held muted, as the web view itself says. */
 	muted: boolean,
 	/**  Whether a media element of the page's document plays with sound, as its own world reports. */
 	audible: boolean,
@@ -1062,7 +1050,7 @@ export type DictationEvent =
 /**  An audio recording is ready: `dictation_audio` hands out its bytes once. */
 { kind: "audio"; name: string; seconds: number | null } | 
 /**
- *  `code` is one the page has a label for: `microphone-blocked`, `microphone-missing`, `microphone-failed`,
+ *  `code` is one the window has a label for: `microphone-blocked`, `microphone-missing`, `microphone-failed`,
  *  `speech-blocked`, `unavailable`, `start-failed`, `no-speech`, `transcription-failed`, `interrupted`; `cloud-failed` and
  *  `environment-failed` when the place the recording was for did not take it.
  */
@@ -2609,17 +2597,17 @@ export type ForgeWatchState = {
 
 export type ForgeWriteKind = "commit" | "pull_request";
 
-/**  A fork as the page asks for it. */
+/**  A fork as the window asks for it. */
 export type ForkArguments = ForkArguments_Serialize | ForkArguments_Deserialize;
 
-/**  A fork as the page asks for it. */
+/**  A fork as the window asks for it. */
 export type ForkArguments_Deserialize = {
 	source: string,
 	/**  The new session's id, chosen once for an attempt, so that a retry cannot make a second fork. */
 	id: string,
 	/**  The prompts to keep; more than there are keeps the whole conversation. */
 	turns: number,
-	/**  The last kept prompt as the page showed it, or none when there is no position to check. */
+	/**  The last kept prompt as the window showed it, or none when there is no position to check. */
 	expected?: string | null,
 	/**  Start from the agent's summary of the kept part, not from the part itself. */
 	summary: boolean,
@@ -2629,14 +2617,14 @@ export type ForkArguments_Deserialize = {
 	consent?: string | null,
 };
 
-/**  A fork as the page asks for it. */
+/**  A fork as the window asks for it. */
 export type ForkArguments_Serialize = {
 	source: string,
 	/**  The new session's id, chosen once for an attempt, so that a retry cannot make a second fork. */
 	id: string,
 	/**  The prompts to keep; more than there are keeps the whole conversation. */
 	turns: number,
-	/**  The last kept prompt as the page showed it, or none when there is no position to check. */
+	/**  The last kept prompt as the window showed it, or none when there is no position to check. */
 	expected: string | null,
 	/**  Start from the agent's summary of the kept part, not from the part itself. */
 	summary: boolean,
@@ -2948,24 +2936,6 @@ export type Kind_Serialize =
 { kind: "section"; section: Section | null } | 
 /**  Sessions with a draft and no prompt yet. */
 { kind: "drafts" } | { kind: "archived" };
-
-export type LaunchInfo = LaunchInfo_Serialize | LaunchInfo_Deserialize;
-
-export type LaunchInfo_Deserialize = {
-	bench?: Bench | null,
-	/**  This app as a fake ACP agent, for the benches and tests. */
-	fake_agent: string[],
-	/**  The phone options are on (`features::phones`). */
-	phones: boolean,
-};
-
-export type LaunchInfo_Serialize = {
-	bench: Bench | null,
-	/**  This app as a fake ACP agent, for the benches and tests. */
-	fake_agent: string[],
-	/**  The phone options are on (`features::phones`). */
-	phones: boolean,
-};
 
 export type Layout = Layout_Serialize | Layout_Deserialize;
 
@@ -3387,13 +3357,13 @@ export type MediaSources = {
 
 /**
  *  A single-use capability, scoped to the adapter that opened the document.
- *  There is deliberately no command to write to a path supplied by the page.
+ *  There is deliberately no command to write to a path supplied by the window.
  */
 export type MemoryDocument = MemoryDocument_Serialize | MemoryDocument_Deserialize;
 
 /**
  *  A single-use capability, scoped to the adapter that opened the document.
- *  There is deliberately no command to write to a path supplied by the page.
+ *  There is deliberately no command to write to a path supplied by the window.
  */
 export type MemoryDocument_Deserialize = {
 	ticket: number,
@@ -3405,7 +3375,7 @@ export type MemoryDocument_Deserialize = {
 
 /**
  *  A single-use capability, scoped to the adapter that opened the document.
- *  There is deliberately no command to write to a path supplied by the page.
+ *  There is deliberately no command to write to a path supplied by the window.
  */
 export type MemoryDocument_Serialize = {
 	ticket: number,
@@ -3422,7 +3392,7 @@ export type Mention = {
 	title: string,
 };
 
-/**  Where a new session works, as the page names it. */
+/**  Where a new session works, as the window names it. */
 export type Mode = 
 /**  The folder itself. */
 "local" | 
@@ -3509,14 +3479,14 @@ export type Node = Node_Serialize | Node_Deserialize;
 export type Node_Deserialize = 
 /**
  *  Children side by side (`row`) or stacked (`column`); `sizes` are their shares, in any unit. Integers: a float
- *  reaches the page typed as nullable, for NaN.
+ *  reaches the phone page typed as nullable, for NaN.
  */
 { kind: "split"; axis: Axis; sizes: number[]; children: Node_Deserialize[] } | { kind: "tabs"; tabs: Tab_Deserialize[]; active: number };
 
 export type Node_Serialize = 
 /**
  *  Children side by side (`row`) or stacked (`column`); `sizes` are their shares, in any unit. Integers: a float
- *  reaches the page typed as nullable, for NaN.
+ *  reaches the phone page typed as nullable, for NaN.
  */
 { kind: "split"; axis: Axis; sizes: number[]; children: Node_Serialize[] } | { kind: "tabs"; tabs: Tab_Serialize[]; active: number };
 
@@ -3548,13 +3518,13 @@ export type OpenTarget_Serialize = {
 };
 
 /**
- *  Something the OS asked the window to show. The page takes them with `take_opened` at start and on each `opened`
- *  event, so one that arrives before the page loads waits here.
+ *  Something the OS asked the window to show. The window takes them with `take_opened` at start and on each `opened`
+ *  event, so one that arrives before the window is up waits here.
  */
 export type Opened = 
 /**  A directory a launch named, as an absolute path. */
 { kind: "project"; dir: string } | 
-/**  A click on the notification of this session; the page finds where it shows at click time. */
+/**  A click on the notification of this session; the window finds where it shows at click time. */
 { kind: "session"; session: string } | 
 /**  A click on a bot's notification. */
 { kind: "thread"; id: string };
@@ -3576,7 +3546,7 @@ export type Options_Deserialize = {
 	start_from: string,
 	branch_prefix: string,
 	default_mode: Mode,
-	/**  The modes the page offers, in the order `mod+shift+x` cycles them. */
+	/**  The modes the window offers, in the order `mod+shift+x` cycles them. */
 	modes: Mode[],
 	existing: ExistingWorktree[],
 	/**  The repositories of a folder that holds several; empty when the folder is one repository. */
@@ -3597,7 +3567,7 @@ export type Options_Serialize = {
 	start_from: string,
 	branch_prefix: string,
 	default_mode: Mode,
-	/**  The modes the page offers, in the order `mod+shift+x` cycles them. */
+	/**  The modes the window offers, in the order `mod+shift+x` cycles them. */
 	modes: Mode[],
 	existing: ExistingWorktree[],
 	/**  The repositories of a folder that holds several; empty when the folder is one repository. */
@@ -3665,10 +3635,10 @@ export type PermissionOption_Serialize = {
 	kind: string,
 };
 
-/**  The mode the page picked, with what it needs. */
+/**  The mode the window picked, with what it needs. */
 export type Pick = Pick_Serialize | Pick_Deserialize;
 
-/**  The mode the page picked, with what it needs. */
+/**  The mode the window picked, with what it needs. */
 export type Pick_Deserialize = { mode: "local" } | { mode: "new"; 
 /**  The ref the branch starts from; empty is the options' default. */
 start_from: string; 
@@ -3677,7 +3647,7 @@ prefix?: string | null;
 /**  The repositories of a project folder that holds several; empty when the folder is one repository. */
 repositories: string[] } | { mode: "existing"; path: string };
 
-/**  The mode the page picked, with what it needs. */
+/**  The mode the window picked, with what it needs. */
 export type Pick_Serialize = { mode: "local" } | { mode: "new"; 
 /**  The ref the branch starts from; empty is the options' default. */
 start_from: string; 
@@ -3952,7 +3922,7 @@ export type Preview = {
 	unchanged: boolean,
 	diff: DiffLine[],
 	effects: Effect[],
-	/**  `apply` refuses unless the page passes `acknowledged`: the change removes something. */
+	/**  `apply` refuses unless the window passes `acknowledged`: the change removes something. */
 	needs_acknowledgement: boolean,
 	/**  How long the token lives. */
 	expires_in_ms: number,
@@ -4494,7 +4464,7 @@ export type Removal = Removal_Serialize | Removal_Deserialize;
 
 export type Removal_Deserialize = {
 	removed: boolean,
-	/**  What a removal would lose, when it did not remove: the page shows it and asks again with it confirmed. */
+	/**  What a removal would lose, when it did not remove: the window shows it and asks again with it confirmed. */
 	confirm: string[],
 	/**  The cleanup script's failure, when the removal went on without it. */
 	notice?: string | null,
@@ -4502,7 +4472,7 @@ export type Removal_Deserialize = {
 
 export type Removal_Serialize = {
 	removed: boolean,
-	/**  What a removal would lose, when it did not remove: the page shows it and asks again with it confirmed. */
+	/**  What a removal would lose, when it did not remove: the window shows it and asks again with it confirmed. */
 	confirm: string[],
 	/**  The cleanup script's failure, when the removal went on without it. */
 	notice: string | null,
@@ -4986,7 +4956,7 @@ export type SessionInfo_Deserialize = {
 	transfer?: ThreadTransfer_Deserialize | null,
 	/**  A side chat is accessible through its parent and its own panel, never as the default session. */
 	side_parent?: string | null,
-	/**  Keep a private thread out of the webview's per-device navigation storage. */
+	/**  Keep a private thread out of the window's per-device navigation storage. */
 	private?: boolean | null,
 	/**  `cwd` with the home folder as `~`. */
 	folder: string,
@@ -5012,7 +4982,7 @@ export type SessionInfo_Serialize = {
 	transfer?: ThreadTransfer_Serialize,
 	/**  A side chat is accessible through its parent and its own panel, never as the default session. */
 	side_parent?: string,
-	/**  Keep a private thread out of the webview's per-device navigation storage. */
+	/**  Keep a private thread out of the window's per-device navigation storage. */
 	private?: boolean,
 	/**  `cwd` with the home folder as `~`. */
 	folder: string,
@@ -5321,14 +5291,14 @@ export type Settled = Settled_Serialize | Settled_Deserialize;
 /**  What settling a session did. */
 export type Settled_Deserialize = {
 	results: SettleResult_Deserialize[],
-	/**  The actions whose terminals and processes the page stops (`stopOnSettle`), by id. */
+	/**  The actions whose terminals and processes the window stops (`stopOnSettle`), by id. */
 	stop: string[],
 };
 
 /**  What settling a session did. */
 export type Settled_Serialize = {
 	results: SettleResult_Serialize[],
-	/**  The actions whose terminals and processes the page stops (`stopOnSettle`), by id. */
+	/**  The actions whose terminals and processes the window stops (`stopOnSettle`), by id. */
 	stop: string[],
 };
 
@@ -5595,7 +5565,7 @@ export type Tab_Deserialize = { kind: "chat" } | { kind: "diff" } | { kind: "fil
 { kind: "device"; name?: string | null } | 
 /**  A pinned workspace document. Store a path relative to the owning session, never its contents. */
 { kind: "file"; id: string; session: string; path: string; line?: number | null; column?: number | null; preview?: boolean | null; 
-/**  Open the local HTML viewer, which has no access to the page's IPC. */
+/**  Open the local HTML viewer, which has no way to call the app. */
 document: boolean } | { kind: "terminal"; terminal: string } | 
 /**  Another session beside the chat, with its own transcript and composer. */
 { kind: "lane"; session: string };
@@ -5607,7 +5577,7 @@ export type Tab_Serialize = { kind: "chat" } | { kind: "diff" } | { kind: "files
 { kind: "device"; name?: string } | 
 /**  A pinned workspace document. Store a path relative to the owning session, never its contents. */
 { kind: "file"; id: string; session: string; path: string; line: number | null; column: number | null; preview: boolean | null; 
-/**  Open the local HTML viewer, which has no access to the page's IPC. */
+/**  Open the local HTML viewer, which has no way to call the app. */
 document: boolean } | { kind: "terminal"; terminal: string } | 
 /**  Another session beside the chat, with its own transcript and composer. */
 { kind: "lane"; session: string };
@@ -5915,7 +5885,7 @@ export type UsageAgent = "claude" | "codex";
 export type UsageBucket = UsageBucket_Serialize | UsageBucket_Deserialize;
 
 export type UsageBucket_Deserialize = {
-	/**  The bucket's position in the edges the page sent. */
+	/**  The bucket's position in the edges the window sent. */
 	index: number,
 	provider: string,
 	model: string,
@@ -5936,7 +5906,7 @@ export type UsageBucket_Deserialize = {
 };
 
 export type UsageBucket_Serialize = {
-	/**  The bucket's position in the edges the page sent. */
+	/**  The bucket's position in the edges the window sent. */
 	index: number,
 	provider: string,
 	model: string,
@@ -6324,7 +6294,7 @@ export type WorktreeEvent_Serialize = { kind: "step"; text: string } |
 /**  The last event of a job, exactly once. */
 { kind: "done"; outcome: Outcome_Serialize };
 
-/**  The worktree a job made, as the page gets it. */
+/**  The worktree a job made, as the window gets it. */
 export type WorktreeInfo = {
 	repo: string,
 	path: string,

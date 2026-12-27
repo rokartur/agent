@@ -72,7 +72,7 @@ export type Resume = {
  *  How the background probes run now: the profile's intervals, held off while a pause holds. A probe asks before each
  *  run, and again after `power_check_seconds` to learn that a pause began or ended.
  * 
- *  The page's own repeats follow it (`ade/web/src/background-probe.ts`): a pause holds the re-reads of the pull request
+ *  The window's own repeats follow it (`ade/src/ui/repeat.rs`): a pause holds the re-reads of the pull request
  *  pages, and the fetch of automatic pull waits `git_fetch_seconds`. What the user starts and what serves running work
  *  do not: the local Git status, a push, and the pull request watch (`forge::watch::Timing`) keep their own pace.
  */

@@ -431,7 +431,7 @@ export type ProcessCategory =
 /**  The app's own process. */
 "app" | 
 /**  A helper of the webview: renderer, GPU, utility. */
-"webview" | "agent" | 
+"window" | "agent" | 
 /**  A shell the app started for a terminal. */
 "terminal" | 
 /**  Anything else the app or one of the above started. */

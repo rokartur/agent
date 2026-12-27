@@ -46,7 +46,7 @@ export type CliUpdate_Deserialize = {
 	exit_code?: number | null,
 	message?: string | null,
 	/**
-	 *  One more on every change in this run of the app: the page keeps the highest it has seen, so a command's answer
+	 *  One more on every change in this run of the app: the window keeps the highest it has seen, so a command's answer
 	 *  that arrives after a newer event cannot take it back.
 	 */
 	revision: number,
@@ -63,7 +63,7 @@ export type CliUpdate_Serialize = {
 	exit_code: number | null,
 	message: string | null,
 	/**
-	 *  One more on every change in this run of the app: the page keeps the highest it has seen, so a command's answer
+	 *  One more on every change in this run of the app: the window keeps the highest it has seen, so a command's answer
 	 *  that arrives after a newer event cannot take it back.
 	 */
 	revision: number,
@@ -117,7 +117,7 @@ export type UpdateState_Deserialize = {
 	/**  This version failed to start after an update, so Agent put back `current_version`. */
 	rolled_back_from?: string | null,
 	/**
-	 *  One more on every change in this run of the app: the page keeps the highest it has seen, so a command's answer
+	 *  One more on every change in this run of the app: the window keeps the highest it has seen, so a command's answer
 	 *  that arrives after a newer event cannot take it back.
 	 */
 	revision: number,
@@ -148,7 +148,7 @@ export type UpdateState_Serialize = {
 	/**  This version failed to start after an update, so Agent put back `current_version`. */
 	rolled_back_from: string | null,
 	/**
-	 *  One more on every change in this run of the app: the page keeps the highest it has seen, so a command's answer
+	 *  One more on every change in this run of the app: the window keeps the highest it has seen, so a command's answer
 	 *  that arrives after a newer event cannot take it back.
 	 */
 	revision: number,

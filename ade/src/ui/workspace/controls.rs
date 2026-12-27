@@ -97,8 +97,22 @@ impl RenderOnce for Tool {
     }
 }
 
+#[cfg(target_os = "linux")]
+thread_local! {
+    /// The button went down on a title bar and the pointer has not moved since.
+    static PRESSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// What a title bar does: a press on the element itself moves the window, a double click zooms it.
 pub fn drags_window(bar: Stateful<Div>) -> Stateful<Div> {
+    // The window manager of Linux takes the pointer over. After a click it would do so with the button already up, and
+    // the window would follow the pointer: it is asked only once the pointer moves.
+    #[cfg(target_os = "linux")]
+    let bar = bar.on_mouse_up(MouseButton::Left, |_, _, _| PRESSED.set(false)).on_mouse_move(|event, window, _| {
+        if PRESSED.take() && event.dragging() {
+            window.start_window_move();
+        }
+    });
     bar.window_control_area(WindowControlArea::Drag)
         .on_mouse_down(MouseButton::Left, |event, window, _| {
             // A control in it took the press, or a bar inside this one.
@@ -109,6 +123,9 @@ pub fn drags_window(bar: Stateful<Div>) -> Stateful<Div> {
             if event.click_count == 2 {
                 window.titlebar_double_click();
             } else {
+                #[cfg(target_os = "linux")]
+                PRESSED.set(true);
+                #[cfg(not(target_os = "linux"))]
                 window.start_window_move();
             }
         })

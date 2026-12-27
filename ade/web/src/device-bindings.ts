@@ -9,7 +9,7 @@ export type Booting = {
 
 export type Decision = "grant" | "revoke" | "reset";
 
-/**  What the Tools drawer changes on a device. Each runs one typed command, never a shell line from the page. */
+/**  What the Tools drawer changes on a device. Each runs one typed command, never a shell line from the window. */
 export type DeviceAction = { type: "set_appearance"; value: Appearance } | { type: "set_text_size"; value: TextSize } | { type: "set_toggle"; setting: Toggle; value: boolean } | { type: "set_orientation"; value: Orientation } | { type: "set_location"; latitude: number | null; longitude: number | null } | { type: "clear_location" } | { type: "set_permission"; app_id: string; permission: Permission; decision: Decision } | { type: "open_url"; url: string } | { type: "launch_app"; app_id: string } | { type: "terminate_app"; app_id: string } | 
 /**  iOS Simulators: a remote notification. `payload` is a JSON object with `aps`, or plain alert text. */
 { type: "send_push"; app_id: string; payload: string };
@@ -69,7 +69,7 @@ export type DeviceDetail_Serialize = {
 
 /**
  *  A gesture or key on a device's screen. Points are fractions of the screen, from the top left, so they hold at
- *  any size the page draws it.
+ *  any size the window draws it.
  */
 export type DeviceInput = { type: "tap"; x: number | null; y: number | null } | 
 /**  A touch held for `ms` milliseconds. */
@@ -281,10 +281,10 @@ export type HostTest_Serialize = {
 	error: string | null,
 };
 
-/**  What the device can take from here: the page hides what is missing. */
+/**  What the device can take from here: the window hides what is missing. */
 export type InputSupport = InputSupport_Serialize | InputSupport_Deserialize;
 
-/**  What the device can take from here: the page hides what is missing. */
+/**  What the device can take from here: the window hides what is missing. */
 export type InputSupport_Deserialize = {
 	touch: boolean,
 	text: boolean,
@@ -295,7 +295,7 @@ export type InputSupport_Deserialize = {
 	reason?: string | null,
 };
 
-/**  What the device can take from here: the page hides what is missing. */
+/**  What the device can take from here: the window hides what is missing. */
 export type InputSupport_Serialize = {
 	touch: boolean,
 	text: boolean,
@@ -328,22 +328,22 @@ export type PlatformAvailability_Serialize = {
 	reason: string | null,
 };
 
-/**  A screenshot taken for the page or an agent. */
+/**  A screenshot taken for the window or an agent. */
 export type Screenshot = Screenshot_Serialize | Screenshot_Deserialize;
 
-/**  A screenshot taken for the page or an agent. */
+/**  A screenshot taken for the window or an agent. */
 export type Screenshot_Deserialize = {
 	width: number,
 	height: number,
-	/**  Where it was saved, when the page asked to save it. */
+	/**  Where it was saved, when the window asked to save it. */
 	path?: string | null,
 };
 
-/**  A screenshot taken for the page or an agent. */
+/**  A screenshot taken for the window or an agent. */
 export type Screenshot_Serialize = {
 	width: number,
 	height: number,
-	/**  Where it was saved, when the page asked to save it. */
+	/**  Where it was saved, when the window asked to save it. */
 	path: string | null,
 };
 
