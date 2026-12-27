@@ -73,7 +73,7 @@ $python -B ade/scripts/ade-coverage_test.py                 # testy ade-coverage
 $python -B ade/scripts/t3-coverage.py --t3-root ../t3 --strict --actions plans/ade-t3-evidence/t3-actions.md   # zamrożony rejestr T3
 ```
 
-`LiveTree` w `parity_test.py` i porównanie kopii z drzewem zawodzą, gdy ktoś zmienia drzewo w trakcie przebiegu; wtedy powtórz przebieg na spokojnej kopii. Rejestr `ade-actions.md` jest zamrożony, więc `ade-coverage.py --actions plans/ade-t3-evidence/ade-actions.md` pokazuje klucze ADE dodane po audycie; pokrycie liczy się na tej tabeli.
+`LiveTree` w `parity_test.py` i porównanie kopii z drzewem zawodzą, gdy ktoś zmienia drzewo w trakcie przebiegu; wtedy powtórz przebieg na spokojnej kopii. Rejestr `ade-actions.md` jest zamrożony i nazywa klucze oraz pliki dawnego okna, więc `ade-coverage.py --actions plans/ade-t3-evidence/ade-actions.md` już nie przechodzi; pokrycie liczy się na tej tabeli.
 
 ## Stan
 
@@ -140,7 +140,7 @@ Blok odnawia `parity.py --summary`; kontrola zgłasza błąd, gdy jest nieaktual
 - Kolizje numeracji: lokalne `SES-02`…`SES-13` z sessions.md mają tu ID `SESO-02`…`SESO-13`; `PRV-12` i `PRV-13` z sessions.md mają tu wiersze, ale `plans/ade-t3-evidence/providers.md` używa tych samych ID dla innych sprawdzeń (zostają numeracją tamtego pliku).
 - Rejestr `t3-actions.md` ma dwie ścieżki nieistniejące w commicie `3f4e5a2` (`apps/web/src/components/ThreadWorkspaceDialog.tsx`, `apps/web/src/terminal/ghostty/renderer.ts`); wiersze BAR-53 i TERM-01 cytują poprawne (`apps/web/src/components/chat/ThreadWorkspaceDialog.tsx`, `packages/terminal-ghostty/src/renderer.ts`).
 - Wiersze rozbite z jednego wpisu rejestru, którym nie dało się przypisać konkretnego pliku, cytują dokument użytkownika T3 Code albo główny plik wpisu (`docs/user/*.md`); przy weryfikacji należy zawęzić Źródło do pliku zachowania.
-- Rejestry audytu są zamrożone: `ade-coverage.py` na `ade-actions.md` pokazuje klucze dodane później (20 grudnia 2026: 691/767, kod wyjścia 1, oczekiwane), a `t3-coverage.py` na `t3-actions.md` przechodzi tylko dla commitu `3f4e5a2`. Zmiana przypiętego commitu T3 Code wymaga nowego audytu rejestrów i przebiegu `--full`.
+- Rejestry audytu są zamrożone: `ade-coverage.py` na `ade-actions.md` kończy się błędem, bo rejestr nazywa klucze dawnego okna (oczekiwane), a `t3-coverage.py` na `t3-actions.md` przechodzi tylko dla commitu `3f4e5a2`. Zmiana przypiętego commitu T3 Code wymaga nowego audytu rejestrów i przebiegu `--full`.
 
 ## Liczności rejestrów
 
