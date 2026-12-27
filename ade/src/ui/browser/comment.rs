@@ -1,0 +1,246 @@
+//! A comment on the element the user picked or on a part of the page, over a picture of it (`browser-comment.tsx`).
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::component::input::{InputEvent, TextareaState};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    App, Bounds, Context, CursorStyle, Entity, Focusable as _, Image, ImageFormat, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Role, SharedString, Window, black, canvas, div, img, px,
+    relative, white,
+};
+
+use super::api::Shot;
+use super::capture::{self, Area, Attachment, Picked};
+use crate::i18n::tr;
+use crate::look::{fade, look, radius, text};
+use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::dialog::{self, Dialog, Handle, Header};
+use crate::ui::kit::overlay::Initial;
+use crate::ui::kit::textarea::Textarea;
+
+const LONGEST: usize = 4000;
+
+type Attach = Rc<dyn Fn(Vec<Attachment>, &mut Window, &mut App)>;
+
+struct Comment {
+    shot: Shot,
+    pick: Option<Picked>,
+    image: Arc<Image>,
+    text: Entity<TextareaState>,
+    area: Option<Area>,
+    /// Where the pointer began, in the picture's pixels.
+    drag: Option<(f64, f64)>,
+    /// Where the picture lies in the window.
+    place: Rc<Cell<Bounds<Pixels>>>,
+    error: SharedString,
+    saving: Rc<Cell<bool>>,
+    attach: Attach,
+}
+
+/// Asks for a comment on `pick`, or on an area the user drags over the picture for none.
+pub fn open(
+    shot: Shot,
+    pick: Option<Picked>,
+    attach: impl Fn(Vec<Attachment>, &mut Window, &mut App) + 'static,
+    closed: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Handle {
+    let name = tr(if pick.is_some() { "Comment on element" } else { "Comment on area" }, cx);
+    let saving: Rc<Cell<bool>> = Rc::default();
+    let comment = {
+        let (saving, attach) = (saving.clone(), Rc::new(attach));
+        let placeholder = tr("Describe the change…", cx);
+        cx.new(|cx| {
+            let text = cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder));
+            cx.subscribe_in(&text, window, |_: &mut Comment, text, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let value = text.read(cx).value();
+                    if value.chars().count() > LONGEST {
+                        let kept: String = value.chars().take(LONGEST).collect();
+                        text.update(cx, |text, cx| text.set_value(kept, window, cx));
+                    }
+                    cx.notify();
+                }
+            })
+            .detach();
+            let image = Arc::new(Image::from_bytes(ImageFormat::Png, shot.data.to_vec()));
+            Comment { shot, pick, image, text, area: None, drag: None, place: Rc::default(), error: SharedString::default(), saving, attach }
+        })
+    };
+    let focus = comment.read(cx).text.focus_handle(cx);
+    Dialog::new(move |handle, window, cx| comment.update(cx, |comment, cx| comment.content(handle, window, cx)))
+        .name(name)
+        .initial_focus(Initial::This(focus))
+        .on_ask(move |_, _, _| !saving.get())
+        .on_close(closed)
+        .w_auto()
+        .max_w(px((f32::from(window.viewport_size().width) * 0.94).min(960.)))
+        .open(window, cx)
+}
+
+impl Comment {
+    /// The place of the window's point in the picture's pixels.
+    fn point(&self, at: gpui_kit::Point<Pixels>) -> (f64, f64) {
+        let place = self.place.get();
+        let share = |at: Pixels, from: Pixels, length: Pixels, most: u32| f64::from(f32::from(at - from) / f32::from(length).max(1.)) * f64::from(most);
+        (share(at.x, place.origin.x, place.size.width, self.shot.width), share(at.y, place.origin.y, place.size.height, self.shot.height))
+    }
+
+    fn drag_to(&mut self, at: gpui_kit::Point<Pixels>, cx: &mut Context<Comment>) {
+        if let Some(start) = self.drag {
+            self.area = capture::area(start, self.point(at), (self.shot.width, self.shot.height));
+            cx.notify();
+        }
+    }
+
+    fn save(&mut self, handle: &Handle, window: &mut Window, cx: &mut Context<Comment>) {
+        if self.saving.get() || self.pick.is_none() && self.area.is_none() {
+            return;
+        }
+        self.saving.set(true);
+        self.error = SharedString::default();
+        cx.notify();
+        let note = capture::comment(&self.shot, self.pick.as_ref(), &self.text.read(cx).value(), self.area);
+        let (shot, area, handle) = (self.shot.clone(), self.area, handle.clone());
+        let picture = cx.background_spawn(async move {
+            match area {
+                Some(area) => capture::crop(&shot.data, area).map(|png| Attachment::png(format!("{}-area.png", shot.name.trim_end_matches(".png")), png.into())),
+                None => Ok(Attachment::png(shot.name, shot.data)),
+            }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let picture = picture.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.saving.set(false);
+                match picture {
+                    Ok(picture) => {
+                        let attach = this.attach.clone();
+                        window.defer(cx, move |window, cx| {
+                            handle.close(window, cx);
+                            attach(vec![note, picture], window, cx);
+                        });
+                    }
+                    Err(error) => this.error = tr(&error, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn picture(&self, window: &Window, cx: &mut Context<Comment>) -> impl IntoElement + use<> {
+        let view = window.viewport_size();
+        let (width, height) = (self.shot.width as f32, self.shot.height as f32);
+        let room = (f32::from(view.width) * 0.94).min(960.) - 34.;
+        let scale = (room / width).min(f32::from(view.height) * 0.5 / height).min(1.);
+        let (place, comment) = (self.place.clone(), cx.entity());
+        let (picks, held) = (self.pick.is_some(), self.drag.is_some());
+        let measure = canvas(
+            move |bounds, _, _| place.set(bounds),
+            move |_, (), window, _| {
+                if !held {
+                    return;
+                }
+                let (moved, released) = (comment.clone(), comment);
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase.capture() {
+                        moved.update(cx, |comment, cx| comment.drag_to(event.position, cx));
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase.capture() {
+                        released.update(cx, |comment, cx| {
+                            comment.drag_to(event.position, cx);
+                            comment.drag = None;
+                            comment.text.focus_handle(cx).focus(window, cx);
+                        });
+                    }
+                });
+            },
+        );
+        let marks = self.area.map(|area| {
+            let (left, top) = (area.x as f32 / width, area.y as f32 / height);
+            let (wide, high) = (area.width as f32 / width, area.height as f32 / height);
+            let shade = || div().absolute().bg(fade(black(), 0.45));
+            [
+                shade().left_0().top_0().w_full().h(relative(top)),
+                shade().left_0().top(relative(top + high)).w_full().bottom_0(),
+                shade().left_0().top(relative(top)).w(relative(left)).h(relative(high)),
+                shade().left(relative(left + wide)).top(relative(top)).right_0().h(relative(high)),
+                div().absolute().left(relative(left)).top(relative(top)).w(relative(wide)).h(relative(high)).border_1().border_color(black()),
+                div().absolute().left(relative(left)).top(relative(top)).w(relative(wide)).h(relative(high)).border_2().border_color(white()),
+            ]
+        });
+        div()
+            .id("picture")
+            .role(Role::Image)
+            .aria_label(tr("Page preview", cx))
+            .relative()
+            .mx_auto()
+            .flex_none()
+            .w(px(width * scale))
+            .h(px(height * scale))
+            .rounded(radius::MD)
+            .overflow_hidden()
+            .cursor(if picks { CursorStyle::Arrow } else { CursorStyle::Crosshair })
+            .child(img(self.image.clone()).size_full())
+            .child(measure.absolute().size_full())
+            .children(marks.into_iter().flatten())
+            .when(!picks, |picture| {
+                picture.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|comment, event: &gpui_kit::MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        if !comment.saving.get() {
+                            (comment.drag, comment.area) = (Some(comment.point(event.position)), None);
+                            cx.notify();
+                        }
+                    }),
+                )
+            })
+    }
+
+    fn content(&mut self, handle: &Handle, window: &mut Window, cx: &mut Context<Comment>) -> gpui_kit::Div {
+        let look = look(cx);
+        let (secondary, border, background) = (look.text_secondary, look.border_subtle, look.background);
+        let mono = look.mono.family.clone();
+        let picked = self.pick.is_some();
+        let saving = self.saving.get();
+        let empty = self.text.read(cx).value().trim().is_empty();
+        let (cancelled, saved) = (handle.clone(), handle.clone());
+        let selector = self.pick.as_ref().map(|pick| text(div(), 400, 12., 16.).truncate().font_family(mono).child(pick.element.selector.clone()));
+        let size = self.area.map(|area| format!("{} × {} px", area.width, area.height)).unwrap_or_default();
+        let field = Textarea::new(&self.text, tr("Comment", cx)).min_w(px(256.)).h(px(58.)).rounded(radius::MD).border_color(border).bg(background).p(px(8.));
+        let buttons = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(text(div(), 400, 12., 16.).id("size").role(Role::Status).flex_1().text_color(secondary).child(size))
+            .child(Button::new("cancel").variant(Variant::Ghost).size_of(Size::Sm).label(tr("Cancel", cx)).disabled(saving).on_click(move |_, window, cx| cancelled.close(window, cx)))
+            .child(
+                Button::new("attach")
+                    .size_of(Size::Sm)
+                    .label(tr("Attach to draft", cx))
+                    .disabled(saving || !picked && self.area.is_none() || empty)
+                    .on_click(cx.listener(move |comment, _, window, cx| comment.save(&saved, window, cx))),
+            );
+        let picture = self.picture(window, cx);
+        let header = Header::new(handle)
+            .title(tr(if picked { "Comment on element" } else { "Comment on area" }, cx))
+            .description(tr(if picked { "Attach the element details and this screenshot to your draft." } else { "Drag on the image to select the part to attach." }, cx));
+        div().child(header).child(
+            dialog::body()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .children(selector)
+                .child(picture)
+                .child(field)
+                .when(!self.error.is_empty(), |body| body.child(div().id("error").role(Role::Alert).child(self.error.clone())))
+                .child(buttons),
+        )
+    }
+}

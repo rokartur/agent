@@ -317,8 +317,9 @@ pub struct Ports {
     pub items: Vec<Port>,
 }
 
-pub fn ports(window: String, session: String, cx: &App) -> Reply<Ports> {
-    host::blocking(move |app| read(preview::browser_forward(app.caller(&window), app.state(), app.state(), app.state(), session, "list".into(), None)?), cx)
+pub async fn list_ports(app: ade_host::shell::AppHandle, window: String, session: String) -> Result<Ports, String> {
+    let list = move || read(preview::browser_forward(app.caller(&window), app.state(), app.state(), app.state(), session, "list".into(), None)?);
+    ade_host::shell::task::spawn_blocking(list).await.map_err(|error| error.to_string())?
 }
 
 type Job = Box<dyn FnOnce(AsyncApp) -> Pin<Box<dyn Future<Output = ()>>>>;

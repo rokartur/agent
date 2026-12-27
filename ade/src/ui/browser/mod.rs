@@ -1,35 +1,33 @@
 //! The browser tab and the floating page over the chat (`browser-*.ts*`, `floating-browser.tsx`, `agent-browsers.ts`).
 
 mod address;
+mod agents;
 mod api;
 mod capture;
+mod comment;
 mod device_bar;
+mod draw;
+mod floating;
 mod keys;
 mod menu;
 pub mod prefs;
+mod recording;
+mod servers;
 mod strip;
+mod tab;
 mod viewport;
 mod views;
 
-use ade_core::layout::Tab;
+pub use self::agents::{close as close_agent, watch};
+pub use self::floating::Floating;
+pub use self::servers::ServersStatus;
+pub use self::tab::Browser;
 
-use super::unbuilt::unbuilt;
+/// The window agents' tabs show in.
+const MAIN: &str = ade_host::browser::automation::WINDOW;
 
-unbuilt!(
-    /// A browser tab, one an agent opened included; its instance and profile are in the tab.
-    Browser(tab: Tab, session: Option<String>)
-);
-unbuilt!(
-    /// The page an agent wants seen, in a small window over the chat.
-    Floating(session: String, url: String, agent: Option<String>)
-);
-
-/// Follows the pages agents open for the main window: it says `Go::AgentTabs` and `Go::FloatPage` for the session in
-/// front (`agent-browsers.ts`, `open-page`).
-pub fn watch(_: &mut gpui_kit::Window, _: &mut gpui_kit::App) {}
-
-/// Closes the page of an agent whose tab the user closed.
-pub fn close_agent(_id: String, _: &mut gpui_kit::Window, _: &mut gpui_kit::App) {}
+/// Hands files to the composer of `session`, for the message the user writes next.
+fn attach(_session: &str, _files: Vec<capture::Attachment>, _: &mut gpui_kit::Window, _: &mut gpui_kit::App) {}
 
 /// Every profile a tab can open in, by id and name: the built-in two, then the user's (`allProfiles`).
 pub fn profiles(cx: &gpui_kit::App) -> Vec<(String, gpui_kit::SharedString)> {

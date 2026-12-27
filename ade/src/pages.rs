@@ -40,6 +40,8 @@ struct Page {
     metrics: Option<Metrics>,
     /// The colors the page is told of: dark, light, or the app's.
     scheme: Option<bool>,
+    /// A view has it in its layout, which places it.
+    shown: bool,
 }
 
 #[derive(Default)]
@@ -68,7 +70,9 @@ impl Page {
         self.engine.zoom.set(self.zoom);
         self.engine.drawn.set(drawn);
         said(self.view.read(cx).set_zoom(self.zoom * drawn));
-        said(self.view.read(cx).set_bounds(rect(self.bounds())));
+        if !self.shown {
+            said(self.view.read(cx).set_bounds(rect(self.bounds())));
+        }
     }
 
     fn paint(&self, cx: &App) {
@@ -110,7 +114,7 @@ fn opened(spec: Spec, cx: &mut App) -> Result<(), String> {
         }
     };
     let engine = platform::engine(view.read(cx).raw(), allows, heard, cx.to_async(), outside)?;
-    let page = Page { view, window, engine, bounds, zoom: 1., metrics: None, scheme: None };
+    let page = Page { view, window, engine, bounds, zoom: 1., metrics: None, scheme: None, shown: false };
     if hidden {
         said(page.view.read(cx).set_visible(false));
     }
@@ -140,6 +144,31 @@ fn changed(label: &str, change: Outside, cx: &mut App) {
 /// The web view of the page `label`, for the element it lies in.
 pub fn view(label: &str, cx: &App) -> Option<Entity<WebView>> {
     cx.try_global::<Pages>()?.open.get(label).map(|page| page.view.clone())
+}
+
+/// A view takes the page into its layout, or lets go of it. A page let go of leaves the window's sight at once: the host
+/// hides it only after what it does for the page now.
+pub fn show(label: &str, shown: bool, cx: &mut App) {
+    let Some(page) = cx.default_global::<Pages>().open.get_mut(label) else { return };
+    if std::mem::replace(&mut page.shown, shown) != shown && !shown {
+        let page = &cx.global::<Pages>().open[label];
+        said(page.view.read(cx).set_bounds(rect(Rect { x: AWAY, ..page.bounds() })));
+    }
+}
+
+/// Left of every screen: a page there still draws.
+const AWAY: f64 = -10_000.;
+
+/// A page of the app's own that works out of sight, `html` with what it posts sent to `said`: the encoder of a tab's
+/// recording. It ends with its view.
+pub fn helper(html: &str, said: async_channel::Sender<String>, window: &mut gpui_kit::Window, cx: &mut App) -> Result<Entity<WebView>, String> {
+    let away = Rect { x: AWAY, y: 0., width: 64., height: 64. };
+    let builder = platform::builder(None).with_html(html).with_bounds(rect(away)).with_ipc_handler(move |request| {
+        let _ = said.try_send(request.into_body());
+    });
+    let view = WebView::build(builder, window, cx).map_err(|error| error.to_string())?;
+    self::said(view.set_bounds(rect(away)));
+    Ok(cx.new(|_| view))
 }
 
 pub fn act(label: &str, act: Act, cx: &mut App) {

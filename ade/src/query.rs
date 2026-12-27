@@ -122,6 +122,11 @@ pub fn watch<T: 'static, V: 'static>(held: &Held<T>, cx: &mut Context<V>) -> Sub
     cx.observe(&held.query, |_, _, cx| cx.notify())
 }
 
+/// The same for a view that acts on the answer.
+pub fn watch_in<T: 'static, V: 'static>(held: &Held<T>, window: &Window, cx: &mut Context<V>, mut changed: impl FnMut(&mut V, &mut Window, &mut Context<V>) + 'static) -> Subscription {
+    cx.observe_in(&held.query, window, move |view, _, window, cx| changed(view, window, cx))
+}
+
 fn forget(cx: &mut App) {
     let cache = cx.global_mut::<Cache>();
     let (entries, mut dropped) = (&mut cache.entries, Vec::new());
