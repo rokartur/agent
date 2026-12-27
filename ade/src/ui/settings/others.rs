@@ -7,8 +7,8 @@ use gpui_kit::{AnyElement, App, Empty, Entity, SharedString, Window, div, px};
 
 use super::Place;
 use super::layout::embedded;
-use crate::ui::{diagnostics, providers};
 use crate::ui::unbuilt::note;
+use crate::ui::{diagnostics, providers, tools};
 
 fn wait(name: &str, cx: &App) -> AnyElement {
     div().h(px(120.)).child(note(name, cx)).into_any_element()
@@ -22,6 +22,7 @@ pub(super) fn page(place: &Place, window: &mut Window, cx: &mut App) -> AnyEleme
         "diagnostics-details" => diagnostics::details_page(window, cx),
         "providers" => providers::settings_page(place, window, cx),
         "secrets" => providers::secrets::settings_page(window, cx),
+        "tools" => tools::settings_page(place, window, cx),
         section => wait(section, cx),
     }
 }

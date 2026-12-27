@@ -7,8 +7,7 @@ use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Task, Window, div, p
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::accounts::mask;
-use super::parts::{alert, read, small, summary, text_in, typed};
+use super::parts::{alert, mask, read, small, summary, text_in, typed};
 use crate::host;
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};

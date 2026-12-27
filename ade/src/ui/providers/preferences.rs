@@ -8,8 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Window, div, px};
 use serde_json::Value;
 
-use super::accounts::mask;
-use super::parts::{bring, failed, keys, line, long_list, muted, plain, put, quiet, small};
+use super::parts::{bring, failed, keys, line, long_list, mask, muted, plain, put, quiet, small};
 use super::{custom, defaults};
 use crate::look::{look, radius, text};
 use crate::ui::kit::button::{Button, Variant};

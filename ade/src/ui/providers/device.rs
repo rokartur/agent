@@ -10,8 +10,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, FocusHandle, Role, SharedString, Window, div, px};
 
 use super::Account as Mode;
-use super::accounts::{Account, Accounts, Login, change, mask};
-use super::parts::{keys, status, typed};
+use super::accounts::{Account, Accounts, Login, change};
+use super::parts::{keys, mask, status, typed};
 use super::terminal;
 use crate::host;
 use crate::look::{look, text};

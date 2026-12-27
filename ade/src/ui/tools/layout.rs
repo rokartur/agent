@@ -4,13 +4,14 @@
 //! stronger, as in the web's `tool-settings.css`.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Role, SharedString, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Font, Role, SharedString, StyledText, Task, TextRun, Window, div, px};
 
 use crate::i18n::tr;
 use crate::look::{fade, look, mono_family, radius, text};
 use crate::ui::kit::badge::{Badge, Tone};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{self, Dialog, Header};
+use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::settings::layout::{Frame, Section};
 
 /// A titled section over `group(…)`.
@@ -19,8 +20,8 @@ pub fn section(id: &'static str, title: &str, cx: &App) -> Section {
 }
 
 /// The line under a section's title.
-pub fn about(words: impl Into<SharedString>, cx: &App) -> Div {
-    div().text_color(look(cx).text_secondary).child(words.into())
+pub fn about(words: impl IntoElement, cx: &App) -> Div {
+    div().text_color(look(cx).text_secondary).child(words)
 }
 
 /// Rows in one frame, a hairline between them.
@@ -35,6 +36,8 @@ pub fn group(children: Vec<AnyElement>, cx: &App) -> Div {
 pub struct Row {
     id: ElementId,
     title: SharedString,
+    label: Option<SharedString>,
+    code: bool,
     badges: Vec<AnyElement>,
     description: Option<AnyElement>,
     status: Option<AnyElement>,
@@ -44,7 +47,19 @@ pub struct Row {
 
 impl Row {
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Row {
-        Row { id: id.into(), title: title.into(), badges: Vec::new(), description: None, status: None, control: None, children: Vec::new() }
+        Row { id: id.into(), title: title.into(), label: None, code: false, badges: Vec::new(), description: None, status: None, control: None, children: Vec::new() }
+    }
+
+    /// The row's name to a screen reader, where the title alone does not say what it is.
+    pub fn label(mut self, label: impl Into<SharedString>) -> Row {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// Its title is code.
+    pub fn code(mut self) -> Row {
+        self.code = true;
+        self
     }
 
     /// What stands after the title.
@@ -81,7 +96,9 @@ impl RenderOnce for Row {
         let focus = window.use_keyed_state(crate::ui::kit::part(&self.id, "row"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let look = look(cx);
         let (secondary, lit) = (look.text_secondary, fade(look.foreground, 0.02));
-        let title = text(div(), 500, 14., 20.).flex().flex_wrap().min_h(px(20.)).min_w_0().items_center().gap(px(6.)).child(self.title.clone()).children(self.badges);
+        let name = div().min_w_0().when(self.code, |name| name.font_family(look.mono.family.clone()).text_size(px(12.))).child(self.title.clone());
+        let heading = text(div(), 500, 14., 20.).id("title").role(Role::Heading).aria_level(3).aria_label(self.title.clone());
+        let title = heading.flex().flex_wrap().min_h(px(20.)).min_w_0().items_center().gap(px(6.)).child(name).children(self.badges);
         let words = div()
             .flex()
             .flex_col()
@@ -96,7 +113,7 @@ impl RenderOnce for Row {
         div()
             .id(self.id)
             .role(Role::Group)
-            .aria_label(self.title)
+            .aria_label(self.label.unwrap_or(self.title))
             .track_focus(&focus)
             .px(px(frame.inset))
             .py(px(12.))
@@ -126,6 +143,49 @@ pub fn note(words: impl IntoElement, warning: bool, window: &Window, cx: &mut Ap
 /// Code text that breaks rather than leave its row.
 pub fn code(words: impl Into<SharedString>, cx: &App) -> Div {
     div().min_w_0().font_family(mono_family(cx)).text_size(px(12.)).child(words.into())
+}
+
+/// A sentence whose words between backticks are code.
+#[derive(IntoElement)]
+pub struct Prose(String);
+
+pub fn prose(words: impl Into<String>) -> Prose {
+    Prose(words.into())
+}
+
+impl RenderOnce for Prose {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let style = window.text_style();
+        let mono = look(cx).mono.clone();
+        let parts = self.0.split('`').enumerate().filter(|(_, part)| !part.is_empty());
+        let runs: Vec<TextRun> = parts
+            .map(|(at, part)| {
+                let mut run = style.to_run(part.len());
+                if at % 2 == 1 {
+                    run.font = Font { weight: run.font.weight, ..mono.clone() };
+                }
+                run
+            })
+            .collect();
+        StyledText::new(self.0.replace('`', "")).with_runs(runs)
+    }
+}
+
+/// A path or a command line that never makes its row wider: it is cut, and shown whole over it.
+pub fn target(id: impl Into<ElementId>, words: impl Into<SharedString>, cx: &App) -> impl IntoElement + use<> {
+    let words = words.into();
+    let line = div().id(id).min_w_0().max_w_full().truncate().font_family(mono_family(cx)).text_size(px(12.)).child(words.clone());
+    Tooltip::text(words).break_all().on(line)
+}
+
+/// The lines under a row's description.
+pub fn facts(lines: impl IntoIterator<Item = AnyElement>) -> Div {
+    div().flex().flex_col().min_w_0().gap(px(2.)).children(lines)
+}
+
+/// Code lines under one another, such as files.
+pub fn files(files: &[String], cx: &App) -> Div {
+    div().flex().flex_col().gap(px(2.)).children(files.iter().map(|file| code(file.clone(), cx)))
 }
 
 type Question = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -195,4 +255,14 @@ fn set(working: &Entity<bool>, on: bool, cx: &mut App) {
 /// A small button of a row.
 pub fn small(id: impl Into<ElementId>, label: impl Into<SharedString>, variant: Variant) -> Button {
     Button::new(id).variant(variant).size_of(Size::Sm).label(label)
+}
+
+/// The same with an icon before its words.
+pub fn iconed(id: impl Into<ElementId>, glyph: &str, label: impl Into<SharedString>, variant: Variant) -> Button {
+    Button::new(id).variant(variant).size_of(Size::Sm).icon(glyph, 16.).label(label)
+}
+
+/// The same with a cross for its words.
+pub fn cross(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Button {
+    Button::new(id).variant(Variant::Ghost).size_of(Size::Sm).icon("x", 16.).name(name)
 }

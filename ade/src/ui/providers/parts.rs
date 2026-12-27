@@ -266,6 +266,14 @@ pub fn typed(draft: &Entity<Draft>, cx: &App) -> String {
     Draft::text(draft, cx).trim().to_string()
 }
 
+/// Hides what is typed in `draft`, from its first drawing on.
+pub fn mask(draft: &Entity<Draft>, window: &mut Window, cx: &mut App) {
+    let input = draft.read(cx).input.clone();
+    window.use_keyed_state(("masked", input.entity_id()), cx, |window, cx| {
+        input.update(cx, |input, cx| input.set_masked(true, window, cx));
+    });
+}
+
 pub struct Lines {
     pub input: Entity<TextareaState>,
     _typed: Subscription,

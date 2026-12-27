@@ -14,7 +14,7 @@ use serde::Deserialize;
 use super::account_limits::{bars, peak, rules, switch_percent, usage_note};
 use super::Account as Mode;
 use super::device;
-use super::parts::{Told, card, field, put, quiet, read, small, text_in, typed};
+use super::parts::{Told, card, field, mask, put, quiet, read, small, text_in, typed};
 use super::terminal;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
@@ -520,14 +520,6 @@ fn key_form(view: &Accounts, busy: bool, save: &Save, adding: &Entity<bool>, win
         }))
         .child(div().flex().child(small("save key", if asks { "Replace key" } else { "Save API key" }, Variant::Primary).size_of(Size::Sm).loading(busy).disabled(!ready).on_click(move |_, _, cx| submit(cx))))
         .into_any_element()
-}
-
-/// Hides what is typed in `draft`, from its first drawing on.
-pub fn mask(draft: &Entity<Draft>, window: &mut Window, cx: &mut App) {
-    let input = draft.read(cx).input.clone();
-    window.use_keyed_state(("masked", input.entity_id()), cx, |window, cx| {
-        input.update(cx, |input, cx| input.set_masked(true, window, cx));
-    });
 }
 
 #[cfg(test)]
