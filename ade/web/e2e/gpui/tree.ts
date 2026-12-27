@@ -78,7 +78,8 @@ export class Node {
     if (this.raw.text !== undefined) return [this.raw.text];
     // An editor draws its lines itself: its text is its value, as the page's was its content.
     if (this.raw.role === "MultilineTextInput") return [this.raw.value ?? ""];
-    return this.children.flatMap((child) => child.texts);
+    // `.data("again", "")` holds the parts of a text that another element there says as a whole.
+    return this.children.flatMap((child) => (child.raw.data?.again === undefined ? child.texts : []));
   }
 
   get text() {
@@ -101,7 +102,8 @@ export class Node {
   }
 
   private leaves(): Node[] {
-    return this.raw.text !== undefined ? [this] : this.children.flatMap((child) => child.leaves());
+    if (this.raw.text !== undefined) return [this];
+    return this.children.flatMap((child) => (child.raw.data?.again === undefined ? child.leaves() : []));
   }
 
   get name(): string {

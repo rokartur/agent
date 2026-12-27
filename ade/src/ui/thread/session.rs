@@ -40,7 +40,7 @@ use crate::ui::kit::dialog::{self, Dialog, Handle, Header};
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::nav::{self, Go, OpenFile, Page, Shown};
 use crate::ui::navigation::is_scratch;
-use crate::ui::tabs::{Ask, Status, TabContent};
+use crate::ui::tabs::{self, Ask, Status, TabContent};
 use crate::ui::appearance::backdrop;
 use crate::ui::diagnostics::{model::is_triage_prompt, triage};
 use crate::ui::environments::linked::{self, LinkRequests, LinkedCall};
@@ -1101,24 +1101,6 @@ impl Thread {
         true
     }
 
-    /// F6: the transcript and the message field are an area each.
-    fn area(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Thread>) -> bool {
-        let list = self.transcript.focus_handle(cx);
-        let field = self.ground.read(cx).field.clone().or_else(|| self.composer.as_ref().map(|composer| composer.focus_handle(cx)));
-        let stops: Vec<FocusHandle> = [(!self.blank(cx)).then_some(list), field].into_iter().flatten().collect();
-        let inside = self.composer.as_ref().is_some_and(|composer| composer.focus_handle(cx).contains_focused(window, cx));
-        let at = stops.iter().position(|stop| stop.contains_focused(window, cx)).or_else(|| inside.then(|| stops.len() - 1));
-        let to = match (at, forward) {
-            (None, true) => Some(0),
-            (None, false) => stops.len().checked_sub(1),
-            (Some(at), true) => Some(at + 1),
-            (Some(at), false) => at.checked_sub(1),
-        };
-        let Some(stop) = to.and_then(|to| stops.get(to)) else { return false };
-        stop.focus(window, cx);
-        true
-    }
-
     // An agent with an interface of its own.
 
     fn restart(&mut self, chat: bool, window: &mut Window, cx: &mut Context<Thread>) {
@@ -1186,11 +1168,18 @@ impl TabContent for Thread {
         Some(self.status.clone())
     }
 
+    /// The transcript and the composer.
+    fn areas(&self, cx: &App) -> Vec<tabs::Area> {
+        let field = self.ground.read(cx).field.clone();
+        let composer = self.composer.as_ref().map(|composer| composer.focus_handle(cx)).or(field.clone());
+        let list = (!self.blank(cx)).then(|| self.transcript.focus_handle(cx)).map(|list| tabs::Area { first: Some(list.clone()), within: list });
+        list.into_iter().chain(composer.map(|within| tabs::Area { within, first: field })).collect()
+    }
+
     fn ask(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match ask {
             Ask::Insert(insert) => self.wish(Wish::Insert(insert), cx),
             Ask::Focus => self.wish(Wish::Focus, cx),
-            Ask::Area(forward) => return self.area(forward, window, cx),
             Ask::Command(command) => return self.command(&command, window, cx),
             _ => return false,
         }

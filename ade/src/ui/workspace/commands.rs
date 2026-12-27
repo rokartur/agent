@@ -13,8 +13,9 @@ use crate::ui::keys::Command;
 use crate::ui::nav::{Forge, OpenFile, Page};
 use crate::ui::navigation::is_scratch;
 use crate::ui::projects::Intent;
-use crate::ui::tabs::Ask;
-use crate::ui::{data, environments, files, keys, palette, projects, sessions};
+use crate::ui::kit::dialog;
+use crate::ui::tabs::{Area, Ask};
+use crate::ui::{data, environments, files, keys, palette, projects, sessions, settings};
 
 /// Commands about the list of threads or the one in front, which the sidebar runs.
 const SIDEBAR: &[&str] = &["ade::NextThread", "ade::PreviousThread", "ade::PinThread", "ade::SettleThread", "ade::RegenerateTitle", "ade::ToggleThreadRead", "ade::UndoThreadChange"];
@@ -281,42 +282,69 @@ impl Workspace {
         }
     }
 
-    /// F6: the sidebar, the conversation, its composer, then the other panes, or the settings beside the sidebar.
+    /// F6: the sidebar, the conversation, its composer, then the other panes, or the two parts of the settings beside the
+    /// sidebar. An area gives the keyboard back to what had it there last.
     fn step_area(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let on_list = self.sidebar.read(cx).focus_handle(cx).contains_focused(window, cx);
-        if let Some(page) = &self.page {
-            let (list, page) = (self.sidebar.read(cx).focus_handle(cx), page.focus.clone());
-            let page_first = on_list || !self.sidebar_shown(window);
-            return if page_first { page.focus(window, cx) } else { list.focus(window, cx) };
-        }
-        let Some(panes) = &self.panes else { return };
-        let mut keys: Vec<String> = panes.shown_groups().iter().filter_map(|group| group.shown()).map(tab_key).filter(|key| self.tabs.get(key).is_some_and(|open| open.is_shown())).collect();
-        keys.sort_by_key(|key| key != "chat");
-        let at = keys.iter().position(|key| self.tabs[key].ground.contains_focused(window, cx) || self.chip(key, cx).is_focused(window));
-        if let Some(at) = at
-            && self.tabs[&keys[at]].view.clone().ask(Ask::Area(forward), window, cx)
-        {
+        if dialog::any_open(window, cx) {
             return;
         }
-        // The sidebar is stop 0 and the panes follow it.
+        self.remember_focus(window, cx);
+        // The sidebar, when it shows, is the first stop.
         let list = usize::from(self.sidebar_shown(window));
-        let stops = keys.len() + list;
-        if stops == 0 {
+        let mut stops: Vec<Area> = Vec::new();
+        if list == 1 {
+            stops.push(Area { within: self.sidebar.read(cx).focus_handle(cx), first: None });
+        }
+        let mut titled = None;
+        if let Some(page) = &self.page {
+            match page.view.clone().downcast::<settings::SettingsPage>() {
+                Ok(settings) => stops.extend(settings.read(cx).areas(cx)),
+                Err(_) => stops.push(Area { within: page.focus.clone(), first: Some(page.focus.clone()) }),
+            }
+        } else if let Some(panes) = &self.panes {
+            let mut keys: Vec<String> = panes.shown_groups().iter().filter_map(|group| group.shown()).map(tab_key).collect();
+            keys.sort_by_key(|key| key != "chat");
+            for key in keys {
+                let Some(open) = self.tabs.get(&key).filter(|open| open.is_shown()) else { continue };
+                if self.chip(&key, cx).is_focused(window) {
+                    titled = Some(stops.len());
+                }
+                let areas = open.view.areas(cx);
+                let whole = areas.is_empty().then(|| Area { within: open.ground.clone(), first: Some(open.view.focus(cx)) });
+                stops.extend(areas.into_iter().chain(whole));
+            }
+        }
+        if stops.is_empty() {
             return;
         }
-        let from = if on_list { Some(0) } else { at.map(|at| at + list) };
-        let to = match (from, forward) {
-            (Some(from), true) => (from + 1) % stops,
-            (Some(from), false) => (from + stops - 1) % stops,
+        let holds = |area: &Area| area.within.contains_focused(window, cx) || area.first.as_ref().is_some_and(|first| first.contains_focused(window, cx));
+        let to = match (stops.iter().position(holds).or(titled), forward) {
+            (Some(from), true) => (from + 1) % stops.len(),
+            (Some(from), false) => (from + stops.len() - 1) % stops.len(),
             (None, true) => 0,
-            (None, false) => stops - 1,
+            (None, false) => stops.len() - 1,
         };
-        if to < list {
-            return self.sidebar.read(cx).focus_handle(cx).focus(window, cx);
+        let Area { within, first } = &stops[to];
+        let last = self.focused.iter().filter_map(|last| last.upgrade()).find(|last| within.contains(last, window) && (last != within || first.as_ref() == Some(within)));
+        match last.as_ref().or(first.as_ref()) {
+            Some(handle) => handle.focus(window, cx),
+            None if to < list => self.sidebar.update(cx, |sidebar, cx| sidebar.take_keyboard(window, cx)),
+            None => {
+                within.focus(window, cx);
+                window.focus_next(cx);
+                if !within.contains_focused(window, cx) {
+                    within.focus(window, cx);
+                }
+            }
         }
-        let view = self.tabs[&keys[to - list]].view.clone();
-        if !view.ask(Ask::Area(forward), window, cx) {
-            view.focus(cx).focus(window, cx);
+    }
+
+    /// Notes what has the keyboard before a press may move it, for the way back to its area with F6.
+    pub fn remember_focus(&mut self, window: &Window, cx: &Context<Self>) {
+        let Some(now) = window.focused(cx).map(|now| now.downgrade()) else { return };
+        if self.focused.first() != Some(&now) {
+            self.focused.retain(|last| *last != now && last.upgrade().is_some());
+            self.focused.insert(0, now);
         }
     }
 }

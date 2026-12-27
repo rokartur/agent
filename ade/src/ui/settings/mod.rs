@@ -70,6 +70,7 @@ use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::motion::Glide;
 use crate::ui::kit::tooltip::Tooltip;
+use crate::ui::tabs::Area;
 use crate::ui::{data, navigation};
 use crate::{host, prefs};
 
@@ -123,6 +124,8 @@ const REVEAL_FRAMES: usize = 180;
 pub struct SettingsPage {
     focus: FocusHandle,
     body: FocusHandle,
+    /// The page beside the navigation, its head too.
+    main: FocusHandle,
     /// Where the page was asked to open: read again as the keys arrive, until the user goes somewhere.
     initial: Option<String>,
     navigated: Option<Location>,
@@ -170,6 +173,8 @@ impl SettingsPage {
             query::watch(&sessions, cx),
             cx.observe(&window_shown, |_, _, cx| cx.notify()),
             cx.observe_window_bounds(window, |_, _, cx| cx.notify()),
+            // The page hears its keys, Escape first, also when what had the keyboard is gone.
+            cx.on_focus_lost(window, |page, window, cx| page.focus.focus(window, cx)),
             cx.on_release_in(window, |page, window, cx| {
                 if let Some(before) = page.before.take().filter(|_| window.focused(cx).is_none()) {
                     before.focus(window, cx);
@@ -180,6 +185,7 @@ impl SettingsPage {
         let mut page = SettingsPage {
             focus: cx.focus_handle(),
             body: cx.focus_handle(),
+            main: cx.focus_handle(),
             initial: at,
             navigated: None,
             project_scope: false,
@@ -204,6 +210,11 @@ impl SettingsPage {
         // Another program may have written the settings since they were read last.
         query::invalidate("settings/view/", cx);
         page
+    }
+
+    /// Where F6 stops: the navigation with its search, and the page.
+    pub fn areas(&self, cx: &App) -> [Area; 2] {
+        [Area { within: self.nav.focus.clone(), first: Some(self.nav.query.focus_handle(cx)) }, Area { within: self.main.clone(), first: None }]
     }
 
     /// Goes to a page or a row, as `Page::Settings` names it.
@@ -536,7 +547,7 @@ impl Render for SettingsPage {
             .on_key_down(cx.listener(move |page, event, window, cx| page.pressed(event, owns_escape, window, cx)))
             // The overlay of a narrow page's navigation lies over the rest, in the place of its rail.
             .child(slot)
-            .child(div().flex().min_w_0().min_h_0().flex_1().flex_col().child(header).child(content))
+            .child(div().data("class", "settings-main").track_focus(&self.main).flex().min_w_0().min_h_0().flex_1().flex_col().child(header).child(content))
             .children(over)
     }
 }
