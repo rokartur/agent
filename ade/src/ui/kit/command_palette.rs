@@ -17,7 +17,7 @@ use gpui_kit::base::motion::{Spring, Transition, spring};
 use gpui_kit::base::{self};
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable, HighlightStyle, Role, ScrollHandle, SharedString, StyleRefinement, StyledText, Subscription, Window, div, point, px, rgb, transparent_black};
+use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable, HighlightStyle, Role, ScrollHandle, SharedString, Stateful, StyleRefinement, StyledText, Subscription, Window, div, point, px, rgb, transparent_black};
 
 use super::input::InputState;
 use super::overlay::{arrive, ease_enter, ease_spring, ease_standard};
@@ -329,6 +329,13 @@ impl CommandPalette {
         self.find(cx);
     }
 
+    /// Runs the row at `index` of those shown, as a key of the window for it does.
+    pub fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<CommandPalette>) {
+        if index < self.found.len() {
+            self.choose(index, window, cx);
+        }
+    }
+
     fn choose(&mut self, row: usize, window: &mut Window, cx: &mut Context<CommandPalette>) {
         let item = &self.items[self.found[row]];
         if item.reason.is_none() {
@@ -345,7 +352,7 @@ impl CommandPalette {
         let ring = |focus: &FocusHandle, border: f32, window: &Window, cx: &App| focus_visible(focus, window).then(|| focus_ring(px(7.), border, 1., cx));
         let (clear_ring, close_ring) = (ring(&self.clear, 0., window, cx), ring(&self.close, 1., window, cx));
         let field_ring = (self.ringed && self.input.focus_handle(cx).is_focused(window)).then(|| focus_ring(radius::MD, 0., 1., cx));
-        let mut inside = kit::Input::new(&self.input).appearance(false).bordered(false).focus_bordered(false).aria_label(tr("Command palette", cx));
+        let mut inside = kit::Input::new(&self.input).appearance(false).bordered(false).focus_bordered(false).role(Role::EditableComboBox).aria_label(tr("Command palette", cx));
         inside.style().refine(&text(StyleRefinement::default(), 400, 14., 20.).h_auto().p_0());
         let look = look(cx);
         let (surface, foreground, muted) = (look.surface, look.foreground, look.text_muted);
@@ -431,6 +438,7 @@ impl CommandPalette {
             .role(Role::ListBoxOption)
             .aria_label(item.label.clone())
             .aria_selected(selected)
+            .when_some(item.reason.clone(), |row, reason| row.data("title", &reason).aria_description(reason))
             .relative()
             .top(px(off))
             .flex()
@@ -523,27 +531,35 @@ impl CommandPalette {
         }
         let query = self.query(cx).trim().to_lowercase();
         let smooth = SMOOTH.with_travel(!look(cx).reduced_motion);
-        let mut rows = Vec::with_capacity(self.found.len());
+        let mut rows = Vec::new();
+        let mut groups: Vec<Stateful<Div>> = Vec::new();
         let mut group = None;
         for (index, item) in self.found.clone().into_iter().enumerate() {
             let item = self.items[item].clone();
             if self.rows != Rows::Lines && group.as_ref() != Some(&item.group) {
                 let name = item.group.clone().unwrap_or_else(|| tr("Actions", cx));
-                rows.push(
-                    text(div(), 500, 12., 16.).flex_none().px(px(8.)).pt(px(6.)).pb(px(3.)).when(group.is_some(), |heading| heading.mt(px(GAP))).text_color(muted).child(name).into_any_element(),
-                );
+                let heading = text(div(), 500, 12., 16.).flex_none().px(px(8.)).pt(px(6.)).pb(px(3.)).when(group.is_some(), |heading| heading.mt(px(GAP))).text_color(muted).child(name.clone());
+                let named = div().id(ElementId::Name(format!("group-{name}").into())).role(Role::Group).aria_label(name);
+                groups.push(named.flex().flex_none().flex_col().child(heading));
                 group = Some(item.group.clone());
             }
             let shown = arrive(ElementId::Name(format!("shown-{}", item.id).into()), still, Transition::new(duration::STANDARD).easing(ease_enter()), window, cx);
             let at = spring(ElementId::Name(format!("at-{}-{}", self.jump, item.id).into()), top[index], smooth, window, cx);
-            rows.push(self.row(index, &item, &query, at - top[index], shown, cx));
+            let row = self.row(index, &item, &query, at - top[index], shown, cx);
+            match groups.pop() {
+                Some(last) => groups.push(last.child(row)),
+                None => rows.push(row),
+            }
         }
+        rows.extend(groups.into_iter().map(IntoElement::into_any_element));
         rows
     }
 
     fn footer(&self, cx: &App) -> AnyElement {
         let look = look(cx);
         text(div(), 400, 12., 16.)
+            .id("footer")
+            .role(Role::ContentInfo)
             .flex()
             .flex_wrap()
             .gap(px(12.))

@@ -126,6 +126,7 @@ impl StashDrawer {
         (count > 0).then(|| {
             row(Some(icon("bookmark", 12.).into_any_element()), narrow, look.text_muted)
                 .id("stash-badge")
+                .data("prompt-stash-badge", "")
                 .role(Role::Button)
                 .aria_label(tr_with("Stashed prompts: {count}. Open stash.", &[("count", &count)], cx))
                 .aria_expanded(self.open)

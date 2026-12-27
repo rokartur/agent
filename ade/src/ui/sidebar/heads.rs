@@ -21,7 +21,7 @@ use crate::ui::kit::{context_menu, focus_ring, focus_visible, tabular, tooltip};
 /// A line that folds something: it has the keyboard, and what a drag over it shows.
 fn head(name: &str, focus: &FocusHandle, window: &Window, cx: &App) -> base::Button {
     let ring = focus_visible(focus, window).then(|| focus_ring(radius::MD, 0., -2., cx));
-    base::Button::new(ElementId::Name(name.to_string().into())).track_focus(focus).relative().flex().items_center().min_w_0().rounded(radius::MD).children(ring)
+    base::Button::new(ElementId::Name(name.to_string().into())).track_focus(focus).relative().flex().items_center().justify_start().min_w_0().rounded(radius::MD).children(ring)
 }
 
 /// How a heading shows that a drag would land on it.
@@ -121,7 +121,7 @@ impl Sidebar {
         let (line, shown) = self.heading(item, cx);
         let focus = self.list.focus(item, cx);
         let shown = shown || focus.is_focused(window);
-        let target = self.target.as_deref() == Some(item);
+        let target = self.target.as_deref() == Some(item) || bots::landing_project(cx).as_deref() == Some(&*folder.project);
         let own = self.facts.prefs.project_icons.get(&folder.project).cloned();
         let look_now = look(cx);
         let (muted, foreground, secondary) = (look_now.text_muted, look_now.foreground, look_now.text_secondary);

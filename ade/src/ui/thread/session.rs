@@ -9,12 +9,14 @@ use std::time::{Duration, Instant};
 use ade_core::store::ToolCalls;
 use ade_host::branches::{self, BranchOptions};
 use ade_host::ipc;
+use ade_host::project_sources::CloneSnapshot;
 use ade_host::sidebar::views::sidebar_views_recover_folder;
 use ade_host::thread::{self as host_thread, RewindScope};
 use ade_host::window::SessionInfo;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, KeyDownEvent, Pixels, Render, Role, SharedString, Size as Area, Subscription, Task, Window, canvas, div, px, relative};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, InspectedPart, KeyDownEvent, Pixels, Render, Role, SharedString, Size as Area, Subscription, Task, Window, canvas, div, px, relative};
 
+use super::clone::Clone as Unfinished;
 use super::conversation::{Changed, Conversation, conversation};
 use super::ground::{Ground, Preparing, Said as Told, State, Wish, ground};
 use super::links::{self, LinkKind, link_kind};
@@ -26,7 +28,7 @@ use super::side_head::SideHead;
 use super::speech::{self, Said, Status as Turn};
 use super::prose::readable;
 use super::transcript::{Act, Can, LANE, Transcript};
-use super::{earlier, slots};
+use super::{clone, earlier};
 use crate::live::LiveEvent;
 use crate::look::{ChatWidth, fade, look, radius, text};
 use crate::query::{self, Held};
@@ -39,7 +41,13 @@ use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::nav::{self, Go, OpenFile, Page, Shown};
 use crate::ui::navigation::is_scratch;
 use crate::ui::tabs::{Ask, Status, TabContent};
-use crate::ui::{data, drafts};
+use crate::ui::appearance::backdrop;
+use crate::ui::diagnostics::{model::is_triage_prompt, triage};
+use crate::ui::environments::linked::{self, LinkRequests, LinkedCall};
+use crate::ui::environments::{Handoff, MoveProposal};
+use crate::ui::projects::{job, toasts};
+use crate::ui::terminal::{AgentView, Terminal};
+use crate::ui::{bots, data, drafts, files, providers};
 use crate::{host, i18n, prefs};
 
 /// How long "Press Esc again to rewind" waits for the second press.
@@ -138,13 +146,29 @@ fn transferred(session: &SessionInfo) -> bool {
     move_block(session).is_some() || session.transfer.as_ref().and_then(|transfer| transfer.max_mode.as_deref()).is_some_and(|mode| !mode.is_empty())
 }
 
+/// The end to end tests read words that are only said as a page's text, which nothing draws.
+pub fn undrawn(words: String) -> impl IntoElement {
+    canvas(
+        move |bounds, window, _| {
+            if window.is_inspected() {
+                window.inspects_part(InspectedPart { text: Some(words), bounds, ..Default::default() }, |_| {});
+            }
+        },
+        |_, _, _, _| {},
+    )
+}
+
 /// An unseen live region: VoiceOver reads `words` when this node appears, without moving the focus.
 fn live_region(id: &'static str, count: usize, words: SharedString) -> impl IntoElement {
-    div().id((id, count)).data(id, "").role(Role::Label).absolute().size_0().a11y_synthetic_children(move |builder| {
+    let told = undrawn(words.to_string());
+    // The turn's status is one for a page's reader too; what its details say is only said.
+    let role = if id == "said" { Role::Status } else { Role::Label };
+    let region = div().id((id, count)).data(id, "").role(role).absolute().size_0().a11y_synthetic_children(move |builder| {
         let node = builder.parent_node();
         node.set_value(words.to_string());
         node.set_live(gpui_kit::accesskit::Live::Polite);
-    })
+    });
+    region.child(told)
 }
 
 /// A session over its message field, in the chat or in a lane beside it.
@@ -180,7 +204,13 @@ pub struct Thread {
     hint: Option<Task<()>>,
     notice: SharedString,
     problem: SharedString,
-    ports: Option<String>,
+    /// An agent with an interface of its own, by the name of its terminal.
+    agent: Option<(String, Entity<Terminal>)>,
+    /// The offer to go on elsewhere, and other computers that ask to be let in: they hear the host all the time.
+    proposal: Entity<MoveProposal>,
+    requests: Entity<LinkRequests>,
+    handoff: Option<(bool, Entity<Handoff>)>,
+    clones: Held<Vec<CloneSnapshot>>,
     offline_folded: bool,
     changing_clone: bool,
     /// The interface of an agent that has one: how often it was started anew.
@@ -207,7 +237,12 @@ impl Thread {
         let shown = nav::shown(window, cx);
         let now = cx.new(|cx| Now::new(conversation.clone(), cx));
         let live = conversation.read(cx).live.clone();
+        let clones = toasts::clones(cx);
+        let (id, linked) = (session.clone(), session.clone());
+        let proposal = cx.new(|cx| MoveProposal::new(id, window, cx));
+        let requests = cx.new(|cx| LinkRequests::new(linked, cx));
         let heard = vec![
+            cx.observe_in(&*clones, window, |this, _, window, cx| this.follow(window, cx)),
             cx.subscribe_in(&conversation, window, |this, _, event, window, cx| {
                 if matches!(event, Changed::Read) {
                     this.read(cx);
@@ -224,10 +259,6 @@ impl Thread {
             }),
             cx.observe_in(&sessions, window, |this, _, window, cx| this.follow(window, cx)),
             cx.observe(&shown, |_, _, cx| cx.notify()),
-            cx.observe(&*crate::ui::projects::toasts::clones(cx), |this, _, cx| {
-                this.tell(cx);
-                cx.notify();
-            }),
             cx.subscribe_in(&transcript, window, |this, _, act, window, cx| this.act(act.clone(), window, cx)),
             cx.subscribe_in(&ground, window, |this, _, told: &Told, window, cx| this.told(told.clone(), window, cx)),
             cx.observe_window_activation(window, |this, window, cx| {
@@ -270,7 +301,11 @@ impl Thread {
             hint: None,
             notice: SharedString::default(),
             problem: SharedString::default(),
-            ports: None,
+            agent: None,
+            proposal,
+            requests,
+            handoff: None,
+            clones,
             offline_folded: false,
             changing_clone: false,
             generation: 0,
@@ -366,8 +401,9 @@ impl Thread {
         self.facts.as_ref().is_some_and(|facts| facts.served)
     }
 
-    fn clone_of(&self, cx: &mut App) -> Option<slots::Clone> {
-        slots::clone(&self.info.as_ref()?.project, cx)
+    /// The clone of the project while it is not done.
+    fn clone_of(&self, cx: &App) -> Option<Unfinished> {
+        clone::of(self.clones.data(cx)?, &self.info.as_ref()?.project)
     }
 
     /// The folder can be checked: it is on this computer and nothing else holds the session up.
@@ -859,7 +895,7 @@ impl Thread {
             Act::Link { url, modified } => self.open(&url, modified, window, cx),
             Act::Browser(url) => nav::go(Go::Browser { url: Some(url), remember: true }, window, cx),
             Act::Outside(url) => self.open_outside(url, cx),
-            Act::Watch(call) => slots::watch_linked(call, window, cx),
+            Act::Watch(call) => linked::watch(LinkedCall { environment: call.environment, session: call.session }, window, cx),
             Act::Edit(text) => self.wish(Wish::Edit(text), cx),
             Act::Rewind { nth, prompt } => {
                 let target = Target { nth, expected: prompt };
@@ -929,9 +965,9 @@ impl Thread {
     /// Opens a link of the conversation. `modified` with the platform's key held.
     fn open(&mut self, url: &str, modified: bool, window: &mut Window, cx: &mut Context<Thread>) {
         let Some(info) = self.info.clone() else { return };
-        if modified && info.remote_host.is_some() && links::loopback_port(url).is_some() {
-            self.ports = Some(url.into());
-            return cx.notify();
+        if let Some(host) = info.remote_host.as_ref().filter(|_| modified && links::loopback_port(url).is_some()) {
+            let show = |url: String, window: &mut Window, cx: &mut App| nav::go(Go::Browser { url: Some(url), remember: false }, window, cx);
+            return files::forward_ports(self.id.clone(), host, Some(url.into()), show, window, cx);
         }
         if let Some(session) = url.strip_prefix(links::SESSION) {
             let to = if self.lane { Go::Lane { session: session.into(), replace: Some(self.id.clone()) } } else { Go::Session(session.into()) };
@@ -949,7 +985,7 @@ impl Thread {
                 self.notice = "This file is outside the remote workspace.".into();
                 cx.notify();
             }
-            Some(FileTarget::Outside(file)) => slots::open_outside(file, window, cx),
+            Some(FileTarget::Outside(file)) => files::outside::open(file, window, cx),
             Some(FileTarget::Inside(file)) => nav::go(Go::FileTab { owner: self.id.clone(), file: OpenFile { ..file }, document: false }, window, cx),
         }
     }
@@ -1054,8 +1090,8 @@ impl Thread {
                     toast_stack::show(Toast::warning("Select text in a response to cite it."), window, cx);
                 }
             }
-            "thread::ScrollUp" => transcript.update(cx, |transcript, cx| transcript.scroll_lines(-1., window, cx)),
-            "thread::ScrollDown" => transcript.update(cx, |transcript, cx| transcript.scroll_lines(1., window, cx)),
+            "thread::ScrollUp" => transcript.update(cx, |transcript, cx| transcript.scroll_lines(-1., cx)),
+            "thread::ScrollDown" => transcript.update(cx, |transcript, cx| transcript.scroll_lines(1., cx)),
             "thread::ScrollToTop" => transcript.update(cx, |transcript, cx| transcript.to_start(cx)),
             "thread::ScrollToBottom" => transcript.update(cx, |transcript, cx| transcript.to_end(cx)),
             _ if self.composer.is_some() => self.wish(Wish::Command(command.clone()), cx),
@@ -1104,6 +1140,7 @@ impl Thread {
             let done = done.await;
             let _ = this.update_in(cx, |this, _, cx| {
                 this.restarting = false;
+                this.wait_agent(cx);
                 match done {
                     Ok(()) if !chat => this.generation += 1,
                     Ok(()) => {}
@@ -1115,7 +1152,26 @@ impl Thread {
             });
         })
         .detach();
+        self.wait_agent(cx);
         cx.notify();
+    }
+
+    /// The buttons of the agent's own interface wait while it is started anew.
+    fn wait_agent(&self, cx: &mut Context<Thread>) {
+        if let Some((_, terminal)) = &self.agent {
+            terminal.update(cx, |terminal, cx| terminal.set_busy(self.restarting, cx));
+        }
+    }
+}
+
+impl Thread {
+    /// The banner of a session that moves or has moved, anew once this window gave the session up or took it back.
+    fn handoff(&mut self, session: &SessionInfo, window: &mut Window, cx: &mut Context<Thread>) -> Entity<Handoff> {
+        let detached = self.left.is_some();
+        if self.handoff.as_ref().is_none_or(|(left, _)| *left != detached) {
+            self.handoff = Some((detached, cx.new(|cx| Handoff::banner(session.clone(), detached, window, cx))));
+        }
+        self.handoff.as_ref().expect("it was just made").1.clone()
     }
 }
 
@@ -1144,6 +1200,9 @@ impl TabContent for Thread {
     fn show(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.visible = shown;
         self.transcript.update(cx, |transcript, cx| transcript.show(shown, cx));
+        if let Some((_, terminal)) = &self.agent {
+            terminal.update(cx, |terminal, cx| terminal.show(shown, window, cx));
+        }
         if shown {
             self.follow(window, cx);
         }
@@ -1161,9 +1220,9 @@ impl Thread {
     fn welcome(&self, width: Pixels, window: &mut Window, cx: &mut Context<Thread>) -> AnyElement {
         let draft = self.facts.as_ref().map(|facts| facts.draft.clone()).unwrap_or_default();
         if self.info.as_ref().is_some_and(|info| is_scratch(&info.project))
-            && let Some(triage) = slots::triage(&draft, window, cx)
+            && is_triage_prompt(&draft)
         {
-            return triage;
+            return triage::hero(window, cx);
         }
         let Some(info) = &self.info else { return div().into_any_element() };
         let last = info.project.rsplit(['/', '\\']).find(|part| !part.is_empty());
@@ -1193,7 +1252,8 @@ impl Thread {
         let facts = self.facts.as_ref()?;
         let setup = facts.setup.as_deref()?;
         let (border, blocked) = (look(cx).border, self.blocked());
-        let progress = (setup == "preparing").then(|| slots::worktree_progress(&self.id, window, cx).unwrap_or_else(|| div().id("preparing").role(Role::Status).child("Preparing worktree…").into_any_element()));
+        let id = self.id.clone();
+        let progress = (setup == "preparing").then(|| window.use_keyed_state("worktree", cx, |_, cx| job::Progress::new(id, cx)));
         let open = self.log_open.unwrap_or(blocked);
         let log = (!facts.log.is_empty()).then(|| {
             let label = if blocked { "Worktree setup failed" } else { "Setup log" };
@@ -1275,7 +1335,7 @@ impl Thread {
         Some(section.into_any_element())
     }
 
-    fn change_clone(&mut self, clone: &slots::Clone, discard: bool, window: &mut Window, cx: &mut Context<Thread>) {
+    fn change_clone(&mut self, clone: &Unfinished, discard: bool, window: &mut Window, cx: &mut Context<Thread>) {
         if std::mem::replace(&mut self.changing_clone, true) {
             return;
         }
@@ -1307,7 +1367,7 @@ impl Thread {
         cx.notify();
     }
 
-    fn ask_discard(&mut self, clone: slots::Clone, window: &mut Window, cx: &mut Context<Thread>) {
+    fn ask_discard(&mut self, clone: Unfinished, window: &mut Window, cx: &mut Context<Thread>) {
         let me = cx.weak_entity();
         Dialog::new(move |handle, _, _| {
             let (cancel, close, me, clone) = (handle.clone(), handle.clone(), me.clone(), clone.clone());
@@ -1334,7 +1394,7 @@ impl Thread {
         .open(window, cx);
     }
 
-    fn clone_banner(&self, clone: slots::Clone, cx: &mut Context<Thread>) -> AnyElement {
+    fn clone_banner(&self, clone: Unfinished, cx: &mut Context<Thread>) -> AnyElement {
         let act = if clone.cancels { "Cancel clone" } else { "Retry clone" };
         let (first, second) = (clone.clone(), clone.clone());
         let discard = (!clone.cancels).then(|| small("discard-clone", "Discard clone", Variant::Secondary).disabled(self.changing_clone).on_click(cx.listener(move |this, _, window, cx| this.ask_discard(first.clone(), window, cx))));
@@ -1427,30 +1487,30 @@ impl Thread {
     }
 
     /// The agent's own interface, in place of a transcript.
-    fn interface(&self, window: &mut Window, cx: &mut Context<Thread>) -> Option<AnyElement> {
+    fn interface(&mut self, window: &mut Window, cx: &mut Context<Thread>) -> Option<AnyElement> {
+        let shows = self.facts.as_ref().is_some_and(|facts| facts.terminal() && !facts.is("preparing"));
+        let shows = shows && !self.blocked() && self.left.is_none() && self.warm.error.is_none() && self.clone_of(cx).is_none();
+        // Its program ends with the view that shows it.
+        if !shows || !self.warm.up {
+            self.agent = None;
+            return shows.then(|| div().id("connecting").role(Role::Status).child("Connecting terminal…").into_any_element());
+        }
         let facts = self.facts.as_ref()?;
-        if !facts.terminal() || self.blocked() || self.left.is_some() || facts.is("preparing") || self.warm.error.is_some() || self.clone_of(cx).is_some() {
-            return None;
-        }
-        let waiting = || div().id("connecting").role(Role::Status).child("Connecting terminal…").into_any_element();
-        if !self.warm.up {
-            return Some(waiting());
-        }
         let act = |chat: bool| {
             let me = cx.weak_entity();
             let act: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |window, cx| drop(me.update(cx, |this, cx| this.restart(chat, window, cx))));
             act
         };
         let claude = facts.command.get(1).and_then(|program| program.rsplit(['/', '\\']).next()) == Some("claude");
-        let place = slots::AgentPlace {
-            session: self.id.clone(),
-            cwd: self.info.as_ref().map(|info| info.cwd.clone()).unwrap_or_default(),
-            terminal: format!("agent-{}-{}", self.view, self.generation),
-            busy: self.restarting,
-            restart: act(false),
-            resume: claude.then(|| act(true)),
-        };
-        let shown = slots::agent_terminal(place, window, cx).unwrap_or_else(waiting);
+        // A new name is a new terminal.
+        let name = format!("agent-{}-{}", self.view, self.generation);
+        if self.agent.as_ref().is_none_or(|(shown, _)| *shown != name) {
+            let agent = AgentView { session: self.id.clone(), cwd: self.info.as_ref().map(|info| info.cwd.clone()), resume: claude.then(|| act(true)), restart: act(false) };
+            let terminal = cx.new(|cx| Terminal::agent(name.clone(), agent, window, cx));
+            terminal.update(cx, |terminal, cx| terminal.show(self.visible, window, cx));
+            self.agent = Some((name, terminal));
+        }
+        let shown = self.agent.as_ref().map(|(_, terminal)| terminal.clone())?;
         let problem = (!self.problem.is_empty()).then(|| div().id("problem").role(Role::Alert).child(self.problem.clone()));
         Some(div().size_full().flex().flex_col().children(problem).child(div().flex_1().min_h_0().child(shown)).into_any_element())
     }
@@ -1499,12 +1559,9 @@ impl Render for Thread {
         top.extend(self.alerts(clone.is_some(), cx));
         if let Some(session) = &session {
             if transferred(session) {
-                top.extend(slots::handoff(session, self.left.is_some(), window, cx).map(|part| slot(part).into_any_element()));
+                top.push(slot(self.handoff(session, window, cx).into_any_element()).into_any_element());
             } else if served && self.left.is_none() && !self.private() && session.remote_host.is_none() && !self.offline(cx) {
-                top.extend(slots::move_proposal(session, window, cx).map(|part| slot(part).into_any_element()));
-            }
-            if let (Some(url), Some(remote)) = (&self.ports, &session.remote_host) {
-                top.extend(slots::forwarded_ports(&self.id, remote, url, window, cx).map(|part| slot(part).into_any_element()));
+                top.push(slot(self.proposal.clone().into_any_element()).into_any_element());
             }
         }
         top.extend(self.previous(cx));
@@ -1522,14 +1579,14 @@ impl Render for Thread {
         if working && self.left.is_none() && self.visible {
             under.extend(self.subagents.draw(&self.id, cx.weak_entity(), cx));
         }
-        under.extend(slots::link_requests(&self.id, window, cx).map(|part| slot(part).into_any_element()));
+        under.push(slot(self.requests.clone().into_any_element()).into_any_element());
         let open = read && clone.is_none() && !self.blocked();
         if open && self.visible && self.left.is_none() && !self.private() && !self.remote() {
-            under.extend(slots::mcp_sign_in(&self.id, window, cx).map(|part| slot(part).into_any_element()));
+            under.extend(providers::mcp_sign_in_card(&self.id, window, cx).map(|part| slot(part).into_any_element()));
         }
         if open && !served {
             let revision = self.conversation.read(cx).shown.thread.limits_revision;
-            under.extend(slots::usage_limit(&self.id, working, revision, window, cx).map(|part| slot(part).into_any_element()));
+            under.extend(providers::usage_limit(&self.id, working, revision, window, cx).map(|part| slot(part).into_any_element()));
         }
         if let Some(clone) = clone {
             under.push(self.clone_banner(clone, cx));
@@ -1549,7 +1606,7 @@ impl Render for Thread {
             let take: Rc<dyn Fn(String, &mut Window, &mut App)> = Rc::new(move |text, _, cx| drop(me.update(cx, |this, cx| this.wish(Wish::Append(text), cx))));
             take
         });
-        under.extend(slots::bot_answers(&self.id, take, window, cx).map(|part| slot(part).into_any_element()));
+        under.extend(bots::answers(&self.id, take, window, cx).map(|part| slot(part).into_any_element()));
         if moves.is_none() && self.left.is_none() && read {
             under.push(slot(self.now.clone().into_any_element()).into_any_element());
             if open && !offline {
@@ -1560,7 +1617,7 @@ impl Render for Thread {
                 field.child(composer.clone()).into_any_element()
             }));
         }
-        let backdrop = blank.then(|| slots::backdrop(column, inset, window, cx)).flatten();
+        let backdrop = blank.then(|| backdrop::behind(column, inset, window, cx)).flatten();
         let ends = (tall - px(340.)).clamp(px(0.), px(100.));
         ground.child(self.measure(cx)).children(backdrop).child(
             div().relative().size_full().pr(inset).flex().flex_col().when(blank, |body| body.justify_center().pb(ends)).children(top).child(transcript).children(under),

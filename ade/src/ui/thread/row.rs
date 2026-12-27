@@ -3,6 +3,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::accesskit::Live;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, ClipboardItem, Context, Div, FontWeight, HighlightStyle, Hsla, Role, SharedString, Task, WeakEntity, Window, div, px, rgb};
 use serde_json::Value;
@@ -393,12 +394,13 @@ impl Transcript {
             }
             Body::Note(whole) => {
                 let lower = whole.to_lowercase();
-                let color = if lower.contains("error") || lower.contains("fail") { danger } else { secondary };
+                let failed = lower.contains("error") || lower.contains("fail");
+                let color = if failed { danger } else { secondary };
                 let (tag, said) = note(whole);
                 let lead = format!("* {tag}: ");
                 let medium = HighlightStyle { font_weight: Some(FontWeight::MEDIUM), ..Default::default() };
                 let words = plain(format!("{lead}{said}")).styled(vec![(0..lead.len(), medium)]);
-                document("text", words_at(div()).text_color(color).child(words), self.marks(ix), None, cx).into_any_element()
+                document("text", words_at(div()).when(failed, |words| words.data("class", "text-danger")).text_color(color).child(words), self.marks(ix), None, cx).into_any_element()
             }
             Body::Banner { text, rate_limit, at: came } => self.draw_banner(ix, at, text, *rate_limit, *came, cx),
             Body::Footer(footer) => self.draw_footer(at, id, footer, cx),
@@ -447,7 +449,7 @@ impl Transcript {
             let shown: SharedString = if long && !open { prompt.split('\n').take(FOLDED_LINES).collect::<Vec<_>>().join("\n").into() } else { self.words(row, prompt) };
             div().child(plain(shown))
         };
-        let bubble = text(div(), 400, 14., 22.75).relative().max_w(gpui_kit::relative(0.8)).min_w_0().rounded(radius::XL2).bg(bubble).p(px(12.)).child(document("text", words, self.marks(ix), None, cx)).children(fold);
+        let bubble = text(div(), 400, 14., 22.75).data("class", "bubble").relative().max_w(gpui_kit::relative(0.8)).min_w_0().rounded(radius::XL2).bg(bubble).p(px(12.)).child(document("text", words, self.marks(ix), None, cx)).children(fold);
         let named = mentions(prompt);
         let chips: Vec<AnyElement> = named
             .into_iter()
@@ -585,7 +587,7 @@ impl Transcript {
             .children(retry)
             .children(time);
         let words = text(div(), 400, 14., 22.75).ml(px(30.)).py(px(4.)).text_color(fade(foreground, 0.8)).child(plain(message.to_string()));
-        div().id("banner").role(Role::Alert).aria_label("Activity").p(px(2.)).child(document("text", div().child(head).child(words), self.marks(ix), None, cx)).into_any_element()
+        div().id("banner").role(Role::Alert).aria_label("Activity").a11y_synthetic_children(|node| node.parent_node().set_live(Live::Polite)).p(px(2.)).child(document("text", div().child(head).child(words), self.marks(ix), None, cx)).into_any_element()
     }
 
     /// A turn's head, as T3 Code's: "Working for" while it runs, then how long it took and how it ended, which folds the

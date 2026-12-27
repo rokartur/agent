@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::Value;
 use crate::shell::{AppHandle, State};
 
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 pub struct Transcript {
     pub previous_session: Option<String>,
     pub records: Vec<Record>,

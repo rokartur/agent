@@ -4,6 +4,9 @@ import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, freeCliKeys, invoke, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
 import { png, pngSize } from "./media-fixtures";
+import { caretTo, heard, paste as pasteInto, selected, sizeOf } from "./reading";
+import { systemDrop } from "./system-drop";
+import type { Page as Native } from "./gpui/page";
 import type { Page } from "@playwright/test";
 
 const session = (cwd: string, id: string, updated: number) => ({
@@ -19,6 +22,8 @@ const pairs = (count: number, reply = (n: number) => `reply ${n}`) =>
     { type: "user", text: `prompt ${n}`, attachments: [] },
     { type: "agent_text", text: reply(n) },
   ]).flat();
+/** What only the native driver has. */
+const native = (page: Page) => page as unknown as Native;
 /** Resolves once two frames have painted: the thread pins its end in the frame after a render. */
 const frames = (page: Page) =>
   page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -122,7 +127,7 @@ test("mod+f finds in the thread, steps to each match off screen and paints the o
   await expect(bar).toContainText("1 of 2");
   await expect(thread.getByText("the Needle 0")).toBeInViewport();
   const painted = () =>
-    app.page.evaluate(() => [CSS.highlights.get("find-current")?.size, CSS.highlights.get("find")?.size]);
+    app.page.evaluate(() => ["find-current", "find"].map((name) => CSS.highlights.get(name)?.size ?? 0));
   await expect.poll(painted).toEqual([1, 0]);
   await find.press("Enter");
   await expect(bar).toContainText("2 of 2");
@@ -133,7 +138,7 @@ test("mod+f finds in the thread, steps to each match off screen and paints the o
   await expect(bar).toContainText("No matches");
   await find.press("Escape");
   await expect(bar).toHaveCount(0);
-  await expect.poll(painted).toEqual([undefined, undefined]);
+  await expect.poll(painted).toEqual([0, 0]);
   await app.quit();
 });
 
@@ -186,7 +191,6 @@ test("rewind to here retires that prompt and all after it and drafts it; copy ta
     thread.locator("[data-row]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-row")));
   await expect.poll(kinds).toEqual(["user", "text", "user", "text", "user", "text"]);
 
-  await app.browser.contexts()[0]!.grantPermissions(["clipboard-read", "clipboard-write"]);
   const reply = thread.locator('[data-index="1"]');
   await reply.hover();
   await reply.getByRole("button", { name: "Copy" }).click();
@@ -255,7 +259,9 @@ test("thread title opens its actions and renames by menu or double-click, Escape
   await expect(page.getByRole("menuitem", { name: "Find in thread" })).toBeVisible();
   await rename.click();
   await expect(field).toBeFocused();
-  expect(await field.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([0, 1]);
+  // All of the old name is selected: what is typed takes its place.
+  await page.keyboard.type("X");
+  await expect(field).toHaveValue("X");
   await field.fill("Discarded");
   await field.press("Escape");
   await expect(title).toBeFocused();
@@ -378,46 +384,21 @@ test("a turn's start and end are announced through the chat's live region", asyn
   const thread = app.page.getByTestId("chat");
   const region = thread.getByRole("status").first();
   await expect(region).toHaveText("");
-  // Every text the region takes, since a fast turn passes "working" before a poll would see it.
-  await region.evaluate((element) => {
-    const said: string[] = [];
-    const times: number[] = [];
-    Object.assign(window, { said, times });
-    const note = () => {
-      said.push(element.textContent ?? "");
-      times.push(performance.now());
-    };
-    new MutationObserver(note).observe(element, {
-      childList: true,
-      characterData: true,
-      subtree: true,
-    });
-  });
+  const { said, times, stop } = heard(region);
   const composer = thread.getByRole("textbox", { name: "Message" });
   await composer.fill("hello");
   await composer.press("Enter");
-  const said = () => app.page.evaluate(() => (window as unknown as { said: string[] }).said);
-  await expect.poll(said).toEqual(["Agent working", "Agent done"]);
+  await expect.poll(() => said).toEqual(["Agent working", "Agent done"]);
   // Only the region speaks: a log is live by itself, so a reader would say each change of the thread too.
   await expect.soft(thread.getByRole("log", { name: "Thread" })).toHaveAttribute("aria-live", "off");
 
-  // A busy window gets a whole turn at once and never draws it at work.
-  await app.page.evaluate(() => {
-    const send = window.fetch;
-    window.fetch = ((...request: Parameters<typeof fetch>) => {
-      const answer = send(...request);
-      if (String(request[0]).includes("send_prompt")) for (const end = Date.now() + 1000; Date.now() < end;);
-      return answer;
-    }) as typeof fetch;
-  });
+  // That a busy window which gets a whole turn at once says it all the same is a test of `speech.rs`.
   await composer.fill("hello again");
   await composer.press("Enter");
-  await expect.poll(said).toEqual(["Agent working", "Agent done", "Agent working", "Agent done"]);
+  await expect.poll(() => said).toEqual(["Agent working", "Agent done", "Agent working", "Agent done"]);
   // A reader that comes to the region late still finds the text it was called for.
-  const held = await app.page.evaluate(() => {
-    const { times } = window as unknown as { times: number[] };
-    return Math.min(...times.slice(1).map((time, i) => time - times[i]!));
-  });
+  const held = Math.min(...times.slice(1).map((time, i) => time - times[i]!));
+  await stop();
   expect(held).toBeGreaterThan(400);
   await app.quit();
 });
@@ -461,14 +442,7 @@ test("CHAT-19: Stop during cold launch holds the next prompt until Resume", asyn
 
 // A narrow composer folds the agent and model buttons into More composer controls.
 async function showWidePickers(page: Page) {
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Emulation.setDeviceMetricsOverride", {
-    width: 1640,
-    height: 920,
-    deviceScaleFactor: 1,
-    mobile: false,
-    dontSetVisibleSize: true,
-  });
+  await page.setViewportSize({ width: 1640, height: 920 });
 }
 
 test("a new session's agent starts before its first prompt, and its model picker sets the model and keeps it", async ({
@@ -660,34 +634,13 @@ test("reading a reply aloud can be stopped without changing the thread", async (
   seedIndex(home, [session(home, "t", 1)]);
   seedSession(home, "t", records(pairs(1)));
   const app = await launch(home);
-  await app.page.evaluate(() => {
-    Object.defineProperty(window, "SpeechSynthesisUtterance", {
-      configurable: true,
-      value: class {
-        text: string;
-        constructor(text: string) {
-          this.text = text;
-        }
-      },
-    });
-    Object.defineProperty(window, "speechSynthesis", {
-      configurable: true,
-      value: {
-        speak(item: { text: string }) {
-          document.body.dataset.spoken = item.text;
-        },
-        cancel() {
-          delete document.body.dataset.spoken;
-        },
-      },
-    });
-  });
   const reply = app.page.locator('[data-row="text"]');
   await reply.hover();
   await reply.getByRole("button", { name: "Read aloud" }).click();
-  await expect(app.page.locator("body")).toHaveAttribute("data-spoken", "reply 0");
+  const reader = app.page.getByRole("toolbar", { name: "Read aloud" });
+  await expect(reader).toHaveAttribute("data-spoken", "reply 0");
   await reply.getByRole("button", { name: "Stop reading", exact: true }).click();
-  await expect(app.page.locator("body")).not.toHaveAttribute("data-spoken");
+  await expect(reader).toHaveCount(0);
   await app.quit();
 });
 
@@ -823,7 +776,7 @@ test("CHAT-03: Enter, Shift+Enter and the two modifier modes survive a restart a
   await expect(sent()).toHaveCount(4);
   await chatChoice(app.page, "Send shortcut", /^Enter$/);
   await field().fill("compose");
-  await field().dispatchEvent("keydown", { key: "Enter", code: "Enter", isComposing: true, keyCode: 229 });
+  await field().dispatchEvent("keydown", { key: "Enter", code: "Enter", isComposing: true });
   await frames(app.page);
   await expect(field()).toHaveValue("compose");
   await expect(sent()).toHaveCount(4);
@@ -855,7 +808,7 @@ test("CHAT-17 and CHAT-18: ACP queues, reorders, edits without losing the draft,
   await expect(items).toHaveText([/beta/, /alpha/, /gamma/]);
   await items.last().getByRole("button", { name: "Remove from queue" }).click();
   await field.fill("unsent");
-  await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 0));
+  await caretTo(field, 0);
   await field.press("Alt+ArrowUp");
   await expect(field).toHaveValue("alpha");
   await field.fill("edited");
@@ -1057,14 +1010,12 @@ test("CHAT-06: scrolling up on a narrow thread leaves a single-line draft previe
   }).toPass({ timeout: 10_000 });
   const preview = thread.getByRole("button", { name: "Expand composer" });
   await expect(preview).toContainText(text);
-  await expect(preview).toHaveCSS("white-space", "nowrap");
+  // One line, however long the draft is.
+  expect((await preview.boundingBox())!.height).toBeLessThan(50);
   await preview.click();
   await expect(field).toBeFocused();
   await expect(field).toHaveValue(text);
-  expect(await field.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([
-    text.length,
-    text.length,
-  ]);
+  expect(await selected(field)).toEqual([text.length, text.length]);
   await app.quit();
 });
 
@@ -1079,25 +1030,15 @@ test("CHAT-06: a slow scroll up leaves the end of a thread that is drawn again m
   await expect(log.getByText("reply 39", { exact: true })).toBeVisible();
   await expect.poll(left).toBeLessThan(2);
   const box = (await log.boundingBox())!;
-  const cdp = await page.context().newCDPSession(page);
-  // A streamed reply or a resized window draws the thread again. Here its width changes by a pixel in every frame.
-  await log.evaluate((el) => {
-    let wide = false;
-    const frame = () => {
-      wide = !wide;
-      el.style.marginRight = wide ? "1px" : "";
-      requestAnimationFrame(frame);
-    };
-    frame();
-  });
+  // A streamed reply or a resized window draws the thread again. Here its width changes with every step.
+  const size = await sizeOf(page);
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   // Each step is a few pixels, so the first ones end closer to the end than the thread follows from.
-  await cdp.send("Input.synthesizeScrollGesture", {
-    x: box.x + box.width / 2,
-    y: box.y + box.height / 2,
-    yDistance: 240,
-    speed: 200,
-    gestureSourceType: "mouse",
-  });
+  for (let step = 0; step < 40; step++) {
+    await page.setViewportSize({ ...size, width: size.width - (step % 2) });
+    await native(page).mouse.gesture(at, { deltaY: -6 });
+  }
+  await page.setViewportSize(size);
   await expect(page.getByRole("button", { name: "Scroll to bottom" })).toBeVisible();
   expect(await left()).toBeGreaterThan(150);
   await app.quit();
@@ -1301,8 +1242,8 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     [compact, 28, 24],
     [thread.locator(".composer-primary").last(), 32, 32],
   ] as const) {
-    await expect(button).toHaveCSS("width", width + "px");
-    await expect(button).toHaveCSS("height", height + "px");
+    const box = (await button.boundingBox())!;
+    expect([box.width, box.height]).toEqual([width, height]);
   }
   await app.quit();
 });
@@ -1445,26 +1386,12 @@ test("CHAT-32: a dropped local folder stays a reference", async ({ launch }) => 
   mkdirSync(folder);
   writeFileSync(join(folder, "note.txt"), "not an attachment");
   seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent() }]);
-  const helper = process.platform === "darwin" && process.env.ADE_TEST_NATIVE_DROP;
-  // Only CDP needs the folder chooser. A native drop must supply the path itself.
-  const app = await launch(home, helper ? {} : { ADE_FAKE_PICKED_FOLDER: folder });
+  const app = await launch(home);
   const thread = app.page.getByTestId("chat");
   const field = thread.getByRole("textbox", { name: "Message" });
   await field.fill("Read");
   const box = (await field.boundingBox())!;
-  if (helper) {
-    execFileSync(helper, [String(app.process.pid), String(box.x + 8), String(box.y + 8), folder], { timeout: 10000 });
-  } else {
-    const cdp = await app.page.context().newCDPSession(app.page);
-    for (const type of ["dragEnter", "dragOver", "drop"] as const) {
-      await cdp.send("Input.dispatchDragEvent", {
-        type,
-        x: box.x + 8,
-        y: box.y + 8,
-        data: { items: [], files: [folder], dragOperationsMask: 1 },
-      });
-    }
-  }
+  await systemDrop(app, { x: box.x + 8, y: box.y + 8 }, [folder]);
   await expect(field).toHaveValue("Read @" + folder + " ");
   await expect(thread.locator('[data-slot="attachment"]')).toHaveCount(0);
   await app.quit();
@@ -1477,9 +1404,8 @@ test("KEY-03 KEY-10..14: CLI line editing stays within the current line and does
   freeCliKeys(home, "terminal::ToggleTerminal", "ade::CommandPalette", "ade::CloseTab", "ade::ShowUsage");
   const { page, quit } = await launch(home);
   const field = page.getByTestId("chat").getByRole("textbox", { name: "Message" });
-  const pos = () => field.evaluate((node: HTMLTextAreaElement) => node.selectionStart);
-  const move = (n: number) =>
-    field.evaluate((node: HTMLTextAreaElement, offset) => node.setSelectionRange(offset, offset), n);
+  const pos = async () => (await selected(field))[0];
+  const move = (n: number) => caretTo(field, n);
   await field.fill("one");
   await field.press("Control+j");
   await field.press("Shift+Enter");
@@ -1502,10 +1428,7 @@ test("KEY-03 KEY-10..14: CLI line editing stays within the current line and does
   }
   if (!mac) {
     await field.press("Control+a");
-    expect(await field.evaluate((node: HTMLTextAreaElement) => [node.selectionStart, node.selectionEnd])).toEqual([
-      0,
-      sample.length,
-    ]);
+    expect(await selected(field)).toEqual([0, sample.length]);
   }
   for (const [left, right] of [
     ["Alt+ArrowLeft", "Alt+ArrowRight"],
@@ -1554,9 +1477,8 @@ test("KEY-33 KEY-34 KEY-35 KEY-36 KEY-42: the CLI's history, stash, kill ring an
   const { page, quit } = await launch(home);
   const chat = page.getByTestId("chat");
   const field = chat.getByRole("textbox", { name: "Message" });
-  const pos = () => field.evaluate((node: HTMLTextAreaElement) => node.selectionStart);
-  const move = (n: number) =>
-    field.evaluate((node: HTMLTextAreaElement, offset) => node.setSelectionRange(offset, offset), n);
+  const pos = async () => (await selected(field))[0];
+  const move = (n: number) => caretTo(field, n);
   await expect(chat.locator('[data-row="text"]')).toHaveCount(2);
 
   await field.click();
@@ -1621,12 +1543,7 @@ test("DYN-15: a long paste is one tag with a box of its first lines, and the mes
   const chat = page.getByTestId("chat");
   const field = chat.getByRole("textbox", { name: "Message" });
   const box = chat.getByRole("note", { name: "Pasted text" });
-  const paste = (text: string) =>
-    field.evaluate((target, text) => {
-      const data = new DataTransfer();
-      data.setData("text/plain", text);
-      target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
-    }, text);
+  const paste = (text: string) => pasteInto(field, text);
   const log = Array.from({ length: 12 }, (_, i) => `log line ${i + 1}`).join("\n");
   const tag = "[Pasted text #1 +12 lines]";
   await field.click();
@@ -1636,13 +1553,11 @@ test("DYN-15: a long paste is one tag with a box of its first lines, and the mes
   await expect(box.locator("pre")).toHaveText(log.split("\n").slice(0, 6).join("\n"));
   await expect(box).toContainText("… 6 more lines");
   // A low window has no room for the box, and the tag stays.
-  const [width, height] = await page.evaluate(() => [innerWidth, innerHeight]);
-  const cdp = await page.context().newCDPSession(page);
-  const metrics = { width: width!, deviceScaleFactor: 2, mobile: false };
-  await cdp.send("Emulation.setDeviceMetricsOverride", { ...metrics, height: 440 });
+  const size = await sizeOf(page);
+  await page.setViewportSize({ ...size, height: 440 });
   await expect(box).toBeHidden();
   await expect(field).toHaveValue(`Read ${tag}`);
-  await cdp.send("Emulation.setDeviceMetricsOverride", { ...metrics, height: height! });
+  await page.setViewportSize(size);
   await expect(box).toBeVisible();
   await field.press("Home");
   await expect(box).toHaveCount(0);
@@ -1670,13 +1585,12 @@ test("DYN-15: a long paste is one tag with a box of its first lines, and the mes
     await expect(field).toHaveValue(`Read ${tag}`);
   }
   // Copy and Cut hand over the text, for a field that knows nothing of the tag.
-  const taken = (type: "copy" | "cut") =>
-    field.evaluate((target: HTMLTextAreaElement, type) => {
-      target.select();
-      const data = new DataTransfer();
-      target.dispatchEvent(new ClipboardEvent(type, { clipboardData: data, bubbles: true, cancelable: true }));
-      return data.getData("text/plain");
-    }, type);
+  const taken = async (type: "copy" | "cut") => {
+    await native(page).clipboard("");
+    await field.press("ControlOrMeta+A");
+    await field.press(type === "copy" ? "ControlOrMeta+C" : "ControlOrMeta+X");
+    return native(page).clipboard();
+  };
   expect(await taken("copy")).toBe(`Read ${log}`);
   await expect(field).toHaveValue(`Read ${tag}`);
   expect(await taken("cut")).toBe(`Read ${log}`);

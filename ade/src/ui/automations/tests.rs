@@ -177,7 +177,7 @@ async fn escape_and_the_arrows_walk_the_runs_of_a_session(cx: &mut TestAppContex
     }))
     .unwrap();
     let (_, window, _) = open(cx, |_| {}, |_, cx| cx.new(|_| Empty));
-    act(window, cx, |window, cx| drop(session_workflows::open("s1".into(), std::rc::Rc::new(reply), None, window, cx)));
+    act(window, cx, |window, cx| drop(session_workflows::open("s1".into(), std::rc::Rc::new(reply), None, |_, _| {}, window, cx)));
     let focused = |window: &Window| {
         let is = |id: (&'static str, usize)| window.try_find(id).and_then(|found| found.focused()) == Some(true);
         // A place has the focus with everything in it, so the innermost one counts.

@@ -213,7 +213,7 @@ pub fn by_name(a: &str, b: &str) -> Ordering {
     a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| b.cmp(a))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "driver"))]
 pub mod tests {
     use ade_host::environments::{Facts, Route};
 

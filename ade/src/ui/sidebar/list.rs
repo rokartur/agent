@@ -150,6 +150,12 @@ fn again(this: &WeakEntity<Sidebar>, window: &Window) {
     });
 }
 
+/// A line of a project's folder while there are bots: a bot can land on it, and the folder's line runs through it.
+fn in_folder(line: AnyElement, project: &str, cx: &App) -> AnyElement {
+    let rail = div().absolute().top_0().bottom(px(-1.)).left(px(16.)).w(px(1.)).bg(look(cx).border);
+    bots::lands_in_project(div().id("bot-place").relative().child(line).child(rail), project, cx).into_any_element()
+}
+
 impl Sidebar {
     fn list_geometry(&self, window: &Window) -> Geometry {
         let (facts, list) = (&self.facts, &self.list);
@@ -372,7 +378,7 @@ impl Sidebar {
             Item::Group(group) => self.group_head(group, key, &drawing.tones, window, cx),
             Item::Bot { id, project } => {
                 let bot = bots::row(id, &self.bots_listed(cx), window, cx);
-                bots::lands_in_project(div().id("bot-place").child(bot), project, cx).into_any_element()
+                in_folder(bot, project, cx)
             }
             Item::Row(row) if row.shelf == Shelf::Drafts => self.draft_row(row, key, drawing, window, cx),
             Item::Row(row) => {
@@ -387,12 +393,9 @@ impl Sidebar {
                     status: Some(thread.row.status),
                     remote: thread.info.as_ref().is_some_and(|info| info.view.host.is_some()),
                 };
-                let focus = self.list.focus(key, cx);
-                // While the title is written Escape is the field's, and an open card would take it.
-                let renames = self.renaming.as_ref().is_some_and(|renaming| renaming.id == thread.id());
-                let drawn = card::hover(SharedString::from(format!("card:{key}")), drawn, of).when(!renames, |card| card.focus(&focus)).side(Side::Right).into_any_element();
+                let drawn = card::hover(SharedString::from(format!("card:{key}")), drawn, of).side(Side::Right).into_any_element();
                 match &row.folder {
-                    Some(project) if self.bots.is_some() => bots::lands_in_project(div().id("bot-place").child(drawn), project, cx).into_any_element(),
+                    Some(project) if self.bots.is_some() => in_folder(drawn, project, cx),
                     _ => drawn,
                 }
             }

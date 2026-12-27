@@ -98,6 +98,8 @@ pub struct Reader {
     /// The whole spoken text, and the word that is said in it.
     pub text: SharedString,
     pub word: Range<usize>,
+    /// What the voice was last given to say.
+    saying: SharedString,
     pub rate: f64,
     pub error: SharedString,
     chunks: Vec<Chunk>,
@@ -152,6 +154,7 @@ impl Reader {
             skip_code: true,
             text: SharedString::default(),
             word: 0..0,
+            saying: SharedString::default(),
             rate,
             error: SharedString::default(),
             chunks: Vec::new(),
@@ -271,6 +274,7 @@ impl Reader {
             self.status = Status::Loading;
         }
         self.word = from..from;
+        self.saying = chunk.text[from - chunk.start..].to_string().into();
         let me = cx.weak_entity();
         let tell: Tell = Rc::new(move |event, cx| drop(me.update(cx, |this, cx| this.hear(token, at, event, cx))));
         voice.speak(&chunk.text, from - chunk.start, self.rate, tell, cx);
@@ -297,6 +301,8 @@ impl Reader {
                 // Some voices give no length: the word then goes on to the next blank.
                 let length = if word.is_empty() { reading::word_length(&self.text, from) } else { word.len() };
                 self.word = from..from + length;
+                #[cfg(feature = "driver")]
+                sound::heard::word(&self.said());
             }
             Event::Ended => match next {
                 Some(next) => self.speak(next.start, true, cx),
@@ -828,6 +834,8 @@ impl Sounds {
         let at = starts(piece, player.duration()).iter().rposition(|start| *start <= player.position());
         if at.is_some() && at != turn.told {
             turn.told = at;
+            #[cfg(feature = "driver")]
+            sound::heard::place(player.position());
             let word = piece.words[at.unwrap_or_default()].range.clone();
             cx.defer(move |cx| tell(Event::Word(word), cx));
         }
@@ -920,6 +928,7 @@ pub fn bar(window: &Window, cx: &mut App) -> Option<gpui_kit::AnyElement> {
     if state.status == Status::Idle {
         return None;
     }
+    let saying = state.saying.clone();
     let (failed, paused, rate, detached) = (state.status == Status::Error, state.status == Status::Paused, state.rate, state.detached);
     let words: SharedString = match state.status {
         Status::Error => tr(&state.error, cx),
@@ -968,6 +977,7 @@ pub fn bar(window: &Window, cx: &mut App) -> Option<gpui_kit::AnyElement> {
     let close = icon_button("stop", if failed { "Dismiss" } else { "Stop reading" }, Some("close"), false, cx).on_click(act(|reader, cx| reader.stop(None, cx)));
     let bar = text(div(), 400, 12., 16.)
         .id("read-aloud-bar")
+        .data("spoken", &saying)
         .role(Role::Toolbar)
         .aria_label("Read aloud")
         .flex()
@@ -982,7 +992,7 @@ pub fn bar(window: &Window, cx: &mut App) -> Option<gpui_kit::AnyElement> {
         .children(toggle)
         .child(status)
         // The word being said: a caption for the eye, the voice already says it.
-        .child(div().min_w_0().flex_1().truncate().text_color(foreground).child(said))
+        .child(div().data("class", "truncate").min_w_0().flex_1().truncate().text_color(foreground).child(said))
         .children(controls)
         .child(close);
     Some(bar.into_any_element())

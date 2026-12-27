@@ -20,11 +20,11 @@ mod menu;
 mod menus;
 mod model;
 mod pill;
-mod prefs;
+pub mod prefs;
 mod row;
 mod scope;
 mod settings;
-mod snooze;
+pub mod snooze;
 mod undo;
 #[cfg(test)]
 mod window_tests;
@@ -47,10 +47,11 @@ use serde_json::Value;
 
 use self::facts::{Facts, Keep, core_view, has_filter};
 pub use self::layout_editor::LayoutEditor;
+pub use self::marks::status_glyph;
 use self::model::{Asked, Checkout, Dragged, Item, partition, threads};
 use self::prefs::Prefs;
 pub use self::settings::{Navigation, Part, Rows};
-pub use self::undo::{Undo, offer};
+pub use self::undo::{Revert, Undo, offer};
 use super::keys::Command;
 use super::kit::segmented_control::SegmentedControl;
 use super::nav::{self, Page, Shown};
@@ -183,6 +184,12 @@ struct Timers {
 struct Sidebars(HashMap<WindowId, WeakEntity<Sidebar>>);
 
 impl Global for Sidebars {}
+
+/// The thread below `id` in the list of the window, for a message sent with "and go to the next".
+pub fn next_after(id: &str, window: &Window, cx: &App) -> Option<String> {
+    let sidebar = cx.try_global::<Sidebars>()?.0.get(&window.window_handle().window_id())?.upgrade()?;
+    sidebar.read(cx).after(id, cx)
+}
 
 const REPOSITORIES: &str = "sidebar-repositories";
 const GENERATORS: &str = "text-generators";

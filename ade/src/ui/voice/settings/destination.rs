@@ -11,13 +11,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, AsyncWindowContext, Context, Entity, SharedString, Subscription, Task, WeakEntity, Window, div, px};
 
 use super::parts::{alert, ask_again, button, choose, failed, held, quiet, small, status};
-use super::secret_source;
 use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::look;
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::Input;
+use crate::ui::providers::secrets;
 use crate::ui::voice::dictation::{AVAILABLE, STATUS};
 use crate::ui::voice::prefs::{self, DEFAULT_OPENROUTER_MODEL};
 use crate::ui::voice::settings_model::Choice;
@@ -130,7 +130,7 @@ pub fn cloud_key(provider: Provider, asks: Asks, below: impl FnOnce(&mut Window,
         .flex_col()
         .gap(px(8.))
         .child(Input::new(&draft, words("{company} API key", cx)).labelled().content(InputContentType::Password).disabled(stopped))
-        .children(secret_source(&draft, stopped, window, cx))
+        .children(secrets::source(&draft, stopped, false, window, cx))
         .child(small(tr("Kept in the system keychain, never in settings.json. A keychain: or op:// reference works too.", cx), cx))
         .child(div().flex().flex_wrap().gap(px(8.)).child(save).children(remove));
     let key = match known.key {

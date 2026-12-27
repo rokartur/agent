@@ -26,8 +26,8 @@ use super::dock::view::{Drag, GroupBox};
 use super::nav::{self, After, DiffRequest, Forge, Go, Insert, OpenFile, Page, Shown};
 use super::navigation::{self, COMPACT, Details, SHEET, Visits, is_scratch};
 use super::quit::Quit;
-use super::tabs::{self, Ask, Status, TabView};
-use super::{bots, browser, data, desktop, device, drafts, forge, onboarding, projects, settings, sidebar, terminal, thread, usage};
+use super::tabs::{self, Ask, Status, TabContent, TabView};
+use super::{bots, browser, data, desktop, device, drafts, forge, keys, onboarding, projects, settings, sidebar, terminal, thread, usage};
 use crate::query::{self, Held};
 use crate::{host, prefs};
 
@@ -80,10 +80,10 @@ pub struct Workspace {
     /// The list as it was last drawn.
     list: Rc<Vec<SessionInfo>>,
     activity: Held<Vec<Entry>>,
-    /// Tells of sessions in the background.
-    notices: Entity<super::activity::Notices>,
     badge: Option<usize>,
     details_setting: Held<(bool, bool)>,
+    /// The rows of every thread, for whether a turn runs in the chat.
+    rows: Held<ade_host::sidebar::Listing>,
     scripts: Option<(String, Held<ActionsView>)>,
     /// None until the sessions are known.
     pub panes: Option<Panes>,
@@ -192,12 +192,14 @@ impl Workspace {
         let layout = ade_host::window::layout(host::app(cx).state());
         let writer = cx.new(|_| drafts::Writer::new(layout, |layout: &Layout, _, cx| host::blocking({ let layout = layout.clone(); move |app| ade_host::window::save_layout(app.state(), layout) }, cx)));
         let (sessions, activity, details_setting) = (data::sessions(cx), data::activity(cx), details_setting(cx));
+        let rows = data::sidebar(ade_core::sidebar::View::default(), cx);
         let (width, open) = navigation::sidebar(f32::from(window.viewport_size().width), cx);
         let quit = cx.new(|cx| Quit::new(window, cx));
         let changes = vec![
             query::watch(&sessions, cx),
             query::watch(&activity, cx),
             query::watch(&details_setting, cx),
+            query::watch(&rows, cx),
             crate::live::on_every(cx, |_, updates, cx| stale(updates.iter().map(|update| &update.record.event), cx)),
             cx.subscribe(&writer, |workspace, _, drafts::Failed(error), cx| {
                 if workspace.issue.is_none() {
@@ -205,7 +207,10 @@ impl Workspace {
                     cx.notify();
                 }
             }),
-            cx.subscribe(&quit, |workspace, _, _: &super::quit::Leave, cx| workspace.save_and_quit(cx)),
+            cx.subscribe(&quit, |workspace, _, super::quit::Failed(said), cx| {
+                workspace.issue = Some(Issue::Quit(said.clone().into()));
+                cx.notify();
+            }),
             cx.observe_window_bounds(window, |workspace, window, cx| {
                 let viewport = f32::from(window.viewport_size().width);
                 workspace.width = navigation::clamp_sidebar(workspace.width, viewport);
@@ -227,9 +232,9 @@ impl Workspace {
             sessions,
             list: Rc::default(),
             activity,
-            notices: cx.new(|cx| super::activity::Notices::new(window, cx)),
             badge: None,
             details_setting,
+            rows,
             scripts: None,
             panes: None,
             writer,
@@ -564,10 +569,42 @@ impl Workspace {
             Some(_) => {}
             None => self.floating_device = None,
         }
+        if let Some((_, device)) = &self.floating_device {
+            // A page or the panel's sheet over the chat covers it.
+            let seen = self.page.is_none() && !self.sheet(window);
+            device.update(cx, |device, cx| TabContent::show(device, seen, window, cx));
+        }
         let chat = self.chat_id();
         if self.floating_page.as_ref().is_some_and(|(id, _)| Some(id) != chat.as_ref()) {
             self.floating_page = None;
         }
+    }
+
+    /// Whether a turn runs in the chat, or waits for its user.
+    pub fn working(&self, cx: &gpui_kit::App) -> bool {
+        use ade_core::sidebar::Status::{NeedsYou, Starting, Working};
+        let Some(chat) = self.chat() else { return false };
+        let row = self.rows.data(cx).and_then(|listing| listing.groups.iter().flat_map(|group| &group.rows).find(|row| row.id == chat.id));
+        row.is_some_and(|row| matches!(row.status, Working | Starting | NeedsYou))
+    }
+
+    /// Says to the keymap what only the window knows, and which commands it has no use for now.
+    fn tell_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = self.page.as_ref().map(|open| &open.page);
+        let (settings, usage) = (matches!(page, Some(Page::Settings(_))), matches!(page, Some(Page::Usage)));
+        let terminal = self.panes.as_ref().is_some_and(|panes| panes.shown_groups().iter().any(|group| matches!(group.shown(), Some(Tab::Terminal { .. }))));
+        let values = [
+            ("usagePageOpen", usage),
+            ("rightPanelOpen", self.is_open(Region::Right)),
+            ("multipleThreads", self.list.len() > 1),
+            ("draftThreadRoute", self.chat().is_some_and(|chat| chat.pristine)),
+            ("terminalOpen", terminal),
+            ("turnRunning", self.working(cx)),
+        ];
+        keys::values(window, values, cx);
+        let pops_out = self.chat().is_some_and(|chat| Self::thread_windows(cx) || self.away.iter().any(|away| away.owner.as_ref() == Some(&chat.id)));
+        let skipped = [("ade::Quit", true), ("ade::PopOutTab", !pops_out), ("ade::FindInThread", settings), ("ade::UndoThreadChange", settings || usage)];
+        keys::skip(window, skipped.into_iter().filter(|(_, skipped)| *skipped).map(|(command, _)| command), cx);
     }
 
     /// Says where the window stands: to its views, in its title and on the Dock.
@@ -606,6 +643,7 @@ impl Workspace {
                 cx.notify();
             });
         }
+        self.tell_keys(window, cx);
         let reader = self.tabs.get("chat").and_then(|open| open.status.as_ref()).and_then(|status| status.read(cx).reader.clone()).filter(|_| prefs::get(cx).screen_reader_window_title);
         let title = match self.chat() {
             Some(chat) => format!("{}{} - Agent", chat.title, reader.map(|reader| format!(" ({reader})")).unwrap_or_default()),
@@ -876,6 +914,14 @@ impl Workspace {
         {
             return view.update(cx, |settings, cx| settings.reveal(at, window, cx));
         }
+        if let (Page::Bots(place), Some(open)) = (&page, &mut self.page)
+            && let (Page::Bots(_), Ok(view)) = (&open.page, open.view.clone().downcast::<bots::BotsPage>())
+        {
+            let place = place.clone();
+            open.page = page;
+            view.update(cx, |bots, cx| bots.reveal(place, window, cx));
+            return cx.notify();
+        }
         macro_rules! view {
             ($new:expr) => {{
                 let view = cx.new($new);
@@ -901,21 +947,6 @@ impl Workspace {
         focus.focus(window, cx);
         self.page = Some(OpenPage { page, view, focus });
         cx.notify();
-    }
-
-    fn save_and_quit(&mut self, cx: &mut Context<Self>) {
-        let saved = drafts::flush(cx);
-        cx.spawn(async move |this, cx| {
-            let saved = saved.await;
-            let _ = this.update(cx, |workspace, cx| match saved {
-                Ok(()) => ade_host::window::quit(&host::app(cx)),
-                Err(error) => {
-                    workspace.issue = Some(Issue::Quit(format!("Agent stayed open because saving failed. {error}").into()));
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 
     fn save_now(&mut self, cx: &mut Context<Self>) {
@@ -1230,11 +1261,12 @@ impl Render for Workspace {
         self.give_keyboard(window, cx);
         let (compact, shown) = (Self::compact(window), self.sidebar_shown(window));
         let root = super::root(cx).id("workspace").role(gpui_kit::Role::Main).data("class", "workspace").data("compact", compact).data("sidebar", shown).relative().flex().overflow_hidden().on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
+        let root = desktop::listens(root, window, cx);
         if self.panes.is_none() {
             return root;
         }
         let listener = self.swipe_listener(cx);
         let toasts = crate::ui::kit::toast_stack::stack(window, cx);
-        self.window(root.child(listener).child(self.notices.clone()), window, cx).child(toasts)
+        self.window(root.child(listener), window, cx).child(toasts)
     }
 }

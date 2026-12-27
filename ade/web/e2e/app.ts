@@ -317,7 +317,7 @@ async function launchNative(
   child.once("exit", () => natives.delete(port));
   return {
     page,
-    browser: { close: async () => app.close() } as unknown as Awaited<ReturnType<typeof connectApp>>["browser"],
+    browser: { close: async () => app.close(), native: app } as unknown as Awaited<ReturnType<typeof connectApp>>["browser"],
     port,
     process: child,
     async quit() {
@@ -453,6 +453,15 @@ export async function closeWindow(page: Page, pid: number) {
   else await invoke(page, "desktop_menu_action", { action: "close-window" });
 }
 
+/** What an input method does in the focused place: shows `text` while it is composed, or with `commit` writes it. */
+export async function compose(page: Page, text: string, commit = false) {
+  if (page instanceof NativePage) return page.keyboard.compose(text, commit);
+  const input = await page.context().newCDPSession(page);
+  if (commit) await input.send("Input.insertText", { text });
+  else await input.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+  await input.detach();
+}
+
 /** Calls an app command from the page, as `ade/web/src/ipc.ts` does. */
 export function invoke(app: Page, command: string, args: Record<string, unknown> = {}) {
   if (app instanceof NativePage) return app.invoke(command, args);
@@ -565,6 +574,17 @@ export async function poppedTab(
   count: number,
 ) {
   let id = "";
+  const native = natives.get(port);
+  if (native) {
+    await expect
+      .poll(async () => {
+        const windows = await native.windows();
+        id = windows.find(({ label }) => label !== "main")?.label ?? "";
+        return { count: windows.length, ready: !!id };
+      })
+      .toEqual({ count, ready: true });
+    return id;
+  }
   await expect
     .poll(async () => {
       const pages = await pageTargets(port);

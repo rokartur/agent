@@ -2,8 +2,10 @@
 //! A page here is the twin of `web/look/pieces/<name>.tsx`, which shows the same variants at the same places.
 
 mod alert;
+mod annotate;
 mod automations;
 mod badge;
+mod bots;
 mod button;
 mod checkbox;
 mod client_access;
@@ -11,10 +13,13 @@ mod code_viewer;
 mod combobox;
 mod command_palette;
 mod context_menu;
+mod desktop_about;
+mod desktop_dialogs;
 mod dialog;
 mod diff_review;
 mod dropdown_menu;
 mod empty_state;
+mod environments;
 mod external_mcp;
 mod hover_card;
 mod input;
@@ -23,6 +28,7 @@ mod keys_settings;
 mod keys_sheet;
 mod linked_hosts;
 mod markdown;
+mod memory_editor;
 mod menu;
 mod popover;
 mod projects;
@@ -51,7 +57,19 @@ type Page = fn(&mut Window, &mut App) -> AnyElement;
 
 const PAGES: &[(&str, Page)] = &[
     ("alert", alert::page),
+    ("annotate", annotate::page),
     ("badge", badge::page),
+    ("bots_bot", bots::bot),
+    ("bots_calendar", bots::calendar),
+    ("bots_faces", bots::faces),
+    ("bots_form", bots::form),
+    ("bots_import", bots::import),
+    ("bots_inbox", bots::inbox),
+    ("bots_memory", bots::memory),
+    ("bots_new", bots::new),
+    ("bots_room", bots::room),
+    ("bots_rows", bots::rows),
+    ("bots_work", bots::work),
     ("button", button::page),
     ("checkbox", checkbox::page),
     ("client_access", client_access::page),
@@ -59,11 +77,14 @@ const PAGES: &[(&str, Page)] = &[
     ("combobox", combobox::page),
     ("command_palette", command_palette::page),
     ("context_menu", context_menu::page),
+    ("desktop_about", desktop_about::page),
+    ("desktop_dialogs", desktop_dialogs::page),
     ("dialog", dialog::page),
     ("diff_review", diff_review::page),
     ("diff_review_split", diff_review::split),
     ("dropdown_menu", dropdown_menu::page),
     ("empty_state", empty_state::page),
+    ("environments", environments::page),
     ("external_mcp", external_mcp::page),
     ("hover_card", hover_card::page),
     ("input", input::page),
@@ -74,6 +95,7 @@ const PAGES: &[(&str, Page)] = &[
     ("markdown", markdown::page),
     ("markdown_blocks", markdown::blocks),
     ("markdown_kit", markdown::kit),
+    ("memory_editor", memory_editor::page),
     ("menu", menu::page),
     ("popover", popover::page),
     ("project_scripts", projects::scripts),

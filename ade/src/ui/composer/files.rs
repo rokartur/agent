@@ -63,9 +63,9 @@ pub fn stored(path: &str) -> Attachment {
 
 /// Asks the system for files to attach.
 pub fn choose(cx: &mut App, then: impl FnOnce(Vec<(Sized, Source)>, &mut App) + 'static) {
-    let asked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+    let asked = host::choose(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None }, cx);
     cx.spawn(async move |cx| {
-        if let Ok(Ok(Some(paths))) = asked.await {
+        if let Ok(paths) = asked.await {
             cx.update(|cx| then(files_at(paths), cx));
         }
     })

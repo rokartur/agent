@@ -72,7 +72,7 @@ use uuid::Uuid;
 
 pub(crate) mod a11y;
 mod inspected;
-pub use inspected::InspectedNode;
+pub use inspected::{InspectedNode, InspectedPart};
 mod native_view;
 mod prompts;
 

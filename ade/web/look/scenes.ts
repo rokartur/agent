@@ -5,19 +5,27 @@ import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import type { Page } from "@playwright/test";
 import { seedIndex, seedSession } from "../e2e/app";
-import { threadScenes } from "./scenes-thread";
+import { tools, usage } from "./reports-home";
+import { REVIEW } from "./review-scenes";
+import { FILES } from "./files";
 import { seedPrefs } from "../e2e/sidebar-helpers";
+import { composerScenes } from "./scenes-composer";
+import { threadScenes } from "./scenes-thread";
 
 export type Scene = {
-  seed: (home: string) => void;
+  seed: (home: string) => void | Promise<void>;
   web?: (page: Page) => Promise<void>;
   gpui?: string[];
   size?: [width: number, height: number];
+  /** The part of the window that is compared. */
+  area?: readonly [x: number, y: number, width: number, height: number];
   /** More of the launch's environment, for the home it was seeded in. */
-  env?: (home: string) => Record<string, string>;
+  env?: Record<string, string> | ((home: string) => Record<string, string>);
   /** What `localStorage` holds before the interface reads it. */
   storage?: Record<string, string>;
 };
+
+export const environment = ({ env = {} }: Scene, home: string) => (typeof env === "function" ? env(home) : env);
 
 const NOW = 1_800_000_000_000;
 export const session = (cwd: string, id: string, title: string, updated: number, more: object = {}) => ({
@@ -128,55 +136,88 @@ const command = (id: string, after: Pick<Scene, "web" | "gpui" | "size"> = {}): 
   gpui: ["key ctrl-alt-p", "wait 1000", ...(after.gpui ?? [])],
 });
 
-/** The first run with `fakes` in place of the agents' programs, and nothing else of them on PATH. */
-const firstRun = (fakes: Record<string, string>, ...gpui: string[]): Scene => ({
-  ...at(...gpui),
-  seed: (home) => {
-    const bin = join(home, "fake-bin");
-    mkdirSync(bin);
-    for (const [name, body] of Object.entries(fakes)) {
-      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
-      chmodSync(join(bin, name), 0o755);
-    }
-    const app = join(home, "code", "app");
-    mkdirSync(app, { recursive: true });
-    execFileSync("git", ["init", "-q", app]);
-    execFileSync("git", ["-C", app, "remote", "add", "origin", "https://github.com/example/app.git"]);
-    const notes = join(home, "notes");
-    mkdirSync(notes);
-    for (const cwd of [app, notes]) {
-      const dir = join(home, ".claude", "projects", cwd.replace(/[^A-Za-z0-9]/g, "-"));
-      mkdirSync(dir, { recursive: true });
-      const [sessionId, timestamp] = ["0f1e2d3c-0000-4000-8000-000000000001", new Date(Date.now() - 90 * 60_000).toISOString()];
-      const message = { role: "user", content: "A prompt" };
-      writeFileSync(join(dir, `${sessionId}.jsonl`), JSON.stringify({ type: "user", sessionId, cwd, timestamp, message }) + "\n");
+const press = (role: "button" | "menuitem", name: string) => ({
+  web: async (page: Page) => {
+    await page.getByRole(role, { name, exact: true }).first().click();
+    await page.waitForTimeout(800);
+  },
+  gpui: [`click "label:${name}"`, "wait 800"],
+});
+
+const PHONES = { env: { AGENT_FEATURE_FLAGS: "phones" } };
+
+type Step = { web: (page: Page) => Promise<void>; gpui: string[] };
+
+/** A page of the settings, tall enough to show most of it, and what is done on it. */
+const settingsPage = (section: string, size: Scene["size"] = [1100, 1400], ...steps: Step[]): Scene => ({
+  seed: work,
+  size,
+  web: async (page) => {
+    await page.keyboard.press("Meta+Comma");
+    await page
+      .getByRole("navigation", { name: "Settings pages" })
+      .getByRole("button", { name: section, exact: true })
+      .click();
+    await page.waitForTimeout(800);
+    for (const step of steps) {
+      await step.web(page);
+      await page.waitForTimeout(500);
     }
   },
-  env: (home) => ({
-    ADE_ONBOARDING: "on",
-    PATH: [join(home, "fake-bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter),
-  }),
+  gpui: ["key cmd-,", "wait 800", `click role:button label:"${section}" nth=0`, "wait 800", ...steps.flatMap((step) => [...step.gpui, "wait 500"])],
 });
-const CLAUDE = {
-  claude: `case "$1 $2" in
-"--version "*) echo "2.1.0 (Claude Code)" ;;
-"auth status") echo '{"loggedIn": true, "authMethod": "claude.ai"}' ;;
-*) exit 2 ;;
-esac`,
-  "claude-agent-acp": `echo "claude-agent-acp 0.5.0"`,
-};
+
+/** Presses the button `name`. */
+const presses = (name: string): Step => ({
+  web: (page) => page.getByRole("button", { name, exact: true }).first().click(),
+  gpui: [`click role:button label:"${name}" nth=0`],
+});
+
+/** Turns the wheel over the page. */
+const scrolls = (by: number): Step => ({
+  web: async (page) => {
+    await page.mouse.move(700, 500);
+    await page.mouse.wheel(0, by);
+  },
+  gpui: ["move 700 500", `scroll 700 500 0 ${-by}`],
+});
+
+/** The page of the usage at one of its views, `1` cost, `2` tokens and `3` limits, and what is done on it. */
+const usagePage = (view: string, size: Scene["size"] = [1100, 1500], ...steps: Step[]): Scene => ({
+  seed: usage(view !== ""),
+  size,
+  web: async (page) => {
+    await page.keyboard.press("Meta+u");
+    await page.waitForTimeout(1200);
+    if (view) await page.keyboard.press(view);
+    await page.waitForTimeout(800);
+    for (const step of steps) {
+      await step.web(page);
+      await page.waitForTimeout(500);
+    }
+  },
+  gpui: ["key cmd-u", "wait 1200", ...(view ? [`key ${view}`] : []), "wait 800", ...steps.flatMap((step) => [...step.gpui, "wait 500"])],
+});
+
+/** A place in the sidebar's footer without a button: the switches over it show only while it is pointed at. */
+const FOOT = [252, 776] as const;
+
 /** The sidebar over `seed` after these buttons are clicked by name, and `after` them the same pointer steps in both. */
 const clicked = (seed: Scene["seed"], names: string[], ...after: string[]): Scene => ({
   seed,
-  gpui: [...names.flatMap((name) => [`click label:"${name}"`, "wait 400"]), ...after],
   web: async (page) => {
     for (const name of names) {
-      // The row under the list is hidden from a reader while the pointer is elsewhere.
-      await page.getByRole("button", { name, exact: true, includeHidden: true }).first().evaluate((button: HTMLButtonElement) => button.click());
+      await page.mouse.move(...FOOT);
+      await page.waitForTimeout(300);
+      await page.getByRole("button", { name, exact: true }).first().click();
       await page.waitForTimeout(400);
     }
     await at(...after).web!(page);
   },
+});
+
+/** The sidebar alone; what opens from it goes over the thread beside it. */
+const BAR = [0, 0, 257, 780] as const;
 
 /** Threads in every state a row has, in three projects and a group, and the device's `prefs`. */
 const bar =
@@ -219,6 +260,81 @@ const bar =
     });
   };
 
+/** The first run with `fakes` in place of the agents' programs, and nothing else of them on PATH. */
+const firstRun = (fakes: Record<string, string>, ...gpui: string[]): Scene => ({
+  ...at(...gpui),
+  seed: (home) => {
+    const bin = join(home, "fake-bin");
+    mkdirSync(bin);
+    for (const [name, body] of Object.entries(fakes)) {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(bin, name), 0o755);
+    }
+    const app = join(home, "code", "app");
+    mkdirSync(app, { recursive: true });
+    execFileSync("git", ["init", "-q", app]);
+    execFileSync("git", ["-C", app, "remote", "add", "origin", "https://github.com/example/app.git"]);
+    const notes = join(home, "notes");
+    mkdirSync(notes);
+    for (const cwd of [app, notes]) {
+      const dir = join(home, ".claude", "projects", cwd.replace(/[^A-Za-z0-9]/g, "-"));
+      mkdirSync(dir, { recursive: true });
+      const [sessionId, timestamp] = ["0f1e2d3c-0000-4000-8000-000000000001", new Date(Date.now() - 90 * 60_000).toISOString()];
+      const message = { role: "user", content: "A prompt" };
+      writeFileSync(join(dir, `${sessionId}.jsonl`), JSON.stringify({ type: "user", sessionId, cwd, timestamp, message }) + "\n");
+    }
+  },
+  env: (home) => ({
+    ADE_ONBOARDING: "on",
+    PATH: [join(home, "fake-bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter),
+  }),
+});
+
+const CLAUDE = {
+  claude: `case "$1 $2" in
+"--version "*) echo "2.1.0 (Claude Code)" ;;
+"auth status") echo '{"loggedIn": true, "authMethod": "claude.ai"}' ;;
+*) exit 2 ;;
+esac`,
+  "claude-agent-acp": `echo "claude-agent-acp 0.5.0"`,
+};
+
+/** A command on a tailnet of the scene: `tailscale` is a script of its home, so no real computer is asked or shown. */
+const tailnet = (id: string): Scene => {
+  const scene = command(id);
+  return {
+    ...scene,
+    seed: (home) => {
+      void scene.seed(home);
+      const node = (name: string, Online: boolean, at: number) => ({
+        ID: `n${at}`,
+        HostName: name,
+        DNSName: `${name}.example.ts.net.`,
+        OS: "macOS",
+        UserID: 7,
+        TailscaleIPs: ["127.0.0.1"],
+        Online,
+      });
+      const status = {
+        Version: "1.80.0",
+        BackendState: "Running",
+        Self: node("laptop", true, 0),
+        MagicDNSSuffix: "example.ts.net",
+        User: { 7: { ID: 7, LoginName: "me@example.com" } },
+        Peer: { "nodekey:1": node("mini", false, 1), "nodekey:2": node("orchard", true, 2) },
+      };
+      const bin = join(home, "fake-bin");
+      mkdirSync(bin);
+      writeFileSync(join(home, "status.json"), JSON.stringify(status));
+      writeFileSync(join(bin, "tailscale"), `#!/bin/sh\nexec cat '${join(home, "status.json")}'\n`);
+      chmodSync(join(bin, "tailscale"), 0o755);
+      // No computer listens on this port.
+      writeFileSync(join(home, ".agents", "settings.json"), JSON.stringify({ environments: ["mini"], tailnet_port: 9 }));
+    },
+    env: (home) => ({ PATH: [join(home, "fake-bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter) }),
+  };
+};
+
 export const SCENES: Record<string, Scene> = {
   empty: { seed: () => {} },
   thread: { seed: work },
@@ -229,6 +345,99 @@ export const SCENES: Record<string, Scene> = {
   title: at("click 440 26 count=2"),
   narrow: { ...at(), size: [640, 700] },
   sheet: { ...at(), size: [900, 700] },
+  ...threadScenes(),
+  ...composerScenes(),
+  // The first run: nothing installed, then one agent ready.
+  welcome: firstRun({}),
+  welcome_narrow: { ...firstRun({}), size: [560, 700] },
+  welcome_ready: firstRun(CLAUDE),
+  bar: { ...at(), seed: bar(), area: BAR },
+  bar_attention: { ...clicked(bar(), ["Sort by attention"]), area: BAR },
+  bar_scope: clicked(bar(), ["Project scope"]),
+  bar_bell: clicked(bar(), ["Notifications, 1 waiting"]),
+  bar_group: clicked(bar(), ["Sort by attention", "Group actions for Launch"]),
+  bar_boring: { ...at(), seed: bar({ boringSidebarEnabled: true, boringSidebarMultilineRows: true, sidebarThreadGroupTint: true }), area: BAR },
+  bar_spaces: {
+    ...at(),
+    area: BAR,
+    seed: bar({
+      projectSpaces: [{ name: "Work", projects: ["/a"] }],
+      hiddenNavigationEntries: ["issues"],
+      shelvesExpanded: { working: true, snoozed: true, settled: true },
+    }),
+  },
+  // The second thread of the list is at 287 px, the one that was not read at 374.
+  bar_menu: { ...at("click 120 287 right", "wait 400"), seed: bar() },
+  bar_snooze: { ...at("click 120 287 right", "wait 400", "key down down right", "wait 400"), seed: bar() },
+  bar_custom: { ...at("click 120 287 right", "wait 400", "key down down right up enter", "wait 600"), seed: bar() },
+  bar_delete: { ...at("click 120 287 right", "wait 400", "key up enter", "wait 600"), seed: bar() },
+  bar_undo: { ...at("click 120 374 right", "wait 400", "key down down down enter", "wait 600"), seed: bar(), area: BAR },
+  bar_card: { ...at("click 120 374", "wait 600", "key up", "wait 300", "key down", "wait 1200"), seed: bar() },
+  bar_rename: { ...at("click 120 374", "wait 600", "key f2", "wait 400"), seed: bar(), area: BAR },
+  bar_picked: { ...at("click 120 287 mods=cmd", "click 120 407 mods=shift", "wait 400"), seed: bar(), area: BAR },
+  bar_search: { ...at("click 166 26", "wait 400", "type page", "wait 800"), seed: bar(), area: BAR },
+  bar_nothing: { ...at("click 166 26", "wait 400", "type nothing like it", "wait 800"), seed: bar(), area: BAR },
+  bar_filters: { ...clicked(bar(), ["Filters"]), area: BAR },
+  bar_archived: { ...clicked(bar(), ["Show archived"]), area: BAR },
+  bar_import: clicked(bar(), ["Import Claude Code or Codex history"], "wait 1500"),
+  ...FILES,
+  settings_general: settingsPage("General"),
+  settings_appearance: settingsPage("Appearance"),
+  settings_appearance_more: settingsPage("Appearance", [1100, 1400], scrolls(1100)),
+  settings_appearance_end: settingsPage("Appearance", [1100, 1400], scrolls(9000)),
+  settings_appearance_import: settingsPage("Appearance", [1100, 900], presses("Import theme…")),
+  settings_appearance_narrow: settingsPage("Appearance", [640, 1400]),
+  settings_chat: settingsPage("Chat"),
+  settings_notifications: settingsPage("Notifications"),
+  settings_keybindings: settingsPage("Keybindings"),
+  settings_snapshots: settingsPage("SnapShots"),
+  settings_mcp: settingsPage("MCP servers"),
+  settings_archive: settingsPage("Archive"),
+  settings_threads: settingsPage("Threads"),
+  settings_wake: settingsPage("Wake"),
+  settings_worktree: settingsPage("Worktree"),
+  settings_environment: settingsPage("Environment"),
+  settings_labs: settingsPage("Labs"),
+  settings_background: settingsPage("Background activity"),
+  settings_about: settingsPage("About"),
+  browser: command("ade::OpenBrowser"),
+  browser_menu: command("ade::OpenBrowser", press("button", "More browser actions")),
+  terminal: command("terminal::ToggleTerminal"),
+  terminal_find: command("terminal::ToggleTerminal", {
+    web: async (page) => {
+      await page.keyboard.press("Meta+KeyF");
+      await page.waitForTimeout(500);
+    },
+    gpui: ["key cmd-f", "wait 500"],
+  }),
+  terminal_menu: command("terminal::ToggleTerminal", {
+    web: async (page) => {
+      await page.mouse.click(600, 700, { button: "right" });
+      await page.waitForTimeout(500);
+    },
+    gpui: ["click 600 700 right", "wait 500"],
+  }),
+  settings_browser: settingsPage("Browser"),
+  settings_devices: { ...settingsPage("Devices"), ...PHONES },
+  ...REVIEW,
+  settings_appearance_editor: settingsPage("Appearance", [1100, 1400], presses("Customize…")),
+  settings_projects: settingsPage("Projects"),
+  usage_access: usagePage(""),
+  usage_cost: usagePage("1"),
+  usage_tokens: usagePage("2"),
+  usage_limits: usagePage("3"),
+  usage_day: usagePage("1", [1100, 1500], presses("Day")),
+  usage_session: usagePage("1", [1100, 1500], presses("Session")),
+  usage_prices: usagePage("1", [1100, 900], presses("Set a price")),
+  usage_narrow: usagePage("1", [420, 1500]),
+  settings_diagnostics: settingsPage("Diagnostics"),
+  settings_diagnostics_details: settingsPage("Diagnostics", [1100, 2400], presses("View diagnostics")),
+  settings_providers: settingsPage("Providers"),
+  settings_providers_narrow: settingsPage("Providers", [640, 1400]),
+  settings_secrets: settingsPage("Secrets"),
+  settings_tools: { ...settingsPage("Tools", [1100, 2600]), seed: tools },
+  settings_tools_narrow: { ...settingsPage("Tools", [640, 2600]), seed: tools },
+  settings_tools_server: { ...settingsPage("Tools", [1100, 900], presses("Add server")), seed: tools },
   projects: command("ade::ShowProjects"),
   projects_worktrees: command("ade::ShowProjects", {
     web: async (page) => {
@@ -248,37 +457,7 @@ export const SCENES: Record<string, Scene> = {
   workflows_page: command("ade::OpenWorkflows"),
   workspace_picker: command("ade::ChooseWorkspace"),
 
-  ...threadScenes(),
-  // The first run: nothing installed, then one agent ready.
-  welcome: firstRun({}),
-  welcome_narrow: { ...firstRun({}), size: [560, 700] },
-  welcome_ready: firstRun(CLAUDE),
-  bar: { ...at(), seed: bar() },
-  bar_attention: clicked(bar(), ["Sort by attention"]),
-  bar_scope: clicked(bar(), ["Project scope"]),
-  bar_bell: clicked(bar(), ["Notifications, 1 waiting"]),
-  bar_group: clicked(bar(), ["Sort by attention", "Group actions for Launch"]),
-  bar_boring: { ...at(), seed: bar({ boringSidebarEnabled: true, boringSidebarMultilineRows: true, sidebarThreadGroupTint: true }) },
-  bar_spaces: {
-    ...at(),
-    seed: bar({
-      projectSpaces: [{ name: "Work", projects: ["/a"] }],
-      hiddenNavigationEntries: ["issues"],
-      shelvesExpanded: { working: true, snoozed: true, settled: true },
-    }),
-  },
-  // The second thread of the list is at 287 px, the one that was not read at 374.
-  bar_menu: { ...at("click 120 287 right", "wait 400"), seed: bar() },
-  bar_snooze: { ...at("click 120 287 right", "wait 400", "key down down right", "wait 400"), seed: bar() },
-  bar_custom: { ...at("click 120 287 right", "wait 400", "key down down right up enter", "wait 600"), seed: bar() },
-  bar_delete: { ...at("click 120 287 right", "wait 400", "key up enter", "wait 600"), seed: bar() },
-  bar_undo: { ...at("click 120 374 right", "wait 400", "key down down down enter", "wait 600"), seed: bar() },
-  bar_card: { ...at("click 120 374", "wait 600", "key up", "wait 300", "key down", "wait 1200"), seed: bar() },
-  bar_rename: { ...at("click 120 374", "wait 600", "key f2", "wait 400"), seed: bar() },
-  bar_picked: { ...at("click 120 287 mods=cmd", "click 120 407 mods=shift", "wait 400"), seed: bar() },
-  bar_search: { ...at("click 166 26", "wait 400", "type page", "wait 800"), seed: bar() },
-  bar_nothing: { ...at("click 166 26", "wait 400", "type nothing like it", "wait 800"), seed: bar() },
-  bar_filters: clicked(bar(), ["Filters"]),
-  bar_archived: clicked(bar(), ["Show archived"]),
-  bar_import: clicked(bar(), ["Import Claude Code or Codex history"], "wait 1500"),
+  welcome_review: firstRun(CLAUDE, "wait 1500", "click 843 542", "wait 1500"),
+  environment_picker: tailnet("ade::EnvironmentPicker"),
+  handoff: tailnet("ade::Handoff"),
 };

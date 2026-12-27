@@ -1,4 +1,4 @@
-//! The system's reduced motion setting.
+//! The system's settings for less motion and more contrast.
 
 use gpui_kit::App;
 
@@ -18,7 +18,10 @@ pub fn follow_reduced_motion(cx: &mut App) {
         crate::windows::observe_animation_setting(changed);
         cx.spawn(async move |cx| {
             while changes.recv().await.is_ok() {
-                cx.update(|cx| cx.set_reduce_motion(system_reduces_motion()));
+                cx.update(|cx| {
+                    cx.set_reduce_motion(system_reduces_motion());
+                    crate::ui::appearance::refresh(cx);
+                });
             }
         })
         .detach();
@@ -28,6 +31,18 @@ pub fn follow_reduced_motion(cx: &mut App) {
 #[cfg(target_os = "macos")]
 fn system_reduces_motion() -> bool {
     objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+/// The system asks for more contrast, `prefers-contrast: more`.
+#[cfg(target_os = "macos")]
+pub fn more_contrast() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast()
+}
+
+/// shortcut: macOS only; read Windows' contrast themes and GNOME's setting once someone asks for them.
+#[cfg(not(target_os = "macos"))]
+pub fn more_contrast() -> bool {
+    false
 }
 
 #[cfg(windows)]

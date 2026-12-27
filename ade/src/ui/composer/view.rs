@@ -13,6 +13,7 @@ use ade_host::ipc::AgentChoice;
 use ade_host::providers::{ProvidersView, SessionLimits};
 use ade_host::thread::DraftFresh;
 use ade_host::window::SessionInfo;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, Keystroke, KeyUpEvent, ModifiersChangedEvent, Pixels, Role, SharedString, Subscription, Task, WeakEntity, Window, WindowId, div, px};
 use serde_json::Value;
@@ -40,7 +41,7 @@ use super::queue::{Queue, queue_of};
 use super::queue_list::{QueueEvent, QueueList};
 use super::secret_card::SecretCard;
 use super::send::{self, Enter, Primary, PrimaryState};
-use super::slots;
+use super::side_question::SideQuestion;
 use super::stash_drawer::{StashDrawer, StashEvent};
 use super::trigger_menu::{MenuEvent, Offer, TriggerMenu};
 use super::workspace_paths::{WorkspacePaths, prefix};
@@ -50,14 +51,22 @@ use crate::prefs::{self, FollowUp, SendShortcut};
 use crate::query::{self, Held};
 use crate::ui::data;
 use crate::ui::drafts::{Failed, Writer};
+use crate::ui::files::comments;
+use crate::ui::files::explorer::mention_suffix;
+use crate::ui::files::explorer_view::FileDrag;
+use crate::ui::files::review::Chips;
 use crate::ui::keys;
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::dialog;
 use crate::ui::nav::{self, Go, Page};
 use crate::ui::onboarding::fresh_start::{self, FreshStart};
+use crate::ui::sessions::queue::HostQueue;
+use crate::ui::sidebar::Carried;
 use crate::ui::thread::children::ChildApprovals;
 use crate::ui::thread::conversation::Conversation;
 use crate::ui::thread::ground::{Ground, Preparing, Said, State, ground};
+use crate::ui::thread::permission;
+use crate::ui::thread::reply::Replies;
 use crate::ui::thread::rows::{Body, Footer, Permission};
 use crate::ui::voice::controller::Release;
 use crate::ui::voice::dictation::{self, Aim, Dictation, Heard};
@@ -192,6 +201,10 @@ pub struct Composer {
     pub(super) parallel: Entity<Parallel>,
     pub(super) queue: Entity<Queue<Attachment>>,
     list: Entity<QueueList>,
+    /// The messages other apps left for the session.
+    outside: Entity<HostQueue>,
+    /// The comments on files that go with the next message.
+    reviews: Entity<Chips>,
     pub(super) drawer: Entity<StashDrawer>,
     approvals: Entity<ChildApprovals>,
     pub(super) dictation: Entity<Dictation>,
@@ -220,7 +233,7 @@ pub struct Composer {
     pub(super) lost_retry: Option<(String, usize)>,
     pub(super) lost_stash: Option<SharedString>,
     pub(super) destination: Option<Destination>,
-    folder_note: Option<(SharedString, #[allow(dead_code)] Task<()>)>,
+    folder_note: Option<(SharedString, Task<()>)>,
 
     // Sending.
     pub(super) sending: bool,
@@ -243,15 +256,17 @@ pub struct Composer {
     pub(super) turn: u64,
 
     // Commands.
-    pub(super) panel: Option<slots::Panel>,
-    pub(super) panel_dialog: Option<dialog::Handle>,
+    /// What a command answered shows.
+    pub(super) panel: bool,
+    pub(super) replies: Entity<Replies>,
+    pub(super) side: Entity<SideQuestion>,
     pub(super) waiting: bool,
     pub(super) revision: u64,
     pub(super) handling: bool,
     pub(super) exit_until: Option<Instant>,
     pub(super) feedback: Option<Entity<super::commands::Feedback>>,
     pub(super) dangerous: Option<(ConfigOption, String, dialog::Handle)>,
-    pub(super) background: Option<(Entity<Background>, #[allow(dead_code)] Subscription)>,
+    pub(super) background: Option<(Entity<Background>, Subscription)>,
 
     // The picture.
     /// The draft takes a row of its own, until the field is empty again.
@@ -259,7 +274,11 @@ pub struct Composer {
     /// It takes more than one line now.
     tall: bool,
     width: Pixels,
+    /// Where the field is in the window: what flies there needs it.
+    pub(super) place: Option<Bounds<Pixels>>,
     todos: bool,
+    /// The model a link asked for, until the agent says which it offers.
+    pub(super) linked: Option<super::linked::Asked>,
     _heard: Vec<Subscription>,
 }
 
@@ -321,7 +340,16 @@ impl Composer {
         let pickers = cx.new(|cx| Pickers::new(parallel.clone(), cx));
         let queue = queue_of::<Attachment>(&id, cx);
         let list = cx.new(|cx| QueueList::new(queue.clone(), cx));
+        let outside = cx.new(|cx| HostQueue::new(id.clone(), cx));
+        let reviews = cx.new(|cx| Chips::new(id.clone(), cx));
         let drawer = cx.new(|cx| StashDrawer::new(&id, cx));
+        let replies = super::commands::replies(&id, cx);
+        let side = {
+            let (into, reports) = (cx.weak_entity(), cx.weak_entity());
+            let insert = Rc::new(move |words: String, window: &mut Window, cx: &mut App| drop(into.update(cx, |this, cx| this.field.update(cx, |field, cx| field.set(words, window, cx)))));
+            let report = Rc::new(move |problem: String, _: &mut Window, cx: &mut App| drop(reports.update(cx, |this, cx| this.report(problem, cx))));
+            cx.new(|cx| SideQuestion::new(&id, insert, report, window, cx))
+        };
         let approvals = cx.new(|cx| ChildApprovals::new(conversation.clone(), cx));
         let dictation = cx.new(|cx| Dictation::new(None, window, cx));
         let fresh = cx.new(|_| FreshStart::new(id.clone(), armed, true));
@@ -353,7 +381,8 @@ impl Composer {
         let inbox = inbox(cx);
         let stash = super::stash::stash(cx);
         let (focus, card) = (cx.focus_handle(), cx.focus_handle());
-        ground.update(cx, |ground, _| ground.field = Some(field.focus_handle(cx)));
+        let typed = field.focus_handle(cx);
+        ground.update(cx, |ground, _| ground.field = Some(typed));
 
         let mut heard = vec![
             cx.observe_in(&conversation, window, |this, _, window, cx| this.changed(window, cx)),
@@ -367,6 +396,14 @@ impl Composer {
             cx.observe_in(&parallel, window, |this, _, window, cx| this.changed(window, cx)),
             cx.observe_in(&dictation, window, |this, _, window, cx| this.changed(window, cx)),
             cx.observe(&menu, |_, _, cx| cx.notify()),
+            cx.observe(&approvals, |_, _, cx| cx.notify()),
+            cx.observe(&outside, |_, _, cx| cx.notify()),
+            cx.observe(&reviews, |_, _, cx| cx.notify()),
+            cx.observe_self(|this, cx| {
+                let problem = tr(&this.problem, cx);
+                this.replies.update(cx, |replies, cx| replies.wait(this.waiting, problem, cx));
+            }),
+            super::linked::listen(&id, window, cx),
             storage::observe("agent.skills.hidden.v1:", cx, |_, _, cx| cx.notify()),
             cx.subscribe_in(&ground, window, Self::wished),
             cx.subscribe_in(&field, window, Self::typed),
@@ -475,6 +512,8 @@ impl Composer {
             parallel,
             queue,
             list,
+            outside,
+            reviews,
             drawer,
             approvals,
             dictation,
@@ -511,8 +550,9 @@ impl Composer {
             mid_turn: false,
             offer: None,
             turn: 0,
-            panel: None,
-            panel_dialog: None,
+            panel: false,
+            replies,
+            side,
             waiting: false,
             revision: 0,
             handling: false,
@@ -523,7 +563,9 @@ impl Composer {
             expanded: false,
             tall: false,
             width: px(0.),
+            place: None,
             todos: false,
+            linked: None,
             _heard: heard,
         };
         composer.sync(window, cx);
@@ -674,6 +716,7 @@ impl Composer {
             self.give_back(window, cx);
         }
         self.follow_request(window, cx);
+        self.follow_linked(window, cx);
         self.follow_dangerous(window, cx);
         if self.shell_after.is_some() && self.last_footer(cx).is_some_and(|(id, footer)| Some(id) != self.shell_after && footer.ended.is_some()) {
             self.shell_after = None;
@@ -731,6 +774,7 @@ impl Composer {
             agent: facts.agent.clone(),
             show_skills: skills,
             hidden_skills: facts.hidden_skills.clone(),
+            traceless: facts.agent.iter().any(|argument| argument == "--no-session"),
             suspended: folders || held,
         };
         self.menu.update(cx, |menu, cx| menu.offer(offer, cx));
@@ -1172,7 +1216,8 @@ impl Composer {
     /// The pickers and dictation in the footer of a question that is answered in writing.
     fn answer_controls(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (pill, button, error) = self.dictation.update(cx, |dictation, cx| (dictation.pill(cx), dictation.button(false, cx), dictation.error(cx)));
-        div().flex().min_w_0().items_center().gap(px(4.)).child(self.pickers.clone()).children(error).children(pill).children(button).into_any_element()
+        let phase = self.dictation.read(cx).phase_name(cx);
+        div().id("answer-controls").data("voice", phase).flex().min_w_0().items_center().gap(px(4.)).child(self.pickers.clone()).children(error).children(pill).children(button).into_any_element()
     }
 
     fn add_menu(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1188,6 +1233,30 @@ impl Composer {
             parts::above(bubble.shadow(vec![super::outline(look.composer_outline), crate::look::shadow(0.1, 4., 12., 0.)]).child(words.clone()))
         });
         div().relative().flex_none().child(menu).children(bubble).into_any_element()
+    }
+
+    /// Rows of the file tree are named after the whole draft: a selection in it is kept, not written over.
+    fn drop_files(&mut self, dropped: &FileDrag, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self.field.read(cx).value(cx);
+        if let Some(mention) = mention_suffix(&value, &dropped.mentions(cx)) {
+            self.append(&value, &mention, window, cx);
+        }
+    }
+
+    /// A thread of the sidebar, too. It is not mentioned in itself, and its id is one word of the mention.
+    fn drop_session(&mut self, dropped: &Carried, window: &mut Window, cx: &mut Context<Self>) {
+        let word = !dropped.id.is_empty() && dropped.id.chars().all(|letter| letter.is_ascii_alphanumeric() || "_.-".contains(letter));
+        if dropped.id == self.id || !word {
+            return;
+        }
+        let value = self.field.read(cx).value(cx);
+        let apart = if value.is_empty() || value.ends_with(char::is_whitespace) { "" } else { " " };
+        self.append(&value, &format!("{apart}@thread:{} ", dropped.id), window, cx);
+    }
+
+    fn append(&mut self, value: &str, words: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.field.update(cx, |field, cx| field.insert(words, value.len()..value.len(), window, cx));
+        self.focus_field(window, cx);
     }
 
     pub(super) fn say_folder(&mut self, words: &str, cx: &mut Context<Self>) {
@@ -1253,7 +1322,7 @@ impl Composer {
             let dismiss = small("dismiss-destination", "Dismiss", Variant::Ghost, |this, _, _| this.destination = None);
             notes.push(parts::offer("destination", tr_with("Session {session} is saved.", &[("session", &to.session)], cx), false, vec![retry, dismiss], cx));
         }
-        if !self.problem.is_empty() && self.panel.is_none() {
+        if !self.problem.is_empty() && !self.panel {
             notes.push(pill::note("problem", tr(&self.problem, cx), true, cx));
         }
         if self.lost_retry.is_some() {
@@ -1273,7 +1342,7 @@ impl Composer {
             notes.push(parts::offer("stash-lost", words, false, vec![again, remove], cx));
         }
         if !self.notice.is_empty() {
-            notes.push(pill::note("notice", tr(&self.notice, cx), false, cx));
+            notes.push(div().data("composer-notice", "").child(pill::note("notice", tr(&self.notice, cx), false, cx)).into_any_element());
         }
         if !self.save_error.is_empty() {
             let retry = small("save-again", "Retry saving", Variant::Ghost, |this, _, cx| {
@@ -1298,12 +1367,12 @@ impl Composer {
         let facts = self.facts.clone();
         let mut above: Vec<AnyElement> = crate::ui::voice::read_aloud::bar(window, cx).into_iter().collect();
         above.extend(self.notes(cx));
-        if !facts.private() && !facts.state.offline {
+        if !facts.private() && !facts.state.offline && self.approvals.read(cx).shows(cx) {
             above.push(self.approvals.clone().into_any_element());
         }
         if let Some((request, _, asked)) = &self.asked {
             let card = match asked {
-                Asked::Permission(permission) => slots::permission(permission, to_host(self.id.clone(), request.clone()), window, cx),
+                Asked::Permission(permission) => permission::card(permission, &self.focus, to_host(self.id.clone(), request.clone()), window, cx),
                 Asked::Secret(card) => card.clone().into_any_element(),
                 Asked::Question(form, _) => form.clone().into_any_element(),
             };
@@ -1330,11 +1399,15 @@ impl Composer {
             above.extend(plan.and_then(|plan| parts::todos(&plan, self.todos, toggle, window, cx)));
         }
         above.extend(self.parallel.update(cx, |parallel, cx| parallel.summary(&facts.config, cx)));
-        above.extend(slots::review_chips(&self.id, window, cx));
+        if !comments::scopes(&self.id, cx).is_empty() {
+            above.push(self.reviews.clone().into_any_element());
+        }
         if !self.queue.read(cx).entries.is_empty() {
             above.push(self.list.clone().into_any_element());
         }
-        above.extend(slots::host_queue(&self.id, window, cx));
+        if self.outside.read(cx).waits(cx) {
+            above.push(self.outside.clone().into_any_element());
+        }
         above.extend(fresh_start::banner(&self.fresh, window, cx).map(IntoElement::into_any_element));
         if self.form().is_none_or(|form| form.read(cx).editor(cx).is_none()) {
             let error = self.dictation.update(cx, |dictation, cx| dictation.error(cx));
@@ -1364,9 +1437,10 @@ impl Composer {
             vec![parts::collapsed(value, placeholder, &self.around.known, primary, expand, cx)]
         } else {
             let measured = this.clone();
-            let field = div().id("message").relative().w_full().min_w_0().child(self.field.clone()).on_prepaint(move |bounds, window, cx| {
+            let field = div().id("message").data("slot", "prompt-input-body").relative().w_full().min_w_0().child(self.field.clone()).on_prepaint(move |bounds, window, cx| {
                 let tall = bounds.size.height > ONE_LINE;
                 let _ = measured.update(cx, |this, cx| {
+                    this.place = Some(bounds);
                     if this.tall != tall {
                         this.tall = tall;
                         // A field that is alone in its row again keeps it until it is emptied.
@@ -1402,10 +1476,11 @@ impl Composer {
                 actions.push(parts::setting("provider-settings", "circle-alert", label, |window, cx| nav::go(Go::Page(Page::Settings(Some("Providers".into()))), window, cx), cx));
             }
             let voice = if answering { None } else { self.dictation.update(cx, |dictation, cx| dictation.button(true, cx)) };
-            let group = div().flex().flex_none().items_center().rounded(px(12.)).bg(fade(look(cx).foreground, 0.07)).children(voice).children(primary);
+            let phase = self.dictation.read(cx).phase_name(cx);
+            let group = div().id("send-group").data("voice", phase).flex().flex_none().items_center().rounded(px(12.)).bg(fade(look(cx).foreground, 0.07)).children(voice).children(primary);
             let actions = div().flex().flex_none().items_center().gap(px(8.)).children(actions).child(group);
             let add = self.add_menu(cx);
-            let over = over.map(|over| text(div(), 400, 12., 16.).id("too-long").role(Role::Alert).px(px(12.)).pt(px(4.)).text_color(look(cx).danger).child(SharedString::from(over)).into_any_element());
+            let over = over.map(|over| text(div(), 400, 12., 16.).id("too-long").data("chat-composer-validation", "prompt-length").role(Role::Alert).px(px(12.)).pt(px(4.)).text_color(look(cx).danger).child(SharedString::from(over)).into_any_element());
             if wide {
                 let row = div().flex().w_full().items_end().justify_between().child(add).child(actions);
                 strip.into_iter().chain([field.into_any_element()]).chain(over).chain([row.into_any_element()]).collect()
@@ -1477,7 +1552,7 @@ impl Composer {
         }
         let meta = row.then(|| div().flex().flex_1().min_w_0().items_center().children(workspace).children(permissions));
         let pickers = picks.then(|| div().flex().min_w_0().items_center().ml_auto().child(self.pickers.clone()).children(usage.map(|usage| parts::context_usage(usage, cost, cx))));
-        Some(parts::tray().children(meta).children(pickers).into_any_element())
+        Some(parts::tray().data("class", "composer-meta").children(meta).children(pickers).into_any_element())
     }
 
     fn open_file(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -1571,6 +1646,8 @@ impl Render for Composer {
             .min_h_0()
             .gap(px(8.))
             .when(asks, |wrap| wrap.overflow_y_scroll())
+            .on_drop(cx.listener(|this, dropped: &FileDrag, window, cx| this.drop_files(dropped, window, cx)))
+            .on_drop(cx.listener(|this, dropped: &Carried, window, cx| this.drop_session(dropped, window, cx)))
             .on_key_up(cx.listener(Self::released))
             .on_modifiers_changed(cx.listener(Self::modified))
             .on_prepaint(move |bounds, window, cx| {
@@ -1593,3 +1670,7 @@ impl Render for Composer {
             .into_any_element()
     }
 }
+
+#[cfg(test)]
+#[path = "view_tests.rs"]
+mod tests;

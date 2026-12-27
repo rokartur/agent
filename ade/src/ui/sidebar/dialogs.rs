@@ -190,6 +190,7 @@ pub fn sized_field(state: &Entity<InputState>, name: &'static str, size: f32, wi
     let line = BoxShadow { color: look.border_strong, offset: Default::default(), blur_radius: px(0.), spread_radius: px(1.), inset: false };
     div()
         .id(name)
+        .relative()
         .flex()
         .items_center()
         .h(px(32.))
@@ -201,6 +202,8 @@ pub fn sized_field(state: &Entity<InputState>, name: &'static str, size: f32, wi
         .when(focused, |field| field.shadow(vec![line]))
         .text_color(look.foreground)
         .child(inside)
+        // A field has the ring however it was reached: `:focus-visible` holds for all that is typed in.
+        .children(focused.then(|| focus_ring(radius::MD, 1., 1., cx)))
 }
 
 /// A field with its label over it, `.sb-field`.
@@ -460,6 +463,7 @@ impl GroupForm {
         let ring = focus_visible(&focus, window).then(|| focus_ring(px(12.), 0., 1., cx));
         div()
             .id(name)
+            .data("color", name)
             .role(Role::RadioButton)
             .aria_label(name)
             .aria_toggled(if on { Toggled::True } else { Toggled::False })

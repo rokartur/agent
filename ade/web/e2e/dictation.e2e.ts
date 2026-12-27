@@ -1,6 +1,7 @@
 // Voice input in the composer, from the mic button to words in the draft (plans/ade-t3-evidence/media.md,
 // VO-01…VO-15). The app hears the words of ADE_FAKE_DICTATION and never opens a microphone.
 import { expect, invoke, newHome, seedIndex, test } from "./app";
+import type { Page as Native } from "./gpui/page";
 import { fakeTools, removeFakeTools } from "./media-fixtures";
 
 test.afterEach(removeFakeTools);
@@ -40,7 +41,8 @@ test("the mic records, shows the words heard so far, and puts them into the draf
   // The message field itself turns into the recording, and goes on from the draft before the cursor.
   const pill = page.getByRole("form", { name: "Composer" }).getByRole("group", { name: "Voice input" });
   await expect(pill).toContainText("First. hello from");
-  await expect(page.locator('[data-slot="prompt-input-body"]')).toHaveCSS("opacity", "0");
+  // The recording stands where the message was.
+  expect(await pill.boundingBox()).toEqual(await page.locator('[data-slot="prompt-input-body"]').boundingBox());
   // The words so far are shown, and the phase is what a screen reader hears.
   await expect(pill.locator("bdi")).toHaveText("hello from");
   await expect(pill.getByRole("status")).toHaveText("Listening…");
@@ -52,7 +54,6 @@ test("the mic records, shows the words heard so far, and puts them into the draf
   await stop.click();
   await expect(draft).toHaveValue(`First. ${WORDS} Last.`);
   await expect(pill).toHaveCount(0);
-  await expect(page.locator('[data-slot="prompt-input-body"]')).toHaveCSS("opacity", "1");
   await expect(voice).toHaveAttribute("data-voice", "idle");
   await expect(mic).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "Voice input added to the message." })).toHaveCount(1);
@@ -210,33 +211,22 @@ test("VOX-16 restarting dictation drops the first result and cancelling drops th
   const { page, quit } = await launch(home, { ADE_FAKE_DICTATION: WORDS });
   const draft = page.getByRole("textbox", { name: "Message", exact: true });
   await draft.fill("Keep my draft");
-  const start = () =>
-    page.evaluate(() => {
-      type Message = { message?: { kind: string }; end?: boolean };
-      type Bridge = {
-        transformCallback: (callback: (raw: Message) => void) => number;
-        invoke: (command: string, args: unknown) => Promise<unknown>;
-      };
-      const w = window as unknown as { __TAURI_INTERNALS__: Bridge; voiceEvents?: string[][] };
-      const bridge = w.__TAURI_INTERNALS__;
-      const received: string[] = [];
-      (w.voiceEvents ??= []).push(received);
-      const id = bridge.transformCallback(({ message }) => {
-        if (message) received.push(message.kind);
-      });
-      return bridge.invoke("dictation_start", { channel: `__CHANNEL__:${id}`, options: { mode: "transcribe" } });
-    });
-  const events = (i: number) =>
-    page.evaluate((index) => (window as unknown as { voiceEvents: string[][] }).voiceEvents[index], i);
-  await start();
+  // Two recordings with a channel each, as two callers of the app would start them.
+  const start = (channel: number) =>
+    invoke(page, "dictation_start", { channel: `recording-${channel}`, options: { mode: "transcribe" } });
+  const events = async (channel: number) =>
+    ((await (page as unknown as Native).request<{ kind: string }[] | null>("heard", {
+      channel: `recording-${channel}`,
+    })) ?? []).map((event) => event.kind);
+  await start(0);
   await expect.poll(() => events(0)).toContain("partial");
-  await start();
+  await start(1);
   await expect.poll(() => events(0)).toContain("stopped");
   await expect.poll(() => events(1)).toContain("partial");
   await invoke(page, "dictation_cancel");
   await expect.poll(() => events(1)).toContain("stopped");
   for (const i of [0, 1])
-    expect((await events(i))?.filter((event) => event !== "level")).toEqual(["started", "partial", "stopped"]);
+    expect((await events(i)).filter((event) => event !== "level")).toEqual(["started", "partial", "stopped"]);
   await expect(draft).toHaveValue("Keep my draft");
   await quit();
 });

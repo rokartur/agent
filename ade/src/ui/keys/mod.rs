@@ -167,8 +167,8 @@ pub fn values(window: &mut Window, values: impl IntoIterator<Item = (&'static st
 }
 
 /// The commands whose keys the window leaves alone from now on, in place of those named before.
-pub fn skip(window: &mut Window, commands: impl IntoIterator<Item = &'static str>, cx: &mut App) {
-    of_window(window, cx, |keys| keys.skip = commands.into_iter().map(Command::from).collect());
+pub fn skip<C: Into<Command>>(window: &mut Window, commands: impl IntoIterator<Item = C>, cx: &mut App) {
+    of_window(window, cx, |keys| keys.skip = commands.into_iter().map(Into::into).collect());
 }
 
 /// Whether the sidebar offers to undo a thread action; each new offer has the undo key first, in a text field too.
@@ -186,12 +186,12 @@ pub fn release_undo(window: &mut Window, cx: &mut App) {
     }
 }
 
-fn context(cx: &App) -> &'static Context {
+pub(in crate::ui) fn context(cx: &App) -> &'static Context {
     commands::context(MAC, prefs::get(cx).ade_navigation_keys)
 }
 
 /// `keybindings.json`'s rules in force and what cannot be used of the file; None before the first window is installed.
-fn state(cx: &App) -> Option<Rc<KeyState>> {
+pub(in crate::ui) fn state(cx: &App) -> Option<Rc<KeyState>> {
     Some(cx.try_global::<Keys>()?.states[usize::from(prefs::get(cx).ade_navigation_keys)].clone())
 }
 
@@ -357,11 +357,6 @@ fn heard(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
             }
         }
     }
-}
-
-/// Whether the key press being dispatched repeats a key that is held.
-fn held(cx: &App) -> bool {
-    cx.global::<Keys>().now.held
 }
 
 /// Shows the sheet of keyboard shortcuts, once.

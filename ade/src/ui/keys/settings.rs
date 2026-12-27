@@ -11,9 +11,7 @@ use std::time::Duration;
 use gpui_kit::base;
 use gpui_kit::component::input::{Escape, Input as Field, InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Focusable, Pixels, Role, SharedString, Stateful, Subscription, Window, canvas, div, px, transparent_black,
-};
+use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Focusable, Pixels, Role, SharedString, Stateful, Subscription, Window, canvas, div, px, transparent_black};
 
 use super::rules::{self, Context as Commands, Edit, Input, KeyState};
 use super::settings_model::{self as model, KeyRow};
@@ -32,6 +30,7 @@ use crate::ui::kit::switch::Switch;
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::kit::tooltip::{Tooltip, tip};
 use crate::ui::kit::{focus_ring, focus_visible};
+use crate::ui::settings::layout::anchor;
 
 /// A row's key and condition as the editor has them.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -210,8 +209,7 @@ impl KeysPage {
                 this.saving = None;
                 cx.notify();
                 let Err(error) = saved else { return this.forget(&id) };
-                let (title, why) =
-                    if removes { ("Unable to remove keybinding", "The keybinding was not removed.") } else { ("Unable to save keybinding", "The keybinding was not saved.") };
+                let (title, why) = if removes { ("Unable to remove keybinding", "The keybinding was not removed.") } else { ("Unable to save keybinding", "The keybinding was not saved.") };
                 let why = if error.is_empty() { tr(why, cx) } else { error.into() };
                 toast_stack::show(Toast::error(tr(title, cx)).description(why), window, cx);
             });
@@ -396,13 +394,20 @@ impl KeysPage {
         let mono = mono_family(cx);
         let look = look(cx);
         let (border, over, muted) = (look.border, look.surface_muted, look.text_muted);
-        let edge = if visible { look.ring } else if active { border } else { transparent_black() };
+        let edge = if visible {
+            look.ring
+        } else if active {
+            border
+        } else {
+            transparent_black()
+        };
         let click = {
             let (id, focus) = (id.clone(), focus.clone());
             cx.listener(move |this, _, window, cx| if active { this.stop(cx) } else { this.record(id.clone(), &focus, window, cx) })
         };
         let key = text(base::Button::new((ElementId::from(id.clone()), "key")), 400, 14., 20.)
             .track_focus(&focus)
+            .data("keybinding-capture", "")
             .accessibility_label(label)
             .disabled(off)
             .relative()
@@ -478,11 +483,8 @@ impl KeysPage {
         let dirty = draft != baseline(Some(row));
         let problem = problem(&self.rows, &row.command, &draft, MAC, cx);
         let name = Some(&row.title);
-        let condition = if row.unassigned && !dirty {
-            div().child(tr("No keyboard shortcut assigned. Click Unassigned to set one.", cx))
-        } else {
-            self.when_field(&row.id, name, &draft, off, window, cx)
-        };
+        let condition =
+            if row.unassigned && !dirty { div().child(tr("No keyboard shortcut assigned. Click Unassigned to set one.", cx)) } else { self.when_field(&row.id, name, &draft, off, window, cx) };
         let focus = window.use_keyed_state((ElementId::from(row.id.clone()), "row focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let badge = row.custom.then(|| Badge::new((ElementId::from(row.id.clone()), "custom"), tr("Custom", cx)).small());
         let head = title(row.title.clone()).id("title").flex().min_h(px(20.)).items_center().gap(px(8.)).children(badge);
@@ -491,7 +493,9 @@ impl KeysPage {
         let blocked = problem.is_some_and(|(blocking, _)| blocking);
         let menu = self.row_menu(row, row.id.clone(), focus.contains_focused(window, cx), off, cx);
         let controls = div().children(menu).children(self.key_control(&row.id, &row.command, name, &draft, dirty, blocked, off, window, cx).into_iter().flatten());
-        self.layout(row.id.clone(), texts, controls, window).group(row.id.clone()).track_focus(&focus.tab_stop(false)).role(Role::Group).aria_label(row.title.clone()).into_any_element()
+        let line = self.layout(row.id.clone(), texts, controls, window).group(row.id.clone()).track_focus(&focus.tab_stop(false)).role(Role::Group).aria_label(row.title.clone());
+        // A link of the settings names the command.
+        anchor(div(), format!("keybinding-{}", row.command), window, cx).data("keybinding-row", &row.command).child(line).into_any_element()
     }
 
     fn new_row(&mut self, command: &Command, off: bool, window: &mut Window, cx: &mut Context<KeysPage>) -> AnyElement {
@@ -500,10 +504,7 @@ impl KeysPage {
         let title_of = super::context(cx).spec(command).map(|spec| spec.title.clone());
         let problem = if command.is_empty() { None } else { problem(&self.rows, command, &draft, MAC, cx) };
         let named = tr("New keybinding", cx);
-        let texts = div()
-            .child(title(named.clone()))
-            .child(Self::description(cx).child(self.when_field(&id, title_of.as_ref(), &draft, off, window, cx)))
-            .children(Self::problem_line(&problem, cx));
+        let texts = div().child(title(named.clone())).child(Self::description(cx).child(self.when_field(&id, title_of.as_ref(), &draft, off, window, cx))).children(Self::problem_line(&problem, cx));
         // T3 Code lists each command's keys beside it.
         let mut choices: Vec<_> = super::commands(cx).iter().collect();
         choices.sort_by_key(|spec| spec.title.to_lowercase());
@@ -515,13 +516,8 @@ impl KeysPage {
             Choice::new(spec.id.clone(), spec.title.clone()).keywords(words.map(|word| word.to_string())).row(row.child(div().flex().flex_none().items_center().gap(px(4.)).children(keys)))
         });
         let this = cx.weak_entity();
-        let picker = Combobox::new("command", tr("Command", cx), command.clone())
-            .placeholder(tr("Search", cx))
-            .options(choices)
-            .disabled(off)
-            .auto_focus()
-            .w(px(256.))
-            .on_change(move |command, _, cx| {
+        let picker =
+            Combobox::new("command", tr("Command", cx), command.clone()).placeholder(tr("Search", cx)).options(choices).disabled(off).auto_focus().w(px(256.)).on_change(move |command, _, cx| {
                 let _ = this.update(cx, |this, cx| {
                     this.adding = Some(command.clone());
                     cx.notify();
@@ -573,7 +569,7 @@ impl KeysPage {
         let look = look(cx);
         let strong = look.border_strong;
         let narrow = window.viewport_size().width < px(640.);
-        let field = text(Field::new(&self.search).appearance(false).bordered(false).focus_bordered(false).aria_label(name), 400, 14., 20.).h_auto().p_0();
+        let field = text(Field::new(&self.search).appearance(false).bordered(false).focus_bordered(false).role(Role::SearchInput).aria_label(name), 400, 14., 20.).h_auto().p_0();
         let search = div()
             .id("search")
             .relative()
@@ -608,18 +604,12 @@ impl KeysPage {
             .gap(px(8.))
             .px(px(12.))
             .child(search)
-            .child(
-                Button::new("add")
-                    .size_of(Size::Sm)
-                    .variant(Variant::Secondary)
-                    .disabled(off || self.adding.is_some())
-                    .icon("plus", 16.)
-                    .label(tr("Add keybinding", cx))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.adding = Some(Command::default());
-                        cx.notify();
-                    })),
-            )
+            .child(Button::new("add").size_of(Size::Sm).variant(Variant::Secondary).disabled(off || self.adding.is_some()).icon("plus", 16.).label(tr("Add keybinding", cx)).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.adding = Some(Command::default());
+                    cx.notify();
+                },
+            )))
             .child(
                 Button::new("open")
                     .size_of(Size::Sm)
@@ -651,7 +641,7 @@ impl Render for KeysPage {
             .disabled(locked)
             .on_change(|on, _, cx| prefs::change(cx, |preferences| preferences.ade_navigation_keys = on));
         let texts = div().child(title(tr("Use ADE navigation shortcuts", cx))).child(Self::description(cx).child(pretty(&tr_with(explained, &[("keys", &keys)], cx))));
-        let navigation = self.layout("ade-navigation-keys", texts, div().child(switch), window).into_any_element();
+        let navigation = anchor(div(), "ade-navigation-keys", window, cx).child(self.layout("navigation", texts, div().child(switch), window)).into_any_element();
 
         let issues = state.issues();
         let warnings = (!issues.is_empty()).then(|| {
@@ -663,11 +653,7 @@ impl Render for KeysPage {
         let old = (!off && !rules::old_agent_reads(&state.document)).then(|| note(pretty(&tr(old, cx)), 12., 16., look(cx).text_secondary));
 
         let path = file::path(cx).unwrap_or_else(|| "~/.agents/app/keybindings.json".into());
-        let first = section("keybindings", tr("Keybindings", cx), Some(path), window, cx)
-            .child(group([navigation], cx))
-            .children(warnings)
-            .children(old)
-            .child(self.tools(off, window, cx));
+        let first = section("keybindings", tr("Keybindings", cx), Some(path), window, cx).child(group([navigation], cx)).children(warnings).children(old).child(self.tools(off, window, cx));
         let adding = self.adding.clone().map(|command| self.new_row(&command, off, window, cx));
 
         let query = self.search.read(cx).value();
@@ -680,7 +666,8 @@ impl Render for KeysPage {
             .into_iter()
             .map(|of| {
                 let rows: Vec<_> = of.rows.iter().map(|row| self.key_row(row, off, window, cx)).collect();
-                section(of.title, tr(of.title, cx), None, window, cx).child(group(rows, cx))
+                let id = of.title.split(' ').next().unwrap_or_default().to_lowercase();
+                section(format!("keybindings-{id}"), tr(of.title, cx), None, window, cx).child(group(rows, cx))
             })
             .collect();
 

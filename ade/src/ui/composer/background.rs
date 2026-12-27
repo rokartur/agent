@@ -8,11 +8,11 @@ use ade_host::ipc::{SessionAction, SessionReply, SessionTask, session_action};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, EventEmitter, FocusHandle, Keystroke, Role, SharedString, Subscription, Task, Window, div, px};
 
-use super::slots::Panel;
 use crate::host;
 use crate::i18n::tr;
 use crate::ui::keys;
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::thread::reply::Panel;
 
 const GROUPS: [(&str, &str); 4] = [("shell", "Shells"), ("agent", "Agents"), ("session", "Sessions"), ("job", "Scheduled")];
 
@@ -29,7 +29,7 @@ fn live(task: &SessionTask, commands: &BTreeSet<&str>, agents: &BTreeSet<&str>) 
     matches!(task.kind.as_str(), "session" | "job") || (commands.contains(&*format!("/tasks stop {} {}", task.kind, task.id)) && !(task.kind == "agent" && agents.contains(&*task.id)))
 }
 
-fn rows_of(session: &str, mut tasks: SessionReply, flows: Option<SessionReply>, words: impl Fn(&str) -> SharedString) -> Vec<Row> {
+fn rows_of(mut tasks: SessionReply, flows: Option<SessionReply>, words: impl Fn(&str) -> SharedString) -> Vec<Row> {
     let runs = flows.as_ref().and_then(|flows| flows.workflows.as_deref()).unwrap_or_default();
     let agents: BTreeSet<&str> = runs.iter().flat_map(|run| &run.phases).flat_map(|phase| &phase.steps).filter_map(|step| step.agent.as_deref()).collect();
     let mut entries = tasks.tasks.take().unwrap_or_default();
@@ -41,12 +41,12 @@ fn rows_of(session: &str, mut tasks: SessionReply, flows: Option<SessionReply>, 
     };
     tasks.tasks = Some(entries);
     let tasks = Rc::new(tasks);
-    let panel = |command: &str, reply: &Rc<SessionReply>| Panel { session: session.into(), command: command.into(), reply: reply.clone(), copied: false, scope: None, first: None };
+    let panel = |command: &str, reply: &Rc<SessionReply>| Panel::new(command, reply.clone());
     let mut rows: Vec<Row> = GROUPS
         .iter()
         .zip(counts)
         .filter(|(_, count)| *count > 0)
-        .map(|((scope, label), count)| Row { label: format!("{} · {count}", words(label)).into(), panel: Panel { scope: Some(scope), ..panel("/tasks", &tasks) }, stop: None })
+        .map(|((scope, label), count)| Row { label: format!("{} · {count}", words(label)).into(), panel: Panel { scope: Some((*scope).into()), ..panel("/tasks", &tasks) }, stop: None })
         .collect();
     if let Some(flows) = flows.map(Rc::new) {
         for run in flows.workflows.iter().flatten() {
@@ -71,17 +71,19 @@ pub fn read(id: &str, cx: &App) -> Task<Result<Vec<Row>, String>> {
         let id = id.to_string();
         host::call(move |app| session_action(app, id, SessionAction::Command, text.into()), cx)
     };
-    let (tasks, flows, id) = (ask("/tasks"), ask("/workflows"), id.to_string());
+    let (tasks, flows) = (ask("/tasks"), ask("/workflows"));
     cx.spawn(async move |cx| {
         let tasks = tasks.await?;
         let flows = flows.await.ok();
-        Ok(cx.update(|cx| rows_of(&id, tasks, flows, |label| tr(label, cx))))
+        Ok(cx.update(|cx| rows_of(tasks, flows, |label| tr(label, cx))))
     })
 }
 
 pub enum BackgroundEvent {
     /// The field has the keyboard again when `restore`.
-    Closed { restore: bool },
+    Closed {
+        restore: bool,
+    },
     Open(Panel),
     Stop(String),
 }
@@ -196,7 +198,7 @@ mod tests {
         }));
         let run = |id: &str, status: &str| json!({ "id": id, "name": "Review", "summary": "1/2", "status": status, "description": "", "logs": [], "resumeFromRunId": null, "phases": [{ "title": "", "summary": "", "steps": [{ "label": "", "summary": "", "status": "done", "agent": "a" }] }] });
         let flows = reply(json!({ "text": "", "choices": [{ "label": "Stop", "command": "/workflows stop w" }], "workflows": [run("w", "running"), run("old", "done")] }));
-        let rows = rows_of("s", tasks, Some(flows), |label| label.to_string().into());
+        let rows = rows_of(tasks, Some(flows), |label| label.to_string().into());
         assert_eq!(rows.iter().map(|row| row.label.as_ref()).collect::<Vec<_>>(), ["Shells · 1", "Scheduled · 1", "Review · 1/2"]);
         assert_eq!(rows[2].stop.as_deref(), Some("/workflows stop w"));
         // What can be stopped comes first in the panel.

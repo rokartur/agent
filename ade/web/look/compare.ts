@@ -4,8 +4,8 @@ import { join } from "node:path";
 // @ts-expect-error -- no types
 import { PNG } from "playwright-core/lib/utilsBundle";
 
-/** Writes <name>.diff.png and says how much of the picture differs. */
-export function compare(name: string) {
+/** Writes <name>.diff.png and says how much of the picture differs, of `area` in pixels of the page when it is given. */
+export function compare(name: string, area?: readonly [x: number, y: number, width: number, height: number]) {
   const out = process.env.LOOK_OUT!;
   const [web, gpui] = ["web", "gpui"].map((side) => join(out, `${name}.${side}.png`));
   if (!existsSync(web!) || !existsSync(gpui!)) return console.log(`${name}: a picture is missing`);
@@ -13,15 +13,18 @@ export function compare(name: string) {
   const [width, height] = [Math.min(a.width, b.width), Math.min(a.height, b.height)];
   const diff = new PNG({ width, height });
   let [far, near] = [0, 0];
+  const [left, top, wide, high] = area ? area.map((side) => side * 2) : [0, 0, width, height];
   for (let y = 0; y < height; y++)
     for (let x = 0; x < width; x++) {
       const [i, j, k] = [(y * a.width + x) * 4, (y * b.width + x) * 4, (y * width + x) * 4];
       const gap = Math.max(...[0, 1, 2].map((c) => Math.abs(a.data[i + c]! - b.data[j + c]!)));
-      if (gap > 0) near++;
-      if (gap > 48) far++;
+      if (x >= left! && x < left! + wide! && y >= top! && y < top! + high!) {
+        if (gap > 0) near++;
+        if (gap > 48) far++;
+      }
       diff.data.set(gap === 0 ? [255, 255, 255, 255] : gap > 48 ? [230, 0, 0, 255] : [255, 200 - gap * 2, 120, 255], k);
     }
   writeFileSync(join(out, `${name}.diff.png`), PNG.sync.write(diff));
-  const share = (count: number) => `${((count / (width * height)) * 100).toFixed(2)}%`;
+  const share = (count: number) => `${((count / (wide! * high!)) * 100).toFixed(2)}%`;
   console.log(`${name}: ${share(far)} differ, ${share(near)} not equal (web ${a.width}×${a.height}, gpui ${b.width}×${b.height})`);
 }

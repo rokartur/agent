@@ -42,6 +42,8 @@ const OVERDRAW: Pixels = px(600.);
 const FLASH: Duration = Duration::from_millis(1600);
 /// How long the check stands where something was copied.
 const COPIED: Duration = Duration::from_millis(1600);
+/// A line of the thread, as the detents of a wheel and the scroll commands count them.
+const LINE: Pixels = px(24.);
 /// What a step of an arrow key scrolls, as Chromium's.
 const STEP: Pixels = px(40.);
 
@@ -498,9 +500,9 @@ impl Transcript {
         }
     }
 
-    pub fn scroll_lines(&mut self, lines: f32, window: &Window, cx: &mut Context<Transcript>) {
+    pub fn scroll_lines(&mut self, lines: f32, cx: &mut Context<Transcript>) {
         self.release();
-        self.list.scroll_by(window.line_height() * lines);
+        self.list.scroll_by(LINE * lines);
         cx.notify();
     }
 
@@ -911,7 +913,7 @@ impl Transcript {
     }
 
     /// A wheel with detents moves as many lines as the terminal's setting says; a trackpad keeps its own resolution.
-    fn wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Transcript>) {
+    fn wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Transcript>) {
         self.detach(cx);
         let Some(lines) = self.host(cx).map(|host| host.scroll_lines).filter(|lines| *lines > 0) else { return };
         let ScrollDelta::Lines(delta) = event.delta else { return };
@@ -920,7 +922,7 @@ impl Transcript {
         }
         cx.stop_propagation();
         self.let_go();
-        self.list.scroll_by(-window.line_height() * delta.y * lines as f32);
+        self.list.scroll_by(-LINE * delta.y * lines as f32);
         self.moved = true;
         cx.notify();
     }
@@ -935,11 +937,13 @@ impl Transcript {
         let command = self.command.as_ref().filter(|command| command.prompt == prompt);
         let words = command.map(|command| {
             let look = look(cx);
-            let head = text(div(), 400, 14., 20.).id("command").cursor_pointer().child(format!("* {} · Only in this tab", command.command)).on_click(cx.listener(|this, _, _, cx| this.toggle(i64::MIN, None, cx)));
-            let output = self.open.contains(&(i64::MIN, None)).then(|| {
+            let open = self.open.contains(&(i64::MIN, None));
+            let line = SharedString::from(format!("* {} · Only in this tab", command.command));
+            let head = text(super::controls::plain_button("command", line.clone()), 400, 14., 20.).data("tag", "summary").aria_expanded(open).cursor_pointer().child(line).on_click(cx.listener(|this, _, _, cx| this.toggle(i64::MIN, None, cx)));
+            let output = open.then(|| {
                 div().id("output").mt(px(8.)).max_h(px(240.)).overflow_scroll().font(look.mono.clone()).text_size(px(12.)).line_height(px(20.)).child(super::prose::plain(command.text.clone()))
             });
-            div().mx_auto().w_full().max_w(LANE).px(px(12.)).py(px(8.)).text_color(look.text_secondary).child(head).children(output)
+            div().data("tag", "details").mx_auto().w_full().max_w(LANE).px(px(12.)).py(px(8.)).text_color(look.text_secondary).child(head).children(output)
         });
         div().children(words).child(div().h(self.room)).into_any_element()
     }
@@ -1088,6 +1092,8 @@ impl Render for Transcript {
             .key_context("Thread")
             .role(Role::Log)
             .aria_label("Thread")
+            // A log is live by itself, and what the thread says is said by its status alone.
+            .a11y_synthetic_children(|node| node.parent_node().set_live(gpui_kit::accesskit::Live::Off))
             .track_focus(&self.focus)
             .relative()
             .size_full()
@@ -1107,3 +1113,7 @@ impl Render for Transcript {
             .children(bar)
     }
 }
+
+#[cfg(test)]
+#[path = "transcript_tests.rs"]
+mod tests;

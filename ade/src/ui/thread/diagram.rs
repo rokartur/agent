@@ -129,7 +129,7 @@ impl Render for Diagram {
             Some(Ok(image)) => {
                 let size = image.size(0);
                 let own = |side: i32| px(side as f32 / SMOOTH_SVG_SCALE_FACTOR);
-                let picture = img(image.clone()).id("diagram").data("class", "svg").role(Role::Image).aria_label("Mermaid diagram").w(own(size.width.0)).max_w_full().object_fit(ObjectFit::Contain);
+                let picture = img(image.clone()).id("diagram").data("tag", "svg").role(Role::Image).aria_label("Mermaid diagram").w(own(size.width.0)).max_w_full().object_fit(ObjectFit::Contain);
                 // A diagram wider than the reply shrinks to it, its height with it.
                 let picture = picture.map(|mut picture| {
                     picture.style().aspect_ratio = Some(size.width.0 as f32 / size.height.0.max(1) as f32);

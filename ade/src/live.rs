@@ -101,6 +101,20 @@ pub fn session(id: &str, cx: &mut App) -> Entity<Live> {
     live
 }
 
+/// A transcript nothing comes after, as an archived session's.
+pub fn stored(id: &str, transcript: Transcript, cx: &mut App) -> Entity<Live> {
+    let turn = Turn::of(&transcript.records);
+    cx.new(|_| Live { id: id.into(), transcript: Some(transcript), error: None, turn, early: Vec::new() })
+}
+
+#[cfg(test)]
+impl Live {
+    /// Records that come as the host's own do.
+    pub fn grow(&mut self, records: Vec<Record>, cx: &mut Context<Live>) {
+        self.append(records, cx);
+    }
+}
+
 impl Live {
     pub fn records(&self) -> &[Record] {
         self.transcript.as_ref().map_or(&[], |transcript| &transcript.records)

@@ -4,21 +4,26 @@
 //! ThreadDetailsMachineLoad.tsx at 146d4b69). Copyright (c) 2026 T3 Tools Inc. MIT license in
 //! ade/web/public/licenses/t3-code-MIT.txt.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use ade_core::event::PlanEntry;
 use ade_host::automations::model::{Task as Automation, TaskStatus, TaskView, Trigger, View};
 use ade_host::browser::{LocalServer, browser_servers, stop_browser_server};
+use ade_host::diagnostics::pressure::PressureKind;
 use ade_host::providers::{self, SessionLimits};
 use ade_host::settings::{MachineLoad, Space, thread_machine_load};
+use ade_host::usage::UsageLimitWindow;
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, Context, ElementId, Entity, FontWeight, Render, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, ElementId, Entity, FontWeight, Render, Role, SharedString, Subscription, Task, Window, div, px};
 
 use super::parts::{Lists, hover, icon_action, more_row, pill, row, section, small, stop_action, tip};
 use crate::host;
 use crate::look::{fade, look, radius, text};
 use crate::query::{self, Held, Query};
+use crate::ui::automations::model::{describe_trigger, relative_time};
+use crate::ui::diagnostics::pressure::{self, Local};
 use crate::ui::icons::icon;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::switch::Switch;
@@ -30,11 +35,13 @@ use crate::ui::thread::agents::{Pace, last_pace};
 use crate::ui::thread::controls::plain_button;
 use crate::ui::thread::conversation::{Changed, Conversation};
 use crate::ui::thread::rows::Body;
-use crate::ui::thread::slots::{self, Short, Tone, Usage};
 use crate::ui::thread::times;
+use crate::ui::usage::quota::ThreadQuota;
+use crate::ui::usage::rows::{self as shared, LimitRows, OpenUsage, Tone, UsageRow, card_limit, machine_bytes, space_percent, usage_rows};
+use crate::ui::usage::plan;
 
 /// Asks `held` again every so often while the view that keeps the task shows.
-fn poll<T: 'static, V: 'static>(held: &Held<T>, every: Duration, cx: &mut Context<V>) -> Task<()> {
+fn poll<T: Send + 'static, V: 'static>(held: &Held<T>, every: Duration, cx: &mut Context<V>) -> Task<()> {
     let held: gpui_kit::WeakEntity<Query<T>> = held.downgrade();
     cx.spawn(async move |_, cx| {
         loop {
@@ -276,16 +283,16 @@ fn named(label: &'static str) -> gpui_kit::Stateful<gpui_kit::Div> {
 pub fn context(conversation: &Entity<Conversation>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let (used, size) = conversation.read(cx).shown.thread.usage.filter(|(_, size)| *size > 0)?;
     let percent = (used as f64 / size as f64 * 100.).clamp(0., 100.).round() as i64;
-    let usage = Usage {
-        icon: Some("gauge"),
-        label: "Context",
+    let usage = UsageRow {
+        icon: Some(icon("gauge", 16.).into_any_element()),
+        label: "Context".into(),
         percent,
         value: format!("{percent}%"),
         title: format!("Context: {percent}% used"),
         details: vec![format!("{} of {} tokens", thousands(used), thousands(size))],
-        tone: Tone::Percent,
+        tone: None,
     };
-    Some(named("Context window").child(slots::usage_rows("context", vec![usage], window, cx)?).into_any_element())
+    Some(named("Context window").child(usage_rows("context", vec![usage], window, cx)).into_any_element())
 }
 
 /// Tokens a second over the whole turn, and the part of the input the cache had, in percent.
@@ -336,9 +343,9 @@ fn task_line(view: &TaskView, now: u64) -> String {
     let when = match &view.blocked {
         Some(blocked) => Some(blocked.clone()),
         None if !view.task.enabled => Some("paused".into()),
-        None => view.next_run_at.and_then(|at| slots::relative_time(at, now)).map(|when| format!("next {when}")),
+        None => view.next_run_at.map(|at| format!("next {}", relative_time(at, now))),
     };
-    [slots::trigger(&view.task.trigger), when].into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
+    [Some(describe_trigger(&view.task.trigger)), when].into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
 /// Whether the card of a session lists a task: one of the session, or one of its project that names no session.
@@ -468,76 +475,62 @@ impl Render for Automations {
     }
 }
 
-/// Three digits at most: "9.31 GB", "42.1 GB", "926 GB" (`machineBytes`).
-fn bytes(bytes: u64) -> String {
-    let (mut value, mut unit) = (bytes as f64, 0);
-    while value >= 1024. && unit < 5 {
-        value /= 1024.;
-        unit += 1;
-    }
-    let to = |digits: i32| (value * 10f64.powi(digits)).round() / 10f64.powi(digits);
-    let digits = if unit == 0 || to(1) >= 100. {
-        0
-    } else if to(2) >= 10. {
-        1
-    } else {
-        2
-    };
-    format!("{value:.digits$} {}", ["B", "KB", "MB", "GB", "TB", "PB"][unit])
-}
-
-fn percent(space: Space) -> i64 {
-    if space.total > 0 { (space.used as f64 / space.total as f64 * 100.).clamp(0., 100.).round() as i64 } else { 0 }
-}
-
 /// CPU, memory and disk of this machine, colored by whether work on it stalls.
-fn load_rows(load: &MachineLoad, short: &[Short]) -> Vec<Usage> {
-    let tone = |kind| if short.contains(&kind) { Tone::Warning } else { Tone::Plain };
-    let row = |label, percent: i64, value: String, details, tone| Usage { icon: None, label, percent, value, title: format!("{label}: {percent}% used"), details, tone };
-    let space = |label, space: Space, details, tone| row(label, percent(space), format!("{} / {}", bytes(space.used), bytes(space.total)), details, tone);
+fn load_rows(load: &MachineLoad, short: &[PressureKind]) -> Vec<UsageRow> {
+    let tone = |kind| short.contains(&kind).then_some(Tone::Warning);
+    let row = |label: &str, percent: i64, value: String, details, tone| UsageRow { icon: None, label: label.into(), percent, value, title: format!("{label}: {percent}% used"), details, tone: Some(tone) };
+    let bytes = |bytes: u64| machine_bytes(bytes as f64);
+    let percent = |space: Space| space_percent(shared::Space { used: space.used as f64, total: space.total as f64 });
+    let space = |label: &str, space: Space, details, tone| row(label, percent(space), format!("{} / {}", bytes(space.used), bytes(space.total)), details, tone);
     let cpu = load.cpu.map(|cpu| {
         let percent = cpu.round() as i64;
-        let cores = if tone(Short::Cpu) == Tone::Warning { "Some tasks are waiting for a free CPU.".into() } else { format!("{} CPU{}", load.cores, if load.cores == 1 { "" } else { "s" }) };
-        row("CPU", percent, format!("{percent}%"), vec![cores], tone(Short::Cpu))
+        let cores = if tone(PressureKind::Cpu).is_some() { "Some tasks are waiting for a free CPU.".into() } else { format!("{} CPU{}", load.cores, if load.cores == 1 { "" } else { "s" }) };
+        row("CPU", percent, format!("{percent}%"), vec![cores], tone(PressureKind::Cpu))
     });
     let memory = load.memory.map(|memory| {
-        let waits = tone(Short::Memory) == Tone::Warning;
+        let waits = tone(PressureKind::Memory).is_some();
         let left = if waits { "Agents keep waiting while the system frees up memory.".into() } else { format!("{} available", bytes(memory.total.saturating_sub(memory.used))) };
-        space("Memory", memory, vec![left], tone(Short::Memory))
+        space("Memory", memory, vec![left], tone(PressureKind::Memory))
     });
     let disk = load.disk.map(|disk| {
-        let low = (tone(Short::Disk) == Tone::Warning).then(|| "Running low on disk space.".to_string());
+        let low = tone(PressureKind::Disk).map(|_| "Running low on disk space.".to_string());
         let free = format!("{} free of {}", bytes(disk.total.saturating_sub(disk.used)), bytes(disk.total));
-        space("Disk", disk, low.into_iter().chain([free]).collect(), tone(Short::Disk))
+        space("Disk", disk, low.into_iter().chain([free]).collect(), tone(PressureKind::Disk))
     });
     [cpu, memory, disk].into_iter().flatten().collect()
 }
 
 pub struct Load {
     held: Held<MachineLoad>,
+    pressure: Entity<Local>,
     _poll: Task<()>,
-    _watched: Subscription,
+    _watched: [Subscription; 2],
 }
 
 impl Load {
     pub fn new(cx: &mut Context<Load>) -> Load {
         let held = query::query("thread-machine-load", |_| thread_machine_load(), cx);
-        let watched = query::watch(&held, cx);
+        let pressure = pressure::local(cx);
+        let watched = [query::watch(&held, cx), cx.observe(&pressure, |_, _, cx| cx.notify())];
         let poll = poll(&held, Duration::from_secs(5), cx);
-        Load { held, _poll: poll, _watched: watched }
+        Load { held, pressure, _poll: poll, _watched: watched }
     }
 }
 
 impl Render for Load {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Load>) -> impl IntoElement {
         let Some(load) = self.held.data(cx).cloned() else { return div() };
-        let short = slots::pressure(cx);
+        let short: Vec<_> = self.pressure.read(cx).pressure.iter().flat_map(|pressure| &pressure.notices).map(|notice| notice.kind).collect();
         let rows = load_rows(&load, &short);
         if rows.is_empty() {
             return div();
         }
-        div().children(slots::usage_rows("machine-load", rows, window, cx).map(|rows| named("Machine load").child(rows)))
+        div().child(named("Machine load").child(usage_rows("machine-load", rows, window, cx)))
     }
+}
+
+fn open_usage() -> OpenUsage {
+    Rc::new(|window, cx| nav::go(Go::Page(Page::Usage), window, cx))
 }
 
 /// The usage limits of the account the session runs on.
@@ -547,8 +540,7 @@ pub struct Limits {
     held: Held<SessionLimits>,
     /// The revision of the limits and whether the turn ran when they were asked for.
     asked: (u64, bool),
-    plan: Option<Option<AnyView>>,
-    quota: Option<(String, Option<AnyView>)>,
+    quota: Option<(String, Entity<ThreadQuota>)>,
     _heard: [Subscription; 2],
 }
 
@@ -566,7 +558,7 @@ impl Limits {
                 this.held.update(cx, |held, cx| held.refetch(cx));
             }
         });
-        Limits { session, conversation, held, asked, plan: None, quota: None, _heard: [watched, heard] }
+        Limits { session, conversation, held, asked, quota: None, _heard: [watched, heard] }
     }
 }
 
@@ -575,18 +567,17 @@ impl Render for Limits {
         let loaded = self.conversation.read(cx).loaded(cx);
         let Some(limits) = self.held.data(cx).cloned().filter(|_| loaded) else { return div() };
         if limits.chatgpt {
-            let plan = self.plan.get_or_insert_with(|| slots::chatgpt_plan(window, cx)).clone();
-            return div().children(plan.map(|plan| named("Usage limits").child(plan)));
+            return div().child(named("Usage limits").child(plan::plan(window, cx)));
         }
         let instance = if limits.account.is_empty() { limits.agent.to_lowercase() } else { limits.account.clone() };
         if self.quota.as_ref().is_none_or(|(of, _)| *of != instance) {
-            let view = slots::quota(&instance, window, cx);
+            let view = cx.new(|cx| ThreadQuota::new(instance.clone(), Some(open_usage()), cx));
             self.quota = Some((instance, view));
         }
-        let quota = self.quota.as_ref().and_then(|(_, view)| view.clone());
-        let windows = limits.limits.as_ref().is_some_and(|limits| !limits.windows.is_empty());
-        let rows = windows.then(|| slots::limit_rows(&self.session, &limits, window, cx)).flatten();
-        let credits = limits.limits.as_ref().map(|limits| limits.credits.clone()).filter(|credits| !windows && !credits.is_empty());
+        let quota = self.quota.as_ref().map(|(_, view)| view.clone());
+        let windows: Vec<_> = limits.limits.iter().flat_map(|limits| &limits.windows).map(|limit| card_limit(&UsageLimitWindow { window: limit.window.clone(), used: limit.used, resets_at: limit.resets_at })).collect();
+        let credits = limits.limits.as_ref().map(|limits| limits.credits.clone()).filter(|credits| windows.is_empty() && !credits.is_empty());
+        let rows = (!windows.is_empty()).then(|| LimitRows { id: format!("limits of {}", self.session).into(), account: None, limits: windows, open_usage: Some(open_usage()) });
         let muted = look(cx).text_muted;
         let credits = credits.map(|credits| text(div(), 400, 12., 16.).flex().h(px(24.)).items_center().px(px(10.)).text_color(muted).child(credits));
         div().child(named("Usage limits").children(rows).children(credits).children(quota))
@@ -626,11 +617,11 @@ mod tests {
     fn the_load_says_what_is_left_and_what_the_work_waits_for() {
         let gb = 1u64 << 30;
         let load = MachineLoad { cpu: Some(41.6), cores: 1, memory: Some(Space { used: 3 * gb, total: 8 * gb }), disk: Some(Space { used: 926 * gb, total: 1000 * gb }) };
-        let rows = load_rows(&load, &[Short::Disk]);
+        let rows = load_rows(&load, &[PressureKind::Disk]);
         let said: Vec<_> = rows.iter().map(|row| (row.value.as_str(), row.tone, row.details.join(" "))).collect();
-        assert_eq!(said[0], ("42%", Tone::Plain, "1 CPU".into()));
-        assert_eq!(said[1], ("3.00 GB / 8.00 GB", Tone::Plain, "5.00 GB available".into()));
-        assert_eq!(said[2], ("926 GB / 1000 GB", Tone::Warning, "Running low on disk space. 74.0 GB free of 1000 GB".into()));
+        assert_eq!(said[0], ("42%", Some(None), "1 CPU".into()));
+        assert_eq!(said[1], ("3.00 GB / 8.00 GB", Some(None), "5.00 GB available".into()));
+        assert_eq!(said[2], ("926 GB / 1000 GB", Some(Some(Tone::Warning)), "Running low on disk space. 74.0 GB free of 1000 GB".into()));
         assert_eq!(rows[1].title, "Memory: 38% used");
     }
 }

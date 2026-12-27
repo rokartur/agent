@@ -19,7 +19,7 @@ use super::parts::{Lists, icon_action, row, section, small, stop_action, tip, ti
 use crate::look::{fade, look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::data;
-use crate::ui::icons::icon;
+use crate::ui::icons::{brand, icon};
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::tabular;
 use crate::ui::kit::toast_stack::{self, Toast};
@@ -29,7 +29,8 @@ use crate::ui::thread::agents::{Agent, Status, agents, compact_time, done_of, ph
 use crate::ui::thread::children::{Child, Children, children};
 use crate::ui::thread::conversation::{Changed, Conversation};
 use crate::ui::thread::side::{self, Place, SIDE_CHAT};
-use crate::ui::thread::{side_head, slots, times};
+use crate::ui::thread::{side_head, times};
+use crate::ui::usage::parts::brand_of;
 use crate::host;
 
 /// The dot at the corner of a row's mark.
@@ -287,7 +288,7 @@ impl Lineage {
         let (session, call) = (self.session.clone(), agent.call.clone());
         let line = Line {
             id: ElementId::Name(agent.call.clone().into()),
-            mark: slots::provider_mark(&self.provider, 16., cx).unwrap_or_else(|| icon("bot", 16.).into_any_element()),
+            mark: brand_of(&self.provider).map_or_else(|| icon("bot", 16.).into_any_element(), |name| brand(name, 16.).into_any_element()),
             dot: Some(match agent.status {
                 Status::Running => Dot::Running,
                 Status::Completed => Dot::Completed,

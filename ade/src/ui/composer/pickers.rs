@@ -9,8 +9,9 @@ use std::rc::Rc;
 use ade_core::event::ConfigOption;
 use ade_host::shell::AppHandle;
 use gpui_kit::component::input::{self, InputEvent, InputState};
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, Role, ScrollHandle, SharedString, Subscription, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, Role, ScrollHandle, SharedString, Subscription, Window, div, point, px, relative};
 use serde_json::Value;
 
 use super::models::{self, Choice, Harness};
@@ -81,6 +82,8 @@ struct Panel {
     over: Option<String>,
     managing: Option<String>,
     scroll: ScrollHandle,
+    /// The keyboard moved to another row, which comes into view.
+    follows: bool,
     _heard: Vec<Subscription>,
 }
 
@@ -315,6 +318,11 @@ impl Pickers {
         }
     }
 
+    /// The name of the session's agent; None for one that is not offered.
+    pub fn agent_name(&self) -> Option<String> {
+        self.session.agents.iter().find(|harness| harness.command == self.session.agent).map(|harness| harness.name.clone())
+    }
+
     // --- The panel ---------------------------------------------------------------------------------------------------
 
     fn turn(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -346,7 +354,7 @@ impl Pickers {
         let provider = current.map(|row| models::provider_of(row).to_string()).unwrap_or_default();
         self.error = SharedString::default();
         let rail = (0..=names(&rows).len()).map(|_| cx.focus_handle()).collect();
-        self.panel = Some(Panel { search, provider, list: cx.focus_handle(), at: None, rail, over: None, managing: None, scroll: ScrollHandle::new(), _heard: vec![written, pressed] });
+        self.panel = Some(Panel { search, provider, list: cx.focus_handle(), at: None, rail, over: None, managing: None, scroll: ScrollHandle::new(), follows: false, _heard: vec![written, pressed] });
         cx.notify();
     }
 
@@ -398,7 +406,7 @@ impl Pickers {
         };
         let at = at(true).or_else(|| at(false));
         if let Some(panel) = &mut self.panel {
-            panel.at = at;
+            (panel.at, panel.follows) = (at, true);
         }
     }
 
@@ -583,7 +591,7 @@ impl Pickers {
 
     fn go(&mut self, to: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(panel) = self.panel.as_mut().filter(|_| to.is_some()) else { return };
-        panel.at = to;
+        (panel.at, panel.follows) = (to, true);
         panel.list.clone().focus(window, cx);
         cx.notify();
     }
@@ -630,7 +638,7 @@ fn usage(window: &mut Window, cx: &mut App) {
 fn bars(choices: &[Choice], value: &str) -> Option<AnyElement> {
     let level = models::effort_bars(choices, value)?;
     let bar = |at: usize| div().w(px(2.)).h(px(2. + at as f32 * 2.)).rounded(px(1.)).bg(gpui_kit::black()).opacity(if at <= level { 1. } else { 0.22 });
-    Some(Bars { draw: (1..=5).map(bar).collect() }.into_any_element())
+    Some(div().id("bars").data("effort-bars", value).flex().flex_none().child(Bars { draw: (1..=5).map(bar).collect() }).into_any_element())
 }
 
 /// The bars take the color of the text around them, which is known only while they are drawn.
@@ -715,10 +723,14 @@ impl Pickers {
     /// A row of the panel. `at` counts the controls as `acts` lists them.
     fn row(this: &Entity<Self>, at: usize, act: Act, name: SharedString, checked: Option<bool>, content: impl IntoElement, disabled: bool, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
         let chosen = this.read(cx).panel.as_ref().is_some_and(|panel| panel.at == Some(at));
+        let follows = this.read(cx).panel.as_ref().filter(|panel| chosen && panel.follows).map(|panel| panel.scroll.clone());
+        let followed = this.clone();
         let look = look(cx);
         let (over, picked) = (this.clone(), this.clone());
+        let model = matches!(act, Act::Model(_));
         div()
             .id(("act", at))
+            .when(model, |row| row.data("model-picker-row", ""))
             .role(if checked.is_some() { Role::MenuItemRadio } else { Role::MenuItem })
             .aria_label(name)
             .relative()
@@ -732,6 +744,17 @@ impl Pickers {
             .pr(px(if checked.is_some() { 32. } else { 12. }))
             .text_color(look.foreground)
             .when(chosen, |row| row.bg(look.surface_muted))
+            .when_some(follows, |row, scroll| {
+                row.on_prepaint(move |bounds, window, cx| {
+                    let view = scroll.bounds();
+                    let by = (view.top() - bounds.top()).max(px(0.)) - (bounds.bottom() - view.bottom()).max(px(0.));
+                    if by != px(0.) {
+                        scroll.set_offset(scroll.offset() + point(px(0.), by));
+                        window.refresh();
+                    }
+                    followed.update(cx, |this, _| this.panel.iter_mut().for_each(|panel| panel.follows = false));
+                })
+            })
             .when(disabled, |row| row.opacity(0.5))
             .when(!disabled, |row| row.cursor_pointer())
             .on_mouse_move(move |_, _, cx| {
@@ -971,6 +994,8 @@ impl Pickers {
                     .children(rail),
             )
             .child(div().flex().flex_1().flex_col().min_w_0().child(field).children(none).children(rows))
+            .id("browser")
+            .data("model-picker-content", "")
             .into_any_element()
     }
 

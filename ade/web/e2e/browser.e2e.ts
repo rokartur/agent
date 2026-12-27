@@ -6,7 +6,17 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, seedIndex, seedSession, test } from "./app";
-import { browserHome, clickPicked, nativePages, openBrowser, pickElement, removeHome, serve } from "./browser-helpers";
+import type { Page as NativePage } from "./gpui/page";
+import {
+  browserHome,
+  clickPicked,
+  nativePages,
+  openBrowser,
+  pickElement,
+  removeHome,
+  serve,
+  UNDER_POPUP,
+} from "./browser-helpers";
 
 const page = (title: string, body = "") => `<!doctype html><title>${title}</title><h1>${title}</h1>${body}`;
 const records = (events: unknown[]) => events.map((event, seq) => ({ seq, at: 1_000 * seq, event }));
@@ -183,20 +193,13 @@ test("the page stays out of the app: no IPC, no permissions, no popups, no downl
       await expect(tab.getByRole("alert")).not.toContainText("document.cookie");
 
       // The narrow dock is itself a dialog, but its own page must remain visible.
-      const cdp = await app.page.context().newCDPSession(app.page);
-      await cdp.send("Emulation.setDeviceMetricsOverride", {
-        width: 940,
-        height: 780,
-        deviceScaleFactor: 1,
-        mobile: false,
-        dontSetVisibleSize: true,
-      });
+      await app.page.setViewportSize({ width: 940, height: 780 });
       await expect(app.page.getByRole("dialog", { name: "Workspace panel" })).toBeVisible();
 
-      // BRW-03: a menu over the page hides it, since a native view draws above every popup.
+      // BRW-03: a menu shows over the page (UNDER_POPUP).
       await expectVisibility(app.page, pages, url, "visible");
       await tab.getByRole("button", { name: "More browser actions" }).click();
-      await expectVisibility(app.page, pages, url, "hidden");
+      await expectVisibility(app.page, pages, url, UNDER_POPUP);
       await app.page.keyboard.press("Escape");
       await expectVisibility(app.page, pages, url, "visible");
     } finally {
@@ -287,12 +290,12 @@ test("a picked element and a screenshot reach the message as attachments", async
       await tab.getByRole("button", { name: "Attach a screenshot" }).click();
       await expect(app.page.getByRole("button", { name: /^Remove browser-\d+\.png$/ })).toHaveCount(1);
 
-      // SHOT-02: a screenshot drawn on first; the page hides under the dialog. Done without a mark attaches nothing,
+      // SHOT-02: a screenshot drawn on first, in a dialog over the page. Done without a mark attaches nothing,
       // so a stroke goes across the picture first.
       await tab.getByRole("button", { name: "Draw on a screenshot" }).click();
       const dialog = app.page.getByRole("dialog", { name: /^Draw on browser-\d+\.png$/ });
       await expect(dialog).toBeVisible();
-      await expectVisibility(app.page, pages, url, "hidden");
+      await expectVisibility(app.page, pages, url, UNDER_POPUP);
       const picture = dialog.getByRole("img", { name: /^Drawing on browser-\d+\.png$/ });
       await expect(picture).toBeVisible();
       const area = (await picture.boundingBox())!;
@@ -439,7 +442,7 @@ test("WEB-09 comments on an area or an element stay in the draft", async ({ laun
       await area.click();
       const image = dialog.getByRole("img", { name: "Page preview" });
       await expect(image).toBeVisible();
-      await expectVisibility(app.page, pages, url, "hidden");
+      await expectVisibility(app.page, pages, url, UNDER_POPUP);
       await dialog.getByRole("textbox", { name: "Comment" }).fill("Adjust this region");
       await expect(attach).toBeDisabled();
       const rect = (await image.boundingBox())!;
@@ -546,7 +549,8 @@ test("WEB-10: record a tab with a click and browser shortcut, copy its path and 
       expect(file.startsWith(join(home, "Downloads", "Agent-recording-"))).toBe(true);
       const bytes = readFileSync(file);
       expect(bytes.subarray(0, 4).toString("hex")).toBe("1a45dfa3");
-      const overlays = await app.page.evaluate(async (data) => {
+      // The page itself plays the file: it takes as long as the recording did.
+      const look = async (data: string) => {
         const video = document.createElement("video");
         const blob = new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: "video/webm" });
         const src = URL.createObjectURL(blob);
@@ -580,20 +584,19 @@ test("WEB-10: record a tab with a click and browser shortcut, copy its path and 
         } finally {
           URL.revokeObjectURL(src);
         }
-      }, bytes.toString("base64"));
-      expect(overlays).toEqual({ click: true, shortcut: true });
-      await app.page.evaluate(
-        () =>
-          Object.defineProperty(navigator, "clipboard", {
-            value: {
-              writeText: async (value: string) => {
-                document.body.dataset.copiedPath = value;
-              },
-            },
-          }) && true,
+      };
+      await pages.evaluate(
+        url,
+        `void (${String(look)})(${JSON.stringify(bytes.toString("base64"))}).then(
+          (seen) => (window.overlays = JSON.stringify(seen)),
+          (error) => (window.overlays = String(error)),
+        )`,
       );
+      await expect
+        .poll(() => pages.evaluate(url, "window.overlays ?? null"), { timeout: 30_000 })
+        .toBe(JSON.stringify({ click: true, shortcut: true }));
       await bar.getByRole("button", { name: "Copy path" }).click();
-      await expect(app.page.locator("body")).toHaveAttribute("data-copied-path", file);
+      await expect.poll(() => (app.page as unknown as NativePage).clipboard()).toBe(file);
       await bar.getByRole("button", { name: "Show in folder" }).click();
       await expect
         .poll(() => (existsSync(join(home, "opened.log")) ? readFileSync(join(home, "opened.log"), "utf8") : ""))
