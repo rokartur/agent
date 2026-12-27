@@ -157,7 +157,8 @@ gpui-fast-apple = { path = "vendor/gpui-fast-apple" }
 opt-level = "s"
 lto = "fat"
 codegen-units = 1
-panic = "abort"
+# A view that fails to draw ends alone: ui/failure.rs.
+panic = "unwind"
 strip = true
 
 [profile.dev]

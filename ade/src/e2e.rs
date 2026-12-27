@@ -37,6 +37,19 @@ thread_local! {
     static FOCUSED: std::cell::RefCell<HashMap<String, Vec<Option<gpui_kit::WeakFocusHandle>>>> = Default::default();
 }
 
+thread_local! {
+    /// The view that a test wants to fail, and what with.
+    static FAILS: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Panics where the view of this name is drawn, when a test asked for that.
+pub fn fails(view: &str) {
+    let message = FAILS.with_borrow(|fails| fails.as_ref().filter(|(name, _)| name == view).map(|(_, message)| message.clone()));
+    if let Some(message) = message {
+        panic!("{message}");
+    }
+}
+
 type Answer = std::sync::mpsc::Sender<Value>;
 
 /// Whether a test holds a key that is no modifier: the system does not know of it.
@@ -276,6 +289,10 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             reply(Ok(json!(crate::storage::get(key, cx))));
         }
         // A page read again: the view starts anew from what is stored, and asks for everything again.
+        Some("fail") => {
+            FAILS.set(request["view"].as_str().map(|view| (view.to_string(), request["message"].as_str().unwrap_or_default().to_string())));
+            reply(Ok(Value::Null));
+        }
         Some("reload") => reply(in_window(&label, cx, |window, cx| {
             window.replace_root(cx, |window, cx| {
                 let workspace = cx.new(|cx| crate::ui::workspace::Workspace::new(window, cx));

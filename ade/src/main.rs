@@ -89,6 +89,7 @@ fn main() {
         dock_icon();
         // Linux and Windows post notifications under this identity; macOS takes the bundle's.
         cx.set_app_identity(shell::IDENTIFIER, PRODUCT);
+        ui::failure::install(cx);
         a11y::follow_reduced_motion(cx);
         storage::install((!bench).then_some(root.as_path()), cx);
         prefs::install(cx);
