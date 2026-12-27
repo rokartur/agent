@@ -217,6 +217,7 @@ const clicked = (seed: Scene["seed"], names: string[], ...after: string[]): Scen
     }
     await at(...after).web!(page);
   },
+});
 
 /** Threads in every state a row has, in three projects and a group, and the device's `prefs`. */
 const bar =
