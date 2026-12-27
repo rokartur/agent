@@ -193,7 +193,7 @@ struct FieldText {
 pub fn field(
     id: impl Into<ElementId>, label: impl Into<SharedString>, initial: impl Into<SharedString>, action: impl Into<SharedString>, busy: bool, send: impl Fn(String, Taken, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App,
 ) -> AnyElement {
-    let (id, initial): (ElementId, SharedString) = (id.into(), initial.into());
+    let (id, label, initial): (ElementId, SharedString, SharedString) = (id.into(), label.into(), initial.into());
     let kept = {
         let initial = initial.clone();
         window.use_keyed_state(part(&id, "text"), cx, |window, cx| {
@@ -226,6 +226,7 @@ pub fn field(
     };
     div()
         .id(id)
+        .data("field", &label)
         .flex()
         .gap(px(8.))
         .child(div().flex_1().min_w_0().child(Input::new(&input, label)))

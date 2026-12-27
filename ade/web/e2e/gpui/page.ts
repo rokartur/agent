@@ -683,6 +683,11 @@ export class Page extends Queries {
 
   async bringToFront() {}
 
+  /** The main window's view starts anew, from what the app stored. */
+  async reload() {
+    await this.request("reload");
+  }
+
   isClosed() {
     return this.app.ended;
   }

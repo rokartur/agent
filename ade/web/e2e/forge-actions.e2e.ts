@@ -604,7 +604,7 @@ test("FORGE-07: replies, threads, reactions, a comment's text and every field of
   const field = async (label: string, action: string, text: string, says: string) => {
     const box = detail.getByRole("textbox", { name: label, exact: true });
     await box.fill(text);
-    const row = box.locator("xpath=ancestor::div[.//button][1]");
+    const row = detail.locator(`[data-field="${label}"]`);
     return does(() => row.getByRole("button", { name: action, exact: true }).click(), says, edit);
   };
   expect(await field("Title", "Rename", "--draft", "Renamed.")).toBe("pr edit 7 --title=--draft");
