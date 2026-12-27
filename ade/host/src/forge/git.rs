@@ -22,7 +22,7 @@ pub struct ForgeGitFile {
     pub status: String,
 }
 
-#[derive(Clone, Debug, Default, Serialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, specta::Type)]
 pub struct ForgeGitStatus {
     /// False for a folder outside a repository: only Initialize Git is offered.
     pub repo: bool,

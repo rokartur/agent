@@ -23,7 +23,7 @@ use serde_json::Value;
 use crate::shell::AppHandle;
 
 use activity::{Profile, Values};
-pub use power::Schedule;
+pub use power::{Pause, Schedule};
 use state::{Awake, BackgroundState, Resume};
 
 /// Carries the state after every change, so each window's settings page and footer follow the others'.

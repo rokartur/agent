@@ -29,6 +29,7 @@ pub mod pieces;
 pub mod projects;
 pub mod providers;
 pub mod quit;
+pub mod repeat;
 pub mod sessions;
 pub mod settings;
 pub mod sidebar;

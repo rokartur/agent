@@ -1,5 +1,12 @@
 //! Pull requests and issues (`forge-*.ts*`, `conversation-panel.tsx`, `thread-links.tsx`).
 
+mod data;
+mod drafts;
+mod links_model;
+mod model;
+mod parts;
+mod tracker_model;
+
 use super::nav::{Forge, PullRequest};
 use super::unbuilt::unbuilt;
 
