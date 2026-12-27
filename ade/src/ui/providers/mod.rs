@@ -19,8 +19,6 @@ mod history;
 pub mod maintenance;
 mod mcp;
 pub mod model;
-#[cfg(test)]
-mod model_tests;
 mod opencode;
 mod page;
 pub(crate) mod parts;

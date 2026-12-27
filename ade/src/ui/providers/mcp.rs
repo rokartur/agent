@@ -42,7 +42,7 @@ impl Server {
 
     fn status(&self, cx: &mut App) -> Held<Status> {
         let input = self.input("read", json!({}));
-        query::query(self.key(), move |app| async move { read(mcp_oauth(app, input).await?) }, cx)
+        query::query(self.key(), move |app| { let input = input.clone(); async move { read(mcp_oauth(app, input).await?) } }, cx)
     }
 
     fn input(&self, action: &str, more: Value) -> Value {
@@ -257,7 +257,7 @@ fn client(server: &Server, status: Status, state: &Entity<SignIn>, saving: bool,
 /// The first MCP server of `session` that waits for a sign-in, over its message field.
 pub fn card(session: &str, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let id = session.to_string();
-    let held = query::query(format!("{REQUESTS}{session}"), move |app| async move { read::<Vec<Server>>(mcp_oauth(app, json!({ "action": "requests", "id": id })).await?) }, cx);
+    let held = query::query(format!("{REQUESTS}{session}"), move |app| { let input = json!({ "action": "requests", "id": id }); async move { read::<Vec<Server>>(mcp_oauth(app, input).await?) } }, cx);
     follow(&held, window, cx);
     let server = held.data(cx)?.first()?.clone();
     let (border, ground, muted) = (look(cx).border, look(cx).surface, look(cx).text_muted);

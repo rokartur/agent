@@ -215,6 +215,7 @@ pub struct Section {
     title: SharedString,
     icon: Option<&'static str>,
     hidden: bool,
+    region: bool,
     description: Option<AnyElement>,
     action: Option<AnyElement>,
     children: Vec<AnyElement>,
@@ -222,7 +223,7 @@ pub struct Section {
 
 impl Section {
     pub fn new(title: impl Into<SharedString>) -> Section {
-        Section { id: None, title: title.into(), icon: None, hidden: false, description: None, action: None, children: Vec::new() }
+        Section { id: None, title: title.into(), icon: None, hidden: false, region: false, description: None, action: None, children: Vec::new() }
     }
 
     pub fn id(mut self, id: impl Into<SharedString>) -> Section {
@@ -239,6 +240,12 @@ impl Section {
     /// Only a screen reader hears the title: the page's header names the section already.
     pub fn hidden(mut self) -> Section {
         self.hidden = true;
+        self
+    }
+
+    /// A screen reader lists it among the places of the window.
+    pub fn region(mut self) -> Section {
+        self.region = true;
         self
     }
 
@@ -301,7 +308,7 @@ impl RenderOnce for Section {
             Some(id) => anchored(body, id, &focus, false, window, cx),
             None => body.id(ElementId::Name(name)),
         }
-        .role(Role::Group)
+        .role(if self.region { Role::Region } else { Role::Group })
         .aria_label(self.title)
         .data("tag", "section")
     }

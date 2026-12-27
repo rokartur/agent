@@ -324,7 +324,7 @@ impl RenderOnce for Table {
         };
         let cell = |at: usize, top: f32| {
             let (start, end) = padding(at);
-            div().flex_none().w(relative(self.columns[at].width / 100.)).min_w_0().pl(px(start)).pr(px(end)).py(px(top)).when(self.columns[at].right, |cell| cell.flex().justify_end())
+            div().id(at).role(Role::Cell).flex_none().w(relative(self.columns[at].width / 100.)).min_w_0().pl(px(start)).pr(px(end)).py(px(top)).when(self.columns[at].right, |cell| cell.flex().justify_end())
         };
         let line = fade(look.border, if open { 0.6 } else { 0.5 });
         let (head, dim, high) = match self.kind {
@@ -332,8 +332,8 @@ impl RenderOnce for Table {
             Kind::Dense => (small(600), 0.7, 16. + 16. + 1.),
             Kind::Open => (small(600), 0.7, 16. + 20. + 1.),
         };
-        let titles = self.columns.iter().enumerate().map(|(at, column)| cell(at, if open { 10. } else { 8. }).whitespace_nowrap().child(caps(tr(column.title, cx))));
-        let head = head.flex().w_full().h(px(high)).border_b_1().border_color(fade(look.border, 0.6)).text_color(fade(look.text_muted, dim)).children(titles);
+        let titles = self.columns.iter().enumerate().map(|(at, column)| cell(at, if open { 10. } else { 8. }).role(Role::ColumnHeader).aria_label(tr(column.title, cx)).whitespace_nowrap().child(caps(tr(column.title, cx))));
+        let head = head.id("head").role(Role::Row).flex().w_full().h(px(high)).border_b_1().border_color(fade(look.border, 0.6)).text_color(fade(look.text_muted, dim)).children(titles);
         let count = self.rows.len();
         let (over, hovers) = (self.hover.map(|share| fade(look.surface_muted, share)), self.hover.is_some());
         let mut rows = Vec::with_capacity(count);

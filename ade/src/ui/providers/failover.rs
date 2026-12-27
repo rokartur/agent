@@ -3,9 +3,9 @@
 
 use ade_host::providers::{AllLimited, FailoverMode, FailoverPolicy, ProviderEntry, ProvidersView, RunPath};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Role, SharedString, Window, div, px};
 
-use super::parts::{card, quiet};
+use super::parts::{card, quiet, titled};
 use crate::look::text;
 use crate::ui::kit::segmented_control::SegmentedControl;
 use crate::ui::kit::select::{Choice, Select};
@@ -53,7 +53,7 @@ pub fn settings(view: &ProvidersView, change: Change, window: &mut Window, cx: &
         said(label)
     } else {
         let (policy, change, first) = (policy.clone(), change.clone(), fallbacks(view).next().map(|entry| entry.id.clone()));
-        pick("all-limited", "When every account is limited", value, ALL_LIMITED.map(|(_, value, label)| Choice::new(value, label)).to_vec())
+        pick("all-limited", "When every account is limited", value, ALL_LIMITED.map(|(_, value, label)| Choice::new(value, label)).into())
             .on_change(move |value, _, cx| {
                 let next = ALL_LIMITED.iter().find(|when| when.1 == value.as_ref()).map_or(AllLimited::Wait, |when| when.0);
                 change(limited(&policy, next, first.as_deref()), cx);
@@ -84,11 +84,15 @@ pub fn settings(view: &ProvidersView, change: Change, window: &mut Window, cx: &
             .on_change(move |resume, _, cx| change(FailoverPolicy { resume, ..policy.clone() }, cx))
     };
     rows.push(row("Send the stopped prompt again", "After an automatic switch, the prompt the limit stopped goes once more, to the new account.", resume.into_any_element()));
+    let title = "When a limit is reached";
     div()
+        .id("limit-reached")
+        .role(Role::Region)
+        .aria_label(title)
         .flex()
         .flex_col()
         .gap(px(8.))
-        .child(text(div(), 600, 16., 24.).flex().min_h(px(28.)).items_center().px(px(inset)).child("When a limit is reached"))
+        .child(titled(text(div(), 600, 16., 24.).flex().min_h(px(28.)).items_center().px(px(inset)), title, 2))
         .child(card(rows, cx))
         .into_any_element()
 }

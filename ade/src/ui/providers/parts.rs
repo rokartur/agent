@@ -46,7 +46,7 @@ impl Part {
     }
 
     pub fn build(self, cx: &App) -> AnyElement {
-        let head = div().flex().min_h(px(28.)).items_center().gap(px(8.)).child(text(div(), 500, 14., 20.).flex_1().child(self.title.clone())).children(self.action);
+        let head = div().flex().min_h(px(28.)).items_center().gap(px(8.)).child(titled(text(div(), 500, 14., 20.).flex_1(), self.title.clone(), 4)).children(self.action);
         div()
             .id(ElementId::Name(self.title.clone()))
             .role(Role::Region)
@@ -59,6 +59,12 @@ impl Part {
             .children(self.body)
             .into_any_element()
     }
+}
+
+/// `line` as the heading of what follows it.
+pub fn titled(line: Div, title: impl Into<SharedString>, level: usize) -> Stateful<Div> {
+    let title = title.into();
+    line.id("title").role(Role::Heading).aria_level(level).aria_label(title.clone()).child(title)
 }
 
 impl ParentElement for Part {

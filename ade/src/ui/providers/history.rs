@@ -4,11 +4,11 @@ use std::rc::Rc;
 
 use ade_host::providers::history::provider_sessions;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Entity, Role, SharedString, Window, div, px};
 use serde::Deserialize;
 
 use super::forms::picked_project;
-use super::parts::{alert, failed, long_list, quiet, read, small, start, status};
+use super::parts::{alert, failed, long_list, quiet, read, small, start, status, titled};
 use crate::look::{look, text};
 use crate::ui::data;
 use crate::ui::kit::button::Variant;
@@ -68,11 +68,15 @@ pub fn sessions(provider: &str, account: &str, project: Option<String>, window: 
             pick.map(|pick| pick("Session project", false).into_any_element()).into_iter().chain([list]).collect()
         }
     };
+    let title = "Native sessions";
     div()
+        .id("native-sessions")
+        .role(Role::Region)
+        .aria_label(title)
         .flex()
         .flex_col()
         .gap(px(8.))
-        .child(text(div(), 600, 14., 20.).child("Native sessions"))
+        .child(titled(text(div(), 600, 14., 20.), title, 4))
         .child(quiet("List sessions starts this agent in the selected project. Import a conversation to continue it here.", cx))
         .children(body)
         .into_any_element()

@@ -131,7 +131,7 @@ struct Changed {
 pub fn connection(of: Connection, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let key = format!("antigravity-auth/{}", of.account);
     let account = of.account.clone();
-    let held = query::blocking(key.clone(), move |app| read(provider_antigravity_auth(app.state(), app.state(), app.state(), account.clone(), None)?), cx);
+    let held = query::blocking(key.clone(), move |app| read::<Profile>(provider_antigravity_auth(app.state(), app.state(), app.state(), account.clone(), None)?), cx);
     follow(&held, window, cx);
     if let Some(error) = held.error(cx).cloned() {
         return Some(alert(error).into_any_element());

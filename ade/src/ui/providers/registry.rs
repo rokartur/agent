@@ -41,7 +41,7 @@ struct Managed {
 /// What hears that the agent `id` was added.
 type Added = Rc<dyn Fn(String, &mut App)>;
 
-fn call<T: DeserializeOwned + 'static>(request: Value, cx: &mut App) -> Task<Result<T, String>> {
+fn call<T: DeserializeOwned + Send + 'static>(request: Value, cx: &mut App) -> Task<Result<T, String>> {
     host::call(move |app| async move { read(provider_acp_registry(app, request).await?) }, cx)
 }
 

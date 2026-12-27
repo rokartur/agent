@@ -7,7 +7,7 @@ use ade_host::ipc::{SessionAction, session_action};
 use ade_host::providers::{AuthAction, provider_auth_command};
 use ade_host::tool_settings::DeviceAccountEdit;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, FocusHandle, Role, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, FocusHandle, Focusable as _, Role, SharedString, Window, div, px};
 
 use super::Account as Mode;
 use super::accounts::{Account, Accounts, Login, change};

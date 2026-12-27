@@ -25,7 +25,7 @@ use super::antigravity::Connection;
 use super::bars::fill;
 use super::detail::{REGISTRY, Shown, mark};
 use super::model::{VIRTUAL_FROM, health, move_index, offered_providers, row_status, session_link, shown_account};
-use super::parts::{muted, quiet, read, small, status};
+use super::parts::{muted, quiet, read, small, status, titled};
 use super::{accounts, acp_login, add, antigravity, failover, forms, grok, history, maintenance, opencode, preferences, registry};
 use crate::look::{fade, look, radius, text};
 use crate::query::{self, Held};
@@ -390,6 +390,7 @@ impl Providers {
         cx.notify();
         let page = cx.weak_entity();
         let closed = move |success: bool, window: &mut Window, cx: &mut App| {
+            let (id, account) = (id.clone(), account.clone());
             let _ = page.update(cx, |page, cx| {
                 page.signing = false;
                 cx.notify();
@@ -808,7 +809,7 @@ impl Render for Providers {
             .items_center()
             .gap(px(8.))
             .px(px(inset))
-            .child(text(div(), 600, 16., 24.).child("Providers"))
+            .child(titled(text(div(), 600, 16., 24.), "Providers", 2))
             .children(count)
             .child(div().flex_1())
             .child(refresh);
@@ -857,7 +858,7 @@ impl Render for Providers {
         );
         let refresh = cx.listener(|page, event: &gpui_kit::KeyDownEvent, _, cx| {
             let keys = &event.keystroke;
-            if keys.key != "r" || !keys.modifiers.secondary() || keys.modifiers.number_of_modifiers() != 1 {
+            if keys.key != "r" || !keys.modifiers.secondary(cx) || keys.modifiers.number_of_modifiers() != 1 {
                 return;
             }
             cx.stop_propagation();

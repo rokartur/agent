@@ -78,7 +78,7 @@ pub fn due(id: &str, seq: u64, cx: &mut App) -> bool {
 
 fn recovery_of(id: &str, seq: u64, cx: &mut App) -> query::Held<Status> {
     let asked = id.to_string();
-    query::query(format!("{RECOVERY}{id}/{seq}"), move |app| async move { read(session_limit_recovery(app, asked, seq, "status".into()).await?) }, cx)
+    query::query(format!("{RECOVERY}{id}/{seq}"), move |app| { let asked = asked.clone(); async move { read(session_limit_recovery(app, asked, seq, "status".into()).await?) } }, cx)
 }
 
 /// The ways out of the limit that the session `id` met at `seq`; nothing while a turn runs.
@@ -95,8 +95,8 @@ pub fn recovery(id: &str, seq: u64, running: bool, window: &mut Window, cx: &mut
         let (work, id) = (work.clone(), id.to_string());
         small(action, label.to_string(), variant).disabled(busy).on_click(move |_, _, cx| {
             let of = id.clone();
-            let asked = |cx: &mut App| {
-                let answer = host::call(|app| session_limit_recovery(app, of, seq, action.into()), cx);
+            let asked = move |cx: &mut App| {
+                let answer = host::call(move |app| session_limit_recovery(app, of, seq, action.into()), cx);
                 cx.spawn(async move |cx| {
                     let answer = answer.await;
                     // Whatever came of it, the thread may stand elsewhere now.

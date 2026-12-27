@@ -131,7 +131,8 @@ pub fn hero(window: &mut Window, cx: &mut App) -> AnyElement {
             let code = mono(text(div(), 400, 12., 16.), cx).child(tip.clone());
             div().flex().flex_col().gap(px(4.)).child(tr("Copy command, for a terminal", cx)).child(code)
         };
-        let button = text(press("triage-command", tr("Copy command, for a terminal", cx), radius::SM, 1., window, cx), 500, 14., 20.)
+        let name = if copied.read(cx).now { tr("Copied", cx) } else { format!("{} {command}", tr("or run", cx)).into() };
+        let button = text(press("triage-command", name, radius::SM, 1., window, cx), 500, 14., 20.)
             .min_w_0()
             .px(px(4.))
             .text_color(muted)
@@ -140,7 +141,7 @@ pub fn hero(window: &mut Window, cx: &mut App) -> AnyElement {
             .on_click(move |_, _, cx| copied.update(cx, |copied, cx| copied.copy(copy.clone(), Duration::from_millis(1500), cx)));
         [div().flex_none().text_color(muted).child("·").into_any_element(), Tooltip::rich(tip).side(Placement::Bottom).on(button).into_any_element()]
     });
-    let line = text(div(), 500, 14., 20.).flex().h(px(20.)).w_full().min_w_0().items_center().justify_center().gap(px(6.)).child(machine).children(command.into_iter().flatten());
+    let line = text(div(), 500, 14., 20.).id("line").data("line", "").flex().h(px(20.)).w_full().min_w_0().items_center().justify_center().gap(px(6.)).child(machine).children(command.into_iter().flatten());
     let title = text(div(), 400, 30., 36.).w_full().flex().justify_center().text_color(strong).child(Label::new(tr("What went wrong?", cx)).tracking(-0.025));
     div().id("triage-hero").data("triage-hero", "").flex().flex_col().items_center().w_full().gap(px(10.)).mb(px(18.)).child(title).child(line).into_any_element()
 }

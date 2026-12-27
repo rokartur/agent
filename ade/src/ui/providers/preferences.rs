@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use ade_host::tool_settings::RoutingEdit;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Focusable as _, Role, SharedString, Window, div, px};
 use serde_json::Value;
 
 use super::parts::{bring, failed, keys, line, long_list, mask, muted, plain, put, quiet, small};

@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use ade_host::tool_settings::RoutingEdit;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, Task, Window, deferred, div, px};
+use gpui_kit::{AnyElement, App, Focusable as _, SharedString, Task, Window, deferred, div, px};
 use serde_json::Value;
 
 use super::parts::{failed, keys};

@@ -14,7 +14,7 @@ use serde::Deserialize;
 use super::account_limits::{bars, peak, rules, switch_percent, usage_note};
 use super::Account as Mode;
 use super::device;
-use super::parts::{Told, card, field, mask, put, quiet, read, small, text_in, typed};
+use super::parts::{Told, card, field, mask, put, quiet, read, small, text_in, titled, typed};
 use super::terminal;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
@@ -268,7 +268,7 @@ pub fn accounts(locked: bool, installed: bool, changed: Rc<dyn Fn(&mut App)>, wi
         .min_h(px(28.))
         .items_center()
         .gap(px(8.))
-        .child(text(div(), 500, 14., 20.).flex_1().child("Accounts"))
+        .child(titled(text(div(), 500, 14., 20.).flex_1(), "Accounts", 4))
         .child(small("subscribe", "Add subscription", Variant::Secondary).disabled(locked || !installed).on_click(subscribe))
         .child({
             let adding = adding.clone();

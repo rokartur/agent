@@ -17,7 +17,7 @@ use super::model::{
     source_label,
 };
 use super::page::Providers;
-use super::parts::{Part, card, code, long_list, put, quiet, small};
+use super::parts::{Part, card, code, long_list, put, quiet, small, titled};
 use super::secrets;
 use crate::look::{Look, fade, look, mono_family, radius, text};
 use crate::ui::diagnostics::parts::Copied;
@@ -135,7 +135,7 @@ impl Providers {
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(text(div(), 600, 16., 24.).min_w_0().truncate().child(entry.name.clone()))
+            .child(titled(text(div(), 600, 16., 24.).min_w_0().truncate(), entry.name.clone(), 3))
             .child(Badge::new("health", label).tone(tone).small())
             .children(version);
         let (id, account) = (entry.id.clone(), account.clone());
@@ -181,19 +181,25 @@ impl Providers {
         let keys = entry.id == "codex" && !self.chatgpt(account, cx).is_some_and(|now| now.active);
         let has_key = entry.env.iter().any(|variable| variable.name == "OPENAI_API_KEY" && matches!(variable.source.as_str(), "keychain" | "1password"));
         let title = if entry.accounts_supported { format!("Sign-in · {}", account_label(account)) } else { "Sign-in".into() };
-        let go = |action: AuthAction, method: Option<String>, cx: &mut Context<Providers>| cx.listener(move |page, _: &ClickEvent, window, cx| page.auth(action, method.clone(), window, cx));
+        let page = cx.weak_entity();
+        let go = |action: AuthAction, method: Option<String>| {
+            let page = page.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let _ = page.update(cx, |page, cx| page.auth(action, method.clone(), window, cx));
+            }
+        };
         let mut buttons = Vec::new();
         if entry.can_login {
-            buttons.push(small("login", "Sign in", Variant::Secondary).disabled(off).on_click(go(AuthAction::Login, None, cx)));
+            buttons.push(small("login", "Sign in", Variant::Secondary).disabled(off).on_click(go(AuthAction::Login, None)));
         }
         for (at, method) in entry.login_methods.iter().enumerate() {
-            buttons.push(small(("method", at), method_label(method), Variant::Ghost).disabled(off).on_click(go(AuthAction::Login, Some(method.clone()), cx)));
+            buttons.push(small(("method", at), method_label(method), Variant::Ghost).disabled(off).on_click(go(AuthAction::Login, Some(method.clone()))));
         }
         if keys {
             buttons.push(small("key", "Sign in with API key", Variant::Ghost).loading(self.busy).disabled(off || !has_key).on_click(cx.listener(|page, _, _, cx| page.key_login(cx))));
         }
         if entry.can_logout {
-            buttons.push(small("logout", "Sign out", Variant::Ghost).disabled(off).on_click(go(AuthAction::Logout, None, cx)));
+            buttons.push(small("logout", "Sign out", Variant::Ghost).disabled(off).on_click(go(AuthAction::Logout, None)));
         }
         let mut part = Part::new(title).about(auth_text(auth)).child(div().flex().flex_wrap().gap(px(8.)).children(buttons));
         if keys && !has_key {
@@ -244,7 +250,13 @@ impl Providers {
         };
         // Switching applies to a session of this provider's agent only; Agent CLI switches its own.
         let own = session.as_ref().filter(|session| !session.agent_cli && session.agent == entry.name);
-        let made = |make: ProviderChange, cx: &mut Context<Providers>| cx.listener(move |page, _: &ClickEvent, _, cx| page.change(make.clone(), cx));
+        let page = cx.weak_entity();
+        let made = |make: ProviderChange| {
+            let page = page.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                let _ = page.update(cx, |page, cx| page.change(make.clone(), cx));
+            }
+        };
         let mut buttons: Vec<AnyElement> = Vec::new();
         if let Some(own) = own.filter(|own| own.account != name) {
             let waits = own.running && entry.id != "cursor";
@@ -255,7 +267,7 @@ impl Providers {
         }
         if entry.default_account != name {
             let make = ProviderChange::DefaultAccount { id: entry.id.clone(), name: name.clone() };
-            buttons.push(small("default", "Make default", Variant::Ghost).disabled(*locked).on_click(made(make, cx)).into_any_element());
+            buttons.push(small("default", "Make default", Variant::Ghost).disabled(*locked).on_click(made(make)).into_any_element());
         }
         // The first row is the agent's own folder, which has no place among the accounts.
         if let Some(place) = at.checked_sub(1) {
@@ -267,13 +279,13 @@ impl Providers {
                     .icon(glyph, 16.)
                     .name(format!("Move {label} {id}"))
                     .disabled(*locked || to.is_none())
-                    .on_click(made(make, cx))
+                    .on_click(made(make))
                     .into_any_element()
             };
             buttons.push(moves("up", "arrow-up", place.checked_sub(1), cx));
             buttons.push(moves("down", "arrow-down", Some(place + 1).filter(|to| *to < entry.accounts.len()), cx));
             let make = ProviderChange::RemoveAccount { id: entry.id.clone(), name: name.clone() };
-            buttons.push(small("remove", "Remove", Variant::Ghost).disabled(*locked).on_click(made(make, cx)).into_any_element());
+            buttons.push(small("remove", "Remove", Variant::Ghost).disabled(*locked).on_click(made(make)).into_any_element());
         }
         let now = name == *account;
         let (over, secondary) = (fade(look(cx).foreground, 0.06), look(cx).text_secondary);

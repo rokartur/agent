@@ -16,7 +16,7 @@ use crate::ui::settings::layout::{Frame, Section};
 
 /// A titled section over `group(…)`.
 pub fn section(id: &'static str, title: &str, cx: &App) -> Section {
-    Section::new(tr(title, cx)).id(id)
+    Section::new(tr(title, cx)).id(id).region()
 }
 
 /// The line under a section's title.
@@ -172,10 +172,10 @@ impl RenderOnce for Prose {
 }
 
 /// A path or a command line that never makes its row wider: it is cut, and shown whole over it.
-pub fn target(id: impl Into<ElementId>, words: impl Into<SharedString>, cx: &App) -> impl IntoElement + use<> {
+pub fn target(id: impl Into<ElementId>, words: impl Into<SharedString>, cx: &App) -> AnyElement {
     let words = words.into();
     let line = div().id(id).min_w_0().max_w_full().truncate().font_family(mono_family(cx)).text_size(px(12.)).child(words.clone());
-    Tooltip::text(words).break_all().on(line)
+    Tooltip::text(words).break_all().on(line).into_any_element()
 }
 
 /// The lines under a row's description.
