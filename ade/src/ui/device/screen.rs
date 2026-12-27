@@ -351,6 +351,7 @@ impl Render for Screen {
         );
         let screen = div()
             .id("device-screen")
+            .when(self.status == Status::Live, |screen| screen.data("live", true))
             .role(Role::Canvas)
             .aria_label(screen_label(&self.device))
             .key_context(CONTEXT)

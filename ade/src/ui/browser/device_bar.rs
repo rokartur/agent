@@ -449,6 +449,7 @@ pub fn rails(layout: Layout, active: Option<Direction>, act: impl Fn(Rails, &mut
             };
             div()
                 .id(rail.label)
+                .data("browser-resize", format!("{}{}", ["north", "", "south"][(rail.direction.y + 1) as usize], ["west", "", "east"][(rail.direction.x + 1) as usize]))
                 .group("rail")
                 .role(Role::Button)
                 .aria_label(name)

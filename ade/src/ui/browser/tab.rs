@@ -1412,7 +1412,7 @@ impl Browser {
         );
         let look = look(cx);
         let (muted, background) = (look.surface_muted, look.background);
-        let stage = div().relative().flex_1().min_h_0().child(measure.absolute().size_full());
+        let stage = div().relative().flex_1().min_h_0().when(self.opened, |stage| stage.data("browser-viewport", &self.native.id)).child(measure.absolute().size_full());
         if !self.opened {
             let start = self.start(window, cx);
             return stage.child(start).into_any_element();
@@ -1473,7 +1473,7 @@ impl Render for Browser {
         let (native, active) = (self.native.clone(), self.front && self.opened);
         self.recording.update(cx, |bar, cx| bar.follow(&native, active, cx));
         let (bar, notices, stage) = (self.bar(window, cx), self.notices(window, cx), self.stage(window, cx));
-        div()
+        self.named(div(), cx)
             .size_full()
             .min_h_0()
             .flex()
@@ -1502,6 +1502,19 @@ impl Render for Browser {
 }
 
 impl Browser {
+    /// What the end to end tests know the tab by: which native view is its own, and what that reported.
+    fn named(&self, tab: gpui_kit::Div, cx: &App) -> gpui_kit::Div {
+        let state = self.state.as_ref().filter(|_| self.opened);
+        let session = self.agent.as_deref().and_then(|agent| agents::tab(agent, cx)).map(|agent| agent.session);
+        tab.data("browser-tab", &self.native.id)
+            .when(!self.floats, |tab| tab.data("testid", "browser"))
+            .when_some(session, |tab, session| tab.data("browser-agent", session))
+            .when_some(state.and_then(|state| state.location.as_ref()), |tab, location| tab.data("browser-location", location))
+            .when_some(state, |tab, state| tab.data("browser-muted", state.muted).data("browser-audible", state.audible))
+            .when_some(self.view_profile.as_ref().filter(|_| self.opened), |tab, profile| tab.data("browser-profile", profile))
+            .when_some(self.device().size().filter(|_| self.opened), |tab, size| tab.data("browser-device", format!("{}x{}", size.width, size.height)))
+    }
+
     /// Over the tab a thumb button steps the page's history, as it does over the page itself.
     fn thumb(&mut self, back: bool, cx: &mut Context<Browser>) {
         cx.stop_propagation();

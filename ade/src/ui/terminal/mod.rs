@@ -723,11 +723,16 @@ impl Terminal {
         );
         let on = |own: Own| cx.listener(move |this: &mut Terminal, _: &(), window, cx| this.act(own, window, cx));
         let (copy, paste, all) = (on(Own::Copy), on(Own::Paste), on(Own::SelectAll));
-        let _ = window;
+        // The end to end tests know a terminal's parts by xterm's names for them.
+        let class = format!("xterm xterm-screen xterm-rows xterm-helper-textarea xterm-scrollable-element{}", if self.tracks(cx) { " enable-mouse-events" } else { "" });
+        let lines = (window.is_a11y_active() || cfg!(feature = "driver")).then(|| self.grid.rows.iter().map(|row| row.text.trim_end()).collect::<Vec<_>>().join("\n"));
         div()
             .id("screen")
+            .data("class", class)
+            .data("scroll-top", self.program.read(cx).vt.scrollbar().map_or(0, |bar| bar.offset))
             .role(Role::Terminal)
             .aria_label(tr("Terminal", cx))
+            .when_some(lines, |screen, lines| screen.aria_value(lines))
             .key_context(keys::CONTEXT)
             .track_focus(&self.focus)
             .flex_1()
@@ -834,7 +839,21 @@ impl Render for Terminal {
         let how = self.program.read(cx).exited.clone().filter(|_| !self.bare);
         let ended = how.map(|how| self.ended(how, cx).into_any_element());
         let find = self.find.as_ref().map(|finding| finding.bar.render(window, cx).into_any_element());
-        div().relative().size_full().flex().flex_col().bg(look(cx).background).children(ended).children(screen).children(find)
+        let id = self.program.read(cx).id.clone();
+        div()
+            .data("testid", format!("terminal-{id}"))
+            .map(|root| match &self.agent {
+                Some(agent) => root.data("agent-terminal", &agent.session),
+                None => root.data("terminal", id),
+            })
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(look(cx).background)
+            .children(ended)
+            .children(screen)
+            .children(find)
     }
 }
 

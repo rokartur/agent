@@ -73,7 +73,18 @@ impl Render for SignIn {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().h(px(height)).w_full().overflow_hidden().rounded(radius::LG).border_1().border_color(fade(look.border, 0.6)).bg(look.background).child(self.terminal.clone()))
+            .child(
+                div()
+                    .data("testid", "provider-auth-terminal")
+                    .h(px(height))
+                    .w_full()
+                    .overflow_hidden()
+                    .rounded(radius::LG)
+                    .border_1()
+                    .border_color(fade(look.border, 0.6))
+                    .bg(look.background)
+                    .child(self.terminal.clone()),
+            )
             .child(
                 div()
                     .flex()

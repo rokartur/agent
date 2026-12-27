@@ -404,6 +404,7 @@ impl RenderOnce for Trigger {
 
 fn line(profile: Profile, preferences: &Preferences, read_only: bool, shown: &Entity<Shown>, window: &mut Window, cx: &mut App) -> gpui_kit::Div {
     let own = !built_in(&profile.id);
+    let known = profile.id.clone();
     let default = profile.id == preferences.default_profile;
     let name: SharedString = if own { profile.name.clone().into() } else { tr(&profile.name, cx) };
     let title = if own {
@@ -439,7 +440,15 @@ fn line(profile: Profile, preferences: &Preferences, read_only: bool, shown: &En
     );
     let (muted, secondary) = (look(cx).surface_muted, look(cx).text_secondary);
     let mark = default.then(|| text(div(), 400, 12., 16.).flex_none().rounded(radius::MD).bg(muted).px(px(6.)).py(px(2.)).text_color(secondary).child(tr("Default", cx)));
-    div().flex().items_center().gap(px(12.)).px(px(12.)).py(px(8.)).child(div().flex().min_w_0().flex_1().items_center().gap(px(8.)).child(title).children(mark)).child(menu)
+    div()
+        .data("browser-profile", known)
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .px(px(12.))
+        .py(px(8.))
+        .child(div().flex().min_w_0().flex_1().items_center().gap(px(8.)).child(title).children(mark))
+        .child(menu)
 }
 
 /// The button of a profile's menu.
