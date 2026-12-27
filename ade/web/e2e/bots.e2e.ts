@@ -1226,15 +1226,11 @@ test("a session of a bot without a project opens from the bot alone, and the bot
   const row = panelOf(page).locator('[data-bot="docs"]');
   const svg = row.locator("svg");
   /** How many different frames the figure showed in a second. */
-  const frames = () =>
-    svg.evaluate(async (figure) => {
-      const seen = new Set<string>();
-      for (const end = performance.now() + 1000; performance.now() < end;) {
-        seen.add(figure.getAttribute("transform")!);
-        await new Promise(requestAnimationFrame);
-      }
-      return seen.size;
-    });
+  const frames = async () => {
+    const seen = new Set<string | null>();
+    for (const end = performance.now() + 1000; performance.now() < end;) seen.add(await svg.getAttribute("transform"));
+    return seen.size;
+  };
   await expect(svg).toHaveAttribute("data-does", "idle");
 
   await invoke(page, "bots_change", {

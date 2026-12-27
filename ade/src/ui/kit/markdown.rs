@@ -126,6 +126,7 @@ pub struct Markdown {
     wrap: bool,
     anchors: bool,
     streaming: bool,
+    in_item: bool,
     on_link: Option<OnLink>,
     on_aux: Option<OnLink>,
     fences: Option<DrawFence>,
@@ -144,6 +145,7 @@ impl Markdown {
             wrap: false,
             anchors: false,
             streaming: false,
+            in_item: false,
             on_link: None,
             on_aux: None,
             fences: None,
@@ -175,6 +177,12 @@ impl Markdown {
     /// transcript, where they cost the frame budget with several answers coming at once.
     pub fn streaming(mut self, streaming: bool) -> Markdown {
         self.streaming = streaming;
+        self
+    }
+
+    /// It stands in an item of a list, where the kit keeps its own lists a little lower.
+    pub fn in_item(mut self) -> Markdown {
+        self.in_item = true;
         self
     }
 
@@ -933,7 +941,7 @@ impl RenderOnce for Markdown {
         };
         let draw = Rc::new((self.anchors, self.wrap, self.on_link, self.on_aux, self.fences, self.images, self.pictures));
         let gap = if answer { px(10.4) } else { px(12.) };
-        let (dress, last) = (self.dress, blocks.len().checked_sub(1).filter(|_| self.streaming));
+        let (dress, in_item, last) = (self.dress, self.in_item, blocks.len().checked_sub(1).filter(|_| self.streaming));
         let places = self.places;
         let blocks = blocks.into_iter().enumerate().map(|(index, node)| {
             let (draw, body) = (draw.clone(), body.clone());
@@ -943,7 +951,7 @@ impl RenderOnce for Markdown {
                 build: Some(Box::new(move |window, cx| {
                     let (anchors, wrap, on_link, on_aux, fences, images, pictures) = (*draw).clone();
                     let mut draw = Draw { dress, body: body.clone(), anchors, wrap, on_link, on_aux, fences, images, pictures, grows: last == Some(index), next: 0 };
-                    let at = At { first: index == 0, ..At::default() };
+                    let at = At { first: index == 0, item: in_item, ..At::default() };
                     let above = draw.above(&node, at);
                     div().min_w_0().w_full().when(above > 0., |block| block.pt(px(above))).child(draw.block(&node, at, &body, "\n\n", window, cx)).into_any_element()
                 })),

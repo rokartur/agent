@@ -16,7 +16,7 @@ use gpui_kit::{
     linear_color_stop, linear_gradient, px, white,
 };
 
-use super::faces::{Beside, Ghost, Moved, aim, color_of, glow, inset, line_color, mark, marked, outset, target, time, tones, with_card};
+use super::faces::{Beside, Ghost, Moved, aim, aimed, color_of, glow, inset, line_color, mark, marked, outset, target, time, tones, with_card};
 use super::figure::{Figure, react};
 use super::model::{
     BotStatus, ByBot, PanelInput, PanelItem, Step, active_work, age, amount, by_bot, columns_in, dropped, folder_name, group_names, inbox, last_active, line_of, named, panel_items, project_bots,
@@ -282,7 +282,7 @@ pub fn landing_project(cx: &App) -> Option<String> {
 // shortcut: it hangs straight, where the web turns it by 1.5 degrees: the engine turns no element with text.
 pub fn carried(title: &str, grabbed: Point<Pixels>, cx: &mut App) -> Option<AnyElement> {
     let view = shown(cx)?;
-    let to = target(cx).and_then(|id| view.bots.iter().find(|bot| bot.id == id));
+    let to = aimed(cx).and_then(|id| view.bots.iter().find(|bot| bot.id == id));
     let look = look(cx);
     let chip = text(crate::ui::popup(cx), 400, 13., 18.)
         .data("class", "bots-carried")
@@ -367,9 +367,9 @@ fn bot_row(id: SharedString, bot: &Bot, view: &Rc<View>, open: Option<&str>, foc
         .pr(px(8.))
         .pl(px(start))
         .rounded(radius::LG)
-        .hover(move |row| row.bg(tones.hover));
+        .hover(move |row| row.bg(if current { tones.active } else { tones.hover }));
     if current {
-        row = row.bg(tones.active).shadow(outset(tones.edge, 1.)).hover(move |row| row.bg(tones.active));
+        row = row.bg(tones.active).shadow(outset(tones.edge, 1.));
     }
     if focused {
         row = row.shadow(inset(tones.ring, 2.));
@@ -1161,7 +1161,11 @@ impl Panel {
             .hover(move |count| count.text_color(foreground))
             .when(waits, |count| count.invisible().group_hover(group.clone(), |count| count.visible()))
             .when(count_focused, |count| count.shadow(outset(tones.ring, 2.)))
-            .on_click(cx.listener(move |panel, _, window, cx| panel.unfold(&held, &of_view, window, cx)))
+            .on_click(cx.listener(move |panel, _, window, cx| {
+                // The face under it opens the bot.
+                cx.stop_propagation();
+                panel.unfold(&held, &of_view, window, cx);
+            }))
             .when(talks > 0, |count| count.child(words))
             .child(chevron(part(&key.into(), "chevron"), unfolded, 12., window, cx));
         let face = div().id(group.clone()).group(group).relative().h(px(80.)).child(tile).child(count);

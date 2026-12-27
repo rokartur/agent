@@ -7,7 +7,7 @@ use ade_core::event::Event;
 use ade_core::turn::Turn;
 use ade_host::bots::{BotChange, View};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, ListAlignment, ListState, Role, SharedString, Subscription, Window, div, list, px};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, ListAlignment, ListState, Role, SharedString, Subscription, Window, div, list, px};
 use serde_json::{Value, json};
 
 use super::model::{InboxEntry, InboxKind, WorkEntry, WorkFilter, active_work, amount, dollars, folder_name, inbox, job_label, job_tone};
@@ -176,12 +176,17 @@ impl Render for InboxPage {
                     return div().into_any_element();
                 }
                 let entry = entries.swap_remove(index);
-                div().pb(px(8.)).child(entry_card(&entry, &view, &acts, now, window, cx)).into_any_element()
+                row_of(entry_card(&entry, &view, &acts, now, window, cx)).into_any_element()
             };
             self.rows.draw("inbox-entries", "Inbox entries", row).into_any_element()
         };
         page("bots-inbox", "Inbox").child(head).child(places(&view, now, 0, cx)).children(notices(&self.ctx.acts, cx)).child(body).into_any_element()
     }
+}
+
+/// A card in its list. Its badge makes a card half a pixel higher than a whole one, and the web's list takes whole heights.
+fn row_of(card: impl IntoElement) -> Div {
+    div().pb(px(7.5)).child(card)
 }
 
 fn entry_card(entry: &InboxEntry, view: &View, acts: &Entity<Acts>, now: u64, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -591,7 +596,7 @@ impl Render for WorkPage {
                 let entries = active_work(&view, &prefs::get(cx).work, now);
                 let Some(entry) = entries.get(index) else { return div().into_any_element() };
                 let card = this.update(cx, |page, cx| page.card(entry, &view, now, &cx.entity(), window, cx));
-                div().pb(px(8.)).child(card).into_any_element()
+                row_of(card).into_any_element()
             };
             self.rows.draw("active-jobs", "Active jobs", row).into_any_element()
         };
