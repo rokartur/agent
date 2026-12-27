@@ -165,9 +165,7 @@ fn refresh(cx: &mut App) {
 impl Key {
     fn new(provider: Provider, window: &mut Window, cx: &mut Context<Key>) -> Key {
         let hint = tr("Enter API key", cx);
-        let mut field = |masked: bool, hint: SharedString| {
-            cx.new(|cx| InputState::new(window, cx).masked(masked).placeholder(hint).validate(|text, _| text.encode_utf16().count() <= LONGEST))
-        };
+        let mut field = |masked: bool, hint: SharedString| cx.new(|cx| InputState::new(window, cx).masked(masked).placeholder(hint).validate(|text, _| text.encode_utf16().count() <= LONGEST));
         let (draft, code) = (field(true, hint), field(false, SharedString::default()));
         let cloud = cloud(cx);
         let heard = [

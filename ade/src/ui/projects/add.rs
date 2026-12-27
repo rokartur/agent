@@ -23,6 +23,7 @@ use super::sources::{
 };
 use super::toasts;
 use crate::host;
+use crate::look::elements::Asks;
 use crate::look::{duration, fade, look, shadow, text};
 use crate::query::{self, Held};
 use crate::ui::data;
@@ -1348,7 +1349,7 @@ impl Render for Publishing {
             let confirm = Button::new("confirm").variant(Variant::Primary).label("Confirm").disabled(self.busy).on_click(cx.listener(move |publishing, _, window, cx| publishing.send(Some(token.clone()), window, cx)));
             let cancel = Button::new("cancel").variant(Variant::Ghost).label("Cancel").on_click(cx.listener(|publishing, _, window, cx| publishing.keep_local(window, cx)));
             let words = div().flex().flex_col().flex_1().min_w_0().child(text(div(), 500, 14., 20.).child(ask.title.clone())).child(raw::note(ask.detail.clone(), cx));
-            div().id("ask").role(Role::AlertDialog).aria_label(ask.title.clone()).flex().flex_wrap().items_center().gap(px(8.)).rounded(px(6.)).border_1().border_color(border).p(px(8.)).child(words).child(confirm).child(cancel)
+            div().id("ask").role(Role::AlertDialog).aria_label(ask.title.clone()).child(Asks).flex().flex_wrap().items_center().gap(px(8.)).rounded(px(6.)).border_1().border_color(border).p(px(8.)).child(words).child(confirm).child(cancel)
         });
         let result = self.message.clone().filter(|_| self.ask.is_none()).map(|message| raw::status("result", message).text_color(secondary));
         let local = (self.ask.is_none() && !self.busy).then(|| Button::new("local").label("Open local project").on_click(cx.listener(|publishing, _, window, cx| publishing.keep_local(window, cx))));

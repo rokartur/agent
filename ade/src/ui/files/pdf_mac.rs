@@ -210,8 +210,7 @@ impl Document {
             let (Some((first, start)), Some((last, end))) = (self.page(from.0), self.page(to.0)) else { return Selection::default() };
             // SAFETY: the messages and their types are those of PDFDocument and PDFSelection.
             unsafe {
-                let selection: Option<Object> =
-                    msg_send![&*self.0, selectionFromPage: &*first, atPoint: start.point(from.1, from.2), toPage: &*last, atPoint: end.point(to.1, to.2)];
+                let selection: Option<Object> = msg_send![&*self.0, selectionFromPage: &*first, atPoint: start.point(from.1, from.2), toPage: &*last, atPoint: end.point(to.1, to.2)];
                 let Some(selection) = selection else { return Selection::default() };
                 let text: Option<Retained<NSString>> = msg_send![&*selection, string];
                 Selection { text: text.map(|text| text.to_string()).unwrap_or_default(), lines: self.lines(&selection) }

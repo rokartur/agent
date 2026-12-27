@@ -4,14 +4,19 @@
 //! `sanitize` gives the text that is saved, shown in the editor and exported, written in one way. `applied` reads the
 //! declarations of that text which are about the root of the page: its variables, font and text size, by the cascade.
 //! Everything below the root inherits from it, so `html`, `body` and `*` all name the whole interface. A rule for a
-//! single element has nothing to apply to; it is kept and counted.
+//! single element applies when it names one of the few this app promises to keep (`look::elements`); any other is kept,
+//! and the editor lists it.
+
+pub mod elements;
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 use cssparser::{BasicParseErrorKind, Delimiter, ParseError, ParseErrorKind, Parser, ToCss, Token, TokenSerializationType};
 
+use self::elements::{Declared, Dressed};
 use crate::look::color;
+use crate::look::elements::Hook;
 
 pub const MAX_BYTES: usize = 64 * 1024;
 const MAX_DEPTH: usize = 8;
@@ -416,23 +421,32 @@ pub struct Applied {
     pub variables: BTreeMap<String, String>,
     pub font_family: Option<String>,
     pub font_size: Option<f32>,
-    /// Rules that do not apply: for single elements, or under a condition this app does not know.
-    pub rules: usize,
+    /// What the rules for the elements of `look::elements` declare, in the order of the cascade.
+    pub elements: Vec<Declared>,
+    /// Rules that do not apply, by their selectors or conditions, and where they stand: for elements this app does not
+    /// promise, or under a condition it does not know.
+    pub unknown: Vec<(usize, String)>,
     /// The root itself was given something else than variables, a font and a text size.
     pub others: bool,
 }
 
 impl Applied {
-    /// What the page says of CSS that does not all apply.
-    pub fn note(&self) -> Option<String> {
-        let rules = match self.rules {
-            0 => String::new(),
-            1 => "Agent applies the variables this CSS sets on the root; 1 rule for a single element does not apply here.".into(),
-            count => format!("Agent applies the variables this CSS sets on the root; {count} rules for single elements do not apply here."),
-        };
-        let others = if self.others { "Of the root itself, only its variables, font-family and font-size apply." } else { "" };
-        let note = [rules.as_str(), others].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
-        (!note.is_empty()).then_some(note)
+    /// What does not apply, in the order of the text: whole rules, and what `dressed` has no style for.
+    pub fn skipped(&self, dressed: &Dressed) -> Vec<String> {
+        let mut all: Vec<&(usize, String)> = self.unknown.iter().chain(&dressed.skipped).collect();
+        all.sort_by_key(|(at, _)| *at);
+        let mut texts: Vec<String> = Vec::new();
+        for (_, text) in all {
+            if !texts.contains(text) {
+                texts.push(text.clone());
+            }
+        }
+        texts
+    }
+
+    /// What the page says of CSS for the root that does not all apply.
+    pub fn note(&self) -> Option<&'static str> {
+        self.others.then_some("Of the root itself, only its variables, font-family and font-size apply.")
     }
 }
 
@@ -444,14 +458,22 @@ enum Level {
     Every,
 }
 
-/// Per level, how specific the selector that names it now is; None for a level none does.
-type Named = [Option<u32>; 3];
-
-struct Selected {
-    named: Named,
+/// What the selector of a rule names.
+#[derive(Clone, Debug, Default)]
+struct Named {
     /// Some of the list is about the root, whether or not it names it now.
-    some: bool,
-    all: bool,
+    root: bool,
+    /// Per level, how specific the selector that names it now is; None for a level none does.
+    levels: [Option<u32>; 3],
+    /// The same for the elements; None for one that is named under a condition that does not hold.
+    hooks: BTreeMap<Hook, Option<u32>>,
+}
+
+impl Named {
+    fn name(&mut self, hook: Hook, points: Option<u32>) {
+        let known = self.hooks.entry(hook).or_default();
+        *known = (*known).max(points);
+    }
 }
 
 /// One compound of a selector: the level it names, how specific it is, and whether it names it now.
@@ -522,30 +544,89 @@ fn compounds(input: &mut Parser, parent: Option<Compound>, page: &Page) -> Optio
     (!found.is_empty() && inward).then_some(found)
 }
 
-fn select(selector: &str, parents: Option<&Named>, page: &Page) -> Selected {
-    let mut selected = Selected { named: [None; 3], some: false, all: true };
+/// The element the last compound of `part` names, how specific that is, and what stands before it.
+fn hook(part: &str) -> Option<(&str, Hook, u32)> {
+    let (mut start, mut brackets, mut quote) = (0, 0, None);
+    for (at, letter) in part.char_indices() {
+        match letter {
+            _ if quote == Some(letter) => quote = None,
+            _ if quote.is_some() => {}
+            '"' | '\'' => quote = Some(letter),
+            '[' | '(' => brackets += 1,
+            ']' | ')' => brackets -= 1,
+            ' ' | '>' if brackets == 0 => start = at + 1,
+            _ => {}
+        }
+    }
+    let mut input = Parser::new(&part[start..]);
+    let button = input.try_parse(|input| input.expect_ident_matching("button")).is_ok();
+    let mark = match input.next_including_whitespace().ok()?.clone() {
+        Token::Delim('.') => ("class", input.next_including_whitespace().ok().and_then(|token| if let Token::Ident(name) = token { Some(name.to_string()) } else { None })?),
+        Token::SquareBracketBlock => input
+            .parse_nested_block(|input| {
+                input.expect_ident_matching("data-slot")?;
+                input.expect_delim('=')?;
+                Ok::<_, ParseError<Reason>>(("slot", input.expect_ident_or_string()?.to_string()))
+            })
+            .ok()?,
+        _ => return None,
+    };
+    let hook = Hook::ALL.into_iter().find(|hook| hook.mark() == (mark.0, mark.1.as_str()))?;
+    let plain = input.next_including_whitespace().is_err() && (!button || hook == Hook::Button);
+    let before = part[..start].trim();
+    // Right inside the root or the body is none of them.
+    let before = match before.strip_suffix('>') {
+        Some(before) => before.trim().ends_with('*').then_some(before.trim())?,
+        None => before,
+    };
+    plain.then_some((before, hook, 100 + u32::from(button)))
+}
+
+/// What `selector` names, and the parts of its list that name nothing here.
+fn select(selector: &str, parents: Option<&Named>, page: &Page) -> (Named, Vec<String>) {
+    let (mut selected, mut unknown) = (Named::default(), Vec::new());
     let levels = [Level::Root, Level::Body, Level::Every];
     // The parent once for each level it can be: the most specific of them there is.
-    let mut around: Vec<Option<Compound>> = parents.into_iter().flatten().zip(levels).filter_map(|(points, level)| Some(Some(Compound { level, points: (*points)?, holds: true }))).collect();
-    if around.is_empty() {
+    let mut around: Vec<Option<Compound>> =
+        parents.into_iter().flat_map(|named| named.levels).zip(levels).filter_map(|(points, level)| Some(Some(Compound { level, points: points?, holds: true }))).collect();
+    if around.is_empty() && parents.is_none_or(|named| named.root) {
         // One that names nothing now still says what the rules in it are about.
         around.push(parents.map(|_| Compound { level: Level::Root, points: 0, holds: false }));
     }
     for part in color::split(selector) {
+        let part = part.trim();
         let mut about = false;
+        if part == "&" {
+            for (hook, points) in parents.into_iter().flat_map(|named| &named.hooks) {
+                selected.name(*hook, *points);
+                about = true;
+            }
+        }
+        let hook = hook(part);
         for parent in &around {
-            let Some(found) = compounds(&mut Parser::new(part.trim()), *parent, page) else { continue };
+            let found = match hook {
+                Some(("", ..)) => Some(parent.iter().copied().collect()),
+                Some((before, ..)) => compounds(&mut Parser::new(before), *parent, page),
+                None => compounds(&mut Parser::new(part), *parent, page),
+            };
+            let Some(found) = found else { continue };
             about = true;
             let (points, holds) = found.iter().fold((0, true), |(points, holds), one| (points + one.points, holds && one.holds));
+            if let Some((_, hook, own)) = hook {
+                selected.name(hook, holds.then_some(points + own));
+                continue;
+            }
+            selected.root = true;
             if let Some(last) = found.last().filter(|_| holds) {
-                let slot = &mut selected.named[last.level as usize];
+                let slot = &mut selected.levels[last.level as usize];
                 *slot = Some(slot.map_or(points, |known| known.max(points)));
             }
         }
-        selected.some |= about;
-        selected.all &= about;
+        if !about {
+            unknown.push(cut(part));
+        }
     }
-    selected
+    (selected, unknown)
 }
 
 /// Whether a media query holds; None for one that asks what this app has no answer to.
@@ -607,37 +688,52 @@ type Place = (Level, bool, u32, usize);
 struct Cascade<'a> {
     page: &'a Page,
     set: Vec<(Place, &'a str, &'a str)>,
+    elements: Vec<((bool, u32), Declared)>,
+    /// How much was read, which tells where a thing stands in the text.
+    at: usize,
     out: Applied,
 }
 
 impl<'a> Cascade<'a> {
-    /// `named` is what the rule around `nodes` names, and None outside of one; `on` whether its conditions hold.
-    fn walk(&mut self, nodes: &'a [Node], named: Option<&Named>, on: bool) {
+    /// `named` is what the rule around `nodes` names and its selector, and None outside of one; `on` whether its
+    /// conditions hold.
+    fn walk(&mut self, nodes: &'a [Node], named: Option<(&Named, &'a str)>, on: bool) {
         for node in nodes {
+            self.at += 1;
             match node {
                 Node::Declaration { name, value, important } => {
+                    let Some((named, selector)) = named else { continue };
+                    for (hook, points) in &named.hooks {
+                        let declared =
+                            Declared { hook: *hook, name: name.clone(), value: value.clone(), important: *important, holds: on && points.is_some(), at: self.at, selector: cut(selector) };
+                        self.elements.push(((*important, points.unwrap_or_default()), declared));
+                    }
+                    if !named.root {
+                        continue;
+                    }
                     if !name.starts_with("--") && !matches!(name.as_str(), "font-family" | "font-size") {
                         self.out.others = true;
                         continue;
                     }
-                    for (level, points) in [Level::Root, Level::Body, Level::Every].into_iter().zip(named.into_iter().flatten()) {
+                    for (level, points) in [Level::Root, Level::Body, Level::Every].into_iter().zip(named.levels) {
                         if let Some(points) = points.filter(|_| on) {
                             self.set.push(((level, *important, points, self.set.len()), name, value));
                         }
                     }
                 }
                 Node::Rule { selector, body } => {
-                    let selected = select(selector, named, self.page);
-                    self.out.rules += usize::from(!selected.all);
-                    if selected.some {
-                        self.walk(body, Some(&selected.named), on);
+                    let (inner, unknown) = select(selector, named.map(|(named, _)| named), self.page);
+                    self.out.unknown.extend(unknown.into_iter().map(|part| (self.at, part)));
+                    if inner.root || !inner.hooks.is_empty() {
+                        let selector = if selector == "&" { named.map_or(selector.as_str(), |(_, selector)| selector) } else { selector };
+                        self.walk(body, Some((&inner, selector)), on);
                     }
                 }
                 Node::At { name, condition, body: Some(body) } => {
                     let parts = color::split(condition).into_iter().map(|part| holds(&mut Parser::new(part), self.page));
                     match parts.collect::<Option<Vec<bool>>>().filter(|_| name == "media") {
                         Some(parts) => self.walk(body, named, on && parts.contains(&true)),
-                        None => self.out.rules += 1,
+                        None => self.out.unknown.push((self.at, cut(&format!("@{name} {condition}")))),
                     }
                 }
                 // `@layer a, b;` alone sets nothing.
@@ -647,16 +743,19 @@ impl<'a> Cascade<'a> {
     }
 }
 
-/// What `css` says of the root as `page` is now.
+/// What `css` says of the root and of the elements as `page` is now.
 pub fn applied(css: &str, page: &Page) -> Applied {
     if css.is_empty() || css.len() > MAX_BYTES {
         return Applied::default();
     }
     let nodes = read(css).0;
-    let mut cascade = Cascade { page, set: Vec::new(), out: Applied::default() };
+    let mut cascade = Cascade { page, set: Vec::new(), elements: Vec::new(), at: 0, out: Applied::default() };
     cascade.walk(&nodes, None, true);
-    let Cascade { mut set, mut out, .. } = cascade;
+    let Cascade { mut set, mut elements, mut out, .. } = cascade;
     set.sort_by_key(|(place, ..)| *place);
+    // The later of two that weigh the same stays the later.
+    elements.sort_by_key(|(place, _)| *place);
+    out.elements = elements.into_iter().map(|(_, declared)| declared).collect();
     out.variables = set.into_iter().map(|(_, name, value)| (name.to_string(), value.to_string())).collect();
     out.font_family = out.variables.remove("font-family");
     let size = out.variables.remove("font-size");
@@ -974,20 +1073,33 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_for_a_single_element_is_counted_and_does_nothing() {
-        let css = ".chat-body{--x:1} html, .card{--y:2} :root:hover{--z:3} [data-slot=button]{border-radius:2px} body main{--x:1} @supports (display:grid){:root{--x:1}}";
+    fn a_rule_applies_to_the_root_or_to_an_element_the_app_promises() {
+        let css = ".chat-body{color:red} html, .card{--y:2} :root:hover{--z:3} [data-slot=button]{border-radius:2px} body main{--x:1} @supports (display:grid){:root{--x:1}}";
         let found = applied(css, &dark());
+        let unknown = |found: &Applied| found.unknown.iter().map(|(_, text)| text.clone()).collect::<Vec<_>>();
         assert_eq!(found.variables, [("--y".to_string(), "2".to_string())].into());
-        assert_eq!((found.rules, found.others), (6, false));
-        assert_eq!(found.note().unwrap(), "Agent applies the variables this CSS sets on the root; 6 rules for single elements do not apply here.");
+        assert_eq!((unknown(&found), found.others), (vec![".card".into(), ":root:hover".into(), "body main".into(), "@supports (display:grid)".into()], false));
+        assert_eq!(found.elements.iter().map(|one| (one.hook, one.name.as_str())).collect::<Vec<_>>(), [(Hook::Chat, "color"), (Hook::Button, "border-radius")]);
+        assert_eq!(found.note(), None);
         // The root cannot be hidden, nor can a rule reach what is in it.
         let found = applied("*{display:none!important} main{opacity:0}", &dark());
-        assert_eq!((found.variables.len(), found.rules, found.others), (0, 1, true));
+        assert_eq!((found.variables.len(), unknown(&found), found.others), (0, vec!["main".into()], true));
+        assert_eq!(found.note(), Some("Of the root itself, only its variables, font-family and font-size apply."));
         // One about an approval is not even read.
         assert_eq!(applied("[role=alertdialog]{opacity:0}", &dark()), Applied::default());
         // The same in both modes.
-        let nested = ":root[data-theme=dark]{ &{--x:1} }";
-        assert_eq!((applied(nested, &light()).rules, applied(nested, &dark()).rules), (0, 0));
+        let nested = ":root[data-theme=dark]{ &{--x:1} .chat-body{color:red} }";
+        for (page, holds) in [(light(), false), (dark(), true)] {
+            let found = applied(nested, &page);
+            assert_eq!((found.unknown.len(), found.elements.len(), found.elements[0].holds), (0, 1, holds));
+        }
+        // An element is no place in the page that a selector may count on.
+        for selector in [":root > .chat-body", ".session-list + .chat-body", ".session-list .chat-body", ".chat-body.x", "div.chat-body", "button.chat-body", ".chat-body::before", "[data-slot]"] {
+            assert_eq!(applied(&format!("{selector}{{color:red}}"), &dark()).unknown.len(), 1, "{selector}");
+        }
+        for selector in ["* .chat-body", "body .chat-body", "html[data-theme=dark] body .chat-body", ":root .chat-body", "* > .chat-body"] {
+            assert_eq!(applied(&format!("{selector}{{color:red}}"), &dark()).elements.len(), 1, "{selector}");
+        }
     }
 
     #[test]

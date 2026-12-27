@@ -6,6 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt as _, Context, Empty, EventEmitter, Subscription, Task, Window, div, px, relative};
 
 use crate::i18n::tr_with;
+use crate::look::elements::Asks;
 use crate::look::{look, radius, raised, text};
 use crate::prefs::{self, ConfirmQuit};
 use crate::{host, ui::keys};
@@ -194,6 +195,7 @@ impl Render for Quit {
             .id("quit")
             .role(gpui_kit::Role::AlertDialog)
             .aria_label(crate::i18n::tr("Quitting", cx))
+            .child(Asks)
             .flex()
             .flex_col()
             .w(px(300.))

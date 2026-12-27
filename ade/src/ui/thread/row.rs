@@ -115,7 +115,7 @@ fn chip(glyph: &str, label: impl Into<SharedString>, cx: &App) -> Div {
 }
 
 /// What a row is called to the end to end tests, by the names the web's rows have.
-fn kind_of(body: &Body) -> &'static str {
+pub(super) fn kind_of(body: &Body) -> &'static str {
     match body {
         Body::User { .. } => "user",
         Body::Text(_) => "text",
@@ -466,7 +466,7 @@ impl Transcript {
             .zip(numbers)
             .enumerate()
             .map(|(nth, (path, (number, slot)))| {
-                let file = (!slot).then(|| media::attachment(("attachment", nth), path, self.folder.as_deref(), window, cx));
+                let file = (!slot).then(|| media::attachment(SharedString::from(format!("attachment {} {nth}", row.id)), path, self.folder.as_deref(), window, cx));
                 let number = (number > 0).then(|| small().data("image-index", number).text_color(secondary).child(format!("[Image #{number}]")));
                 div().flex().flex_col().min_w_0().items_center().gap(px(4.)).children(file).children(number).into_any_element()
             })

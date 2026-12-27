@@ -20,8 +20,8 @@ use super::citations::{self, Quote, comment_place, insert_quote, known_quotes, q
 use super::history::{self, Search, SearchState};
 use super::markdown::Edit;
 use super::mentions::{Chip, ChipKind};
-use super::sending::with;
 use super::send::{is_command, requires_confirmation, requires_modifier};
+use super::sending::with;
 use super::tokens::regex;
 use super::view::{Composer, Destination};
 use super::{limits, models};
@@ -434,9 +434,10 @@ impl Composer {
     /// The question before full access is about the mode the user saw: a mode that changed meanwhile ends it.
     pub(super) fn follow_dangerous(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((asked, value, _)) = &self.dangerous else { return };
-        let same = self.facts.config.iter().find(|option| option.id == asked.id).is_some_and(|now| {
-            now.category == asked.category && now.current == asked.current && now.mode_revision == asked.mode_revision && now.choices.iter().any(|choice| choice.value == *value)
-        });
+        let same =
+            self.facts.config.iter().find(|option| option.id == asked.id).is_some_and(|now| {
+                now.category == asked.category && now.current == asked.current && now.mode_revision == asked.mode_revision && now.choices.iter().any(|choice| choice.value == *value)
+            });
         if let Some((_, _, dialog)) = self.dangerous.take_if(|_| !same) {
             window.defer(cx, move |window, cx| dialog.close(window, cx));
             self.report("The permission mode changed. Review it again before allowing full access.", cx);

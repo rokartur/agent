@@ -158,7 +158,8 @@ impl RenderOnce for Pill {
         };
         let open = self.open && !self.panel.is_empty();
         let pill = surface(self.id, if open { px(18.) } else { radius::XL2.into() }, cx).flex().flex_none().flex_col().overflow_hidden();
-        let pill = pill.when(open, |pill| pill.w(relative(1.)).max_w(px(if self.wide { 576. } else { 416. })).child(div().min_w_0().mx(px(10.)).py(px(8.)).border_b_1().border_color(line).children(self.panel)));
+        let pill = pill
+            .when(open, |pill| pill.w(relative(1.)).max_w(px(if self.wide { 576. } else { 416. })).child(div().min_w_0().mx(px(10.)).py(px(8.)).border_b_1().border_color(line).children(self.panel)));
         enters(pill.child(summary), "pill", cx)
     }
 }

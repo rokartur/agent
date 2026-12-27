@@ -17,6 +17,7 @@ use gpui_kit::{AnyElement, App, Bounds, ClickEvent, ElementId, Entity, FocusHand
 
 pub use super::overlay::{Align, Initial, Side, Trigger};
 use super::overlay::{Anchored, CONTEXT, Change, Close, Floating, Kind, Motion, Opens, Over, Place, Pointer, Popup};
+use crate::look::elements::Asks;
 use crate::look::{look, radius, raised, text};
 use crate::ui::popup;
 
@@ -205,6 +206,7 @@ impl RenderOnce for Popover {
                     let mut surface = text(popup(cx), 400, 14., 20.)
                         .id("popover")
                         .role(Role::Dialog)
+                        .child(Asks)
                         .when_some(name, |surface, name| surface.aria_label(name))
                         .key_context(CONTEXT)
                         .on_action(move |_: &Close, window, cx| Popup::close(&state, window, cx))
@@ -213,7 +215,7 @@ impl RenderOnce for Popover {
                         .rounded(radius::PANEL)
                         .border_1()
                         .border_color(look.border)
-                        .bg(look.surface_raised)
+                        .map(|surface| crate::look::glass(surface, cx))
                         .p(px(14.))
                         .shadow(raised())
                         .opacity(opacity);

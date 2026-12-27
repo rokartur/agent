@@ -100,7 +100,8 @@ fn entry(review: &Entity<DiffReview>, item: Item, window: &mut Window, cx: &mut 
         Item::Strip(at, hunk) => own.slots.strip.clone().map(|draw| (draw, *at, *hunk)),
         Item::Instead(at) => own.slots.instead.clone().map(|(_, draw)| (draw, *at, None)),
         Item::Turn(turn) => {
-            let (turn, room) = (turn.clone(), own.list.viewport_bounds().size.height);
+            // The list is being laid out, so it cannot be asked how high it is; no more than the window shows of it.
+            let (turn, room) = (turn.clone(), window.viewport_size().height);
             let (mut rows, mut high) = (Vec::new(), px(0.));
             for item in turn.items.iter() {
                 if high > room {

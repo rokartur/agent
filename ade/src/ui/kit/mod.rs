@@ -87,6 +87,12 @@ fn off(color: Hsla, look: &Look) -> Hsla {
     mix_srgb(color, OFF, look.background)
 }
 
+/// What the end to end tests know a kit's button by, for the button to hold: it stands in an element of its own that hides
+/// the data given to it, so a child without a size has them for it (`read` in `web/e2e/gpui/tree.ts`).
+pub fn known_by(data: impl IntoIterator<Item = (&'static str, String)>) -> Div {
+    data.into_iter().fold(div().absolute().size_0().data("of-parent", ""), |says, (name, value)| says.data(name, value))
+}
+
 /// Digits of one width, `tabular-nums`.
 pub fn tabular() -> FontFeatures {
     FontFeatures::new(FontFeatureTag::new(*b"tnum").map(|tag| (tag, 1)))

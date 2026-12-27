@@ -8,25 +8,30 @@ use gpui_kit::{
 };
 use serde_json::Value;
 
+use crate::ui::keys;
+
 /// One half of a key press; `held` for a key that repeats, `composing` for one an input method takes.
 pub fn key(request: &Value, window: &mut Window, cx: &mut App) -> Result<(), String> {
     let name = request["key"].as_str().unwrap_or_default();
     let keystroke = Keystroke::parse_with_os(name, cx.platform_info().os).map_err(|error| error.to_string())?;
     // A key that writes nothing is the input method's: every other one says what it would write.
     let keystroke = if request["composing"] == true { keystroke } else { keystroke.with_simulated_ime() };
+    let press = keys::Press { held: request["held"] == true, composing: request["composing"] == true, ..keys::Press::of(&keystroke) };
     let event = if request["up"] == true {
         PlatformInput::KeyUp(KeyUpEvent { keystroke })
     } else {
         PlatformInput::KeyDown(KeyDownEvent { keystroke, is_held: request["held"] == true, prefer_character_input: false })
     };
-    window.dispatch_event(event, cx);
+    keys::sent(press, || {
+        window.dispatch_event(event, cx);
+    });
     window.render_frame(cx);
     Ok(())
 }
 
 /// One event of a wheel or of two fingers, in the app's direction: down and right are negative.
 pub fn wheel(request: &Value, window: &mut Window, cx: &mut App) -> Result<(), String> {
-    let number = |name: &str| request[name].as_f64().unwrap_or_default() as f32;
+    let number = |name: &str| request[name].as_f64().unwrap_or_default() as f32 / super::grown(cx);
     let (dx, dy) = (number("dx"), number("dy"));
     let event = ScrollEvent {
         position: point(px(number("x")), px(number("y"))),
@@ -46,7 +51,7 @@ pub fn wheel(request: &Value, window: &mut Window, cx: &mut App) -> Result<(), S
 
 /// A press of a thumb button at a point of the window.
 pub fn thumb(request: &Value, window: &mut Window, cx: &mut App) -> Result<(), String> {
-    let number = |name: &str| request[name].as_f64().unwrap_or_default() as f32;
+    let number = |name: &str| request[name].as_f64().unwrap_or_default() as f32 / super::grown(cx);
     let position = point(px(number("x")), px(number("y")));
     let button = MouseButton::Navigate(if request["forward"] == true { NavigationDirection::Forward } else { NavigationDirection::Back });
     let modifiers = Modifiers::default();

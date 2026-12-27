@@ -167,7 +167,7 @@ impl Render for Page {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Page>) -> impl IntoElement {
         if let Some(builder) = self.builder.take() {
             let made = WebView::build(builder(), window, cx);
-            self.view = Some(made.map(|view| cx.new(|_| view)).map_err(|error| SharedString::from(format!("Cannot open a web view: {error}"))));
+            self.view = Some(made.map(|view| crate::pages::part(view, cx)).map_err(|error| SharedString::from(format!("Cannot open a web view: {error}"))));
             #[cfg(feature = "driver")]
             if let Some(Ok(view)) = &self.view {
                 cx.default_global::<Pages>().0.push((self.name.clone(), view.downgrade()));
@@ -345,7 +345,11 @@ impl Render for MediaView {
         let content = match self.player.show(cx) {
             Err(note) => note,
             Ok(player) if player.read(cx).failed => {
-                let line = if video { "This video format cannot be played here. Reveal it or open it in another app." } else { "This audio format cannot be played here. Reveal it or open it in another app." };
+                let line = if video {
+                    "This video format cannot be played here. Reveal it or open it in another app."
+                } else {
+                    "This audio format cannot be played here. Reveal it or open it in another app."
+                };
                 failure(tr(line, cx), cx)
             }
             Ok(player) if video => div().flex_1().min_h_0().p(px(16.)).child(player.clone()).into_any_element(),

@@ -7,8 +7,8 @@ use std::sync::Arc;
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable as _, Font, FontWeight, Hsla, KeyDownEvent, LineCap, LineJoin, MouseButton, MouseDownEvent, PathBuilder,
-    PathStyle, Pixels, Point, RenderImage, Rgba, Role, SharedString, StrokeOptions, Subscription, SvgRenderer, SvgSize, Task, TextRun, Window, base, canvas, div, img, point, px, size,
+    AnyElement, App, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable as _, Font, FontWeight, Hsla, KeyDownEvent, LineCap, LineJoin, MouseButton, MouseDownEvent, PathBuilder, PathStyle,
+    Pixels, Point, RenderImage, Rgba, Role, SharedString, StrokeOptions, Subscription, SvgRenderer, SvgSize, Task, TextRun, Window, base, canvas, div, img, point, px, size,
 };
 
 use super::annotate::{At, Form, History, INKS, Ink, LABEL, LINE_HEIGHT, STROKE, Shape, Size, Step, Tool, add_point, arrow_head, at, clamp, png_name, scale, stroke_steps};
@@ -434,7 +434,8 @@ impl Square {
 fn draw(shape: &Shape, origin: Point<Pixels>, fit: f32, accent: Hsla, window: &mut Window, cx: &mut App) {
     let to = |place: At| origin + point(px(place.x * fit), px(place.y * fit));
     let ink = color(shape.ink, accent);
-    let line = |width: f32| PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions { line_width: width * fit, line_cap: LineCap::Round, line_join: LineJoin::Round, ..StrokeOptions::default() }));
+    let line =
+        |width: f32| PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions { line_width: width * fit, line_cap: LineCap::Round, line_join: LineJoin::Round, ..StrokeOptions::default() }));
     let mut paint = |path: PathBuilder| {
         if let Ok(path) = path.build() {
             window.paint_path(path, ink);
@@ -673,7 +674,10 @@ mod tests {
         let copy = image::load_from_memory(&png).unwrap().to_rgba8();
         assert_eq!(copy.dimensions(), (320, 200));
         let color = |x, y| copy.get_pixel(x, y).0;
-        assert_eq!([color(160, 100), color(128, 50), color(160, 150), color(4, 4), color(160, 170)], [[239, 68, 68, 255], [34, 197, 94, 255], [10, 132, 255, 255], [32, 96, 160, 255], [32, 96, 160, 255]]);
+        assert_eq!(
+            [color(160, 100), color(128, 50), color(160, 150), color(4, 4), color(160, 170)],
+            [[239, 68, 68, 255], [34, 197, 94, 255], [10, 132, 255, 255], [32, 96, 160, 255], [32, 96, 160, 255]]
+        );
         // The label is there.
         assert!((20..100).any(|x| (10..32).any(|y| color(x, y) == [255, 255, 255, 255])));
     }

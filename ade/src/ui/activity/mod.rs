@@ -11,7 +11,7 @@ use gpui_kit::component::input as field;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent, ListAlignment, ListState, Render, Role, ScrollHandle, SharedString, Subscription, Window, div,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent, ListAlignment, ListState, Render, Role, ScrollHandle, SharedString, Subscription, Toggled, Window, div,
     list, point, px, relative, transparent_black,
 };
 
@@ -347,7 +347,7 @@ impl ActivityPage {
             .id(ElementId::Name(entry.id.clone().into()))
             .role(Role::Button)
             .aria_label(name)
-            .aria_selected(checked)
+            .aria_toggled(if checked { Toggled::True } else { Toggled::False })
             .track_focus(&focus)
             .tab_index(if current { 0 } else { -1 })
             .relative()

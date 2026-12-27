@@ -11,8 +11,8 @@ use std::time::Duration;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardEntry, Context, Div, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, Keystroke, PathPromptOptions, Role, ScrollHandle, SharedString, Subscription, Task, Toggled, WeakEntity,
-    Window, WindowId,     div, px, relative,
+    AnyElement, App, ClipboardEntry, Context, Div, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, Keystroke, PathPromptOptions, Role, ScrollHandle, SharedString, Subscription, Task,
+    Toggled, WeakEntity, Window, WindowId, div, px, relative,
 };
 use serde_json::Value;
 
@@ -869,7 +869,16 @@ impl QuestionForm {
         }
         let tall = px(384.).min(window.viewport_size().height * 0.4);
         // The rows stick out 6 px on their left, so that their text lines up with the question's.
-        ScrollArea::new(("options", index), gpui_kit::base::ScrollbarAxis::Vertical, pill::ground(cx)).name("Question and its options").track_scroll(&self.scroll).max_h(tall).pl(px(4.)).pr(px(6.)).children(rows).into_any_element()
+        let area = ScrollArea::new(("options", index), gpui_kit::base::ScrollbarAxis::Vertical, pill::ground(cx))
+            .name("Question and its options")
+            .track_scroll(&self.scroll)
+            .max_h(tall)
+            .pl(px(4.))
+            .pr(px(6.))
+            .children(rows);
+        // The options are a group named by their question; the rows themselves stay the area's own, which scrolls to them.
+        let named = if reviewing { Some("Review your answers".into()) } else { question.as_ref().map(|question| SharedString::from(question.text.clone())) };
+        div().id("choices").flex().flex_col().min_h_0().when_some(named, |group, name| group.role(Role::Group).aria_label(name)).child(area).into_any_element()
     }
 
     /// The field for typed text: the answer box, or a line for a value with a format.
@@ -909,7 +918,9 @@ impl QuestionForm {
         };
         let look = look(cx);
         let (front, back, danger) = (look.foreground, look.background, fade(look.danger, 0.9));
-        let small = |id: &'static str, name: &'static str, glyph: &'static str, size: f32| Button::new(id).size_of(Size::Sm).variant(Variant::Ghost).size(px(28.)).p(px(0.)).name(name).tooltip(name).icon(glyph, size).disabled(busy);
+        let small = |id: &'static str, name: &'static str, glyph: &'static str, size: f32| {
+            Button::new(id).size_of(Size::Sm).variant(Variant::Ghost).size(px(28.)).p(px(0.)).name(name).tooltip(name).icon(glyph, size).disabled(busy)
+        };
         let left = div()
             .flex()
             .flex_wrap()
@@ -920,7 +931,11 @@ impl QuestionForm {
                 let name = "Attach files to answer";
                 let button = small("attach", name, "paperclip", 16.).tooltip(if takes_files { name } else { question_files::UNAVAILABLE });
                 row.child(button.data("chooser", "").on_click(cx.listener(move |this, _, _, cx| {
-                    if takes_files { this.pick_files(cx) } else { this.explains = true }
+                    if takes_files {
+                        this.pick_files(cx)
+                    } else {
+                        this.explains = true
+                    }
                     cx.notify();
                 })))
                 .when(self.explains && !takes_files, |row| row.child(text(div(), 400, 12., 16.).max_w(px(256.)).text_color(look.text_secondary).child(question_files::UNAVAILABLE)))
@@ -942,7 +957,16 @@ impl QuestionForm {
             .pt(px(4.))
             .child(left)
             .children(controls.map(|controls| div().id("controls").data("question-controls", "").flex().items_center().gap(px(4.)).child(controls)))
-            .when(index > 0, |row| row.child(Button::new("previous").size_of(Size::Sm).variant(Variant::Secondary).label("Previous").disabled(busy).on_click(cx.listener(move |this, _, window, cx| this.show(index - 1, window, cx)))))
+            .when(index > 0, |row| {
+                row.child(
+                    Button::new("previous")
+                        .size_of(Size::Sm)
+                        .variant(Variant::Secondary)
+                        .label("Previous")
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, window, cx| this.show(index - 1, window, cx))),
+                )
+            })
             .when(self.answerable() && !reviewing, |row| {
                 let shown = if primary.starts_with("Submit answer") { "Submit" } else { primary };
                 let button = Button::new("submit").size_of(Size::Sm).name(primary).child(shown).border_0().rounded_full().bg(front).text_color(back).disabled(busy || blocked || incomplete);
@@ -973,7 +997,9 @@ impl QuestionForm {
                     .state(state)
                     .description(line)
                     .picture(file_card::picture(&file.sized, &file.source, cx))
-                    .when(again, |card| card.action(format!("Upload {name} again"), "Upload again", "refresh-cw", cx.listener(move |this, _: &(), _, cx| this.answers.update(cx, |answers, cx| answers.retry(id, cx)))))
+                    .when(again, |card| {
+                        card.action(format!("Upload {name} again"), "Upload again", "refresh-cw", cx.listener(move |this, _: &(), _, cx| this.answers.update(cx, |answers, cx| answers.retry(id, cx))))
+                    })
                     .action(format!("Remove {name}"), "Remove", "close", cx.listener(move |this, _: &(), _, cx| this.answers.update(cx, |answers, cx| answers.remove(id, cx))))
                     .disabled(self.busy())
                     .into_any_element()
@@ -1054,7 +1080,15 @@ impl Render for QuestionForm {
         }
         if let Some(question) = question.as_ref().filter(|question| !self.draft(question, cx).aside.is_empty()) {
             let (restored, busy, tokens) = (question.clone(), self.busy(), look(cx));
-            let link = div().id("restore").role(Role::Button).aria_label("Use it instead").cursor_pointer().font_weight(gpui_kit::FontWeight::MEDIUM).text_color(tokens.foreground).underline().child("Use it instead");
+            let link = div()
+                .id("restore")
+                .role(Role::Button)
+                .aria_label("Use it instead")
+                .cursor_pointer()
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(tokens.foreground)
+                .underline()
+                .child("Use it instead");
             let row = text(div(), 400, 12., 16.).flex().gap(px(4.)).px(px(12.)).pb(px(4.)).text_color(tokens.text_secondary).child("Your typed text was set aside.");
             answer.push(
                 row.child(link.on_click(cx.listener(move |this, _, window, cx| {
@@ -1091,7 +1125,7 @@ impl Render for QuestionForm {
             let look = look(cx);
             let focused = self.focus.contains_focused(window, cx);
             let border = if focused { fade(look.foreground, 0.25) } else { look.composer_outline };
-            let surface = div().relative().rounded(radius::XL2).border_1().border_color(border).bg(fade(look.surface_raised, look.choice.glass)).px(px(4.)).pt(px(4.)).pb(px(8.));
+            let surface = crate::look::glass(div(), cx).relative().rounded(radius::XL2).border_1().border_color(border).px(px(4.)).pt(px(4.)).pb(px(8.));
             entry = Some(surface.when(focused && look.choice.high_contrast, |surface| surface.child(focus_ring(radius::XL2, 1., 0., cx))).children(answer));
         } else {
             card = card.children(answer);

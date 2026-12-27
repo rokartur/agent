@@ -17,6 +17,7 @@ use gpui_kit::{AnyElement, AnyView, App, Bounds, Context, Div, DragMoveEvent, En
 
 use super::conversation::{Conversation, conversation};
 use super::ground::{Wish, ground};
+use crate::look::elements::{self, Hook};
 use crate::look::{fade, look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::diff::ThreadChanges;
@@ -611,6 +612,7 @@ impl Render for Details {
                 }
             }))
             .child(content);
+        let card = elements::hook(card, Hook::Details, cx);
         let card = context_menu::context_menu(card, move |items, _, cx| choices(&menu, items, cx));
         let top = if inline { 12. } else { 8. };
         div()

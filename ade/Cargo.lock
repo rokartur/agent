@@ -196,7 +196,6 @@ dependencies = [
  "crc32fast",
  "cssparser",
  "dirs 7.0.0",
- "ed25519-compact",
  "embed-resource",
  "flate2",
  "fontdb 0.24.0",
@@ -2242,12 +2241,6 @@ name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
-
-[[package]]
-name = "ed25519-compact"
-version = "2.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9547879431a90e352a35863a54416d92898a787b9af09e6ae2e09a96bd78be80"
 
 [[package]]
 name = "either"

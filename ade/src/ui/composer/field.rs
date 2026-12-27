@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::input::{self, InputEvent, TextDecoration, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, FontFeatures, HighlightStyle, Hsla, Keystroke, MouseButton, Pixels, Role, ScrollDelta,
-    ScrollEvent, SharedString, StrikethroughStyle, Subscription, UnderlineStyle, Window, canvas, div, fill, point, px, size,
+    AnyElement, App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, FontFeatures, HighlightStyle, Hsla, Keystroke, MouseButton, Pixels, Role,
+    ScrollDelta, ScrollEvent, SharedString, StrikethroughStyle, Subscription, UnderlineStyle, Window, canvas, div, fill, point, px, size,
 };
 
 use super::attachments::{Sized, Source};
@@ -31,6 +31,7 @@ use super::pastes::{self, Pastes};
 use super::send::{self, Enter, EnterState};
 use super::vim::{self, Vim};
 use crate::i18n::{tr, tr_with};
+use crate::look::elements::{self, Hook};
 use crate::look::{fade, look, mix_srgb, radius, text};
 use crate::prefs::SendShortcut;
 use crate::ui::keys;
@@ -40,13 +41,19 @@ const MAC: bool = cfg!(target_os = "macos");
 pub const HIGHLIGHT_LIMIT: usize = 20_000;
 /// A chord's second key comes within this time, as in `cli/src/tui/keybindings.rs`.
 const CHORD: Duration = Duration::from_millis(1000);
-/// The text's line, as T3 Code's `leading-relaxed`.
-const LINE: Pixels = px(22.75);
 /// The room around the text.
-const PAD: Pixels = px(4.);
+pub(super) const PAD: Pixels = px(4.);
 /// The field scrolls past this.
 const MOST: Pixels = px(208.);
 const PLACEHOLDER: &str = "Ask Agent…  @ files, / commands, $ skills";
+
+/// How big the text is and how high its line, `leading-relaxed` of the size the settings give the prompt, unless a
+/// theme's CSS says it.
+pub(super) fn letters(cx: &App) -> (Pixels, Pixels) {
+    let (size, own) = (px(look(cx).choice.fixed(look(cx).choice.prompt_size)), elements::words(Hook::ComposerText, cx));
+    let size_now = own.font_size.map_or(size, |size| size.to_pixels(px(16.)));
+    (size_now, own.line_height.map_or(size * 1.625, |line| line.to_pixels(size_now.into(), px(16.))))
+}
 
 /// What the composer knows and the field's keys depend on.
 #[derive(Clone, Default, PartialEq)]
@@ -104,8 +111,6 @@ pub enum FieldEvent {
     Report(SharedString),
 }
 
-/// Whether a menu over the field took the key.
-type MenuKey = Rc<dyn Fn(&Keystroke, &mut Window, &mut App) -> bool>;
 /// Whether pasted text went elsewhere, as a key goes to its own dialog.
 type PasteText = Rc<dyn Fn(&str, &mut Window, &mut App) -> bool>;
 
@@ -121,7 +126,6 @@ pub struct Field {
     recalled: Option<history::Position>,
     /// The thread's sent prompts, read when an arrow asks for them.
     prompts: Option<Rc<dyn Fn(&App) -> Vec<history::Entry>>>,
-    menu: Option<MenuKey>,
     paste: Option<PasteText>,
     language: Entity<LanguagePicker>,
     /// The text the decorations were made for, and whether they were.
@@ -154,8 +158,12 @@ impl Focusable for Field {
 
 impl Field {
     pub fn new(session: &str, draft: &str, window: &mut Window, cx: &mut Context<Field>) -> Field {
-        let draft = SharedString::from(draft.to_string());
-        let state = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 9).placeholder(tr(PLACEHOLDER, cx)).default_value(draft));
+        let state = cx.new(|cx| {
+            let mut state = TextareaState::new(window, cx).auto_grow(1, 9).placeholder(tr(PLACEHOLDER, cx)).default_value(draft.to_string());
+            // Writing goes on where the draft ends.
+            state.set_selected_range(draft.len()..draft.len(), cx);
+            state
+        });
         let heard = cx.subscribe_in(&state, window, |this: &mut Field, _, event, window, cx| {
             if let InputEvent::Change = event {
                 this.changed(window, cx);
@@ -187,7 +195,6 @@ impl Field {
             chord: None,
             recalled: None,
             prompts: None,
-            menu: None,
             paste: None,
             language,
             drawn: None,
@@ -210,9 +217,10 @@ impl Field {
         self.prompts = Some(Rc::new(prompts));
     }
 
-    /// `takes` hears a key before the field while a menu is open over it.
-    pub fn menu(&mut self, takes: impl Fn(&Keystroke, &mut Window, &mut App) -> bool + 'static) {
-        self.menu = Some(Rc::new(takes));
+    /// Whether a menu over the field may have a key before the field: in NORMAL mode the message is not being typed, and
+    /// an input method that composes has every key.
+    pub fn leads_menus(&self, cx: &App) -> bool {
+        !self.around.disabled && !self.state.read(cx).is_composing() && !(self.around.vim && self.vim.normal)
     }
 
     pub fn on_paste(&mut self, takes: impl Fn(&str, &mut Window, &mut App) -> bool + 'static) {
@@ -288,7 +296,8 @@ impl Field {
 
     // --- Keys ------------------------------------------------------------------------------------------------------
 
-    /// What a key does in the field while it has the focus; false leaves it to the engine's own.
+    /// What a key does in the field while it has the focus, once no menu over it took it; false leaves it to the
+    /// engine's own.
     pub fn key(&mut self, stroke: &Keystroke, window: &mut Window, cx: &mut Context<Field>) -> bool {
         // While an input method composes, every key is its own.
         if self.around.disabled || self.state.read(cx).is_composing() {
@@ -316,10 +325,6 @@ impl Field {
             self.vim.pending = None;
         }
         let vim_enter = normal && stroke.key == "enter" && plain;
-        // An open menu has the keys that steer it. In NORMAL mode the message is no longer being typed.
-        if !normal && self.menu.clone().is_some_and(|menu| menu(stroke, window, cx)) {
-            return true;
-        }
         if self.around.vim && !normal && stroke.key == "escape" && plain {
             let step = vim::on_tags(&self.pastes.borrow(), &self.vim, &value, selection.start, vim::normal);
             self.vim = step.vim;
@@ -453,7 +458,11 @@ impl Field {
         }
         if stroke.key == "tab" && !held.alt && !held.platform && !held.control {
             // The engine would indent with it: here it leaves the field.
-            if held.shift { window.focus_prev(cx) } else { window.focus_next(cx) }
+            if held.shift {
+                window.focus_prev(cx)
+            } else {
+                window.focus_next(cx)
+            }
             return true;
         }
 
@@ -508,21 +517,20 @@ impl Field {
     // --- The clipboard ---------------------------------------------------------------------------------------------
 
     /// Whether the paste is not the engine's to write.
-    fn pasted(&mut self, item: &ClipboardItem, window: &mut Window, cx: &mut Context<Field>) -> bool {
+    fn pasted(this: &Entity<Field>, item: &ClipboardItem, window: &mut Window, cx: &mut App) -> bool {
         let files = super::question_form::files_in(item);
         let plain = item.text().unwrap_or_default();
         if !files.is_empty() {
-            cx.emit(FieldEvent::Files(files));
+            this.update(cx, |_, cx| cx.emit(FieldEvent::Files(files)));
             return true;
         }
-        if self.paste.clone().is_some_and(|takes| takes(&plain, window, cx)) {
-            return true;
-        }
-        self.paste_text(&plain, window, cx)
+        // Not from inside the field: what is not a key goes back into it at once.
+        let takes = this.read(cx).paste.clone();
+        takes.is_some_and(|takes| takes(&plain, window, cx)) || this.update(cx, |field, cx| field.paste_text(&plain, window, cx))
     }
 
     /// Writes pasted text by the composer's rules; false for a short one, which is the engine's to write.
-    pub fn paste_text(&mut self, plain: &str, window: &mut Window, cx: &mut Context<Field>) -> bool {
+    fn paste_text(&mut self, plain: &str, window: &mut Window, cx: &mut Context<Field>) -> bool {
         let (value, selection) = self.text(cx);
         let disposition = {
             let pastes = self.pastes.borrow();
@@ -642,25 +650,37 @@ impl Field {
         if delta.y == 0. || event.modifiers.control || event.modifiers.shift {
             return false;
         }
+        let line = letters(cx).1;
         self.state.update(cx, |state, cx| {
             let room = px(state.content_height_f64() as f32) - (state.input_bounds().size.height - PAD * 2.);
             if room <= px(0.) {
                 return false;
             }
             let mut offset = state.scroll_offset();
-            offset.y = (offset.y + LINE * delta.y * lines).clamp(-room, px(0.));
+            offset.y = (offset.y + line * delta.y * lines).clamp(-room, px(0.));
             state.set_scroll_offset(offset, cx);
             true
         })
     }
 }
 
+impl Field {
+    /// Whether the text takes more than one row; None while it is not laid out.
+    pub fn wraps(&self, cx: &App) -> Option<bool> {
+        let state = self.state.read(cx);
+        let end = state.value().len();
+        let (first, last) = (state.range_to_bounds(&(0..0))?, state.range_to_bounds(&(end..end))?);
+        Some(last.top() - first.top() > letters(cx).1 / 2.)
+    }
+}
+
 /// The rows of the screen that `range` stands in, with the place of its part of each: what is laid out and shows.
-fn rows(state: &TextareaState, value: &str, range: &Range<usize>, window: &Window) -> Vec<(Range<usize>, Bounds<Pixels>)> {
+fn rows(state: &TextareaState, value: &str, range: &Range<usize>, line_height: Pixels, window: &Window) -> Vec<(Range<usize>, Bounds<Pixels>)> {
     let place = |at: usize| state.range_to_bounds(&(at..at));
     let mut found = Vec::new();
     let mut start = range.start;
-    for line in value[range.clone()].split('\n') {
+    // The marks are of the last value read: one that has just been emptied no longer has them.
+    for line in value.get(range.clone()).unwrap_or_default().split('\n') {
         let end = start + line.len();
         let mut from = start;
         while from < end {
@@ -671,7 +691,7 @@ fn rows(state: &TextareaState, value: &str, range: &Range<usize>, window: &Windo
             // The character that ends the row stands in it, and the next one below it.
             let to = ends[here.min(ends.len() - 1)];
             let shaped = shape(&value[from..to], window);
-            found.push((from..to, Bounds::new(first.origin, size(shaped.width, first.size.height.max(LINE)))));
+            found.push((from..to, Bounds::new(first.origin, size(shaped.width, first.size.height.max(line_height)))));
             from = to;
         }
         start = end + 1;
@@ -693,6 +713,7 @@ fn even() -> FontFeatures {
 impl Render for Field {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (accent, mono, font, look) = (look(cx).system_accent, look(cx).mono.clone(), look(cx).composer.clone(), look(cx).tokens.clone());
+        let (text_size, line_height) = letters(cx);
         let (value, selection) = self.text(cx);
         let ghost = self.ghost(cx);
         let rich = self.around.rich && limits::units(&value) <= HIGHLIGHT_LIMIT;
@@ -713,10 +734,10 @@ impl Render for Field {
                     let state = state.read(cx);
                     window.with_content_mask(Some(gpui_kit::ContentMask { bounds, ..Default::default() }), |window| {
                         for (range, ground) in &marks.grounds {
-                            for (_, at) in rows(state, &value, range, window) {
+                            for (_, at) in rows(state, &value, range, line_height, window) {
                                 // The browser's ground is as high as the font, in the middle of the line.
-                                let inset = (at.size.height - px(17.)) / 2.;
-                                let at = Bounds::new(at.origin + point(px(0.), inset), size(at.size.width, px(17.)));
+                                let high = text_size * (17. / 14.);
+                                let at = Bounds::new(at.origin + point(px(0.), (at.size.height - high) / 2.), size(at.size.width, high));
                                 window.paint_quad(match ground {
                                     Ground::Code => fill(at, code).corner_radii(gpui_kit::Pixels::from(radius::SM)),
                                     Ground::Mention => fill(at.dilate(px(1.)), mention).corner_radii(px(6.)),
@@ -735,11 +756,11 @@ impl Render for Field {
                     let state = state.clone();
                     window.with_content_mask(Some(gpui_kit::ContentMask { bounds, ..Default::default() }), |window| {
                         for range in &marks.strokes {
-                            for (part, at) in rows(state.read(cx), &value, range, window) {
+                            for (part, at) in rows(state.read(cx), &value, range, line_height, window) {
                                 let line = shape(&value[part], window);
                                 // Half of the stroke's 0.035 em stands outside the letters, on each side.
                                 for by in [-0.24, 0.24] {
-                                    let _ = line.paint(at.origin + point(px(by), px(0.)), LINE, gpui_kit::TextAlign::Left, None, window, cx);
+                                    let _ = line.paint(at.origin + point(px(by), px(0.)), line_height, gpui_kit::TextAlign::Left, None, window, cx);
                                 }
                             }
                         }
@@ -759,7 +780,11 @@ impl Render for Field {
             },
         );
         let field = cx.entity().downgrade();
-        let area = text(input::Textarea::new(&self.state), 400, 14., f32::from(LINE))
+        let own = elements::words(Hook::ComposerText, cx);
+        let area = input::Textarea::new(&self.state)
+            .font_weight(own.font_weight.unwrap_or(gpui_kit::FontWeight::NORMAL))
+            .text_size(text_size)
+            .line_height(line_height)
             .appearance(false)
             .bordered(false)
             .disabled(self.around.disabled)
@@ -767,7 +792,7 @@ impl Render for Field {
             .aria_label("Message")
             .h_auto()
             .p(PAD)
-            .on_paste(move |item, window, cx| field.update(cx, |field, cx| field.pasted(item, window, cx)).unwrap_or(false));
+            .on_paste(move |item, window, cx| field.upgrade().is_some_and(|field| Field::pasted(&field, item, window, cx)));
         let suggestion = ghost.clone().map(|ghost| {
             let words: Vec<SharedString> = ghost.split_inclusive(' ').map(|word| word.to_string().into()).collect();
             let key = text(div(), 500, 11., 18.)
@@ -813,7 +838,8 @@ impl Render for Field {
         // In UTF-16 units, as a page counts them; only the end to end tests ask.
         let units = |at: usize| if window.is_inspected() { value[..at].encode_utf16().count() } else { 0 };
         let editor = div()
-            .data("class", "composer-editor")
+            .data("field", "")
+            .data("slot", "prompt-input-textarea")
             .data("selection", format_args!("{} {}", units(selection.start), units(selection.end)))
             .when(rich, |editor| editor.data("rich", ""))
             .relative()
@@ -822,8 +848,8 @@ impl Render for Field {
             .key_context(context)
             .font(font)
             .when(rich, |editor| editor.font_features(even()))
-            .text_size(px(14.))
-            .line_height(LINE)
+            .text_size(text_size)
+            .line_height(line_height)
             .text_color(look.foreground)
             .capture_action(cx.listener(|this, _: &input::Copy, window, cx| {
                 if this.copy(false, window, cx) {
@@ -855,16 +881,14 @@ impl Render for Field {
             .child(div().w_full().max_h(MOST).overflow_hidden().child(area))
             .child(div().absolute().size_full().when(rich, |strokes| strokes.data("class", "composer-highlight")).child(strokes.size_full()))
             .child(wheel.absolute().size_full())
-            .children(fence.map(|_| {
-                div().absolute().top_0().right_0().rounded(radius::MD).bg(look.surface_raised).shadow(vec![super::outline(look.composer_outline)]).child(self.language.clone())
-            }))
+            .children(fence.map(|_| div().absolute().top_0().right_0().rounded(radius::MD).bg(look.surface_raised).shadow(vec![super::outline(look.composer_outline)]).child(self.language.clone())))
             .children(suggestion);
         let preview = paste.filter(|_| window.viewport_size().height > px(480.)).map(|paste| paste_preview(&paste, cx));
         let mode = self.around.vim.then(|| {
             let mode = if self.vim.normal { "-- NORMAL --" } else { "-- INSERT --" };
             text(div(), 500, 11., 16.).id("vim").font(mono).pt(px(2.)).px(px(4.)).text_color(look.text_muted).role(Role::Status).aria_label(tr("Vim mode", cx)).child(mode)
         });
-        div().flex().flex_col().w_full().min_w_0().children(preview).child(editor).children(mode)
+        div().flex().flex_col().w_full().min_w_0().children(preview).child(elements::hook(editor, Hook::ComposerText, cx)).children(mode)
     }
 }
 

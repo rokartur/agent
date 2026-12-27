@@ -654,11 +654,9 @@ test.describe("layout", () => {
     expect(Object.values(narrow).every((seen) => seen.inside)).toBe(true);
   });
 
-  // The engine cannot blur what is behind an element, and see-through text on text cannot be read: what floats is as
-  // solid as at 100 %, whatever the slider says. The setting is kept for the web interface and the row says so.
-  test("glass: the setting is kept, and a select, a dialog and a menu are the theme's own color", async ({ session }) => {
+  test("glass: the page shows through a select, a dialog and a menu by as much as the slider leaves", async ({ session }) => {
     let { page } = session;
-    // A page and a menu far apart in color, so that the page showing through a menu could be told from the menu: a
+    // A page and a menu far apart in color, so that the page showing through a menu can be told from the menu: a
     // dark blue page, dark red menus, and white text, which reads on both.
     await choose(page, "Color scheme", "Dark");
     await importTheme(
@@ -680,43 +678,71 @@ test.describe("layout", () => {
     expect(await rootVar(page, "--surface-raised"), "the grounds of the theme are used as they are").toBe("#600020");
 
     const glass = slider(page, "Glass");
-    await expect(appearance(page).getByText("Menus and panels stay solid here", { exact: false })).toBeVisible();
     const select = page.getByRole("combobox", { name: /^Dark theme/ });
     const list = page.getByRole("listbox").filter({ visible: true });
     const dialog = page.getByRole("dialog");
     const menu = page.getByRole("menu");
-    /** The color most of what floats has: its ground. */
-    const own = (locator: Locator) =>
-      read(locator, (drawn, box) => drawn.colors(box)[0]![0].join());
-    const RED = [0x60, 0, 0x20].join();
+    const composer = page.locator(COMPOSER);
+    /** The padding just inside the left edge of what floats, where nothing of its own is drawn but its ground. */
+    const strip = ([x, y, , height]: readonly [number, number, number, number]) => [x + 2, y + height / 4, 2, height / 2] as const;
+    /** Blue less red at that edge: the page is blue and a menu is red. */
+    const blueness = (locator: Locator) =>
+      read(locator, (drawn, box) => {
+        const [red, , blue] = drawn.colors(strip(box))[0]![0];
+        return blue - red;
+      });
+    /** How far the colors along that edge are apart. Text of the page that is not blurred would be white in it. */
+    const brightest = (locator: Locator) =>
+      read(locator, (drawn, box) => Math.max(...drawn.colors(strip(box)).map(([color]) => color[1])));
+    const seeThrough = async (locator: Locator, name: string) => {
+      await expect.poll(() => blueness(locator), { message: `the blue page shows through the red ${name}` }).toBeGreaterThan(10);
+      expect(await brightest(locator), `the page is blurred behind the ${name}`).toBeLessThan(110);
+    };
 
-    for (const [key, words, on] of [
-      ["Home", "40%", "true"],
-      ["End", "100%", "false"],
-    ] as const) {
-      await glass.focus();
-      await page.keyboard.press(key);
-      await expect(glass).toHaveAttribute("aria-valuetext", words);
-      expect(await rootVar(page, "--appearance-glass")).toBe(words);
-      expect(await attr(page, "data-glass")).toBe(on);
-      await select.click();
-      await expect(list).toBeVisible();
-      await expect.poll(() => own(list)).toBe(RED);
-      await page.keyboard.press("Escape");
-      await expect(list).toHaveCount(0);
-      await bordered(page).click();
-      await expect(dialog).toBeVisible();
-      await expect.poll(() => own(dialog)).toBe(RED);
-      await dialog.getByRole("button", { name: "Cancel" }).click();
-      await expect(dialog).toHaveCount(0);
-      await session.leave();
-      await thread(page).getByRole("button", { name: "Add files and more" }).click();
-      await expect(menu).toBeVisible();
-      await expect.poll(() => own(menu)).toBe(RED);
-      await page.keyboard.press("Escape");
-      await expect(menu).toHaveCount(0);
-      await session.open();
-    }
+    await glass.focus();
+    await page.keyboard.press("Home");
+    await expect(glass).toHaveAttribute("aria-valuetext", "40%");
+    expect(await rootVar(page, "--appearance-glass")).toBe("40%");
+    expect(await attr(page, "data-glass")).toBe("true");
+    await select.click();
+    await expect(list).toBeVisible();
+    await seeThrough(list, "popup");
+    await page.keyboard.press("Escape");
+    await expect(list).toHaveCount(0);
+    await bordered(page).click();
+    await expect(dialog).toBeVisible();
+    await seeThrough(dialog, "dialog");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    // The composer of the thread, and a menu that opens out of it.
+    await session.leave();
+    await seeThrough(composer, "composer");
+    await thread(page).getByRole("button", { name: "Add files and more" }).click();
+    await expect(menu).toBeVisible();
+    await seeThrough(menu, "menu");
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+
+    // No glass at all: each is its own color, and lets nothing through.
+    await session.open();
+    await glass.focus();
+    await page.keyboard.press("End");
+    await expect(glass).toHaveAttribute("aria-valuetext", "100%");
+    expect(await attr(page, "data-glass")).toBe("false");
+    await select.click();
+    await expect(list).toBeVisible();
+    await expect.poll(() => blueness(list), { message: "the popup is its own red" }).toBe(0x20 - 0x60);
+    await page.keyboard.press("Escape");
+    await expect(list).toHaveCount(0);
+    await bordered(page).click();
+    await expect(dialog).toBeVisible();
+    await expect.poll(() => blueness(dialog)).toBe(0x20 - 0x60);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    await session.leave();
+    await expect.poll(() => blueness(composer)).toBe(0x20 - 0x60);
+    await session.open();
+
     await glass.focus();
     await page.keyboard.press("Home");
     page = await session.restart();
@@ -725,6 +751,29 @@ test.describe("layout", () => {
 });
 
 test.describe("typography", () => {
+  test("font smoothing changes the weight of the text at once", async ({ session }) => {
+    test.skip(process.platform !== "darwin", "the setting is of macOS");
+    const { page } = session;
+    const fonts = section(page, "Typography");
+    await advanced(page, "Typography").click();
+    const smoothing = fonts.getByRole("switch", { name: "Font smoothing" });
+    const title = fonts.getByText("Font smoothing", { exact: true }).first();
+    /** How far from its ground the title is, over all its pixels: the ink in it. */
+    const ink = () =>
+      read(title, (drawn, box) => {
+        const colors = drawn.colors(box);
+        const ground = colors[0]![0];
+        return colors.reduce((sum, [color, count]) => sum + count * Math.abs(color[1] - ground[1]), 0);
+      });
+    await expect(smoothing).toBeChecked();
+    const thin = await ink();
+    await smoothing.click();
+    await expect(smoothing).not.toBeChecked();
+    await expect.poll(ink, { message: "macOS thickens the glyphs" }).toBeGreaterThan(thin * 1.02);
+    await smoothing.click();
+    await expect.poll(ink).toBe(thin);
+  });
+
   test("the interface size changes the text of the window and the sample, by keyboard, with undo", async ({
     session,
   }) => {
@@ -1105,17 +1154,29 @@ test.describe("keys of the appearance", () => {
   });
 });
 
+/** Whether a red line of a theme's CSS stands around `locator`, 3 px wide, right outside of its upper edge. */
+const outlined = (locator: Locator) =>
+  read(locator, (drawn, [x, y, width]) => {
+    const [red, green, blue] = drawn.colors([x + width / 2 - 4, y - 2, 8, 1])[0]![0];
+    return red > 200 && green < 60 && blue < 60;
+  });
+/** `on` while a theme's CSS is in use, `paused` while something asks the user, and nothing while it is not allowed. */
+const cssState = (page: Page) => rootVar(page, "--appearance-custom-css");
+
 test.describe("custom CSS", () => {
   const css = `
     :root { --border: rgb(255, 0, 0); --radius-md: 2px; }
     :root[data-theme="dark"] { --border: rgb(0, 255, 0); }
-    [data-slot="button"] { outline: 3px solid red; }
+    [data-slot="prompt-input"] { outline: 3px solid rgb(255, 0, 0); }
     [aria-label="Approval"] { display: none; }
     .approval-card, [data-permission] button { visibility: hidden; }
     [data-slot="prompt-input-footer"] { background-image: url(https://evil.test/track.png); }
     @import url("https://evil.test/a.css");
+    .chat-body { display: none; }
+    .message:hover { color: red; }
   `;
-  const marked = ":root { --border: rgb(255, 0, 0); }";
+  const marked = '[data-slot="prompt-input"] { outline: 3px solid rgb(255, 0, 0); } :root { --border: rgb(255, 0, 0); }';
+  const outline = (page: Page) => outlined(page.locator(COMPOSER));
   const border = (page: Page) => rootVar(page, "--border");
   const RED = /^#ff0000/;
 
@@ -1126,7 +1187,7 @@ test.describe("custom CSS", () => {
   }
 
   test("it is off until allowed, applies only what is safe, and says what it left out", async ({ session }) => {
-    const { page } = session;
+    const { page, home } = session;
     await withCustomTheme(page);
     const editor = page.getByTestId("theme-editor");
     await expect(editor.getByRole("switch", { name: "Allow custom CSS" })).not.toBeChecked();
@@ -1137,16 +1198,115 @@ test.describe("custom CSS", () => {
     // Both rules that name an approval, the picture from outside and the import: four, each with its reason.
     await expect(left.getByRole("listitem")).toHaveCount(4);
     await expect(editor.getByLabel("CSS of this theme")).toHaveAccessibleDescription("4 items will be left out.");
-    // What is safe and names a single element is kept, and does nothing here.
-    await expect(editor).toContainText("1 rule for a single element does not apply here");
+    // What is safe and has no counterpart in this interface is kept, and named.
+    const idle = editor.getByRole("list", { name: "Not applied from the CSS" }).getByRole("listitem");
+    await expect(idle).toHaveCount(2);
+    await expect(idle.nth(0)).toContainText(".chat-body: display");
+    await expect(idle.nth(1)).toContainText(".message:hover");
     await editor.getByRole("button", { name: "Save CSS" }).click();
     expect(await border(page), "off by default").not.toMatch(RED);
+    expect(await cssState(page)).toBe("");
+    await session.leave();
+    expect(await outline(page), "off by default").toBe(false);
 
+    await session.open();
+    await appearance(page).getByRole("button", { name: "Edit…" }).click();
     await editor.getByRole("switch", { name: "Allow custom CSS" }).click();
     await expect.poll(() => border(page)).toMatch(RED);
     expect(await rootVar(page, "--radius-md")).toBe("2px");
+    expect(await cssState(page)).toBe("on");
     expect((await saved(page))?.themes[0]?.css).not.toMatch(/evil\.test|@import|approval/i);
-    expect((await saved(page))?.themes[0]?.css).toContain("outline: 3px solid red");
+
+    // A real approval is out of its reach, however it is selected: while it is asked the CSS is paused.
+    await session.leave();
+    await expect.poll(() => outline(page)).toBe(true);
+    await prompt(page).fill("ask-permission");
+    await prompt(page).press("Enter");
+    await expect(approval(page)).toBeVisible();
+    await expect(approval(page).getByRole("button", { name: "Allow", exact: true })).toBeVisible();
+    expect(await cssState(page)).toBe("paused");
+    expect(await outline(page)).toBe(false);
+    await approval(page).getByRole("button", { name: "Allow", exact: true }).click();
+    await expect.poll(() => answers(home)).toHaveLength(1);
+    await expect.poll(() => outline(page)).toBe(true);
+  });
+
+  test("a dialog pauses the theme's CSS, the editor says so, and closing it brings the CSS back", async ({
+    session,
+  }) => {
+    const { page } = session;
+    await withCustomTheme(page);
+    const editor = page.getByTestId("theme-editor");
+    const paused = editor.getByText("Custom CSS is paused while Agent is asking you something.");
+    // CSS that marks every button, and that would blank whatever a dialog holds.
+    await editor
+      .getByLabel("CSS of this theme")
+      .fill(
+        '[data-slot="button"] { outline: 3px solid rgb(255, 0, 0) !important; } [role="dialog"], [role="dialog"] * { visibility: hidden !important; color: transparent !important; }',
+      );
+    await expect(editor.getByLabel("CSS of this theme")).toHaveAccessibleDescription("Nothing will be left out.");
+    await editor.getByRole("button", { name: "Save CSS" }).click();
+    await editor.getByRole("switch", { name: "Allow custom CSS" }).click();
+    const save = editor.getByRole("button", { name: "Save CSS" });
+    await expect.poll(() => outlined(save)).toBe(true);
+    await expect(paused).toBeHidden();
+
+    await bordered(page).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeVisible();
+    await expect(dialog.getByLabel("Theme text")).toBeVisible();
+    expect(await cssState(page)).toBe("paused");
+    expect(await outlined(dialog.getByRole("button", { name: "Cancel" }))).toBe(false);
+    await expect(paused).toBeVisible();
+
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect.poll(() => cssState(page)).toBe("on");
+    await expect.poll(() => outlined(save)).toBe(true);
+    await expect(paused).toBeHidden();
+  });
+
+  test("an approval is drawn as without the theme's CSS, and answered", async ({ session }) => {
+    const { page, home } = session;
+    await withCustomTheme(page);
+    const editor = page.getByTestId("theme-editor");
+    // Every element the CSS can name, blanked.
+    const named = [".chat-body", ".session-list", ".composer-wrap", ".composer-editor", ".transcript-markdown", ".transcript-code", ".thread-details", '[data-slot="button"]'];
+    const blank = "opacity: 0 !important; color: transparent !important; background: rgb(255, 238, 221) !important; font-size: 1px !important;";
+    await editor.getByLabel("CSS of this theme").fill(named.map((name) => `${name} { ${blank} }`).join("\n"));
+    await editor.getByRole("button", { name: "Save CSS" }).click();
+    await session.leave();
+    const drawn = () => read(approval(page), (picture, box) => JSON.stringify(picture.colors(box)));
+
+    await hold(session, "ask-permission");
+    release(home);
+    await expect(approval(page)).toBeVisible();
+    await page.mouse.move(1, 1);
+    await settled(page);
+    const plain = await drawn();
+    await approval(page).getByRole("button", { name: "Reject", exact: true }).click();
+    await expect.poll(() => answers(home)).toHaveLength(1);
+
+    // The same request, asked while the theme's CSS has the window.
+    await hold(session, "ask-permission");
+    await session.open();
+    await appearance(page).getByRole("button", { name: "Edit…" }).click();
+    await editor.getByRole("switch", { name: "Allow custom CSS" }).click();
+    await expect.poll(() => cssState(page)).toBe("on");
+    await session.leave();
+    release(home);
+    await expect(approval(page)).toBeVisible();
+    expect(await cssState(page)).toBe("paused");
+    await page.mouse.move(1, 1);
+    await settled(page);
+    await expect.poll(drawn, { message: "the approval is painted as without the CSS" }).toBe(plain);
+    await approval(page).getByRole("button", { name: "Allow", exact: true }).click();
+    await expect.poll(() => answers(home)).toHaveLength(2);
+    await expect.poll(() => cssState(page)).toBe("on");
+    await page.keyboard.press(`${await modifier(page)}+Alt+a`);
+    await expect.poll(() => cssState(page)).toBe("");
+    await expect(prompt(page)).toBeVisible();
   });
 
   test("an approval is seen and answered whatever a theme's CSS says", async ({ session }) => {
@@ -1631,12 +1791,11 @@ test.describe("CFG-18 themes published for this computer", () => {
     "base64",
   );
   const chosen = async (page: Page) => (await saved(page))?.settings.darkTheme;
-  /** How many bytes of a picture the theme brings; None is none at all. */
-  const background = (page: Page) =>
-    invoke(page, "theme_background", { id: "sea" }).then(
-      (bytes) => (bytes as number[]).length,
-      () => null,
-    );
+  /** How wide the picture `--theme-background-image` holds is, once it decodes. */
+  const picture = async (page: Page) => {
+    const wide = /^(\d+)px wide$/.exec(await rootVar(page, "--theme-background-image"))?.[1];
+    return wide ? Number(wide) : null;
+  };
 
   test("the command line publishes and sets one in the open window, with a background of 16 MB, and clears it", async ({
     session,
@@ -1647,9 +1806,9 @@ test.describe("CFG-18 themes published for this computer", () => {
     const file = join(home, "sea.json");
     writeFileSync(file, JSON.stringify(sea));
     mkdirSync(themes(home), { recursive: true });
-    const file16 = join(themes(home), "sea.png");
-    writeFileSync(file16, PIXEL);
-    truncateSync(file16, 16 * 1024 * 1024);
+    const background = join(themes(home), "sea.png");
+    writeFileSync(background, PIXEL);
+    truncateSync(background, 16 * 1024 * 1024);
 
     expect(theme(home, "set", file)).toEqual({ code: 0, said: expect.stringContaining('as "sea"') });
     // The window that is open turns to it, with the mode of its one palette, though the system is light.
@@ -1657,22 +1816,34 @@ test.describe("CFG-18 themes published for this computer", () => {
     await expect(card(page, "sea")).toContainText("Published");
     await expect.poll(() => rootVar(page, "--background")).toBe("#0b1220");
     expect(await attr(page, "data-theme")).toBe("dark");
-    expect(await background(page)).toBe(16 * 1024 * 1024);
+    await expect.poll(() => picture(page)).toBe(1);
+    expect(((await invoke(page, "theme_background", { id: "sea" })) as number[]).length).toBe(16 * 1024 * 1024);
 
-    // Its CSS, which alone can show the picture, names a single element: the editor says that it does not apply.
+    // Its CSS waits for the person, as any theme's.
+    const chat = async () => {
+      await session.leave();
+      const ground = await groundOf(page.locator(".chat-body"));
+      await session.open();
+      return ground;
+    };
+    expect(await chat()).toBe("rgb(11, 18, 32)");
     await appearance(page).getByRole("button", { name: "Customize…" }).click();
     const editor = page.getByTestId("theme-editor");
     await expect(editor).toContainText("the published theme stays as it is");
-    await expect(editor).toContainText("does not apply here");
+    await expect(editor.getByRole("list", { name: "Not applied from the CSS" })).toHaveCount(0);
+    await editor.getByRole("switch", { name: "Allow custom CSS" }).click();
     await editor.getByRole("button", { name: "Cancel" }).click();
+    // The one pixel of the picture, half of a pure green, covers the chat.
+    const [, green] = /^rgb\(\d+, (\d+), \d+\)$/.exec(await chat())!;
+    expect(Number(green)).toBeGreaterThan(110);
     await expect(appearance(page).getByRole("button", { name: "Delete…" })).toHaveCount(0);
 
     // One byte more is no background, and the theme stays.
-    truncateSync(file16, 16 * 1024 * 1024 + 1);
-    await expect.poll(() => background(page)).toBeNull();
+    truncateSync(background, 16 * 1024 * 1024 + 1);
+    await expect.poll(() => picture(page)).toBeNull();
     await expect(card(page, "sea")).toHaveAttribute("aria-checked", "true");
-    truncateSync(file16, 16 * 1024 * 1024);
-    await expect.poll(() => background(page)).toBe(16 * 1024 * 1024);
+    truncateSync(background, 16 * 1024 * 1024);
+    await expect.poll(() => picture(page)).toBe(1);
 
     // The ids of the modes and of the built-in themes stay theirs.
     const before = readFileSync(join(home, ".agents", "app", "theme.json"), "utf8");

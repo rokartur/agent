@@ -11,8 +11,8 @@ pub mod actions;
 pub mod answers;
 pub mod attachments;
 pub mod background;
-pub mod citations;
 pub mod chips;
+pub mod citations;
 mod commands;
 pub mod field;
 pub mod file_card;
@@ -30,8 +30,8 @@ pub mod menu_items;
 pub mod models;
 pub mod parallel;
 pub mod parts;
-pub mod pasted_keys;
 mod pasted_key_dialog;
+pub mod pasted_keys;
 pub mod pastes;
 pub mod pickers;
 pub mod pill;
@@ -71,7 +71,7 @@ fn drawer<E: Styled>(element: E, cx: &App) -> E {
     if !look.choice.high_contrast {
         lines.push(crate::look::shadow(0.05, 1., 2., 0.));
     }
-    element.min_w_0().overflow_hidden().border_0().rounded(px(0.)).rounded_t(radius::XL2).bg(fade(look.surface_raised, look.choice.glass)).shadow(lines)
+    crate::look::glass(element, cx).min_w_0().overflow_hidden().border_0().rounded(px(0.)).rounded_t(radius::XL2).shadow(lines)
 }
 
 /// `0 0 0 1px`: a line around a box that takes no room.

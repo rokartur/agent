@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { paintedTheme } from "./theme";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./gpui/axe";
 import type { Locator, Page } from "@playwright/test";
 import { appendFileSync, mkdirSync, statSync, truncateSync } from "node:fs";
 import { join } from "node:path";

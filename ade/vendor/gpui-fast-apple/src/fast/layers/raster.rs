@@ -129,6 +129,7 @@ fn encode(
             &command_buffer,
             clear_color(layer.background),
             &mut surface_textures,
+            false,
         );
         if let Err(error) = drawn {
             result = Err(error);

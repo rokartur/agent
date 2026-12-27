@@ -57,6 +57,7 @@ mod path_builder;
 mod path_winding;
 mod platform;
 mod platform_scheduler;
+mod render_guard;
 mod scene;
 mod shared_uri;
 mod spring;
@@ -125,6 +126,9 @@ pub use executor::*;
 #[doc(hidden)]
 pub use fast::app_borrow::app_is_borrowed;
 #[doc(hidden)]
+// Agent's addition.
+pub use fast::backdrop::{Backdrop, backdrop_of, backdrop_sprite, blurs_backdrops};
+pub use fast::decoration::{BackgroundPicture, ElementOutline, PictureSize, show_picture};
 pub use fast::beyond_window::{AnchoredPlacement, PlatformPopupHost, PopupFrame};
 pub use fast::composition::{
     ComposedScene, ComposedSceneLayer, CompositionSurfaceId, CompositionSurfaceKind,
@@ -157,6 +161,7 @@ pub(crate) use path_winding::*;
 pub use platform::*;
 pub use profiler::*;
 pub use refineable::*;
+pub use render_guard::panics_are_caught;
 pub use scene::*;
 pub use shared_uri::*;
 pub use spring::*;

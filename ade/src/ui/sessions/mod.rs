@@ -563,7 +563,7 @@ impl Sessions {
         let open = base::Button::new("open")
             .when(active, |open| open.track_focus(&self.row_focus))
             .tab_stop(active)
-            .accessibility_label(format!("{} {}", title(row), state.join(" · ")))
+            .accessibility_label(format!("{} {} {place}", title(row), state.join(" · ")))
             .aria_selected(active)
             .disabled(busy)
             .relative()

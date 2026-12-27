@@ -83,11 +83,18 @@ impl Table {
 
     fn within(text: String, delimiter: u8, max_rows: usize, max_columns: usize) -> Table {
         let mut starts = vec![0];
-        let found = scan(&text, delimiter, max_rows, max_columns, |_, _| {}, |next, count| {
-            if count % PAGE == 0 {
-                starts.push(next);
-            }
-        });
+        let found = scan(
+            &text,
+            delimiter,
+            max_rows,
+            max_columns,
+            |_, _| {},
+            |next, count| {
+                if count % PAGE == 0 {
+                    starts.push(next);
+                }
+            },
+        );
         Table { text, delimiter, starts, count: found.count, columns: found.columns, truncated: found.truncated, end: found.end, max_columns }
     }
 

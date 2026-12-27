@@ -85,9 +85,8 @@ impl Microphones {
         (self.recording, self.text) = (None, SharedString::default());
         let me = cx.weak_entity();
         let handle = window.window_handle();
-        let set = |me: WeakEntity<Microphones>, change: fn(&mut Microphones, String, &mut Context<Microphones>)| {
-            move |text: String, cx: &mut App| drop(me.update(cx, |this, cx| change(this, text, cx)))
-        };
+        let set =
+            |me: WeakEntity<Microphones>, change: fn(&mut Microphones, String, &mut Context<Microphones>)| move |text: String, cx: &mut App| drop(me.update(cx, |this, cx| change(this, text, cx)));
         let sink = Sink {
             text: Rc::new(set(me.clone(), |this, text, cx| {
                 this.text = text.into();
@@ -192,9 +191,7 @@ impl Render for Microphones {
                 .child(ghost("cancel", "Cancel", cx).on_click(act(|voice, cx| voice.cancel(cx))))
         } else {
             test.child(
-                button("microphone", tr("Test microphone", cx))
-                    .disabled(busy || self.blocked.is_some())
-                    .on_click(cx.listener(|this, _, window, cx| this.begin(DictationMode::Audio, window, cx))),
+                button("microphone", tr("Test microphone", cx)).disabled(busy || self.blocked.is_some()).on_click(cx.listener(|this, _, window, cx| this.begin(DictationMode::Audio, window, cx))),
             )
             .child(
                 button("transcription", tr("Test transcription", cx))
@@ -207,14 +204,7 @@ impl Render for Microphones {
             .child(heading(tr("Microphone priority", cx)))
             .child(small(tr("Local models and audio recordings use the first connected microphone, then the system default. Apple Speech uses the system default.", cx), cx))
             .child(
-                div()
-                    .id("order")
-                    .role(Role::List)
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .children(rows)
-                    .child(line(tr("System default", cx)).id("system default").role(Role::ListItem).text_color(secondary)),
+                div().id("order").role(Role::List).flex().flex_col().gap(px(4.)).children(rows).child(line(tr("System default", cx)).id("system default").role(Role::ListItem).text_color(secondary)),
             )
             .child(
                 div()
@@ -330,9 +320,12 @@ impl Render for Recording {
         let playing = self.plays.is_some();
         let (foreground, secondary) = (look(cx).foreground, look(cx).text_secondary);
         let part = if whole > 0. { (at / whole) as f32 } else { 0. };
-        let toggle = Button::new("toggle").size_of(Size::Sm).variant(Variant::Ghost)
+        let toggle = Button::new("toggle")
+            .size_of(Size::Sm)
+            .variant(Variant::Ghost)
             .px(px(6.))
-            .icon(if playing { "pause" } else { "play" }, 16.).name(format!("{} {name}", if playing { "Pause" } else { "Play" }));
+            .icon(if playing { "pause" } else { "play" }, 16.)
+            .name(format!("{} {name}", if playing { "Pause" } else { "Play" }));
         let (measured, track) = (self.track.clone(), self.track.clone());
         let slider = div()
             .id("position")
@@ -367,8 +360,10 @@ impl Render for Recording {
         if self.sound.is_none() {
             return player.child(div().id("error").role(Role::Alert).child("This audio could not be played."));
         }
-        player.child(toggle.on_click(cx.listener(|this, _, _, cx| this.toggle(cx)))).child(slider).child(
-            div().flex_none().text_color(secondary).font_features(tabular()).child(format!("{} / {}", clock(at), clock(whole))),
-        )
+        player.child(toggle.on_click(cx.listener(|this, _, _, cx| this.toggle(cx)))).child(slider).child(div().flex_none().text_color(secondary).font_features(tabular()).child(format!(
+            "{} / {}",
+            clock(at),
+            clock(whole)
+        )))
     }
 }

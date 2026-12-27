@@ -321,6 +321,7 @@ fn locked<T>(path: &Path, change: impl FnOnce() -> Result<T, Error>) -> Result<T
 }
 
 fn private_file() -> std::fs::OpenOptions {
+    #[cfg_attr(windows, allow(unused_mut))]
     let mut options = std::fs::OpenOptions::new();
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
