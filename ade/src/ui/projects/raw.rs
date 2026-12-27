@@ -96,7 +96,7 @@ pub fn select(
 ) -> impl IntoElement {
     let (id, name, value, change) = (id.into(), name.into(), SharedString::from(value.to_string()), Rc::new(change));
     let shown = options.iter().find(|(option, _)| *option == value).map(|(_, label)| label.clone()).unwrap_or_default();
-    let button = part(&id, "button");
+    let (button, now) = (part(&id, "button"), value.clone());
     Menu::new(id)
         .disabled(disabled)
         .trigger(move |trigger| {
@@ -107,7 +107,7 @@ pub fn select(
                 .disabled(disabled)
                 .accessibility_label(name)
                 .aria_value(shown.clone())
-                .data("value", &value)
+                .data("value", now)
                 .flex()
                 .items_center()
                 .gap(px(2.))
