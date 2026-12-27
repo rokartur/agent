@@ -303,6 +303,7 @@ async function launchNative(
     },
   );
   const page = new NativePage(app) as unknown as Page;
+  natives.set(port, page as unknown as NativePage);
   return {
     page,
     browser: { close: async () => app.close() } as unknown as Awaited<ReturnType<typeof connectApp>>["browser"],
@@ -536,6 +537,9 @@ function crc32(bytes: Buffer) {
 
 export { pageTargets };
 
+/** The native apps the tests started, by port. */
+const natives = new Map<number, NativePage>();
+
 /** CEF lists a new target before it navigates from about:blank. Wait for the requested tab and window count together. */
 export async function poppedTab(
   port: number,
@@ -543,6 +547,17 @@ export async function poppedTab(
   count: number,
 ) {
   let id = "";
+  const native = natives.get(port);
+  if (native) {
+    await expect
+      .poll(async () => {
+        const windows = await native.windows();
+        id = windows.find(({ label }) => label !== "main")?.label ?? "";
+        return { count: windows.length, ready: !!id };
+      })
+      .toEqual({ count, ready: true });
+    return id;
+  }
   await expect
     .poll(async () => {
       const pages = await pageTargets(port);
@@ -560,6 +575,12 @@ export async function poppedTab(
 
 /** Playwright sees only the CEF windows that existed at connection time. Attach a second observer to the popup. */
 export async function withPopup(port: number, id: string, run: (page: Page) => Promise<void>, close = true) {
+  const native = natives.get(port);
+  if (native) {
+    await run(new NativePage(native.app, id) as unknown as Page);
+    if (close) await closeTarget(port, id);
+    return;
+  }
   const second = await chromium.connectOverCDP(ownedBrowser(port).endpoint);
   try {
     // The observer hears of a window's address after the browser does.
@@ -581,6 +602,8 @@ export async function withPopup(port: number, id: string, run: (page: Page) => P
 
 /** Closes a window the way its close button does. */
 export async function closeTarget(port: number, id: string) {
+  const native = natives.get(port);
+  if (native) return void (await native.app.request("close", { window: id }));
   await ownedBrowser(port).session.send("Target.closeTarget", { targetId: id });
 }
 

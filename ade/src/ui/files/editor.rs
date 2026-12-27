@@ -665,7 +665,7 @@ impl FileEditor {
         cx.notify();
     }
 
-    fn go_to_line(&mut self, window: &mut Window, cx: &mut Context<FileEditor>) {
+    fn go_to_line(&mut self, window: &mut Window) {
         let (Some(open), Some(row)) = (&self.open, self.file.line) else { return };
         let Some(focus) = self.reveal.take() else { return };
         let (editor, column) = (open.editor.clone(), self.file.column.unwrap_or(1));
@@ -763,7 +763,7 @@ impl FileEditor {
 
 impl Render for FileEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<FileEditor>) -> impl IntoElement {
-        self.go_to_line(window, cx);
+        self.go_to_line(window);
         self.attribute(cx);
         let conflict = (self.status == Status::Conflict).then(|| self.conflict(cx));
         let ready = self.open.is_some();
@@ -794,6 +794,7 @@ impl Render for FileEditor {
                 .text_size(px(size))
                 .line_height(px(size + 7.))
                 .gutter_style(gutter)
+                .role(Role::MultilineTextInput)
                 .aria_label(self.file.path.clone())
         });
         let attribution = self.attribution.clone().map(|own| {
@@ -818,7 +819,10 @@ impl Render for FileEditor {
             review::bar(&self.session, &self.file.path, "Comment on selected lines", Some(state.into_any_element()), selection, cx)
         });
         div()
-            .id("file-editor")
+            .id("editor")
+            .data("testid", "file")
+            .data("line", self.line)
+            .data("wrap", self.wrap)
             .key_context("Editor")
             .track_focus(&self.focus)
             .flex()

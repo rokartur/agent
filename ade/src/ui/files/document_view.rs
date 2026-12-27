@@ -431,7 +431,7 @@ impl DocumentView {
                     .id(("text", index))
                     .relative()
                     .when(heading.is_some(), |line| line.role(Role::Heading).aria_label(whole.clone()).font_weight(FontWeight(650.)).text_size(px(own)).line_height(px(own * 1.28)))
-                    .when(spoken, |line| line.bg(lit).child(div().id("narrating").absolute().inset_0()).child(in_view(&pages.scroll)))
+                    .when(spoken, |line| line.bg(lit).data("narrating", true).child(in_view(&pages.scroll)))
                     .child(words(whole, "\n\n").styled(|text| text.with_highlights(marks)))
                     .into_any_element()
             }

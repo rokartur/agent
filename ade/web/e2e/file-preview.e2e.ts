@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, seedIndex, test } from "./app";
+import { EDITOR } from "./editor";
 
 /** A stand-in for each of `names` that appends its name and arguments, one launch per line, to `launches.log`. */
 function fakeEditors(home: string, names: string[]) {
@@ -87,7 +88,7 @@ test("The files tab previews large logs and tables virtually, renders Markdown a
   await tableFind.press("Escape");
   await expect(grid).toBeFocused();
   await files.getByRole("button", { name: "Show source" }).click();
-  await expect(files.locator(".cm-content")).toContainText('id,name,"note, quoted"');
+  await expect(files.locator(EDITOR)).toContainText('id,name,"note, quoted"');
   await files.getByRole("button", { name: "Back to the files" }).click();
 
   await files.getByRole("treeitem", { name: /README\.md/ }).click();

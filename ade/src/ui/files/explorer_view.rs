@@ -577,8 +577,8 @@ fn dressed(
     let (clicked, this) = (node.id.clone(), explorer.clone());
     let drag = FileDrag { path: node.id.clone(), tree: tree.clone() };
     let label = node.label.clone();
-    row.when(drop, |row| {
-        row.bg(mix(colors.accent, 0.12, colors.background)).child(div().id("drop-target").absolute().inset_0().rounded(radius::MD).border_2().border_color(colors.accent))
+    row.data("item-path", &node.id).when(drop, |row| {
+        row.bg(mix(colors.accent, 0.12, colors.background)).data("drop-target", true).child(div().absolute().inset_0().rounded(radius::MD).border_2().border_color(colors.accent))
     })
     .on_prepaint(move |bounds, _, _| {
         places.borrow_mut().rows.insert(id.clone(), bounds);
@@ -657,6 +657,8 @@ impl Render for Explorer {
         let (over, settled) = (self.over.clone(), cx.weak_entity());
         div()
             .id("explorer")
+            .data("file-explorer", "")
+            .when(root, |pane| pane.data("drop-target", true))
             .role(Role::Complementary)
             .aria_label(tr("File explorer", cx))
             .relative()

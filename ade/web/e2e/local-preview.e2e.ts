@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, seedIndex, test, type Launch } from "./app";
+import { EDITOR } from "./editor";
 import { silentWave } from "./document-fixture";
 import { paintedTheme } from "./theme";
 
@@ -176,7 +177,7 @@ test("empty folders remain visible, and shift ranges drag all selected files in 
   await item("docs").click();
   await expect(item("empty")).toBeVisible();
   await item("empty").click();
-  await expect(files.locator(".cm-content")).toHaveCount(0);
+  await expect(files.locator(EDITOR)).toHaveCount(0);
   await item("sample1.txt").click({ modifiers: ["ControlOrMeta"] });
   await item("sample10.txt").click({ modifiers: ["Shift"] });
   await expect(files.getByRole("treeitem", { selected: true })).toHaveCount(3);
@@ -209,7 +210,7 @@ test("Mermaid can switch between source and diagram, expand and recover after an
   await app.page.keyboard.press("Escape");
   await expect(detail).toHaveCount(0);
   await files.getByRole("button", { name: "Show Mermaid source" }).click();
-  await expect(files.locator(".cm-content")).toContainText("A[Inbox]");
+  await expect(files.locator(EDITOR)).toContainText("A[Inbox]");
   await files.getByRole("button", { name: "Show rendered diagram" }).click();
   await expect(diagram).toBeVisible();
   writeFileSync(join(cwd, "paths.mmd"), "%%{init: {}}%%\n" + graph);
@@ -505,12 +506,12 @@ test("file search, refresh, folder controls and the resizable explorer work with
   await item("notes.md").click();
   const splitter = files.getByRole("separator", { name: "Resize file explorer" });
   await expect(splitter).toBeVisible();
-  const editor = files.locator(".cm-content");
+  const editor = files.locator(EDITOR);
   await expect(editor).toContainText("# Notes");
   const original = await editor.elementHandle();
-  await expect(editor).toHaveClass(/cm-lineWrapping/);
+  await expect(files.getByTestId("file")).toHaveAttribute("data-wrap", "true");
   await files.getByRole("button", { name: "Disable word wrap" }).click();
-  await expect(editor).not.toHaveClass(/cm-lineWrapping/);
+  await expect(files.getByTestId("file")).toHaveAttribute("data-wrap", "false");
   await item("notes.md").click({ button: "right" });
   for (const name of ["Open in new tab", "Open preview", "Copy path", "Copy mention", "Add to chat"])
     await expect(app.page.getByRole("menuitem", { name, exact: true })).toBeVisible();
@@ -528,9 +529,9 @@ test("file search, refresh, folder controls and the resizable explorer work with
   await back();
   await item("notes.md").click();
   await expect(files.getByRole("button", { name: "Show file explorer" })).toBeVisible();
-  await expect(editor).not.toHaveClass(/cm-lineWrapping/);
+  await expect(files.getByTestId("file")).toHaveAttribute("data-wrap", "false");
   await files.getByRole("button", { name: "Enable word wrap" }).click();
-  await expect(editor).toHaveClass(/cm-lineWrapping/);
+  await expect(files.getByTestId("file")).toHaveAttribute("data-wrap", "true");
   await files.getByRole("button", { name: "Show file explorer" }).click();
   await expect(splitter).toBeVisible();
   expect(await app.quit()).toBe(0);
@@ -559,7 +560,7 @@ test("the tree shows Git status and breadcrumbs, Markdown search and source, and
   await expect(files).toContainText("2 of 2");
   await field.press("Escape");
   await files.getByRole("button", { name: "Show markdown source" }).click();
-  const source = files.locator(".cm-content");
+  const source = files.locator(EDITOR);
   await expect(source).toContainText("Another **needle**.");
   await source.press("ControlOrMeta+f");
   const search = files.locator('.cm-search input[name="search"]');

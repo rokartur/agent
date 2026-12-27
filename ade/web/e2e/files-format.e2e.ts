@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, invoke, newHome, readShared, seedIndex, test } from "./app";
+import { EDITOR } from "./editor";
 
 test("FILE-04: Mod+S runs the project's approved format command and loads its result, never blocking the save", async ({
   launch,
@@ -20,7 +21,7 @@ test("FILE-04: Mod+S runs the project's approved format command and loads its re
   await app.page.locator('[data-tab="files"]').click();
   const files = app.page.getByTestId("files");
   await files.getByRole("treeitem", { name: /a\.txt/ }).click();
-  const editor = files.locator(".cm-content");
+  const editor = files.locator(EDITOR);
   await expect(editor).toHaveText("hello");
   await editor.click();
   await app.page.keyboard.press("ControlOrMeta+End");

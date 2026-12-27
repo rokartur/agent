@@ -280,6 +280,7 @@ impl TextView {
                     .child((row + 1).to_string());
                 div()
                     .id(("row", row))
+                    .data("row", row)
                     .relative()
                     .size_full()
                     .whitespace_nowrap()
@@ -412,7 +413,7 @@ impl TextView {
                             .py(px(6.))
                             .truncate()
                             .font_features(tabular())
-                            .when_some(lit, |cell, color| cell.bg(color))
+                            .when_some(lit, |cell, color| cell.bg(color).data("match", if color == current { "active" } else { "match" }))
                             .child(words(value.replace('\n', " "), if column == first { "" } else { "\t" }));
                         if tip.is_empty() { cell.into_any_element() } else { crate::ui::kit::tooltip::tip(cell, tip).into_any_element() }
                     })

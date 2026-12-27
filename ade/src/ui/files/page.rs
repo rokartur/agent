@@ -455,7 +455,7 @@ impl Render for Document {
             Load::Ready(view) => div().size_full().child(view.clone()).into_any_element(),
         };
         let ready = matches!(self.view, Load::Ready(_));
-        div().id("document").size_full().when(!ready, |frame| frame.track_focus(&self.focus)).child(content)
+        div().id("document").data("testid", "document").size_full().when(!ready, |frame| frame.track_focus(&self.focus)).child(content)
     }
 }
 

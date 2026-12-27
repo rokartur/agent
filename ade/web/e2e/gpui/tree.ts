@@ -66,6 +66,8 @@ export class Node {
   /** The texts in it, joined as the page's `textContent` was, and with spaces between separate ones. */
   get texts(): string[] {
     if (this.raw.text !== undefined) return [this.raw.text];
+    // An editor draws its lines itself: its text is its value, as the page's was its content.
+    if (this.raw.role === "MultilineTextInput") return [this.raw.value ?? ""];
     return this.children.flatMap((child) => child.texts);
   }
 
@@ -131,18 +133,28 @@ export class Node {
     return this.raw.toggled ?? (this.raw.selected === undefined ? undefined : String(this.raw.selected));
   }
 
+  /** What a field holds: the value of a choice, which is not what it shows, or its text. */
+  get value(): string {
+    return this.raw.data?.value ?? this.raw.value ?? "";
+  }
+
   /** The attributes the page's elements had for what the accessibility node says. */
   attribute(name: string): string | null {
     const { raw } = this;
     const text = (value: unknown) => (value === undefined ? null : String(value));
     const given = raw.data?.[name.replace(/^data-/, "")];
     if (given !== undefined) return given;
+    if (name === "data-theme" && !this.parent) return this.shown.theme ?? null;
     switch (name) {
       case "id":
       case "data-testid":
         return text(raw.id);
       case "role":
         return this.role || null;
+      case "aria-multiline":
+        return raw.role === "MultilineTextInput" ? "true" : null;
+      case "contenteditable":
+        return this.role === "textbox" && !raw.readonly ? "true" : null;
       case "aria-label":
       case "title":
         return text(raw.label);
@@ -225,14 +237,15 @@ export function read(shown: Shown): Node {
 type Simple = (node: Node) => boolean;
 type Step = { combinator: " " | ">" | "+" | "~"; test: Simple };
 
+// No role is only theirs: the app names them, `.data("tag", "summary")`, as it can any other element.
+const NAMED = ["summary", "details", "dl", "dt", "dd"];
+
 const TAGS: Record<string, string[]> = {
   a: ["link"],
   article: ["article"],
   aside: ["complementary"],
   button: ["button", "switch", "checkbox", "radio", "tab", "menuitem", "combobox", "option"],
-  dd: ["definition"],
   dialog: ["dialog", "alertdialog"],
-  dt: ["term"],
   figure: ["figure"],
   footer: ["contentinfo"],
   form: ["form"],
@@ -247,7 +260,6 @@ const TAGS: Record<string, string[]> = {
   output: ["status"],
   section: ["region"],
   select: ["combobox"],
-  summary: [],
   table: ["table"],
   td: ["cell"],
   textarea: ["textbox"],
@@ -283,9 +295,9 @@ function compound(text: string): Simple {
       )
         continue;
       else {
-        const roles = TAGS[tag];
+        const roles = TAGS[tag] ?? (NAMED.includes(tag) ? [] : null);
         if (!roles) throw new Unsupported(`the app has no <${tag}> (${text})`);
-        tests.push((node) => roles.includes(node.role) || node.raw.data?.tag === tag);
+        tests.push((node) => (node.raw.data?.tag ? node.raw.data.tag === tag : roles.includes(node.role)));
       }
     } else if ((found = take(/^[.#]((?:\\.|[\w-])+)/))) {
       const hash = found[0][0] === "#";
@@ -379,6 +391,7 @@ function steps(selector: string): Step[] {
 
 export function select(scope: Node, selector: string): Node[] {
   const text = selector.startsWith("css=") ? selector.slice(4) : selector;
+  if (text === "html" || text === "body") return [scope];
   if (text === "..") return scope.parent ? [scope.parent] : [];
   if (/^(xpath=|\/\/|\.\.)/.test(text)) throw new Unsupported(`the app has no XPath (${selector})`);
   const all = [...scope.within()];
