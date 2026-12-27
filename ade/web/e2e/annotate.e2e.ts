@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
 import { expect, newHome, seedIndex, test } from "./app";
 import { addMenu, attached, png, pngSize, storedBlobs } from "./media-fixtures";
-import { painted, PNG } from "./native";
+import { LOOKING, painted, PNG } from "./native";
 
 const session = (home: string) => ({
   id: "annotate",
@@ -154,42 +154,42 @@ test("a picture of the draft is drawn on by pointer and keys, and Done attaches 
   // Drag in reverse. The eraser must hit the outline, not the transparent interior.
   await page.keyboard.press("r");
   await drag(page, picture, [0.8, 0.8], [0.2, 0.2]);
-  await expect.poll(() => inkAt(picture, [0.5, 0.2])).toEqual(RED);
+  await expect.poll(() => inkAt(picture, [0.5, 0.2]), LOOKING).toEqual(RED);
   expect(await inkAt(picture, [0.5, 0.5])).toEqual(NOTHING);
   await page.keyboard.press("e");
   await click(page, picture, [0.5, 0.5]);
   expect(await inkAt(picture, [0.5, 0.2])).toEqual(RED);
   await click(page, picture, [0.5, 0.2]);
-  await expect.poll(() => inkBetween(picture, 0, 1)).toBe(0);
+  await expect.poll(() => inkBetween(picture, 0, 1), LOOKING).toBe(0);
   await page.keyboard.press("ControlOrMeta+z");
-  await expect.poll(() => inkAt(picture, [0.5, 0.2])).toEqual(RED);
+  await expect.poll(() => inkAt(picture, [0.5, 0.2]), LOOKING).toEqual(RED);
   await page.keyboard.press("ControlOrMeta+z");
   await page.keyboard.press("d");
 
   // A stroke lands under the pointer, and the undo of the keyboard takes it away again.
   await drag(page, picture, [0.2, 0.5], [0.8, 0.5]);
-  await expect.poll(() => inkAt(picture, [0.5, 0.5])).toEqual(RED);
+  await expect.poll(() => inkAt(picture, [0.5, 0.5]), LOOKING).toEqual(RED);
   expect(await inkAt(picture, [0.5, 0.25])).toEqual(NOTHING);
   await expect(undo).toBeEnabled();
   await page.keyboard.press("ControlOrMeta+z");
-  await expect.poll(() => inkBetween(picture, 0, 1)).toBe(0);
+  await expect.poll(() => inkBetween(picture, 0, 1), LOOKING).toBe(0);
   await expect(undo).toBeDisabled();
   await drag(page, picture, [0.2, 0.5], [0.8, 0.5]);
-  await expect.poll(() => inkAt(picture, [0.5, 0.5])).toEqual(RED);
+  await expect.poll(() => inkAt(picture, [0.5, 0.5]), LOOKING).toEqual(RED);
 
   // The keys still choose a tool after a press on the picture, which cannot hold the focus itself.
   await page.keyboard.press("a");
   await expect(tool("Arrow")).toHaveAttribute("aria-pressed", "true");
   await drag(page, picture, [0.2, 0.25], [0.8, 0.25]);
-  await expect.poll(() => inkAt(picture, [0.4, 0.25])).toEqual(RED);
+  await expect.poll(() => inkAt(picture, [0.4, 0.25]), LOOKING).toEqual(RED);
 
   // The eraser removes the one shape it touches, and the Undo button brings it back.
   await page.keyboard.press("e");
   await click(page, picture, [0.4, 0.25]);
-  await expect.poll(() => inkAt(picture, [0.4, 0.25])).toEqual(NOTHING);
+  await expect.poll(() => inkAt(picture, [0.4, 0.25]), LOOKING).toEqual(NOTHING);
   expect(await inkAt(picture, [0.5, 0.5])).toEqual(RED);
   await undo.click();
-  await expect.poll(() => inkAt(picture, [0.4, 0.25])).toEqual(RED);
+  await expect.poll(() => inkAt(picture, [0.4, 0.25]), LOOKING).toEqual(RED);
 
   // Another colour is for what is drawn next; what is there keeps its own.
   await colour("Green").click();
@@ -197,7 +197,7 @@ test("a picture of the draft is drawn on by pointer and keys, and Done attaches 
   await expect(colour("Red")).toHaveAttribute("aria-pressed", "false");
   await tool("Draw").click();
   await drag(page, picture, [0.2, 0.85], [0.8, 0.85]);
-  await expect.poll(() => inkAt(picture, [0.5, 0.85])).toEqual(GREEN);
+  await expect.poll(() => inkAt(picture, [0.5, 0.85]), LOOKING).toEqual(GREEN);
   expect(await inkAt(picture, [0.5, 0.5])).toEqual(RED);
 
   // A label is typed where the picture was pressed. Its letters are text and choose no tool, and Escape drops the
@@ -221,7 +221,7 @@ test("a picture of the draft is drawn on by pointer and keys, and Done attaches 
   await page.keyboard.type("date");
   await page.keyboard.press("Enter");
   await expect(label).toHaveCount(0);
-  await expect.poll(() => inkBetween(picture, 0.58, 0.8)).toBeGreaterThan(0);
+  await expect.poll(() => inkBetween(picture, 0.58, 0.8), LOOKING).toBeGreaterThan(0);
   await expect(dialog).toBeVisible();
   await expect(dialog).toBeFocused();
   await page.keyboard.press("Enter");
@@ -302,7 +302,7 @@ test("the picture to draw on is chosen among several, and leaving without a mark
   await open("second.png");
   await expect(pictureOf("second.png")).toHaveAttribute("data-width", "80");
   await drag(page, pictureOf("second.png"), [0.2, 0.5], [0.8, 0.5]);
-  await expect.poll(() => inkAt(pictureOf("second.png"), [0.5, 0.5])).toEqual(RED);
+  await expect.poll(() => inkAt(pictureOf("second.png"), [0.5, 0.5]), LOOKING).toEqual(RED);
   await drawing("second.png").getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(drawing("second.png")).toHaveCount(0);
   await untouched();
@@ -311,7 +311,7 @@ test("the picture to draw on is chosen among several, and leaving without a mark
   await open("first.png");
   await expect(pictureOf("first.png")).toHaveAttribute("data-width", "64");
   await drag(page, pictureOf("first.png"), [0.2, 0.5], [0.8, 0.5]);
-  await expect.poll(() => inkAt(pictureOf("first.png"), [0.5, 0.5])).toEqual(RED);
+  await expect.poll(() => inkAt(pictureOf("first.png"), [0.5, 0.5]), LOOKING).toEqual(RED);
   await page.keyboard.press("Escape");
   await expect(drawing("first.png")).toHaveCount(0);
   await untouched();

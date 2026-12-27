@@ -107,13 +107,19 @@ impl CommentVoice {
     }
 
     fn watch_release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A busy app looks late: a short press must not count as held for that.
+        let mut last = cx.background_executor().now();
         self._held = cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(HELD).await;
                 let down = this.update_in(cx, |this, window, cx| {
                     let (away, now) = (!window.is_window_active(), window.modifiers());
-                    this.voice.update(cx, |voice, cx| voice.released(if away { Release::Away } else { Release::Modifiers(now) }, cx));
-                    !away && now.modified()
+                    let down = !away && now.modified();
+                    if down {
+                        last = cx.background_executor().now();
+                    }
+                    this.voice.update(cx, |voice, cx| voice.released_at(if away { Release::Away } else { Release::Modifiers(now) }, last, cx));
+                    down
                 });
                 if !down.unwrap_or(false) {
                     return;
