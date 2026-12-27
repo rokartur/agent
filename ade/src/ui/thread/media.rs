@@ -726,7 +726,7 @@ impl Render for Lightbox {
                     let at = matches!(event, ClickEvent::Mouse(_)).then(|| event.position());
                     this.zoom_to(if this.zoom > 1. { 1. } else { 2. }, at, cx);
                 }))
-                .child(img(self.image.clone()).w(shown.width).h(shown.height).flex_none())
+                .child(div().id("shown").role(Role::Image).when_some(natural, |frame, natural| frame.data("natural-width", f32::from(natural.width))).flex_none().child(img(self.image.clone()).w(shown.width).h(shown.height).flex_none()))
         });
         let notice = self.notice.as_ref().map(|(words, _)| text(div(), 400, 12., 16.).id("notice").role(Role::Status).text_color(secondary).child(words.clone()));
         div().flex().flex_col().size_full().items_center().justify_center().gap(px(8.)).child(self.draw_bar(cx)).children(notice).children(frame)
