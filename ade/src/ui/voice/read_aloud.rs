@@ -19,7 +19,7 @@ use crate::i18n::tr;
 use crate::look::{look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::spinner;
-use crate::ui::kit::select::{Choice, Select};
+use crate::ui::kit::select::{self, Select};
 use crate::ui::kit::tooltip::tip;
 use crate::ui::nav::{self, Go, Page};
 
@@ -972,7 +972,7 @@ pub fn bar(window: &Window, cx: &mut App) -> Option<gpui_kit::AnyElement> {
         let speeds = {
             let reader = reader.clone();
             Select::new("speed", "Read-aloud speed", rate.to_string())
-                .options(SPEEDS.map(|speed| Choice::new(speed.to_string(), format!("{speed}×"))))
+                .options(SPEEDS.map(|speed| select::Choice::new(speed.to_string(), format!("{speed}×"))))
                 .on_change(move |speed, _, cx| {
                     if let Ok(speed) = speed.parse() {
                         reader.update(cx, |reader, cx| reader.set_rate(speed, cx));
