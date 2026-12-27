@@ -5,7 +5,6 @@
 //! A panel may show several of these at once, one in front. Each has a native view, a state and a sound of its own, and
 //! none belongs to a session: its status says what outlives it, where it was and whether it is muted.
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -23,6 +22,7 @@ use super::address::{self, Address};
 use super::agents::{self, Agents};
 use super::api::{self, AgentTab, Found, Fresh, Native, Pick, Pressed, Problem, Queue, State};
 use super::capture::{self, Attachment};
+use super::comment;
 use super::device_bar::{self, Rails, Toolbar};
 use super::keys::{self, Key, Recovery};
 use super::menu::{self, Action};
@@ -32,11 +32,11 @@ use super::servers::{self, Servers};
 use super::strip::Strip;
 use super::viewport::{self, Direction, Extent, Viewport, extent};
 use super::views::{self, Ask as Start, Notice, Picking};
-use super::{comment, draw};
 use crate::i18n::tr;
 use crate::look::{look, text};
 use crate::query::{self, Held};
 use crate::ui::dock::layout::agent_tab_id;
+use crate::ui::files::annotate;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog;
@@ -130,7 +130,6 @@ pub struct Browser {
     pick_owner: Option<String>,
     capturing: bool,
     /// A dialog over the page: a comment or a drawing.
-    covering: Rc<Cell<bool>>,
     zoom: f64,
     zoom_shown: bool,
     /// The size the page lays out at: the tab's own, or one of its own under the device toolbar.
@@ -310,7 +309,6 @@ impl Browser {
             commenting: false,
             pick_owner: None,
             capturing: false,
-            covering: Rc::default(),
             zoom: 1.,
             zoom_shown: false,
             viewport: known.as_ref().map_or_else(|| prefs::get(cx).viewport, |known| known.viewport),
@@ -795,15 +793,6 @@ impl Browser {
 
     fn ask_comment(&mut self, owner: String, shot: api::Shot, pick: Option<capture::Picked>, window: &mut Window, cx: &mut Context<Browser>) {
         let this = cx.weak_entity();
-        let covering = self.covering.clone();
-        covering.set(true);
-        let closed = {
-            let this = this.clone();
-            move |_: &mut Window, cx: &mut App| {
-                covering.set(false);
-                let _ = this.update(cx, |_, cx| cx.notify());
-            }
-        };
         let attach = move |files: Vec<Attachment>, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
                 if this.session(cx).as_ref() == Some(&owner) {
@@ -812,8 +801,7 @@ impl Browser {
                 }
             });
         };
-        comment::open(shot, pick, attach, closed, window, cx);
-        cx.notify();
+        comment::open(shot, pick, attach, window, cx);
     }
 
     /// Does a job of the line that takes a picture, and says so meanwhile.
@@ -859,20 +847,12 @@ impl Browser {
     /// Draws on a picture of the page before it is attached.
     fn draw(&mut self, file: Attachment, url: String, window: &mut Window, cx: &mut Context<Browser>) {
         let this = cx.weak_entity();
-        let covering = self.covering.clone();
-        covering.set(true);
-        let closed = {
-            let this = this.clone();
-            move |_: &mut Window, cx: &mut App| {
-                covering.set(false);
-                let _ = this.update(cx, |_, cx| cx.notify());
-            }
+        let Attachment { name, data, .. } = file;
+        // Leaving without a mark attaches nothing.
+        let done = move |name: String, png: Vec<u8>, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.attach(vec![Attachment::png(name, png.into())], capture::attached_shot(&url), window, cx));
         };
-        let done = move |file: Attachment, window: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| this.attach(vec![file], capture::attached_shot(&url), window, cx));
-        };
-        draw::open(file, done, closed, window, cx);
-        cx.notify();
+        annotate(name, data.to_vec(), done, window, cx);
     }
 
     // Keys, zoom and find.
@@ -1075,7 +1055,7 @@ impl Browser {
     fn shows(&self, window: &Window, cx: &App) -> bool {
         // On Windows a native view draws above the window's own dialogs.
         let under = cfg!(windows) && dialog::any_open(window, cx);
-        self.opened && self.front && !self.leaving && !self.covered(cx) && !self.covering.get() && !self.replaced() && !under
+        self.opened && self.front && !self.leaving && !self.covered(cx) && !self.replaced() && !under
     }
 
     /// Sends the native view where the frame has its place, and tells it what to lay out at.
