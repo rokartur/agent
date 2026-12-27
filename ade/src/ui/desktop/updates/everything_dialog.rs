@@ -13,7 +13,8 @@ use ade_host::updates::cli::CliStatus;
 use ade_host::updates::{self as app_updates, CliUpdate, Status, UpdateState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Div, Entity, Global, HighlightStyle, Hsla, PathBuilder, Pixels, Role, SharedString, StyledText, Subscription, Task, Window, canvas, div, point, px,
+    AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Div, Entity, Global, HighlightStyle, Hsla, PathBuilder, Pixels, Role, SharedString, StyledText, Subscription, Task, Window, canvas,
+    div, point, px,
 };
 use serde_json::{Value, json};
 
@@ -115,9 +116,11 @@ async fn follow<T: Clone + 'static>(
 ) -> Result<T, String> {
     let (tells, told) = async_channel::unbounded();
     let updates = cx.update(updates);
-    let _watch = cx.update(|cx| cx.observe(&updates, move |_, _| {
-        let _ = tells.try_send(());
-    }));
+    let _watch = cx.update(|cx| {
+        cx.observe(&updates, move |_, _| {
+            let _ = tells.try_send(());
+        })
+    });
     let first = cx.update(begin).await?;
     let started = revision(&first).max(1);
     let mut state = first;
@@ -355,9 +358,11 @@ impl UpdateEverything {
         let end = tally(&self.plan, &self.progress);
         let ready = self.phase == Phase::Ready;
         let description = if ready && end.total > 0 { tr("Nothing changes until you choose Update.", cx) } else { SharedString::default() };
-        let question = self.form.as_ref().zip(self.asked.first()).map(|((form, _), asked)| {
-            div().flex().flex_col().gap(px(4.)).child(note(tr_with("Question from {host}", &[("host", &asked.host)], cx), cx)).child(form.clone())
-        });
+        let question = self
+            .form
+            .as_ref()
+            .zip(self.asked.first())
+            .map(|((form, _), asked)| div().flex().flex_col().gap(px(4.)).child(note(tr_with("Question from {host}", &[("host", &asked.host)], cx), cx)).child(form.clone()));
         let machines = (end.total > 0).then(|| {
             let rows = self.plan.machines.iter().map(|machine| {
                 let items = machine.items.iter().map(|item| item_row(item, self.progress.get(&item.id), cx));
@@ -380,7 +385,15 @@ impl UpdateEverything {
         let does = if ready { effects(&self.plan, &|source| tr(source, cx)) } else { Vec::new() };
         let does = (!does.is_empty()).then(|| {
             let (muted, rows) = (look(cx).text_secondary, does.into_iter());
-            let rows = rows.enumerate().map(|(at, effect)| div().id(("does", at)).role(Role::ListItem).relative().pl(px(20.)).child(div().absolute().left(px(8.)).top(px(6.)).size(px(4.)).rounded_full().bg(muted)).child(prose(effect, 12., 16., muted).pretty()));
+            let rows = rows.enumerate().map(|(at, effect)| {
+                div()
+                    .id(("does", at))
+                    .role(Role::ListItem)
+                    .relative()
+                    .pl(px(20.))
+                    .child(div().absolute().left(px(8.)).top(px(6.)).size(px(4.)).rounded_full().bg(muted))
+                    .child(prose(effect, 12., 16., muted).pretty())
+            });
             xs().id("does").role(Role::List).aria_label(tr("What this does", cx)).flex().flex_col().gap(px(4.)).text_color(muted).children(rows)
         });
         let scroll = div()
@@ -456,9 +469,10 @@ impl UpdateEverything {
         let ended = self.phase == Phase::Ended;
         let failed = end.failed;
         row.child(away)
-            .children((ended && !failed.is_empty()).then(|| {
-                Button::new("again").variant(Variant::Secondary).label(tr("Try again", cx)).on_click(cx.listener(move |this, _, _, cx| this.run(Some(failed.clone()), cx)))
-            }))
+            .children(
+                (ended && !failed.is_empty())
+                    .then(|| Button::new("again").variant(Variant::Secondary).label(tr("Try again", cx)).on_click(cx.listener(move |this, _, _, cx| this.run(Some(failed.clone()), cx)))),
+            )
             .children((ended && end.restart).then(|| Button::new("restart").label(tr("Restart now", cx)).on_click(cx.listener(|this, _, _, cx| this.count(0, cx)))))
             .children((self.phase == Phase::Ready && end.total > 0).then(|| Button::new("update").label(tr("Update", cx)).on_click(cx.listener(|this, _, _, cx| this.run(None, cx)))))
     }
@@ -514,14 +528,7 @@ fn item_row(item: &Item, progress: Option<&Progress>, cx: &App) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(2.))
-        .child(
-            div()
-                .flex()
-                .gap(px(8.))
-                .child(div().flex_1().min_w_0().truncate().child(item.name.clone()))
-                .child(small().text_color(muted).child(versions))
-                .children(state),
-        )
+        .child(div().flex().gap(px(8.)).child(div().flex_1().min_w_0().truncate().child(item.name.clone())).child(small().text_color(muted).child(versions)).children(state))
         .children((!detail.is_empty()).then(|| {
             let line = xs().id("detail").text_color(if failed { danger } else { muted }).child(words("detail-words", detail.clone(), cx));
             if failed { line.role(Role::Alert).aria_label(detail.clone()) } else { line }

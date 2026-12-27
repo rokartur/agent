@@ -8,9 +8,9 @@ use ade_host::diagnostics::{diagnostics_about, triage_prepare};
 use gpui_kit::{App, ClipboardItem, Global, Window};
 
 use crate::i18n::{tr, tr_with};
+use crate::ui::data;
 use crate::ui::kit::toast_stack::{Stays, Toast, show};
 use crate::ui::nav::{self, Go, go};
-use crate::ui::data;
 use crate::{host, query};
 
 /// Triage as a terminal starts it, when the app cannot say: the app's own name with the word.

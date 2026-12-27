@@ -21,7 +21,8 @@ fn open(name: &str, window: &mut Window, cx: &mut App) {
         }
         "ready" => drop(everything_dialog::sample(plan(), Phase::Ready, Progresses::default(), window, cx)),
         "ended" => {
-            let said = [("provider:codex", Progress::Failed("npm is missing.".into())), ("app", Progress::Done("Ready. Restarts last.".into())), ("agent:studio", Progress::Done(SharedString::default()))];
+            let said =
+                [("provider:codex", Progress::Failed("npm is missing.".into())), ("app", Progress::Done("Ready. Restarts last.".into())), ("agent:studio", Progress::Done(SharedString::default()))];
             everything_dialog::sample(plan(), Phase::Ended, said.into_iter().map(|(id, how)| (id.into(), how)).collect(), window, cx);
         }
         _ => {
@@ -35,7 +36,14 @@ fn open(name: &str, window: &mut Window, cx: &mut App) {
 }
 
 fn plan() -> Plan {
-    let item = |id: &str, kind, machine: &str, name: &'static str, from: &str, to: Option<&str>| Item { id: id.into(), kind, machine: machine.into(), name: name.into(), from: from.into(), to: to.map(Into::into) };
+    let item = |id: &str, kind, machine: &str, name: &'static str, from: &str, to: Option<&str>| Item {
+        id: id.into(),
+        kind,
+        machine: machine.into(),
+        name: name.into(),
+        from: from.into(),
+        to: to.map(Into::into),
+    };
     let here = vec![item("provider:codex", Kind::Provider, "local", "@openai/codex", "0.90.0", Some("0.91.0")), item("app", Kind::App, "local", "Agent", "0.1.149", Some("0.1.150"))];
     let there = vec![item("agent:studio", Kind::Agent, "studio", "agent", "0.1.149", None)];
     Plan {
