@@ -113,7 +113,7 @@ impl Render for Strip {
 mod tests {
     use std::cell::RefCell;
 
-    use gpui_kit::base::{Root, TestSupportExt as _};
+    use gpui_kit::base::Root;
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AnyWindowHandle, TestAppContext, size};
 

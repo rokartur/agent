@@ -5,6 +5,7 @@
 //! asks the system for the thermal state and power mode on each one. Only a
 //! frame with demand is paced by them, so an idle tick skips both queries.
 
+#[cfg(any(test, feature = "test-support"))]
 use std::cell::Cell;
 
 use anyhow::Context as _;

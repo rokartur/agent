@@ -26,9 +26,6 @@ use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::nav::{self, Go};
 use crate::ui::settings::layout::press;
 
-/// The palette's action, which runs `start`.
-pub const ACTION: (&str, &str, &[&str]) = ("action:triage", "Triage an issue", &["triage", "bug", "issue", "report", "broken", "debug", "help", "support"]);
-
 /// Triage as a terminal starts it, when the app cannot say: the app's own name with the word.
 const FALLBACK_COMMAND: &str = "Agent triage";
 /// A wait shorter than this shows nothing: the session opens before a notice could be read.
@@ -44,7 +41,7 @@ impl Global for Triage {}
 
 /// What this install is and where it keeps its log and traces. It does not change while the app runs.
 pub fn about(cx: &mut App) -> Held<DiagnosticsAbout> {
-    query::query("diagnostics/about", |app: AppHandle| async move { diagnostics_about(app.state()).await }, cx)
+    query::query("diagnostics/about", |app: AppHandle| async move { diagnostics_about(app.state()).await }, cx).fresh_for(query::ALWAYS, cx)
 }
 
 /// Starts triage with the agent of the chat, as a new session takes it: no session opens twice for two clicks, and a

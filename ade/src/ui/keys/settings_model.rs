@@ -220,11 +220,6 @@ pub fn unknown_text(names: &[&str]) -> Option<String> {
 // --- Edits -------------------------------------------------------------------------------------------------------
 
 impl KeyRow {
-    /// Saves the row's new key and condition in place of its rule.
-    pub fn save(&self, state: &KeyState, context: &Context, input: &Input) -> Edit {
-        rules::upsert(state, context, input, self.rule.as_ref())
-    }
-
     /// The row's default again: the command's own entry leaves the file when this is its only rule, else the default rule
     /// takes this one's place, as T3 Code's resetKeybinding.
     pub fn reset(&self, state: &KeyState, context: &Context) -> Edit {

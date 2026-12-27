@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt as _, Context, DispatchPhase, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, TouchPhase, Window, canvas, div, point, px};
 

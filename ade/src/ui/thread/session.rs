@@ -28,14 +28,14 @@ use super::now::{Idle, Now};
 use super::prose::readable;
 use super::rewind::{self, Progress, Target};
 use super::shown::ForkRequest;
-use super::side::{self, Place, SideAsk};
+use super::side::{self, SideAsk};
 use super::side_head::SideHead;
 use super::speech::{self, Said, Status as Turn};
 use super::transcript::{Act, Can, LANE, Transcript};
 use super::{clone, earlier};
 use crate::live::LiveEvent;
 use crate::look::elements::{self, Hook};
-use crate::look::{ChatWidth, fade, look, radius, text};
+use crate::look::{ChatWidth, look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::appearance::backdrop;
 use crate::ui::composer::Composer;
@@ -942,10 +942,6 @@ impl Thread {
             Told::Retry => self.warm(true, window, cx),
             Told::Reveal(row) => drop(self.transcript.update(cx, |transcript, cx| transcript.reveal(row, cx))),
             Told::Open { url, modified } => self.open(&url, modified, window, cx),
-            Told::Notice(notice) => {
-                self.notice = notice;
-                cx.notify();
-            }
             Told::Reload => self.reload(cx),
         }
     }

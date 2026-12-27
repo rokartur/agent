@@ -161,10 +161,10 @@ fn effort_is_staged_and_run_at_once(cx: &mut TestAppContext) {
 fn the_message_field_closes_the_dialog_without_being_told_so(cx: &mut TestAppContext) {
     let (replies, ran, cx) = stage(cx);
     show(&replies, "/help", json!({"text": "help"}), cx);
-    assert!(cx.update(|_, cx| replies.read(cx).is_open()));
+    assert!(cx.update(|_, cx| replies.read(cx).open.is_some()));
     cx.update(|window, cx| replies.update(cx, |replies, cx| replies.show(None, window, cx)));
     cx.run_until_parked();
-    assert!(ran.borrow().is_empty() && !cx.update(|_, cx| replies.read(cx).is_open()));
+    assert!(ran.borrow().is_empty() && !cx.update(|_, cx| replies.read(cx).open.is_some()));
 }
 
 #[gpui_kit::test]

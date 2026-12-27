@@ -10,7 +10,7 @@ use super::calendar::CalendarPage;
 use super::computer::BotComputer;
 use super::figure::Figure;
 use super::inbox::{links_line, resume, session_button};
-use super::model::{BotStatus, amount, belongings, dollars, folder_name, job_label, job_tone, room_at, status_of};
+use super::model::{amount, belongings, dollars, folder_name, job_label, job_tone, room_at, status_of};
 use super::parts::*;
 use super::state::{Acts, BOTS};
 use super::{new_job, new_memory};

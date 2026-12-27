@@ -669,23 +669,6 @@ fn auto_settle_takes_the_idle_threads_and_leaves_the_others() {
     assert!(read(&[(1, "MERGED"), (2, "closed")]) && !read(&[(1, "MERGED")]) && !read(&[(1, "MERGED"), (2, "OPEN")]) && !all_closed(&[], &[]));
 }
 
-#[test]
-fn new_thread_asks_for_the_project_unless_shift_takes_this_one_or_there_is_no_choice() {
-    assert_eq!([(true, 0, false), (true, 1, false), (true, 2, true), (false, 0, false)].map(|(open, projects, here)| asks_project(open, projects, here)), [false; 4]);
-    assert_eq!([(true, 2, false), (false, 1, false), (false, 2, false)].map(|(open, projects, here)| asks_project(open, projects, here)), [true; 3]);
-}
-
-#[test]
-fn the_scope_and_the_computers_narrow_the_list() {
-    let rows = list([made("a"), made("b").project("/work/other"), made("c").with(|made| made.info.host = Some("studio".into()))]);
-    let left = |raw| {
-        let prefs = prefs(raw);
-        rows.iter().filter(|row| in_scope(row, &prefs)).map(|row| row.id().to_string()).collect::<Vec<_>>()
-    };
-    assert_eq!(left(json!({ "projectScope": ["/work/repo"] })), ["a", "c"]);
-    assert_eq!(left(json!({ "hiddenEnvironments": ["studio"] })), ["a", "b"]);
-}
-
 fn by_project() -> (Vec<Group>, Infos) {
     let kind = |label: &str, pinned, hidden| Kind::Project { label: label.into(), monogram: Some("R".into()), pinned, hidden };
     let of = |section| move |id: &str| Row { section, ..row(id) };

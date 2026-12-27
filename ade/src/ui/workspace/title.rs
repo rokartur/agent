@@ -3,7 +3,6 @@
 
 use std::rc::Rc;
 
-use ade_core::layout::Tab;
 use ade_host::window::SessionInfo;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;

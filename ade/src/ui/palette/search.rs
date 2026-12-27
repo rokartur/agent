@@ -12,7 +12,7 @@ use ade_host::linked_hosts::{LinkedHostsView, Status, linked_hosts_records, link
 use async_lock::Mutex;
 use gpui_kit::{AppContext as _, AsyncApp, Context, SharedString, Subscription, Task, WeakEntity};
 
-use super::model::{Act, Entry, Summary, phrase};
+use super::model::{Entry, Summary, phrase};
 use crate::host;
 use crate::query::Held;
 use crate::ui::environments::linked::{self, Kind, LinkedCall, read_transcript};

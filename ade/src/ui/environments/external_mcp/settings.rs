@@ -15,10 +15,10 @@ use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, Role, Share
 
 use super::approval::review;
 use super::model::{Gate, gate, notice_line, paired_apps, reaches, subscription_line, subscription_owner, tool_groups, tool_note, webhook_note};
-use super::views::{copy_row, emphasized, heading, pending_list, stack};
+use super::views::{copy_row, heading, pending_list, stack};
 use super::wizard;
 use crate::host;
-use crate::look::{look, mono_family, radius, text};
+use crate::look::{look, mono_family, radius};
 use crate::query::{self, Held};
 use crate::ui::environments::client_access;
 use crate::ui::environments::confirm::{Question, confirm};

@@ -161,7 +161,7 @@ fn chunks(table: &[u8], data_fork: u64) -> Result<Vec<Chunk>, Refusal> {
     }
     let (data, count) = (u64_at(table, 24)?, u32_at(table, 200)? as usize);
     let mut chunks = Vec::new();
-    for entry in table[204..].get(..count * 40).ok_or(DAMAGED)?.chunks_exact(40) {
+    for entry in table[204..].get(..count * 40).ok_or(DAMAGED)?.as_chunks::<40>().0 {
         let kind = u32_at(entry, 0)?;
         let length = u64_at(entry, 16)?.checked_mul(SECTOR as u64).ok_or(DAMAGED)?;
         if kind == LAST {

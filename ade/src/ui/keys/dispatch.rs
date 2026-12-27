@@ -8,7 +8,7 @@ use gpui_kit::{KeyContext, SharedString};
 
 use super::Command;
 use super::press::Press;
-use super::rules::{Origin, Rule, Spec, Stroke, When, never, platform_value, winner};
+use super::rules::{Origin, Rule, Spec, Stroke, never, platform_value, winner};
 
 pub const UNDO: &str = "ade::UndoThreadChange";
 

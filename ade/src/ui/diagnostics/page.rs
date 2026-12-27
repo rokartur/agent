@@ -136,8 +136,8 @@ impl DiagnosticsPage {
         // Said before the first read, which then tells the pace of a page in view.
         watch(&caller, &app, true);
         let last = (caller.clone(), app.clone());
-        let snapshot = query::query(RESOURCES, |app: AppHandle| async move { host_diagnostics::diagnostics_resources(app.state()).await }, cx);
-        let traces = query::query("diagnostics/traces", |app: AppHandle| async move { host_diagnostics::diagnostics_traces(app.state()).await }, cx);
+        let snapshot = query::query(RESOURCES, |app: AppHandle| async move { host_diagnostics::diagnostics_resources(app.state()).await }, cx).fresh_for(query::ALWAYS, cx);
+        let traces = query::query("diagnostics/traces", |app: AppHandle| async move { host_diagnostics::diagnostics_traces(app.state()).await }, cx).fresh_for(query::ALWAYS, cx);
         let _watched = vec![
             query::watch(&snapshot, cx),
             query::watch(&traces, cx),
@@ -288,7 +288,7 @@ fn refetch<T: Send + 'static>(held: &Held<T>) -> Act {
 
 impl Render for DiagnosticsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<DiagnosticsPage>) -> impl IntoElement {
-        let room = Room::of(window, cx);
+        let room = Room::of(window);
         layout::scrolls(&self.scroll, window, cx);
         let (snapshot, traced) = (read(&self.snapshot, cx), read(&self.traces, cx));
         let (timeline, history) = (self.timeline.read(cx), self.history.read(cx));

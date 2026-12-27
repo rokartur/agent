@@ -4,6 +4,7 @@
 pub mod activity;
 pub mod appearance;
 pub mod automations;
+pub mod avif;
 pub mod bots;
 pub mod browser;
 pub mod composer;

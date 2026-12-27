@@ -56,7 +56,7 @@ fn list_sign(line: &str) -> Option<(usize, usize)> {
 fn block_marker(line: &str) -> Option<(usize, String, &str)> {
     if let Some((indent, sign)) = list_sign(line).filter(|(_, sign)| line[*sign..].starts_with(' ')) {
         let (space, mark) = (&line[..indent], &line[indent..sign]);
-        let rest = line[sign + 1..].as_bytes();
+        let rest = &line.as_bytes()[sign + 1..];
         if mark.len() == 1 && rest.len() >= 4 && rest[0] == b'[' && matches!(rest[1], b' ' | b'x' | b'X') && rest[2] == b']' && rest[3] == b' ' {
             return Some((sign + 5, format!("{space}{mark} [ ] "), space));
         }

@@ -4,7 +4,6 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, Point, Role, ScrollHandle, SharedString, Style, StyledText,
     Window, fill, point, px, relative, size,
@@ -137,7 +136,7 @@ impl Element for Rows {
         };
         unseen(0..first);
         let mut rows = (self.build.take().expect("it is drawn once"))(&view, window, cx);
-        window.with_content_mask(Some(ContentMask { bounds: body, ..Default::default() }), |window| {
+        window.with_content_mask(Some(ContentMask { bounds: body }), |window| {
             for (index, element) in rows.iter_mut().enumerate() {
                 selectable::separate("\n");
                 element.prepaint_as_root(point(bounds.left(), top + row * index as f32), wide, window, cx);
@@ -148,7 +147,7 @@ impl Element for Rows {
     }
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), shown: &mut Shown, window: &mut Window, cx: &mut App) {
-        window.with_content_mask(Some(ContentMask { bounds: shown.body, ..Default::default() }), |window| {
+        window.with_content_mask(Some(ContentMask { bounds: shown.body }), |window| {
             for row in &mut shown.rows {
                 row.paint(window, cx);
             }

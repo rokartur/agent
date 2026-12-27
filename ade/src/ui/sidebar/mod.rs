@@ -37,20 +37,20 @@ use ade_core::sidebar::View;
 use ade_host::bots;
 use ade_host::projects::ProjectEntry;
 use ade_host::sidebar::Listing;
-use ade_host::sidebar::views::{self, ViewsState};
+use ade_host::sidebar::views::ViewsState;
 use ade_host::window::SessionInfo;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Focusable, Global, Pixels, Point, Role, SharedString, Subscription, Task, WeakEntity, Window, WindowId, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Focusable, Global, Pixels, Point, Role, SharedString, Subscription, Task, WeakEntity, Window, WindowId, div};
 use jiff::Zoned;
 use serde_json::Value;
 
 use self::facts::{Facts, Keep, core_view, has_filter};
 pub use self::layout_editor::LayoutEditor;
-pub use self::marks::status_glyph;
 use self::model::{Asked, Checkout, Dragged, Item, partition, threads};
-pub use self::pill::Shown as ShownUpdate;
 use self::prefs::Prefs;
+#[cfg(feature = "driver")]
+pub use self::pill::Shown as ShownUpdate;
 pub use self::settings::Navigation;
 pub use self::undo::{Revert, Undo, offer};
 use super::keys::Command;
@@ -229,7 +229,7 @@ impl Sidebar {
         let listed = Listed::new(view.clone(), window, cx);
         let (views, sessions, projects) = (data::views(cx), data::sessions(cx), data::projects(cx));
         let hidden = query::blocking(HIDDEN, |app| Ok(ade_host::projects::hidden_projects(app.state())), cx);
-        let generators = query::query(GENERATORS, |app| ade_host::forge::text::text_generation(app, serde_json::json!({ "action": "read" })), cx);
+        let generators = query::query(GENERATORS, |app| ade_host::forge::text::text_generation(app, serde_json::json!({ "action": "read" })), cx).fresh_for(Duration::from_secs(60), cx);
         let heard = vec![
             cx.subscribe_in(&search, window, |sidebar, field, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
@@ -508,7 +508,6 @@ impl Sidebar {
             infos,
             all,
             groups,
-            rows,
             by_id,
             listed,
             parts,

@@ -4,7 +4,6 @@
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use ade_core::event::Event;
 use ade_host::ipc::previous::{PreviousHistory, PreviousRole};
 use gpui_kit::{App, Global};
 
@@ -95,22 +94,6 @@ pub fn forget(id: &str, cx: &mut App) {
     cx.default_global::<Previews>().0.retain(|(of, _)| of != id);
 }
 
-/// Whether `event` is the prompt `text` with `paths`, as the CLI names them: another attached terminal can start a turn
-/// while the new conversation opens. The name follows `PromptDisplay::filename` of the CLI.
-pub fn is_fresh_prompt(text: &str, paths: &[String], event: &Event) -> bool {
-    let Event::User { text: sent, attachments, .. } = event else { return false };
-    sent == text
-        && attachments.len() == paths.len()
-        && paths.iter().zip(attachments).enumerate().all(|(ix, (path, shown))| {
-            let whole = path.split(['?', '#']).next().unwrap_or_default();
-            let leaf: String = whole.rsplit(['\\', '/']).next().unwrap_or_default().chars().take(255).collect();
-            if matches!(leaf.as_str(), "" | "." | "..") || leaf.chars().any(char::is_control) {
-                return *shown == format!("Attachment {}", ix + 1) || *shown == format!("Image {}", ix + 1);
-            }
-            *shown == leaf
-        })
-}
-
 /// A sent prompt for the arrow up in the composer: its row and its text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prompt {
@@ -140,9 +123,9 @@ pub fn sent_prompts(rows: &[Rc<Row>], count: usize) -> (Vec<Prompt>, bool) {
 mod tests {
     use ade_host::ipc::previous::PreviousRow;
     use gpui_kit::TestAppContext;
-    use serde_json::json;
+    
 
-    use super::super::rows::tests::event;
+    
     use super::*;
 
     fn row(id: i64, body: Body) -> Rc<Row> {
@@ -161,18 +144,6 @@ mod tests {
                 (row.id, text)
             })
             .collect()
-    }
-
-    #[test]
-    fn a_prompt_of_another_client_does_not_confirm_the_first_send() {
-        let sent = |text: &str, attachments: &[&str]| event(json!({"type": "user", "text": text, "attachments": attachments}));
-        let paths = vec!["/tmp/test/pear.txt".to_string()];
-        assert!(is_fresh_prompt("My draft", &paths, &sent("My draft", &["pear.txt"])));
-        assert!(!is_fresh_prompt("My draft", &paths, &sent("Another client", &["pear.txt"])));
-        assert!(!is_fresh_prompt("My draft", &paths, &sent("My draft", &[])));
-        assert!(!is_fresh_prompt("My draft", &paths, &sent("My draft", &["other.txt"])));
-        assert!(is_fresh_prompt("My draft", &["C:\\test\\pear.txt#note".to_string()], &sent("My draft", &["pear.txt"])));
-        assert!(!is_fresh_prompt("My draft", &paths, &event(json!({"type": "turn_start"}))));
     }
 
     #[test]

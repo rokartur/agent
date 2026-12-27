@@ -206,7 +206,7 @@ mod chromium {
 
     fn text(bytes: &[u8]) -> Option<String> {
         match bytes.split_first()? {
-            (0, wide) => String::from_utf16(&wide.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect::<Vec<_>>()).ok(),
+            (0, wide) => String::from_utf16(&wide.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect::<Vec<_>>()).ok(),
             (1, latin) => Some(latin.iter().copied().map(char::from).collect()),
             _ => None,
         }

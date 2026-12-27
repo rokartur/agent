@@ -23,7 +23,7 @@ use crate::ui::kit::label::Label;
 use crate::ui::kit::part;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::tooltip::Tooltip;
-use crate::ui::settings::layout::{Frame, NAVIGATION, RAIL, press};
+use crate::ui::settings::layout::press;
 
 pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
@@ -39,20 +39,16 @@ pub struct Room {
     /// The padding of a block's sides.
     pub inset: f32,
     pub gutter: f32,
-    /// Inside a group's border.
-    pub width: f32,
 }
 
 /// The widest the column of the page is.
 pub const COLUMN: f32 = 1152.;
 
 impl Room {
-    pub fn of(window: &Window, cx: &mut App) -> Room {
-        let frame = Frame::of(window, cx);
+    pub fn of(window: &Window) -> Room {
         let whole = f32::from(window.viewport_size().width);
         let (inset, gutter) = if whole >= 640. { (20., 24.) } else { (16., 20.) };
-        let main = frame.page - if frame.narrow { RAIL } else { NAVIGATION };
-        Room { sm: whole >= 640., md: whole >= 768., lg: whole >= 1024., inset, gutter, width: main.min(COLUMN) - 2. * gutter - 2. }
+        Room { sm: whole >= 640., md: whole >= 768., lg: whole >= 1024., inset, gutter }
     }
 }
 
@@ -220,7 +216,8 @@ pub fn stats(numbers: [Stat; 4], room: Room, window: &mut Window, cx: &mut App) 
                 let button = button.size(px(14.)).flex_none().text_color(fade(muted, 0.6)).hover(move |style| style.text_color(strong)).child(icon("info", 12.));
                 Tooltip::text(tip).side(Placement::Bottom).on(button)
             });
-            let head = small(500).flex().min_w_0().items_center().gap(px(6.)).text_color(fade(muted, 0.7)).child(div().min_w_0().overflow_hidden().child(caps(stat.label.clone()).truncate())).children(info);
+            let head =
+                small(500).flex().min_w_0().items_center().gap(px(6.)).text_color(fade(muted, 0.7)).child(div().min_w_0().overflow_hidden().child(caps(stat.label.clone()).truncate())).children(info);
             let value = mono(text(div(), 400, 18., 28.), cx).mt(px(4.)).truncate().text_color(tone_color(stat.tone, cx)).child(stat.value.clone());
             div().id(stat.label.clone()).role(Role::Group).aria_label(format!("{}: {}", stat.label, stat.value)).min_w_0().px(px(room.inset)).py(px(12.)).child(head).child(value).into_any_element()
         })
@@ -308,7 +305,7 @@ pub struct Table {
 
 impl RenderOnce for Table {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let room = Room::of(window, cx);
+        let room = Room::of(window);
         let look = look(cx).tokens.clone();
         let last = self.columns.len() - 1;
         let open = self.kind == Kind::Open;
@@ -362,12 +359,11 @@ impl RenderOnce for Table {
             Kind::Dense => (small(700), 0.7, 16. + 16. + 1.),
             Kind::Open => (small(700), 0.7, 16. + 20. + 1.),
         };
-        let titles = self
-            .columns
-            .iter()
-            .enumerate()
-            .map(|(at, column)| cell(at, if open { 10. } else { 8. }).role(Role::ColumnHeader).aria_label(tr(column.title, cx)).when(column.right, |cell| cell.text_right()).child(caps(tr(column.title, cx))));
-        let head = head.id("head").role(Role::Row).flex().w_full().min_h(px(high)).items_center().border_b_1().border_color(fade(look.border, 0.6)).text_color(fade(look.text_muted, dim)).children(titles);
+        let titles = self.columns.iter().enumerate().map(|(at, column)| {
+            cell(at, if open { 10. } else { 8. }).role(Role::ColumnHeader).aria_label(tr(column.title, cx)).when(column.right, |cell| cell.text_right()).child(caps(tr(column.title, cx)))
+        });
+        let head =
+            head.id("head").role(Role::Row).flex().w_full().min_h(px(high)).items_center().border_b_1().border_color(fade(look.border, 0.6)).text_color(fade(look.text_muted, dim)).children(titles);
         let count = self.rows.len();
         let (over, hovers) = (self.hover.map(|share| fade(look.surface_muted, share)), self.hover.is_some());
         let mut rows = Vec::with_capacity(count);
@@ -389,7 +385,13 @@ impl RenderOnce for Table {
             Some(highest) => {
                 let handle = window.use_keyed_state(part(&id, "scroll"), cx, |_, _| ScrollHandle::new()).read(cx).clone();
                 let head = head.relative().top(-handle.offset().y).bg(back);
-                ScrollArea::new(id, ScrollbarAxis::Both, back).name(self.name).focusable().track_scroll(&handle).w_full().max_h(px(highest)).child(table.flex().flex_col_reverse().child(body).child(head))
+                ScrollArea::new(id, ScrollbarAxis::Both, back)
+                    .name(self.name)
+                    .focusable()
+                    .track_scroll(&handle)
+                    .w_full()
+                    .max_h(px(highest))
+                    .child(table.flex().flex_col_reverse().child(body).child(head))
             }
             None => ScrollArea::new(id, ScrollbarAxis::Horizontal, back).name(self.name).focusable().w_full().child(table.child(head).child(body)),
         }

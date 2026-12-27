@@ -160,7 +160,7 @@ impl Conversation {
             return;
         }
         let id = self.id.clone();
-        let held = query::query(format!("previous-history/{id}"), move |app| ade_host::ipc::previous::previous_history(app, id.clone()), cx);
+        let held = query::query(format!("previous-history/{id}"), move |app| ade_host::ipc::previous::previous_history(app, id.clone()), cx).fresh_for(query::ALWAYS, cx);
         self._previous = Some(cx.observe(&held.clone(), |this, _, cx| {
             this.gather(cx);
             cx.notify();

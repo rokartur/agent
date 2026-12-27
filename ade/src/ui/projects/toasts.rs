@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use ade_host::project_sources::{self as host_sources, CloneSnapshot, clone::Phase};
-use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, SharedString, Subscription, Task, Window};
 
 use super::sources::{clone_name, clone_progress};

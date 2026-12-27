@@ -85,14 +85,6 @@ impl Source {
         }
     }
 
-    /// The whole text, for a copy.
-    pub fn text(&self) -> String {
-        match self {
-            Source::Lines(lines) => String::from_utf8_lossy(&lines.bytes).into_owned(),
-            Source::Table(table) => table.text.clone(),
-        }
-    }
-
     /// Every match of `query`, up to `MAX_FOUND`; `stop` ends an outdated search.
     pub fn find(&self, query: &str, stop: impl Fn() -> bool) -> Vec<Found> {
         let mut found = Vec::new();

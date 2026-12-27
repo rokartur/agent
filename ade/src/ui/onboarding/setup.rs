@@ -7,14 +7,12 @@ use std::time::Duration;
 
 use ade_host::onboarding::{self as host_side, AuthFlow, AuthPhase, InstallPhase, InstallState};
 use ade_host::providers::{self, AuthAction, ProviderChange, ProviderEntry, ProviderStatus, ProvidersView};
-use gpui_kit::prelude::*;
 use gpui_kit::{AsyncWindowContext, Context, Entity, Subscription, Task, WeakEntity, Window};
 
 use super::model::{Agent, Groups, SetupStep, enqueue, group_agents, installing, offered, signing_in};
 use crate::host;
 use crate::query::{self, Held};
 use crate::ui::kit::toast_stack::{self, Toast};
-use crate::ui::providers as provider_views;
 
 /// The providers page's keys, so both pages share one check of each agent.
 const PROVIDERS: &str = "providers";
@@ -140,7 +138,7 @@ impl Setup {
             let key = status_key(&entry);
             if entry.enabled && entry.path.is_some() && !self.checks.contains_key(&key) {
                 let (id, account) = (entry.id, entry.default_account);
-                let check = query::query(&key, move |app| providers::provider_status(app, id.clone(), account.clone(), false, false), cx);
+                let check = query::query(&key, move |app| providers::provider_status(app, id.clone(), account.clone(), false, false), cx).fresh_for(Duration::from_secs(300), cx);
                 let hears = cx.observe_in(&*check, window, |setup: &mut Setup, _, window, cx| setup.moved(window, cx));
                 self.checks.insert(key, (check, hears));
             }

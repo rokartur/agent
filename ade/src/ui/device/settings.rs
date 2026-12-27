@@ -6,7 +6,7 @@ use ade_host::devices::model::{DeviceConfigure, DeviceState, HostConfig, HostKin
 use ade_host::devices::{device_configure, device_host_remove, device_host_save, device_host_test, device_versions};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, Focusable as _, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, Role, SharedString, Subscription, Task, Window, div, px};
 
 use super::model::{Draft, version_rows};
 use super::panel::status_badge;

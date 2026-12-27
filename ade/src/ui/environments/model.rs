@@ -213,6 +213,7 @@ pub fn by_name(a: &str, b: &str) -> Ordering {
 
 #[cfg(any(test, feature = "driver"))]
 pub mod tests {
+    #[cfg(test)]
     use ade_host::environments::{Facts, Route};
 
     use super::*;
@@ -236,6 +237,7 @@ pub mod tests {
         }
     }
 
+    #[cfg(test)]
     fn routed(id: &str) -> HostView {
         HostView { id: format!("ssh:{id}"), name: None, kind: HostKind::Ssh, route: Some(Route::Ssh { target: id.into() }), ..host(id) }
     }
@@ -271,10 +273,12 @@ pub mod tests {
         }
     }
 
+    #[cfg(test)]
     fn event(seq: u64, update: JobUpdate) -> JobEvent {
         JobEvent { job: "j".into(), seq, update }
     }
 
+    #[cfg(test)]
     fn line(seq: u64, text: &str) -> JobEvent {
         event(seq, JobUpdate::Line { text: text.into(), error: false })
     }

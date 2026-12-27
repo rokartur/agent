@@ -217,7 +217,7 @@ mod tests {
         crate::host::tests::host(cx, |_| {});
         cx.update(|cx| {
             let chat = SessionInfo { remote_host: Some("box".into()), project: "/work/agent".into(), ..session("one") };
-            let ports = Ports { reason: None, items: vec![files::Port { port: 3000, local: 5123 }] };
+            let ports = Ports { reason: None, items: vec![crate::ui::files::ports_view::Port { port: 3000, local: 5123 }] };
             let all = entries(&Here { chat: Some(&chat), ports: Some(&ports), ..Here::default() }, cx);
             assert_eq!(
                 ["ade::QuickOpen", "ports", "ade::PopOutTab", "ade::ToggleThreadRead"].map(|id| reason(&all, id)),

@@ -84,7 +84,6 @@ pub enum Said {
         url: String,
         modified: bool,
     },
-    Notice(SharedString),
     /// Another agent took over: the transcript is read again.
     Reload,
 }

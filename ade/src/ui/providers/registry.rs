@@ -2,6 +2,7 @@
 //! (`provider-registry.tsx`).
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use ade_host::providers::registry::provider_acp_registry;
 use gpui_kit::prelude::*;
@@ -10,7 +11,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::parts::{Told, failed, line, long_list, put, quiet, read, small, start, status};
+use super::parts::{Told, failed, long_list, put, quiet, read, status};
 use crate::look::{fade, look, text};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::input::Input;
@@ -119,7 +120,7 @@ pub fn search(added: Added, window: &mut Window, cx: &mut App) -> AnyElement {
         let form = window.with_id(SharedString::from(entry.id.clone()), |window| install(&entry, None, added, window, cx));
         return div().flex().flex_col().gap(px(12.)).child(back).child(form).into_any_element();
     }
-    let held = query::query("acp-registry", |app| async move { read::<Vec<Release>>(provider_acp_registry(app, json!({"action": "search", "query": ""})).await?) }, cx);
+    let held = query::query("acp-registry", |app| async move { read::<Vec<Release>>(provider_acp_registry(app, json!({"action": "search", "query": ""})).await?) }, cx).fresh_for(Duration::from_secs(60), cx);
     follow(&held, window, cx);
     let term = Draft::of("term", "", "", window, cx);
     let wanted = Draft::text(&term, cx).trim().to_lowercase();

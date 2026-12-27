@@ -266,29 +266,6 @@ impl Preferences {
         }
     }
 
-    /// Every choice back to its default. The profiles stay: they stand for logins on disk, not for a choice.
-    pub fn reset(&mut self) {
-        *self = Preferences { profiles: std::mem::take(&mut self.profiles), ..Default::default() };
-    }
-
-    /// The names of the preferences that differ from their defaults, for "Restore device defaults".
-    pub fn changed(&self) -> Vec<&'static str> {
-        let default = Preferences::default();
-        let recording = |preferences: &Preferences| (preferences.recording_frame_rate, preferences.recording_cursor, preferences.recording_mouse, preferences.recording_keys);
-        [
-            (self.engine != default.engine || self.custom_search != default.custom_search, "Search engine"),
-            (self.auto_float != default.auto_float, "Floating browser preview"),
-            (recording(self) != recording(&default), "Tab recording"),
-            (self.links_inside != default.links_inside, "Open links in"),
-            (self.default_profile != default.default_profile, "Default browser profile"),
-            (self.viewport != default.viewport, "Default browser viewport"),
-            (self.zoom != default.zoom, "Default browser zoom"),
-            (self.appearance != default.appearance, "Default browser appearance"),
-        ]
-        .into_iter()
-        .filter_map(|(differs, name)| differs.then_some(name))
-        .collect()
-    }
 }
 
 pub fn get(cx: &App) -> Preferences {
@@ -355,19 +332,6 @@ mod tests {
         };
         assert_eq!(read(written(&changed, Map::new())), changed);
         assert_eq!(changed.viewport.size(), Some(Extent { width: 375., height: 667. }));
-        assert_eq!(
-            changed.changed(),
-            [
-                "Search engine",
-                "Floating browser preview",
-                "Tab recording",
-                "Open links in",
-                "Default browser profile",
-                "Default browser viewport",
-                "Default browser zoom",
-                "Default browser appearance"
-            ]
-        );
         // A newer build's fields are kept.
         let (preferences, rest) = parse(Some(r#"{"version":2,"searchEngine":"bing","recordingFrameRate":60}"#));
         assert_eq!(preferences.engine, Engine::Bing);
@@ -409,9 +373,6 @@ mod tests {
         assert_eq!(preferences.search_template(), "https://search.example/?q=%s");
         preferences.engine = Engine::Google;
         assert_eq!(preferences.search_template(), "https://www.google.com/search?q=%s");
-        assert_eq!(preferences.changed(), ["Search engine"]);
-        preferences.reset();
-        assert_eq!(preferences, Preferences::default());
     }
 
     #[test]
@@ -442,16 +403,13 @@ mod tests {
     }
 
     #[test]
-    fn a_removed_default_profile_leaves_the_built_in_one_and_a_reset_keeps_the_profiles() {
+    fn a_removed_default_profile_leaves_the_built_in_one() {
         let mut preferences = Preferences::default();
         preferences.add_profile("Work", "profile-work".into()).unwrap();
         preferences.add_profile("Play", "profile-play".into()).unwrap();
         preferences.default_profile = "profile-work".into();
         preferences.remove_profile("profile-play");
         assert_eq!(preferences.default_profile, "profile-work");
-        let mut restored = Preferences { zoom: 2., ..preferences.clone() };
-        restored.reset();
-        assert_eq!(restored, Preferences { profiles: preferences.profiles.clone(), ..Default::default() });
         preferences.remove_profile("profile-work");
         assert_eq!(preferences, Preferences::default());
     }

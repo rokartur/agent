@@ -10,7 +10,6 @@ mod tests;
 mod triage;
 
 use std::collections::{BTreeMap, HashMap};
-use std::rc::Rc;
 use std::time::Duration;
 
 use ade_core::files::Found;

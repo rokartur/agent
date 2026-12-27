@@ -7,13 +7,13 @@ use std::time::Duration;
 use gpui_kit::component::input::{Escape, InputEvent};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Role, SharedString,
+    AnyElement, App, Bounds, Context, Div, ElementId, Entity, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Role, SharedString,
     Subscription, Window, canvas, div, point, px, relative,
 };
 
 use super::model::{self, Limits, Settings};
 use super::{has_font, preview, set};
-use crate::look::{color, fade, look, radius, shadow, text};
+use crate::look::{color, look, radius, shadow, text};
 use crate::ui::kit::dropdown_menu::dropdown_menu;
 use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::menu::Item;
@@ -31,10 +31,6 @@ impl Lines {
     pub fn row(mut self, row: impl IntoElement) -> Lines {
         self.0.push((true, row.into_any_element()));
         self
-    }
-
-    pub fn rows(self, rows: impl IntoIterator<Item = AnyElement>) -> Lines {
-        rows.into_iter().fold(self, Lines::row)
     }
 
     pub fn other(mut self, element: impl IntoElement) -> Lines {

@@ -10,7 +10,7 @@ use ade_host::linked_hosts::{self, Access, Pr};
 use ade_host::os::{Opened, take_opened};
 use ade_host::shell::AppHandle;
 use ade_host::window::SessionInfo;
-use ade_host::{environments as computers, ipc, project_sources, providers};
+use ade_host::{environments as computers, project_sources, providers};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, AsyncWindowContext, Context, SharedString, WeakEntity, Window, div, px};
 
@@ -284,8 +284,14 @@ async fn open_new(link: NewThreadLink, cx: &mut AsyncWindowContext) -> Result<()
             }
             return Ok(());
         }
-        Decision::Scratch => return Ok(drop(start_draft("", &link, false, cx).await)),
-        Decision::Draft(project) => return Ok(drop(start_draft(&project.path, &link, false, cx).await)),
+        Decision::Scratch => return {
+            let _: () = drop(start_draft("", &link, false, cx).await);
+            Ok(())
+        },
+        Decision::Draft(project) => return {
+            let _: () = drop(start_draft(&project.path, &link, false, cx).await);
+            Ok(())
+        },
         Decision::PullRequest { project, pull_request } => {
             if ask(Question::PullRequest { project: project.clone(), pull_request: pull_request.clone() }, cx).await.is_none() {
                 return Ok(());
@@ -304,7 +310,10 @@ async fn open_new(link: NewThreadLink, cx: &mut AsyncWindowContext) -> Result<()
     let destination = clone_destination(&info, &repository);
     match ask(Question::MissingRepository { repository: repository.clone(), destination: destination.clone() }, cx).await {
         None => return Ok(()),
-        Some(Answer::Without) => return Ok(drop(start_draft("", &link, true, cx).await)),
+        Some(Answer::Without) => return {
+            let _: () = drop(start_draft("", &link, true, cx).await);
+            Ok(())
+        },
         Some(Answer::Yes) => {}
     }
     let url = repository.url.clone();

@@ -7,7 +7,6 @@ use gpui_kit::component::scroll::ScrollbarAxis;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, PathPromptOptions, Role, SharedString, Subscription, Task, WeakEntity, Window, div, px};
 
-use super::controls::aside;
 use super::page::AppearancePage;
 use super::themes::{self, Mode, Theme};
 use super::{appearance, change, set};

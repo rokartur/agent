@@ -24,36 +24,31 @@ pub const fn extent(width: f64, height: f64) -> Extent {
 pub struct Preset {
     pub id: &'static str,
     pub label: &'static str,
-    pub phone: bool,
     pub size: Extent,
 }
 
-const fn phone(id: &'static str, label: &'static str, width: f64, height: f64) -> Preset {
-    Preset { id, label, phone: true, size: extent(width, height) }
-}
-
-const fn tablet(id: &'static str, label: &'static str, width: f64, height: f64) -> Preset {
-    Preset { id, label, phone: false, size: extent(width, height) }
+const fn screen(id: &'static str, label: &'static str, width: f64, height: f64) -> Preset {
+    Preset { id, label, size: extent(width, height) }
 }
 
 pub const PRESETS: [Preset; 17] = [
-    phone("iphone-se", "iPhone SE", 375., 667.),
-    phone("iphone-xr", "iPhone XR", 414., 896.),
-    phone("iphone-12-pro", "iPhone 12 Pro", 390., 844.),
-    phone("iphone-14-pro-max", "iPhone 14 Pro Max", 430., 932.),
-    phone("pixel-7", "Pixel 7", 412., 915.),
-    phone("samsung-galaxy-s8-plus", "Samsung Galaxy S8+", 360., 740.),
-    phone("samsung-galaxy-s20-ultra", "Samsung Galaxy S20 Ultra", 412., 915.),
-    tablet("ipad-mini", "iPad Mini", 768., 1024.),
-    tablet("ipad-air", "iPad Air", 820., 1180.),
-    tablet("ipad-pro", "iPad Pro", 1024., 1366.),
-    tablet("surface-pro-7", "Surface Pro 7", 912., 1368.),
-    phone("surface-duo", "Surface Duo", 540., 720.),
-    phone("galaxy-z-fold-5", "Galaxy Z Fold 5", 344., 882.),
-    tablet("asus-zenbook-fold", "Asus Zenbook Fold", 853., 1280.),
-    phone("samsung-galaxy-a51-71", "Samsung Galaxy A51/71", 412., 914.),
-    tablet("nest-hub", "Nest Hub", 1024., 600.),
-    tablet("nest-hub-max", "Nest Hub Max", 1280., 800.),
+    screen("iphone-se", "iPhone SE", 375., 667.),
+    screen("iphone-xr", "iPhone XR", 414., 896.),
+    screen("iphone-12-pro", "iPhone 12 Pro", 390., 844.),
+    screen("iphone-14-pro-max", "iPhone 14 Pro Max", 430., 932.),
+    screen("pixel-7", "Pixel 7", 412., 915.),
+    screen("samsung-galaxy-s8-plus", "Samsung Galaxy S8+", 360., 740.),
+    screen("samsung-galaxy-s20-ultra", "Samsung Galaxy S20 Ultra", 412., 915.),
+    screen("ipad-mini", "iPad Mini", 768., 1024.),
+    screen("ipad-air", "iPad Air", 820., 1180.),
+    screen("ipad-pro", "iPad Pro", 1024., 1366.),
+    screen("surface-pro-7", "Surface Pro 7", 912., 1368.),
+    screen("surface-duo", "Surface Duo", 540., 720.),
+    screen("galaxy-z-fold-5", "Galaxy Z Fold 5", 344., 882.),
+    screen("asus-zenbook-fold", "Asus Zenbook Fold", 853., 1280.),
+    screen("samsung-galaxy-a51-71", "Samsung Galaxy A51/71", 412., 914.),
+    screen("nest-hub", "Nest Hub", 1024., 600.),
+    screen("nest-hub-max", "Nest Hub Max", 1280., 800.),
 ];
 
 impl Preset {

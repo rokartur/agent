@@ -46,7 +46,7 @@ fn full(count: u32) -> String {
     let digits = count.to_string();
     let mut out = String::new();
     for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at) % 3 == 0 {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
             out.push(',');
         }
         out.push(digit);
@@ -74,7 +74,7 @@ fn spoken(lines: Lines) -> String {
 impl ThreadChanges {
     pub fn new(session: String, open: impl Fn(&mut Window, &mut App) + 'static, cx: &mut Context<ThreadChanges>) -> ThreadChanges {
         let id = session.clone();
-        let counts = query::query(format!("thread-changes/{session}"), move |app: AppHandle| ade_host::review::commands::review_line_counts(app.state(), id.clone()), cx);
+        let counts = query::query(format!("thread-changes/{session}"), move |app: AppHandle| ade_host::review::commands::review_line_counts(app.state(), id.clone()), cx).fresh_for(Duration::from_secs(5), cx);
         let seen = query::watch(&counts, cx);
         let looks = cx.spawn(async move |this, cx| {
             loop {
@@ -87,10 +87,6 @@ impl ThreadChanges {
         ThreadChanges { counts, open: Rc::new(open), focus: cx.focus_handle(), _looks: looks, _seen: seen }
     }
 
-    /// Whether the card has it to show.
-    pub fn any(&self, cx: &App) -> bool {
-        self.counts.data(cx).is_some_and(|counts| counts.is_some())
-    }
 }
 
 /// The table of the tooltip: each kind with its lines, then all of them.

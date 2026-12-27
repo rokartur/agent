@@ -11,6 +11,7 @@ pub mod title;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use ade_core::activity::Entry;
 use ade_core::event::Event;
@@ -18,12 +19,12 @@ use ade_core::layout::{Layout, Tab};
 use ade_host::window::SessionInfo;
 use ade_host::worktrees::ActionsView;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, AnyWindowHandle, Context, Entity, FocusHandle, Focusable as _, Pixels, SharedString, Size, Subscription, Task, WeakFocusHandle, Window, div, px};
+use gpui_kit::{AnyView, AnyWindowHandle, Context, Entity, FocusHandle, Focusable as _, Pixels, SharedString, Size, Subscription, Task, WeakFocusHandle, Window};
 
 use super::dock::layout::{self as panes, Id, Origin, Panes, Region, lane, tab_key, terminal_owner};
 use super::dock::selection::{self, BrowserViews, Closed, Range};
 use super::dock::view::{Drag, GroupBox};
-use super::nav::{self, After, DiffRequest, Forge, Go, Insert, OpenFile, Page, Shown};
+use super::nav::{self, After, DiffRequest, Go, OpenFile, Page, Shown};
 use super::navigation::{self, COMPACT, Details, SHEET, Visits, is_scratch};
 use super::quit::Quit;
 use super::tabs::{self, Ask, Status, TabContent, TabView};
@@ -185,7 +186,7 @@ fn details_setting(cx: &mut gpui_kit::App) -> Held<(bool, bool)> {
         let field = view.pages.iter().flat_map(|page| &page.fields).find(|field| field.path == ["thread_details"]);
         Ok(field.map_or((true, false), |field| (field.value != false, field.locked)))
     };
-    query::blocking("settings/thread-details", ask, cx)
+    query::blocking("settings/thread-details", ask, cx).fresh_for(Duration::from_secs(30), cx)
 }
 
 impl Workspace {
@@ -244,7 +245,9 @@ impl Workspace {
                 if std::env::var_os("ADE_E2E_LISTEN").is_some() {
                     return;
                 }
-                if !window.is_window_active() {
+                if window.is_window_active() {
+                    query::returned(cx);
+                } else {
                     workspace.cancel_drag(cx);
                     workspace.threads.cancel();
                     workspace.swipe.reset();

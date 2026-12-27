@@ -2,8 +2,6 @@
 
 // No console beside the window; a debug build keeps it for what it prints.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-// Goes with the last area that is not ported: until then much of what the areas share has no user yet.
-#![allow(dead_code, unused_imports)]
 
 mod a11y;
 mod badge;

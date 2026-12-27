@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use super::dialogs;
 use super::model::{cause_label, checkpoint, choice_for_digit, folder_name, format_when, move_selection, needs_you, open_question, run_detail, workflow_status};
-use super::parts::{self, Fails, KEY, act, clock, confirm, definitions, empty_note, failure_alert, group, head, now, quiet, row, row_main, row_title, section, told};
+use super::parts::{self, Fails, act, clock, confirm, definitions, empty_note, failure_alert, group, head, now, quiet, row, row_main, row_title, section, told};
 use super::webhooks::code_block;
 use crate::i18n::tr_with;
 use crate::look::elements::Asks;

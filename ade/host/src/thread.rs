@@ -96,7 +96,9 @@ pub async fn attachment_preview(store: State<'_, Mutex<Store>>, path: String) ->
     if !path.starts_with(ade_core::workspace::canonicalize(&blobs).map_err(|error| error.to_string())?) {
         return Ok(None);
     }
-    let Some(mime) = ade_core::prompt::image_mime(&path.to_string_lossy()) else { return Ok(None) };
+    // No agent takes an AVIF as a picture, so it is not among theirs, but the window draws it.
+    let avif = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("avif"));
+    let Some(mime) = ade_core::prompt::image_mime(&path.to_string_lossy()).or(avif.then_some("image/avif")) else { return Ok(None) };
     if path.metadata().map_err(|error| error.to_string())?.len() > 10 << 20 {
         return Ok(None);
     }

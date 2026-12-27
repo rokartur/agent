@@ -32,8 +32,6 @@ pub enum TriggerKind {
 }
 
 impl TriggerKind {
-    pub const ALL: [TriggerKind; 5] = [TriggerKind::Interval, TriggerKind::FixedTime, TriggerKind::Cron, TriggerKind::Once, TriggerKind::Webhook];
-
     pub fn label(self) -> &'static str {
         match self {
             TriggerKind::Interval => "Every",
@@ -208,7 +206,7 @@ pub fn parse_local(text: &str) -> Option<u64> {
 
 /// The largest unit that divides the interval, so 7 200 000 ms reads as 2 hours.
 pub fn split_interval(ms: u64) -> (u64, Unit) {
-    let whole = [Unit::Days, Unit::Hours, Unit::Minutes].into_iter().find(|unit| ms >= unit.ms() && ms % unit.ms() == 0);
+    let whole = [Unit::Days, Unit::Hours, Unit::Minutes].into_iter().find(|unit| ms >= unit.ms() && ms.is_multiple_of(unit.ms()));
     whole.map_or((((ms + MINUTE / 2) / MINUTE).max(1), Unit::Minutes), |unit| (ms / unit.ms(), unit))
 }
 
@@ -491,8 +489,8 @@ pub fn relative_time(at: u64, now: u64) -> String {
         return format_when(at);
     }
     let (by, unit) = match distance {
-        ..HOUR => (MINUTE, "min"),
-        ..DAY => (HOUR, "h"),
+        0..HOUR => (MINUTE, "min"),
+        HOUR..DAY => (HOUR, "h"),
         _ => (DAY, "d"),
     };
     let count = (distance + by / 2) / by;

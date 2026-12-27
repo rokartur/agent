@@ -1,7 +1,8 @@
 //! What the interface shows of the host's answers, kept by key and shared by every view that asks for the same: a view
 //! `use_query`s a key with the call that answers it, draws what is there, and draws again when the answer changes.
 //! `invalidate` asks again for what is on screen and forgets the rest. An event of the host can do that by itself
-//! (`refresh_on`).
+//! (`refresh_on`). A view that opens where nobody was looking gets the answer that is there and asks again, unless the
+//! answer is still fresh (`Held::fresh_for`); so does a window that was away (`returned`).
 
 use std::any::Any;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -9,12 +10,22 @@ use std::future::Future;
 use std::ops::Deref;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use ade_host::shell::{AppHandle, Event, task};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription, Window};
 
 /// How many answers nobody shows any more stay for whoever comes back to them.
 const KEPT: usize = 128;
+
+/// A view that takes an answer anew for every frame does not open anew each time.
+const FRAME: Duration = Duration::from_millis(500);
+
+/// How old an answer is before a window that comes back asks for it again.
+const AWAY: Duration = Duration::from_secs(30);
+
+/// For an answer that only an event or the user makes stale.
+pub const ALWAYS: Duration = Duration::MAX;
 
 type Fetch<T> = Rc<dyn Fn(AppHandle) -> Pin<Box<dyn Future<Output = Result<T, String>> + Send>>>;
 
@@ -26,6 +37,11 @@ pub struct Query<T> {
     fetch: Fetch<T>,
     /// The number of the last call: an older one that ends later is dropped.
     asked: usize,
+    /// When the last answer came.
+    answered: Option<Instant>,
+    fresh: Duration,
+    /// Whether a window that comes back asks again.
+    returns: bool,
 }
 
 /// A view's hold on an answer.
@@ -56,12 +72,25 @@ impl<T: 'static> Held<T> {
     pub fn error<'a>(&self, cx: &'a App) -> Option<&'a SharedString> {
         self.query.read(cx).error.as_ref()
     }
+
+    /// For how long a view that opens takes the answer as it is.
+    pub fn fresh_for(self, fresh: Duration, cx: &mut App) -> Self {
+        if self.query.read(cx).fresh != fresh {
+            self.query.update(cx, |query, _| query.fresh = fresh);
+        }
+        self
+    }
+
 }
 
 struct Entry {
     held: Box<dyn Any>,
     users: Rc<()>,
     refetch: Rc<dyn Fn(&mut App)>,
+    /// Asks again when the answer is older than this and no longer fresh.
+    renew: Rc<dyn Fn(Duration, &mut App)>,
+    /// When a view last asked for it.
+    touched: Instant,
 }
 
 #[derive(Default)]
@@ -83,12 +112,18 @@ pub fn install(cx: &mut App) {
 /// `format!("sessions/{id}/git")`.
 pub fn query<T: Send + 'static, F: Future<Output = Result<T, String>> + Send + 'static>(key: impl Into<String>, fetch: impl Fn(AppHandle) -> F + 'static, cx: &mut App) -> Held<T> {
     let key = key.into();
-    if let Some(entry) = cx.global::<Cache>().entries.get(&key) {
+    if let Some(entry) = cx.global_mut::<Cache>().entries.get_mut(&key) {
         let query: &Entity<Query<T>> = entry.held.downcast_ref().unwrap_or_else(|| panic!("two answers of different types under {key}"));
-        return Held { query: query.clone(), users: entry.users.clone() };
+        let opened = Rc::strong_count(&entry.users) == 1 && entry.touched.elapsed() > FRAME;
+        entry.touched = Instant::now();
+        let (held, renew) = (Held { query: query.clone(), users: entry.users.clone() }, entry.renew.clone());
+        if opened {
+            renew(FRAME, cx);
+        }
+        return held;
     }
     let fetch: Fetch<T> = Rc::new(move |app| Box::pin(fetch(app)));
-    let query = cx.new(|_| Query { data: None, error: None, loading: false, fetch, asked: 0 });
+    let query = cx.new(|_| Query { data: None, error: None, loading: false, fetch, asked: 0, answered: None, fresh: Duration::ZERO, returns: true });
     let users = Rc::new(());
     let refetch = {
         let query = query.downgrade();
@@ -96,8 +131,14 @@ pub fn query<T: Send + 'static, F: Future<Output = Result<T, String>> + Send + '
             let _ = query.update(cx, |query, cx| query.refetch(cx));
         })
     };
+    let renew = {
+        let query = query.downgrade();
+        Rc::new(move |older: Duration, cx: &mut App| {
+            let _ = query.update(cx, |query, cx| query.renew(older, cx));
+        })
+    };
     let cache = cx.global_mut::<Cache>();
-    cache.entries.insert(key.clone(), Entry { held: Box::new(query.clone()), users: users.clone(), refetch });
+    cache.entries.insert(key.clone(), Entry { held: Box::new(query.clone()), users: users.clone(), refetch, renew, touched: Instant::now() });
     cache.order.push_back(key);
     let held = Held { query: query.clone(), users };
     if cache.entries.len() > KEPT {
@@ -127,13 +168,10 @@ pub fn watch_in<T: 'static, V: 'static>(held: &Held<T>, window: &mut Window, cx:
     cx.observe_in(&held.query, window, move |view, _, window, cx| changed(view, window, cx))
 }
 
-/// Asks again for an answer that was there before the view that opens now: with nobody looking it may have changed.
-/// The old one is shown until then.
+/// Asks again for an answer that was there before the view that opens now, unless it is still fresh, also when another
+/// view shows it. The old one is shown until then.
 pub fn reopened<T: Send + 'static>(held: &Held<T>, cx: &mut App) {
-    let query = held.query.read(cx);
-    if query.data.is_some() && !query.loading {
-        held.query.update(cx, |query, cx| query.refetch(cx));
-    }
+    held.query.update(cx, |query, cx| query.renew(Duration::ZERO, cx));
 }
 
 fn forget(cx: &mut App) {
@@ -152,11 +190,7 @@ fn forget(cx: &mut App) {
 /// and asked for again.
 pub fn fresh<T: Send + 'static, F: Future<Output = Result<T, String>> + Send + 'static>(key: impl Into<String>, fetch: impl Fn(AppHandle) -> F + 'static, cx: &mut App) -> Held<T> {
     let held = query(key, fetch, cx);
-    held.update(cx, |query, cx| {
-        if !query.loading {
-            query.refetch(cx);
-        }
-    });
+    reopened(&held, cx);
     held
 }
 
@@ -182,6 +216,14 @@ pub fn invalidate(prefix: &str, cx: &mut App) {
     }
 }
 
+/// The window is in front again: asks for what is on screen and no longer fresh.
+pub fn returned(cx: &mut App) {
+    let shown: Vec<_> = cx.global::<Cache>().entries.values().filter(|entry| Rc::strong_count(&entry.users) > 1).map(|entry| entry.renew.clone()).collect();
+    for renew in shown {
+        renew(AWAY, cx);
+    }
+}
+
 /// Puts `data` in place of the answer under `key`, for a change the window already knows.
 pub fn set<T: 'static>(key: &str, data: T, cx: &mut App) {
     let query = cx.global::<Cache>().entries.get(key).and_then(|entry| entry.held.downcast_ref::<Entity<Query<T>>>()).cloned();
@@ -189,6 +231,7 @@ pub fn set<T: 'static>(key: &str, data: T, cx: &mut App) {
         query.update(cx, |query, cx| {
             query.asked += 1;
             (query.data, query.error, query.loading) = (Some(Rc::new(data)), None, false);
+            query.answered = Some(Instant::now());
             cx.notify();
         });
     }
@@ -209,6 +252,16 @@ pub(crate) fn heard(event: &Event, cx: &mut App) {
 }
 
 impl<T: Send + 'static> Query<T> {
+    /// `older` is how old an answer must be at least; the one for a window that comes back is `AWAY`.
+    fn renew(&mut self, older: Duration, cx: &mut Context<Query<T>>) {
+        // What failed is not fresh for any time.
+        let fresh = if self.error.is_some() { older } else { older.max(self.fresh) };
+        let stale = self.answered.is_some_and(|at| at.elapsed() > fresh);
+        if stale && !self.loading && (self.returns || older != AWAY) {
+            self.refetch(cx);
+        }
+    }
+
     pub fn refetch(&mut self, cx: &mut Context<Query<T>>) {
         self.asked += 1;
         self.loading = true;
@@ -221,6 +274,7 @@ impl<T: Send + 'static> Query<T> {
                     return;
                 }
                 query.loading = false;
+                query.answered = Some(Instant::now());
                 match answer {
                     Ok(data) => (query.data, query.error) = (Some(Rc::new(data)), None),
                     Err(error) => query.error = Some(error.into()),
@@ -295,6 +349,28 @@ mod tests {
         cx.update(|cx| reopened(&third, cx));
         assert!(cx.update(|cx| third.data(cx).is_some()));
         until(cx, |cx| third.data(cx).is_some_and(|count| **count == 3)).await;
+    }
+
+    #[gpui_kit::test]
+    async fn a_view_that_opens_where_nobody_looked_asks_again_once_the_answer_is_not_fresh(cx: &mut TestAppContext) {
+        let _app = crate::host::tests::host(cx, |_| {});
+        let calls = Arc::new(AtomicUsize::new(0));
+        let ask = |key: &'static str, fresh: Duration, cx: &mut App| {
+            let calls = calls.clone();
+            query(key, move |_| std::future::ready(Ok(calls.fetch_add(1, Ordering::SeqCst))), cx).fresh_for(fresh, cx)
+        };
+        for (key, fresh, after) in [("left/a", Duration::ZERO, 2), ("left/b", ALWAYS, 3)] {
+            let first = cx.update(|cx| ask(key, fresh, cx));
+            until(cx, |cx| first.data(cx).is_some()).await;
+            drop(first);
+            // A frame later it is the same view.
+            drop(cx.update(|cx| ask(key, fresh, cx)));
+            std::thread::sleep(FRAME * 2);
+            let again = cx.update(|cx| ask(key, fresh, cx));
+            assert!(cx.update(|cx| again.data(cx).is_some()), "what was there is shown meanwhile");
+            until(cx, |cx| !again.read(cx).loading).await;
+            assert_eq!(calls.load(Ordering::SeqCst), after);
+        }
     }
 
     #[gpui_kit::test]

@@ -61,8 +61,6 @@ pub enum Reason {
     Outside,
     /// Its trigger, a choice in it, or the code that opened it.
     Asked,
-    /// The window went to the background.
-    Blur,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

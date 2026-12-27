@@ -212,12 +212,6 @@ impl CommandPalette {
         self
     }
 
-    /// Rings its field while the keyboard is in it, as the first session's palette does.
-    pub fn ringed(mut self) -> CommandPalette {
-        self.ringed = true;
-        self
-    }
-
     /// What stands between the field and the rows, such as the chips that narrow them.
     pub fn under(mut self, build: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) -> CommandPalette {
         self.under = Some(Rc::new(build));

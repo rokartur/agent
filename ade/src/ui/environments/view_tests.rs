@@ -2,7 +2,6 @@
 
 use ade_host::client_access::{ClientAccessView, NetworkView};
 use ade_host::linked_hosts::{LinkedHostsView, Sharing};
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, App, ElementId, TestAppContext, Window};
@@ -135,7 +134,7 @@ fn settings_that_cannot_be_used_lock_every_change(cx: &mut TestAppContext) {
 fn a_used_ticket_takes_its_code_off_the_page(cx: &mut TestAppContext) {
     let view = ClientAccessView { pairings: vec![waiting()], ..access() };
     let (window, _held) = access_page(view.clone(), cx);
-    see(window, cx, |window, cx| super::client_access::show_ticket(ticket(), window, cx));
+    see(window, cx, |window, cx| super::client_access::pairing::show(ticket(), window, cx));
     cx.run_until_parked();
     see(window, cx, |window, _| assert!(shows(window, "copy-link") && shows(window, "copy-code")));
     // The device that used it takes the pairing off the list.

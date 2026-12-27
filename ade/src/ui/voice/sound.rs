@@ -102,7 +102,7 @@ pub mod heard {
     /// How loud a WAV of 16 bits a sample is on the whole; 0 for any other sound.
     pub fn level(bytes: &[u8]) -> f64 {
         let Some(samples) = bytes.get(44..).filter(|_| bytes.starts_with(b"RIFF")) else { return 0. };
-        let samples = samples.chunks_exact(2).map(|sample| f64::from(i16::from_le_bytes([sample[0], sample[1]])) / 32_768.);
+        let samples = samples.as_chunks::<2>().0.iter().map(|sample| f64::from(i16::from_le_bytes([sample[0], sample[1]])) / 32_768.);
         let (sum, count) = samples.fold((0., 0_u32), |(sum, count), sample| (sum + sample * sample, count + 1));
         (sum / f64::from(count.max(1))).sqrt()
     }

@@ -1,7 +1,6 @@
 //! What Agent shows for a Codex account on its ChatGPT connection: there are no speed tiers and no limit windows, so a
 //! link to ChatGPT's own usage page stands in their place, as in T3 Code's ChatGptSharingControl and ChatGptUsageButton.
 
-use ade_host::providers::SessionLimits;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Role, Window, div, px};
 
@@ -9,10 +8,7 @@ use super::parts::mark;
 use crate::host;
 use crate::i18n::tr;
 use crate::look::{look, radius, text};
-use crate::query::{self, Held};
-use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
-use crate::ui::kit::menu::{Item, Items};
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::kit::{focus_ring, focus_visible};
@@ -26,16 +22,6 @@ fn open_usage(window: &mut Window, cx: &mut App) {
             }
         })
         .detach();
-}
-
-/// The limits of session `id`, asked for when `command` runs Codex' app server; its `chatgpt` says whether the thread is
-/// on its account's ChatGPT connection.
-pub fn limits(id: &str, command: &[String], cx: &mut App) -> Option<Held<SessionLimits>> {
-    if !command.iter().any(|arg| arg == "app-server") {
-        return None;
-    }
-    let of = id.to_string();
-    Some(query::blocking(format!("session-limits/{id}/chatgpt"), move |app| ade_host::providers::session_limits(app, of.clone()), cx))
 }
 
 pub fn usage_button(cx: &App) -> Button {
@@ -68,12 +54,6 @@ fn plan_label(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
 /// Stands where a thread's limit bars would.
 pub fn plan(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     div().flex().flex_wrap().items_center().justify_between().gap(px(8.)).px(px(10.)).child(plan_label(window, cx)).child(usage_button(cx))
-}
-
-/// The end of the model menu, where the speed options would be. The link is a menu item, so the arrow keys reach it.
-pub fn plan_items(items: Items, window: &mut Window, cx: &mut App) -> Items {
-    let label = div().px(px(8.)).py(px(4.)).child(plan_label(window, cx));
-    items.separator().other(label).item(Item::new(tr("Manage usage", cx)).leading(icon("external-link", 14.)).on_select(open_usage))
 }
 
 /// The usage page's row: these accounts report no limits here.

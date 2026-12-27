@@ -1,5 +1,8 @@
 // The thread's own scenes: every kind of row, what a reply can hold, the activity page.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { seedIndex, seedSession } from "../e2e/app";
+import { png, silentWav, storeBlob } from "../e2e/media-fixtures";
 import { prompt, records, session, turn, type Scene } from "./scenes";
 
 /** One thread of these events, open in the window. */
@@ -169,6 +172,75 @@ const work = () => [
 ];
 const asked = () => [prompt("Clean up"), { type: "turn_start" }, ...rows().slice(6, 7)];
 
+/** The cards of an agent's reports about Agent: one that waits, a saved and a declined one. */
+const feedback: Scene = {
+  seed: (home) => {
+    seedIndex(home, [session(home, "t", "Every kind of row", 1)]);
+    seedSession(home, "t", records([prompt("Report it"), ...turn({ type: "agent_text", text: "I filed a report." })]));
+    const trace = (text?: string) => ({
+      turns: 1,
+      text_turns: text ? 1 : 0,
+      truncated: false,
+      entries: [
+        { turn: 1, type: "user", length: 9, ...(text && { text }) },
+        { turn: 1, type: "tool", tool: "search", outcome: "error", duration_ms: 1200 },
+        { turn: 1, type: "assistant", length: 17 },
+      ],
+    });
+    const card = (id: string, status: string, more: object = {}) => ({
+      id,
+      thread: "t",
+      turn: 0,
+      created_at: `2026-01-02T10:00:0${id}.000Z`,
+      status,
+      preview: {
+        kind: "bug",
+        subject: "general",
+        expected: "The list of files that changed",
+        actual: "An empty list, although two files changed since the last commit of the branch that was checked out",
+        workaround: "Asked git",
+        trace: trace(),
+      },
+      conversation_trace: null,
+      answered_at: status === "pending" ? null : "2026-01-02T10:01:00.000Z",
+      ...more,
+    });
+    const requests = [
+      card("1", "pending", { conversation_trace: trace("Report it") }),
+      card("2", "saved"),
+      card("3", "declined"),
+    ];
+    const dir = join(home, ".agents", "app", "feedback");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, "reports.json"), JSON.stringify({ version: 1, reports: [], requests }), { mode: 0o600 });
+  },
+  size: [1100, 1000],
+};
+
+/** What a prompt carries and an agent sends: a picture, a recording, a video nobody played, a photo the page cannot draw. */
+const media: Scene = {
+  seed: (home) => {
+    const fields = readFileSync(join(import.meta.dirname, "../../tests/fixtures/fields.avif")).toString("base64");
+    const attachments = [
+      storeBlob(home, "pixel.png", png(96, 64, [32, 96, 160])),
+      storeBlob(home, "silence.wav", silentWav(30)),
+      storeBlob(home, "clip.mp4", readFileSync(join(import.meta.dirname, "../e2e/fixtures/clip.mp4"))),
+      storeBlob(home, "phone.heic", "no picture"),
+    ];
+    seedIndex(home, [session(home, "t", "Every kind of row", 1)]);
+    seedSession(
+      home,
+      "t",
+      records([
+        { type: "user", text: "Look at these", attachments },
+        { type: "agent_image", mime: "image/avif", data: fields },
+        ...turn({ type: "agent_text", text: `Four fields:\n\n![fields](data:image/avif;base64,${fields})` }),
+      ]),
+    );
+  },
+  size: [1100, 1000],
+};
+
 const usual: [number, number] = [1100, 780];
 /** A function, since scenes.ts reads this file before it has made what this one takes from it. */
 export const threadScenes = (): Record<string, Scene> => ({
@@ -180,6 +252,8 @@ export const threadScenes = (): Record<string, Scene> => ({
   thread_math: thread([prompt("Show the formulas"), ...turn({ type: "agent_text", text: MATH })], [1100, 1000]),
   thread_work: thread(work(), [1100, 1100]),
   thread_agents: thread(agents(), usual),
+  thread_feedback: feedback,
+  thread_media: media,
   thread_asks: thread(asked(), usual),
   thread_wide: thread(work(), [1800, 1000]),
   thread_narrow: thread(work(), [560, 900]),

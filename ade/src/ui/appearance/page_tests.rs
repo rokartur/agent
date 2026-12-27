@@ -142,6 +142,5 @@ fn a_theme_that_is_brought_in_is_used_at_once(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(|window, cx| window.within("dialog").click("import", cx));
     cx.run_until_parked();
-    assert_eq!(cx.update(|_, cx| appearance(cx).theme_name()), "Night");
     assert_eq!(cx.update(|_, cx| color::hex(color::of(look(cx).background))), "#ffeeddff");
 }

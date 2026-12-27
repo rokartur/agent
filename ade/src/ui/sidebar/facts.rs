@@ -32,7 +32,6 @@ pub struct Facts {
     /// Core's groups as they came, and what the list keeps of them.
     pub all: Vec<Group>,
     pub groups: Vec<Group>,
-    pub rows: Vec<Rc<Thread>>,
     pub by_id: Rows,
     /// The same of core's groups: the open thread out of the scope is here.
     pub listed: Rows,
@@ -62,10 +61,6 @@ impl Facts {
     /// The thread, wherever a list has it: a title's menu needs no row.
     pub fn any(&self, id: &str) -> Option<&Rc<Thread>> {
         self.by_id.get(id).or_else(|| self.listed.get(id)).or_else(|| self.elsewhere.get(id))
-    }
-
-    pub fn project(&self, path: &str) -> Option<&Project> {
-        self.projects.iter().find(|project| project.path == path)
     }
 
     pub fn members(&self, group: &str) -> Vec<Rc<Thread>> {

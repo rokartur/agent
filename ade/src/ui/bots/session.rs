@@ -7,9 +7,8 @@ use ade_core::bots::{Bot, BotState, Job, JobState, Link};
 use ade_host::bots::{BotChange, View};
 use ade_host::forge::{ForgeRepo, ForgeScope, forge_repo};
 use ade_host::window::SessionInfo;
-use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Subscription, Task, Window, div, px};
 
 use super::figure::Figure;
 use super::model::{asked_about, asked_bot, job_label, job_tone, jobs_on};

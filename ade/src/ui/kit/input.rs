@@ -69,6 +69,7 @@ macro_rules! field_methods {
             }
 
             /// Marks its text as wrong without saying why.
+            #[allow(dead_code)]
             pub fn invalid(mut self, invalid: bool) -> Self {
                 self.field.invalid = invalid;
                 self

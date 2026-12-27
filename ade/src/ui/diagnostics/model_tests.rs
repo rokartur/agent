@@ -1,6 +1,5 @@
 //! OPS-08, OPS-09, OPS-12: what the diagnostics pages work out before they draw anything.
 
-use ade_host::diagnostics::{ResourceAggregate, ResourceGroups};
 use gpui_kit::TestAppContext;
 
 use super::*;
@@ -39,11 +38,6 @@ pub fn tree() -> Vec<ProcessInfo> {
         process(220, 210, 3, "cargo", Child),
         process(300, 100, 1, "zsh", Terminal),
     ]
-}
-
-pub fn groups() -> ResourceGroups {
-    let of = |process_count, megabytes: u64| ResourceAggregate { process_count, cpu_percent: 6., resident_bytes: megabytes << 20, io_read_per_second: Some(1536.), io_write_per_second: Some(0.) };
-    ResourceGroups { backend: of(4, 400), desktop: of(2, 200), all: of(6, 600) }
 }
 
 fn english() -> Format {

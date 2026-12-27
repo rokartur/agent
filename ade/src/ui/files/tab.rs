@@ -92,7 +92,7 @@ impl Route {
 
 enum Content {
     None,
-    Editor(Entity<FileEditor>, Subscription),
+    Editor(Entity<FileEditor>, #[expect(dead_code, reason = "it hears the editor's close")] Subscription),
     Text(Entity<TextView>),
     Preview(Rc<dyn Handle>),
 }
@@ -291,7 +291,7 @@ impl Files {
                         async move { remote_workspace(app, id).await }
                     },
                     cx,
-                );
+                ).fresh_for(Duration::from_secs(30), cx);
                 let heard = cx.observe_in(&*held, window, |view, _, window, cx| view.listed(window, cx));
                 if held.data(cx).is_some() || held.error(cx).is_some() {
                     held.update(cx, |query, cx| query.refetch(cx));

@@ -260,7 +260,9 @@ fn as_faces_the_bots_stand_side_by_side_in_their_groups_and_one_unfolds_under_it
     assert_eq!([256., 120., 2000.].map(columns_in), [3, 2, 8]);
 
     Panel { columns: 3, unfolded: Some("two"), ..Panel::of(&all) }.items(|items| {
-        let go = |key: &str, to| step_from(items, key, to);
+        let rows: Vec<Vec<String>> = items.iter().map(PanelItem::stops).collect();
+        let rows: Vec<&[String]> = rows.iter().map(Vec::as_slice).collect();
+        let go = |key: &str, to| step_in(&rows, key, to);
         assert_eq!(go("cap", Step::Right).as_deref(), Some("one"));
         assert_eq!(go("cap", Step::Left), None);
         assert_eq!(go("two", Step::Down).as_deref(), Some("order:two"));

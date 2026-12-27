@@ -32,7 +32,7 @@ fn folder() -> TempDir {
 
 /// The folder's real name: macOS keeps its temporary folders behind a link.
 fn real(folder: &Path) -> String {
-    folder.canonicalize().unwrap().to_string_lossy().into_owned()
+    ade_core::workspace::canonicalize(folder).unwrap().to_string_lossy().into_owned()
 }
 
 #[gpui_kit::test]

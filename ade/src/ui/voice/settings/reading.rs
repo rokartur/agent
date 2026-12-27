@@ -3,6 +3,7 @@
 //! here and the old voice goes on, so no reading ends in a missing key.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use ade_host::speech::reading::{self as host_reading, SpeechChoices};
 use ade_host::speech::voices::{ReadingModel, ReadingModels};
@@ -196,7 +197,7 @@ fn cloud_voices(provider: Provider, asks: bool, choice: Reading, window: &mut Wi
         return alone(choose).into_any_element();
     }
     let engine = provider.id();
-    let ask = |cx: &mut App| query::query(format!("{CHOICES}/{engine}"), move |app| host_reading::read_aloud_choices(app, engine.into()), cx);
+    let ask = |cx: &mut App| query::query(format!("{CHOICES}/{engine}"), move |app| host_reading::read_aloud_choices(app, engine.into()), cx).fresh_for(Duration::from_secs(600), cx);
     let listed: Held<SpeechChoices> = held("voices", ask, window, cx);
     let Some(list) = listed.data(cx).cloned() else {
         let Some(error) = listed.error(cx).cloned() else {
