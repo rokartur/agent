@@ -25,6 +25,12 @@ function fetchRaw(url: URL, method = "GET", headers: Record<string, string> = {}
   );
 }
 
+/** The address of the open page with this title, empty while there is none. */
+async function titled(pages: Awaited<ReturnType<typeof nativePages>>, title: string) {
+  for (const { url } of await pages.targets()) if ((await pages.title(url)) === title) return url;
+  return "";
+}
+
 test("a local file opens from its folder with its styles, images and links, and nothing else is served", async ({
   launch,
 }) => {
@@ -60,9 +66,8 @@ test("a local file opens from its folder with its styles, images and links, and 
       let served = "";
       await expect
         .poll(async () => {
-          const target = (await pages.targets()).find((candidate) => loopback.test(candidate.url));
-          served = target?.url ?? "";
-          return target?.title;
+          served = (await pages.targets()).find((candidate) => loopback.test(candidate.url))?.url ?? "";
+          return served && (await pages.title(served));
         })
         .toBe("yes 17");
       const root = loopback.exec(served)![0];
@@ -135,7 +140,7 @@ test("a folder opens its index, and a folder without one or a hidden file is ref
       await address.fill(join(cwd, "docs"));
       await address.press("Enter");
       await expect
-        .poll(async () => (await pages.targets()).find((target) => target.title === "Docs index")?.url ?? "")
+        .poll(() => titled(pages, "Docs index"))
         .toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/index\.html$/);
       await address.fill(join(cwd, "empty"));
       await address.press("Enter");
@@ -143,7 +148,7 @@ test("a folder opens its index, and a folder without one or a hidden file is ref
       await address.fill(join(cwd, ".hidden.html"));
       await address.press("Enter");
       await expect(tab.getByRole("alert")).toContainText("Agent does not show hidden files.");
-      expect((await pages.targets()).some((target) => target.title === "Hidden")).toBe(false);
+      expect(await titled(pages, "Hidden")).toBe("");
     } finally {
       await pages.close().catch(() => undefined);
       await app.quit();
@@ -174,7 +179,7 @@ test("a picked element of a local file reaches the message with the file's addre
       await address.press("Enter");
       let served = "";
       await expect
-        .poll(async () => (served = (await pages.targets()).find((target) => target.title === "Pick")?.url ?? ""), {
+        .poll(async () => (served = await titled(pages, "Pick")), {
           timeout: 15_000,
         })
         .toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/pick\.html$/);
