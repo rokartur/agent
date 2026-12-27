@@ -400,7 +400,7 @@ impl Browser {
     fn focus_page(&self, cx: &mut Context<Browser>) {
         let (native, asked) = (self.native.clone(), self.fields_asked);
         self.enqueue(cx, move |this, mut cx| async move {
-            if this.read_with(&cx, |this, _| this.fields_asked == asked) != Ok(true) {
+            if !this.read_with(&cx, |this, _| this.fields_asked == asked).unwrap_or(false) {
                 return Ok(());
             }
             cx.update(|cx| native.act(BrowserAction::Focus, cx)).await
