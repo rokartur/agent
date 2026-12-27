@@ -65,6 +65,13 @@ impl ClipOperation {
 }
 
 impl Shape {
+    fn scaled(self, scale: &super::element_scale::ElementScale) -> Self {
+        Self {
+            bounds: scale.bounds(self.bounds),
+            radii: self.radii.map(|radius| scale.bounds(Bounds { origin: Default::default(), size: *radius }).size),
+        }
+    }
+
     fn for_style(style: &Style, bounds: Bounds<Pixels>, rem: Pixels, scale: f32) -> Option<Self> {
         // CSS curves overflow's padding edge only when both axes clip.
         if style.overflow.x == Overflow::Visible || style.overflow.y == Overflow::Visible {
@@ -219,6 +226,11 @@ pub(crate) fn paint_children(
     let Some(shape) = Shape::for_style(style, bounds, window.rem_size(), window.scale_factor())
     else {
         return paint(window, cx);
+    };
+    // Agent's change: CSS `scale`.
+    let shape = match window.next_frame.scene.fast_element_scale {
+        Some(scale) => shape.scaled(&scale),
+        None => shape,
     };
     record(&mut window.next_frame.scene, ClipOperation::Begin(shape));
     paint(window, cx);

@@ -215,17 +215,18 @@ impl State {
     }
 }
 
-/// How visible the popup is, and how far from its place.
-fn pose(state: &State, reduced: bool, now: Instant) -> (f32, f32, bool) {
-    let Some(turned) = state.turned else { return (0., 0., false) };
+/// How visible the popup is, how far from its place, how large, and whether it still moves.
+fn pose(state: &State, reduced: bool, now: Instant) -> (f32, f32, f32, bool) {
+    let Some(turned) = state.turned else { return (0., 0., 1., false) };
     let still = reduced || state.instant && state.open;
     let lasts = if state.open { duration::EXIT } else { duration::INSTANT };
     let at = if still { 1. } else { (now.saturating_duration_since(turned).as_secs_f32() / lasts.as_secs_f32()).min(1.) };
     if state.open {
         let come = motion::spring_curve().sample(at);
-        (come, 3. * (1. - come), at < 1.)
+        (come, 3. * (1. - come), 0.98 + 0.02 * come, at < 1.)
     } else {
-        (1. - motion::easing(motion::STANDARD).sample(at), 0., at < 1.)
+        let left = 1. - motion::easing(motion::STANDARD).sample(at);
+        (left, 0., if reduced { 1. } else { 0.98 + 0.02 * left }, at < 1.)
     }
 }
 
@@ -250,7 +251,7 @@ impl RenderOnce for Tooltip {
             });
         }
         let now = cx.background_executor().now();
-        let (opacity, away, moving) = pose(state.read(cx), look(cx).reduced_motion, now);
+        let (opacity, away, scale, moving) = pose(state.read(cx), look(cx).reduced_motion, now);
         if moving {
             window.request_animation_frame();
         }
@@ -305,6 +306,7 @@ impl RenderOnce for Tooltip {
                     })
                 })
                 .opacity(opacity)
+                .scale(scale)
                 .relative()
                 // The kit rounds a place to whole px, and the web to those of the screen.
                 .left(off.x)

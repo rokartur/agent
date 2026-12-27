@@ -5,6 +5,8 @@ use gpui_kit::base::input::{InputBaseState, InputEditorStyle, InputModeKind};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{AnyElement, App, Bounds, Element, ElementId, Entity, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels, Window};
 
+use crate::look::{fade, look};
+
 type Tint = Box<dyn Fn(&mut App)>;
 
 pub struct Tinted {
@@ -14,23 +16,40 @@ pub struct Tinted {
 
 /// `inside`, the field of `state`, with its placeholder in `color`; without one in the theme's.
 pub fn tinted<M: InputModeKind>(inside: impl IntoElement, state: &Entity<InputBaseState<M>>, color: Option<Hsla>) -> Tinted {
+    restyled(inside, state, color.map(|color| move |style: &mut InputEditorStyle| style.muted_foreground = color))
+}
+
+/// `inside`, the text of `state`, without a ground under the line of the caret, as an editor without the keyboard has it.
+pub fn no_active_line<M: InputModeKind>(inside: impl IntoElement, state: &Entity<InputBaseState<M>>, none: bool) -> Tinted {
+    restyled(inside, state, none.then_some(|style: &mut InputEditorStyle| style.editor_active_line = None))
+}
+
+fn restyled<M: InputModeKind>(inside: impl IntoElement, state: &Entity<InputBaseState<M>>, change: Option<impl Fn(&mut InputEditorStyle) + 'static>) -> Tinted {
     let state = state.clone();
-    let tint = color.map(|color| {
+    let tint = change.map(|change| {
         Box::new(move |cx: &mut App| {
             let theme = cx.theme();
-            let style = InputEditorStyle {
+            let mut style = InputEditorStyle {
                 foreground: theme.foreground,
-                muted_foreground: color,
+                muted_foreground: theme.muted_foreground,
+                background: theme.highlight_theme.style.editor_background.unwrap_or(theme.background),
                 border: theme.border,
                 selection: theme.selection,
                 caret: theme.caret,
                 highlight_styles: theme.highlight_theme.clone(),
+                editor_active_line: theme.highlight_theme.style.editor_active_line,
                 ..InputEditorStyle::default()
             };
+            change(&mut style);
             state.update(cx, |state, _| state.set_editor_style(style));
         }) as Tint
     });
     Tinted { inside: inside.into_any_element(), tint }
+}
+
+/// The color a browser gives a placeholder that has none of its own: half of the text's.
+pub fn faint(cx: &App) -> Hsla {
+    fade(look(cx).foreground, 0.5)
 }
 
 impl Element for Tinted {

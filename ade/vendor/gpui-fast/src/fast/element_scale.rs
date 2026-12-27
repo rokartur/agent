@@ -1,0 +1,134 @@
+//! Agent's addition: CSS `scale` of a subtree. Every primitive it paints is scaled as it enters the scene, so no
+//! renderer knows of it; letters and icons are drawn from the size they have at rest, as Chromium draws a layer it
+//! animates. Where the pointer meets the subtree does not change.
+
+use crate::{Bounds, ContentMask, Pixels, Point, ScaledPixels, TransformationMatrix, Window, point, scene::Primitive, size};
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ElementScale {
+    scale: f32,
+    /// What keeps the point in place that all is scaled about, in device pixels.
+    shift: Point<f32>,
+    /// The mask around the subtree, which is not a part of it and stays.
+    around: Bounds<ScaledPixels>,
+}
+
+impl ElementScale {
+    fn point(&self, at: Point<ScaledPixels>) -> Point<ScaledPixels> {
+        point(ScaledPixels(at.x.0 * self.scale + self.shift.x), ScaledPixels(at.y.0 * self.scale + self.shift.y))
+    }
+
+    fn length(&self, length: ScaledPixels) -> ScaledPixels {
+        ScaledPixels(length.0 * self.scale)
+    }
+
+    pub(crate) fn bounds(&self, bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+        Bounds {
+            origin: self.point(bounds.origin),
+            size: bounds.size.map(|side| self.length(side)),
+        }
+    }
+
+    fn mask(&self, mask: ContentMask<ScaledPixels>) -> ContentMask<ScaledPixels> {
+        let (own, scaled, around) = (mask.bounds, self.bounds(mask.bounds), self.around);
+        let edge = |own: ScaledPixels, around: ScaledPixels, scaled: ScaledPixels| if own == around { own } else { scaled };
+        ContentMask {
+            bounds: Bounds::from_corners(
+                point(edge(own.left(), around.left(), scaled.left()), edge(own.top(), around.top(), scaled.top())),
+                point(edge(own.right(), around.right(), scaled.right()), edge(own.bottom(), around.bottom(), scaled.bottom())),
+            )
+            .intersect(&around),
+        }
+    }
+
+    fn matrix(&self) -> TransformationMatrix {
+        TransformationMatrix {
+            rotation_scale: [[self.scale, 0.], [0., self.scale]],
+            translation: [self.shift.x, self.shift.y],
+        }
+    }
+
+    pub(crate) fn apply(&self, primitive: &mut Primitive) {
+        match primitive {
+            Primitive::Shadow(shadow) => {
+                shadow.bounds = self.bounds(shadow.bounds);
+                shadow.shape_bounds = self.bounds(shadow.shape_bounds);
+                shadow.blur_radius = self.length(shadow.blur_radius);
+                shadow.corner_radii = shadow.corner_radii.map(|radius| self.length(*radius));
+                shadow.shape_corner_radii = shadow.shape_corner_radii.map(|radius| self.length(*radius));
+                shadow.content_mask = self.mask(shadow.content_mask);
+            }
+            Primitive::Quad(quad) => {
+                quad.bounds = self.bounds(quad.bounds);
+                quad.corner_radii = quad.corner_radii.map(|radius| self.length(*radius));
+                quad.border_widths = quad.border_widths.map(|width| self.length(*width));
+                quad.content_mask = self.mask(quad.content_mask);
+            }
+            Primitive::Path(path) => path.scale(self.scale, self.shift, self.mask(*path.content_mask())),
+            Primitive::Underline(line) => {
+                line.bounds = self.bounds(line.bounds);
+                line.thickness = self.length(line.thickness);
+                line.wave_thickness = self.length(line.wave_thickness);
+                line.content_mask = self.mask(line.content_mask);
+            }
+            Primitive::MonochromeSprite(sprite) => {
+                sprite.transformation = self.matrix().compose(sprite.transformation);
+                sprite.content_mask = self.mask(sprite.content_mask);
+            }
+            Primitive::SubpixelSprite(sprite) => {
+                sprite.transformation = self.matrix().compose(sprite.transformation);
+                sprite.content_mask = self.mask(sprite.content_mask);
+            }
+            Primitive::PolychromeSprite(sprite) => {
+                sprite.bounds = self.bounds(sprite.bounds);
+                sprite.corner_radii = sprite.corner_radii.map(|radius| self.length(*radius));
+                sprite.content_mask = self.mask(sprite.content_mask);
+            }
+            // The system draws these, where they are laid out.
+            Primitive::Surface(_) | Primitive::NativeView(_) => {}
+        }
+    }
+}
+
+/// Whether what is drawn now is scaled: nothing of it is then kept for the next frame, which may scale it otherwise.
+#[inline]
+pub(crate) fn active(window: &Window) -> bool {
+    window.next_frame.scene.fast_element_scale.is_some()
+}
+
+impl Window {
+    /// Draws what `f` draws at `scale`, around the point `about`. An element calls it in each of its phases, for its
+    /// layout without a point.
+    pub fn with_element_scale<R>(&mut self, scale: f32, about: Option<Point<Pixels>>, f: impl FnOnce(&mut Self) -> R) -> R {
+        if scale == 1. {
+            return f(self);
+        }
+        let outer = self.next_frame.scene.fast_element_scale;
+        let own = match about {
+            Some(about) => {
+                let about = about.scale(self.scale_factor());
+                let shift = point(about.x.0 * (1. - scale), about.y.0 * (1. - scale));
+                match outer {
+                    Some(outer) => ElementScale {
+                        scale: outer.scale * scale,
+                        shift: point(shift.x * outer.scale + outer.shift.x, shift.y * outer.scale + outer.shift.y),
+                        around: outer.around,
+                    },
+                    None => ElementScale { scale, shift, around: self.snapped_content_mask().bounds },
+                }
+            }
+            None => ElementScale { scale, shift: point(0., 0.), around: Bounds { origin: point(ScaledPixels(0.), ScaledPixels(0.)), size: size(ScaledPixels(0.), ScaledPixels(0.)) } },
+        };
+        self.next_frame.scene.fast_element_scale = Some(own);
+        let result = f(self);
+        self.next_frame.scene.fast_element_scale = outer;
+        result
+    }
+
+    /// [`Window::with_element_scale`] for the `scale` of a style, with the element's bounds once it has them.
+    pub(crate) fn with_style_scale<R>(&mut self, scale: Option<(f32, Point<f32>)>, bounds: Option<Bounds<Pixels>>, f: impl FnOnce(&mut Self) -> R) -> R {
+        let Some((scale, origin)) = scale else { return f(self) };
+        let about = bounds.map(|bounds| point(bounds.left() + bounds.size.width * origin.x, bounds.top() + bounds.size.height * origin.y));
+        self.with_element_scale(scale, about, f)
+    }
+}

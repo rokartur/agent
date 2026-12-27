@@ -19,6 +19,7 @@ use crate::i18n::tr;
 use crate::look::{fade, look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::input::InputState;
+use crate::ui::kit::placeholder::{faint, tinted};
 use crate::ui::kit::selectable::Texts;
 use crate::ui::kit::{focus_ring, focus_visible, tooltip};
 use crate::ui::nav::OpenFile;
@@ -336,6 +337,7 @@ impl Render for Find {
         let count = SharedString::from(find::count(&self.query, self.count, self.active));
         let field =
             kit::Input::new(&self.input).appearance(false).bordered(false).focus_bordered(false).aria_label(tr(self.label, cx)).h_auto().py_0().px(px(8.)).text_size(px(13.)).line_height(px(19.5));
+        let field = tinted(field, &self.input, Some(faint(cx)));
         let (previous, next, close) = (Tool::new("previous", "chevron-up", "Previous match", cx), Tool::new("next", "chevron-down", "Next match", cx), Tool::new("close", "close", "Close find", cx));
         let look = look(cx);
         div()

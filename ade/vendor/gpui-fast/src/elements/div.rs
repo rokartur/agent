@@ -1481,6 +1481,12 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Agent's addition: marks the element of a set that stands for what is shown now, `aria-current`.
+    fn aria_current(mut self) -> Self {
+        self.interactivity().aria.current = true;
+        self
+    }
+
     /// Mark this element as disabled for assistive technology.
     ///
     /// Note that this does not block input events or focus on its own; it only
@@ -2103,11 +2109,12 @@ impl Element for Div {
                 cx,
                 |style, window, cx| {
                     window.with_text_style(style.text_style().cloned(), |window| {
-                        child_layout_ids = self
-                            .children
-                            .iter_mut()
-                            .map(|child| child.request_layout(window, cx))
-                            .collect::<SmallVec<_>>();
+                        child_layout_ids = window.with_style_scale(style.scale, None, |window| {
+                            self.children
+                                .iter_mut()
+                                .map(|child| child.request_layout(window, cx))
+                                .collect::<SmallVec<_>>()
+                        });
                         crate::fast::layout::request_layout(window, &style, &child_layout_ids)
                     })
                 },
@@ -2288,6 +2295,7 @@ pub(crate) struct AriaProperties {
     pub(crate) description: Option<SharedString>,
     pub(crate) keyshortcuts: Option<SharedString>,
     pub(crate) selected: Option<bool>,
+    pub(crate) current: bool,
     pub(crate) disabled: bool,
     pub(crate) expanded: Option<bool>,
     pub(crate) toggled: Option<accesskit::Toggled>,
@@ -2619,7 +2627,10 @@ impl Interactivity {
                             let scroll_offset =
                                 self.clamp_scroll_position(bounds, &style, window, cx);
                             let result = window.with_element_opacity(style.opacity, |window| {
-                                f(&style, scroll_offset, hitbox, window, cx)
+                                // Agent's change: `scale`, here and in the other two phases.
+                                window.with_style_scale(style.scale, Some(bounds), |window| {
+                                    f(&style, scroll_offset, hitbox, window, cx)
+                                })
                             });
                             (result, element_state)
                         },
@@ -2769,7 +2780,7 @@ impl Interactivity {
                     tab_group = self.tab_index;
                 }
 
-                window.with_element_opacity(style.opacity, |window| {
+                window.with_style_scale(style.scale, Some(bounds), |window| window.with_element_opacity(style.opacity, |window| {
                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
                         window.with_text_style(style.text_style().cloned(), |window| {
                             window.with_content_mask(
@@ -2859,7 +2870,7 @@ impl Interactivity {
                             );
                         });
                     });
-                });
+                }));
 
                 ((), element_state)
             },
@@ -3872,6 +3883,9 @@ impl Interactivity {
         }
         if let Some(selected) = self.aria.selected {
             node.set_selected(selected);
+        }
+        if self.aria.current {
+            node.set_aria_current(accesskit::AriaCurrent::True);
         }
         if self.aria.disabled {
             node.set_disabled();

@@ -19,6 +19,7 @@ use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::look;
 use crate::query::{self, Held};
+use crate::ui::environments::parts::panel_text;
 use crate::ui::kit::alert::{Alert, Tone as AlertTone};
 use crate::ui::kit::badge::{Badge, Tone};
 use crate::ui::kit::button::{Button, Variant};
@@ -295,7 +296,7 @@ pub fn next_run_text(view: &TaskView, now: u64) -> String {
 
 fn listener(view: &View, hooks: bool, cx: &App) -> AnyElement {
     if let Some(denial) = &view.webhook_denial {
-        return told(denial.clone(), None, cx).into_any_element();
+        return told(panel_text("denial", denial.clone(), cx), None, cx).into_any_element();
     }
     if let Some(error) = &view.listener.error {
         return told(format!("Not listening. {error}"), Some(|look| look.danger), cx).id("listener").role(Role::Alert).into_any_element();

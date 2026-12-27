@@ -853,7 +853,7 @@ pub(crate) fn measure_item(
 /// The measured item's size as the layer of the list `id` keeps it, if the
 /// frame only scrolls the layer.
 fn kept_item_size(window: &Window, cx: &App, id: &GlobalElementId) -> Option<Size<Pixels>> {
-    if paint::inside_layer(window) || !list_layers_active(window, cx) {
+    if paint::keeps_nothing(window) || !list_layers_active(window, cx) {
         return None;
     }
     let layer = window.fast_layers.layers.get(id)?;
@@ -906,7 +906,7 @@ pub(crate) fn begin_uniform_list(
     let Some(id) = id else {
         return Rows(None);
     };
-    if paint::inside_layer(window) || !list_layers_active(window, cx) {
+    if paint::keeps_nothing(window) || !list_layers_active(window, cx) {
         return Rows(None);
     }
     let viewport = window.content_mask().bounds;

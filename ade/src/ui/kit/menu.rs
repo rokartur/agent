@@ -24,7 +24,8 @@ use gpui_kit::{
 };
 
 pub use super::overlay::{Align, Side, Trigger};
-use super::overlay::{Anchored, Change, Floating, Initial, Kind, Motion, Opens, Place, Popup, Start, dragged};
+use super::overlay::{Anchored, Change, Floating, GROW, Initial, Kind, Motion, Opens, Place, Popup, Pose, Start, dragged};
+use super::{focus_ring, focus_visible};
 use crate::look::{duration, fade, floating, look, mix, radius, raised, text};
 use crate::ui::icons::icon;
 use crate::ui::popup;
@@ -682,16 +683,16 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
         .map(|row| match row {
             Row::Item(item) => {
                 index += 1;
-                draw(tree, depth, index - 1, item, None, cx)
+                draw(tree, depth, index - 1, item, None, window, cx)
             }
             Row::Submenu(item, content) => {
                 index += 1;
-                draw(tree, depth, index - 1, item, Some(content), cx)
+                draw(tree, depth, index - 1, item, Some(content), window, cx)
             }
             Row::Beside(item, opener, content) => {
                 index += 2;
-                let item = div().flex_1().min_w_0().child(draw(tree, depth, index - 2, item, None, cx));
-                div().relative().flex().flex_none().items_center().child(item).child(draw(tree, depth, index - 1, opener, Some(content), cx)).into_any_element()
+                let item = div().flex_1().min_w_0().child(draw(tree, depth, index - 2, item, None, window, cx));
+                div().relative().flex().flex_none().items_center().child(item).child(draw(tree, depth, index - 1, opener, Some(content), window, cx)).into_any_element()
             }
             Row::Label(label) => text(div(), 400, 12., 16.).flex_none().px(px(8.)).pt(px(6.)).pb(px(4.)).text_color(muted).child(label).into_any_element(),
             Row::Separator => div().flex_none().mx(px(-4.)).my(px(4.)).h(px(1.)).bg(line).into_any_element(),
@@ -699,7 +700,9 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
         })
         .collect();
     let leave = tree.downgrade();
-    surface
+    // Its rows are cut at its edge, so the ring stands around it.
+    let ring = focus.as_ref().is_some_and(|focus| dress == Dress::Context && focus_visible(focus, window)).then(|| focus_ring(radius::PANEL, 0., 1., cx));
+    let surface = surface
         .when_some(focus, |surface, focus| surface.track_focus(&focus))
         .on_hover(move |hovered, window, cx| {
             let _ = leave.update(cx, |tree, cx| {
@@ -710,11 +713,14 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
                 }
             });
         })
-        .children(rows)
-        .into_any_element()
+        .children(rows);
+    if ring.is_none() {
+        return surface.into_any_element();
+    }
+    div().relative().flex().flex_col().max_w_full().max_h_full().child(surface).children(ring).into_any_element()
 }
 
-fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Option<Build>, cx: &mut App) -> AnyElement {
+fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Option<Build>, window: &mut Window, cx: &mut App) -> AnyElement {
     let this = tree.read(cx);
     let (dress, level) = (this.dress, &this.levels[depth]);
     let (chosen, open, focus) = (level.row == Some(index), level.open == Some(index), level.focus[index].clone());
@@ -810,17 +816,16 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
     let at: Rc<Cell<Bounds<Pixels>>> = Rc::default();
     let floating = open.then(|| {
         let tree = tree.clone();
+        let id = ElementId::NamedInteger("submenu".into(), (depth << 16 | index) as u64);
+        let Pose { opacity, scale, .. } = MOTION.sample(&id, true, window, cx).unwrap_or(Pose { opacity: 1., shift: 0., scale: 1. });
         Floating {
             at: at.clone(),
             place: Place { side: Side::Right, align: Align::Start, offset: 2., align_offset: -5., padding: 12., corner: false },
             popup: popup.clone(),
             depth: depth + 1,
             shift: 0.,
-            build: Some(Box::new(move |anchor, window, cx| {
-                let id = ElementId::NamedInteger("submenu".into(), depth as u64);
-                let opacity = MOTION.sample(&id, true, window, cx).map_or(1., |(opacity, _)| opacity);
-                panel(&tree, depth + 1, &content, anchor, opacity, window, cx)
-            })),
+            scale,
+            build: Some(Box::new(move |anchor, window, cx| panel(&tree, depth + 1, &content, anchor, opacity, window, cx))),
         }
     });
     Anchored { child: row.into_any_element(), popup, opens: Opens::Never, at, floating, over: None }.into_any_element()
@@ -833,8 +838,8 @@ fn shortcut(keys: SharedString, wide: bool) -> gpui_kit::Div {
 }
 
 /// `.popup`: 60 % of the time in for the fade, and 70 % of it out.
-pub(super) const MOTION: Motion = Motion { enter: Duration::from_millis(87), exit: Duration::from_millis(61), slide: Duration::ZERO, from: 0., to: 0. };
-const DROPDOWN: Motion = Motion { enter: duration::FAST, exit: duration::INSTANT, slide: duration::CONSIDERED, from: 5., to: 2.5 };
+pub(super) const MOTION: Motion = Motion { enter: Duration::from_millis(87), exit: Duration::from_millis(61), slide: Duration::ZERO, from: 0., to: 0., grow: duration::STANDARD, small: 0.96, shrunk: 0.96 };
+const DROPDOWN: Motion = Motion { enter: duration::FAST, exit: duration::INSTANT, slide: duration::CONSIDERED, from: 5., to: 2.5, grow: GROW, small: 0.97, shrunk: 0.985 };
 
 /// A menu and the control that opens it.
 #[derive(IntoElement)]
@@ -951,12 +956,13 @@ impl RenderOnce for Menu {
             Some(trigger) => trigger(Trigger { open, focus }),
             None => div().absolute().size_0().into_any_element(),
         };
-        let floating = motion.zip(self.content).map(|((opacity, shift), content)| Floating {
+        let floating = motion.zip(self.content).map(|(Pose { opacity, shift, scale }, content)| Floating {
             at: self.anchor.map_or_else(|| at.clone(), |bounds| Rc::new(Cell::new(bounds))),
             place: self.place,
             popup: state.clone(),
             depth: 0,
             shift,
+            scale,
             build: Some(Box::new(move |anchor, window, cx| panel(&tree, 0, &content, anchor, opacity, window, cx))),
         });
         Anchored { child, popup: state, opens, at, floating, over: None }

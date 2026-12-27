@@ -656,6 +656,7 @@ impl Render for CommandPalette {
             .relative()
             .top(px((1. - rise) * 6.))
             .opacity(opacity)
+            .scale_around(0.98 + 0.02 * rise, gpui_kit::point(0.5, 0.))
             .w_full()
             .overflow_hidden()
             .rounded(radius::PANEL)

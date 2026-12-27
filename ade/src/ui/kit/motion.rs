@@ -23,6 +23,8 @@ pub const GLIDE: Spring = spring_of(294).with_damping(0.86);
 /// `motionTokens.duration.roll`.
 const ROLL: Duration = Duration::from_millis(320);
 
+/// CSS's own `ease`, of a transition that names none.
+pub const EASE: [f32; 4] = [0.25, 0.1, 0.25, 1.];
 pub const ENTER: [f32; 4] = [0.23, 1., 0.32, 1.];
 pub const STANDARD: [f32; 4] = [0.2, 0., 0., 1.];
 pub const IN_OUT: [f32; 4] = [0.65, 0., 0.25, 1.];

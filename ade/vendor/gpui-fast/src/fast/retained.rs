@@ -660,7 +660,7 @@ impl Window {
             || self.is_inspector_picking(cx)
             || self.retained_state.dirty_subtrees.contains(id)
             || self.next_frame.retained.by_id.contains_key(id)
-            || crate::fast::layers::paint::inside_layer(self)
+            || crate::fast::layers::paint::keeps_nothing(self)
         {
             return None;
         }
@@ -684,7 +684,7 @@ impl Window {
     /// drawn at `bounds` just as it was.
     pub(crate) fn retained_context_matches(&self, previous: usize, bounds: Bounds<Pixels>) -> bool {
         let context = &self.rendered_frame.retained.records[previous].context;
-        !crate::fast::layers::paint::inside_layer(self)
+        !crate::fast::layers::paint::keeps_nothing(self)
             && !self.fonts_stale()
             && context.bounds == bounds
             && context.element_offset == self.element_offset()
@@ -989,7 +989,7 @@ impl Window {
             .stats
             .views_built += 1;
         let start = self.prepaint_index();
-        let inside_layer = crate::fast::layers::paint::inside_layer(self);
+        let inside_layer = crate::fast::layers::paint::keeps_nothing(self);
         let retained = &mut self.next_frame.retained;
         let index = (!retained.by_id.contains_key(id) && !inside_layer).then(|| {
             let index = retained.push(RetainedSubtree {

@@ -4310,6 +4310,16 @@ impl Window {
         self.last_press_was_keyboard
     }
 
+    /// Agent's addition: when a field of text has the focus and the program is about to take it from there, what gets it
+    /// shows it, whatever was pressed last: `:focus-visible` goes over from what shows it always.
+    pub fn takes_focus_from_field(&mut self) {
+        let field = self.focused_text_input.is_some() && self.focused_text_input == self.focus;
+        if field && !self.last_press_was_keyboard {
+            self.last_press_was_keyboard = true;
+            self.refresh();
+        }
+    }
+
     /// Returns whether the last input event came from a touch screen.
     pub fn last_input_was_touch(&self) -> bool {
         self.last_input_modality == InputModality::Touch

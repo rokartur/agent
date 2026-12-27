@@ -19,6 +19,7 @@ mod room;
 mod session;
 mod state;
 mod templates;
+mod tilt;
 #[cfg(test)]
 mod tests;
 

@@ -87,6 +87,11 @@ fn limit(text: &str, most: u64) -> u64 {
 /// Any figure, for a new bot; never 0, which lets the host pick one.
 fn any_avatar() -> u32 {
     use std::hash::{BuildHasher as _, Hasher as _};
+    // The page is held against the web's, which draws the first one there too.
+    #[cfg(feature = "driver")]
+    if std::env::var_os("ADE_PIECE").is_some() {
+        return 1;
+    }
     let chance = std::hash::RandomState::new().build_hasher().finish();
     1 + (chance % (Drawing::ALL.len() * FigureColor::ALL.len()) as u64) as u32
 }

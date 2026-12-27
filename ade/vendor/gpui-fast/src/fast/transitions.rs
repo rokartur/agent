@@ -1,11 +1,16 @@
 //! Agent's addition: CSS `transition` of what an element paints. Its background, border, text color and opacity move to
-//! what its state asks for (hover, press, focus, or a change of the style itself) instead of jumping there.
+//! what its state asks for (hover, press, focus, or a change of the style itself) instead of jumping there. Its `scale`
+//! goes with it at a pace of its own: down with a press, and back on a spring.
 
 use crate::{App, Fill, Hsla, Rgba, Style, Window};
 use std::time::{Duration, Instant};
 
 /// `--ease-standard`, `cubic-bezier(0.2, 0, 0, 1)`, that every color transition of the web interface uses.
 fn ease(progress: f32) -> f32 {
+    bezier([0.2, 0., 0., 1.], progress)
+}
+
+fn bezier([x1, y1, x2, y2]: [f32; 4], progress: f32) -> f32 {
     let curve = |a: f32, b: f32, t: f32| {
         let u = 1. - t;
         3. * u * u * t * a + 3. * u * t * t * b + t * t * t
@@ -13,9 +18,22 @@ fn ease(progress: f32) -> f32 {
     let (mut low, mut high) = (0., 1.);
     for _ in 0..16 {
         let middle = (low + high) / 2.;
-        if curve(0.2, 0., middle) < progress { low = middle } else { high = middle }
+        if curve(x1, x2, middle) < progress { low = middle } else { high = middle }
     }
-    curve(0., 1., (low + high) / 2.)
+    curve(y1, y2, (low + high) / 2.)
+}
+
+/// How long a press takes to make an element smaller, and the spring to bring it back.
+const PRESS: Duration = Duration::from_millis(75);
+const BACK: Duration = Duration::from_millis(250);
+
+/// `--ease-press`, `cubic-bezier(0.3, 0.6, 0.3, 1)`, or the critically damped spring that takes 160 ms to the eye.
+fn press(passed: f32, back: bool) -> f32 {
+    if back {
+        let turned = std::f32::consts::TAU / 0.192 * passed * BACK.as_secs_f32();
+        return 1. - (1. + turned) * (-turned).exp();
+    }
+    bezier([0.3, 0.6, 0.3, 1.], passed)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -79,35 +97,58 @@ fn mix(from: Hsla, to: Hsla, at: f32) -> Hsla {
 
 /// One element's transition, kept in its state.
 pub(crate) struct Moving {
-    from: Paint,
-    to: Paint,
+    paint: Way<Paint>,
+    scale: Way<f32>,
+}
+
+/// What moves, from where and since when.
+struct Way<T> {
+    from: T,
+    to: T,
     since: Instant,
+}
+
+impl<T: Copy + PartialEq> Way<T> {
+    fn new(at: T, now: Instant) -> Way<T> {
+        Way { from: at, to: at, since: now }
+    }
+
+    /// Where it is on its way to `to`, or none once it is there. `lasts` and `between` are for the way to what they are given.
+    fn towards(&mut self, to: T, now: Instant, still: bool, lasts: impl Fn(T) -> Duration, between: impl Fn(T, T, f32) -> T) -> Option<T> {
+        let passed = |way: &Way<T>| now.saturating_duration_since(way.since).as_secs_f32() / lasts(way.to).as_secs_f32();
+        if self.to != to {
+            let at = passed(self);
+            let from = if at < 1. { between(self.from, self.to, at) } else { self.to };
+            *self = Way { from, to, since: now };
+        }
+        if still {
+            self.from = to;
+        }
+        let at = passed(self);
+        (at < 1. && self.from != to).then(|| between(self.from, to, at))
+    }
 }
 
 /// Puts on `style` what is painted now on the way to it.
 pub(crate) fn apply(moving: &mut Option<Moving>, lasts: Duration, style: &mut Style, window: &mut Window, cx: &App) {
-    let to = Paint::of(style);
     let now = cx.background_executor().now();
-    let Some(moving) = moving else {
-        *moving = Some(Moving { from: to, to, since: now });
-        return;
-    };
-    let at = |moving: &Moving| now.saturating_duration_since(moving.since).as_secs_f32() / lasts.as_secs_f32();
-    if moving.to != to {
-        let passed = at(moving);
-        let from = if passed < 1. { moving.from.between(moving.to, ease(passed)) } else { moving.to };
-        *moving = Moving { from, to, since: now };
+    let (paint, (scale, origin)) = (Paint::of(style), style.scale.unwrap_or((1., crate::point(0.5, 0.5))));
+    let moving = moving.get_or_insert_with(|| Moving { paint: Way::new(paint, now), scale: Way::new(scale, now) });
+    let still = cx.reduce_motion();
+    if still {
+        style.scale = None;
     }
-    let passed = at(moving);
-    if passed >= 1. || moving.from == to {
-        return;
+    let scaled = moving.scale.towards(scale, now, still, |to| if to < 1. { PRESS } else { BACK }, |from, to, at| from + (to - from) * press(at, to >= 1.));
+    if let Some(scale) = scaled {
+        style.scale = Some((scale, origin));
     }
-    if cx.reduce_motion() {
-        moving.from = to;
-        return;
+    let painted = moving.paint.towards(paint, now, still, |_| lasts, |from, to, at| from.between(to, ease(at)));
+    if let Some(paint) = painted {
+        paint.write(style);
     }
-    moving.from.between(to, ease(passed)).write(style);
-    window.request_animation_frame();
+    if scaled.is_some() || painted.is_some() {
+        window.request_animation_frame();
+    }
 }
 
 #[cfg(test)]
@@ -120,6 +161,22 @@ mod tests {
         for (at, value) in [(0., 0.), (0.25, 0.6), (0.5, 0.876), (1., 1.)] {
             assert!((ease(at) - value).abs() < 0.02, "{at}: {}", ease(at));
         }
+    }
+
+    #[test]
+    fn a_press_goes_down_and_springs_back_from_where_it_is() {
+        let start = Instant::now();
+        let mut way = Way::new(1., start);
+        let mut at = |to: f32, ms: u64| {
+            way.towards(to, start + Duration::from_millis(ms), false, |to| if to < 1. { PRESS } else { BACK }, |from, to, at| from + (to - from) * press(at, to >= 1.))
+        };
+        assert_eq!(at(1., 0), None);
+        assert_eq!(at(0.9, 10), Some(1.));
+        let half = at(0.9, 40).unwrap();
+        assert!(half > 0.9 && half < 0.95, "{half}");
+        assert_eq!(at(1., 40), Some(half));
+        assert!(at(1., 200).unwrap() > 0.995);
+        assert_eq!(at(1., 300), None);
     }
 
     #[test]

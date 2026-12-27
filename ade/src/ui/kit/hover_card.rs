@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, FocusHandle, Global, Pixels, Point, Role, StyleRefinement, Task, WeakEntity, Window, px};
 
-use super::overlay::{Align, Anchored, Floating, Initial, Kind, Motion, Opens, Place, Pointer, Popup, Side, any_open};
+use super::overlay::{Align, Anchored, Floating, Initial, Kind, Motion, Opens, Place, Pointer, Popup, Pose, Side, any_open};
 use crate::look::{duration, floating as shadow, look, radius};
 use crate::ui::popup;
 
@@ -185,8 +185,8 @@ fn over(state: &Entity<State>, pointer: Pointer, at: Point<Pixels>, window: &mut
     }
 }
 
-const COLD: Motion = Motion { enter: duration::FAST, exit: duration::INSTANT, slide: Duration::from_millis(300), from: 4., to: 4. };
-const NEXT: Motion = Motion { enter: Duration::from_millis(63), exit: duration::INSTANT, slide: Duration::ZERO, from: 0., to: 0. };
+const COLD: Motion = Motion { enter: duration::FAST, exit: duration::INSTANT, slide: Duration::from_millis(300), from: 4., to: 4., grow: Duration::from_millis(300), small: 0.96, shrunk: 0.96 };
+const NEXT: Motion = Motion { enter: Duration::from_millis(63), exit: duration::INSTANT, slide: Duration::ZERO, from: 0., to: 0., grow: Duration::ZERO, small: 1., shrunk: 1. };
 
 impl RenderOnce for HoverCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -223,7 +223,7 @@ impl RenderOnce for HoverCard {
         }
 
         let motion = if state.read(cx).warm { NEXT } else { COLD };
-        let floating = motion.sample(&self.id, open, window, cx).zip(self.content).map(|((opacity, shift), content)| {
+        let floating = motion.sample(&self.id, open, window, cx).zip(self.content).map(|(Pose { opacity, shift, scale }, content)| {
             let (state, style) = (state.clone(), self.style);
             Floating {
                 at: at.clone(),
@@ -231,6 +231,7 @@ impl RenderOnce for HoverCard {
                 popup: popup_state.clone(),
                 depth: 0,
                 shift,
+                scale,
                 build: Some(Box::new(move |_, window, cx| {
                     let content = content(window, cx);
                     let look = look(cx);
