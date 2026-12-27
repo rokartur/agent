@@ -266,7 +266,8 @@ impl<T: Send + 'static> Query<T> {
         self.asked += 1;
         self.loading = true;
         cx.notify();
-        let (asked, answer) = (self.asked, task::spawn((self.fetch)(crate::host::app(cx))));
+        // The host answers on a thread of its own, which may wake work in the background but no view's.
+        let (asked, answer) = (self.asked, cx.background_spawn(task::spawn((self.fetch)(crate::host::app(cx)))));
         cx.spawn(async move |this, cx| {
             let answer = answer.await.unwrap_or_else(|error| Err(error.to_string()));
             let _ = this.update(cx, |query, cx| {
