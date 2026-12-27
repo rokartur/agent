@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use ade_host::file_preview::PreviewStat;
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, ScrollHandle, SharedString, Subscription, Task, TextRun, Window, div, point, px};
+use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, ScrollHandle, SharedString, Subscription, Task, TextRun, Window, div, point, px};
 
 use super::binary::{count, preview_size};
 use super::columns::{layout, shaped};
@@ -218,7 +218,7 @@ impl TextView {
         };
         let look = look(cx);
         text(div().id("status"), 400, 12., 16.)
-            .role(gpui_kit::Role::Status)
+            .role(Role::Status)
             .aria_label(SharedString::from(line.clone()))
             .flex()
             .flex_none()
@@ -279,6 +279,7 @@ impl TextView {
                     .font_features(tabular())
                     .child((row + 1).to_string());
                 div()
+                    .id(("row", row))
                     .relative()
                     .size_full()
                     .whitespace_nowrap()
@@ -303,7 +304,7 @@ impl TextView {
         let unseen = Unseen { text: Rc::new(move |row| copied.line_of(row)), columns: Some((gutter + 12., advance)) };
         let list = rows("rows", total, ROW, build).wide(self.widest).copied(unseen);
         let name = format!("{}, {} lines", self.file.path(), count(total as u64));
-        text(ScrollArea::plain("lines", ScrollbarAxis::Both).name(name).focusable().track_focus(&self.file.focus).track_scroll(&self.scroll), 400, 12., 16.)
+        text(ScrollArea::plain("lines", ScrollbarAxis::Both).role(Role::Document).name(name).focusable().track_focus(&self.file.focus).track_scroll(&self.scroll), 400, 12., 16.)
             .flex_1()
             .font_family(mono_family(cx))
             .child(selectable("words", list))
@@ -371,6 +372,7 @@ impl TextView {
         }
         let body = table.count.saturating_sub(1);
         let starts = Rc::new(self.columns.starts.clone());
+        let (count_of_rows, count_of_columns) = (table.count, starts.len().saturating_sub(1));
         let total = gutter + starts.last().copied().unwrap_or(0.);
         let (matches, active) = (self.matches.clone(), self.find.read(cx).active);
         let look = look(cx);
@@ -396,6 +398,8 @@ impl TextView {
                         let tip = SharedString::from(value.clone());
                         let cell = div()
                             .id(("cell", column))
+                            .role(if name { Role::ColumnHeader } else { Role::GridCell })
+                            .aria_label(tip.clone())
                             .absolute()
                             .top_0()
                             .left(px(gutter + starts[column]))
@@ -421,6 +425,8 @@ impl TextView {
             move |view: &View, _: &mut Window, _: &mut App| {
                 div()
                     .id("head")
+                    .role(Role::Row)
+                    .aria_row_index(1)
                     .relative()
                     .size_full()
                     .bg(head)
@@ -439,6 +445,8 @@ impl TextView {
                 .map(|index| {
                     let values = this.update(cx, |this, _| this.row(table, index + 1)).unwrap_or_default();
                     let number = div()
+                        .id("number")
+                        .role(Role::RowHeader)
                         .absolute()
                         .top_0()
                         .left(px(view.left))
@@ -454,7 +462,7 @@ impl TextView {
                         .text_color(secondary)
                         .font_features(tabular())
                         .child((index + 1).to_string());
-                    div().id(("row", index)).relative().size_full().when(index % 2 == 1, |row| row.bg(stripe)).children(cells(view, index + 1, &values, false)).child(number).into_any_element()
+                    div().id(("row", index)).role(Role::Row).aria_row_index(index + 2).relative().size_full().when(index % 2 == 1, |row| row.bg(stripe)).children(cells(view, index + 1, &values, false)).child(number).into_any_element()
                 })
                 .collect()
         };
@@ -467,7 +475,7 @@ impl TextView {
             columns: None,
         };
         let list = rows("rows", body, ROW, build).wide(total).header(header).copied(unseen);
-        text(ScrollArea::plain("table", ScrollbarAxis::Both).name(self.file.path().to_string()).focusable().track_focus(&self.file.focus).track_scroll(&self.scroll), 400, 12., 16.)
+        text(ScrollArea::plain("table", ScrollbarAxis::Both).role(Role::Grid).name(self.file.path().to_string()).cells(count_of_rows, count_of_columns).focusable().track_focus(&self.file.focus).track_scroll(&self.scroll), 400, 12., 16.)
             .flex_1()
             .child(selectable("words", list))
             .into_any_element()

@@ -388,6 +388,7 @@ impl DocumentView {
             .children(blocks)
             .children(empty);
         ScrollArea::plain(("page-content", pages.page), ScrollbarAxis::Vertical)
+            .role(Role::Document)
             .name(page.title.clone())
             .focusable()
             .track_focus(&self.file.focus)
@@ -430,7 +431,7 @@ impl DocumentView {
                     .id(("text", index))
                     .relative()
                     .when(heading.is_some(), |line| line.role(Role::Heading).aria_label(whole.clone()).font_weight(FontWeight(650.)).text_size(px(own)).line_height(px(own * 1.28)))
-                    .when(spoken, |line| line.bg(lit).child(in_view(&pages.scroll)))
+                    .when(spoken, |line| line.bg(lit).child(div().id("narrating").absolute().inset_0()).child(in_view(&pages.scroll)))
                     .child(words(whole, "\n\n").styled(|text| text.with_highlights(marks)))
                     .into_any_element()
             }
@@ -470,7 +471,10 @@ impl DocumentView {
             first..last.max(first + 1)
         };
         let label = move |view: &View, words: Option<String>| {
-            div().font_features(tabular())
+            div()
+                .id("number")
+                .role(if words.is_some() { Role::RowHeader } else { Role::ColumnHeader })
+                .font_features(tabular())
                 .absolute()
                 .top_0()
                 .left(px(view.left))
@@ -489,6 +493,8 @@ impl DocumentView {
         let header = move |view: &View, _: &mut Window, _: &mut App| {
             let names = seen(view).map(|column| {
                 div()
+                    .id(("head", column))
+                    .role(Role::ColumnHeader)
                     .absolute()
                     .top_0()
                     .left(px(GUTTER + column as f32 * COLUMN))
@@ -502,7 +508,7 @@ impl DocumentView {
                     .border_color(border)
                     .child(column_name(column))
             });
-            div().relative().size_full().bg(raised).text_color(secondary).children(names).child(label(view, None)).into_any_element()
+            div().id("head").role(Role::Row).aria_row_index(1).relative().size_full().bg(raised).text_color(secondary).children(names).child(label(view, None)).into_any_element()
         };
         let sheets = sheets.clone();
         let build = move |view: &View, _: &mut Window, _: &mut App| {
@@ -516,6 +522,9 @@ impl DocumentView {
                         let value = rows.get(index).and_then(|row| row.get(column)).cloned().unwrap_or_default();
                         let cell = div()
                             .id(("cell", column))
+                            .role(Role::Cell)
+                            .aria_column_index(column + 2)
+                            .aria_label(value.clone())
                             .absolute()
                             .top_0()
                             .left(px(GUTTER + column as f32 * COLUMN))
@@ -532,6 +541,8 @@ impl DocumentView {
                     });
                     div()
                         .id(("row", index))
+                        .role(Role::Row)
+                        .aria_row_index(index + 2)
                         .relative()
                         .size_full()
                         .hover(move |style| style.bg(over))
@@ -543,7 +554,9 @@ impl DocumentView {
         };
         let list = rows("rows", count, ROW, build).wide(GUTTER + columns as f32 * COLUMN).header(header);
         let area = ScrollArea::plain("sheet", ScrollbarAxis::Both)
+            .role(Role::Table)
             .name(own.name.clone())
+            .cells(count + 1, columns + 1)
             .focusable()
             .track_focus(&self.file.focus)
             .track_scroll(scroll)

@@ -5,9 +5,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { seedIndex, seedSession } from "../e2e/app";
+import { FILES } from "./files";
 
 export type Scene = {
-  seed: (home: string) => void;
+  seed: (home: string) => void | Promise<void>;
   web?: (page: Page) => Promise<void>;
   gpui?: string[];
   size?: [width: number, height: number];
@@ -110,4 +111,5 @@ export const SCENES: Record<string, Scene> = {
   title: at("click 440 26 count=2"),
   narrow: { ...at(), size: [640, 700] },
   sheet: { ...at(), size: [900, 700] },
+  ...FILES,
 };

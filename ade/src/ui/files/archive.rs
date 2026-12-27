@@ -94,6 +94,7 @@ impl Shown {
         let build = move |view: &View, _: &mut Window, _: &mut App| view.rows.clone().map(|row| div().px(px(12.)).whitespace_nowrap().child(words(shown(row), "")).into_any_element()).collect();
         let list = rows("rows", count, LINE, build).wide(wide + 24.).copied(Unseen { text: line, columns: Some((12., letter)) });
         let area = ScrollArea::plain("entry", ScrollbarAxis::Both)
+            .role(Role::Document)
             .name(name.to_string())
             .focusable()
             .track_focus(focus)

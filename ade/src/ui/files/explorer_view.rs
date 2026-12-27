@@ -578,7 +578,7 @@ fn dressed(
     let drag = FileDrag { path: node.id.clone(), tree: tree.clone() };
     let label = node.label.clone();
     row.when(drop, |row| {
-        row.bg(mix(colors.accent, 0.12, colors.background)).child(div().absolute().inset_0().rounded(radius::MD).border_2().border_color(colors.accent))
+        row.bg(mix(colors.accent, 0.12, colors.background)).child(div().id("drop-target").absolute().inset_0().rounded(radius::MD).border_2().border_color(colors.accent))
     })
     .on_prepaint(move |bounds, _, _| {
         places.borrow_mut().rows.insert(id.clone(), bounds);

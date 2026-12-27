@@ -932,7 +932,7 @@ impl Render for Files {
             (Some(place), Some(opened)) => self.here(opened, place, window, cx),
             (Some(place), None) => place.explorer.clone().into_any_element(),
         };
-        div().size_full().min_h_0().when(self.place.is_none(), |frame| frame.track_focus(&self.focus)).child(content)
+        div().id("files").size_full().min_h_0().when(self.place.is_none(), |frame| frame.track_focus(&self.focus)).child(content)
     }
 }
 
