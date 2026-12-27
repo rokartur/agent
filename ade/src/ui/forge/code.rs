@@ -6,9 +6,8 @@ use std::rc::Rc;
 use ade_core::forge::Stop;
 use ade_host::forge::{self, ForgeAction, ForgeItem};
 use gpui_kit::base::ScrollbarAxis;
-use gpui_kit::component::input::TextareaState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, FontWeight, Role, SharedString, Window, div, px};
 
 use super::data::{list, text};
 use super::detail::{Detail, View, can, is_closed};
@@ -81,9 +80,8 @@ impl Detail {
             return diff.clone();
         }
         let diff = cx.new(|cx| DiffReview::new(Options { read_only: true, ..Options::default() }, cx));
-        let session = self.session.clone();
-        let microphone = Rc::new(move |field: &Entity<TextareaState>, window: &mut Window, cx: &mut App| crate::ui::diff::voice::comment(field, &session, window, cx));
-        diff.update(cx, |diff, cx| diff.set_slots(Slots { microphone: Some(microphone), ..Slots::default() }, cx));
+        let slots = Slots { microphone: Some(Rc::new(crate::ui::diff::voice::comment)), ..Slots::default() };
+        diff.update(cx, |diff, cx| diff.set_slots(slots, cx));
         let heard = cx.subscribe(&diff, |detail, _, event: &Event, cx| {
             if let Event::Comments(comments) = event {
                 let kept = comments.iter().filter(|comment| !comment.id.starts_with(GUIDE)).cloned().collect();

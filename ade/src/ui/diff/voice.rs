@@ -1,5 +1,4 @@
-//! Dictation into a comment (`review-voice.tsx`): the microphone beside its field, with a meter while it records and
-//! what went wrong.
+//! Dictation into a comment (`review-voice.tsx`).
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -7,41 +6,41 @@ use std::time::Duration;
 use ade_host::speech::DictationMode;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, Focusable as _, KeystrokeEvent, Role, SharedString, Subscription, Window, div};
+use gpui_kit::{AnyElement, App, Context, Entity, Focusable as _, KeystrokeEvent, Role, Subscription, Task, Window, div};
 
-use crate::look::look;
+use crate::look::{look, text};
 use crate::query::{self, Held};
-use crate::ui::data;
-use crate::ui::forge::parts::xs;
-use crate::ui::navigation::is_scratch;
 use crate::ui::voice::controller::{Phase, Release, Sink, Voice, voice};
 use crate::ui::voice::dictation::{VoiceButton, available, insert, level_meter};
+use crate::ui::{data, keys, nav, navigation};
 
-/// The recording of one field: it goes with the field, so no late words reach another comment.
-struct Microphone {
+/// How often it is looked whether the keys of a held recording are still down: they go up in the field, not here.
+const HELD: Duration = Duration::from_millis(30);
+
+/// The microphone beside one comment's field. It goes away with the field, and its recording with it: words that come
+/// late never land in a different comment.
+struct CommentVoice {
+    field: Entity<TextareaState>,
     voice: Entity<Voice>,
     available: Held<bool>,
-    field: Entity<TextareaState>,
-    project: Option<String>,
+    _held: Task<()>,
     _heard: Vec<Subscription>,
 }
 
-impl Microphone {
-    fn new(field: Entity<TextareaState>, project: Option<String>, window: &mut Window, cx: &mut Context<Microphone>) -> Microphone {
-        let (voice, available, this, owner) = (voice(cx), available(cx), cx.weak_entity(), cx.entity_id());
+impl CommentVoice {
+    fn new(field: Entity<TextareaState>, window: &mut Window, cx: &mut Context<CommentVoice>) -> CommentVoice {
+        let (voice, available) = (voice(cx), available(cx));
+        let (this, own) = (cx.weak_entity(), window.window_handle());
         let heard = vec![
             cx.observe(&voice, |_, _, cx| cx.notify()),
             query::watch(&available, cx),
-            // Before the field has the key, and before Escape closes the comment.
             cx.intercept_keystrokes(move |event, window, cx| {
-                let _ = this.update(cx, |this, cx| this.key(event, window, cx));
-            }),
-            cx.observe_window_activation(window, |this, window, cx| {
-                if !window.is_window_active() {
-                    this.voice.update(cx, |voice, cx| voice.released(Release::Away, cx));
+                if window.window_handle() == own && !keys::taken(cx) && this.update(cx, |this, cx| this.key(event, window, cx)).unwrap_or(false) {
+                    keys::take(cx);
                 }
             }),
-            cx.on_release(move |this, cx| {
+            cx.on_release(|this, cx| {
+                let owner = this.owner();
                 this.voice.update(cx, |voice, cx| {
                     if voice.mine(owner) {
                         voice.cancel(cx);
@@ -49,99 +48,105 @@ impl Microphone {
                 });
             }),
         ];
-        Microphone { voice, available, field, project, _heard: heard }
+        CommentVoice { field, voice, available, _held: Task::ready(()), _heard: heard }
     }
 
-    fn key(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Microphone>) {
-        let (stroke, owner) = (&event.keystroke, cx.entity_id());
-        if !self.there(cx) || !self.field.focus_handle(cx).is_focused(window) {
+    /// Who records: the field, of which there is one for each comment.
+    fn owner(&self) -> gpui_kit::EntityId {
+        self.field.entity_id()
+    }
+
+    fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let owner = self.owner();
+        let voice = self.voice.read(cx);
+        if voice.busy(owner) {
             return;
         }
-        let held = stroke.modifiers;
-        if stroke.key == "d" && held.secondary(cx) && held.shift && held.number_of_modifiers() == 2 {
-            cx.stop_propagation();
-            let before = self.voice.read(cx).session();
-            self.toggle(window, cx);
-            self.voice.update(cx, |voice, cx| voice.pressed(before, stroke, cx));
-            // Only the views around the field hear a key go up, so the chord is watched until it is let go.
-            cx.spawn_in(window, async move |this, cx| {
-                loop {
-                    cx.background_executor().timer(Duration::from_millis(40)).await;
-                    let gone = this.update_in(cx, |this, window, cx| {
-                        let now = window.modifiers();
-                        let gone = !held.is_subset_of(&now);
-                        if gone {
-                            this.voice.update(cx, |voice, cx| voice.released(Release::Modifiers(now), cx));
-                        }
-                        gone
-                    });
-                    if !matches!(gone, Ok(false)) {
-                        return;
-                    }
-                }
-            })
-            .detach();
-        } else if stroke.key == "escape" && self.voice.read(cx).mine(owner) && self.voice.read(cx).active() {
-            cx.stop_propagation();
-            self.voice.update(cx, |voice, cx| voice.cancel(cx));
-        }
-    }
-
-    fn there(&self, cx: &App) -> bool {
-        self.available.data(cx).is_some_and(|there| **there)
-    }
-
-    fn toggle(&mut self, window: &mut Window, cx: &mut Context<Microphone>) {
-        let owner = cx.entity_id();
-        let (mine, busy, active) = {
-            let voice = self.voice.read(cx);
-            (voice.mine(owner), voice.busy(owner), voice.active())
-        };
-        if busy {
-            return;
-        }
-        if mine && active {
+        if voice.mine(owner) && voice.active() {
             return self.voice.update(cx, |voice, cx| voice.stop(cx));
         }
-        let (field, handle) = (self.field.downgrade(), window.window_handle());
+        // The project whose dictionary the words are written by.
+        let chat = nav::shown(window, cx).read(cx).session.clone().and_then(|id| data::session(&id, cx));
+        let project = chat.map(|chat| chat.project).filter(|project| !project.is_empty() && !navigation::is_scratch(project));
+        let (field, own) = (self.field.downgrade(), window.window_handle());
         let text = move |words: String, cx: &mut App| {
             let field = field.clone();
             // The words may come while the window is being drawn.
             cx.defer(move |cx| {
                 let Some(field) = field.upgrade() else { return };
-                let _ = handle.update(cx, |_, window, cx| insert(&field, &words, window, cx));
+                let _ = own.update(cx, |_, window, cx| insert(&field, &words, window, cx));
             });
         };
-        let sink = Sink { text: Rc::new(text), audio: Rc::new(|_, _| {}) };
-        let project = self.project.clone();
         self.voice.update(cx, |voice, cx| {
             voice.dismiss(cx);
-            voice.start(owner, DictationMode::Transcribe, project, sink, cx);
+            voice.start(owner, DictationMode::Transcribe, project, Sink { text: Rc::new(text), audio: Rc::new(|_, _| {}) }, cx);
         });
+    }
+
+    /// A key of the comment's field, before the field has it.
+    fn key(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.there(cx) || !self.field.focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        let (stroke, held) = (&event.keystroke, event.keystroke.modifiers);
+        if stroke.key == "d" && held.secondary(cx) && held.shift && !held.alt && held.number_of_modifiers() == 2 {
+            if !keys::held(cx) {
+                let before = self.voice.read(cx).session();
+                self.toggle(window, cx);
+                self.voice.update(cx, |voice, cx| voice.pressed(before, stroke, cx));
+                self.watch_release(window, cx);
+            }
+            return true;
+        }
+        let voice = self.voice.read(cx);
+        if stroke.key == "escape" && voice.mine(self.owner()) && voice.active() {
+            self.voice.update(cx, |voice, cx| voice.cancel(cx));
+            return true;
+        }
+        false
+    }
+
+    fn watch_release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._held = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(HELD).await;
+                let down = this.update_in(cx, |this, window, cx| {
+                    let (away, now) = (!window.is_window_active(), window.modifiers());
+                    this.voice.update(cx, |voice, cx| voice.released(if away { Release::Away } else { Release::Modifiers(now) }, cx));
+                    !away && now.modified()
+                });
+                if !down.unwrap_or(false) {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// Whether this device can hear at all.
+    fn there(&self, cx: &App) -> bool {
+        self.available.data(cx).is_some_and(|there| **there)
     }
 }
 
-impl Render for Microphone {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Microphone>) -> impl IntoElement {
-        let owner = cx.entity_id();
+impl Render for CommentVoice {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let owner = self.owner();
         let voice = self.voice.read(cx);
-        let (mine, busy) = (voice.mine(owner), voice.busy(owner));
-        let phase = if mine { voice.phase } else { Phase::Idle };
+        let mine = voice.mine(owner);
+        let (phase, busy) = (if mine { voice.phase } else { Phase::Idle }, voice.busy(owner));
+        let error = voice.error.as_ref().filter(|_| mine).map(|error| error.message.clone());
         let meter = (phase == Phase::Recording).then(|| level_meter(&voice.levels, cx));
-        let error = voice.error.as_ref().filter(|_| mine).map(|error| SharedString::from(error.message.clone()));
-        let danger = look(cx).danger;
         let this = cx.weak_entity();
         let button = VoiceButton::new("voice-input", phase, move |window, cx| drop(this.update(cx, |this, cx| this.toggle(window, cx)))).busy(busy);
-        let error = error.map(|error| xs(div()).id("voice-error").role(Role::Alert).aria_label(error.clone()).text_color(danger).child(error));
+        let danger = look(cx).danger;
+        let error = error.map(|error| text(div(), 400, 12., 16.).id("voice-error").role(Role::Alert).aria_label(error.clone()).text_color(danger).child(error));
         div().flex().items_center().child(button).children(meter).children(error)
     }
 }
 
-/// The microphone of a comment's field, None where nothing can be dictated. The project of `session` has words it should
-/// know.
-pub fn comment(field: &Entity<TextareaState>, session: &str, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+/// The microphone of a comment's field, None where nothing can be dictated.
+pub fn comment(field: &Entity<TextareaState>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let own = field.clone();
-    let project = data::session(session, cx).map(|session| session.project).filter(|project| !is_scratch(project));
-    let microphone = window.use_keyed_state(("microphone", field.entity_id()), cx, |window, cx| Microphone::new(own, project, window, cx));
-    microphone.read(cx).there(cx).then(|| microphone.into_any_element())
+    let voice = window.use_keyed_state(("comment-voice", field.entity_id()), cx, |window, cx| CommentVoice::new(own, window, cx));
+    voice.read(cx).there(cx).then(|| voice.into_any_element())
 }

@@ -320,7 +320,7 @@ impl Diff {
     }
 
     fn slots(&self, cx: &mut Context<Diff>) -> Slots {
-        let (page, session) = (cx.weak_entity(), self.session.clone());
+        let page = cx.weak_entity();
         // Drawn while the review draws, after this view did.
         let slot = |draw: fn(&mut Diff, &mut Window, &mut Context<Diff>) -> AnyElement| {
             let page = page.clone();
@@ -338,7 +338,7 @@ impl Diff {
             above: self.finding.then(|| slot(Diff::find_bar)),
             strip: Some(Rc::new(strip)),
             instead: Some((is_picture, Rc::new(picture))),
-            microphone: Some(Rc::new(move |field, window, cx| super::voice::comment(field, &session, window, cx))),
+            microphone: Some(Rc::new(super::voice::comment)),
         }
     }
 
