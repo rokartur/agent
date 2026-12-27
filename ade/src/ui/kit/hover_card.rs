@@ -2,7 +2,7 @@
 //! open at a time, and after it the next opens almost at once.
 //!
 //! ```ignore
-//! HoverCard::new(("session", id), row).delay(500).focus(&focus).content(|window, cx| card(session, window, cx))
+//! HoverCard::new(("session", id), row).delay(500).content(|window, cx| card(session, window, cx))
 //! ```
 
 use std::rc::Rc;
@@ -31,7 +31,6 @@ pub struct HoverCard {
     child: AnyElement,
     content: Option<Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>>,
     delay: Duration,
-    focus: Option<FocusHandle>,
     side: Side,
     style: StyleRefinement,
 }
@@ -43,7 +42,6 @@ impl HoverCard {
             child: trigger.into_any_element(),
             content: None,
             delay: Duration::from_millis(360),
-            focus: None,
             side: Side::Bottom,
             style: StyleRefinement::default(),
         }
@@ -58,12 +56,6 @@ impl HoverCard {
     /// How long the pointer rests on the trigger before it opens, in milliseconds.
     pub fn delay(mut self, delay: u64) -> HoverCard {
         self.delay = Duration::from_millis(delay);
-        self
-    }
-
-    /// The trigger's focus: the keyboard on it opens the card too.
-    pub fn focus(mut self, focus: &FocusHandle) -> HoverCard {
-        self.focus = Some(focus.clone());
         self
     }
 
@@ -108,7 +100,8 @@ struct State {
     delay: Duration,
     on_trigger: bool,
     on_card: bool,
-    focused: bool,
+    /// What had the focus in the last frame.
+    focus: Option<FocusHandle>,
     /// Escape closed it: it stays closed while the pointer rests where it is.
     dismissed: bool,
     /// It took the place of another, and only fades in.
@@ -170,7 +163,7 @@ fn plan_to_open(state: &Entity<State>, window: &mut Window, cx: &mut App) {
 
 fn plan_to_close(state: &Entity<State>, window: &mut Window, cx: &mut App) {
     let this = state.read(cx);
-    let stays = this.on_trigger || this.on_card || this.focused;
+    let stays = this.on_trigger || this.on_card;
     let closing = (!stays).then(|| after(state, LEAVE, hide, window, cx));
     state.update(cx, |state, _| {
         state.opening = None;
@@ -212,7 +205,7 @@ impl RenderOnce for HoverCard {
                 delay: self.delay,
                 on_trigger: false,
                 on_card: false,
-                focused: false,
+                focus: None,
                 dismissed: false,
                 warm: false,
                 from: Point::default(),
@@ -236,24 +229,13 @@ impl RenderOnce for HoverCard {
         Popup::sync(&popup_state, None, Some(change), Initial::None, window, cx);
         let (open, at, panel) = (popup_state.read(cx).is_open(), popup_state.read(cx).at.clone(), popup_state.read(cx).panel.clone());
 
-        // The keyboard on the trigger opens it, and the focus anywhere else closes it.
-        let on_it = self.focus.as_ref().is_some_and(|focus| focus.contains_focused(window, cx));
-        let focused = on_it && window.last_input_was_keyboard();
-        let was = state.update(cx, |state, _| {
-            let was = state.focused;
-            state.focused = on_it && (was || focused);
-            was
-        });
-        let act: Option<fn(&Entity<State>, &mut Window, &mut App)> = match (was, on_it) {
-            (false, _) if focused => Some(show),
-            (true, false) if window.focused(cx).is_some() && !panel.contains_focused(window, cx) => Some(hide),
-            (true, false) => Some(plan_to_close),
-            _ if open && any_open(window, cx) => Some(hide),
-            _ => None,
-        };
-        if let Some(act) = act {
+        // The focus coming to anything but the card closes it, its trigger included: so the keyboard never shows one, which
+        // the web's own code meant to do and its library undid.
+        let focus = window.focused(cx);
+        let moved = state.update(cx, |state, _| std::mem::replace(&mut state.focus, focus.clone()) != focus) && focus.is_some() && !panel.contains_focused(window, cx);
+        if open && (moved || any_open(window, cx)) {
             let state = state.clone();
-            window.defer(cx, move |window, cx| act(&state, window, cx));
+            window.defer(cx, move |window, cx| hide(&state, window, cx));
         }
 
         let motion = if state.read(cx).warm { NEXT } else { COLD };

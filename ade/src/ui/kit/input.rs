@@ -12,7 +12,7 @@ use std::ops::RangeInclusive;
 
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, Edges, Entity, FocusHandle, Focusable as _, SharedString, StyleRefinement, Window, div, px, transparent_black};
+use gpui_kit::{App, Div, Edges, Entity, EntityId, FocusHandle, Focusable as _, SharedString, Stateful, StyleRefinement, Window, div, px, transparent_black};
 pub use kit::{InputContentType, InputState};
 
 use super::focus_ring;
@@ -150,7 +150,7 @@ impl RenderOnce for Input {
             .capture_action(move |_: &kit::MoveUp, window, cx| up(window, cx))
             .capture_action(move |_: &kit::MoveDown, window, cx| down(window, cx))
             .child(inside);
-        frame(self.field, &focus, 32., inside, window, cx)
+        frame(self.state.entity_id(), self.field, &focus, 32., inside, window, cx)
     }
 }
 
@@ -167,7 +167,7 @@ pub(super) fn inner_style(field: &Field, edges: Edges<gpui_kit::Pixels>, cx: &Ap
 }
 
 /// The box around a field's text, `height` high at least, with its label and messages.
-pub(super) fn frame(field: Field, focus: &FocusHandle, height: f32, inside: impl IntoElement, window: &mut Window, cx: &mut App) -> Div {
+pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32, inside: impl IntoElement, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let look = look(cx);
     let invalid = field.invalid || field.error.is_some();
     let focused = focus.is_focused(window) && !field.disabled;
@@ -200,6 +200,7 @@ pub(super) fn frame(field: Field, focus: &FocusHandle, height: f32, inside: impl
     });
     let message = |line: SharedString, color| text(div(), 400, 12., 16.).pt(px(8.)).text_color(color).child(line);
     div()
+        .id(("text-field", id))
         .flex()
         .flex_col()
         .min_w_0()
