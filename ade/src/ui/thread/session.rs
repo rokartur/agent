@@ -897,7 +897,7 @@ impl Thread {
     fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Thread>) {
         match act {
             Act::Link { url, modified } => self.open(&url, modified, window, cx),
-            Act::Browser(url) => nav::go(Go::Browser { url: Some(url), remember: true }, window, cx),
+            Act::Browser(url) => nav::go(Go::Browser { url: Some(url), remember: false }, window, cx),
             Act::Outside(url) => self.open_outside(url, cx),
             Act::Watch(call) => linked::watch(LinkedCall { environment: call.environment, session: call.session }, window, cx),
             Act::Edit(text) => self.wish(Wish::Edit(text), cx),
