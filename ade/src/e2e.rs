@@ -58,14 +58,20 @@ pub static HOLDING: AtomicBool = AtomicBool::new(false);
 /// Whether a test keeps what ends once the window loses the front.
 pub static FRONT: AtomicBool = AtomicBool::new(false);
 
-/// What a test does with the next session to start: nothing, let it wait, or it waits already.
-static START: AtomicU8 = AtomicU8::new(0);
+/// What a test does with the next of something: nothing (0), let it wait (1), or it waits already (2).
+pub struct Hold(AtomicU8);
 
-/// Waits for as long as a test holds the start of a session, which holds only the first one.
-pub async fn start_waits(cx: &gpui_kit::AsyncApp) {
-    if START.compare_exchange(1, 2, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
-        while START.load(Ordering::Relaxed) == 2 {
-            cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
+/// The start of a session, and the removal of the copy of an edit.
+pub static START: Hold = Hold(AtomicU8::new(0));
+pub static REMOVAL: Hold = Hold(AtomicU8::new(0));
+
+impl Hold {
+    /// Waits for as long as a test holds it, which holds only the first one.
+    pub async fn waits(&self, cx: &gpui_kit::AsyncApp) {
+        if self.0.compare_exchange(1, 2, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+            while self.0.load(Ordering::Relaxed) == 2 {
+                cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
+            }
         }
     }
 }
@@ -173,12 +179,13 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             FRONT.store(request["held"] == true, Ordering::Relaxed);
             reply(Ok(Value::Null));
         }
-        // Holds the next start of a session or lets it go, and answers whether one waits.
-        Some("start") => {
+        // Holds the next one or lets it go, and answers whether one waits.
+        Some(op @ ("start" | "removal")) => {
+            let hold = if op == "start" { &START } else { &REMOVAL };
             if let Some(held) = request["held"].as_bool() {
-                START.store(held.into(), Ordering::Relaxed);
+                hold.0.store(held.into(), Ordering::Relaxed);
             }
-            reply(Ok(json!(START.load(Ordering::Relaxed) == 2)));
+            reply(Ok(json!(hold.0.load(Ordering::Relaxed) == 2)));
         }
         Some("focus") => {
             let node = request["node"].as_u64().unwrap_or(u64::MAX) as usize;
@@ -332,7 +339,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         Some("stored") => reply(Ok(json!(crate::storage::all(cx)))),
         Some("page") => {
             let page = match request["page"].as_str().unwrap_or("/") {
-                "/" => crate::ui::nav::Go::Panes,
+                "/" | "/about" => crate::ui::nav::Go::Panes,
                 route if route.starts_with("/settings") => crate::ui::nav::Go::Page(crate::ui::nav::Page::Settings(Some(route.into()))),
                 route if route.starts_with("/welcome") => {
                     let review = route.contains("review=1");
