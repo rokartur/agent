@@ -198,7 +198,7 @@ impl RenderOnce for Button {
             })
             .active(move |style| style.bg(pressed).text_color(hover.1))
             .when_some(self.label, |button, label| button.accessibility_label(label))
-            .when_some(self.tip, |button, tip| super::tooltip::tip(button, tip))
+            .when_some(self.tip, |button, tip| super::tooltip::Tooltip::text(tip).focus(&focus).on(button))
             .when_some(self.click.filter(|_| !self.loading), |button, click| button.on_click(move |event, window, cx| click(event, window, cx)))
             .child(
                 div().flex().min_w_0().items_center().justify_center().gap(px(6.)).when(spinning, |content| content.opacity(0.)).children(self.children),
