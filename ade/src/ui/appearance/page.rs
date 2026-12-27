@@ -222,7 +222,7 @@ impl AppearancePage {
             .row(dark)
             .row(row(Some(rows::CONTRAST), "Contrast", "Text and borders, 50–200%. 100% is the theme as designed.", contrast, window, cx))
             .row(row(None, "High contrast", said, high, window, cx))
-            .row(row(Some(rows::GLASS), "Glass", "How solid menus and panels are, 40–100%. At 100% they are opaque.", glass, window, cx))
+            .row(row(Some(rows::GLASS), "Glass", "How solid menus and panels are in the web interface, 40–100%. Menus and panels stay solid here: this version of Agent cannot blur what is behind them.", glass, window, cx))
             .row(plain_row(false).child(reset));
         section("Color", None, lines, window, cx)
     }

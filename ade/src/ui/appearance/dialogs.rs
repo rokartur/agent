@@ -133,9 +133,9 @@ impl Importing {
     }
 
     fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+        let picked = crate::host::choose(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None }, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let Ok(paths) = picked.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
             let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
             let read = cx.background_spawn(async move {

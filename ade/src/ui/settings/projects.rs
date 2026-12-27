@@ -119,8 +119,6 @@ fn own(keys: &[String], overrides: &BTreeMap<String, Grouping>, window: &mut Win
         });
     });
     let summary = text(summary, 400, 14., 20.).w_full().gap(px(4.)).text_color(foreground).child(if shown { "▾" } else { "▸" }).child(label);
-    let mut choices = choices(&GROUPINGS, cx);
-    choices.insert(0, Choice::new(INHERIT, tr("Use global grouping", cx)));
     let words = tr("Overrides the global grouping for this repository.", cx);
     let rows: Vec<_> = keys
         .iter()
@@ -129,7 +127,9 @@ fn own(keys: &[String], overrides: &BTreeMap<String, Grouping>, window: &mut Win
             let now = overrides.get(repository).map_or(INHERIT, |grouping| value_of(&GROUPINGS, *grouping));
             let of = repository.clone();
             let id: SharedString = format!("grouping {repository}").into();
-            let select = native_select(id, repository.clone(), now, choices.clone(), move |value, _, cx| {
+            let mut choices = choices(&GROUPINGS, cx);
+            choices.insert(0, Choice::new(INHERIT, tr("Use global grouping", cx)));
+            let select = native_select(id, repository.clone(), now, choices, move |value, _, cx| {
                 if let Some(next) = overriding(&prefs::prefs(cx).grouping_overrides, &of, value) {
                     prefs::set(key::GROUPING_OVERRIDES, next, cx);
                 }

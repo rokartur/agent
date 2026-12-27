@@ -7,7 +7,7 @@ use ade_host::themes::{PublishedTheme, Selection};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::model::{self, Env, Loaded, STORAGE_KEY, Scheme, Settings, Status};
+use super::model::{self, Loaded, STORAGE_KEY, Scheme, Settings, Status};
 use super::themes::{self, DEFAULT_THEME, LIMIT_NAME, LIMIT_THEMES, Mode, Palette, Theme, fresh_identity, is_color, is_name, is_token};
 
 const HISTORY: usize = 50;
@@ -384,12 +384,6 @@ impl Store {
         self.commit(Snapshot { settings, themes }).map(|()| id)
     }
 
-    /// The way back from a look that hides the interface: the default theme for the mode in use.
-    pub fn rescue(&mut self, env: Env) -> Outcome {
-        let mode = model::resolve(&self.committed.settings, env).mode;
-        self.update(|settings| settings.set_theme(mode, DEFAULT_THEME))
-    }
-
     // ---- the themes published for this computer ----
 
     /// Takes the themes folder as it is now, and a theme or a mode set since.
@@ -623,13 +617,5 @@ mod tests {
         let both = Selection { appearance: Some("system".into()), appearance_set_at: 7, ..set("dusk", 7) };
         again.set_published(vec![file("dusk")], &both, Vec::new());
         assert_eq!(again.settings().scheme, Scheme::System);
-    }
-
-    #[test]
-    fn rescue_brings_the_default_theme_back() {
-        let mut store = make();
-        store.update(|settings| (settings.light_theme, settings.dark_theme) = ("ocean".into(), "ocean".into())).unwrap();
-        store.rescue(Env { dark: true, ..Env::default() }).unwrap();
-        assert_eq!((store.settings().light_theme.as_str(), store.settings().dark_theme.as_str()), ("ocean", "agent"));
     }
 }
