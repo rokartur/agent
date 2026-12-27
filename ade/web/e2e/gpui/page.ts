@@ -2,7 +2,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { App, Shown } from "./app";
+import type { App, Raw, Shown } from "./app";
 import { run } from "./dom";
 import { Picture } from "./picture";
 import {
@@ -33,6 +33,8 @@ type Click = Timeout & {
   noWaitAfter?: boolean;
   delay?: number;
   trial?: boolean;
+  /** What the press is meant for, as the look at it was. */
+  on?: Raw;
 };
 type Filter = { hasText?: Match; hasNotText?: Match; has?: Locator; hasNot?: Locator; visible?: boolean };
 
@@ -250,7 +252,7 @@ export class Mouse {
   async click(x: number, y: number, options: Click = {}) {
     this.at = { x, y };
     const count = options.clickCount ? ` count=${options.clickCount}` : "";
-    await this.page.input(`click ${x} ${y} ${options.button ?? "left"}${count}${this.mods(options.modifiers)}`);
+    await this.page.input(`click ${x} ${y} ${options.button ?? "left"}${count}${this.mods(options.modifiers)}`, options.on);
   }
 
   async dblclick(x: number, y: number) {
@@ -470,7 +472,7 @@ export class Locator extends Queries {
   }
 
   /** The point of it to press, scrolled into view and at rest. */
-  private async point(options: Click): Promise<{ x: number; y: number }> {
+  private async point(options: Click): Promise<{ x: number; y: number; on: Raw }> {
     const until = Date.now() + (options.timeout ?? this.owner.patience);
     let before = "";
     for (;;) {
@@ -497,8 +499,8 @@ export class Locator extends Queries {
         await this.owner.reveal(node);
       } else if (box === before || options.force) {
         if (options.position)
-          return { x: node.raw.box[0] + options.position.x, y: node.raw.box[1] + options.position.y };
-        return { x: shows[0] + shows[2] / 2, y: shows[1] + shows[3] / 2 };
+          return { x: node.raw.box[0] + options.position.x, y: node.raw.box[1] + options.position.y, on: node.raw };
+        return { x: shows[0] + shows[2] / 2, y: shows[1] + shows[3] / 2, on: node.raw };
       }
       before = box;
       // At rest over two frames, as Playwright asks: two looks right after one another see the same frame.
@@ -507,8 +509,16 @@ export class Locator extends Queries {
   }
 
   async click(options: Click = {}) {
-    const { x, y } = await this.point(options);
-    if (!options.trial) await this.owner.mouse.click(x, y, options);
+    const until = Date.now() + (options.timeout ?? this.owner.patience);
+    for (;;) {
+      const { x, y, on } = await this.point(options);
+      if (options.trial) return;
+      try {
+        return await this.owner.mouse.click(x, y, { ...options, on });
+      } catch (error) {
+        if (Date.now() > until || !/it moved/.test(String(error))) throw error;
+      }
+    }
   }
 
   async dblclick(options: Click = {}) {
@@ -665,7 +675,9 @@ export class Locator extends Queries {
   }
 
   async innerText(options: Timeout = {}) {
-    return (await this.ready(options, () => null)).spaced;
+    const node = await this.ready(options, () => null);
+    // A <pre> keeps the lines of its text.
+    return node.raw.data?.tag === "pre" ? node.text : node.spaced;
   }
 
   async allTextContents() {
@@ -799,8 +811,8 @@ export class Page extends Queries {
     return this.app.request<T>(op, { window: this.label, ...fields });
   }
 
-  async input(command: string) {
-    await this.request("input", { line: command });
+  async input(command: string, on?: Raw) {
+    await this.request("input", { line: command, on: on && { id: on.id, text: on.text, box: on.box } });
   }
 
   async tree() {

@@ -114,7 +114,7 @@ function matcher(name: string, args: unknown[]): ((nodes: Node[]) => Check) | nu
         const part = shows ? (shows[2] * shows[3]) / (node.raw.box[2] * node.raw.box[3]) : 0;
         return {
           pass: ratio === undefined ? part > 0 : part >= ratio - 0.001,
-          got: `${Math.round(part * 100)} % in the window`,
+          got: `${Math.round(part * 100)} % in the window: ${node.raw.box} clipped to ${node.raw.clip}`,
         };
       });
     }

@@ -168,7 +168,20 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             FOCUSED.with_borrow_mut(|told| told.insert(label.clone(), handles));
             tree(window, cx)
         })),
-        Some("input") => reply(line(&label, request["line"].as_str().unwrap_or_default(), cx)),
+        Some("input") => {
+            // A press meant for an element misses once the list it stands in moved after the look at it.
+            let on = &request["on"];
+            let there = on.is_null()
+                || in_window(&label, cx, |window, cx| {
+                    window.inspect(true);
+                    window.render_frame(cx);
+                    let place = |of: &Value| (0..4).map(|side| of["box"][side].as_f64()).collect::<Vec<_>>();
+                    let same = |node: &Value| node["id"] == on["id"] && node["text"] == on["text"] && place(node) == place(on);
+                    tree(window, cx)["nodes"].as_array().is_some_and(|nodes| nodes.iter().any(same))
+                })
+                .unwrap_or_default();
+            reply(if there { line(&label, request["line"].as_str().unwrap_or_default(), cx) } else { Err("it moved".into()) })
+        }
         Some("insert") => {
             // As a paste or an input method gives it: whole, into the field with the focus.
             let text = request["text"].as_str().unwrap_or_default().to_string();
