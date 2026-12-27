@@ -83,7 +83,7 @@ pub fn outset(color: Hsla, width: f32) -> Vec<BoxShadow> {
 
 /// `.bots-time`.
 pub fn time(words: impl Into<SharedString>, cx: &App) -> Div {
-    div().flex_none().text_size(px(12.)).font_features(tabular()).text_color(tones(cx).label).child(words.into())
+    div().data("class", "bots-time").flex_none().text_size(px(12.)).font_features(tabular()).text_color(tones(cx).label).child(words.into())
 }
 
 /// Where a mark stands, which decides its size.
