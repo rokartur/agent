@@ -183,9 +183,11 @@ fn page_placement(place: Bounds<Pixels>, device: Viewport, zoom: f64) -> (Bounds
     (layout.bounds(place.origin), viewport::emulation(device, layout, zoom))
 }
 
+type Pressing = Box<dyn Fn(&gpui_kit::ClickEvent, &mut Window, &mut App)>;
+
 /// Asks the tab's page for `action`.
-fn does(action: fn() -> BrowserAction, cx: &mut Context<Browser>) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static + use<> {
-    cx.listener(move |this: &mut Browser, _, _, cx| this.act(action(), cx))
+fn does(action: fn() -> BrowserAction, cx: &mut Context<Browser>) -> Pressing {
+    Box::new(cx.listener(move |this: &mut Browser, _, _, cx| this.act(action(), cx)))
 }
 
 fn extent_of(bounds: Bounds<Pixels>) -> Extent {
