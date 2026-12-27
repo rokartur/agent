@@ -104,7 +104,7 @@ impl Shown {
         // The longest line is only looked for by its bytes, so the width of a line of other letters is a guess.
         let wide = if wide.len() > 4000 { letter * wide.chars().count() as f32 } else { f32::from(window.text_system().shape_line(wide.into(), px(12.), &[run], None).width) };
         let shown = line.clone();
-        let build = move |view: &View, _: &mut Window, _: &mut App| view.rows.clone().map(|row| div().px(px(12.)).whitespace_nowrap().child(words(shown(row), "")).into_any_element()).collect();
+        let build = move |view: &View, _: &mut Window, _: &mut App| view.rows.clone().map(|row| div().id(row).px(px(12.)).whitespace_nowrap().child(words(shown(row), "").said()).into_any_element()).collect();
         let list = rows("rows", count, LINE, build).wide(wide + 24.).copied(Unseen { text: line, columns: Some((12., letter)) });
         let area = ScrollArea::plain("entry", ScrollbarAxis::Both)
             .role(Role::Document)
