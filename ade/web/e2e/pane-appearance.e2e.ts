@@ -1,8 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, newHome, poppedTab, seedIndex, test, withPopup, type Launch } from "./app";
+import { rootVar } from "./appearance-host";
+import { groundOf, read } from "./drawn";
+import { EDITOR, onLine } from "./editor";
 
 async function open(launch: Launch) {
   const home = newHome();
@@ -49,6 +52,9 @@ async function settingsFromSecondWindow(app: Awaited<ReturnType<Launch>>, run: (
   await withPopup(app.port, await poppedTab(app.port, "overview", 2), run);
 }
 
+/** Every color `locator` is painted in. */
+const inks = (locator: Locator) => read(locator, (drawn, box) => drawn.colors(box).map(([color]) => color.join()));
+
 test("the cursor line distinguishes an untracked file, its first commit and subsequent edits", async ({ launch }) => {
   const { app, cwd } = await open(launch);
   const { page } = app;
@@ -63,7 +69,7 @@ test("the cursor line distinguishes an untracked file, its first commit and subs
   git("commit", "-qm", "Record the answer");
   await files.getByRole("button", { name: "Refresh workspace files" }).click();
   await expect(files.getByText("Line 1: Sam · Record the answer", { exact: true })).toBeVisible();
-  const editor = files.locator(".cm-content");
+  const editor = files.locator(EDITOR);
   await editor.focus();
   await page.keyboard.press("ControlOrMeta+Home");
   await page.keyboard.insertText("// ");
@@ -77,25 +83,26 @@ test("the open editor takes another window's code font and syntax colors without
   const { page } = app;
   await page.locator('[data-tab="files"]').click();
   await page.getByRole("treeitem", { name: /answer\.js/ }).click();
-  const editor = page.locator(".cm-content");
+  const editor = page.locator(EDITOR);
   await editor.click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.insertText("// undo me");
   await expect(editor).toContainText("// undo me");
   await settingsFromSecondWindow(app, async (popup) => {
     await theme(popup, "dark");
-    await expect(editor).toHaveCSS("font-size", "17px");
-    await expect(editor).toHaveCSS("font-family", /Courier New/);
-    await expect(page.locator(".cm-editor")).toHaveCSS("background-color", "rgb(20, 37, 54)");
-    await expect(editor.getByText("const", { exact: true })).toHaveCSS("color", "rgb(175, 199, 245)");
+    await expect.poll(() => rootVar(page, "--appearance-font-size-code")).toBe("17px");
+    expect(await rootVar(page, "--appearance-font-code")).toMatch(/^Courier New/);
+    await expect.poll(() => groundOf(editor)).toBe("rgb(20, 37, 54)");
+    // The keyword is written in the theme's own color.
+    await expect.poll(() => inks(editor)).toContain("175,199,245");
     await theme(popup, "light");
-    await expect(editor.getByText("const", { exact: true })).toHaveCSS("color", "rgb(120, 32, 105)");
+    await expect.poll(() => inks(editor)).toContain("120,32,105");
   });
   // The returning overview takes its place in the same dock as Files.
   await page.locator('[data-tab="files"]').click();
   await editor.click();
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(editor).toHaveText("const answer = 42;");
+  await expect(editor).toHaveValue("const answer = 42;\n");
   await expect.poll(() => readFileSync(join(cwd, "answer.js"), "utf8")).toBe("const answer = 42;\n");
   expect(await app.quit()).toBe(0);
 });
@@ -112,13 +119,12 @@ test("Markdown source links place edits at one-based UTF-16 columns in the linke
   await files.getByRole("button", { name: "Show rendered Markdown" }).click();
   const edit = async (label: string, before: string, after: string) => {
     await files.getByRole("link", { name: label }).click();
-    const line = files.locator(".cm-activeLine");
-    await expect(line).toHaveText(before);
-    await files.locator(".cm-content").focus();
+    await onLine(files, before);
+    await files.locator(EDITOR).focus();
     await page.keyboard.insertText("!");
-    await expect(line).toHaveText(after);
+    await onLine(files, after);
     await page.keyboard.press("ControlOrMeta+z");
-    await expect(line).toHaveText(before);
+    await onLine(files, before);
   };
   await edit("Suffix", "A🚦BC", "A🚦!BC");
   await files.getByRole("button", { name: "Back to the files" }).click();
@@ -136,25 +142,19 @@ test("a local SVG is decoded at its intrinsic size, with a usable fallback for a
   writeFileSync(path, svg);
   const { page } = app;
   const files = page.getByTestId("files");
-  await page.evaluate(() => {
-    document.addEventListener("securitypolicyviolation", (event) => {
-      if (event.effectiveDirective === "img-src") document.body.dataset.blockedImage = event.blockedURI.split(":")[0];
-    });
-  });
   await page.locator('[data-tab="files"]').click();
   await files.getByRole("treeitem", { name: /example\.svg/ }).click();
   const image = files.getByRole("img", { name });
-  await expect(image).toHaveAttribute("src", /^data:image\/svg\+xml;base64,/);
-  const dimensions = () =>
-    image.evaluate((img) => {
-      const file = img as HTMLImageElement;
-      return [file.naturalWidth, file.naturalHeight, document.body.dataset.blockedImage ?? ""];
-    });
-  await expect.poll(dimensions).toEqual([17, 9, ""]);
+  // It is drawn at its own size, as nothing asks for another.
+  const dimensions = async () => {
+    const box = await image.boundingBox();
+    return box && [box.width, box.height];
+  };
+  await expect.poll(dimensions).toEqual([17, 9]);
   writeFileSync(path, "Invalid SVG");
   await expect(files.getByRole("alert")).toContainText("This image cannot be displayed");
   writeFileSync(path, svg);
-  await expect.poll(dimensions).toEqual([17, 9, ""]);
+  await expect.poll(dimensions).toEqual([17, 9]);
   expect(await app.quit()).toBe(0);
 });
 
@@ -174,16 +174,15 @@ test("a running PTY takes a new palette and font size without restarting its she
     return { pid, rows: rows!, cols: cols! };
   };
   const initial = await dimensions("initial");
-  const colors = terminal.locator(".xterm-scrollable-element");
   await settingsFromSecondWindow(app, async (popup) => {
     await theme(popup, "dark");
-    await expect(colors).toHaveCSS("background-color", "rgb(20, 37, 54)");
+    await expect.poll(() => groundOf(terminal)).toBe("rgb(20, 37, 54)");
     const dark = await dimensions("large");
     expect(dark.pid).toBe(initial.pid);
     expect(dark.rows).toBeLessThan(initial.rows);
     expect(dark.cols).toBeLessThan(initial.cols);
     await theme(popup, "light");
-    await expect(colors).toHaveCSS("background-color", "rgb(254, 220, 171)");
+    await expect.poll(() => groundOf(terminal)).toBe("rgb(254, 220, 171)");
     const light = await dimensions("small");
     expect(light.pid).toBe(initial.pid);
     expect(light.rows).toBeGreaterThan(initial.rows);

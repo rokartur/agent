@@ -38,6 +38,8 @@ struct Mark {
 pub struct Target {
     pub href: SharedString,
     pub title: Option<SharedString>,
+    /// It leads to a picture that stands in the text.
+    pub image: bool,
 }
 
 /// A block's text. `\u{FFFC}` stands for a formula, and a line break is a hard one: soft ones are spaces.
@@ -97,7 +99,7 @@ fn build(nodes: &[Inline], mark: Mark, math: bool, order: &mut Vec<String>, cont
             Inline::Em(inner) => build(inner, Mark { italic: true, ..mark }, math, order, content, parts),
             Inline::Del(inner) => build(inner, Mark { struck: true, ..mark }, math, order, content, parts),
             Inline::Link { href, title, children } => {
-                content.links.push(Target { href: href.into(), title: title.as_ref().map(Into::into) });
+                content.links.push(Target { href: href.into(), title: title.as_ref().map(Into::into), image: false });
                 build(children, Mark { link: Some(content.links.len() - 1), ..mark }, math, order, content, parts);
             }
             Inline::Image { src, alt, title } => {
@@ -109,7 +111,7 @@ fn build(nodes: &[Inline], mark: Mark, math: bool, order: &mut Vec<String>, cont
                     order.push(label.clone());
                     order.len() - 1
                 });
-                content.links.push(Target { href: format!("#user-content-fn-{label}").into(), title: None });
+                content.links.push(Target { href: format!("#user-content-fn-{label}").into(), title: None, image: false });
                 content.push(&(index + 1).to_string(), Mark { note: true, link: Some(content.links.len() - 1), ..mark });
             }
             Inline::Break => {
@@ -207,7 +209,7 @@ struct Segment {
 }
 
 enum Shape {
-    Line(ShapedLine),
+    Line(Box<ShapedLine>),
     Formula(Pixels),
 }
 
@@ -332,7 +334,7 @@ fn segments(content: &Content, look: &Type, range: Range<usize>, window: &mut Wi
         let (_, size, pad) = look.face(kind);
         let shape = match formula {
             Some(index) => Shape::Formula(content.formulas[index].1.width(look.size)),
-            None => Shape::Line(window.text_system().shape_line(text, size, &runs, None)),
+            None => Shape::Line(Box::new(window.text_system().shape_line(text, size, &runs, None))),
         };
         segments.push(Segment { range, before: if mark.note { px(2.) } else { px(0.) }, kind, shape, pad, whole: look.chip.whole });
         at = end;
@@ -479,11 +481,12 @@ pub struct Flow {
     side: Side,
     before: &'static str,
     on_link: Option<OnLink>,
+    on_aux: Option<OnLink>,
 }
 
 /// `before` is what parts it from the text above it in a copy.
 pub fn flow(id: impl Into<ElementId>, content: Rc<Content>, look: Type, before: &'static str) -> Flow {
-    Flow { id: id.into(), content, look, side: Side::Start, before, on_link: None }
+    Flow { id: id.into(), content, look, side: Side::Start, before, on_link: None, on_aux: None }
 }
 
 impl Flow {
@@ -494,6 +497,11 @@ impl Flow {
 
     pub fn on_link(mut self, on_link: Option<OnLink>) -> Flow {
         self.on_link = on_link;
+        self
+    }
+
+    pub fn on_aux(mut self, on_aux: Option<OnLink>) -> Flow {
+        self.on_aux = on_aux;
         self
     }
 }
@@ -685,7 +693,7 @@ impl Flow {
     /// What takes a link's clicks and focus, over its text.
     fn link(&self, index: usize, link: usize, bounds: Bounds<Pixels>, hovered: &Entity<Option<usize>>, window: &mut Window, cx: &mut App) -> AnyElement {
         let target = self.content.links[link].clone();
-        let (hovered, on_link) = (hovered.clone(), self.on_link.clone());
+        let (hovered, on_link, on_aux, other) = (hovered.clone(), self.on_link.clone(), self.on_aux.clone(), target.clone());
         let focus = window.use_keyed_state(("link", index), cx, |_, cx| cx.focus_handle().tab_stop(true)).read(cx).clone();
         let ring = crate::ui::kit::focus_visible(&focus, window).then(|| focus_ring(px(2.), 0., 2., cx));
         let name: SharedString = self.content.marks.iter().filter(|(_, mark)| mark.link == Some(link)).map(|(range, _)| &self.content.text[range.clone()]).collect::<String>().into();
@@ -707,8 +715,9 @@ impl Flow {
                     }
                 });
             })
-            .when_some(target.title.clone(), |element, title| crate::ui::kit::tooltip::tip(element, title))
+            .when_some(target.title.clone(), crate::ui::kit::tooltip::tip)
             .when_some(on_link, |element, on_link| element.on_click(move |event, window, cx| on_link(&target, event, window, cx)))
+            .when_some(on_aux, |element, on_aux| element.on_aux_click(move |event, window, cx| on_aux(&other, event, window, cx)))
             .children(ring)
             .into_any_element();
         element.prepaint_as_root(bounds.origin, bounds.size.map(AvailableSpace::Definite), window, cx);

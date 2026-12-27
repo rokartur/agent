@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, FontWeight, HighlightStyle, Hsla, Role, SharedString, Task, Window, div, px, rgb};
+use gpui_kit::{AnyElement, App, ClickEvent, ClipboardItem, Context, Div, FontWeight, HighlightStyle, Hsla, Role, SharedString, Task, WeakEntity, Window, div, px, rgb};
 use serde_json::Value;
 
 use super::controls::{FADE, action, card, card_head, disclosure, line, plain_button};
@@ -12,16 +12,18 @@ use super::prose::{self, OnLink, document, plain};
 use super::rows::{Body, Call, Footer, Mention, Row, mentions, prompt_comments};
 use super::shown::{self, ForkRequest, is_bare_head, is_shell_result, visible_text};
 use super::transcript::{Act, LANE, Transcript};
+use super::links::{self, LinkKind};
 use super::{cards, media, prompt_link, times, tools};
-use crate::ui::voice::read_aloud;
 use crate::look::{fade, look, mix_srgb, mono_family, radius, text};
 use crate::prefs::Streaming;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
-use crate::ui::kit::menu::{Item, Menu};
-use crate::ui::kit::overlay::Align;
-use crate::ui::kit::{streaming, tabular};
 use crate::ui::data;
+use crate::ui::kit::markdown::Markdown;
+use crate::ui::kit::menu::{Item, Items, Menu};
+use crate::ui::kit::overlay::Align;
+use crate::ui::kit::{context_menu, streaming, tabular};
+use crate::ui::voice::read_aloud;
 use crate::{host, query};
 use ade_core::store::ToolCalls;
 
@@ -111,6 +113,36 @@ fn chip(glyph: &str, label: impl Into<SharedString>, cx: &App) -> Div {
     text(div(), 400, 12., 16.).flex().h(px(28.)).items_center().gap(px(4.)).rounded_full().border_1().border_color(look.border).px(px(8.)).text_color(look.text_secondary).child(icon(glyph, 16.)).child(label.into())
 }
 
+/// What a row is called to the end to end tests, by the names the web's rows have.
+fn kind_of(body: &Body) -> &'static str {
+    match body {
+        Body::User { .. } => "user",
+        Body::Text(_) => "text",
+        Body::Sent { .. } => "sent",
+        Body::Thought(_) => "thought",
+        Body::Image { .. } => "image",
+        Body::Tools { .. } => "tools",
+        Body::Subagent { .. } => "subagent",
+        Body::Report { .. } => "report",
+        Body::Trigger { .. } => "trigger",
+        Body::LinkRequest { .. } => "link_request",
+        Body::Gate { .. } => "gate",
+        Body::Plan(_) => "plan",
+        Body::Permission(_) => "permission",
+        Body::Question(_) => "question",
+        Body::Divider(_) => "divider",
+        Body::Note(_) => "note",
+        Body::Banner { .. } => "banner",
+        Body::Html { .. } => "html",
+        Body::Footer(_) => "footer",
+    }
+}
+
+/// The part of a row a selection can be quoted from.
+fn cited(child: impl IntoElement) -> AnyElement {
+    div().data("cite-source", "").child(child).into_any_element()
+}
+
 impl Transcript {
     pub(super) fn draw_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Transcript>) -> AnyElement {
         let row = self.shown.rows[ix].clone();
@@ -135,6 +167,9 @@ impl Transcript {
         let feedback = self.draw_feedback(ix, window, cx);
         div()
             .id(("row", row.id as u64))
+            .data("index", ix)
+            .data("row", kind_of(&row.body))
+            .data("reading-id", format!("{}-{}", self.session, row.id))
             .w_full()
             .px(px(side))
             .child(
@@ -294,8 +329,8 @@ impl Transcript {
             Body::Html { html, app: None } => self.draw_visual(id, html, None, window, cx),
             Body::Report { title, text, .. } => {
                 let words = self.words(row, text);
-                let body = document("text", prose::markdown("words", words, false, &on_link, cx), self.marks(ix), self.spoken(id, cx), cx);
-                card(cx).child(card_head("bot", secondary, format!("Report from {title}"))).child(body).into_any_element()
+                let body = document("text", self.markdown(words, false, cx), self.marks(ix), self.spoken(id, cx), cx);
+                card(cx).child(card_head("bot", secondary, format!("Report from {title}"))).child(cited(body)).into_any_element()
             }
             Body::Trigger { trigger, text, context } => {
                 let (glyph, lead) = match trigger.as_str() {
@@ -315,7 +350,7 @@ impl Transcript {
             Body::Gate { text, decided } => {
                 let title = if *decided { "Decision sent" } else { "Needs your decision: answer in the composer" };
                 let words = self.words(row, text);
-                let body = document("text", prose::markdown("words", words, false, &on_link, cx), self.marks(ix), None, cx);
+                let body = document("text", self.markdown(words, false, cx), self.marks(ix), None, cx);
                 card(cx).child(card_head("triangle-alert", warning, title)).child(body).into_any_element()
             }
             Body::Subagent { call, steps } => self.draw_subagent(call, steps, cx),
@@ -349,7 +384,7 @@ impl Transcript {
                 }
                 let words = self.words(row, &question.message);
                 let answer = question.answer.clone().unwrap_or_else(|| "not answered".into());
-                let body = div().flex().flex_col().gap(px(8.)).child(prose::markdown("words", words, false, &on_link, cx)).child(text(div(), 400, 12., 16.).text_color(secondary).child(plain(answer)));
+                let body = div().flex().flex_col().gap(px(8.)).child(self.markdown(words, false, cx)).child(text(div(), 400, 12., 16.).text_color(secondary).child(plain(answer)));
                 card(cx).child(document("text", body, self.marks(ix), None, cx)).into_any_element()
             }
             Body::Divider(words) => {
@@ -371,9 +406,24 @@ impl Transcript {
     }
 
     /// An answer's Markdown. While it comes, `live` shows a caret after it.
+    /// Markdown whose links open, and show what else can be done with them on a right click.
+    fn markdown(&self, words: SharedString, streaming: bool, cx: &mut Context<Transcript>) -> Markdown {
+        let me = cx.weak_entity();
+        prose::markdown("words", words, streaming, &self.on_link, cx).on_aux(move |target, event, window, cx| {
+            let href = target.href.clone();
+            if event.is_middle_click() {
+                let modified = event.modifiers().secondary(cx);
+                let _ = me.update(cx, |_, cx| cx.emit(Act::Link { url: href.to_string(), modified }));
+            } else if event.is_right_click() && links::link_kind(&href) == LinkKind::Web {
+                let (me, url, image) = (me.clone(), links::web_url(&href), target.image);
+                context_menu::open(event.position(), move |items, _, _| link_menu(items, &url, image, &me), window, cx);
+            }
+        })
+    }
+
     fn draw_reply(&mut self, ix: usize, id: i64, words: SharedString, coming: bool, live: bool, cx: &mut Context<Transcript>) -> AnyElement {
-        let body = prose::markdown("words", words, coming && live, &self.on_link, cx);
-        document("text", div().px(px(4.)).py(px(2.)).child(body), self.marks(ix), self.spoken(id, cx), cx).into_any_element()
+        let body = self.markdown(words, coming && live, cx);
+        cited(document("text", div().px(px(4.)).py(px(2.)).child(body), self.marks(ix), self.spoken(id, cx), cx))
     }
 
     fn draw_user(&mut self, ix: usize, row: &Rc<Row>, prompt: &str, attachments: &[String], window: &mut Window, cx: &mut Context<Transcript>) -> AnyElement {
@@ -415,7 +465,7 @@ impl Transcript {
             .enumerate()
             .map(|(nth, (path, (number, slot)))| {
                 let file = (!slot).then(|| media::attachment(("attachment", nth), path, self.folder.as_deref(), window, cx));
-                let number = (number > 0).then(|| small().text_color(secondary).child(format!("[Image #{number}]")));
+                let number = (number > 0).then(|| small().data("image-index", number).text_color(secondary).child(format!("[Image #{number}]")));
                 div().flex().flex_col().min_w_0().items_center().gap(px(4.)).children(file).children(number).into_any_element()
             })
             .collect();
@@ -431,7 +481,7 @@ impl Transcript {
         }
         let list = self.sessions.as_ref().and_then(|(held, _)| held.data(cx).cloned());
         let Some(list) = list else { return chip("inbox", "Session", cx).into_any_element() };
-        let Some(found) = list.iter().find(|item| item.id == session) else { return chip("inbox", "Session unavailable", cx).into_any_element() };
+        let Some(found) = list.iter().find(|item| item.id == session) else { return chip("inbox", "Session unavailable", cx).data("unavailable", "").into_any_element() };
         let title = if found.title.is_empty() { "Session".to_string() } else { found.title.clone() };
         let on_link = self.on_link.clone();
         let open = move |event: &ClickEvent, window: &mut Window, cx: &mut App| on_link(&format!("ade://session/{session}"), event.modifiers().secondary(cx), window, cx);
@@ -604,6 +654,19 @@ fn text_of(words: &'static str, weight: u16) -> Div {
 
 fn struck() -> HighlightStyle {
     HighlightStyle { strikethrough: Some(gpui_kit::StrikethroughStyle { thickness: px(1.), color: None }), ..Default::default() }
+}
+
+/// What can be done with a web link.
+fn link_menu(items: Items, url: &str, image: bool, transcript: &WeakEntity<Transcript>) -> Items {
+    let act = |act: fn(String) -> Act| {
+        let (transcript, url) = (transcript.clone(), url.to_string());
+        move |_: &mut Window, cx: &mut App| drop(transcript.update(cx, |_, cx| cx.emit(act(url.clone()))))
+    };
+    let copied = url.to_string();
+    items
+        .item(Item::new("Open in integrated browser").on_select(act(Act::Browser)))
+        .item(Item::new("Open in system browser").on_select(act(|url| Act::Link { url, modified: false })))
+        .item(Item::new(if image { "Copy URL" } else { "Copy Link" }).on_select(move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))))
 }
 
 /// What a click on a link of the transcript asks the session view.

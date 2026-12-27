@@ -118,6 +118,7 @@ impl RenderOnce for Pill {
         let (muted, over, line) = (look.text_secondary, fade(look.foreground, 0.06), fade(look.foreground, 0.09));
         let ring = focus_visible(&focus, window).then(|| focus_ring(radius::XL2, 0., -4., cx));
         let summary = div()
+            .data("status-line", "")
             .flex()
             .items_center()
             .justify_center()

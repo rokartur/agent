@@ -30,6 +30,7 @@ pub mod media;
 pub mod mobile_terminal;
 pub mod notice;
 pub mod onboarding;
+pub mod open_vsx;
 pub mod os;
 pub mod outside;
 pub mod pasted_keys;

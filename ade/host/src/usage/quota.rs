@@ -12,28 +12,28 @@ const LIMIT: usize = 512 * 1024;
 
 #[derive(Clone, Serialize, Deserialize, specta::Type)]
 pub struct QuotaSource {
-    id: String,
-    endpoint: String,
-    authenticated: bool,
+    pub id: String,
+    pub endpoint: String,
+    pub authenticated: bool,
 }
 
 #[derive(Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct QuotaAccount {
-    id: String,
-    label: String,
-    provider_instance_id: Option<String>,
-    windows: Vec<QuotaWindow>,
+    pub id: String,
+    pub label: String,
+    pub provider_instance_id: Option<String>,
+    pub windows: Vec<QuotaWindow>,
 }
 
 #[derive(Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-struct QuotaWindow {
-    id: String,
-    label: String,
-    kind: String,
-    used_percent: f64,
-    resets_at: Option<String>,
+pub struct QuotaWindow {
+    pub id: String,
+    pub label: String,
+    pub kind: String,
+    pub used_percent: f64,
+    pub resets_at: Option<String>,
 }
 
 #[derive(Deserialize)]

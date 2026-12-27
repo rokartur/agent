@@ -42,6 +42,36 @@ pub struct Fence {
     pub open: bool,
 }
 
+/// Where the blocks of a document stood in the last frame, for what scrolls to them or stands beside them.
+#[derive(Default)]
+pub struct Map {
+    /// In the window's coordinates.
+    pub boxes: Vec<Bounds<Pixels>>,
+    slugs: Vec<Option<SharedString>>,
+    /// How many footnotes are named up to the end of each block.
+    notes: Vec<usize>,
+}
+
+impl Map {
+    /// The block a link of the document itself leads to: `#heading`, or a footnote and the way back from it.
+    pub fn find(&self, href: &str) -> Option<usize> {
+        let name = percent_encoding::percent_decode_str(href.strip_prefix('#')?).decode_utf8().ok()?;
+        if name.starts_with("user-content-fn-") {
+            return self.boxes.len().checked_sub(1);
+        }
+        if let Some(note) = name.strip_prefix("user-content-fnref-") {
+            let note = note.split('-').next()?.parse().ok()?;
+            return self.notes.iter().position(|named| *named >= note);
+        }
+        self.slugs.iter().position(|slug| slug.as_deref() == Some(&*name))
+    }
+}
+
+pub type Places = Rc<std::cell::RefCell<Map>>;
+
+/// Draws an image in place of the kit's frame, from its address and its text.
+pub type DrawPicture = Rc<dyn Fn(&str, &str, &mut Window, &mut App) -> AnyElement>;
+
 /// Where the picture of an image's address comes from; None for one that must not load.
 pub type FindImage = Rc<dyn Fn(&str) -> Option<ImageSource>>;
 
@@ -64,13 +94,16 @@ pub struct Markdown {
     anchors: bool,
     streaming: bool,
     on_link: Option<OnLink>,
+    on_aux: Option<OnLink>,
     fences: Option<DrawFence>,
     images: Option<FindImage>,
+    pictures: Option<DrawPicture>,
+    places: Option<Places>,
 }
 
 impl Markdown {
     pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Markdown {
-        Markdown { id: id.into(), text: text.into(), dress: Dress::Small, math: false, wrap: false, anchors: false, streaming: false, on_link: None, fences: None, images: None }
+        Markdown { id: id.into(), text: text.into(), dress: Dress::Small, math: false, wrap: false, anchors: false, streaming: false, on_link: None, on_aux: None, fences: None, images: None }
     }
 
     /// `size="base"`.
@@ -104,6 +137,12 @@ impl Markdown {
         self
     }
 
+    /// A click on a link with another button than the first.
+    pub fn on_aux(mut self, on_aux: impl Fn(&Target, &gpui_kit::ClickEvent, &mut Window, &mut App) + 'static) -> Markdown {
+        self.on_aux = Some(Rc::new(on_aux));
+        self
+    }
+
     pub fn fences(mut self, draw: DrawFence) -> Markdown {
         self.fences = Some(draw);
         self
@@ -111,6 +150,16 @@ impl Markdown {
 
     pub fn images(mut self, find: FindImage) -> Markdown {
         self.images = Some(find);
+        self
+    }
+
+    pub fn pictures(mut self, draw: DrawPicture) -> Markdown {
+        self.pictures = Some(draw);
+        self
+    }
+
+    pub fn places(mut self, places: &Places) -> Markdown {
+        self.places = Some(places.clone());
         self
     }
 }
@@ -284,8 +333,10 @@ struct Draw {
     anchors: bool,
     wrap: bool,
     on_link: Option<OnLink>,
+    on_aux: Option<OnLink>,
     fences: Option<DrawFence>,
     images: Option<FindImage>,
+    pictures: Option<DrawPicture>,
     /// The block may still grow.
     grows: bool,
     /// Numbers the elements of one block.
@@ -332,7 +383,7 @@ impl Draw {
         for (index, part) in parts.iter().enumerate() {
             let before = if index == 0 { before } else { "\n" };
             column = column.child(match part {
-                Part::Text(content) => flow(self.id(), content.clone(), face.clone(), before).side(side).on_link(self.on_link.clone()).into_any_element(),
+                Part::Text(content) => flow(self.id(), content.clone(), face.clone(), before).side(side).on_link(self.on_link.clone()).on_aux(self.on_aux.clone()).into_any_element(),
                 Part::Image { src, alt, title } => self.image(src, alt, title.as_ref(), window, cx),
                 Part::Formula(formula) => math::display(self.id(), formula, face.size, window, cx),
             });
@@ -417,7 +468,7 @@ impl Draw {
             .aria_label(name.clone())
             .child(heading)
             .children(anchor.map(|(slug, name)| {
-                let (target, on_link) = (Target { href: format!("#{slug}").into(), title: None }, self.on_link.clone());
+                let (target, on_link) = (Target { href: format!("#{slug}").into(), title: None, image: false }, self.on_link.clone());
                 let anchor = super::button::Button::new("anchor")
                     .variant(super::button::Variant::Ghost)
                     .name(format!("Link to {name}"))
@@ -573,7 +624,7 @@ impl Draw {
                 _ => 4.,
             };
             let text = self.prose(parts, &face, "\n", Side::Start, window, cx);
-            let (target, on_link) = (Target { href: format!("#user-content-fnref-{}", index + 1).into(), title: None }, self.on_link.clone());
+            let (target, on_link) = (Target { href: format!("#user-content-fnref-{}", index + 1).into(), title: None, image: false }, self.on_link.clone());
             let back = div()
                 .id(("back", index))
                 .flex_none()
@@ -601,13 +652,17 @@ impl Draw {
     }
 
     fn image(&mut self, src: &SharedString, alt: &SharedString, title: Option<&SharedString>, window: &mut Window, cx: &mut App) -> AnyElement {
+        if let Some(draw) = self.pictures.clone() {
+            return draw(src, alt, window, cx);
+        }
         let source = self.images.as_ref().map_or_else(|| image_source(src), |find| find(src));
         let caption = title.or(Some(alt)).filter(|caption| !caption.is_empty()).cloned();
         let look = look(cx);
         let (muted, name) = (look.text_muted, if alt.is_empty() { "Open image".into() } else { format!("Open image: {alt}") });
         let failed: SharedString = if alt.is_empty() { "Image unavailable".into() } else { alt.clone() };
         let failure = move || text(div(), 400, 12., 16.).flex().items_center().justify_center().min_h(px(96.)).min_w(px(192.)).px(px(16.)).text_color(muted).child(failed.clone()).into_any_element();
-        let (target, on_link) = (Target { href: src.clone(), title: None }, self.on_link.clone());
+        let (target, on_link) = (Target { href: src.clone(), title: None, image: true }, self.on_link.clone());
+        let (other, on_aux) = (target.clone(), self.on_aux.clone());
         let frame = div()
             .id(self.id())
             .flex()
@@ -626,13 +681,14 @@ impl Draw {
                     on_link(&target, event, window, cx);
                 }
             })
+            .when_some(on_aux, |frame, on_aux| frame.on_aux_click(move |event, window, cx| on_aux(&other, event, window, cx)))
             .child(match source {
                 Some(source) => img(source).max_h(px(384.)).max_w_full().object_fit(gpui_kit::ObjectFit::Contain).with_fallback(failure).with_loading(|| div().h(px(128.)).w(px(192.)).into_any_element()).into_any_element(),
                 None => failure(),
             });
         let caption = caption.map(|caption| flow(self.id(), Content::plain(&caption), Type { size: px(12.), line: px(16.), color: muted, ..self.body.clone() }, "\n"));
         let _ = window;
-        div().my(px(4.)).flex().flex_col().items_start().gap(px(6.)).child(frame).children(caption).into_any_element()
+        div().data("slot", "markdown-image").my(px(4.)).flex().flex_col().items_start().gap(px(6.)).child(frame).children(caption).into_any_element()
     }
 }
 
@@ -712,12 +768,24 @@ fn marker(sign: Sign, face: &Type, color: Hsla) -> impl IntoElement {
                     let side = px(((two_thirds + 1.) / 2.).floor() / scale);
                     let origin = gpui_kit::point(left - px((two_thirds + 7.) / scale), top + px((3. * (ascent - two_thirds) / 2.).floor() / scale));
                     let dot = Bounds::new(origin, size(side, side));
-                    window.paint_quad(match depth {
-                        1 => gpui_kit::fill(dot, color).corner_radii(side / 2.),
-                        // Its line, one device pixel wide, runs along the mark's edge.
-                        2 => gpui_kit::quad(dot.dilate(px(0.5 / scale)), side, gpui_kit::transparent_black(), px(1. / scale), color, Default::default()),
-                        _ => gpui_kit::fill(dot, color),
-                    });
+                    match depth {
+                        1 => window.paint_quad(gpui_kit::fill(dot, color).corner_radii(side / 2.)),
+                        // Its line, one device pixel wide, runs along the mark's edge, between the pixels a quad could take.
+                        2 => {
+                            let mut ring = gpui_kit::PathBuilder::stroke(px(1. / scale));
+                            let (radius, middle) = (side / 2., dot.center().y);
+                            let ends = [dot.left(), dot.right()].map(|x| gpui_kit::point(x, middle));
+                            ring.move_to(ends[0]);
+                            for end in [ends[1], ends[0]] {
+                                ring.arc_to(gpui_kit::point(radius, radius), px(0.), false, true, end);
+                            }
+                            ring.close();
+                            if let Ok(ring) = ring.build() {
+                                window.paint_path(ring, color);
+                            }
+                        }
+                        _ => window.paint_quad(gpui_kit::fill(dot, color)),
+                    }
                 }
             }
         },
@@ -753,6 +821,12 @@ impl RenderOnce for Markdown {
         let source = if self.streaming { SharedString::from(parse::complete(&self.text)) } else { self.text.clone() };
         let blocks: Vec<Rc<Node>> = state.update(cx, |read, _| {
             read.follow(&source, answer, self.math);
+            if let Some(places) = &self.places {
+                let mut map = places.borrow_mut();
+                map.boxes.resize(read.blocks.len(), Bounds::default());
+                map.slugs = read.blocks.iter().map(|(.., node)| if let Node::Heading { slug, .. } = &**node { Some(slug.clone()) } else { None }).collect();
+                map.notes = read.blocks.iter().map(|(_, after, _)| after.len()).collect();
+            }
             read.blocks.iter().map(|(.., node)| node.clone()).collect()
         });
         let look = look(cx);
@@ -769,16 +843,18 @@ impl RenderOnce for Markdown {
                 ..plain
             },
         };
-        let draw = Rc::new((self.anchors, self.wrap, self.on_link, self.fences, self.images));
+        let draw = Rc::new((self.anchors, self.wrap, self.on_link, self.on_aux, self.fences, self.images));
         let gap = if answer { px(10.4) } else { px(12.) };
         let (dress, last) = (self.dress, blocks.len().checked_sub(1).filter(|_| self.streaming));
+        let places = self.places;
         let blocks = blocks.into_iter().enumerate().map(|(index, node)| {
             let (draw, body) = (draw.clone(), body.clone());
             Lazy {
                 id: ("block", index).into(),
+                place: places.clone().map(|places| (places, index)),
                 build: Some(Box::new(move |window, cx| {
-                    let (anchors, wrap, on_link, fences, images) = (*draw).clone();
-                    let mut draw = Draw { dress, body: body.clone(), anchors, wrap, on_link, fences, images, grows: last == Some(index), next: 0 };
+                    let (anchors, wrap, on_link, on_aux, fences, images) = (*draw).clone();
+                    let mut draw = Draw { dress, body: body.clone(), anchors, wrap, on_link, on_aux, fences, images, grows: last == Some(index), next: 0 };
                     let at = At { first: index == 0, ..At::default() };
                     let above = draw.above(&node, at);
                     div().min_w_0().w_full().when(above > 0., |block| block.pt(px(above))).child(draw.block(&node, at, &body, "\n\n", window, cx)).into_any_element()
@@ -791,9 +867,15 @@ impl RenderOnce for Markdown {
 
 type Build = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
+/// A block of a long document that is built only near the view, in the place of its last height until then.
+pub fn lazy(id: impl Into<ElementId>, build: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static) -> impl IntoElement {
+    Lazy { id: id.into(), place: None, build: Some(Box::new(build)) }
+}
+
 /// A block that is built only in view; out of it, a box of the height it had.
 struct Lazy {
     id: ElementId,
+    place: Option<(Places, usize)>,
     build: Option<Build>,
 }
 
@@ -822,9 +904,7 @@ impl Element for Lazy {
     fn request_layout(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, Option<AnyElement>) {
         let seen = window.with_element_state(id.expect("it has an id"), |seen: Option<Seen>, _| (seen.unwrap_or_default(), seen.unwrap_or_default()));
         if seen.out && !selectable::selecting(window, cx) {
-            let mut style = Style::default();
-            style.size = size(relative(1.).into(), seen.height.into());
-            style.flex_shrink = 0.;
+            let style = Style { size: size(relative(1.).into(), seen.height.into()), flex_shrink: 0., ..Style::default() };
             return (window.request_layout(style, [], cx), None);
         }
         let mut block = (self.build.take().expect("it is built once"))(window, cx);
@@ -832,6 +912,9 @@ impl Element for Lazy {
     }
 
     fn prepaint(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, block: &mut Option<AnyElement>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        if let Some((places, index)) = &self.place {
+            places.borrow_mut().boxes[*index] = bounds;
+        }
         let mut near = window.content_mask().bounds;
         near.origin.y -= NEAR;
         near.size.height += NEAR * 2.;
@@ -863,5 +946,21 @@ impl Element for Lazy {
         if let Some(block) = block {
             block.paint(window, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_that_grows_keeps_the_blocks_before_its_end() {
+        let whole = "# Plan\n\nOne [^a].\n\n```rust\nfn a() {}\n```\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nLast";
+        let mut read = Read::default();
+        read.follow(&whole.into(), true, true);
+        let before: Vec<_> = read.blocks.iter().map(|(.., node)| node.clone()).collect();
+        read.follow(&format!("{whole} words\n\nand more").into(), true, true);
+        let same: Vec<_> = before.iter().zip(&read.blocks).map(|(old, (.., new))| Rc::ptr_eq(old, new)).collect();
+        assert_eq!((same, read.blocks.len()), (vec![true, true, true, true, false], 6));
     }
 }

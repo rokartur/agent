@@ -1853,7 +1853,7 @@ pub(crate) async fn choose(app: AppHandle, id: String, bot: &str, category: &str
     Ok(())
 }
 
-#[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
+#[derive(Clone, Debug, serde::Deserialize, Serialize, specta::Type)]
 pub struct SessionChoice {
     pub label: String,
     pub command: String,
@@ -1863,17 +1863,17 @@ pub struct SessionChoice {
 
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
 pub struct PluginPanel {
-    title: String,
-    hint: String,
-    plugin: String,
-    rows: Vec<PanelRow>,
+    pub title: String,
+    pub hint: String,
+    pub plugin: String,
+    pub rows: Vec<PanelRow>,
 }
 
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
-struct PanelRow {
-    label: String,
-    detail: String,
-    command: String,
+pub struct PanelRow {
+    pub label: String,
+    pub detail: String,
+    pub command: String,
 }
 
 impl PluginPanel {
@@ -1925,7 +1925,7 @@ pub struct SessionGitCheckout {
     pub files: Vec<SessionGitFile>,
 }
 
-#[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
+#[derive(Clone, Debug, serde::Deserialize, Serialize, specta::Type)]
 pub struct SessionGitFile {
     pub path: String,
     pub status: String,
@@ -2018,13 +2018,13 @@ pub struct SessionTask {
 
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
 pub struct SessionModel {
-    id: String,
+    pub id: String,
     /// Empty from an older agent.
     #[serde(default)]
-    provider: String,
-    levels: Vec<String>,
-    current: String,
-    pinned: bool,
+    pub provider: String,
+    pub levels: Vec<String>,
+    pub current: String,
+    pub pinned: bool,
 }
 
 #[derive(Debug, Default, serde::Deserialize, Serialize, specta::Type)]
@@ -2071,10 +2071,10 @@ pub struct SessionReply {
 /// What `/resume` adds to a row of `agent connect --sessions`.
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
 pub struct SavedSession {
-    session: String,
-    branch: String,
+    pub session: String,
+    pub branch: String,
     /// The newest messages as role and first line, only in a preview.
-    messages: Vec<(String, String)>,
+    pub messages: Vec<(String, String)>,
 }
 
 impl SessionReply {

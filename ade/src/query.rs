@@ -11,7 +11,7 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use ade_host::shell::{AppHandle, Event, task};
-use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription};
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription, Window};
 
 /// How many answers nobody shows any more stay for whoever comes back to them.
 const KEPT: usize = 128;
@@ -120,6 +120,11 @@ pub fn blocking<T: Send + 'static>(key: impl Into<String>, fetch: impl Fn(AppHan
 /// Draws the view again whenever the answer changes.
 pub fn watch<T: 'static, V: 'static>(held: &Held<T>, cx: &mut Context<V>) -> Subscription {
     cx.observe(&held.query, |_, _, cx| cx.notify())
+}
+
+/// The same for a view that acts on the answer.
+pub fn watch_in<T: 'static, V: 'static>(held: &Held<T>, window: &mut Window, cx: &mut Context<V>, mut changed: impl FnMut(&mut V, &mut Window, &mut Context<V>) + 'static) -> Subscription {
+    cx.observe_in(&held.query, window, move |view, _, window, cx| changed(view, window, cx))
 }
 
 fn forget(cx: &mut App) {

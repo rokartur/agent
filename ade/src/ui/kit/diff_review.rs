@@ -34,6 +34,8 @@ const STEP: usize = 20;
 /// How long a deleted comment can be brought back.
 const UNDO: Duration = Duration::from_secs(6);
 
+pub type Picks = fn(&File) -> bool;
+
 pub struct Options {
     /// Comments only: nothing is accepted or rejected.
     pub read_only: bool,
@@ -74,6 +76,9 @@ type Slot = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 /// Draws over a file, or over one of its changes; `bool` is whether the file is open.
 type Strip = Rc<dyn Fn(&Rc<File>, Option<usize>, bool, &mut Window, &mut App) -> AnyElement>;
 
+/// Draws beside the field of a comment, as a microphone.
+type Beside = Rc<dyn Fn(&Entity<TextareaState>, &mut Window, &mut App) -> Option<AnyElement>>;
+
 /// What the caller draws in the review's places.
 #[derive(Clone, Default)]
 pub struct Slots {
@@ -87,7 +92,7 @@ pub struct Slots {
     pub above: Option<Slot>,
     pub strip: Option<Strip>,
     /// Which files show something else than their changes, as a picture's two versions, and what.
-    pub instead: Option<(fn(&File) -> bool, Strip)>,
+    pub instead: Option<(Picks, Strip)>,
 }
 
 /// What is shown over the lines from outside.
@@ -183,6 +188,18 @@ enum Item {
     /// The comments on a row.
     Thread(Rc<Block>, usize),
     End,
+}
+
+impl Item {
+    /// About how high it is.
+    fn about(&self) -> Pixels {
+        match self {
+            Item::Lines(_, range) => draw::LINE * range.len() as f32,
+            Item::Thread(..) => px(100.),
+            Item::Instead(_) => px(400.),
+            _ => draw::HUNK,
+        }
+    }
 }
 
 impl PartialEq for Item {
@@ -512,7 +529,10 @@ impl DiffReview {
         let file = self.files[at].clone();
         let id: SharedString = format!("{}:{name}", file.id).into();
         let (split, this) = (self.layout == View::Split, self.this.clone());
-        self.blocks.entry(id.clone()).or_insert_with(|| Rc::new(Block::of_gap(this, id, file, at, gap, from, count, split))).clone()
+        self.blocks.entry(id.clone()).or_insert_with(|| {
+            let rows = file.unchanged(gap, from, count);
+            Rc::new(Block::of_gap(this, id, file, at, rows, split))
+        }).clone()
     }
 
     fn build(&mut self) -> Vec<Item> {
@@ -646,6 +666,9 @@ impl DiffReview {
             // The lines with the keyboard stay drawn when they are scrolled away, or their keys would go nowhere.
             let fresh = &items[same..items.len() - end];
             let handles: Vec<_> = fresh.iter().map(|item| if let Item::Lines(block, _) = item { self.commentable(block).then(|| self.line_handle(&block.id, cx)) } else { None }).collect();
+            // Until they are drawn, the entries stand for as much as they take on average, so the bar is right from the start.
+            let height = items.iter().map(Item::about).fold(px(0.), |sum, height| sum + height) / items.len() as f32;
+            let _ = self.list.clone().with_uniform_item_height(height);
             self.list.splice_focusable(same..self.items.len() - end, handles);
             self.items = Rc::new(items);
             self.list.remeasure();
@@ -943,7 +966,7 @@ impl DiffReview {
     /// The line of a block the keyboard is at: where it was last, or its first changed one.
     fn line_at(&self, block: &Block) -> (Column, usize) {
         let kept = self.lines.get(&block.id).copied().filter(|(column, row)| *row < block.len() && (*column == Column::Unified) != block.split());
-        kept.unwrap_or_else(|| block.first_change)
+        kept.unwrap_or(block.first_change)
     }
 
     fn line_handle(&mut self, block: &SharedString, cx: &mut Context<DiffReview>) -> FocusHandle {
@@ -954,6 +977,9 @@ impl DiffReview {
         let column = block.column(side);
         match press {
             Press::Down { shift } => {
+                if let Some(hunk) = block.hunk {
+                    self.choose(&block.file.hunks[hunk].id, cx);
+                }
                 self.line_handle(&block.id, cx).focus(window, cx);
                 self.lines.insert(block.id.clone(), (column, row));
                 let extends = self.draft.as_ref().filter(|draft| shift && draft.block == block.id && draft.column == column).map(|draft| draft.anchor);

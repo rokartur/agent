@@ -29,11 +29,11 @@ use serde_json::{Map, Value};
 pub use device_accounts::{AccountUsage, DeviceAccountEdit, DeviceAccounts};
 pub(crate) use files::canonical;
 pub use found::FoundServer;
-pub use hooks::{HooksView, LspInput, LspRow, ToolHookInput};
-pub use mcp::{McpFile, McpSaveInput, McpScope, McpServerRow};
-pub use plugins::{PluginAction, PluginValue, PluginsView};
+pub use hooks::{EditHooksFile, HooksView, LspInput, LspRow, ToolHookInput, ToolHookRow};
+pub use mcp::{McpApproval, McpArgInput, McpFile, McpOrigin, McpPair, McpSaveInput, McpScope, McpServerRow, McpSpecView, McpTransport, McpValue, PairInput};
+pub use plugins::{PluginAction, PluginRow, PluginSettingRow, PluginSettingValue, PluginValue, PluginsView};
 pub use routing::{ProviderRouting, RoutingEdit};
-pub use skills::{SkillChange, SkillsView};
+pub use skills::{ProfileRow, SkillChange, SkillRow, SkillsView};
 
 #[derive(Debug, Serialize, specta::Type)]
 pub struct ToolSettingsView {

@@ -17,7 +17,7 @@ use crate::look::{fade, look, mono_family, radius, text};
 use crate::ui::environments::parts::{code, kept_focus, sm, small, status, words, xs};
 use crate::ui::icons::{brand, icon};
 use crate::ui::kit::button::{Button, Size, Variant};
-use crate::ui::kit::input::{Input, InputState};
+use crate::ui::kit::input::{Input, InputContentType, InputState};
 use crate::ui::kit::label::Label;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::{focus_ring, focus_visible, tabular};
@@ -609,14 +609,14 @@ impl Agents {
 
     fn code_form(&self, host: &str, off: bool, cx: &mut Cx) -> Option<AnyElement> {
         let (_, field) = self.open.as_ref()?.fields.first()?;
-        let field = div().flex_1().min_w_0().child(Input::new(field, format!("Code from {}", shown_host(host))).disabled(off));
+        let field = div().flex_1().min_w_0().child(Input::new(field, format!("Code from {}", shown_host(host))).content(InputContentType::Password).disabled(off));
         Some(div().mt(px(8.)).max_w(px(448.)).flex().items_end().gap(px(8.)).child(field).child(self.finish_button(off, cx)).into_any_element())
     }
 
     /// A key or other fields the CLI asks for. Secret fields stay masked; the values go to the CLI only.
     fn credentials_form(&self, fields: &[CredentialField], off: bool, cx: &mut Cx) -> AnyElement {
         let states = self.open.iter().flat_map(|open| &open.fields);
-        let inputs: Vec<_> = fields.iter().zip(states).map(|(field, (_, state))| Input::new(state, field.label.clone()).labelled().disabled(off)).collect();
+        let inputs: Vec<_> = fields.iter().zip(states).map(|(field, (_, state))| Input::new(state, field.label.clone()).labelled().disabled(off).when(field.secret, |input| input.content(InputContentType::Password))).collect();
         let finish = div().flex().child(self.finish_button(off, cx));
         div().mt(px(8.)).max_w(px(448.)).flex().flex_col().gap(px(8.)).children(inputs).child(finish).into_any_element()
     }

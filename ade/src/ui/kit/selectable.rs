@@ -47,11 +47,14 @@ pub struct Document {
 thread_local! {
     static OPEN: RefCell<Option<Rc<Entries>>> = const { RefCell::new(None) };
     static BEFORE: Cell<&'static str> = const { Cell::new("") };
+    /// A document with something drawn over its texts is on its way: it needs all of them.
+    static ALL: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Whether anything in the window is selected: text out of view must then be laid out too, or it could not be copied.
+/// Whether anything in the window is selected, or a search looks through the document: text out of view must then be laid
+/// out too, or it could not be copied or found.
 pub fn selecting(window: &mut Window, cx: &mut App) -> bool {
-    TextSelection::has_selection(window, cx)
+    ALL.get() || TextSelection::has_selection(window, cx)
 }
 
 /// A text's place in its document, kept from prepaint to paint.
@@ -221,7 +224,10 @@ impl Element for Selectable {
     }
 
     fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
+        let before = ALL.replace(ALL.get() || self.over.is_some());
+        let layout = self.child.request_layout(window, cx);
+        ALL.set(before);
+        (layout, ())
     }
 
     fn prepaint(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Self::PrepaintState {

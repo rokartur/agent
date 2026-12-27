@@ -1,6 +1,10 @@
 // A window of the native app with the part of Playwright's Page and Locator the tests use.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import type { App, Shown } from "./app";
 import { run } from "./dom";
+import { Picture } from "./picture";
 import {
   byRole,
   byText,
@@ -40,6 +44,28 @@ const KEYS: Record<string, string> = {
   " ": "space",
   esc: "escape",
   return: "enter",
+  comma: ",",
+  period: ".",
+  slash: "/",
+  equal: "=",
+  minus: "-",
+  numpadadd: "+",
+  numpadsubtract: "-",
+  numpad0: "0",
+};
+/** The keys Playwright names by their place, as an American keyboard has them. */
+const PLACES: Record<string, string> = {
+  Backquote: "`",
+  Backslash: "\\",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Comma: ",",
+  Equal: "=",
+  Minus: "-",
+  Period: ".",
+  Quote: "'",
+  Semicolon: ";",
+  Slash: "/",
 };
 const MODIFIERS: Record<string, string> = {
   control: "ctrl",
@@ -63,18 +89,34 @@ function keystroke(key: string) {
   // A capital letter is the letter with Shift, as the page's keyboard has it.
   if (/^[A-Z]$/.test(last) && !modifiers.includes("shift")) modifiers.push("shift");
   const code = /^(?:Key([A-Z])|Digit(\d))$/.exec(last);
-  const name = (code?.[1] ?? code?.[2] ?? last).toLowerCase();
+  const name = (code?.[1] ?? code?.[2] ?? PLACES[last] ?? last).toLowerCase();
   return [...modifiers, KEYS[name] ?? name].join("-");
 }
 
 const line = (text: string) => JSON.stringify(text);
 
+type Upload = string | { name: string; mimeType?: string; buffer: Buffer };
+
+/** The rows of a list or menu that chooses a value. */
+const CHOICES = ["option", "menuitem", "menuitemcheckbox", "menuitemradio"];
+
 export class Keyboard {
   private readonly held = new Set<string>();
+  /** The other keys that are down: one pressed again repeats. */
+  private readonly pressed = new Set<string>();
 
   constructor(private readonly page: Page) {}
 
+  /** The modifiers that are down now, as the app hears of each change. */
+  private modifiers() {
+    return this.page.request("modifiers", { held: this.mods });
+  }
+
   async press(key: string, options: { delay?: number } = {}) {
+    if (MODIFIERS[key.toLowerCase()]) {
+      await this.down(key);
+      return this.up(key);
+    }
     const stroke = keystroke(key);
     const held = [...this.held].filter((modifier) => !stroke.split("-").slice(0, -1).includes(modifier));
     await this.page.input(`key ${[...held, stroke].join("-")}`);
@@ -94,12 +136,33 @@ export class Keyboard {
 
   async down(key: string) {
     const modifier = MODIFIERS[key.toLowerCase()];
-    if (modifier) this.held.add(modifier);
-    else await this.press(key);
+    if (modifier) {
+      this.held.add(modifier);
+      return this.modifiers();
+    }
+    await this.page.request("holding", { key: true });
+    await this.page.request("key", { key: this.stroke(key), held: this.pressed.has(key) });
+    this.pressed.add(key);
   }
 
   async up(key: string) {
-    this.held.delete(MODIFIERS[key.toLowerCase()]);
+    const modifier = MODIFIERS[key.toLowerCase()];
+    if (modifier) {
+      this.held.delete(modifier);
+      return this.modifiers();
+    }
+    this.pressed.delete(key);
+    await this.page.request("holding", { key: false });
+    await this.page.request("key", { key: this.stroke(key), up: true });
+  }
+
+  private stroke(key: string) {
+    return [...this.held, keystroke(key)].join("-");
+  }
+
+  /** What an input method shows of a text it has not committed, or with `commit` what it writes. */
+  async compose(text: string, commit = false) {
+    await this.page.request("compose", { text, commit });
   }
 
   get mods() {
@@ -109,6 +172,7 @@ export class Keyboard {
 
 export class Mouse {
   private at = { x: 0, y: 0 };
+  private fingers: { lifted: boolean; rest: NodeJS.Timeout } | undefined;
 
   constructor(private readonly page: Page) {}
 
@@ -143,11 +207,41 @@ export class Mouse {
     await this.click(x, y, { clickCount: 2 });
   }
 
+  /**
+   * One event of two fingers on a trackpad. The first begins a gesture, one without a distance lifts the fingers, and so
+   * does a rest; what comes between the two is what the scrolling had left.
+   */
+  async gesture(at: { x: number; y: number }, { deltaX = 0, deltaY = 0, deltaMode = 0, ...given }: Wheel) {
+    const [x, y] = [given.clientX ?? at.x, given.clientY ?? at.y];
+    const send = (phase: string, dx: number, dy: number) =>
+      this.page.request("wheel", { x, y, dx, dy, phase, lines: deltaMode !== 0, ctrl: given.ctrlKey, shift: given.shiftKey });
+    const before = this.fingers;
+    clearTimeout(before?.rest);
+    const lifts = !deltaX && !deltaY;
+    const lifted = before?.lifted || lifts;
+    const rest = setTimeout(() => {
+      this.fingers = undefined;
+      if (!lifted) void send("ended", 0, 0).catch(() => {});
+    }, 180);
+    this.fingers = { lifted, rest };
+    await send(lifts ? (before?.lifted ? "moved" : "ended") : before ? "moved" : "started", -deltaX, -deltaY);
+  }
+
   /** The page's wheel: down is positive. */
   async wheel(dx: number, dy: number) {
     await this.page.input(`scroll ${this.at.x} ${this.at.y} ${-dx} ${-dy}`);
   }
 }
+
+type Wheel = {
+  deltaX?: number;
+  deltaY?: number;
+  deltaMode?: number;
+  ctrlKey?: boolean;
+  shiftKey?: boolean;
+  clientX?: number;
+  clientY?: number;
+};
 
 type Find = (root: Node) => Node[];
 
@@ -413,6 +507,30 @@ export class Locator extends Queries {
     if ((node.checked === "true") !== on) await this.click(options);
   }
 
+  /** Opens the select and presses the option of that value or name, as a person does. */
+  async selectOption(wanted: string | { value?: string; label?: string; index?: number } | null, options: Timeout = {}) {
+    const { value, label, index } = typeof wanted === "string" ? { value: wanted, label: wanted } : (wanted ?? {});
+    const open = async () => (await this.ready(options, () => null)).raw.expanded;
+    if (!(await open())) await this.click(options);
+    const choices = new Locator(
+      this.owner,
+      (root) => {
+        const all = [...root.within()].filter((node) => CHOICES.includes(node.role) && node.visible);
+        if (index !== undefined) return all.slice(index, index + 1);
+        const same = all.filter((node) => value !== undefined && node.raw.data?.value === value);
+        return same.length ? same : all.filter((node) => label !== undefined && node.name === label);
+      },
+      `${this.what} option ${JSON.stringify(wanted)}`,
+    );
+    await choices.click(options);
+    const until = Date.now() + (options.timeout ?? this.owner.patience);
+    while ((await this.one())?.raw.expanded) {
+      if (Date.now() > until) throw new Error(`${this.what} stayed open\n\n${await this.owner.outline()}`);
+      await pause(30);
+    }
+    return [value ?? ""];
+  }
+
   async dragTo(target: Locator) {
     const from = await this.point({});
     const to = await target.point({});
@@ -468,7 +586,7 @@ export class Locator extends Queries {
   }
 
   async inputValue(options: Timeout = {}) {
-    return (await this.ready(options, () => null)).raw.value ?? "";
+    return (await this.ready(options, () => null)).value;
   }
 
   async getAttribute(name: string, options: Timeout = {}) {
@@ -516,14 +634,44 @@ export class Locator extends Queries {
     return run(this.owner, script, (root) => this.find(root), arg);
   }
 
-  async dispatchEvent(type: string) {
+  async dispatchEvent(type: string, init: Wheel = {}) {
     if (type === "click") return this.click();
     if (type === "contextmenu") return this.click({ button: "right" });
+    if (type === "wheel") {
+      const [x, y, width, height] = (await this.ready({}, () => null)).raw.box;
+      return this.owner.mouse.gesture({ x: x + width / 2, y: y + height / 2 }, init);
+    }
     throw new Unsupported(`${this.what}.dispatchEvent(${type}): the app has no DOM events`);
   }
 
-  setInputFiles(): Promise<never> {
-    return Promise.reject(new Unsupported(`${this.what}.setInputFiles: the app opens the system's chooser`));
+  /** Presses what opens the system's chooser, which answers with these files. */
+  async setInputFiles(files: Upload | Upload[]) {
+    const folder = mkdtempSync(join(tmpdir(), "ade-files-"));
+    const paths = [files].flat().map((file) => {
+      if (typeof file === "string") return resolve(file);
+      const path = join(folder, file.name);
+      writeFileSync(path, file.buffer);
+      return path;
+    });
+    await this.owner.request("choose", { paths });
+    await this.click();
+  }
+
+  /** Opens it and presses the choice of that value, or of that name. */
+  async selectOption(choice: string | { value?: string; label?: string }) {
+    const { value, label } = typeof choice === "string" ? { value: choice, label: choice } : choice;
+    await this.click();
+    const open = new Locator(
+      this.owner,
+      (root) => {
+        const all = [...root.within()].filter((node) => CHOICES.includes(node.role) && node.visible);
+        const same = all.filter((node) => value !== undefined && node.raw.data?.value === value);
+        return same.length ? same : all.filter((node) => label !== undefined && node.name === label);
+      },
+      `the choice ${line(value ?? label ?? "")} of ${this.what}`,
+    );
+    await open.click();
+    return [value ?? label ?? ""];
   }
 }
 
@@ -555,6 +703,11 @@ export class Page extends Queries {
     return read(await this.request<Shown>("tree"));
   }
 
+  /** Everything the window says of itself, for a search of what must not show. */
+  content() {
+    return this.outline();
+  }
+
   async outline() {
     return outline(
       await this.tree().catch(
@@ -563,6 +716,7 @@ export class Page extends Queries {
             size: [0, 0],
             title: "",
             active: false,
+            scale: 1,
             nodes: [],
           }),
       ),
@@ -599,6 +753,11 @@ export class Page extends Queries {
     return this.request<string | null>("storage", { key, value });
   }
 
+  /** Drops files of the system at a point of the window. */
+  async dropFiles(at: { x: number; y: number }, paths: string[]) {
+    await this.request("files", { at: [at.x, at.y], paths });
+  }
+
   clipboard(text?: string) {
     return this.request<string | null>("clipboard", { text });
   }
@@ -625,8 +784,31 @@ export class Page extends Queries {
     await this.input(`resize ${width} ${height}`);
   }
 
-  async emulateMedia({ colorScheme }: { colorScheme?: "light" | "dark" | null; reducedMotion?: unknown }) {
-    if (colorScheme) await this.input(`appearance ${colorScheme}`);
+  /** What the system asks for; what is left out stays as it was said last. */
+  async emulateMedia(media: {
+    colorScheme?: "light" | "dark" | null;
+    reducedMotion?: "reduce" | "no-preference" | null;
+    contrast?: "more" | "no-preference" | null;
+    forcedColors?: "active" | "none" | null;
+  }) {
+    if (media.forcedColors) throw new Unsupported("the app has no forced colors: they are a browser's");
+    await this.request("media", {
+      dark: media.colorScheme ? media.colorScheme === "dark" : undefined,
+      reducedMotion: media.reducedMotion ? media.reducedMotion === "reduce" : undefined,
+      contrast: media.contrast ? media.contrast === "more" : undefined,
+    });
+  }
+
+  /** The window as it is drawn now. */
+  async picture() {
+    const folder = mkdtempSync(join(tmpdir(), "ade-picture-"));
+    try {
+      const path = join(folder, "window.png");
+      await this.input(`screenshot ${line(path)}`);
+      return new Picture(readFileSync(path), (await this.tree()).shown.size[0]);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   }
 
   waitForTimeout(ms: number) {
@@ -663,7 +845,16 @@ export class Page extends Queries {
     return this;
   }
 
-  /** The other windows of the app. */
+  window(label: string) {
+    return new Page(this.app, label);
+  }
+
+  /** What the window's close button does. */
+  async press() {
+    await this.request("close");
+  }
+
+  /** The windows of the app, the main one first. */
   async windows() {
     return (await this.app.request<string[]>("windows")).map((label) => new Page(this.app, label));
   }
@@ -688,8 +879,19 @@ export class Page extends Queries {
     return Promise.reject(new Unsupported("page.addInitScript: the app runs no scripts"));
   }
 
-  context(): never {
-    throw new Unsupported("page.context: the app has no browser");
+  /** Only what the tests size the window with. */
+  context() {
+    const send = async (method: string, given: { width?: number; height?: number } = {}) => {
+      if (method === "Emulation.setDeviceMetricsOverride" && given.width && given.height)
+        return this.setViewportSize({ width: given.width, height: given.height });
+      throw new Unsupported(`page.context: the app has no browser for ${method}`);
+    };
+    const unsupported = () => {
+      throw new Unsupported("page.context: the app has no browser");
+    };
+    return new Proxy({} as { newCDPSession: () => Promise<{ send: typeof send; detach: () => Promise<void> }> }, {
+      get: (_, name) => (name === "newCDPSession" ? async () => ({ send, detach: async () => {} }) : unsupported()),
+    });
   }
 
   url(): never {

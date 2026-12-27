@@ -39,9 +39,8 @@ async function labs(page: Page) {
   await settings.getByRole("button", { name: "I understand" }).click();
   return settings;
 }
-const color = (page: Page) =>
-  page.locator('[data-session="b"]').evaluate((node) => getComputedStyle(node).backgroundColor);
-const transparent = "rgba(0, 0, 0, 0)";
+/** Whether the row has its group's color behind it. Which color that is, the scene `bar_boring` compares. */
+const tinted = (page: Page) => page.locator('[data-session="b"]').evaluate((node) => node.hasAttribute("data-tint"));
 
 test("BAR-62 changing the group tint only affects the current device and preserves membership", async ({ launch }) => {
   const home = setup();
@@ -49,22 +48,22 @@ test("BAR-62 changing the group tint only affects the current device and preserv
   const app = await launch(home);
   const { page } = app;
   await expect(page.locator(".sb-group")).toHaveAttribute("data-color", "teal");
-  await expect.poll(() => color(page)).not.toBe(transparent);
+  await expect.poll(() => tinted(page)).toBe(true);
   const settings = await labs(page);
   const tint = settings.getByRole("switch", { name: "Group color background" });
   await expect(tint).toBeChecked();
   await tint.click();
   await expect(tint).not.toBeChecked();
   await page.keyboard.press("Escape");
-  await expect.poll(() => color(page)).toBe(transparent);
+  await expect.poll(() => tinted(page)).toBe(false);
   await app.quit();
   const same = await launch(home);
   await expect(same.page.locator(".sb-group-name")).toHaveText("Work");
-  await expect.poll(() => color(same.page)).toBe(transparent);
+  await expect.poll(() => tinted(same.page)).toBe(false);
   await same.quit();
   const second = await launch(other);
   await expect(second.page.locator(".sb-group")).toHaveAttribute("data-color", "teal");
-  await expect.poll(() => color(second.page)).not.toBe(transparent);
+  await expect.poll(() => tinted(second.page)).toBe(true);
   await second.quit();
   for (const device of [home, other]) for (const id of ["b", "c"]) expect(sidebarOf(device, id).group).toBe("work");
 });
@@ -92,9 +91,9 @@ test("BAR-59 group editing validates names and offers distinct colors, and new t
   await edit.getByLabel("Group icon").fill("☀");
   const colors = await edit
     .getByRole("radio")
-    .evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).backgroundColor));
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-color")));
   expect(new Set(colors).size).toBe(9);
-  expect(colors).not.toContain(transparent);
+  expect(colors).not.toContain(null);
   await edit.getByRole("radio", { name: "blue" }).click();
   await edit.getByRole("button", { name: "Save" }).click();
   await expect(page.locator(".sb-group-icon")).toHaveText("☀");

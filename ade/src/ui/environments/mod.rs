@@ -21,7 +21,7 @@ use gpui_kit::{App, Window};
 pub use external_mcp::{notice, use_in_another_app};
 pub use handoff::send_block;
 pub use handoff_view::{Handoff, MoveProposal};
-pub use job::{Follow, OfflineCommand, PromptForm, show_job};
+pub use job::{Answered, Follow, OfflineCommand, PromptForm, show_job};
 pub use page::EnvironmentsSettings;
 
 use crate::ui::data as shared;

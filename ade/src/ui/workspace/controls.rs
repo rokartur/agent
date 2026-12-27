@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::base;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Div, MouseButton, SharedString, Stateful, Window, WindowControlArea, px};
+use gpui_kit::{App, ClickEvent, Div, MouseButton, Pixels, SharedString, Stateful, Window, WindowControlArea, px};
 
 use crate::look::{fade, look, radius};
 use crate::ui::icons::icon;
@@ -20,13 +20,15 @@ pub struct Tool {
     title: Option<&'static str>,
     icon: &'static str,
     glyph: f32,
+    side: f32,
+    corners: Pixels,
     pressed: bool,
     click: Option<Click>,
 }
 
 impl Tool {
     pub fn new(label: &'static str, icon: &'static str) -> Tool {
-        Tool { label, title: None, icon, glyph: 16., pressed: false, click: None }
+        Tool { label, title: None, icon, glyph: 16., side: 28., corners: radius::MD, pressed: false, click: None }
     }
 
     /// What the pointer reads, when it is not the label.
@@ -39,6 +41,18 @@ impl Tool {
     pub fn small(mut self) -> Tool {
         self.glyph = 14.;
         self
+    }
+
+    /// With the rounder corners of the sidebar's tools.
+    pub fn round(mut self) -> Tool {
+        self.corners = radius::LG;
+        self
+    }
+
+    /// A square of 32, for the sidebar's footer.
+    pub fn large(mut self) -> Tool {
+        self.side = 32.;
+        self.round()
     }
 
     pub fn pressed(mut self, pressed: bool) -> Tool {
@@ -56,7 +70,7 @@ impl RenderOnce for Tool {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focus = window.use_keyed_state(self.label, cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let (label, title) = (crate::i18n::tr(self.label, cx), crate::i18n::tr(self.title.unwrap_or(self.label), cx));
-        let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 1., cx));
+        let ring = focus_visible(&focus, window).then(|| focus_ring(self.corners, 0., 1., cx));
         let look = look(cx);
         let (over, held, color) = (fade(look.foreground, 0.07), fade(look.foreground, 0.12), look.foreground);
         let button = base::Button::new(self.label)
@@ -68,8 +82,8 @@ impl RenderOnce for Tool {
             .flex_none()
             .items_center()
             .justify_center()
-            .size(px(28.))
-            .rounded(radius::MD)
+            .size(px(self.side))
+            .rounded(self.corners)
             .transition_colors(Duration::from_millis(120))
             .when(self.pressed, |tool| tool.bg(over).text_color(color))
             .when(self.click.is_none(), |tool| tool.opacity(0.5))
