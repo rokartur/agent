@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Role, SharedString, Task, Window, base, div, px};
+use gpui_kit::{App, Context, Div, Role, SharedString, Stateful, Task, Window, base, div, px};
 
 use super::{Sidebar, Sidebars};
 use crate::i18n::{tr, tr_with};
@@ -139,7 +139,7 @@ impl Sidebar {
         self.undo.as_ref().is_some_and(|offered| offered.undo.line || offered.error.is_some())
     }
 
-    pub fn undo_notice(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+    pub fn undo_notice(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let offered = self.undo.as_ref()?;
         let focus = window.use_keyed_state("undo-focus", cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let ring = focus_visible(&focus, window).then(|| focus_ring(radius::SM, 0., -2., cx));
@@ -174,8 +174,7 @@ impl Sidebar {
         });
         let notice = div().flex().items_center().gap(px(4.)).min_w_0().text_color(look.text_secondary);
         let notice = if self.undo_has_line() { notice.w_full().justify_between().pl(px(8.)) } else { notice.flex_1().justify_center() };
-        // The live region is the notice itself, read as a whole when it comes.
-        let live = div().id("undo-notice").role(Role::Status).aria_label(message.clone()).flex().items_center().gap(px(4.)).min_w_0().child(tooltip::tip(says, message));
-        Some(text(notice, 400, 12., 16.).data("class", "sb-undo").child(live).children(button))
+        let notice = text(notice, 400, 12., 16.).data("class", "sb-undo").id("undo-notice").role(Role::Status).aria_label(message.clone());
+        Some(notice.child(tooltip::tip(says, message)).children(button))
     }
 }

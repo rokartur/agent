@@ -162,6 +162,24 @@ fn a_text_saves_itself_a_second_after_the_last_key(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_late_autosave_leaves_the_formatters_message(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(cx, |folder| {
+        std::fs::write(folder.join("a.txt"), "one").unwrap();
+        std::fs::write(folder.join("agent.json"), r#"{"format":"false"}"#).unwrap();
+    });
+    stage.open("a.txt", Some(1), cx);
+    wait_for("Saved", cx);
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("secondary-s");
+    wait_for("approve", cx);
+    assert_eq!(stage.disk("a.txt"), "xone");
+    // The autosave of the key comes now and has nothing left to write.
+    second(cx);
+    cx.run_until_parked();
+    assert!(says("approve", cx));
+}
+
+#[gpui_kit::test]
 fn a_file_that_was_only_opened_takes_no_key_as_text(cx: &mut TestAppContext) {
     let (stage, cx) = stage(cx, |folder| std::fs::write(folder.join("a.txt"), "one").unwrap());
     wait_for("a.txt", cx);

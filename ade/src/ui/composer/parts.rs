@@ -37,7 +37,10 @@ pub enum Add {
 
 /// The round plus with the menu of everything that can go into a message.
 pub fn add_menu(pictures: &[Attachment], mentions: Vec<(SharedString, String)>, audio: bool, disabled: bool, field: &FocusHandle, act: Rc<dyn Fn(Add, &mut Window, &mut App)>, cx: &App) -> AnyElement {
-    let foreground = fade(look(cx).foreground, 0.8);
+    let look = look(cx);
+    let foreground = fade(look.foreground, 0.8);
+    // The pointer that opened the menu rests on the button, whose ground stays under the menu.
+    let ground = if look.dark { fade(look.surface_muted, 0.5) } else { look.surface_muted };
     let name = tr("Add files and more", cx);
     let tip = name.clone();
     let picture = !pictures.is_empty();
@@ -60,6 +63,7 @@ pub fn add_menu(pictures: &[Attachment], mentions: Vec<(SharedString, String)>, 
                 .p_0()
                 .rounded(px(9.))
                 .text_color(foreground)
+                .when(trigger.open, |button| button.bg(ground))
                 .icon("plus", 16.)
         })
         .content(move |items, _, cx| {
@@ -192,6 +196,7 @@ pub fn todos(entries: &[PlanEntry], open: bool, toggle: Act, window: &Window, cx
     let over = look.surface_muted;
     let summary = div()
         .id("todos")
+        .data("tag", "summary")
         .role(Role::Button)
         .tab_index(0)
         .aria_expanded(open)
@@ -226,7 +231,7 @@ pub fn todos(entries: &[PlanEntry], open: bool, toggle: Act, window: &Window, cx
         });
         div().id("todo-list").max_h(share_of_window(0.2, 144., window)).overflow_y_scroll().px(px(8.)).children(rows)
     });
-    Some(text(div(), 400, 13., 20.).mx(px(12.)).mb(px(4.)).text_color(look.text_secondary).child(summary).children(list).into_any_element())
+    Some(text(div(), 400, 13., 20.).id("tasks").data("slot", "composer-todos").mx(px(12.)).mb(px(4.)).text_color(look.text_secondary).child(summary).children(list).into_any_element())
 }
 
 /// The composer at rest in a narrow view: one row that shows the draft and opens the composer (`CollapsedComposer`).

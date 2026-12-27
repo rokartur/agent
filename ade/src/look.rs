@@ -251,6 +251,13 @@ pub fn install(choice: Choice, window: &mut Window, cx: &mut App) {
             let (dark, look) = (Theme::global(cx).is_dark(), look(cx));
             if dark != look.dark {
                 paint(look.choice.clone(), dark, look.accent_text.clone(), cx);
+                // What else follows the system goes with it.
+                let mut system = cx.try_global::<Emulated>().copied().unwrap_or_default();
+                system.dark = Some(dark);
+                cx.set_global(system);
+                if cx.has_global::<crate::ui::appearance::Appearance>() {
+                    crate::ui::appearance::refresh(cx);
+                }
             }
         })
         .detach();

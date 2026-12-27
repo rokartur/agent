@@ -156,13 +156,34 @@ pub fn area(container: Extent) -> Extent {
     extent((container.width - RAIL * 2.).max(1.), (container.height - TOOLBAR_HEIGHT - RAIL).max(1.))
 }
 
+/// A length in whole pixels: a page counts only those, and one that lacks a part of a pixel is a pixel short.
+fn whole(length: f64) -> f64 {
+    (length - 1e-6).ceil()
+}
+
+/// How much smaller `drawn` is in `container`. Smaller than its size, a page has the whole pixels at which it still
+/// counts exactly its own: no part of a pixel over that would be one of the page's.
+fn fitting(container: Extent, drawn: Extent, zoom: f64) -> f64 {
+    let most = (container.width / drawn.width).min(container.height / drawn.height);
+    if most >= 1. {
+        return 1.;
+    }
+    let widest = (drawn.width * most + 1e-6).floor();
+    let exact = |width: &f64| {
+        let scale = width / drawn.width;
+        let height = drawn.height * scale;
+        (whole(height) - height) / (scale * zoom) < 1.
+    };
+    (0..32).map(|less| widest - f64::from(less)).filter(|width| *width >= 1.).find(exact).unwrap_or(widest.max(1.)) / drawn.width
+}
+
 /// The page in the middle of `container` at `zoom`, smaller when it does not fit.
 pub fn layout(container: Extent, viewport: Viewport, zoom: f64) -> Layout {
     let container = extent(container.width.round().max(1.), container.height.round().max(1.));
     let Some(size) = viewport.size() else { return Layout { x: 0., y: 0., size: container, scale: 1. } };
     let drawn = extent(size.width * zoom_of(zoom), size.height * zoom_of(zoom));
-    let scale = (container.width / drawn.width).min(container.height / drawn.height).min(1.);
-    let shown = extent(drawn.width * scale, drawn.height * scale);
+    let scale = fitting(container, drawn, zoom_of(zoom));
+    let shown = extent(whole(drawn.width * scale), whole(drawn.height * scale));
     let middle = |room: f64, length: f64| ((room - length) / 2.).round().max(0.);
     Layout { x: middle(container.width, shown.width), y: middle(container.height, shown.height), size: shown, scale }
 }
@@ -337,12 +358,19 @@ mod tests {
         assert_eq!(layout(extent(640., 500.), Viewport::Free(extent(1280., 800.)), 1.), place(0., 50., 640., 400., 0.5));
         // The page lays out at the preset's size whatever the zoom: the engine is told the size before zoom.
         let roomy = layout(extent(1000., 1100.), phone, 1.5);
-        assert_eq!((roomy.size, roomy.scale), (extent(562.5, 1000.5), 1.));
+        assert_eq!((roomy.size, roomy.scale), (extent(563., 1001.), 1.));
         assert_eq!(emulation(phone, roomy, 1.5), Some((extent(563., 1001.), 1.)));
         let tight = layout(extent(1000., 667.), phone, 2.);
         assert_eq!((tight.size, tight.scale, tight.x), (extent(375., 667.), 0.5, 313.));
         assert_eq!(emulation(phone, tight, 2.), Some((extent(750., 1334.), 0.5)));
         assert_eq!(area(extent(420., 800.)), extent(400., 752.));
+        // Every size a page is drawn at, its own whole pixels come out again.
+        for height in 300..667 {
+            let small = layout(extent(500., f64::from(height)), phone, 1.);
+            assert!(small.size.height <= f64::from(height), "{height}: {small:?}");
+            let counted = (small.size.width / small.scale + 1e-6, small.size.height / small.scale + 1e-6);
+            assert_eq!((counted.0.floor(), counted.1.floor()), (375., 667.), "{height}: {small:?}");
+        }
         assert_eq!(device_layout(extent(420., 800.), phone, 1.), place(23., 81., 375., 667., 1.));
         assert_eq!(area(extent(5., 5.)), extent(1., 1.));
     }

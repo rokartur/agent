@@ -135,6 +135,8 @@ pub struct Field {
     drawn: Option<(SharedString, Around)>,
     /// What is painted under and over the text.
     marks: Rc<Marks>,
+    /// The mouse went down in the field and has not come up in it.
+    dragged: bool,
     /// The words of an empty field, and the lines they take with the width they were broken for.
     hint: SharedString,
     broken: Option<(SharedString, Pixels, Pixels)>,
@@ -203,6 +205,7 @@ impl Field {
             around: Around::default(),
             kills: KillRing::default(),
             vim: Vim::default(),
+            dragged: false,
             chord: None,
             recalled: None,
             prompts: None,
@@ -582,6 +585,14 @@ impl Field {
         }
     }
 
+    /// "Copy on select": what a drag over the field left selected.
+    fn copy_selected(&self, cx: &mut Context<Field>) {
+        let (value, selection) = self.text(cx);
+        if !value[selection.clone()].trim().is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(value[selection].to_string()));
+        }
+    }
+
     /// Copy and Cut hand over the pasted text: its tag means nothing in another field. False without a tag.
     fn copy(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Field>) -> bool {
         let (value, selection) = self.text(cx);
@@ -907,18 +918,26 @@ impl Render for Field {
                     cx.stop_propagation();
                 }
             }))
+            // A drag over the words may end beside the field: only then is a release outside of it the field's.
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(move |this: &mut Field, _, window, cx| {
+                    if copies && std::mem::take(&mut this.dragged) {
+                        cx.defer_in(window, |this: &mut Field, _, cx| this.copy_selected(cx));
+                    }
+                }),
+            )
+            .capture_any_mouse_down(cx.listener(|this: &mut Field, event: &gpui_kit::MouseDownEvent, _, _| this.dragged = event.button == MouseButton::Left))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(move |_, event: &gpui_kit::MouseUpEvent, window, cx| {
+                cx.listener(move |this: &mut Field, event: &gpui_kit::MouseUpEvent, window, cx| {
+                    this.dragged = false;
                     let twice = event.click_count == 2;
                     cx.defer_in(window, move |this: &mut Field, window, cx| {
                         if twice {
                             this.open_tag(window, cx);
                         } else if copies {
-                            let (value, selection) = this.text(cx);
-                            if !value[selection.clone()].trim().is_empty() {
-                                cx.write_to_clipboard(ClipboardItem::new_string(value[selection].to_string()));
-                            }
+                            this.copy_selected(cx);
                         }
                     });
                 }),
@@ -961,7 +980,7 @@ fn paste_preview(paste: &str, cx: &App) -> AnyElement {
         .rounded(radius::MD)
         .shadow(vec![super::outline(look.composer_outline)])
         .text_color(look.text_muted)
-        .children(lines.into_iter().map(|line| div().h(px(18.)).font(look.mono.clone()).text_color(look.foreground).truncate().child(SharedString::from(line.to_string()))))
+        .child(div().data("tag", "pre").children(lines.into_iter().map(|line| div().h(px(18.)).font(look.mono.clone()).text_color(look.foreground).truncate().child(SharedString::from(line.to_string())))))
         .when(more > 0, |preview| preview.child(tr_with("… {count} more lines", &[("count", &more)], cx)))
         .child(tr("Paste again or double-click the tag to expand", cx))
         .into_any_element()

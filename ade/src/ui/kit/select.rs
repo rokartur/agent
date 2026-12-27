@@ -80,6 +80,7 @@ pub struct Select {
     label: SharedString,
     label_shown: bool,
     description: Option<SharedString>,
+    described_by: Option<SharedString>,
     placeholder: Option<SharedString>,
     value: SharedString,
     options: Vec<Choice>,
@@ -98,6 +99,7 @@ impl Select {
             label: label.into(),
             label_shown: false,
             description: None,
+            described_by: None,
             placeholder: None,
             value: value.into(),
             options: Vec::new(),
@@ -129,6 +131,12 @@ impl Select {
     /// A line under it that explains it.
     pub fn description(mut self, text: impl Into<SharedString>) -> Select {
         self.description = Some(text.into());
+        self
+    }
+
+    /// What a line elsewhere says of it, for a screen reader: `aria-describedby`.
+    pub fn described_by(mut self, text: impl Into<SharedString>) -> Select {
+        self.described_by = Some(text.into());
         self
     }
 
@@ -370,7 +378,7 @@ impl RenderOnce for Select {
         });
         let this = popup.read(cx);
         let (open, focus, at) = (this.is_open(), this.trigger.clone(), this.at.clone());
-        let control = control(&self.id, self.label.clone(), &self.value, chosen, self.placeholder, self.shown, self.disabled, self.native.is_some(), open, &focus, &own, &state, window, cx);
+        let control = control(&self.id, self.label.clone(), &self.value, chosen, self.placeholder, self.shown, self.disabled, self.native.is_some(), self.description.clone().or(self.described_by), open, &focus, &own, &state, window, cx);
         let floating = MOTION.sample(&self.id, open, window, cx).map(|(opacity, shift)| {
             let (state, popup, options, style) = (state.clone(), popup.clone(), self.options, self.list);
             Floating {
@@ -405,6 +413,7 @@ fn control(
     shown: Option<AnyElement>,
     disabled: bool,
     native: bool,
+    says: Option<SharedString>,
     open: bool,
     focus: &gpui_kit::FocusHandle,
     style: &StyleRefinement,
@@ -435,7 +444,9 @@ fn control(
         .role(Role::ComboBox)
         .aria_label(label)
         .aria_expanded(open)
+        .aria_disabled(disabled)
         .aria_value(line.clone())
+        .when_some(says, |control, says| control.aria_description(says))
         .data("value", value)
         .track_focus(&focus.clone().tab_stop(!disabled))
         .relative()

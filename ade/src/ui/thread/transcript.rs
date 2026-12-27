@@ -46,6 +46,8 @@ const FLASH: Duration = Duration::from_millis(1600);
 const COPIED: Duration = Duration::from_millis(1600);
 /// A line of the thread, as the detents of a wheel and the scroll commands count them.
 const LINE: Pixels = px(24.);
+/// What the list itself moves for a line of the wheel.
+const LIST_LINE: Pixels = px(20.);
 /// What a step of an arrow key scrolls, as Chromium's.
 const STEP: Pixels = px(40.);
 
@@ -177,6 +179,8 @@ pub struct Transcript {
     centers: Option<i64>,
     /// What a long step has still to go: the list knows no height of rows it never drew, and drew those near the view.
     rest: Pixels,
+    /// How far the wheel was turned since the last frame, beyond what the list itself moved for its lines.
+    wheeled: Pixels,
     /// The person scrolled since the last layout, and where the list was in it.
     moved: bool,
     was: Pixels,
@@ -275,6 +279,7 @@ impl Transcript {
             behind: false,
             centers: None,
             rest: px(0.),
+            wheeled: px(0.),
             moved: false,
             was: px(0.),
             flash: None,
@@ -611,12 +616,20 @@ impl Transcript {
     /// Reads where the list came to: how much room a held prompt needs, and whether the end is in view.
     fn settle(&mut self, cx: &mut Context<Transcript>) {
         self.frames.settle(cx);
+        self.wheeled = px(0.);
+        let scrolled = self.scrolled();
+        // The first steps up are still within the slack. To follow again there would take the person back down.
+        let up = scrolled < std::mem::replace(&mut self.was, scrolled);
         let view = self.list.viewport_bounds();
         if let Some(row) = self.centers.take()
             && let Some(at) = self.position(row).and_then(|ix| self.list.bounds_for_item(ix))
         {
             let above = ((view.size.height - at.size.height) / 2. - LIST_START).max(px(0.));
             return self.scroll(at.top() - view.top() - LIST_START - above, cx);
+        }
+        let top = self.list.logical_scroll_top();
+        if self.rest < px(0.) && top.item_ix == 0 && top.offset_in_item <= px(0.) {
+            self.rest = px(0.);
         }
         if self.rest != px(0.) {
             return self.scroll(self.rest, cx);
@@ -636,10 +649,6 @@ impl Transcript {
         }
         let held = self.anchor.is_some_and(|anchor| anchor.held);
         let at_end = end.is_some_and(|end| end.top() + LIST_END - view.bottom() < FOLLOW_SLACK);
-        let scrolled = -self.list.scroll_px_offset_for_scrollbar().y;
-        // The first steps up are still within the slack. To follow again there would take the person back down.
-        let up = scrolled < self.was;
-        self.was = scrolled;
         if std::mem::take(&mut self.moved) && at_end && !held && !up && !self.list.is_following_tail() {
             self.to_end(cx);
         }
@@ -990,19 +999,37 @@ impl Transcript {
         cx.stop_propagation();
     }
 
-    /// A wheel with detents moves as many lines as the terminal's setting says; a trackpad keeps its own resolution.
+    /// A wheel with detents moves as many lines as the terminal's setting says; a trackpad keeps its own resolution. The
+    /// list heard the event before and moved from where the last frame had it, by all that was turned since.
     fn wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Transcript>) {
         self.detach(cx);
-        let Some(lines) = self.host(cx).map(|host| host.scroll_lines).filter(|lines| *lines > 0) else { return };
-        let ScrollDelta::Lines(delta) = event.delta else { return };
-        if delta.y == 0. || event.modifiers.control || event.modifiers.shift {
-            return;
+        self.rest = px(0.);
+        let turned = |before: Pixels, now: Pixels| if before * f32::from(now) < px(0.) { now } else { before + now };
+        match event.delta {
+            // It knows no height of rows it never drew and stops at the first of them: the next frames go on from there.
+            ScrollDelta::Pixels(delta) => {
+                self.wheeled = turned(self.wheeled, -delta.y);
+                if self.wheeled.abs() > OVERDRAW * 0.9 {
+                    self.rest = self.wheeled - (self.scrolled() - self.was);
+                    cx.notify();
+                }
+            }
+            ScrollDelta::Lines(delta) if delta.y != 0. && !event.modifiers.control && !event.modifiers.shift => {
+                let Some(lines) = self.host(cx).map(|host| host.scroll_lines).filter(|lines| *lines > 0) else { return };
+                cx.stop_propagation();
+                self.let_go();
+                self.wheeled = turned(self.wheeled, -(LINE * lines as f32 - LIST_LINE) * delta.y);
+                self.list.scroll_by(self.wheeled);
+                self.moved = true;
+                cx.notify();
+            }
+            _ => {}
         }
-        cx.stop_propagation();
-        self.let_go();
-        self.list.scroll_by(-LINE * delta.y * lines as f32);
-        self.moved = true;
-        cx.notify();
+    }
+
+    /// How far the list is from its first measured row.
+    fn scrolled(&self) -> Pixels {
+        -self.list.scroll_px_offset_for_scrollbar().y
     }
 
     fn item(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Transcript>) -> AnyElement {
@@ -1177,6 +1204,7 @@ impl Render for Transcript {
             .data("thread-scroll", "")
             .data("class", "transcript")
             .data("aria-live", "off")
+            .when(self.conversation.read(cx).working(), |thread| thread.data("aria-busy", "true"))
             .key_context("Thread")
             .role(Role::Log)
             .aria_label("Thread")

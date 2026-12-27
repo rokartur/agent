@@ -230,7 +230,7 @@ test("cookies come from Firefox into a new profile, without the partitioned ones
     expect(app.printed()).not.toContain(SECRET);
     expect(readdirSync(join(home, ".agents", "app")).filter((name) => name.startsWith("cookie-import-"))).toEqual([]);
     const stores = holding(home, SECRET, [firefoxRoot(home)]);
-    expect(stores.filter((path) => !/[\\/]browser(-profile-[^\\/]+)?[\\/]/.test(path))).toEqual([]);
+    expect(stores.filter((path) => !/[\\/](browser(-profile-[^\\/]+)?|WebKit[\\/]ade[\\/]WebsiteDataStore)[\\/]/.test(path))).toEqual([]);
   } finally {
     await server.close();
     removeHome(home);

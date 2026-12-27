@@ -411,7 +411,7 @@ impl UsagePage {
                     .child("Back")
                     .on_click(|_, window, cx| go(Go::Panes, window, cx)),
             )
-            .child(div().flex_1().min_w_0().child(text(div(), 500, 16., 24.).id("title").role(Role::Heading).aria_label("Usage").truncate().child("Usage")).child(small(under, cx).truncate()))
+            .child(div().flex_1().min_w_0().child(text(div(), 500, 16., 24.).id("title").role(Role::Heading).aria_level(1).aria_label("Usage").truncate().child("Usage")).child(small(under, cx).truncate()))
             .child(div().flex().flex_wrap().items_center().gap(px(8.)).children(filter).children(period).child(show).children(prices).children(access).child(refresh))
     }
 

@@ -1127,9 +1127,7 @@ test("CHAT-09: stashed files return with the draft and can be reattached or remo
   await expect(field()).toHaveValue("read these notes");
   await expect(thread().getByRole("alert")).toContainText("notes.md");
   await expect(thread().getByRole("button", { name: "Remove unavailable attachments" })).toBeVisible();
-  const choose = app.page.waitForEvent("filechooser");
-  await thread().getByRole("button", { name: "Attach again" }).click();
-  await (await choose).setFiles(file);
+  await thread().getByRole("button", { name: "Attach again" }).setInputFiles(file);
   await expect(attached()).toHaveCount(1);
   await expect(thread().getByRole("button", { name: "Attach again" })).toHaveCount(0);
   await app.quit();
@@ -1382,6 +1380,8 @@ test("CHAT-32: a local folder is referenced without uploading its contents", asy
   const thread = app.page.getByTestId("chat");
   const field = thread.getByRole("textbox", { name: "Message" });
   await field.fill("Read");
+  // The system's chooser answers with it.
+  await native(app.page).request("choose", { paths: [picked] });
   await thread.getByRole("button", { name: "Add files and more" }).click();
   await app.page.getByRole("menuitem", { name: "Folder…", exact: true }).click();
   await expect(field).toHaveValue("Read @" + picked + " ");

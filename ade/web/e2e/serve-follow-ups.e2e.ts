@@ -219,6 +219,7 @@ test("DYN-02 and KEY-01: queued local shell commands require individual review, 
   expect(messages).toContain("shared-receipt-812");
   expect(messages).not.toContain("private-receipt-942");
   expect(messages).not.toContain("excluded.txt");
+  await chat(page).locator('[data-row="tools"]').last().scrollIntoViewIfNeeded();
   await expect(chat(page).locator('[data-shell-result="completed"]')).toHaveText([
     /shared-receipt-812/,
     /private-receipt-942/,

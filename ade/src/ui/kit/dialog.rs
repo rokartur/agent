@@ -139,6 +139,10 @@ impl Dialog {
         let closes = handle.clone();
         let close = Box::new(move |reason, window: &mut Window, cx: &mut App| closes.ask(reason, window, cx));
         let layer = Layer::open(Kind::Dialog, &focus, returns, close, window, cx);
+        // What is typed before its first frame belongs to its field already.
+        if let Initial::This(field) = &self.initial {
+            field.focus(window, cx);
+        }
         host.update(cx, |host, cx| {
             let initial = Some(self.initial.clone());
             let name = self.name.clone();
@@ -348,6 +352,7 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
                 .inset_0()
                 .occlude()
                 .bg(ground)
+                .backdrop_blur(px(7.), 1.)
                 .opacity(dim)
                 .on_click(move |_, window, cx| beside.ask(Reason::Outside, window, cx)),
         )

@@ -58,7 +58,7 @@ impl Sidebar {
         let field = self.search.clone();
         let inside =
             kit::Input::new(&self.search).appearance(false).bordered(false).focus_bordered(false).role(Role::SearchInput).aria_label(tr("Search threads", cx)).p_0().pl(px(28.)).h(px(28.)).text_size(px(14.)).line_height(px(21.));
-        text(div().id("search"), 500, 14., 21.)
+        text(div().id("search").data("field", ""), 500, 14., 21.)
             .relative()
             .flex()
             .items_center()
@@ -82,7 +82,9 @@ impl Sidebar {
                 }
             }))
             .child(div().absolute().left(px(6.)).top(px(6.)).child(icon("search", 16.)))
-            .child(div().flex_1().min_w_0().text_color(look.foreground).child(inside))
+            // Beside the icon there is a pixel of the field also while it is closed: a field without a size is no field to a
+            // screen reader.
+            .child(div().flex_1().min_w(px(29.)).text_color(look.foreground).child(inside))
             .children(some.then(|| self.clear_button(window, cx)))
             .children(focused.then(|| focus_ring(radius::LG, 0., 0., cx)))
     }
