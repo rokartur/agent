@@ -21,6 +21,7 @@ mod dropdown_menu;
 mod empty_state;
 mod environments;
 mod external_mcp;
+mod fresh_start;
 mod hover_card;
 mod input;
 mod kbd;
@@ -87,6 +88,7 @@ const PAGES: &[(&str, Page)] = &[
     ("empty_state", empty_state::page),
     ("environments", environments::page),
     ("external_mcp", external_mcp::page),
+    ("fresh_start", fresh_start::page),
     ("hover_card", hover_card::page),
     ("input", input::page),
     ("kbd", kbd::page),

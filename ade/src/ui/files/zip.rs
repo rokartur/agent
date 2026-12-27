@@ -12,7 +12,9 @@ pub type Parts = BTreeMap<String, Vec<u8>>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
     /// It needs a password, or another than the one given.
-    Locked { incorrect: bool },
+    Locked {
+        incorrect: bool,
+    },
     Error(&'static str),
 }
 
@@ -22,8 +24,7 @@ const MAX_ENTRIES: usize = 8192;
 const UNREADABLE: Refused = Refused::Error("Could not read the archive. Check the file or open it in another app.");
 pub const UNSUPPORTED: Refused = Refused::Error("This file uses unsupported encryption. Open it in its original app.");
 /// The parts a document's reader looks at.
-const PARTS: [&str; 22] =
-    ["xml", "rels", "opf", "html", "htm", "xhtml", "xhtm", "smil", "ncx", "txt", "png", "jpg", "jpeg", "gif", "webp", "mp3", "wav", "m4a", "ogg", "opus", "mp4", "webm"];
+const PARTS: [&str; 22] = ["xml", "rels", "opf", "html", "htm", "xhtml", "xhtm", "smil", "ncx", "txt", "png", "jpg", "jpeg", "gif", "webp", "mp3", "wav", "m4a", "ogg", "opus", "mp4", "webm"];
 
 /// Which of its entries to read.
 #[derive(Clone, Copy)]

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { join } from "node:path";
 import { enableThreadWindows, freeCliKeys, invoke, poppedTab, readIndex, seedIndex, withPopup } from "./app";
 import { expect, findExisting, openExisting, test, transcriptOf } from "./serve-fixture";
-import { LINE, badge, chosen, copies, wheelLines } from "./reading";
+import { LINE, badge, chosen, copies, toTop, wheelLines } from "./reading";
 import { paintedTheme } from "./theme";
 import { checkQuestionLayout } from "./serve-question";
 // An append exposes duplicate execution as an extra line on disk.
@@ -38,11 +38,12 @@ async function showWork(page: Page) {
     .locator('[data-row="footer"]')
     .getByRole("button", { name: /^Worked for / })
     .first();
+  // The thread holds its newest prompt in view until the user scrolls.
+  await expect(async () => {
+    await toTop(chat(page));
+    await expect(head).toBeInViewport({ timeout: 500 });
+  }).toPass();
   await expect(head).toHaveAttribute("aria-expanded", "false");
-  // The thread holds its end or its newest prompt in view until the user scrolls. A head above it that only the script
-  // scrolled to is taken away again a frame later, at times between the press and its release.
-  await chat(page).getByRole("log", { name: "Thread" }).hover();
-  await page.mouse.wheel(0, -10_000);
   await expect(head).toBeInViewport();
   await head.click();
   await expect(head).toHaveAttribute("aria-expanded", "true");

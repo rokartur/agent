@@ -497,7 +497,7 @@ impl Page {
             .into_any_element()
     }
 
-    fn aloud(&self, cx: &mut Context<Page>) -> AnyElement {
+    fn aloud(&self, window: &mut Window, cx: &mut Context<Page>) -> AnyElement {
         let prefs = prefs::get(cx);
         let speeds = SPEEDS.map(|speed| Choice::new(speed.to_string(), format!("{speed}×")));
         let speed = choose("speed", "Speed", prefs.read_aloud_rate.to_string(), speeds, |rate, window, cx| {
@@ -505,7 +505,9 @@ impl Page {
                 read_aloud::reader(window, cx).update(cx, |reader, cx| reader.set_rate(rate, cx));
             }
         });
-        section("read-aloud", "Read aloud", 12.)
+        // A reply that cannot be read leads here, and so does the search.
+        let section = crate::ui::settings::layout::anchor(div(), "read-aloud", window, cx).role(Role::Region).aria_label("Read aloud").flex().flex_col().gap(px(12.));
+        section
             .child(heading("Read aloud"))
             .child(self.reading.clone())
             .child(speed)
@@ -539,7 +541,7 @@ impl Render for Page {
             .child(words::speech_dictionary(None, window, cx))
             .child(self.advanced(window, cx))
             .child(self.local(&answer, window, cx))
-            .child(self.aloud(cx))
+            .child(self.aloud(window, cx))
             .into_any_element()
     }
 }

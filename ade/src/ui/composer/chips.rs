@@ -270,7 +270,7 @@ impl RenderOnce for CitationChip {
         });
         let (name, title) = if reply { (tr("Cancel reply", cx), tr("Cancel reply", cx)) } else { (named("Remove citation: {label}", cx), tr("Remove citation", cx)) };
         let remove = tool(&id, "remove", "close", name, Some(title), true, doing(&self.acts.remove), window, cx);
-        shell(id, 288., cx).child(face).children(comment).child(remove)
+        shell(id, 288., cx).data("chip", "citation").when(reply, |chip| chip.data("reply", "")).child(face).children(comment).child(remove)
     }
 }
 
@@ -311,7 +311,14 @@ pub fn terminal_row(draft: &str, remove: Act<Range<usize>>, window: &mut Window,
         let (remove, at) = (remove.clone(), block.start);
         let name = tr_with("Remove {label}", &[("label", &label)], cx);
         let close = tool(&ElementId::from(("terminal", at)), "remove", "close", name, None, true, Rc::new(move |window, cx| remove(&block, window, cx)), window, cx);
-        chips.push(shell(("terminal", at), 288., cx).child(div().flex_none().child(icon("square-terminal", 14.))).child(div().min_w_0().truncate().child(label)).child(close).into_any_element());
+        chips.push(
+            shell(("terminal", at), 288., cx)
+                .data("chip", "terminal")
+                .child(div().flex_none().child(icon("square-terminal", 14.)))
+                .child(div().min_w_0().truncate().child(label))
+                .child(close)
+                .into_any_element(),
+        );
     }
     (!chips.is_empty()).then(|| row("terminals", tr("Terminal output", cx), chips))
 }

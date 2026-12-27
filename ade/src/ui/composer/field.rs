@@ -656,12 +656,23 @@ impl Field {
     }
 }
 
+impl Field {
+    /// Whether the text takes more than one row; None while it is not laid out.
+    pub fn wraps(&self, cx: &App) -> Option<bool> {
+        let state = self.state.read(cx);
+        let end = state.value().len();
+        let (first, last) = (state.range_to_bounds(&(0..0))?, state.range_to_bounds(&(end..end))?);
+        Some(last.top() - first.top() > LINE / 2.)
+    }
+}
+
 /// The rows of the screen that `range` stands in, with the place of its part of each: what is laid out and shows.
 fn rows(state: &TextareaState, value: &str, range: &Range<usize>, window: &Window) -> Vec<(Range<usize>, Bounds<Pixels>)> {
     let place = |at: usize| state.range_to_bounds(&(at..at));
     let mut found = Vec::new();
     let mut start = range.start;
-    for line in value[range.clone()].split('\n') {
+    // The marks are of the last value read: one that has just been emptied no longer has them.
+    for line in value.get(range.clone()).unwrap_or_default().split('\n') {
         let end = start + line.len();
         let mut from = start;
         while from < end {

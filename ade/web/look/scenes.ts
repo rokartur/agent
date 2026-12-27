@@ -435,7 +435,7 @@ export const SCENES: Record<string, Scene> = {
   settings_diagnostics_details: settingsPage("Diagnostics", [1100, 2400], presses("View diagnostics")),
   settings_providers: settingsPage("Providers"),
   settings_providers_narrow: settingsPage("Providers", [640, 1400]),
-  settings_secrets: settingsPage("Secrets"),
+  settings_secrets: { ...settingsPage("Secrets"), env: { AGENT_FEATURE_FLAGS: "secret_providers" } },
   settings_tools: { ...settingsPage("Tools", [1100, 2600]), seed: tools },
   settings_tools_narrow: { ...settingsPage("Tools", [640, 2600]), seed: tools },
   settings_tools_server: { ...settingsPage("Tools", [1100, 900], presses("Add server")), seed: tools },
