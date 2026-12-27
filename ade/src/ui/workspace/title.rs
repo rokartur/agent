@@ -294,9 +294,10 @@ impl Workspace {
             .on_click(cx.listener(move |workspace, event: &ClickEvent, window, cx| {
                 if event.click_count() >= 2 {
                     if !window.modifiers().modified() {
-                        // The first click opened the thread's menu, which would take the keyboard from the field.
-                        context_menu::close(window, cx);
+                        // The first click opened the thread's menu. As it closes it gives the keyboard back, unless the
+                        // field has it by then.
                         workspace.rename(&id, window, cx);
+                        context_menu::close(window, cx);
                     }
                     return;
                 }

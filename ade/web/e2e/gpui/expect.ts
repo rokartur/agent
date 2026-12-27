@@ -64,7 +64,7 @@ const ELEMENT: Record<string, Matcher> = {
     ),
   toContainText: (nodes, wanted: Match | Match[]) => texts(nodes, wanted, containsText, false),
   toHaveValue: single((node) => ({ pass: false, got: node })),
-  toBeFocused: single((node) => ({ pass: !!node.raw.focused, got: node.raw.focused ? "focused" : "not focused" })),
+  toBeFocused: single((node) => ({ pass: node.focused, got: node.focused ? "focused" : "not focused" })),
   toBeDisabled: single((node) => ({ pass: node.disabled, got: node.disabled ? "disabled" : "enabled" })),
   toBeEnabled: single((node) => ({ pass: !node.disabled, got: node.disabled ? "disabled" : "enabled" })),
   toBeEditable: single((node) => ({
