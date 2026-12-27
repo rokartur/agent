@@ -16,14 +16,13 @@ pub fn page(_: &mut Window, cx: &mut App) -> AnyElement {
         .p(px(24.))
         .child(framed(ScrollArea::new("down", ScrollbarAxis::Vertical, look.background).name("Down").max_h(px(180.)).children(rows(""))))
         .child(framed(
-            ScrollArea::new("both", ScrollbarAxis::Both, look.background)
-                .name("Both ways")
-                .max_h(px(180.))
-                .child(div().w(px(400.)).children(rows(" goes on past the edge of the area to its end"))),
+            ScrollArea::new("both", ScrollbarAxis::Both, look.background).name("Both ways").max_h(px(180.)).child(div().w(px(400.)).children(rows(" goes on past the edge of the area to its end"))),
         ))
-        .child(framed(ScrollArea::new("across", ScrollbarAxis::Horizontal, look.background).name("Across").child(
-            text(div(), 400, 14., 20.).w(px(400.)).p(px(12.)).whitespace_nowrap().child("One line that goes on past the edge of the area to its end"),
-        )))
+        .child(framed(
+            ScrollArea::new("across", ScrollbarAxis::Horizontal, look.background)
+                .name("Across")
+                .child(text(div(), 400, 14., 20.).w(px(400.)).p(px(12.)).whitespace_nowrap().child("One line that goes on past the edge of the area to its end")),
+        ))
         .child(framed(ScrollArea::plain("plain", ScrollbarAxis::Vertical).h(px(118.)).children(rows(""))))
         .into_any_element()
 }

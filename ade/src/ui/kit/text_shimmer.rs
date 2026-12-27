@@ -4,8 +4,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, SharedString, Style, TextAlign, TextStyle,
-    Window, point, px, size,
+    App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, SharedString, Style, TextAlign, TextStyle, Window, point, px, size,
 };
 
 use super::{label, motion, part};
@@ -91,16 +90,7 @@ impl Element for Shimmer {
 
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut TextStyle, _: &mut Window, _: &mut App) {}
 
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        style: &mut TextStyle,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, style: &mut TextStyle, _: &mut (), window: &mut Window, cx: &mut App) {
         // Out of sight it rests.
         if window.content_mask().bounds.intersect(&bounds).is_empty() {
             return;

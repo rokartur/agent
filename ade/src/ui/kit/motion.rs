@@ -21,7 +21,6 @@ pub const GLIDE: Spring = spring_of(294).with_damping(0.86);
 
 pub const ENTER: [f32; 4] = [0.23, 1., 0.32, 1.];
 pub const STANDARD: [f32; 4] = [0.2, 0., 0., 1.];
-pub const EXIT: [f32; 4] = [0.4, 0., 0.2, 1.];
 pub const IN_OUT: [f32; 4] = [0.65, 0., 0.25, 1.];
 
 pub fn easing([x1, y1, x2, y2]: [f32; 4]) -> Easing {
@@ -31,8 +30,8 @@ pub fn easing([x1, y1, x2, y2]: [f32; 4]) -> Easing {
 /// `--ease-spring`, for what the web moves with a CSS transition.
 pub fn spring_curve() -> Easing {
     const STOPS: [f32; 37] = [
-        0., 0.0213, 0.0739, 0.1443, 0.2235, 0.305, 0.3849, 0.4606, 0.5305, 0.594, 0.6508, 0.7011, 0.7452, 0.7836, 0.8168, 0.8454, 0.8699, 0.8907, 0.9084,
-        0.9234, 0.9361, 0.9467, 0.9557, 0.9632, 0.9694, 0.9747, 0.979, 0.9826, 0.9857, 0.9882, 0.9902, 0.992, 0.9934, 0.9946, 0.9955, 0.9963, 1.,
+        0., 0.0213, 0.0739, 0.1443, 0.2235, 0.305, 0.3849, 0.4606, 0.5305, 0.594, 0.6508, 0.7011, 0.7452, 0.7836, 0.8168, 0.8454, 0.8699, 0.8907, 0.9084, 0.9234, 0.9361, 0.9467, 0.9557, 0.9632,
+        0.9694, 0.9747, 0.979, 0.9826, 0.9857, 0.9882, 0.9902, 0.992, 0.9934, 0.9946, 0.9955, 0.9963, 1.,
     ];
     Easing::linear_stops(STOPS.map(LinearStop::new)).expect("the stops are numbers")
 }
@@ -85,14 +84,7 @@ impl Glide {
 }
 
 /// A text whose new wording comes up in place of the old one, which leaves upwards. `size` is its font's.
-pub fn crossfade<E: IntoElement>(
-    id: impl Into<ElementId>,
-    text: &SharedString,
-    size: f32,
-    draw: impl Fn(SharedString) -> E,
-    window: &mut Window,
-    cx: &mut App,
-) -> Div {
+pub fn crossfade<E: IntoElement>(id: impl Into<ElementId>, text: &SharedString, size: f32, draw: impl Fn(SharedString) -> E, window: &mut Window, cx: &mut App) -> Div {
     let (come, was) = match swapped(id, text, duration::STANDARD, window, cx) {
         Some((was, elapsed)) => (along(elapsed, duration::STANDARD, ENTER), Some((was, along(elapsed, duration::FAST, STANDARD)))),
         None => (1., None),

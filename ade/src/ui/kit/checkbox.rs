@@ -4,10 +4,10 @@ use std::rc::Rc;
 
 use gpui_kit::base::{self, CheckboxState, Transition, spring, transition};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, FocusHandle, SharedString, Window, div, px, transparent_black};
+use gpui_kit::{AnyElement, App, ElementId, SharedString, Window, div, px, transparent_black};
 
 use super::line_icon::drawing;
-use super::{focus_ring, focus_visible, motion, part};
+use super::{OFF, focus_ring, focus_visible, motion, off, part};
 use crate::look::{duration, fade, look, radius, text};
 
 type Change = Rc<dyn Fn(bool, &mut Window, &mut App)>;
@@ -20,22 +20,12 @@ pub struct Checkbox {
     label: Option<AnyElement>,
     description: Option<SharedString>,
     name: Option<SharedString>,
-    focus: Option<FocusHandle>,
     change: Option<Change>,
 }
 
 impl Checkbox {
     pub fn new(id: impl Into<ElementId>, checked: bool) -> Checkbox {
-        Checkbox {
-            id: id.into(),
-            state: if checked { CheckboxState::Checked } else { CheckboxState::Unchecked },
-            disabled: false,
-            label: None,
-            description: None,
-            name: None,
-            focus: None,
-            change: None,
-        }
+        Checkbox { id: id.into(), state: if checked { CheckboxState::Checked } else { CheckboxState::Unchecked }, disabled: false, label: None, description: None, name: None, change: None }
     }
 
     /// Neither on nor off: some of what it stands for is.
@@ -76,11 +66,6 @@ impl Checkbox {
         self
     }
 
-    pub fn track_focus(mut self, focus: &FocusHandle) -> Checkbox {
-        self.focus = Some(focus.clone());
-        self
-    }
-
     pub fn on_change(mut self, change: impl Fn(bool, &mut Window, &mut App) + 'static) -> Checkbox {
         self.change = Some(Rc::new(change));
         self
@@ -103,7 +88,7 @@ fn mark(dash: f32, drawn: f32) -> String {
 
 impl RenderOnce for Checkbox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focus = self.focus.unwrap_or_else(|| window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone());
+        let focus = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let on = self.state != CheckboxState::Unchecked;
         let target = if on { 1. } else { 0. };
         let fading = Transition::new(if on { duration::INSTANT } else { duration::FAST }).easing(motion::easing(motion::STANDARD));
@@ -117,6 +102,10 @@ impl RenderOnce for Checkbox {
         let ring = (focus_visible(&focus, window) && !self.disabled).then(|| focus_ring(radius::CONTROL, 0., 1., cx));
         let look = look(cx);
         let hover = look.border_strong;
+        let (mut empty, mut filled, mut glyph) = (fade(look.control_track, 0.9), look.control_on, look.control_glyph);
+        if self.disabled {
+            (empty, filled, glyph) = (fade(empty, OFF), off(filled, look), off(glyph, look));
+        }
         let group: SharedString = format!("checkbox {}", self.id).into();
         let square = div()
             .id(part(&self.id, "square"))
@@ -125,18 +114,11 @@ impl RenderOnce for Checkbox {
             .rounded(px(5.))
             .border_1()
             .border_color(transparent_black())
-            .bg(fade(look.control_track, 0.9))
+            .bg(empty)
             .transition_colors(duration::FAST)
             .when(!on && !self.disabled, |square| square.group_hover(group.clone(), move |style| style.border_color(hover)))
-            .child(div().absolute().top(px(7. - fill / 2.)).left(px(7. - fill / 2.)).size(px(fill)).rounded(px(5. * fill / 16.)).bg(look.control_on).opacity(opacity))
-            .child(
-                div()
-                    .absolute()
-                    .inset(px(-1.))
-                    .text_color(look.control_glyph)
-                    .opacity(opacity)
-                    .child(drawing(&mark(step(dash), step(grown)), 18., 16., 1.75)),
-            );
+            .child(div().absolute().top(px(7. - fill / 2.)).left(px(7. - fill / 2.)).size(px(fill)).rounded(px(5. * fill / 16.)).bg(filled).opacity(opacity))
+            .child(div().absolute().inset(px(-1.)).text_color(glyph).opacity(opacity).child(drawing(&mark(step(dash), step(grown)), 18., 16., 1.75)));
         let next = self.state != CheckboxState::Checked;
         let change = self.change.filter(|_| !self.disabled);
         let control = base::Checkbox::new(self.id.clone())
@@ -152,7 +134,6 @@ impl RenderOnce for Checkbox {
             .justify_center()
             .size(px(32.))
             .rounded(radius::CONTROL)
-            .when(self.disabled, |control| control.opacity(0.45))
             .when(!self.disabled, |control| control.cursor_pointer())
             .group(group)
             .when_some(change.clone(), |control, change| control.on_change(move |_, _, window, cx| change(next, window, cx)))
