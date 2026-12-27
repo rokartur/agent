@@ -9,7 +9,7 @@ use std::time::Duration;
 use gpui_kit::base::{ElementExt as _, ScrollbarAxis};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, DragMoveEvent, Empty, ExternalPaths, FocusHandle, KeyDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollHandle, Subscription, Task, WeakEntity,
+    AnyElement, App, Bounds, Context, DragMoveEvent, Empty, ExternalPaths, FocusHandle, KeyDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollHandle, SharedString, Subscription, Task, WeakEntity,
     Window, canvas, div, point, px,
 };
 
@@ -17,10 +17,11 @@ use super::marks::tones;
 use super::model::{self, Dragged, Item, Shelf, Stood, Sweep};
 use super::prefs::Prefs;
 use super::row::Drawing;
-use super::{Carried, Sidebar, layout};
+use super::{Carried, Sidebar, card, layout};
 use crate::i18n::tr;
 use crate::look::look;
 use crate::ui::bots;
+use crate::ui::kit::overlay::Side;
 use crate::ui::kit::scroll_area::{Kind, Scrollbars};
 
 /// Between two lines, and after the last.
@@ -377,6 +378,17 @@ impl Sidebar {
             Item::Row(row) => {
                 let last = row.group.is_some() && facts.items.get(at + 1).and_then(Item::row).is_none_or(|next| next.group != row.group);
                 let drawn = self.thread_row(row, last, key, drawing, window, cx);
+                let thread = &row.thread;
+                let of = card::Of {
+                    id: thread.id().into(),
+                    cwd: thread.row.cwd.clone(),
+                    title: thread.row.title.clone(),
+                    project: thread.row.project_label.clone(),
+                    status: Some(thread.row.status),
+                    remote: thread.info.as_ref().is_some_and(|info| info.view.host.is_some()),
+                };
+                let focus = self.list.focus(key, cx);
+                let drawn = card::hover(SharedString::from(format!("card:{key}")), drawn, of).focus(&focus).side(Side::Right).into_any_element();
                 match &row.folder {
                     Some(project) if self.bots.is_some() => bots::lands_in_project(div().id("bot-place").child(drawn), project, cx).into_any_element(),
                     _ => drawn,

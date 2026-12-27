@@ -9,16 +9,16 @@ use std::rc::Rc;
 
 use ade_host::cli_sessions::{self, CliSession};
 use ade_host::ipc::{SessionAction, session_action};
-use gpui_kit::component::input::{self as kit_input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable as _, Keystroke, MouseButton, Render, Role, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, base, div, px,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable as _, Keystroke, Render, Role, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, base, div, px,
     relative, uniform_list,
 };
 
 use self::model::{Branches, Filter, UNTITLED, title};
 use crate::host;
-use crate::look::{duration, look, radius, text};
+use crate::look::{look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::data;
 use crate::ui::icons::icon;
@@ -27,6 +27,7 @@ use crate::ui::kit::checkbox::Checkbox;
 use crate::ui::kit::dialog::{self, Dialog, Handle, Header};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::overlay::{Initial, Reason};
+use crate::ui::kit::search_field::SearchField;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::tabs::Tabs;
 use crate::ui::kit::{focus_ring, focus_visible};
@@ -540,61 +541,6 @@ impl Sessions {
         div().flex().items_center().gap(px(8.)).child(from).child(refresh)
     }
 
-    // shortcut: draws `@rokartur/ui/search-field` itself; use the kit's `search_field` once it is ported.
-    fn field(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let focused = self.search.focus_handle(cx).is_focused(window);
-        let filled = !self.search.read(cx).value().is_empty();
-        let look = look(cx);
-        let (strong, muted, foreground, over) = (look.foreground, look.text_muted, look.foreground, look.surface_muted);
-        let inside = kit_input::Input::new(&self.search)
-            .appearance(false)
-            .bordered(false)
-            .focus_bordered(false)
-            .disabled(matches!(self.busy, Some(Busy::Opening | Busy::Stopping)))
-            .aria_label("Search CLI sessions")
-            .p_0()
-            .text_size(px(14.))
-            .line_height(px(20.));
-        let clear = filled.then(|| {
-            base::Button::new("clear")
-                .accessibility_label("Clear search")
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(24.))
-                .rounded(radius::CONTROL)
-                .text_color(muted)
-                .hover(move |clear| clear.bg(over).text_color(foreground))
-                .on_click(cx.listener(|list, _, window, cx| {
-                    list.search.update(cx, |search, cx| {
-                        search.set_value("", window, cx);
-                        search.focus(window, cx);
-                    });
-                    list.restart(cx);
-                }))
-                .child(icon("close", 16.))
-        });
-        let search = self.search.clone();
-        div()
-            .id("search")
-            .role(Role::Search)
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .min_h(px(32.))
-            .px(px(10.))
-            .rounded(radius::CONTROL)
-            .border_1()
-            .border_color(if focused { strong } else { look.border_strong })
-            .bg(look.surface)
-            .transition_colors(duration::STANDARD)
-            .hover(move |field| field.border_color(strong))
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| search.update(cx, |search, cx| search.focus(window, cx)))
-            .child(div().flex_none().text_color(if focused || filled { foreground } else { muted }).child(icon("search", 18.)))
-            .child(div().flex_1().min_w_0().child(inside))
-            .child(div().flex_none().size(px(24.)).children(clear))
-    }
-
     fn row(&self, at: usize, rows: &[usize], window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let list = self.list.data(cx)?.clone();
         let row = list.get(*rows.get(at)?)?;
@@ -802,7 +748,7 @@ impl Render for Sessions {
             .child(self.hosts(cx))
             .children(hosts_error)
             .children(none)
-            .child(self.field(window, cx))
+            .child(SearchField::new(&self.search, "Search CLI sessions"))
             .child(results);
         div().child(Header::new(&dialog).title("Agent CLI sessions")).child(dialog::body().child(content)).into_any_element()
     }

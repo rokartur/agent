@@ -3,6 +3,7 @@
 //! and keys ask; the other files draw.
 
 mod actions;
+mod card;
 mod dialogs;
 mod facts;
 mod filters;
