@@ -710,9 +710,10 @@ impl Work {
 }
 
 /// Draws the page again whenever the answer changes, for as long as the caller is drawn.
-pub fn follow<T: 'static>(held: &Held<T>, window: &mut Window, cx: &mut App) {
+pub fn follow<T: Send + 'static>(held: &Held<T>, window: &mut Window, cx: &mut App) {
     let query = held.clone();
     window.use_keyed_state(("follows", held.entity_id()), cx, move |_, cx| {
+        query::reopened(&query, cx);
         let changes = query::watch(&query, cx);
         (query, changes)
     });

@@ -213,6 +213,7 @@ impl UsagePage {
             let key = format!("{LIMITS}{}", self.signature);
             if self.limits.as_ref().is_none_or(|read| read.key != key) {
                 let held = query::query(key.clone(), |app: AppHandle| async move { ade_host::usage::usage_limits(app.state()).await }, cx);
+                query::reopened(&held, cx);
                 self.limits = Some(Read { key, _answer: query::watch(&held, cx), held, at: cx.background_executor().now() });
             }
             return;
@@ -232,6 +233,7 @@ impl UsagePage {
             async move { ade_host::usage::usage_summary(app.state(), input).await }
         };
         let held = query::query(key.clone(), read, cx);
+        query::reopened(&held, cx);
         let _answer = cx.observe(&held, |page: &mut UsagePage, _, cx| page.count(cx));
         self.span = Rc::new(span);
         self.summary = Some(Read { key, held, at: cx.background_executor().now(), _answer });

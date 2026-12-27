@@ -41,6 +41,7 @@ pub struct Doctor {
 impl Doctor {
     pub fn new(cx: &mut Context<Doctor>) -> Doctor {
         let report = query::query(REPORT, |app: AppHandle| async move { doctor_inspect(app.state()).await }, cx);
+        query::reopened(&report, cx);
         let copied = cx.new(|_| Copied::default());
         let _changes = [query::watch(&report, cx), cx.observe(&copied, |_, _, cx| cx.notify())];
         Doctor { report, outcome: None, repair_error: "".into(), accounts: None, accounts_error: "".into(), accounts_running: false, provider: ALL_PROVIDERS.into(), copied, _changes }

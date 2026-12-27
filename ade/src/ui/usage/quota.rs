@@ -195,6 +195,8 @@ pub struct Quotas {
 impl Quotas {
     pub fn new(cx: &mut Context<Quotas>) -> Quotas {
         let (sources, hubs) = (sources(cx), hubs(cx));
+        query::reopened(&sources, cx);
+        query::reopened(&hubs, cx);
         let _lists = [cx.observe(&sources, |this: &mut Quotas, _, cx| this.follow(cx)), cx.observe(&hubs, |this: &mut Quotas, _, cx| this.follow(cx))];
         let mut this = Quotas {
             sources,

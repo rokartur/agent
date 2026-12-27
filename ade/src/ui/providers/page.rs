@@ -130,6 +130,10 @@ impl Providers {
     pub fn new(session: Option<String>, project: Option<String>, room: f32, cx: &mut Context<Providers>) -> Providers {
         let view = query::blocking(PROVIDERS, |app| Ok(providers_view(app.state())), cx);
         let linked = session.clone().map(|id| query::blocking(format!("session-limits/{id}"), move |app| session_limits(app, id.clone()), cx));
+        query::reopened(&view, cx);
+        if let Some(linked) = &linked {
+            query::reopened(linked, cx);
+        }
         let mut follows = vec![query::watch(&view, cx)];
         follows.extend(linked.as_ref().map(|linked| query::watch(linked, cx)));
         let _clock = cx.spawn(async |page, cx| {
