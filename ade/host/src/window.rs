@@ -29,7 +29,7 @@ pub struct SessionInfo {
     /// A side chat is accessible through its parent and its own panel, never as the default session.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub side_parent: Option<String>,
-    /// Keep a private thread out of the webview's per-device navigation storage.
+    /// Keep a private thread out of the window's per-device navigation storage.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub private: Option<bool>,
     /// `cwd` with the home folder as `~`.

@@ -1,9 +1,9 @@
-//! The desktop shell around the page, after T3 Code's `apps/desktop` at 3f4e5a2: the application menu and its
+//! The desktop shell of the window, after T3 Code's `apps/desktop` at 3f4e5a2: the application menu and its
 //! actions, zoom, "Paste as Text", `agent://` links, `agent app [path]`, the custom frontend and the `agent` command
-//! row. `plans/ade-t3-evidence/desktop.md` holds the contract `main.rs`, the page and `cli/` follow.
+//! row. `plans/ade-t3-evidence/desktop.md` holds the contract `main.rs`, the window and `cli/` follow.
 //!
-//! The page takes part in most of it, so nearly everything here either tells the page (an event) or is asked by it (a
-//! command). What the page cannot be trusted with stays here: which frontend is trusted, what a socket may ask.
+//! The window takes part in most of it, so nearly everything here either tells the window (an event) or is asked by it (a
+//! command). What the window cannot be trusted with stays here: which frontend is trusted, what a socket may ask.
 
 mod cli_command;
 mod control;
@@ -32,7 +32,7 @@ pub use cli_command::CliCommandState;
 use frontend::{Candidate, Frontend, FrontendState, Selection};
 use menu::{Action, Platform};
 
-/// A menu item the page takes part in was clicked.
+/// A menu item the window takes part in was clicked.
 const MENU_EVENT: &str = "desktop-menu";
 /// `agent://` links wait to be taken.
 const LINKS_EVENT: &str = "desktop-links";
@@ -40,7 +40,9 @@ const LINKS_EVENT: &str = "desktop-links";
 const CONTROL_EVENT: &str = "desktop-control";
 /// The custom frontend's state changed.
 const FRONTEND_EVENT: &str = "desktop-frontend";
-/// Something a menu item did failed; the page shows it.
+/// gpui's inspector is in debug builds only.
+const DEVTOOLS: bool = cfg!(debug_assertions);
+/// Something a menu item did failed; the window shows it.
 const NOTICE_EVENT: &str = "desktop-notice";
 
 /// Chromium's zoom: the size is 1.2 to the power of the level, and T3 Code moves half a level per step.
@@ -49,20 +51,20 @@ const ZOOM_STEP: f64 = 0.5;
 /// Chromium shows no less than 25% and no more than 500%; these are the whole steps inside that.
 const ZOOM_MIN: f64 = -7.5;
 const ZOOM_MAX: f64 = 8.5;
-/// How long the page has to take a reload from the menu (`reload-held`) before it goes ahead without the page.
+/// How long the window has to take a reload from the menu (`reload-held`) before it goes ahead without the window.
 const RELOAD_GRACE: Duration = Duration::from_millis(1500);
-/// How long the page has to take a "Paste as Text" from the menu before the paste happens without it.
+/// How long the window has to take a "Paste as Text" from the menu before the paste happens without it.
 const PASTE_GRACE: Duration = Duration::from_millis(400);
 /// What only the end-to-end harness may set. It counts in the harness's own mode alone, a launch with `--harness`; any
 /// other launch ignores these variables.
 #[derive(Debug, Default, PartialEq)]
 struct Harness {
-    /// `ADE_DESKTOP_FAKE_PLATFORM`: the platform the page is told, so the tests can drive another platform's paths.
+    /// `ADE_DESKTOP_FAKE_PLATFORM`: the platform the window is told, so the tests can drive another platform's paths.
     platform: Option<Platform>,
     /// `ADE_DESKTOP_FAKE_PRIMARY_PASTE`: `on` or `off`, in place of the desktop's setting.
     primary_paste: Option<bool>,
     /// `ADE_DESKTOP_FAKE_PASTE=count`: "Paste as Text" is counted and not carried out, so no test reads the desktop's
-    /// clipboard; the test hands the page its own paste.
+    /// clipboard; the test hands the window its own paste.
     counted_paste: bool,
     /// `ADE_DESKTOP_FAKE_CLI`: a file to stand for the CLI bundled with the app.
     #[cfg(unix)]
@@ -154,7 +156,7 @@ impl Settings {
     }
 }
 
-/// What the page was asked to do first, and has not answered yet.
+/// What the window was asked to do first, and has not answered yet.
 #[derive(Default)]
 struct Asked {
     next: u64,
@@ -188,7 +190,7 @@ impl Desktop {
         self.env.harness.platform.unwrap_or_else(Platform::current)
     }
 
-    /// `args` and `cwd` are this launch's: its links wait for the page.
+    /// `args` and `cwd` are this launch's: its links wait for the window.
     pub fn new(env: Env, args: &[String], cwd: &Path) -> Desktop {
         let settings = Arc::new(Settings::open(env.root.join("desktop.json")));
         let handle = Arc::new(OnceLock::<AppHandle>::new());
@@ -225,7 +227,7 @@ impl Desktop {
     }
 }
 
-/// The folders a launch names, for the window to open as projects; its links are the page's to take from here.
+/// The folders a launch names, for the window to open as projects; its links are the window's to take from here.
 pub fn projects(args: &[String], cwd: &Path) -> Vec<Opened> {
     links::asked(args, cwd).folders.into_iter().map(|dir| Opened::Project { dir }).collect()
 }
@@ -333,6 +335,8 @@ fn focused_window(app: &AppHandle) -> Option<Window> {
 
 fn frontend_changed(app: &AppHandle, state: &FrontendState) {
     let _ = app.emit_to("main", FRONTEND_EVENT, state.clone());
+    // The View menu names the saved one.
+    let _ = app.request(Request::Menu);
 }
 
 /// `text` in the window's language, for what the system shows on the app's behalf.
@@ -344,7 +348,8 @@ pub fn translated(app: &AppHandle, text: &str) -> String {
 /// The application menu as it is now, in the window's language: the menu bar on macOS, the Alt-tap popup elsewhere.
 pub fn application_menu(app: &AppHandle) -> Vec<menu::Top> {
     let desktop = app.state::<Desktop>();
-    let shown = menu::Shown { app: crate::shell::PRODUCT };
+    let frontend = desktop.frontend.state();
+    let shown = menu::Shown { app: crate::shell::PRODUCT, frontend: frontend.saved.as_ref().map(|saved| (saved.label(), frontend.url.is_some())), devtools: DEVTOOLS };
     let locale = desktop.menu_locale.lock().unwrap().clone();
     menu::labelled(menu::template(Platform::current(), &shown), &locale, shown.app)
 }
@@ -358,7 +363,7 @@ fn reload(app: &AppHandle) -> Result<(), String> {
     main_window(app)?.act(WindowAct::Reload).map_err(|error| format!("The window did not reload: {error}. It is as it was."))
 }
 
-/// Runs `fallback` after `grace` unless the page answered the request `taken` reads by then.
+/// Runs `fallback` after `grace` unless the window answered the request `taken` reads by then.
 fn unless_answered(app: &AppHandle, grace: Duration, taken: fn(&mut Asked) -> &mut Option<u64>, fallback: impl FnOnce(&AppHandle) + Send + 'static) {
     let token = {
         let desktop = app.state::<Desktop>();
@@ -438,7 +443,7 @@ fn restore_failed(desktop: &Desktop) -> String {
     )
 }
 
-/// Does what the menu item for `action` does. `invoking` is the page that asked; the menu itself acts on the app's
+/// Does what the menu item for `action` does. `invoking` is the window that asked; the menu itself acts on the app's
 /// page in the window that has the keyboard.
 fn perform(app: &AppHandle, action: Action, invoking: Option<&Window>) -> Result<(), String> {
     let desktop = app.state::<Desktop>();
@@ -448,10 +453,10 @@ fn perform(app: &AppHandle, action: Action, invoking: Option<&Window>) -> Result
         move |error| format!("The window did not {what}: {error}. It is as it was.")
     }
     match action {
-        Action::Settings | Action::CheckForUpdates | Action::CustomFrontend => ask(app, "main", action),
+        Action::Settings | Action::CheckForUpdates | Action::ToggleDevTools | Action::CustomFrontend => ask(app, "main", action),
         Action::PasteAsText => {
             let Some(page) = focused() else { return Ok(()) };
-            // The page arms itself and asks for the paste; a page that does not answer still gets one, unarmed.
+            // The window arms itself and asks for the paste; a window that does not answer still gets one, unarmed.
             unless_answered(app, PASTE_GRACE, |asked| &mut asked.paste, {
                 let page = page.clone();
                 move |app| drop(paste_text(&app.state::<Desktop>(), &page))
@@ -501,20 +506,22 @@ fn perform(app: &AppHandle, action: Action, invoking: Option<&Window>) -> Result
     }
 }
 
-/// What the page needs to know about the shell it runs in.
+/// What the window needs to know about the shell it runs in.
 #[derive(Clone, Debug, Serialize, specta::Type)]
 pub struct DesktopState {
-    /// Decides which keys and menus the page uses. The test harness may name another platform than the real one.
+    /// Decides which keys and menus the window uses. The test harness may name another platform than the real one.
     platform: Platform,
     /// 0 is the actual size; one step is half a level, and the size is 1.2 to the power of the level.
     zoom: f64,
     /// The interface comes from a development server. It never does: it is part of the app.
     development: bool,
+    /// Whether this build can open developer tools.
+    devtools: bool,
     /// Whether a middle click may paste the selection; false only where the desktop turns that off.
     pub primary_paste: bool,
     /// The rows of the application menu as built, for the tests and for a bug report.
     menu: Vec<String>,
-    /// How often the page asked for the menu to pop up.
+    /// How often the window asked for the menu to pop up.
     menu_popups: u32,
     /// How often "Paste as Text" pasted into a page of the app.
     text_pastes: u32,
@@ -527,7 +534,7 @@ async fn blocking<T: Send + 'static>(app: AppHandle, run: impl FnOnce(&Desktop) 
     crate::shell::task::spawn_blocking(move || run(&app.state::<Desktop>())).await.map_err(|error| format!("Agent could not finish the request: {error}. Nothing was changed."))
 }
 
-/// The page calls this at each load. It also puts the saved zoom on the calling page: only now is it there.
+/// The window calls this when it opens. It also gives the calling window the saved zoom: only now is it there.
 pub async fn desktop_state(app: AppHandle, webview: Window) -> Result<DesktopState, String> {
     blocking(app, move |desktop| {
         let zoom = *desktop.zoom.lock().unwrap();
@@ -536,6 +543,7 @@ pub async fn desktop_state(app: AppHandle, webview: Window) -> Result<DesktopSta
             platform: desktop.platform(),
             zoom,
             development: false,
+            devtools: DEVTOOLS,
             primary_paste: desktop.primary_paste.enabled(),
             menu: menu::texts(&application_menu(webview.app_handle())),
             menu_popups: desktop.menu_popups.load(Ordering::Relaxed),
@@ -578,7 +586,7 @@ pub fn desktop_take_links(desktop: State<Desktop>) -> Vec<String> {
     desktop.links.take()
 }
 
-/// The next folder `agent app` asked for; `page` names this load of the page, so a reload gives up what it held.
+/// The next folder `agent app` asked for; `page` names this load of the window, so a reload gives up what it held.
 pub fn desktop_take_control(desktop: State<Desktop>, page: String) -> Option<ControlRequest> {
     desktop.broker.take(&page)
 }
@@ -587,7 +595,7 @@ pub fn desktop_control_reply(desktop: State<Desktop>, reply: ControlReply) {
     desktop.broker.complete(&reply);
 }
 
-/// The paste behind "Paste as Text": the page armed itself first, so the paste arrives as plain text.
+/// The paste behind "Paste as Text": the window armed itself first, so the paste arrives as plain text.
 pub fn desktop_paste_text(webview: Window, desktop: State<Desktop>) -> Result<(), String> {
     desktop.asked.lock().unwrap().paste = None;
     paste_text(&desktop, &webview)
@@ -597,12 +605,12 @@ pub fn desktop_frontend_state(desktop: State<Desktop>) -> FrontendState {
     desktop.frontend.state()
 }
 
-/// Opens what the user typed once, without using it: the page shows what would be trusted.
+/// Opens what the user typed once, without using it: the window shows what would be trusted.
 pub async fn desktop_frontend_check(app: AppHandle, input: String) -> Result<Candidate, String> {
     blocking(app, move |desktop| desktop.frontend.check(&input, &desktop.env.home)).await?
 }
 
-/// Saves and loads a frontend the user approved in the page's own dialog.
+/// Saves and loads a frontend the user approved in the window's own dialog.
 pub async fn desktop_frontend_use(app: AppHandle, selection: Selection) -> Result<FrontendState, String> {
     blocking(app, move |desktop| {
         desktop.frontend.choose(&selection).map_err(|error| {

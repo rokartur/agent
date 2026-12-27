@@ -237,7 +237,7 @@ impl RenderOnce for Tool {
             .when_some(self.click.filter(|_| !self.disabled), |button, click| button.on_click(move |event, window, cx| click(event, window, cx)))
             .child(icon(self.icon, 16.))
             .children(ring);
-        tooltip::tip(button, self.label)
+        tooltip::title(button, self.label)
     }
 }
 

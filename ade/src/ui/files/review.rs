@@ -217,7 +217,7 @@ pub fn bar(session: &str, path: &str, label: &'static str, children: Option<AnyE
                 .gap(px(4.))
                 .children(children)
                 .child(
-                    Button::new("comment").size_of(Size::Sm).variant(Variant::Ghost).ml_auto().name(label.clone()).tooltip(label).icon("plus", 14.).child(tr("Comment", cx)).on_click(move |_, window, cx| {
+                    Button::new("comment").size_of(Size::Sm).variant(Variant::Ghost).ml_auto().name(label.clone()).title(label).icon("plus", 14.).child(tr("Comment", cx)).on_click(move |_, window, cx| {
                         if let Some(at) = selection(cx) {
                             add(&session, at, window, cx);
                         }
@@ -308,7 +308,7 @@ fn group(index: usize, key: Key, cx: &App) -> impl IntoElement + use<> {
                 .rounded(px(4.))
                 .bg(back)
                 .px(px(4.))
-                .child(tooltip::tip(words, SharedString::from(comment.text.clone())))
+                .child(tooltip::title(words, SharedString::from(comment.text.clone())))
                 .child(
                     div()
                         .id("remove")

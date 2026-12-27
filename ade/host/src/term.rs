@@ -1,4 +1,4 @@
-//! Terminals on a PTY in Rust, drawn by xterm.js in the page (#495). Output goes to the page as raw bytes, at most
+//! Terminals on a PTY in Rust, drawn by the window, and by xterm.js on the phone page (#495). Output goes to the window as raw bytes, at most
 //! one Channel message per frame.
 
 use std::collections::HashMap;
@@ -181,11 +181,14 @@ pub struct History {
     tab: String,
     /// Whether the first message of the output is what the tab kept, empty for a new one.
     restore: bool,
+    /// Told when what the tab kept cannot be read.
+    #[serde(skip)]
+    lost: Option<Channel<()>>,
 }
 
 impl History {
-    pub fn new(tab: String, restore: bool) -> Self {
-        Self { tab, restore }
+    pub fn new(tab: String, restore: bool, lost: Channel<()>) -> Self {
+        Self { tab, restore, lost: Some(lost) }
     }
 }
 
@@ -372,8 +375,12 @@ pub fn term_open(
     });
     let dir = history_dir(&window);
     std::thread::spawn(move || {
+        let lost = history.as_ref().and_then(|history| history.lost.clone());
         let mut kept = history.map(|history| ade_core::terminal::Scrollback::open(&dir, &history.tab));
         if restore {
+            if let Some(lost) = lost.filter(|_| kept.as_ref().is_some_and(|kept| kept.unreadable())) {
+                let _ = lost.send(());
+            }
             let _ = output.send(kept.as_mut().map(|kept| kept.restore()).unwrap_or_default());
         }
         let mut last = Instant::now() - FRAME;

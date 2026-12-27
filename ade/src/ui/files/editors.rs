@@ -11,7 +11,7 @@ use crate::query::{self, Held};
 use crate::ui::icons::{brand, icon};
 use crate::ui::kit::dropdown_menu::{self, dropdown_menu};
 use crate::ui::kit::menu::Item;
-use crate::ui::kit::tooltip::Tooltip;
+use crate::ui::kit::tooltip;
 use crate::ui::kit::{focus_ring, focus_visible};
 use crate::ui::nav::OpenFile;
 
@@ -259,7 +259,7 @@ impl Render for OpenIn {
             .child(div().flex_none().text_color(secondary).child(glyph(primary.map_or("", |(id, _)| id), 16.)))
             .when(panel, |button| button.child(div().min_w_0().truncate().child(tip.clone())))
             .children(ring);
-        let main = Tooltip::text(tip).on(main);
+        let main = tooltip::title(main, tip);
 
         let changed = this.clone();
         let menu = dropdown_menu("choose")

@@ -44,6 +44,7 @@ pub struct Button {
     hover: StyleRefinement,
     focus: Option<FocusHandle>,
     tip: Option<SharedString>,
+    title: bool,
     pressed: Option<bool>,
     expanded: Option<bool>,
     data: Vec<(&'static str, String)>,
@@ -67,6 +68,7 @@ impl Button {
             hover: StyleRefinement::default(),
             focus: None,
             tip: None,
+            title: false,
             pressed: None,
             expanded: None,
             data: Vec::new(),
@@ -129,6 +131,12 @@ impl Button {
     pub fn tooltip(mut self, tip: impl Into<SharedString>) -> Button {
         self.tip = Some(tip.into());
         self
+    }
+
+    /// The same as the web's `title`: it takes no click from what is under it and does not come with the focus.
+    pub fn title(mut self, title: impl Into<SharedString>) -> Button {
+        self.title = true;
+        self.tooltip(title)
     }
 
     /// The last word on the drawn button: its state for a screen reader, or names the tests know it by.
@@ -236,8 +244,12 @@ impl RenderOnce for Button {
             .when_some(self.label, |button, label| button.accessibility_label(label))
             .when_some(self.pressed, |button, pressed| button.aria_toggled(if pressed { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False }))
             .when_some(self.expanded, |button, expanded| button.aria_expanded(expanded))
-            .map(|button| self.data.into_iter().fold(button, |button, (name, value)| button.data(name, value)))
-            .when_some(self.tip, |button, tip| super::tooltip::Tooltip::text(tip).focus(&focus).on(button))
+            // The kit's button stands in an element of its own that hides the data of what it holds from the end to end
+            // tests, so a child without a size has them for it: `read` in `web/e2e/gpui/tree.ts`.
+            .when(!self.data.is_empty(), |button| {
+                button.child(self.data.into_iter().fold(div().absolute().size_0().data("of-parent", ""), |says, (name, value)| says.data(name, value)))
+            })
+            .when_some(self.tip, |button, tip| if self.title { super::tooltip::title(button, tip) } else { super::tooltip::Tooltip::text(tip).focus(&focus).on(button) })
             .when_some(self.click.filter(|_| !self.loading), |button, click| button.on_click(move |event, window, cx| click(event, window, cx)))
             .child(
                 div().flex().min_w_0().items_center().justify_center().gap(px(6.)).when(spinning, |content| content.opacity(0.)).children(self.children),

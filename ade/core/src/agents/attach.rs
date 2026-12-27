@@ -63,7 +63,7 @@ struct State {
     prompt_id: Option<u64>,
     waiting_since: Option<Instant>,
     own_turn: bool,
-    /// The Tauri window follows the server even for its own prompts. The older window draws them optimistically.
+    /// The window follows the server even for its own prompts. The window of 0.1.138 drew them optimistically.
     mirror: bool,
     controls: bool,
     workspace_paths: bool,
@@ -691,10 +691,10 @@ fn launch(home: &Path, command: &[String], cwd: &str, resume: &str, env: &[(Stri
     Ok(pid)
 }
 
-/// CEF opens sockets outside Rust. An attached session may outlive the window, but must not keep
+/// Web views and system frameworks open sockets outside Rust. An attached session may outlive the window, but must not keep
 /// its profile, debugger or sockets alive. Leave the spawn error pipe intact until exec.
 pub fn isolated(program: &str) -> Command {
-    // A pre_exec callback forces std to fork. On macOS CEF's XPC cleanup can deadlock
+    // A pre_exec callback forces std to fork. On macOS the XPC cleanup of Apple's frameworks can deadlock
     // in the child before that callback even runs. Leave std on its posix_spawn path.
     #[cfg(target_os = "macos")]
     {
@@ -1782,7 +1782,7 @@ mod tests {
     fn the_session_does_not_inherit_the_windows_open_descriptors() {
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         let file = std::fs::File::open("/dev/null").unwrap();
-        // An inheritable descriptor like the ones CEF opens outside std.
+        // An inheritable descriptor like the ones opened outside std.
         let fd = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD, 100) };
         assert!(fd >= 100);
         let _owned = unsafe { OwnedFd::from_raw_fd(fd) };

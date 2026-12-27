@@ -1,7 +1,7 @@
 //! The Files tab's previews and "Open in" (T3-118…T3-121, plans/ade-t3-evidence/file-previews.md): what a file is,
 //! its bytes in bounded slices, the editors on this computer and opening a file in one of them.
 //!
-//! Every command takes a session id and a path inside that session's folder; a path elsewhere is refused. The page
+//! Every command takes a session id and a path inside that session's folder; a path elsewhere is refused. The window
 //! picks an editor only by one of T3 Code's 22 ids: the program and its arguments are built here, passed without a
 //! shell, and "Open" with the default app refuses anything that would run instead of show.
 

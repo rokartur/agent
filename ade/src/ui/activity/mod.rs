@@ -565,8 +565,6 @@ impl Render for ActivityPage {
     }
 }
 
-/// How a session waits, by its id: what tells one alert from the next.
-
 #[cfg(test)]
 mod tests {
     use super::*;

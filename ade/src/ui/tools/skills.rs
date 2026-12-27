@@ -85,7 +85,7 @@ fn installed(tools: &Tools, view: &SkillsView, shown: &[&SkillRow], search: &Ent
         let list = div().id("skills").role(Role::List).aria_label("Skills").flex().flex_col().children(items);
         rows.push(ScrollArea::plain("list", ScrollbarAxis::Vertical).max_h(px(448.)).child(list).into_any_element());
     }
-    let field = div().w(px(224.)).child(Input::new(&search.read(cx).input.clone(), "Search skills"));
+    let field = div().w(px(224.)).child(Input::new(&search.read(cx).input.clone(), "Search skills").search());
     let rows = group(rows, cx);
     section("tools-skills", "Skills", cx).description(about(prose(words), cx)).action(field).child(rows).into_any_element()
 }
@@ -236,7 +236,7 @@ fn chosen(tools: &Tools, view: &SkillsView, profile: &ProfileRow, window: &mut W
         let title = text(div(), 500, 14., 20.).mb(px(4.)).child("Repos");
         parts.push(div().id("repos").role(Role::Group).aria_label("Repos").flex().flex_col().gap(px(6.)).child(title).children(boxes).into_any_element());
     }
-    parts.push(Input::new(&search.read(cx).input.clone(), "Search skills").labelled().into_any_element());
+    parts.push(Input::new(&search.read(cx).input.clone(), "Search skills").search().labelled().into_any_element());
     let shown: Vec<_> = view.skills.iter().filter(|skill| matches_skill(skill, &query)).collect();
     let none = shown.is_empty().then(|| text(div(), 400, 12., 16.).text_color(look(cx).text_secondary).child("No skill matches."));
     let boxes = shown.into_iter().map(|skill| {

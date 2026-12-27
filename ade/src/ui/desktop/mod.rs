@@ -177,6 +177,7 @@ impl Desktop {
                 })
                 .detach();
             }
+            "toggle-dev-tools" => toggle_inspector(window, cx),
             "custom-frontend" => frontend::pick(self.frontend.read(cx).saved().cloned(), window, cx),
             "reload" => self.reload(Action::ReloadNow, window, cx),
             "force-reload" => self.reload(Action::ForceReloadNow, window, cx),
@@ -222,9 +223,7 @@ impl Desktop {
             "desktop::CopyReference" => self.copy_reference(window, cx),
             "desktop::CustomFrontend" => frontend::pick(self.frontend.read(cx).saved().cloned(), window, cx),
             "desktop::RestoreFrontend" => frontend::restore(window, cx),
-            // The interface is no web page, so there is nothing to inspect. The keys a user gave the command stay in
-            // their file.
-            "desktop::ToggleDevTools" => gone("Agent has no developer tools", window, cx),
+            "desktop::ToggleDevTools" => toggle_inspector(window, cx),
             _ => return false,
         }
         true
@@ -289,8 +288,10 @@ impl Desktop {
     }
 }
 
-fn gone(title: &'static str, window: &mut Window, cx: &mut App) {
-    show(Toast::info(title).description("Its interface is no web page any more."), window, cx);
+/// The window's developer tools are gpui's inspector, which only debug builds have.
+fn toggle_inspector(_window: &mut Window, _cx: &mut App) {
+    #[cfg(debug_assertions)]
+    _window.toggle_inspector(_cx);
 }
 
 impl Render for Desktop {

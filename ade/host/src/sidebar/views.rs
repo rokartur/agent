@@ -1,4 +1,4 @@
-//! The sidebar's T3 Code views: the device's sidebar preferences and each session's sidebar state, which the page
+//! The sidebar's T3 Code views: the device's sidebar preferences and each session's sidebar state, which the window
 //! partitions into T3's sections and shelves (`ade/web/src/sidebar-model.ts`). A session keeps what T3 has per thread
 //! and ADE's record has no field for (snooze time, settle time, group, tags, auto-settle opt-out) in its `sidebar`
 //! extension, which `SessionMeta::extra` carries through every rewrite of the record. Preferences live under
@@ -52,7 +52,7 @@ pub struct SessionView {
     pub links: Vec<(String, u64)>,
     /// The machine an attached session runs on; None on this one.
     pub host: Option<String>,
-    /// Filled by the page from `sessions`, which reads the branch.
+    /// Filled by the window from `sessions`, which reads the branch.
     pub branch: Option<String>,
     pub preview: String,
     /// The whole unsent draft and its attachments, so a discarded draft can come back with Undo.

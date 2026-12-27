@@ -2,9 +2,8 @@
 //! development server, chosen by the user, saved once they trust it and loaded at each start.
 //!
 //! T3 Code loads it in the main window with its full bridge. Agent does not: `SECURITY.md` counts a web page that
-//! makes the agent act outside its permission mode as a vulnerability, so the frontend runs in a sandboxed frame of
-//! the bundled window, from a loopback address of its own. Tauri treats that address as remote and no capability names
-//! it, so the frame can call no command; it can only draw.
+//! makes the agent act outside its permission mode as a vulnerability, so the frontend runs in a web view over
+//! the window, from a loopback address of its own. That view gets no way to call the app; it can only draw.
 //!
 //! A development server proves which checkout it is, as in T3 Code: it signs a challenge and then every response
 //! (`ade/web/src/desktop-frontend-vite.ts`). T3 Code signs with ML-DSA-44; this app has `ring`, so Ed25519.

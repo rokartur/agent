@@ -568,7 +568,8 @@ impl Render for MoveForm {
                 let chosen = self.picked.as_ref() == Some(&path);
                 let folder = text(div(), 400, 12., 16.).min_w_0().truncate().text_color(muted).child(path.clone());
                 pick(index, format!("{name} {path}"), window, cx)
-                    .aria_selected(chosen)
+                    .role(Role::RadioButton)
+                    .aria_toggled(if chosen { Toggled::True } else { Toggled::False })
                     .when(chosen, |line| line.bg(on))
                     .child(div().flex_none().font_weight(gpui_kit::FontWeight::MEDIUM).child(name))
                     .child(folder)

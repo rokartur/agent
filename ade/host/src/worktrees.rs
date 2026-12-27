@@ -1,7 +1,7 @@
 //! The worktree commands: what a new session may choose and a dry run of it, the creation as a job whose steps, output,
 //! exit code and log reach every window and survive a reload, the approval of a repository's scripts, and the
 //! inventory, recovery and sweep of worktrees. The decisions are `ade_core::workspace`'s; this only carries them,
-//! checks what the page names (a folder, a script text, a job) against what Rust knows, and never takes a path from the
+//! checks what the window names (a folder, a script text, a job) against what Rust knows, and never takes a path from the
 //! page to delete.
 //!
 
@@ -86,7 +86,7 @@ pub struct LogChunk {
 #[derive(Debug, Serialize, specta::Type)]
 pub struct Removal {
     pub removed: bool,
-    /// What a removal would lose, when it did not remove: the page shows it and asks again with it confirmed.
+    /// What a removal would lose, when it did not remove: the window shows it and asks again with it confirmed.
     pub confirm: Vec<String>,
     /// The cleanup script's failure, when the removal went on without it.
     pub notice: Option<String>,
@@ -157,7 +157,7 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
     crate::shell::task::spawn_blocking(work).await.map_err(|error| format!("The worktree task stopped: {error}"))
 }
 
-/// `layers` with the branch prefix the page picked as the project's override.
+/// `layers` with the branch prefix the window picked as the project's override.
 fn with_prefix(mut layers: Layers, prefix: Option<&str>) -> Layers {
     let Some(prefix) = prefix else { return layers };
     if !layers.project.is_object() {
@@ -442,7 +442,7 @@ pub async fn worktree_approvals(app: AppHandle, project: String) -> Result<Vec<S
     blocking(move || workspace::job::approval_status(&context.root, &workspace::repo_of(&dir).unwrap_or(dir), &context.layers)).await?
 }
 
-/// Approves `script`, the exact text the page showed. Refused unless the repository runs that very text now.
+/// Approves `script`, the exact text the window showed. Refused unless the repository runs that very text now.
 pub async fn worktree_approve(app: AppHandle, project: String, script: String, kind: Option<String>) -> Result<(), String> {
     let dir = project_dir(&project)?;
     let context = context(&app, &project);
@@ -782,7 +782,7 @@ fn candidate(entry: &Entry, sessions: &[SessionMeta]) -> Candidate {
 }
 
 /// Runs the approved `runOnSettle` actions in session folder `cwd`, which must be a session's folder. Output goes to a
-/// log the result's failures name. The page stops the terminals of `Settled::stop`.
+/// log the result's failures name. The window stops the terminals of `Settled::stop`.
 pub async fn worktree_settle(app: AppHandle, project: String, cwd: String) -> Result<Settled, String> {
     let context = context(&app, &project);
     if !context.sessions.iter().any(|session| session.cwd == cwd && session.project() == project && session.remote_host().is_none() && session.section == Section::Settled && !session.archived) {

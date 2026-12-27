@@ -142,7 +142,7 @@ fn listen(
 ) {
     std::thread::spawn(move || {
         let (tx, rx) = mpsc::channel::<WorkerMsg>();
-        // What the page asks reaches the worker as one more message. A page that went away cancels.
+        // What the window asks reaches the worker as one more message. A window that went away cancels.
         let forward = tx.clone();
         std::thread::spawn(move || {
             loop {
