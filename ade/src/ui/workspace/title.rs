@@ -107,6 +107,7 @@ impl Workspace {
             .children(self.issue_bar(cx))
             .children(self.threads_overlay(window, cx))
             .children(self.swipe_view(window, cx))
+            .children(self.desktop.read(cx).over(cx))
             .child(self.desktop.clone())
             .child(self.quit.clone())
             .children(self.drag_view(cx))

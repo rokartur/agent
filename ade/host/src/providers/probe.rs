@@ -508,7 +508,7 @@ pub(super) fn npm_output(program: &Path, args: &[&str], root: &Path, limit: Dura
 
 fn run_in(program: &Path, args: &[&str], env: &[(String, String)], limit: Duration, profile_home: Option<&Path>, cwd: Option<&Path>) -> Result<Ran, String> {
     let name = program.file_name().unwrap_or(program.as_os_str()).to_string_lossy().into_owned();
-    // CEF's sockets stay out of the agent's process.
+    // The app's open files stay out of the agent's process.
     let mut command = attach::isolated(&program.to_string_lossy());
     command.args(args).envs(env.iter().map(|(key, value)| (key, value))).env("NO_COLOR", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if let Some(cwd) = cwd {

@@ -8,7 +8,7 @@
 mod cli_command;
 mod control;
 pub use control::{ControlCode, ControlReply, ControlRequest, auth_cli, link_cli, owner_tool, workflow_cli};
-mod frontend;
+pub mod frontend;
 mod hosts;
 mod http;
 mod links;
@@ -283,6 +283,11 @@ pub fn start(app: &AppHandle) {
     match control::Server::start(control::address(&desktop.env.root, &desktop.env.temp, user), user, desktop.broker.clone(), announce) {
         Ok(server) => *desktop.control.lock().unwrap() = Some(server),
         Err(error) => eprintln!("ade: {error}. `agent app` cannot reach this window until Agent starts again."),
+    }
+    // A saved development server is asked who it is before it is used, which may take seconds.
+    let frontend = desktop.frontend.clone();
+    if let Err(error) = std::thread::Builder::new().name("ade-frontend-start".into()).spawn(move || frontend.start()) {
+        eprintln!("ade: the saved frontend was not opened: {error}. The bundled frontend is in use.");
     }
 }
 
