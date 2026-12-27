@@ -355,11 +355,14 @@ pub fn scale(cx: &App) -> f32 {
     look.choice.interface_size / 16. * look.zoom
 }
 
+/// The window the change was asked in is being updated now, and would be left out.
 fn resize(cx: &mut App) {
-    let scale = scale(cx);
-    for window in cx.windows() {
-        let _ = window.update(cx, |_, window, cx| window.set_interface_scale(scale, cx));
-    }
+    cx.defer(|cx| {
+        let scale = scale(cx);
+        for window in cx.windows() {
+            let _ = window.update(cx, |_, window, cx| window.set_interface_scale(scale, cx));
+        }
+    });
 }
 
 /// `sheet`'s variables with `over` in place of theirs.
