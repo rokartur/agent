@@ -398,7 +398,7 @@ impl TriggerMenu {
         Shown { label: menu_label(kind), items: Rc::new(items), note }
     }
 
-    fn active(&self) -> Option<usize> {
+    pub(super) fn active(&self) -> Option<usize> {
         let items = &self.shown.items;
         items.get(self.picked).filter(|item| !item.disabled).map(|_| self.picked).or_else(|| items.iter().position(|item| !item.disabled))
     }
