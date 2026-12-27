@@ -58,6 +58,17 @@ pub struct Attachment {
     pub upload: Upload,
 }
 
+impl Source {
+    /// The file's bytes; a call for a background thread.
+    pub fn read(&self) -> std::io::Result<Arc<[u8]>> {
+        match self {
+            Source::Disk(path) => std::fs::read(path).map(Arc::from),
+            Source::Draft(path) => std::fs::read(path).map(Arc::from),
+            Source::Bytes(bytes) => Ok(bytes.clone()),
+        }
+    }
+}
+
 impl Attachment {
     pub fn path(&self) -> Option<&str> {
         match &self.upload {
