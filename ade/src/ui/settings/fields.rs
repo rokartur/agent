@@ -385,7 +385,7 @@ impl RenderOnce for TextRow {
             let input = cx.new(|cx| InputState::new(window, cx).default_value(stored.clone()));
             let typed = cx.subscribe_in(&input, window, |_, input, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => cx.notify(),
-                InputEvent::PressEnter { .. } => window.blur(),
+                InputEvent::PressEnter { .. } => window.blur(cx),
                 InputEvent::Blur => {
                     let _ = input;
                     let draft = cx.entity();

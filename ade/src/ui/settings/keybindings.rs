@@ -310,7 +310,7 @@ fn head(now: &Now, path: SharedString, window: &mut Window, cx: &mut App) -> Any
         .capture_action(move |_: &Escape, window, cx| {
             cx.stop_propagation();
             if typed.read(cx).value().is_empty() {
-                window.blur();
+                window.blur(cx);
             } else {
                 typed.update(cx, |input, cx| input.set_value("", window, cx));
             }

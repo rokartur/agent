@@ -421,7 +421,7 @@ impl Workspace {
         let chat = *tab == Tab::Chat;
         let Some(open) = self.tabs.get(&tab_key(tab)) else {
             if chat && self.chat().is_none() {
-                return ground.child(self.home(cx)).into_any_element();
+                return ground.child(self.home(window, cx)).into_any_element();
             }
             return ground.into_any_element();
         };

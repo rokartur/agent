@@ -30,6 +30,12 @@ pub(super) fn agent_defaults(area: &'static str, _locked: bool, _: &Place, _: &m
     wait(&format!("agent defaults of {area}"), cx)
 }
 
+/// The editor of what a thread's row in the sidebar shows and where (`sidebar-layout-editor.tsx`), under the
+/// appearance page.
+pub(super) fn thread_row_layout(_: &mut Window, cx: &mut App) -> AnyElement {
+    wait("thread row layout", cx)
+}
+
 pub(super) fn projects(title: SharedString, _: &Place, _: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     vec![embedded(title, wait("projects", cx))]
 }
