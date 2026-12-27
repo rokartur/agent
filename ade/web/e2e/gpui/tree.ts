@@ -35,6 +35,8 @@ const ARIA: Record<string, string> = {
   Unknown: "generic",
 };
 
+const FIELDS = new Set(["textbox", "combobox", "searchbox", "spinbutton"]);
+
 const plain = (text: string) => text.replace(/[\s\u200b]+/g, " ").trim();
 
 export type Match = string | RegExp;
@@ -131,12 +133,27 @@ export class Node {
     return this.raw.toggled ?? (this.raw.selected === undefined ? undefined : String(this.raw.selected));
   }
 
+  /** The box around a text field that says what the kit's own field has no way to: `.data("field", "")`. */
+  private get fieldBox(): Raw | undefined {
+    if (!FIELDS.has(this.role)) return undefined;
+    for (let node = this.parent; node; node = node.parent) if (node.raw.data?.field !== undefined) return node.raw;
+    return undefined;
+  }
+
+  get description() {
+    const box = this.fieldBox;
+    return this.raw.description ?? (box?.description || box?.data?.description);
+  }
+
   /** The attributes the page's elements had for what the accessibility node says. */
   attribute(name: string): string | null {
     const { raw } = this;
     const text = (value: unknown) => (value === undefined ? null : String(value));
     const given = raw.data?.[name.replace(/^data-/, "")];
     if (given !== undefined) return given;
+    if (this.index < 0) return this.shown.look?.attributes[name] ?? null;
+    const box = this.fieldBox?.data;
+    if (name.startsWith("aria-") && box && box[name] !== undefined) return box[name];
     switch (name) {
       case "id":
       case "data-testid":
@@ -147,7 +164,7 @@ export class Node {
       case "title":
         return text(raw.label);
       case "aria-description":
-        return text(raw.description);
+        return text(this.description);
       case "aria-expanded":
         return text(raw.expanded);
       case "aria-selected":
@@ -277,6 +294,7 @@ function compound(text: string): Simple {
         )
       )
         continue;
+      else if (tag === "summary") tests.push((node) => node.raw.data?.tag === tag);
       else {
         const roles = TAGS[tag];
         if (!roles) throw new Unsupported(`the app has no <${tag}> (${text})`);

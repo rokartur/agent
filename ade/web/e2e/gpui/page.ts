@@ -1,6 +1,10 @@
 // A window of the native app with the part of Playwright's Page and Locator the tests use.
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { App, Shown } from "./app";
 import { run } from "./dom";
+import { Picture } from "./picture";
 import {
   byRole,
   byText,
@@ -625,8 +629,31 @@ export class Page extends Queries {
     await this.input(`resize ${width} ${height}`);
   }
 
-  async emulateMedia({ colorScheme }: { colorScheme?: "light" | "dark" | null; reducedMotion?: unknown }) {
-    if (colorScheme) await this.input(`appearance ${colorScheme}`);
+  /** What the system asks for; what is left out stays as it was said last. */
+  async emulateMedia(media: {
+    colorScheme?: "light" | "dark" | null;
+    reducedMotion?: "reduce" | "no-preference" | null;
+    contrast?: "more" | "no-preference" | null;
+    forcedColors?: "active" | "none" | null;
+  }) {
+    if (media.forcedColors) throw new Unsupported("the app has no forced colors: they are a browser's");
+    await this.request("media", {
+      dark: media.colorScheme ? media.colorScheme === "dark" : undefined,
+      reducedMotion: media.reducedMotion ? media.reducedMotion === "reduce" : undefined,
+      contrast: media.contrast ? media.contrast === "more" : undefined,
+    });
+  }
+
+  /** The window as it is drawn now. */
+  async picture() {
+    const folder = mkdtempSync(join(tmpdir(), "ade-picture-"));
+    try {
+      const path = join(folder, "window.png");
+      await this.input(`screenshot ${line(path)}`);
+      return new Picture(readFileSync(path), (await this.tree()).shown.size[0]);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   }
 
   waitForTimeout(ms: number) {

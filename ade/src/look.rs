@@ -257,7 +257,31 @@ fn read_accent(cx: &mut App) {
 }
 
 pub fn system_dark(cx: &App) -> bool {
+    #[cfg(feature = "driver")]
+    if let Some(dark) = cx.try_global::<Emulated>().and_then(|system| system.dark) {
+        return dark;
+    }
     is_dark(cx.window_appearance())
+}
+
+/// What an end to end test says the system asks for, in place of what it does.
+#[cfg(feature = "driver")]
+#[derive(Clone, Copy, Default)]
+pub struct Emulated {
+    pub dark: Option<bool>,
+    pub more_contrast: Option<bool>,
+}
+
+#[cfg(feature = "driver")]
+impl Global for Emulated {}
+
+/// Every variable of the sheet as the windows are painted with it.
+#[cfg(feature = "driver")]
+pub fn painted(cx: &App) -> BTreeMap<String, String> {
+    let look = look(cx);
+    let (sheet, over) = if look.dark { (DARK, &look.choice.darks) } else { (LIGHT, &look.choice.light) };
+    let names = sheet.lines().filter_map(|line| Some(line.split_once(": ")?.0)).chain(over.keys().map(String::as_str));
+    names.filter_map(|name| Some((name.to_string(), variable(look.dark, over, &look.accent_text, name)?))).collect()
 }
 
 /// Whether a window has been painted: the settings are read before the first.
