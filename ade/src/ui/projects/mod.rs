@@ -1,6 +1,7 @@
 //! Projects: adding one, its settings and scripts, its worktrees and the Projects page (`add-project*.tsx`,
 //! `project-*.ts*`, `projects-page.tsx`, `worktrees*.ts*`, `workspace-picker.tsx`).
 
+mod raw;
 pub mod script_form;
 pub mod sources;
 pub mod worktrees;
