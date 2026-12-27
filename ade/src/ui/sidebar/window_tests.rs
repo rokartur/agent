@@ -8,6 +8,7 @@ use ade_host::shell::AppHandle;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, TestAppContext, VisualTestContext, point, size};
+use serde_json::json;
 
 use super::*;
 use crate::look::{self, Choice};
@@ -293,4 +294,141 @@ fn a_thread_in_the_folded_shelf_leaves_the_keyboard_on_the_next_row(cx: &mut Tes
     bar.lists(&["a", "c"], cx);
     cx.simulate_keystrokes("enter");
     bar.until(cx, "c opens", |bar, cx| bar.shown.read_with(cx, |shown, _| shown.session.as_deref() == Some("c")));
+}
+
+#[gpui_kit::test]
+fn shift_f10_opens_the_focused_rows_menu_and_a_typed_name_runs_its_entry(cx: &mut TestAppContext) {
+    let (bar, cx) = three(cx);
+    bar.lists(&["a", "b", "c"], cx);
+    bar.click("row:b", Modifiers::none(), cx);
+    cx.simulate_keystrokes("shift-f10");
+    bar.draw(cx);
+    cx.simulate_keystrokes("s e t enter");
+    bar.until(cx, "b settled", |bar, _| bar.settled("b"));
+    bar.lists(&["a", "c"], cx);
+}
+
+#[gpui_kit::test]
+fn left_folds_and_right_unfolds_the_threads_under_one(cx: &mut TestAppContext) {
+    let child = SessionMeta { parent: "root".into(), ..meta("child", 2) };
+    let (bar, cx) = open([meta("root", 3), child, meta("last", 1)], Value::Null, cx);
+    bar.lists(&["root", "child", "last"], cx);
+    bar.click("row:root", Modifiers::none(), cx);
+    // Asked twice it changes once, and the keyboard stays on the parent.
+    cx.simulate_keystrokes("left left");
+    bar.lists(&["root", "last"], cx);
+    cx.simulate_keystrokes("right right");
+    bar.lists(&["root", "child", "last"], cx);
+    cx.simulate_keystrokes("down enter");
+    bar.until(cx, "the child opens", |bar, cx| bar.shown.read_with(cx, |shown, _| shown.session.as_deref() == Some("child")));
+}
+
+#[gpui_kit::test]
+fn cards_stand_55_px_apart_and_the_shelves_at_the_bottom(cx: &mut TestAppContext) {
+    let settled = SessionMeta { section: Section::Settled, ..meta("s", 1) };
+    let (bar, cx) = open([meta("a", 4), meta("b", 3), meta("c", 2), settled], Value::Null, cx);
+    bar.lists(&["a", "b", "c"], cx);
+    let bounds = |key: &str, cx: &mut VisualTestContext| bar.sidebar.read_with(cx, |sidebar, _| sidebar.list.bounds(key));
+    let tops = ["row:a", "row:b", "row:c"].map(|key| bounds(key, cx).top());
+    assert_eq!([tops[1] - tops[0], tops[2] - tops[1]], [px(55.); 2]);
+    let (shelf, view) = (bounds("shelf:settled", cx), bar.sidebar.read_with(cx, |sidebar, _| sidebar.list.handle.bounds()));
+    assert_eq!(view.bottom() - shelf.bottom(), px(8.));
+    // Nothing moves once it is laid out.
+    bar.draw(cx);
+    assert_eq!(bounds("shelf:settled", cx), shelf);
+}
+
+#[gpui_kit::test]
+fn a_discarded_draft_waits_for_its_undo(cx: &mut TestAppContext) {
+    let draft = SessionMeta { title: String::new(), draft: "a draft to throw away".into(), ..meta("d", 2) };
+    let (bar, cx) = open([meta("a", 3), draft], Value::Null, cx);
+    bar.lists(&["d", "a"], cx);
+    bar.sidebar.update_in(cx, |sidebar, window, cx| sidebar.discard("d", window, cx));
+    bar.lists(&["a"], cx);
+    assert_eq!(bar.kept("d").draft, "a draft to throw away");
+    bar.until(cx, "the undo", |bar, cx| bar.sidebar.read_with(cx, |sidebar, _| sidebar.undo.is_some()));
+    bar.sidebar.update_in(cx, |sidebar, window, cx| sidebar.run(&"ade::UndoThreadChange".into(), window, cx));
+    bar.lists(&["d", "a"], cx);
+}
+
+#[gpui_kit::test]
+fn the_scope_narrows_the_list_to_a_project(cx: &mut TestAppContext) {
+    let other = SessionMeta { cwd: "/work/site".into(), project: "/work/site".into(), ..meta("b", 2) };
+    let (bar, cx) = open([meta("a", 3), other], json!({ "projectScope": ["/work/site"] }), cx);
+    bar.lists(&["b"], cx);
+    cx.update(|_, cx| prefs::set(prefs::key::PROJECT_SCOPE, json!([]), cx));
+    bar.lists(&["a", "b"], cx);
+}
+
+#[gpui_kit::test]
+fn a_folded_group_hides_its_threads_and_keeps_them_together(cx: &mut TestAppContext) {
+    let group = json!({ "id": "g", "name": "Launch", "icon": "🚀", "color": "blue", "collapsed": false, "later": 1 });
+    let (bar, cx) = open([meta("a", 3), meta("b", 2), meta("c", 1)], json!({ "threadGroupsEnabled": true, "threadGroups": [group] }), cx);
+    bar.lists(&["a", "b", "c"], cx);
+    for id in ["a", "c"] {
+        let patch = serde_json::from_value(json!({ "group": "g" })).unwrap();
+        ade_host::sidebar::views::sidebar_views_update(bar.app.clone(), bar.app.state(), vec![id.into()], patch, None, None, None).unwrap();
+    }
+    cx.update(|_, cx| crate::query::invalidate(data::VIEWS, cx));
+    bar.lists(&["a", "c", "b"], cx);
+    bar.sidebar.update_in(cx, |sidebar, _, cx| sidebar.toggle_group("g", cx));
+    bar.lists(&["b"], cx);
+    // What a later build keeps with the group stays.
+    bar.until(cx, "the group is stored folded", |bar, _| {
+        let kept = ade_host::sidebar::views::sidebar_views_state(bar.app.state()).prefs["threadGroups"][0].clone();
+        kept["collapsed"] == true && kept["later"] == 1
+    });
+}
+
+#[gpui_kit::test]
+fn a_custom_snooze_waits_until_tomorrow_unless_told_otherwise(cx: &mut TestAppContext) {
+    let (bar, cx) = three(cx);
+    bar.lists(&["a", "b", "c"], cx);
+    bar.sidebar.update_in(cx, |sidebar, window, cx| sidebar.ask_snooze(vec!["b".into()], window, cx));
+    bar.draw(cx);
+    assert!(cx.update(|window, cx| kit::dialog::any_open(window, cx)));
+    bar.press("snooze", cx);
+    bar.lists(&["a", "c"], cx);
+    assert!(!cx.update(|window, cx| kit::dialog::any_open(window, cx)));
+}
+
+/// The settings' rows in a window of their own, over the same store.
+fn rows(part: settings::Part, prefs: Value, cx: &mut TestAppContext) -> (Bar, &mut VisualTestContext) {
+    let (bar, _) = open([meta("a", 1)], prefs, cx);
+    let window = cx.open_window(size(px(800.), px(900.)), |window, cx| {
+        look::install(Choice { reduced_motion: true, ..Choice::default() }, window, cx);
+        let rows = cx.new(|cx| settings::Rows::new(part, cx));
+        Root::new(rows, window, cx)
+    });
+    let cx = Box::leak(Box::new(VisualTestContext::from_window(window.into(), cx)));
+    bar.until(cx, "the preferences", |_, cx| cx.update(|_, cx| data::views(cx).data(cx).is_some()));
+    bar.draw(cx);
+    (bar, cx)
+}
+
+fn stored(bar: &Bar, key: &str) -> Value {
+    ade_host::sidebar::views::sidebar_views_state(bar.app.state()).prefs[key].clone()
+}
+
+#[gpui_kit::test]
+fn the_settings_write_each_switch_and_show_a_rows_details_only_under_it(cx: &mut TestAppContext) {
+    let (bar, cx) = rows(settings::Part::Labs, Value::Null, cx);
+    bar.press("Thread groups", cx);
+    bar.until(cx, "groups are on", |bar, _| stored(bar, "threadGroupsEnabled") == true);
+    bar.press("Group color background", cx);
+    bar.until(cx, "the tint is on", |bar, _| stored(bar, "sidebarThreadGroupTint") == true);
+}
+
+#[gpui_kit::test]
+fn the_settings_keep_a_number_only_in_its_range(cx: &mut TestAppContext) {
+    let (bar, cx) = rows(settings::Part::Threads, Value::Null, cx);
+    // Three switches stand before the field.
+    cx.simulate_keystrokes("tab tab tab tab up");
+    bar.until(cx, "eight days", |bar, _| stored(bar, "sidebarAutoSettleAfterDays") == 8);
+    // 81 is a number of days and 812 is not.
+    cx.simulate_keystrokes("end");
+    cx.simulate_input("12");
+    bar.until(cx, "81 days", |bar, _| stored(bar, "sidebarAutoSettleAfterDays") == 81);
+    bar.press("add-option", cx);
+    bar.until(cx, "a sixth option", |bar, _| stored(bar, "snoozePresets").as_array().is_some_and(|presets| presets.len() == 6 && presets[5] == json!({ "kind": "after", "minutes": 30 })));
 }
