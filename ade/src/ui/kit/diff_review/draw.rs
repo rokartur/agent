@@ -924,7 +924,7 @@ impl DiffReview {
         // The field grows by whole lines, and on the web by its text up to 256 px, in which the twelfth line is cut.
         let full = state.read(cx).content_height_f64() > 220.;
         let send = Self::click(cx, |this, window, cx| this.send(window, cx));
-        let (this, microphone) = (cx.weak_entity(), self.slots.microphone.clone());
+        let (this, microphone, owner) = (cx.weak_entity(), self.slots.microphone.clone(), cx.entity_id());
         let popover = Popover::new("composer")
             .anchor(anchor)
             .open(true)
@@ -950,6 +950,7 @@ impl DiffReview {
                 div()
                     .id("inside")
                     .data("slot", "diff-review-composer")
+                    .data("owner", owner)
                     .flex()
                     .flex_col()
                     .gap(px(6.))
@@ -1077,6 +1078,7 @@ impl Render for DiffReview {
             .id("diff-review")
             .role(Role::Region)
             .aria_label("Review changes")
+            .data("owns", cx.entity_id())
             .track_focus(&self.focus)
             .relative()
             .flex()

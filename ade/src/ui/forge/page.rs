@@ -414,6 +414,8 @@ impl Items {
             return;
         }
         self.picked.clear();
+        // The row may give way to what it opens: the page's own keys go on working.
+        self.focus.focus(window, cx);
         self.show(Some(row.number), window, cx);
     }
 

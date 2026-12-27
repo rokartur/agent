@@ -382,7 +382,7 @@ impl Diff {
 impl Render for Diff {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Diff>) -> impl IntoElement {
         let name = if self.own { "review_diff" } else { "diff" };
-        div().id("diff-tab").data("testid", name).size_full().child(self.page(window, cx))
+        div().id("diff-tab").key_context("Diff").data("testid", name).size_full().child(self.page(window, cx))
     }
 }
 
