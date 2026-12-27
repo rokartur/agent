@@ -90,10 +90,13 @@ function systemPages(app: NativeApp): Pages {
   const targets = async () =>
     (await app.request<SystemPage[]>("pages")).map(({ label, url }) => ({ targetId: label, type: "page", url, title: "" }));
   const find = async (prefix: string) => (await targets()).find((target) => target.url.startsWith(prefix));
-  const send = async (prefix: string, method: string, params: Record<string, unknown>) => {
+  const reached = async (prefix: string) => {
     let target: Target | undefined;
     await expect.poll(async () => (target = await find(prefix))?.targetId ?? "").not.toBe("");
-    const call = app.request<Record<string, unknown>>("call", { page: target!.targetId, method, params });
+    return target!;
+  };
+  const send = async (prefix: string, method: string, params: Record<string, unknown>) => {
+    const call = app.request<Record<string, unknown>>("call", { page: (await reached(prefix)).targetId, method, params });
     const silence = new Promise<never>((_, reject) => {
       setTimeout(() => reject(new Error(`The page did not answer ${method}.`)), ANSWER_MS).unref();
     });
@@ -117,8 +120,12 @@ function systemPages(app: NativeApp): Pages {
     title: async (prefix: string) => ((await find(prefix)) ? ((await evaluate(prefix, "document.title")) as string) : undefined),
     evaluate,
     ...pointer(send),
-    thumb: unsupported("thumb buttons of its own"),
-    crash: unsupported("crash on ask"),
+    thumb: async (prefix: string, button: "back" | "forward", x = 20, y = 20) => {
+      await app.request("page_thumb", { page: (await reached(prefix)).targetId, forward: button === "forward", x, y });
+    },
+    crash: async (prefix: string) => {
+      await app.request("crash", { page: (await reached(prefix)).targetId });
+    },
     close: async () => {},
   };
 }
