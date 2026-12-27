@@ -450,10 +450,11 @@ export const SCENES: Record<string, Scene> = {
   projects: command("ade::ShowProjects"),
   projects_worktrees: command("ade::ShowProjects", {
     web: async (page) => {
+      await scrolls(9000).web(page);
       await page.getByText("Worktrees and script approvals").click();
       await page.waitForTimeout(1_000);
     },
-    gpui: ['click "label:Worktrees and script approvals"', "wait 1000"],
+    gpui: [...scrolls(9000).gpui, 'click "label:Worktrees and script approvals"', "wait 1000"],
   }),
   add_project: command("ade::AddProject"),
   add_project_folder: command("ade::AddProject", {
