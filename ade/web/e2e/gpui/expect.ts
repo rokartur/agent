@@ -76,7 +76,7 @@ const ELEMENT: Record<string, Matcher> = {
 function matcher(name: string, args: unknown[]): ((nodes: Node[]) => Check) | null {
   switch (name) {
     case "toHaveValue":
-      return single((node) => value(node.raw.value ?? "", args[0]));
+      return single((node) => value(node.value, args[0]));
     case "toBeChecked": {
       const { checked = true } = (args[0] as { checked?: boolean }) ?? {};
       return single((node) => ({ pass: (node.checked === "true") === checked, got: node.checked ?? "no state" }));

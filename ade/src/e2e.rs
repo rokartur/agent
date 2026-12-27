@@ -114,6 +114,11 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             }
             reply(Ok(json!(cx.read_from_clipboard().and_then(|item| item.text()))));
         }
+        // The next chooser of files answers with these.
+        Some("files") => reply(arg(&request, "paths").map(|paths| {
+            cx.set_global(host::Chosen(Some(paths)));
+            Value::Null
+        })),
         Some("storage") => {
             let key = request["key"].as_str().unwrap_or_default();
             match &request["value"] {
