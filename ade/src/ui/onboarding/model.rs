@@ -1,9 +1,7 @@
 //! The welcome page's rules (`onboarding-model.ts`): which agents lead the page, what Set up does next for one, the
-//! numbered steps of an open agent, which found projects start picked, where the page lands and what it reports, when
-//! the star prompt asks, and the rows of the New session menu. Nothing here reads or writes; the page gives it what it
-//! decides on.
+//! numbered steps of an open agent, which found projects start picked, where the page lands and what it reports, and the
+//! rows of the New session menu. Nothing here reads or writes; the page gives it what it decides on.
 
-use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use ade_host::onboarding::{AuthFlow, AuthInteraction, AuthPhase, CredentialField, ImportSelection, InstallPhase, InstallState, ProjectCandidate};
@@ -470,94 +468,6 @@ pub fn age_label(at: u64, now: u64) -> String {
         seconds @ 60..3_600 => format!("{}m", seconds / 60),
         seconds @ 3_600..86_400 => format!("{}h", seconds / 3_600),
         seconds => format!("{}d", seconds / 86_400),
-    }
-}
-
-/// The star prompt asks once more than this many prompts were sent.
-const PROMPTS_BEFORE_ASKING: u32 = 5;
-
-/// Where the star prompt keeps its count and a dismissal: separate keys, so a count never undoes a dismissal.
-const STAR_SENT_KEY: &str = "agent:github-star-prompt:sent";
-pub const STAR_DISMISSED_KEY: &str = "agent:github-star-prompt:dismissed";
-
-/// What the star prompt reads and does.
-pub trait StarPrompt {
-    fn stored(&self, key: &str) -> Option<String>;
-    fn store(&self, key: &str, value: String);
-    /// Whether Agent recorded a dismissal, which all windows share; None when it cannot say.
-    async fn dismissal(&self) -> Option<bool>;
-    /// Whether the GitHub CLI's account starred Agent already, which Agent then records as a dismissal; None when it
-    /// cannot tell.
-    async fn starred(&self) -> Option<bool>;
-    /// Ends once the focused window went a while without input.
-    async fn idle(&self);
-    /// Shows the prompt; false when no window can show it now.
-    fn show(&self) -> bool;
-}
-
-/// The star prompt's rules: counts sent prompts and, after more than five, asks once per launch when the user is idle.
-/// Never asks once the prompt was dismissed here, in another window or on an earlier run, once the GitHub CLI's account
-/// starred Agent, or when any of that cannot be read.
-#[derive(Default)]
-pub struct StarSession {
-    shown: Cell<bool>,
-    asking: Cell<bool>,
-    dismissed: Cell<bool>,
-}
-
-impl StarSession {
-    pub fn is_dismissed(&self, prompt: &impl StarPrompt) -> bool {
-        self.dismissed.get() || prompt.stored(STAR_DISMISSED_KEY).as_deref() == Some("true")
-    }
-
-    /// For the rest of this launch, whatever the storage says.
-    pub fn note_dismissal(&self) {
-        self.dismissed.set(true);
-    }
-
-    fn dismiss(&self, prompt: &impl StarPrompt) {
-        self.note_dismissal();
-        prompt.store(STAR_DISMISSED_KEY, "true".into());
-    }
-
-    /// Reads the latest answer each time: another window can dismiss meanwhile.
-    async fn may_ask(&self, prompt: &impl StarPrompt) -> bool {
-        if self.is_dismissed(prompt) {
-            return false;
-        }
-        let stored = prompt.dismissal().await;
-        if stored == Some(true) {
-            self.dismiss(prompt);
-        }
-        stored == Some(false)
-    }
-
-    pub async fn prompt_sent(&self, prompt: &impl StarPrompt) {
-        if self.shown.get() || self.asking.get() || self.is_dismissed(prompt) {
-            return;
-        }
-        let sent = prompt.stored(STAR_SENT_KEY).and_then(|sent| sent.parse::<u32>().ok()).unwrap_or(0).saturating_add(1);
-        prompt.store(STAR_SENT_KEY, sent.to_string());
-        if sent > PROMPTS_BEFORE_ASKING {
-            self.asking.set(true);
-            self.ask(prompt).await;
-            self.asking.set(false);
-        }
-    }
-
-    async fn ask(&self, prompt: &impl StarPrompt) {
-        if !self.may_ask(prompt).await {
-            return;
-        }
-        match prompt.starred().await {
-            None => return,
-            Some(true) => return self.dismiss(prompt),
-            Some(false) => {}
-        }
-        prompt.idle().await;
-        if self.may_ask(prompt).await && prompt.show() {
-            self.shown.set(true);
-        }
     }
 }
 
