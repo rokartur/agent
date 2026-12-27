@@ -1066,7 +1066,7 @@ impl Composer {
         } else if now && self.live(cx) {
             self.send(Enter::Now, window, cx);
         } else if (steer || now) && queued {
-            self.steer_queued(cx);
+            self.steer_queued(window, cx);
         } else {
             return false;
         }
@@ -1580,19 +1580,22 @@ fn anchor((menu, paths, drawer): &(Entity<TriggerMenu>, Entity<WorkspacePaths>, 
         if menu.anchor != bounds {
             menu.anchor = bounds;
             // Told once the frame is drawn: a view says nothing while it is.
-            cx.defer({ let this = cx.entity_id(); move |cx| cx.notify(this) });
+            let this = cx.entity_id();
+            cx.defer(move |cx| cx.notify(this));
         }
     });
     paths.update(cx, |paths, cx| {
         if paths.anchor != bounds {
             paths.anchor = bounds;
-            cx.defer({ let this = cx.entity_id(); move |cx| cx.notify(this) });
+            let this = cx.entity_id();
+            cx.defer(move |cx| cx.notify(this));
         }
     });
     drawer.update(cx, |drawer, cx| {
         if drawer.anchor != bounds {
             drawer.anchor = bounds;
-            cx.defer({ let this = cx.entity_id(); move |cx| cx.notify(this) });
+            let this = cx.entity_id();
+            cx.defer(move |cx| cx.notify(this));
         }
     });
 }
