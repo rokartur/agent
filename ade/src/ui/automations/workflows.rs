@@ -300,7 +300,7 @@ impl WorkflowsPage {
                 .role(Role::Tab)
                 .track_focus(&focus)
                 .accessibility_label(label.clone())
-                .selected(on)
+                .aria_selected(on)
                 .relative()
                 .mb(px(-1.))
                 .px(px(10.))

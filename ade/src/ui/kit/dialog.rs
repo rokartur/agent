@@ -104,7 +104,8 @@ impl Dialog {
         let layer = Layer::open(Kind::Dialog, &focus, returns, close, window, cx);
         host.update(cx, |host, cx| {
             let initial = Some(self.initial.clone());
-            host.stack.push(Shown { id, dialog: Rc::new(self), layer: Some(layer), focus, panel: cx.focus_handle(), scroll: ScrollHandle::new(), initial });
+            let name = self.name.clone();
+            host.stack.push(Shown { id, name, dialog: Rc::new(self), layer: Some(layer), focus, panel: cx.focus_handle(), scroll: ScrollHandle::new(), initial });
             cx.notify();
         });
         handle
@@ -142,6 +143,17 @@ impl Handle {
         }
     }
 
+    /// Its name for a screen reader, once its title says something else.
+    pub fn rename(&self, name: &'static str, cx: &mut App) {
+        let Some(host) = self.host.upgrade() else { return };
+        host.update(cx, |host, cx| {
+            if let Some(shown) = host.stack.iter_mut().find(|shown| shown.id == self.id) {
+                shown.name = Some(name.into());
+                cx.notify();
+            }
+        });
+    }
+
     pub fn is_open(&self, cx: &App) -> bool {
         self.host.upgrade().is_some_and(|host| host.read(cx).stack.iter().any(|shown| shown.id == self.id && shown.layer.is_some()))
     }
@@ -157,6 +169,7 @@ impl Handle {
 
 struct Shown {
     id: usize,
+    name: Option<SharedString>,
     dialog: Rc<Dialog>,
     /// Gone once it closes; it stays in the stack until it has faded.
     layer: Option<Rc<Layer>>,
@@ -259,7 +272,7 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
         },
     );
     let mut layer = base::Dialog::new(cx).stacked_layer(shown.id, index, top).focus_handle(shown.focus.clone()).close_on_escape(false).close_on_backdrop_press(false);
-    if let Some(name) = shown.dialog.name.clone() {
+    if let Some(name) = shown.name.clone() {
         layer = layer.accessibility_label(name);
     }
     layer

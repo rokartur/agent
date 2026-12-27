@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, LineLayout, Pixels, ShapedLine, SharedString, Style, TextStyle, WhiteSpace, Window, point,
-    px, size,
+    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectedPart, InspectorElementId, LayoutId, LineLayout, Pixels, ShapedLine, SharedString, Style, TextStyle, WhiteSpace,
+    Window, point, px, size,
 };
 
 pub struct Label {
@@ -162,7 +162,12 @@ impl Element for Label {
         (layout, style)
     }
 
-    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut TextStyle, _: &mut Window, _: &mut App) {}
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut TextStyle, window: &mut Window, _: &mut App) {
+        // Shaped lines draw past the engine's own text, so an end to end test would not read it.
+        if window.is_inspected() {
+            window.inspects_part(InspectedPart { text: Some(self.text.to_string()), bounds, ..Default::default() }, |_| {});
+        }
+    }
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, style: &mut TextStyle, _: &mut (), window: &mut Window, cx: &mut App) {
         // The color may have moved since the layout, with a hover or on its way to a new one.
