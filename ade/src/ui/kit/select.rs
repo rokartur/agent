@@ -325,7 +325,7 @@ fn arrow(cx: &App) -> impl IntoElement + use<> {
             window.paint_path(path, color);
         }
     };
-    canvas(|_, _, _| (), draw).absolute().right(px(1.5)).top_0().bottom_0().w(px(7.))
+    canvas(|_, _, _| (), draw).absolute().right(px(1.5)).top_0().bottom_0().w(px(8.))
 }
 
 impl RenderOnce for Select {
