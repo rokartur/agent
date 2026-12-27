@@ -44,8 +44,7 @@ use crate::ui::kit::input::Input;
 use crate::ui::kit::menu::{Align, Menu};
 use crate::ui::nav::{self, Shown};
 use crate::ui::tabs::{Ask, Status, TabContent};
-use crate::ui::terminal::find::{Find, FindBar};
-use crate::ui::terminal::tool;
+use crate::ui::terminal::find::{Find, FindBar, tool};
 use crate::{host, pages};
 
 const NOTICE: Duration = Duration::from_secs(4);
@@ -753,7 +752,7 @@ impl Browser {
                     self.annotate(Some(capture::Picked { element, note, name }), window, cx);
                 } else {
                     let done = capture::attached_element(&element.tag);
-                    self.attach(vec![Attachment::markdown(name, note)], done, window, cx);
+                    self.attach(vec![Attachment::markdown(name, &note)], done, window, cx);
                 }
             }
             _ => {}
@@ -1307,7 +1306,7 @@ impl Browser {
             let watched = query::watch(&held, cx);
             self.recent = Some((held, watched));
         }
-        if self.servers.as_ref().is_none_or(|servers| servers.read(cx).session != session) {
+        if self.servers.as_ref().is_none_or(|servers| Some(&servers.read(cx).session) != session.as_ref()) {
             self.servers = session.map(|session| {
                 let servers = cx.new(|cx| Servers::new(session, window, cx));
                 cx.observe(&servers, |_, _, cx| cx.notify()).detach();

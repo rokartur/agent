@@ -18,11 +18,10 @@ use gtk::prelude::*;
 use javascriptcore::ValueExt as _;
 use serde_json::{Value, json};
 use webkit2gtk::{
-    BackForwardListExt as _, CookieManagerExt as _, DownloadExt as _, FileChooserRequestExt as _, JavascriptError, LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt as _,
-    NetworkError, PermissionRequestExt as _, PolicyDecisionExt as _, PolicyDecisionType, PolicyError, ResponsePolicyDecision, ResponsePolicyDecisionExt as _, ScriptDialog, ScriptDialogType,
-    SettingsExt as _, SnapshotOptions, SnapshotRegion, URIRequestExt as _, URIResponseExt as _, UserContentInjectedFrames, UserContentManager, UserContentManagerExt as _, UserScript,
-    UserScriptInjectionTime, WebContextExt as _, WebInspectorExt as _, WebResourceExt as _, WebView, WebViewExt as _, WebsiteDataManagerExt as _, WebsiteDataManagerExtManual as _,
-    WebsiteDataTypes,
+    BackForwardListExt as _, CookieManagerExt as _, DownloadExt as _, FileChooserRequestExt as _, JavascriptError, LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt as _, NetworkError,
+    PermissionRequestExt as _, PolicyDecisionExt as _, PolicyDecisionType, PolicyError, ResponsePolicyDecision, ResponsePolicyDecisionExt as _, ScriptDialog, ScriptDialogType, SettingsExt as _,
+    SnapshotOptions, SnapshotRegion, URIRequestExt as _, URIResponseExt as _, UserContentInjectedFrames, UserContentManager, UserContentManagerExt as _, UserScript, UserScriptInjectionTime,
+    WebContextExt as _, WebInspectorExt as _, WebResourceExt as _, WebView, WebViewExt as _, WebsiteDataManagerExt as _, WebsiteDataManagerExtManual as _, WebsiteDataTypes,
 };
 use wry::{WebContext, WebViewBuilder, WebViewExtUnix as _};
 
@@ -479,7 +478,11 @@ impl Native for Linux {
                 engine.told(&of, name, &said.to_str());
             }
         });
-        if world.is_empty() { scripts.register_script_message_handler(name) } else { scripts.register_script_message_handler_in_world(name, world) };
+        if world.is_empty() {
+            scripts.register_script_message_handler(name)
+        } else {
+            scripts.register_script_message_handler_in_world(name, world)
+        };
     }
 
     fn history(&self) -> (usize, usize) {

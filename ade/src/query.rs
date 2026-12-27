@@ -11,7 +11,7 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use ade_host::shell::{AppHandle, Event, task};
-use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription};
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription, Window};
 
 /// How many answers nobody shows any more stay for whoever comes back to them.
 const KEPT: usize = 128;

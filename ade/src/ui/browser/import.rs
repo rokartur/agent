@@ -558,7 +558,7 @@ mod tests {
 
     #[test]
     fn what_stands_in_the_way_of_an_import_goes_back_to_its_step() {
-        let mut after = |reason| settle(&mut Preferences::default(), &chrome(), NEW_PROFILE, "profile-a", Outcome::Blocked { reason });
+        let after = |reason| settle(&mut Preferences::default(), &chrome(), NEW_PROFILE, "profile-a", Outcome::Blocked { reason });
         assert_eq!(after(Blocked::BrowserRunning), (Step::Quit, false));
         assert_eq!(after(Blocked::NeedsFullDiskAccess), (Step::FullDiskAccess { checked: true }, false));
         assert_eq!(after(Blocked::NeedsKeychainApproval), (Step::Blocked(Failure::Host(Blocked::NeedsKeychainApproval)), false));

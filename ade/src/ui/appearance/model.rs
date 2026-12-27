@@ -148,6 +148,10 @@ const GENERIC: [&str; 12] =
     ["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "emoji", "math"];
 const KEYWORDS: [&str; 6] = ["inherit", "initial", "unset", "revert", "revert-layer", "default"];
 
+pub fn is_generic(name: &str) -> bool {
+    GENERIC.contains(&name.to_ascii_lowercase().as_str())
+}
+
 fn is_family(name: &str) -> bool {
     let mut letters = name.chars();
     letters.next().is_some_and(char::is_alphanumeric) && name.chars().count() <= 64 && letters.all(|letter| letter.is_alphanumeric() || " _.+-".contains(letter))

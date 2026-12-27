@@ -3,18 +3,25 @@
 //!
 //! `install` before the first window, so its first frame is already the user's; `follow` once the host runs. A view
 //! reads what is no part of `look` with `appearance(cx)`: the width of a page an agent wrote, whether the composer
-//! keeps its branch and worktree controls in a started thread, the mark of a thread's machine, a theme's syntax colors
-//! and which parts of the terminal's look were chosen here.
+//! keeps its branch and worktree controls in a started thread, the mark of a thread's machine and which parts of the
+//! terminal's look were chosen here.
 
 pub mod backdrop;
+mod cards;
+mod controls;
+mod dialogs;
+mod editor;
 mod legible;
 mod model;
+mod open_vsx;
 mod page;
+#[cfg(test)]
+mod page_tests;
 pub mod scenes;
 mod store;
 mod themes;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -27,7 +34,7 @@ pub use self::page::settings_page;
 use self::store::{Outcome, Store};
 use self::themes::{Mode, Theme};
 use crate::look::{self, Choice, color, look};
-use crate::ui::workspace::Page;
+use crate::ui::nav::{Go, Page, go};
 use crate::{a11y, host, storage};
 
 actions!(appearance, [CycleScheme, ChooseTheme]);
@@ -37,9 +44,17 @@ pub struct Appearance {
     /// The settings as shown: the saved ones under a preview.
     pub shown: Settings,
     pub effective: Effective,
+    /// Colors of the theme in use were changed so that its text can be read.
+    corrected: bool,
 }
 
 impl Global for Appearance {}
+
+/// The families this device has, in lower case. None were asked for yet.
+#[derive(Default)]
+struct Fonts(Option<BTreeSet<String>>);
+
+impl Global for Fonts {}
 
 pub fn appearance(cx: &App) -> &Appearance {
     cx.global::<Appearance>()
@@ -49,13 +64,6 @@ impl Appearance {
     /// Which of the terminal's font, size and colors the user chose here, over those of their Ghostty config.
     pub fn terminal_choices(&self) -> TerminalChoices {
         model::terminal_choices(&self.shown, &self.effective)
-    }
-
-    /// The syntax color of the theme in use for `class` (`keyword`, `string`, …), where it brings one.
-    pub fn syntax(&self, class: &str, cx: &App) -> Option<gpui_kit::Hsla> {
-        let theme = self.store.find(&self.effective.theme)?;
-        let text = theme.syntax(self.effective.mode)?.get(class)?.replace("ACCENT", &look::accent_text(cx));
-        color::parse(&text, &|_| None).map(color::hsla)
     }
 
     /// The name of the theme in use.
@@ -70,7 +78,11 @@ pub fn install(cx: &mut App) {
     let env = env(cx);
     let shown = store.shown();
     let effective = model::resolve(&shown, env);
-    cx.set_global(Appearance { store, shown, effective });
+    cx.set_global(Appearance { store, shown, effective, corrected: false });
+    let families = cx.text_system().all_font_names();
+    cx.set_global(Fonts(Some(families.into_iter().map(|name| name.to_lowercase()).collect())));
+    let corrected = corrected(cx);
+    cx.global_mut::<Appearance>().corrected = corrected;
     let keys = if cfg!(target_os = "macos") { ["cmd-alt-shift-a", "cmd-alt-a"] } else { ["ctrl-alt-shift-a", "ctrl-alt-a"] };
     // Without a context: both work from any field.
     cx.bind_keys([KeyBinding::new(keys[0], CycleScheme, None), KeyBinding::new(keys[1], ChooseTheme, None)]);
@@ -88,9 +100,34 @@ pub fn install(cx: &mut App) {
     cx.on_action(|_: &ChooseTheme, cx| {
         let Some(window) = cx.active_window() else { return };
         cx.defer(move |cx| {
-            let _ = window.update(cx, |_, window, cx| crate::ui::workspace::open(Page::Settings(Some(crate::ui::settings::APPEARANCE.into())), window, cx));
+            let _ = window.update(cx, |_, window, cx| go(Go::Page(Page::Settings(Some("Appearance".into()))), window, cx));
         });
     });
+}
+
+/// Whether this device has `family`. Where the system lists none, as in a test, each is taken to be there.
+fn has_font(family: &str, cx: &App) -> bool {
+    let known = cx.try_global::<Fonts>().and_then(|fonts| fonts.0.as_ref()).filter(|fonts| !fonts.is_empty());
+    model::is_generic(family) || known.is_none_or(|fonts| fonts.contains(&family.to_lowercase()))
+}
+
+/// The families of a list that can be drawn with. The engine passes over none that is missing, and has no name for a
+/// generic one: that is the system's font of its kind, or the one the app ships with.
+fn drawn(list: &str, cx: &App) -> Vec<String> {
+    let system = |name: String| match name.as_str() {
+        "serif" | "ui-serif" => Some(if cfg!(target_os = "macos") { "Times" } else if cfg!(windows) { "Times New Roman" } else { "DejaVu Serif" }.to_string()),
+        "monospace" | "ui-monospace" => Some(if cfg!(target_os = "macos") { "Menlo" } else if cfg!(windows) { "Consolas" } else { "DejaVu Sans Mono" }.to_string()),
+        name if model::is_generic(name) => None,
+        _ => has_font(&name, cx).then_some(name),
+    };
+    model::families(list).into_iter().filter_map(system).collect()
+}
+
+/// Whether the theme in use has text that could not be read on its own colors.
+fn corrected(cx: &App) -> bool {
+    let Appearance { store, effective, .. } = appearance(cx);
+    let accent = look::accent_text(cx);
+    store.find(&effective.theme).is_some_and(|theme| !corrections(theme, effective.mode, &accent).is_empty())
 }
 
 fn env(cx: &App) -> Env {
@@ -99,9 +136,10 @@ fn env(cx: &App) -> Env {
 
 /// What the windows are painted with. Its colors stand on the system's accent, which `refresh` hears of later.
 pub fn choice(cx: &App) -> Choice {
-    let Appearance { store, shown, effective } = appearance(cx);
+    let Appearance { store, shown, effective, .. } = appearance(cx);
     let accent = look::accent_text(cx);
-    let own = |list: &str| if shown.separate_fonts { model::families(list) } else { Vec::new() };
+    let code = |mode| store.visible(shown.theme(mode)).and_then(|theme| theme.syntax(mode).cloned()).unwrap_or_default();
+    let own = |list: &str| if shown.separate_fonts { drawn(list, cx) } else { Vec::new() };
     Choice {
         dark: match shown.scheme {
             Scheme::System => None,
@@ -110,8 +148,10 @@ pub fn choice(cx: &App) -> Choice {
         },
         light: written_over(store, shown, Mode::Light, effective.contrast, &accent),
         darks: written_over(store, shown, Mode::Dark, effective.contrast, &accent),
-        sans: model::families(&shown.font_family_sans),
-        mono: model::families(&shown.font_family_code),
+        code_light: code(Mode::Light),
+        code_dark: code(Mode::Dark),
+        sans: drawn(&shown.font_family_sans, cx),
+        mono: drawn(&shown.font_family_code, cx),
         composer: own(&shown.font_family_composer),
         terminal: own(&shown.font_family_terminal),
         interface_size: shown.font_size_interface.into(),
@@ -144,17 +184,28 @@ fn written_over(store: &Store, shown: &Settings, mode: Mode, contrast: u16, acce
 /// The variables `theme` sets for `mode`. A palette that is not the app's own is measured, and what would leave text
 /// that cannot be read on what it is written on is changed until it can: no palette blanks an approval.
 fn colors_of(theme: &Theme, mode: Mode, accent: &str) -> BTreeMap<String, String> {
+    let mut over = palette_of(theme, mode, accent);
+    over.extend(corrections(theme, mode, accent));
+    over
+}
+
+fn palette_of(theme: &Theme, mode: Mode, accent: &str) -> BTreeMap<String, String> {
     let empty = themes::Palette::new();
     let palette = theme.palette(mode).unwrap_or(&empty);
-    let mut over: BTreeMap<String, String> = themes::TOKENS
+    themes::TOKENS
         .iter()
         .filter_map(|(token, variable, _)| Some((variable.to_string(), palette.get(*token)?.clone())))
         // One that no engine reads is as if it were not there.
         .filter(|(_, value)| color::parse(&value.replace("ACCENT", accent), &|_| None).is_some())
-        .collect();
+        .collect()
+}
+
+/// What is written over the palette of a theme that is not the app's own.
+fn corrections(theme: &Theme, mode: Mode, accent: &str) -> BTreeMap<String, String> {
     if theme.builtin {
-        return over;
+        return BTreeMap::new();
     }
+    let over = palette_of(theme, mode, accent);
     // A theme names its accent with a color of its own: `ACCENT` is the system's.
     let own_accent = over.get("--accent").is_some_and(|color| !color.contains("ACCENT"));
     let read = |name: &str| {
@@ -163,9 +214,7 @@ fn colors_of(theme: &Theme, mode: Mode, accent: &str) -> BTreeMap<String, String
         // As a screen shows it: eight bits a channel.
         Some(color.map(|channel| (f64::from(channel) * 255.).round() / 255.))
     };
-    let fixed = legible::overrides(read, own_accent);
-    over.extend(fixed);
-    over
+    legible::overrides(read, own_accent)
 }
 
 /// Paints every window as the store and the system are now.
@@ -174,6 +223,8 @@ pub fn refresh(cx: &mut App) {
     let appearance = cx.global_mut::<Appearance>();
     appearance.shown = appearance.store.shown();
     appearance.effective = model::resolve(&appearance.shown, env);
+    let corrected = corrected(cx);
+    cx.global_mut::<Appearance>().corrected = corrected;
     if look::is_installed(cx) {
         let choice = choice(cx);
         if look(cx).choice != choice {

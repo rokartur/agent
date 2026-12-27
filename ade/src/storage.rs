@@ -72,6 +72,11 @@ fn write(file: &Path, values: &BTreeMap<String, String>) {
     }
 }
 
+/// The value kept in `root` as the app starts, for what has to be known before anything of gpui runs.
+pub fn peek(root: &Path, key: &str) -> Option<String> {
+    ade_core::store::read_json::<BTreeMap<String, String>>(&root.join(FILE)).ok()??.remove(key)
+}
+
 pub fn storage(cx: &App) -> Entity<Storage> {
     cx.global::<Shared>().0.clone()
 }

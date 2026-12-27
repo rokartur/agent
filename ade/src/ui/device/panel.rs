@@ -453,7 +453,7 @@ impl Device {
             if floating {
                 super::float(&thread, false, cx);
             } else {
-                go(Go::CloseTab(crate::ui::dock::layout::Tab::Device { name: None }), window, cx);
+                go(Go::CloseTab(ade_core::layout::Tab::Device { name: None }), window, cx);
             }
         })
     }

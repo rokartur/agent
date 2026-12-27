@@ -11,7 +11,7 @@ use crate::look::{look, radius, text};
 use crate::ui::dock::layout::{agent_tab, tab_key};
 use crate::ui::nav::{self, Go, Shown, go};
 use crate::ui::tabs::TabContent as _;
-use crate::ui::terminal::tool;
+use crate::ui::terminal::find::tool;
 
 pub struct Floating {
     agent: Option<String>,

@@ -300,7 +300,7 @@ mod tests {
 
     #[test]
     fn characters_type_named_keys_press_and_shortcuts_and_shift_tab_stay_with_the_app() {
-        let key = |stroke: &str, text: Option<&str>| key_input(&Keystroke { key_char: text.map(Into::into), ..Keystroke::parse(stroke).unwrap() });
+        let key = |stroke: &str, text: Option<&'static str>| key_input(&Keystroke { key_char: text.map(Into::into), ..Keystroke::parse(stroke).unwrap() });
         for (stroke, text) in [("a", "a"), ("alt-l", "ł"), ("space", " ")] {
             assert_eq!(key(stroke, Some(text)), Some(Typed::Text(text.into())));
         }

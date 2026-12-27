@@ -395,7 +395,7 @@ fn string_end(text: &[u8], from: usize) -> usize {
 }
 
 /// JSON with comments and trailing commas, as VS Code themes are written.
-fn parse_jsonc(text: &str) -> Result<Value, serde_json::Error> {
+pub(super) fn parse_jsonc(text: &str) -> Result<Value, serde_json::Error> {
     let text = text.trim_start_matches('\u{feff}').as_bytes();
     let mut plain = Vec::with_capacity(text.len());
     let mut at = 0;

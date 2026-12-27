@@ -63,6 +63,11 @@ impl Navigation {
 }
 
 impl SettingsPage {
+    #[cfg(test)]
+    pub(super) fn nav_query(&self, cx: &App) -> String {
+        self.nav.query.read(cx).value().to_string()
+    }
+
     fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.nav.query.update(cx, |query, cx| query.set_value("", window, cx));
         self.nav.active = 0;

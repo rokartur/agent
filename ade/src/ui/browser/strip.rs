@@ -170,7 +170,7 @@ mod tests {
     fn only_who_has_the_tab_answers_its_dialog(cx: &mut TestAppContext) {
         let (window, strip, said) = open(cx);
         cx.update_window(window, |_, window, cx| {
-            let mut show = |human, kind, window: &mut Window, cx: &mut App| {
+            let show = |human, kind, window: &mut Window, cx: &mut App| {
                 strip.update(cx, |strip, cx| strip.follow(agent(human, Some(kind)), window, cx));
                 window.render_frame(cx);
                 (window.try_find("dismiss").is_some(), window.try_find("accept").is_some())

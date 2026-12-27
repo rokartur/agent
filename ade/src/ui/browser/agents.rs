@@ -125,7 +125,7 @@ struct Watcher {
     /// The panes are there to hold tabs.
     loaded: bool,
     heard: u64,
-    sessions: Held<Vec<ade_host::ipc::SessionInfo>>,
+    sessions: Held<Vec<ade_host::window::SessionInfo>>,
     /// The sessions this window has listed: one that left the list was archived or deleted, any other is new.
     known: HashSet<String>,
     _changes: Vec<Subscription>,
