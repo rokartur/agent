@@ -255,6 +255,8 @@ test("CFG-01 keyboard navigation covers every settings section, generated fields
 
 test("CFG-02 search reveals an advanced row, highlights it and clears before closing", async ({ launch }) => {
   const { app, page, settings, open } = await settingsWorkspace(launch);
+  // The app starts without motion here; the page had it, and only then does the row light up.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await open();
   await settings.locator('[data-settings-section="/settings/threads"]').click();
   const advanced = settings.getByRole("button", { name: "Advanced", exact: true });

@@ -137,7 +137,7 @@ fn lifecycle(view: &HooksView, cx: &App) -> AnyElement {
                 .gap(px(2.))
                 .child(div().flex().flex_wrap().items_center().gap(px(8.)).child(format!("{} · {matcher}", hook.event)).children(skipped))
                 .child(code(hook.command.clone(), cx))
-                .child(div().text_color(secondary).child(hook.path.clone()))
+                .child(div().text_color(secondary).child(prose(hook.path.clone())))
         });
         text(div(), 400, 12., 16.).id("lifecycle list").role(Role::List).aria_label(title.clone()).flex().flex_col().gap(px(8.)).pt(px(12.)).children(items).into_any_element()
     };
