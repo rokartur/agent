@@ -1,4 +1,4 @@
-//! Extended Git & Review Tauri commands: `/changes` vs `/git` snapshots, multi-repo/worktree discovery,
+//! Extended Git & Review commands: `/changes` vs `/git` snapshots, multi-repo/worktree discovery,
 //! file and hunk staging/unstaging/discarding, and safe commit confirmation with structured error recovery.
 
 use std::path::{Path, PathBuf};

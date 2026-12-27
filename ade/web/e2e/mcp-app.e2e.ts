@@ -6,6 +6,7 @@
 import { request } from "node:http";
 import { expect, seedIndex, seedSession, test } from "./app";
 import { browserHome, removeHome } from "./browser-helpers";
+import { pageCalled } from "./reading";
 
 const records = (events: unknown[]) => events.map((event, seq) => ({ seq, at: 1_000 * seq, event }));
 
@@ -150,8 +151,13 @@ test("an MCP App runs sandboxed on 127.0.0.1 with its call's data, and asks befo
       // MCP-01: a frame of its own origin and sandbox, from the preview server.
       const frame = app.page.locator('iframe[title="demo app"]');
       await expect(frame).toBeVisible({ timeout: 15_000 });
-      await expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-forms");
-      const src = (await frame.getAttribute("src"))!;
+      const demo = pageCalled(app.page, "demo app");
+      // MCP-02: the bridge hands over the call's input and result once the app initialized.
+      await demo.says("#state", "ready desktop", { timeout: 15_000 });
+      await demo.says("#input", '{"query":"weather"}');
+      await demo.says("#result", "Sunny");
+      expect(await demo.attribute("sandbox")).toBe("allow-scripts allow-forms");
+      const src = (await demo.attribute("src"))!;
       expect(src).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\?ade-color-scheme=(light|dark)$/);
       const served = await frameRequest(src);
       expect(served.status).toBe(200);
@@ -159,15 +165,9 @@ test("an MCP App runs sandboxed on 127.0.0.1 with its call's data, and asks befo
       expect(served.policy).toContain("connect-src 'none'");
       expect(served.policy).toMatch(/frame-ancestors http:\/\/[^;]+$/);
 
-      // MCP-02: the bridge hands over the call's input and result once the app initialized.
-      const inside = app.page.frameLocator('iframe[title="demo app"]');
-      await expect(inside.locator("#state")).toHaveText("ready desktop");
-      await expect(inside.locator("#input")).toHaveText('{"query":"weather"}');
-      await expect(inside.locator("#result")).toHaveText("Sunny");
-
       // MCP-03: no IPC, no window above it, no network it did not declare, no tools, no link without a click.
-      await expect(inside.locator("#probes")).not.toBeEmpty();
-      const probes = JSON.parse((await inside.locator("#probes").textContent())!) as Record<string, string>;
+      await demo.says("#probes", /./);
+      const probes = JSON.parse((await demo.text("#probes"))!) as Record<string, string>;
       expect(probes.tauri).not.toBe("allowed");
       expect(probes.origin).toBe("null");
       expect(probes.storage).toBe("blocked");
@@ -177,37 +177,37 @@ test("an MCP App runs sandboxed on 127.0.0.1 with its call's data, and asks befo
       expect(probes.link).toBe("Links open only from a click in the app.");
 
       // MCP-04: a message waits for the user, who may decline it or take it.
-      await inside.locator("#link").click();
+      await demo.click("#link");
       const confirmation = app.page.getByRole("dialog", { name: "Open this link from demo?" });
       await expect(confirmation).toContainText("https://example.com/demo");
       await confirmation.getByRole("button", { name: "Don't open" }).click();
-      await expect(inside.locator("#state")).toHaveText("link: Declined by the user.");
+      await demo.says("#state", "link: Declined by the user.");
 
-      await inside.locator("#send").click();
+      await demo.click("#send");
       const question = app.page.getByRole("dialog", { name: "Send this message from demo?" });
       await expect(question).toContainText("Hello from the app");
       await question.getByRole("button", { name: "Don't send" }).click();
-      await expect(inside.locator("#state")).toHaveText("declined: Declined by the user.");
-      await inside.locator("#send").click();
+      await demo.says("#state", "declined: Declined by the user.");
+      await demo.click("#send");
       await app.page
         .getByRole("dialog", { name: "Send this message from demo?" })
         .getByRole("button", { name: /^(Send|Attach to the message)$/ })
         .click();
-      await expect(inside.locator("#state")).toHaveText("sent");
+      await demo.says("#state", "sent");
 
       // MCP-05: full screen follows the user's click in the app, and the user ends it.
       const full = app.page.getByRole("dialog", { name: "demo · show" });
       // The question has just closed and the thread moves: a click sent before the frame repaints can miss the button.
       await expect(async () => {
-        await inside.locator("#full").click();
+        await demo.click("#full");
         await expect(full).toBeVisible({ timeout: 1000 });
       }).toPass({ timeout: 10_000 });
-      await expect(inside.locator("#state")).toHaveText("mode fullscreen");
+      await demo.says("#state", "mode fullscreen");
       await app.page.keyboard.press("Escape");
       await expect(full).toHaveCount(0);
       // The same again: it has just shrunk back into the thread.
       await expect(async () => {
-        await inside.locator("#full").click();
+        await demo.click("#full");
         await expect(full).toBeVisible({ timeout: 1000 });
       }).toPass({ timeout: 10_000 });
       await full.getByRole("button", { name: "Exit full screen" }).click();

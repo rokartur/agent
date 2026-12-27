@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Font, FontWeight, Pixels, SharedString, TextRun, Window, div, px};
+use gpui_kit::{AnyElement, App, Font, FontWeight, Pixels, Role, SharedString, TextRun, Window, div, px};
 
 use super::rows::words;
 
@@ -41,6 +41,8 @@ pub struct Cells {
     pub most: f32,
     /// Beside and over a text.
     pub pad: (f32, f32),
+    /// Over a text of the head.
+    pub head_pad: f32,
     /// A border around each cell, or only on its right and under it.
     pub boxed: bool,
     pub border: gpui_kit::Hsla,
@@ -69,8 +71,8 @@ fn widths(rows: &[Vec<String>], look: &Cells, room: f32, window: &Window) -> Vec
     layout(&sizes, room)
 }
 
-/// A table of texts to select. It is measured in the width it gets, which the element around it says.
-pub fn table(rows: Rc<Vec<Vec<String>>>, look: Cells, room: f32, window: &Window) -> AnyElement {
+/// A table of texts to select, called `name`. It is measured in the width it gets, which the element around it says.
+pub fn table(rows: Rc<Vec<Vec<String>>>, name: Option<SharedString>, look: Cells, room: f32, window: &Window) -> AnyElement {
     let widths = Rc::new(widths(&rows, &look, room, window));
     let total: f32 = widths.iter().sum();
     let body = rows.iter().enumerate().map(|(index, row)| {
@@ -79,18 +81,20 @@ pub fn table(rows: Rc<Vec<Vec<String>>>, look: Cells, room: f32, window: &Window
         let cells = widths.iter().enumerate().map(|(column, width)| {
             let value = SharedString::from(row.get(column).cloned().unwrap_or_default());
             div()
+                .id(("cell", column))
+                .role(if head { Role::ColumnHeader } else { Role::Cell })
                 .flex_none()
                 .w(px(*width))
                 .px(px(look.pad.0))
-                .py(px(look.pad.1))
+                .py(px(if head { look.head_pad } else { look.pad.1 }))
                 .border_color(look.border)
                 .map(|cell| if look.boxed { cell.border_l_1().when(index == 0, |cell| cell.border_t_1()).when(column + 1 == widths.len(), |cell| cell.border_r_1()).border_b_1() } else { cell.border_r_1().border_b_1() })
                 .when(head, |cell| cell.font_weight(FontWeight::MEDIUM).whitespace_nowrap())
                 .child(words(value, if column == 0 { "\n" } else { "\t" }))
         });
-        div().flex().w(px(total)).when_some(look.head.filter(|_| head), |row, ground| row.bg(ground)).when_some(stripe, |row, ground| row.bg(ground)).children(cells)
+        div().id(("row", index)).role(Role::Row).flex().w(px(total)).when_some(look.head.filter(|_| head), |row, ground| row.bg(ground)).when_some(stripe, |row, ground| row.bg(ground)).children(cells)
     });
-    div().font_features(crate::ui::kit::tabular()).text_size(px(look.size)).line_height(px(look.line)).children(body).into_any_element()
+    div().id("table").role(Role::Table).when_some(name, |table, name| table.aria_label(name)).font_features(crate::ui::kit::tabular()).text_size(px(look.size)).line_height(px(look.line)).children(body).into_any_element()
 }
 
 /// Finds out how wide it stands and asks for another frame when that changed: `table` needs the number before it draws.

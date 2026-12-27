@@ -69,7 +69,7 @@ fn draw(source: &str, colors: &Colors) -> Option<String> {
     let engine = merman::MermaidEngine::new().with_site_config(merman::SourcePresentationConfig::from_value(theme));
     let mut request = merman::SvgRequest::default();
     request.pipeline = Some(merman::svg::SvgPipeline::resvg_safe());
-    let drawn = merman::Renderer::new().with_presentation_engine(engine).render(merman::RenderRequest::svg(source, merman::OperationControl::new(), request)).ok()?;
+    let drawn = merman::Renderer::new().with_presentation_engine(engine).render(merman::RenderRequest::svg(source, merman::OperationControl::new(), request)).inspect_err(|error| eprintln!("a Mermaid diagram was not drawn: {error}")).ok()?;
     match drawn {
         merman::RenderOutput::Svg(Some(drawing)) => Some(drawing.svg().to_string()),
         _ => None,
@@ -141,10 +141,10 @@ impl MermaidView {
 }
 
 /// The diagram at its own size.
-fn diagram(image: &Arc<RenderImage>, cx: &App) -> gpui_kit::Stateful<gpui_kit::Img> {
+fn diagram(image: &Arc<RenderImage>, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
     let size = image.size(0);
     let scale = density("diagram.svg");
-    img(image.clone()).id("diagram").role(Role::Image).aria_label(tr("Mermaid diagram", cx)).w(px(size.width.0 as f32 / scale)).h(px(size.height.0 as f32 / scale))
+    div().id("diagram").role(Role::Image).aria_label(tr("Mermaid diagram", cx)).w(px(size.width.0 as f32 / scale)).h(px(size.height.0 as f32 / scale)).child(img(image.clone()).size_full().object_fit(gpui_kit::ObjectFit::Contain))
 }
 
 fn expand(image: Arc<RenderImage>, window: &mut Window, cx: &mut App) {
@@ -185,7 +185,7 @@ impl Render for MermaidView {
                     .max_w_full()
                     .cursor(gpui_kit::CursorStyle::PointingHand)
                     .on_click(move |_, window, cx| expand(shown.clone(), window, cx))
-                    .child(diagram(image, cx).max_w_full().object_fit(gpui_kit::ObjectFit::Contain));
+                    .child(diagram(image, cx).max_w_full());
                 frame.child(ScrollArea::plain("scroll", ScrollbarAxis::Both).flex_1().child(div().flex().items_start().p(px(24.)).child(button)))
             }
         }
@@ -214,7 +214,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_diagram_becomes_a_picture_and_a_broken_one_says_so(cx: &mut gpui_kit::TestAppContext) {
         let svg = cx.update(|cx| cx.svg_renderer());
-        for source in ["graph TD\n A[one] --> B[two]", "sequenceDiagram\n Alice->>Bob: hi", "pie\n \"a\" : 3\n \"b\" : 4"] {
+        for source in ["graph TD\n A[one] --> B[two]", "flowchart LR\nA[Inbox] --> B[Archive]", "flowchart LR\n  A[Read] --> B{Known?}\n  B -->|yes| C[Show]\n  B -->|no| D[Ask]\n", "sequenceDiagram\n Alice->>Bob: hi", "pie\n \"a\" : 3\n \"b\" : 4"] {
             assert!(picture(source, &colors(), svg.clone()).unwrap().size(0).width.0 > 40, "{source}");
         }
         assert_eq!(picture("not a diagram", &colors(), svg).err(), Some(FAILED));

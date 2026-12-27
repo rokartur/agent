@@ -1,22 +1,44 @@
 //! Bots: their pages, their panel in the sidebar and what a conversation shows of its bot (`bots-*.ts*`).
 
-use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Empty, Window};
+mod bot;
+mod calendar;
+mod computer;
+mod faces;
+mod figure;
+mod figures;
+mod form;
+mod import;
+mod inbox;
+mod model;
+mod motion;
+mod page;
+pub mod panel;
+mod parts;
+pub mod prefs;
+mod room;
+mod session;
+mod state;
+mod templates;
+#[cfg(test)]
+mod tests;
 
-use super::nav::BotPlace;
-use super::unbuilt::unbuilt;
+use ade_core::bots::{Access, Bot, Job, Kind, Memory};
 
-unbuilt!(
-    /// Page::Bots.
-    BotsPage(place: BotPlace)
-);
+pub use page::BotsPage;
+pub use panel::{Listed, carried, figure, in_projects, landing_project, lands_in_project, miniatures, news, panel, row, view};
+pub use session::{Asking, answers, bots_to_ask, give, on_item, session_bot};
+pub use state::{BOTS, bots, change, shown};
 
-/// The bot of a session in the title bar, None for one without (`SessionBot`).
-pub fn session_bot(_session: &str, _project: &str, _: &mut Window, _: &mut App) -> Option<AnyElement> {
-    None
+/// A bot before its form is filled in.
+pub fn new_bot() -> Bot {
+    Bot { access: Access::Operate, ..Bot::default() }
 }
 
-/// The bots on a pull request or an issue, and a way to order work on it (`ForgeBots`); None without bots.
-pub fn on_item(_session: &str, _kind: super::nav::Forge, _number: u64, _title: &str, _: &mut Window, _: &mut App) -> Option<AnyElement> {
-    None
+fn new_memory(bot: &str, kind: Kind) -> Memory {
+    Memory { bot: bot.into(), kind, ..Memory::default() }
+}
+
+/// What `bot` is asked to do.
+fn new_job(bot: &str, prompt: &str) -> Job {
+    Job { bot: bot.into(), prompt: prompt.into(), ..Job::default() }
 }

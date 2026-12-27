@@ -225,11 +225,10 @@ impl DocumentView {
                     .map(|(at, output)| {
                         let image = images.next().cloned().flatten();
                         let content = match (output, image) {
-                            (Output::Image(..), Some(image)) => sized(&image, if matches!(output, Output::Image("image/svg+xml", _)) { image::density("a.svg") } else { 1. })
-                                .id("image")
-                                .role(gpui_kit::Role::Image)
-                                .aria_label(format!("Output {} of cell {}", at + 1, index + 1))
-                                .into_any_element(),
+                            (Output::Image(kind, _), Some(image)) => {
+                                let scale = if *kind == "image/svg+xml" { image::density("a.svg") } else { 1. };
+                                sized(&image, scale, format!("Output {} of cell {}", at + 1, index + 1))
+                            }
                             (Output::Image(..), None) => div().child(format!("Output {} of cell {}", at + 1, index + 1)).into_any_element(),
                             (Output::Error(line), _) => code(line.clone()).text_color(look.danger).into_any_element(),
                             (Output::Text(line), _) => code(line.clone()).into_any_element(),
@@ -259,16 +258,19 @@ impl DocumentView {
     }
 }
 
-fn sized(image: &Arc<RenderImage>, scale: f32) -> gpui_kit::Img {
+/// A picture called `name`, as wide as it is or as there is room. The box around it has the role: the engine gives none
+/// to a picture itself.
+fn sized(image: &Arc<RenderImage>, scale: f32, name: String) -> AnyElement {
     let natural = image.size(0);
-    img(image.clone()).w(px(natural.width.0 as f32 / scale)).max_w_full()
+    let picture = img(image.clone()).w_full();
+    div().id("image").role(gpui_kit::Role::Image).aria_label(name).w(px(natural.width.0 as f32 / scale)).max_w_full().child(picture).into_any_element()
 }
 
 /// A picture of the project as it is on disk; one on the web is only a link, and one that cannot be read its text.
 fn draw_picture(view: &WeakEntity<DocumentView>, src: &str, alt: &str, cx: &mut App) -> AnyElement {
     let secondary = look(cx).text_secondary;
     match view.update(cx, |view, cx| view.picture(src, cx)).ok().flatten() {
-        Some(Picture::Ready(image, scale)) => sized(&image, scale).id("image").role(gpui_kit::Role::Image).aria_label(alt.to_string()).into_any_element(),
+        Some(Picture::Ready(image, scale)) => sized(&image, scale, alt.to_string()),
         Some(Picture::Wait) => div().text_color(secondary).child(alt.to_string()).into_any_element(),
         Some(Picture::Failed) | None => {
             let name = if alt.is_empty() { src } else { alt }.to_string();

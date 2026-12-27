@@ -45,6 +45,7 @@ pub struct InspectedPart {
 pub(crate) struct Inspection {
     pub(crate) on: bool,
     nodes: Vec<InspectedNode>,
+    covered: Vec<String>,
     open: Vec<usize>,
 }
 
@@ -60,8 +61,29 @@ impl Window {
         &self.inspection.nodes
     }
 
+    /// The words the last frame painted over, see `App::cover_text`.
+    pub fn inspected_covers(&self) -> &[String] {
+        &self.inspection.covered
+    }
+
+    #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
+    pub(crate) fn inspects_covers(&mut self, text: &str, runs: &[crate::DecorationRun]) {
+        if !self.inspection.on {
+            return;
+        }
+        let mut start = 0;
+        for run in runs {
+            let end = start + run.len as usize;
+            if run.background_color.is_some() {
+                self.inspection.covered.push(text[start..end].into());
+            }
+            start = end;
+        }
+    }
+
     pub(crate) fn inspection_begins(&mut self) {
         self.inspection.nodes.clear();
+        self.inspection.covered.clear();
         self.inspection.open.clear();
     }
 

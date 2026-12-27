@@ -5,7 +5,7 @@
 //! are the only network paths, and both go where `settings.json` or the environment says. A feedback report is a
 //! local file. Text that can hold a secret passes `ade_core::log::redact` before it is kept or shown.
 //!
-//! `Diagnostics` is the state Tauri manages. Its methods take what they read (the settings layers, the store), so
+//! `Diagnostics` is state the app holds. Its methods take what they read (the settings layers, the store), so
 //! the tests run them on a store, a process list and a receiver of their own.
 
 pub mod cli;
@@ -38,11 +38,18 @@ use crate::shell::{AppHandle, State, Window};
 
 use env::{Env, Layers};
 use feedback::{Answered, Feedback, FeedbackAnswer, FeedbackMode, FeedbackReport, FeedbackRequest, FeedbackSettings, FeedbackSource, Outcome};
-use logs::LogView;
-use otlp::{MetricPoint, OtlpCheck, OtlpSignal, OtlpState};
-use process::{Monitor, MonitorStatus, Probe, ProcessSignal, ResourceHistory, ResourceSnapshot, SignalResult};
-use trace::{Span, TraceDiagnostics, Tracer};
-use triage::TriageSession;
+use otlp::MetricPoint;
+use process::{Monitor, Probe};
+use trace::{Span, Tracer};
+
+pub use logs::{LogLevel, LogLine, LogView};
+pub use otlp::{OtlpCheck, OtlpSignal, OtlpSignalState, OtlpSource, OtlpState};
+pub use process::{
+    HistoryBucket, HostState, IoAttribution, MonitorHealth, MonitorStatus, ProcessCategory, ProcessInfo, ProcessSignal, ProcessSummary, ResourceAggregate, ResourceGroups, ResourceHistory,
+    ResourceSnapshot, SignalResult,
+};
+pub use trace::{FailureGroup, SpanFailure, SpanLog, SpanOccurrence, SpanStat, TraceDiagnostics, TraceError, TraceErrorKind};
+pub use triage::TriageSession;
 
 /// A `ResourceSnapshot`, sent while a window shows the page.
 pub const RESOURCES_EVENT: &str = "diagnostics-resources";
@@ -83,7 +90,7 @@ struct Inner {
     stop: Arc<AtomicBool>,
 }
 
-/// The app's diagnostics, managed by Tauri. Cheap to clone.
+/// The app's diagnostics. Cheap to clone.
 #[derive(Clone)]
 pub struct Diagnostics(Arc<Inner>);
 

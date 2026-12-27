@@ -14,6 +14,7 @@ use super::{Issue, Workspace, project_of};
 use crate::i18n::tr;
 use crate::look::{TITLE_HEIGHT, color, fade, look, radius, raised, shadow, text};
 use crate::prefs;
+use crate::ui::appearance::backdrop;
 use crate::ui::dock::layout::Region;
 use crate::ui::dock::view::Drag;
 use crate::ui::icons::icon;
@@ -24,7 +25,7 @@ use crate::ui::navigation::{self, SIDEBAR_WIDTH, is_scratch};
 use crate::ui::{bots, environments, thread};
 
 /// The room of the window's own buttons.
-const INSET: f32 = if cfg!(target_os = "macos") { 90. } else { 12. };
+pub const INSET: f32 = if cfg!(target_os = "macos") { 90. } else { 12. };
 
 fn last(path: &str) -> String {
     path.split(['/', '\\']).rfind(|part| !part.is_empty()).unwrap_or(path).into()
@@ -72,7 +73,7 @@ impl Workspace {
             });
             div().flex().flex_col().flex_1().h_full().min_w_0().child(self.title_bar(window, cx)).children(environments::notice(window, cx)).children(problem).child(self.panes_view(window, cx))
         });
-        let content = div().relative().flex().flex_1().h_full().min_w_0().children(column).children(if sheet { None } else { dock.take() });
+        let content = div().data("class", "window-content").relative().flex().flex_1().h_full().min_w_0().children(column).children(if sheet { None } else { dock.take() });
         let page = self.page.as_ref().map(|open| {
             let left = if matches!(open.page, Page::Settings(_) | Page::Bots(_)) { self.beside(window) } else { 0. };
             div().absolute().top(TITLE_HEIGHT).right_0().bottom_0().left(px(left)).occlude().flex().bg(back).child(open.view.clone().cached(StyleRefinement::default().size_full()))
@@ -106,6 +107,7 @@ impl Workspace {
             .children(self.issue_bar(cx))
             .children(self.threads_overlay(window, cx))
             .children(self.swipe_view(window, cx))
+            .children(self.desktop.read(cx).over(cx))
             .child(self.desktop.clone())
             .child(self.quit.clone())
             .children(self.drag_view(cx))
@@ -122,6 +124,7 @@ impl Workspace {
         let lit = matches!(self.drag, Some(Drag::Rail { .. }));
         let rail = div()
             .id("sidebar-rail")
+            .data("class", "sidebar-rail")
             .group("sidebar-rail")
             .role(gpui_kit::Role::Button)
             .aria_label(tr(if shown { "Resize Sidebar" } else { "Restore sidebar" }, cx))
@@ -157,7 +160,7 @@ impl Workspace {
     fn title_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (compact, shown) = (Self::compact(window), self.sidebar_shown(window));
         let small = f32::from(window.viewport_size().width) <= 560.;
-        let bar = drags_window(div().id("title-bar"))
+        let bar = drags_window(div().id("title-bar").data("tag", "header").data("class", "window-titlebar"))
             .flex()
             .flex_none()
             .items_center()
@@ -215,6 +218,7 @@ impl Workspace {
             .child(div().min_w_0().truncate().child(crumbs[0].clone()));
         let trail = div()
             .id("crumbs")
+            .data("class", "window-crumbs")
             .role(gpui_kit::Role::Navigation)
             .aria_label(tr("Breadcrumb", cx))
             .flex()
@@ -249,10 +253,13 @@ impl Workspace {
 
     fn thread_title(&self, chat: &SessionInfo, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let name: SharedString = if chat.title.is_empty() { tr("New thread", cx) } else { chat.title.clone().into() };
-        let title = div().min_w(px(8.)).truncate().line_height(px(21.875)).child(name.clone());
+        let title = div().id("title").role(gpui_kit::Role::Heading).aria_level(2).min_w(px(8.)).truncate().line_height(px(21.875)).child(name.clone());
         let title = thread::hover_card(title, chat, window, cx);
+        // Alone, the chat has no tab: its title stands for it.
+        let alone = self.alone();
+        let named = |part: Div| if alone { part.data("tab", "chat") } else { part };
         if chat.title.is_empty() {
-            return div().flex().min_w_0().items_center().child(title).into_any_element();
+            return named(div()).flex().min_w_0().items_center().child(title).into_any_element();
         }
         let focus = self.chip("title", cx);
         let muted = look(cx).text_muted;
@@ -294,7 +301,7 @@ impl Workspace {
             )
             .children(ring)
             .on_prepaint(move |now, _, cx| bounds.update(cx, |bounds, _| *bounds = now));
-        div().flex().min_w_0().items_center().child(button).into_any_element()
+        named(div()).flex().min_w_0().items_center().child(button).into_any_element()
     }
 
     fn title_tools(&self, chat: &SessionInfo, scratch: bool, small: bool, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -388,8 +395,9 @@ impl Workspace {
     }
 
     /// The chat without a session: a choice of threads, or how to begin.
-    pub fn home(&self, cx: &mut Context<Self>) -> AnyElement {
-        let page = div().size_full().flex().items_center().justify_center();
+    pub fn home(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let behind = backdrop::behind(backdrop::HOME, px(0.), window, cx);
+        let page = div().relative().size_full().flex().items_center().justify_center();
         let look_ = look(cx);
         let muted = look_.text_muted;
         if !self.list.is_empty() {
@@ -421,7 +429,7 @@ impl Workspace {
             .on_click(cx.listener(|workspace, _, window, cx| workspace.start_in(String::new(), None, window, cx)));
         let title = text(div().text_color(look_.window_heading), 600, 30., 36.).child(tr("What should we work on?", cx));
         let line = text(div().mt(px(4.)).text_color(muted), 400, 14., 20.).child(tr("Add a project, or start without one.", cx));
-        page.child(div().id("home").role(gpui_kit::Role::Region).aria_label(tr("Home", cx)).flex().flex_col().items_center().child(title).child(line).child(div().flex().mt(px(24.)).gap(px(8.)).child(add).child(start))).into_any_element()
+        page.children(behind).child(div().id("home").relative().role(gpui_kit::Role::Region).aria_label(tr("Home", cx)).flex().flex_col().items_center().child(title).child(line).child(div().flex().mt(px(24.)).gap(px(8.)).child(add).child(start))).into_any_element()
     }
 
     /// What went wrong with the window, at its bottom, with a way to try again.
@@ -449,7 +457,7 @@ impl Workspace {
             .child(div().flex_1().child(said.clone()));
         let quits = matches!(issue, Issue::Quit(_));
         let retry = Button::new("retry").size_of(Size::Sm).variant(Variant::Secondary).child(tr("Retry", cx)).on_click(cx.listener(move |workspace, _, window, cx| match &issue {
-            Issue::Quit(_) => workspace.save_and_quit(cx),
+            Issue::Quit(_) => workspace.quit.update(cx, |quit, cx| quit.leave(cx)),
             Issue::Pop(tab, _) => workspace.detach(tab.clone(), window, cx),
             Issue::Layout(_) => workspace.save_now(cx),
         }));

@@ -10,7 +10,7 @@ log=ade/web/look/.out/${ADE_LOG:-e2e}.log
 mkdir -p "$(dirname "$log")"
 path='ulimit -n 10240; export PATH=$HOME/.cargo/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH'
 if [[ -z "${ADE_KEEP:-}" ]]; then
-  offload "$path; cd ade && cargo build --locked -q -p ade --features driver && cd web && bun install --frozen-lockfile --silent" > "$log" 2>&1 || {
+  offload "$path; (cd cli && cargo build --locked -q) && cd ade && cargo build --locked -q -p ade --features driver && cargo build --locked -q -p ade-host --bins && cd web && bun install --frozen-lockfile --silent" > "$log" 2>&1 || {
     grep -E "^error" -A12 "$log" | head -80
     exit 1
   }
@@ -23,8 +23,8 @@ ssh studio bash -s > "$log" 2>&1 << REMOTE
 $path
 cd "$mirror/ade/web"
 behind=\$PWD/look/.behind.dylib
-[[ -f \$behind ]] || clang -dynamiclib -fobjc-arc -framework AppKit ../scripts/e2e-behind.m -o "\$behind"
-export ADE_APP=\$PWD/../target/debug/ade ADE_E2E_PORT=$port ADE_TEST_BEHIND=\$behind
+[[ \$behind -nt ../scripts/e2e-behind.m ]] || clang -dynamiclib -fobjc-arc -framework AppKit ../scripts/e2e-behind.m -o "\$behind"
+export ADE_AGENT_CLI=\$PWD/../../cli/target/debug/agent ADE_APP=\$PWD/../target/debug/ade ADE_E2E_PORT=$port ADE_TEST_BEHIND=\$behind
 bunx playwright test --reporter=list $1
 REMOTE
 status=$?

@@ -97,12 +97,14 @@ function matcher(name: string, args: unknown[]): ((nodes: Node[]) => Check) | nu
       });
     case "toHaveId":
       return single((node) => value(node.raw.id, args[0]));
+    case "toHaveClass":
+      return single((node) => value(node.raw.data?.class ?? "", args[0]));
     case "toHaveRole":
       return single((node) => value(node.role, args[0]));
     case "toHaveAccessibleName":
       return single((node) => value(node.name || node.raw.label || "", args[0]));
     case "toHaveAccessibleDescription":
-      return single((node) => value(node.raw.description ?? "", args[0]));
+      return single((node) => value(node.description ?? "", args[0]));
     case "toBeInViewport": {
       const { ratio } = (args[0] as { ratio?: number }) ?? {};
       return single((node) => {
@@ -133,12 +135,10 @@ function element(locator: Locator, settings: Settings, negated: boolean): unknow
           if (!look) throw new Error(`expect(${locator.what}).${name}: the app has nothing to look at for it`);
           const options = args.at(-1) as Options | undefined;
           const timeout =
-            (options &&
-              typeof options === "object" &&
-              !Array.isArray(options) &&
-              !(options instanceof RegExp) &&
-              options.timeout) ??
-            settings.timeout;
+            // `toHaveCount(0)` has no options, and its 0 is no time to wait.
+            (typeof options === "object" && !Array.isArray(options) && !(options instanceof RegExp)
+              ? options?.timeout
+              : undefined) ?? settings.timeout;
           const until = Date.now() + (typeof timeout === "number" ? timeout : 5_000);
           for (;;) {
             let seen: Check;

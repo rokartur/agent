@@ -94,6 +94,7 @@ pub struct Markdown {
     anchors: bool,
     streaming: bool,
     on_link: Option<OnLink>,
+    on_aux: Option<OnLink>,
     fences: Option<DrawFence>,
     images: Option<FindImage>,
     pictures: Option<DrawPicture>,
@@ -102,7 +103,7 @@ pub struct Markdown {
 
 impl Markdown {
     pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Markdown {
-        Markdown { id: id.into(), text: text.into(), dress: Dress::Small, math: false, wrap: false, anchors: false, streaming: false, on_link: None, fences: None, images: None, pictures: None, places: None }
+        Markdown { id: id.into(), text: text.into(), dress: Dress::Small, math: false, wrap: false, anchors: false, streaming: false, on_link: None, on_aux: None, fences: None, images: None, pictures: None, places: None }
     }
 
     /// `size="base"`.
@@ -133,6 +134,12 @@ impl Markdown {
     /// A click on a link, a heading's anchor (`#slug`) or a footnote's mark (`#user-content-fn-1`) among them.
     pub fn on_link(mut self, on_link: impl Fn(&Target, &gpui_kit::ClickEvent, &mut Window, &mut App) + 'static) -> Markdown {
         self.on_link = Some(Rc::new(on_link));
+        self
+    }
+
+    /// A click on a link with another button than the first.
+    pub fn on_aux(mut self, on_aux: impl Fn(&Target, &gpui_kit::ClickEvent, &mut Window, &mut App) + 'static) -> Markdown {
+        self.on_aux = Some(Rc::new(on_aux));
         self
     }
 
@@ -326,6 +333,7 @@ struct Draw {
     anchors: bool,
     wrap: bool,
     on_link: Option<OnLink>,
+    on_aux: Option<OnLink>,
     fences: Option<DrawFence>,
     images: Option<FindImage>,
     pictures: Option<DrawPicture>,
@@ -375,7 +383,7 @@ impl Draw {
         for (index, part) in parts.iter().enumerate() {
             let before = if index == 0 { before } else { "\n" };
             column = column.child(match part {
-                Part::Text(content) => flow(self.id(), content.clone(), face.clone(), before).side(side).on_link(self.on_link.clone()).into_any_element(),
+                Part::Text(content) => flow(self.id(), content.clone(), face.clone(), before).side(side).on_link(self.on_link.clone()).on_aux(self.on_aux.clone()).into_any_element(),
                 Part::Image { src, alt, title } => self.image(src, alt, title.as_ref(), window, cx),
                 Part::Formula(formula) => math::display(self.id(), formula, face.size, window, cx),
             });
@@ -457,10 +465,11 @@ impl Draw {
             .items_end()
             .pt(px(over))
             .role(gpui_kit::Role::Heading)
+            .aria_level(depth)
             .aria_label(name.clone())
             .child(heading)
             .children(anchor.map(|(slug, name)| {
-                let (target, on_link) = (Target { href: format!("#{slug}").into(), title: None }, self.on_link.clone());
+                let (target, on_link) = (Target { href: format!("#{slug}").into(), title: None, image: false }, self.on_link.clone());
                 let anchor = super::button::Button::new("anchor")
                     .variant(super::button::Variant::Ghost)
                     .name(format!("Link to {name}"))
@@ -578,6 +587,7 @@ impl Draw {
         let toggle = state.clone();
         let head = div()
             .id("summary")
+            .data("tag", "summary")
             .flex()
             .items_center()
             .gap(px(2.8))
@@ -594,7 +604,7 @@ impl Draw {
             })
             .child(triangle.flex_none().mt(px(1.4)).size(px(9.24)))
             .child(text(div(), 500, 14., 20.).text_color(color).min_w_0().child(summary.clone()));
-        let frame = div().id(id).rounded(radius::LG).border_1().border_color(look.border).px(px(12.)).py(px(8.)).child(head);
+        let frame = div().id(id).data("tag", "details").rounded(radius::LG).border_1().border_color(look.border).px(px(12.)).py(px(8.)).child(head);
         if !open {
             return frame.into_any_element();
         }
@@ -616,7 +626,7 @@ impl Draw {
                 _ => 4.,
             };
             let text = self.prose(parts, &face, "\n", Side::Start, window, cx);
-            let (target, on_link) = (Target { href: format!("#user-content-fnref-{}", index + 1).into(), title: None }, self.on_link.clone());
+            let (target, on_link) = (Target { href: format!("#user-content-fnref-{}", index + 1).into(), title: None, image: false }, self.on_link.clone());
             let back = div()
                 .id(("back", index))
                 .flex_none()
@@ -653,7 +663,8 @@ impl Draw {
         let (muted, name) = (look.text_muted, if alt.is_empty() { "Open image".into() } else { format!("Open image: {alt}") });
         let failed: SharedString = if alt.is_empty() { "Image unavailable".into() } else { alt.clone() };
         let failure = move || text(div(), 400, 12., 16.).flex().items_center().justify_center().min_h(px(96.)).min_w(px(192.)).px(px(16.)).text_color(muted).child(failed.clone()).into_any_element();
-        let (target, on_link) = (Target { href: src.clone(), title: None }, self.on_link.clone());
+        let (target, on_link) = (Target { href: src.clone(), title: None, image: true }, self.on_link.clone());
+        let (other, on_aux) = (target.clone(), self.on_aux.clone());
         let frame = div()
             .id(self.id())
             .flex()
@@ -672,13 +683,14 @@ impl Draw {
                     on_link(&target, event, window, cx);
                 }
             })
+            .when_some(on_aux, |frame, on_aux| frame.on_aux_click(move |event, window, cx| on_aux(&other, event, window, cx)))
             .child(match source {
                 Some(source) => img(source).max_h(px(384.)).max_w_full().object_fit(gpui_kit::ObjectFit::Contain).with_fallback(failure).with_loading(|| div().h(px(128.)).w(px(192.)).into_any_element()).into_any_element(),
                 None => failure(),
             });
         let caption = caption.map(|caption| flow(self.id(), Content::plain(&caption), Type { size: px(12.), line: px(16.), color: muted, ..self.body.clone() }, "\n"));
         let _ = window;
-        div().my(px(4.)).flex().flex_col().items_start().gap(px(6.)).child(frame).children(caption).into_any_element()
+        div().data("slot", "markdown-image").my(px(4.)).flex().flex_col().items_start().gap(px(6.)).child(frame).children(caption).into_any_element()
     }
 }
 
@@ -833,7 +845,7 @@ impl RenderOnce for Markdown {
                 ..plain
             },
         };
-        let draw = Rc::new((self.anchors, self.wrap, self.on_link, self.fences, self.images, self.pictures));
+        let draw = Rc::new((self.anchors, self.wrap, self.on_link, self.on_aux, self.fences, self.images, self.pictures));
         let gap = if answer { px(10.4) } else { px(12.) };
         let (dress, last) = (self.dress, blocks.len().checked_sub(1).filter(|_| self.streaming));
         let places = self.places;
@@ -843,8 +855,8 @@ impl RenderOnce for Markdown {
                 id: ("block", index).into(),
                 place: places.clone().map(|places| (places, index)),
                 build: Some(Box::new(move |window, cx| {
-                    let (anchors, wrap, on_link, fences, images, pictures) = (*draw).clone();
-                    let mut draw = Draw { dress, body: body.clone(), anchors, wrap, on_link, fences, images, pictures, grows: last == Some(index), next: 0 };
+                    let (anchors, wrap, on_link, on_aux, fences, images, pictures) = (*draw).clone();
+                    let mut draw = Draw { dress, body: body.clone(), anchors, wrap, on_link, on_aux, fences, images, pictures, grows: last == Some(index), next: 0 };
                     let at = At { first: index == 0, ..At::default() };
                     let above = draw.above(&node, at);
                     div().min_w_0().w_full().when(above > 0., |block| block.pt(px(above))).child(draw.block(&node, at, &body, "\n\n", window, cx)).into_any_element()
@@ -894,9 +906,7 @@ impl Element for Lazy {
     fn request_layout(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, Option<AnyElement>) {
         let seen = window.with_element_state(id.expect("it has an id"), |seen: Option<Seen>, _| (seen.unwrap_or_default(), seen.unwrap_or_default()));
         if seen.out && !selectable::selecting(window, cx) {
-            let mut style = Style::default();
-            style.size = size(relative(1.).into(), seen.height.into());
-            style.flex_shrink = 0.;
+            let style = Style { size: size(relative(1.).into(), seen.height.into()), flex_shrink: 0., ..Style::default() };
             return (window.request_layout(style, [], cx), None);
         }
         let mut block = (self.build.take().expect("it is built once"))(window, cx);

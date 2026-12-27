@@ -24,6 +24,7 @@ pub mod explorer_view;
 mod find;
 mod font;
 mod hex;
+mod inert;
 pub mod image;
 mod kind;
 mod lines;
@@ -32,7 +33,7 @@ mod markdown;
 mod mermaid;
 mod notebook;
 mod office;
-mod outside;
+pub mod outside;
 mod package;
 mod page;
 mod password;
@@ -57,6 +58,8 @@ use gpui_kit::{AnyElement, App, Task, Window};
 
 pub use self::annotate_view::annotate;
 pub use self::page::Document;
+#[cfg(feature = "driver")]
+pub use self::page::Pages;
 pub use self::ports_view::{Port, Ports, forward_ports, forwarded};
 pub use self::tab::{Files, listing};
 use super::nav::OpenFile;

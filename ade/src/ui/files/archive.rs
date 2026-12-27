@@ -450,8 +450,8 @@ impl ArchiveView {
     fn rows(&self, window: &mut Window, cx: &mut Context<ArchiveView>) -> AnyElement {
         let look = look(cx);
         let (secondary, border) = (look.text_secondary, look.border_subtle);
-        let name = text(div(), 400, 12., 16.).flex().flex_none().h(px(32.)).items_center().text_color(secondary).child(div().flex_1().px(px(12.)).child(tr("Name", cx)));
-        let head = name.child(div().w(px(80.)).px(px(12.)).text_right().child(tr("Size", cx))).child(div().w(px(112.)).px(px(12.)).text_right().child(tr("Modified", cx)));
+        let name = text(div(), 400, 12., 16.).flex().flex_none().h(px(32.)).items_center().bg(look.background).text_color(secondary).child(div().flex_1().px(px(12.)).child(tr("Name", cx)));
+        let head = name.child(div().flex_none().w(px(80.)).px(px(12.)).text_right().child(tr("Size", cx))).child(div().flex_none().w(px(112.)).px(px(12.)).text_right().child(tr("Modified", cx)));
         let ring = focus_visible(&self.file.focus, window).then_some(self.row);
         let (shown, this) = (self.shown.clone(), cx.weak_entity());
         let build = move |view: &View, _: &mut Window, cx: &mut App| view.rows.clone().map(|index| row(&shown[index], index, ring == Some(index), this.clone(), (secondary, border), cx)).collect();
@@ -459,6 +459,7 @@ impl ArchiveView {
         let empty = self.shown.is_empty().then(|| div().p(px(24.)).text_color(secondary).child(tr("This folder is empty.", cx)));
         let area = ScrollArea::plain("entries", ScrollbarAxis::Vertical)
             .name(format!("Entries of {}", self.file.path()))
+            .role(Role::Table)
             .focusable()
             .track_focus(&self.file.focus)
             .track_scroll(&self.scroll)
@@ -551,8 +552,8 @@ fn row(row: &Row, index: usize, ringed: bool, view: gpui_kit::WeakEntity<Archive
         .border_color(border)
         .hover(move |style| style.bg(over))
         .child(tooltip::tip(name, SharedString::from(title)))
-        .child(div().font_features(tabular()).w(px(80.)).px(px(12.)).text_right().whitespace_nowrap().text_color(secondary).child(preview_size(entry.size)))
-        .child(div().w(px(112.)).px(px(12.)).text_right().whitespace_nowrap().text_color(secondary).child(date(entry.modified, cx)))
+        .child(div().font_features(tabular()).flex_none().w(px(80.)).px(px(12.)).text_right().whitespace_nowrap().text_color(secondary).child(preview_size(entry.size)))
+        .child(div().flex_none().w(px(112.)).px(px(12.)).text_right().whitespace_nowrap().text_color(secondary).child(date(entry.modified, cx)))
         .into_any_element()
 }
 

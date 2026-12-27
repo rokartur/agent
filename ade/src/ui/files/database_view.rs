@@ -237,12 +237,14 @@ impl DatabaseView {
             least: 128.,
             most: 320.,
             pad: (12., 6.),
+            head_pad: 8.,
             boxed: false,
             border: look.border_subtle,
             head: Some(look.background),
             stripe: Some(fade(look.surface_muted, 0.3)),
         };
         let empty = page.rows.rows.is_empty().then(|| text(div(), 400, 14., 20.).p(px(16.)).text_color(look.text_secondary).child(tr("This table is empty.", cx)));
+        let name = format!("{}: {}", self.file.path(), self.tables[page.rows.table].0);
         ScrollArea::plain("rows", ScrollbarAxis::Both)
             .name(tr("Table rows", cx))
             .focusable()
@@ -250,7 +252,7 @@ impl DatabaseView {
             .track_scroll(&self.scroll)
             .flex_1()
             .child(columns::measured(&self.room, cx))
-            .child(selectable("cells", columns::table(page.cells.clone(), cells, *self.room.read(cx), window)))
+            .child(selectable("cells", columns::table(page.cells.clone(), Some(name.into()), cells, *self.room.read(cx), window)))
             .children(empty)
             .into_any_element()
     }

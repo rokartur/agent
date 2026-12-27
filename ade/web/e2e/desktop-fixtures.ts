@@ -3,7 +3,7 @@
 // client for the `agent app` socket, a development server with an identity, and the pages a custom frontend shows.
 //
 // Nothing here reads or writes the desktop's clipboard, opens an `agent://` link through the OS, or reaches a network:
-// links arrive as a launch's arguments, the clipboard is a variable of the page, and every server is on 127.0.0.1.
+// links arrive as a launch's arguments, the clipboard is the test's own, and every server is on 127.0.0.1.
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -16,6 +16,7 @@ import type { Action, CliCommandState_Serialize, DesktopState, FrontendState_Ser
 import { desktopFrontendMiddleware, worktreeKey } from "../src/desktop-frontend-vite";
 import type { SessionInfo_Serialize, Transcript_Serialize } from "../src/bindings";
 import { expect, invoke, newHome, seedIndex, type Launch } from "./app";
+import { Page as NativePage } from "./gpui/page";
 
 /** The fake agent answers in three chunks, at once. */
 export const FAST = { ADE_FAKE_CHUNKS: "3", ADE_FAKE_RATE: "1000" };
@@ -108,8 +109,21 @@ export async function run(page: Page, title: string) {
   await page.keyboard.press("Enter");
 }
 
-/** `navigator.clipboard.writeText` of the page writes to a variable: no test touches the desktop's clipboard. */
+/**
+ * What the app copied so far, oldest first. The page writes to a variable, and the native app has a clipboard of its own
+ * (scripts/e2e-behind.m), read at each look: no test touches the desktop's clipboard.
+ */
 export async function memoryClipboard(page: Page) {
+  if (page instanceof NativePage) {
+    const kept: string[] = [];
+    let last = (await page.clipboard("")) || "";
+    return async () => {
+      const now = (await page.clipboard()) || "";
+      if (now !== last) kept.push(now);
+      last = now;
+      return kept.slice();
+    };
+  }
   await page.evaluate(() => {
     const kept: string[] = [];
     Object.defineProperty(window, "__copied", { value: kept, configurable: true });
@@ -268,7 +282,22 @@ export const frontendPage = (mark: string) =>
   ` if (event.data === "agent-test:which") event.source.postMessage({ shows: ${JSON.stringify(mark)}, load }, "*"); });</script>`;
 
 /** What the frame shows now: its page's mark and load number; null while no page of `frontendPage` answers in it. */
-export function frameShows(page: Page) {
+export async function frameShows(page: Page) {
+  if (page instanceof NativePage) {
+    const pages = await page.request<{ label: string }[]>("pages");
+    const frame = pages.find((one) => one.label.startsWith("custom-frontend-"));
+    if (!frame) return null;
+    const expression = 'JSON.stringify({ shows: document.title, load: typeof load === "string" ? load : "" })';
+    const answer = await page
+      .request<{ result?: { value?: string } }>("call", {
+        page: frame.label,
+        method: "Runtime.evaluate",
+        params: { expression, returnByValue: true },
+      })
+      .catch(() => null);
+    const shown = JSON.parse(answer?.result?.value ?? "null") as { shows: string; load: string } | null;
+    return shown?.load ? shown : null;
+  }
   return page.evaluate(
     (selector) =>
       new Promise<{ shows: string; load: string } | null>((resolve) => {

@@ -183,6 +183,12 @@ pub struct History {
     restore: bool,
 }
 
+impl History {
+    pub fn new(tab: String, restore: bool) -> Self {
+        Self { tab, restore }
+    }
+}
+
 const HISTORY_DIR: &str = "terminal-tabs";
 
 fn history_dir(window: &Window) -> std::path::PathBuf {

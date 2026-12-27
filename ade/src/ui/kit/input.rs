@@ -126,7 +126,8 @@ impl RenderOnce for Input {
             .disabled(self.field.disabled)
             .readonly(self.field.read_only)
             .aria_label(self.field.label.clone())
-            .when_some(self.content, |inside, content| inside.content_type(content));
+            .when_some(self.content, |inside, content| inside.content_type(content))
+            .when(self.numbers.is_some(), |inside| inside.role(gpui_kit::Role::NumberInput));
         let edges = Edges { left: px(12.), right: px(12.), ..Edges::default() };
         let style = inner_style(&self.field, edges, cx);
         inside.style().refine(&style);
@@ -199,6 +200,8 @@ pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32
         text(div(), 500, 14., 20.).id("label").mb(px(6.)).on_click(move |_, window, cx| focus.focus(window, cx)).child(field.label)
     });
     let message = |line: SharedString, color| text(div(), 400, 12., 16.).pt(px(8.)).text_color(color).child(line);
+    // The kit's own field says neither, so an end to end test hears both of the box around it.
+    let said = field.error.clone().or_else(|| field.description.clone()).unwrap_or_default();
     div()
         .id(("text-field", id))
         .flex()

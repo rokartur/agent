@@ -7,7 +7,9 @@ const canvas = document.createElement("canvas");
 const context = canvas.getContext("2d")!;
 context.fillStyle = "rgb(32, 96, 160)";
 context.fillRect(0, 0, 200, 120);
-const picture = new File([await new Promise<Blob>((resolve) => canvas.toBlob((blob) => resolve(blob!)))], "shot.png", { type: "image/png" });
+const picture = new File([await new Promise<Blob>((resolve) => canvas.toBlob((blob) => resolve(blob!)))], "shot.png", {
+  type: "image/png",
+});
 
 export default () => {
   const [open, setOpen] = useState(false);

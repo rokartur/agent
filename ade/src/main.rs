@@ -4,6 +4,8 @@
 #![allow(dead_code, unused_imports)]
 
 mod a11y;
+mod bench;
+mod broadcast;
 #[cfg(feature = "driver")]
 mod e2e;
 mod highlight;
@@ -29,26 +31,27 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, point, px, size};
 
-use crate::ui::workspace::Workspace;
 
 fn main() {
     let started = Instant::now();
     #[cfg(target_os = "macos")]
-    {
-        ade_core::terminal::prepare_pty();
-        antialias();
-    }
+    ade_core::terminal::prepare_pty();
     let args: Vec<String> = std::env::args().collect();
     if let Some(code) = ade_host::command(&args) {
         exit(code);
     }
-    let bench = args.iter().any(|arg| arg.starts_with("--bench-"));
+    let asked = bench::asked(&args);
+    let bench = asked.is_some();
     let bench_home = bench.then(ade_core::fake::bench_home);
     if let Some(home) = &bench_home {
         // SAFETY: no other thread runs yet. This also keeps `agent serve`'s peer registry apart.
         unsafe { std::env::set_var("HOME", home.path()) };
     }
     let root = ade_host::root();
+    #[cfg(target_os = "macos")]
+    if ui::appearance::smooths(&root) {
+        antialias();
+    }
     let store = match ade_host::prepare(&root, &args, bench) {
         Ok(store) => Ok(store),
         Err(Refused::Elsewhere) => return,
@@ -75,17 +78,18 @@ fn main() {
         a11y::follow_reduced_motion(cx);
         storage::install((!bench).then_some(root.as_path()), cx);
         prefs::install(cx);
+        ui::appearance::install(cx);
         query::install(cx);
         ui::kit::install(cx);
         host::install(host.clone(), requests, cx);
         match store {
             Ok(store) => {
-                if let Err(error) = start(&host, &root, store, &args, bench, cx) {
+                if let Err(error) = start(&host, &root, store, &args, asked, cx) {
                     eprintln!("ade: {error}");
                     exit(1);
                 }
-                if args.iter().any(|arg| arg == "--bench-start") {
-                    bench_start(started, cx);
+                if asked == Some(bench::Bench::Start) {
+                    bench::first_frame(started, cx);
                 }
             }
             Err(error) => {
@@ -123,29 +127,27 @@ fn dock_icon() {
     unsafe { objc2_app_kit::NSApplication::sharedApplication(main).setApplicationIconImage(icon.as_deref()) };
 }
 
-/// `--bench-start`: prints the milliseconds to the first frame on screen and quits.
-fn bench_start(started: Instant, cx: &mut App) {
-    cx.defer(move |cx| {
-        let Some(window) = host::window("main", cx) else { exit(1) };
-        let _ = window.update(cx, |_, window, _| {
-            // Runs as the second frame begins, so the first was presented.
-            window.on_next_frame(move |_, cx| {
-                println!("{}", serde_json::json!({ "first_paint_ms": started.elapsed().as_millis() as u64 }));
-                cx.quit();
-            });
-        });
-    });
-}
-
-fn start(host: &shell::AppHandle, root: &std::path::Path, store: Store, args: &[String], bench: bool, cx: &mut App) -> Result<(), String> {
+fn start(host: &shell::AppHandle, root: &std::path::Path, store: Store, args: &[String], bench: Option<bench::Bench>, cx: &mut App) -> Result<(), String> {
     let language = store.settings(None).language;
-    ade_host::start(host, root, store, args, bench)?;
+    ade_host::start(host, root, store, args, bench.is_some())?;
     i18n::install(language, cx);
     i18n::tell_host(cx);
     live::install(cx);
+    ui::settings::install(cx);
+    ui::appearance::follow(cx);
+    ui::settings::memory::bind(cx);
     #[cfg(feature = "driver")]
     e2e::listen(cx);
     host::set_menu(cx);
+    if let Some(bench) = bench.filter(|bench| *bench != bench::Bench::Start) {
+        gpui_kit::open_window(window_options(cx), cx, move |window, cx| {
+            look::install(ui::appearance::choice(cx), window, cx);
+            host::opened("main", window, cx);
+            cx.new(|cx| bench::board(bench, window, cx))
+        })
+        .detach_and_log_err(cx);
+        return Ok(());
+    }
     // The login item starts Agent for its work alone; the Dock or a second launch shows the window.
     open_main(!args.iter().any(|arg| arg == ade_host::background::stay::FLAG), cx);
     Ok(())
@@ -184,9 +186,9 @@ fn open_main(show: bool, cx: &mut App) {
     }
     let options = WindowOptions { show, focus: show, ..window_options(cx) };
     gpui_kit::open_window(options, cx, |window, cx| {
-        look::install(look::Choice::default(), window, cx);
+        look::install(ui::appearance::choice(cx), window, cx);
         host::opened("main", window, cx);
-        cx.new(|cx| Workspace::new(window, cx))
+        cx.new(|cx| ui::onboarding::FirstRun::new(window, cx))
     })
     .detach_and_log_err(cx);
 }

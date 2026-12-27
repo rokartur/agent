@@ -35,6 +35,8 @@ const ARIA: Record<string, string> = {
   Unknown: "generic",
 };
 
+const FIELDS = new Set(["textbox", "combobox", "searchbox", "spinbutton"]);
+
 const plain = (text: string) => text.replace(/[\s\u200b]+/g, " ").trim();
 
 export type Match = string | RegExp;
@@ -46,7 +48,8 @@ export function matches(text: string, wanted: Match, exact = false) {
 }
 
 /** Whether `node` or something it stands in is so. */
-const upward = (node: Node | null, is: (node: Node) => boolean): boolean => !!node && (is(node) || upward(node.parent, is));
+const upward = (node: Node | null, is: (node: Node) => boolean): boolean =>
+  !!node && (is(node) || upward(node.parent, is));
 
 export class Node {
   readonly children: Node[] = [];
@@ -133,6 +136,18 @@ export class Node {
     return this.raw.toggled ?? (this.raw.selected === undefined ? undefined : String(this.raw.selected));
   }
 
+  /** The box around a text field that says what the kit's own field has no way to: `.data("field", "")`. */
+  private get fieldBox(): Raw | undefined {
+    if (!FIELDS.has(this.role)) return undefined;
+    for (let node = this.parent; node; node = node.parent) if (node.raw.data?.field !== undefined) return node.raw;
+    return undefined;
+  }
+
+  get description() {
+    const box = this.fieldBox;
+    return this.raw.description ?? (box?.description || box?.data?.description);
+  }
+
   /** What a field holds: the value of a choice, which is not what it shows, or its text. */
   get value(): string {
     return this.raw.data?.value ?? this.raw.value ?? "";
@@ -144,7 +159,9 @@ export class Node {
     const text = (value: unknown) => (value === undefined ? null : String(value));
     const given = raw.data?.[name.replace(/^data-/, "")];
     if (given !== undefined) return given;
-    if (name === "data-theme" && !this.parent) return this.shown.theme ?? null;
+    if (this.index < 0) return this.shown.look?.attributes[name] ?? (name === "data-theme" ? (this.shown.theme ?? null) : null);
+    const box = this.fieldBox?.data;
+    if (name.startsWith("aria-") && box && box[name] !== undefined) return box[name];
     switch (name) {
       case "id":
       case "data-testid":
@@ -153,13 +170,15 @@ export class Node {
         return this.role || null;
       case "aria-multiline":
         return raw.role === "MultilineTextInput" ? "true" : null;
+      case "type":
+        return raw.role === "PasswordInput" ? "password" : null;
       case "contenteditable":
         return this.role === "textbox" && !raw.readonly ? "true" : null;
       case "aria-label":
       case "title":
         return text(raw.label);
       case "aria-description":
-        return text(raw.description);
+        return text(this.description);
       case "aria-expanded":
         return text(raw.expanded);
       case "aria-selected":
@@ -197,8 +216,12 @@ export class Node {
         return text(raw.orientation);
       case "aria-keyshortcuts":
         return text(raw.shortcut);
+      case "type":
+        return raw.role === "PasswordInput" ? "password" : null;
       case "placeholder":
         return text(raw.placeholder);
+      case "type":
+        return raw.role === "PasswordInput" ? "password" : this.role === "textbox" ? "text" : null;
       case "readonly":
       case "aria-readonly":
         return text(raw.readonly);
@@ -238,7 +261,7 @@ type Simple = (node: Node) => boolean;
 type Step = { combinator: " " | ">" | "+" | "~"; test: Simple };
 
 // No role is only theirs: the app names them, `.data("tag", "summary")`, as it can any other element.
-const NAMED = ["summary", "details", "dl", "dt", "dd"];
+const NAMED = ["summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe"];
 
 const TAGS: Record<string, string[]> = {
   a: ["link"],
@@ -274,6 +297,9 @@ const classed = (node: Node, name: string) => node.raw.id === name || !!node.raw
 export class Unsupported extends Error {}
 
 function compound(text: string): Simple {
+  // The app has no input for files: what opens the system's chooser stands for it, as `.data("chooser", "")` says.
+  if (/^input\[type=["']?file["']?\]$/.test(text))
+    return (node) => node.raw.data?.chooser !== undefined && node.raw.text === undefined;
   const tests: Simple[] = [];
   let rest = text;
   const take = (pattern: RegExp) => {
@@ -289,11 +315,13 @@ function compound(text: string): Simple {
       if (/^h[1-6]$/.test(tag))
         tests.push((node) => node.role === "heading" && (node.raw.level ?? Number(tag[1])) === Number(tag[1]));
       else if (
-        ["div", "span", "p", "small", "strong", "em", "pre", "code", "label", "body", "kbd", "time", "b", "i"].includes(
+        ["div", "span", "p", "small", "strong", "em", "pre", "code", "label", "body", "kbd", "b", "i"].includes(
           tag,
         )
       )
         continue;
+      // A drawing has no role: it says what it is with `.data("tag", "svg")`.
+      else if (tag === "svg") tests.push((node) => node.raw.data?.tag === tag);
       else {
         const roles = TAGS[tag] ?? (NAMED.includes(tag) ? [] : null);
         if (!roles) throw new Unsupported(`the app has no <${tag}> (${text})`);

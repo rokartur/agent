@@ -169,14 +169,14 @@ function readme(path: string) {
 
 const chat = (page: Page) => page.getByTestId("chat");
 const composer = (page: Page) => chat(page).getByRole("textbox", { name: "Message", exact: true });
-const toasts = (page: Page) => page.locator(".add-project-toasts");
+const toasts = (page: Page) => page.locator("#toasts");
 
-/** Only the front toast is interactive until the pointer opens the stack. Ignore a leaving copy. */
+/** The pointer opens the stack, which shows every toast whole. A leaving copy has no role. */
 async function retryClone(page: Page, name: string) {
-  const list = toasts(page).locator("ol");
-  await list.hover();
-  await expect(list).toHaveAttribute("data-expanded", "true");
-  const failed = list.locator("li:not([inert])").filter({ hasText: "Failed to clone " + name });
+  const failed = toasts(page)
+    .getByRole("alert")
+    .filter({ hasText: "Failed to clone " + name });
+  await toasts(page).locator('[role="alert"], [role="status"]').last().hover();
   await failed.getByRole("button", { name: "Retry", exact: true }).click();
 }
 /** The banner over the composer of a project whose clone has not finished. */

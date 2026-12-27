@@ -48,7 +48,10 @@ pub struct Button {
     expanded: Option<bool>,
     data: Vec<(&'static str, String)>,
     click: Option<Click>,
+    finish: Option<Finish>,
 }
+
+type Finish = Box<dyn FnOnce(base::Button) -> base::Button>;
 
 impl Button {
     pub fn new(id: impl Into<ElementId>) -> Button {
@@ -68,6 +71,7 @@ impl Button {
             expanded: None,
             data: Vec::new(),
             click: None,
+            finish: None,
         }
     }
 
@@ -124,6 +128,12 @@ impl Button {
 
     pub fn tooltip(mut self, tip: impl Into<SharedString>) -> Button {
         self.tip = Some(tip.into());
+        self
+    }
+
+    /// The last word on the drawn button: its state for a screen reader, or names the tests know it by.
+    pub fn finish(mut self, build: impl FnOnce(base::Button) -> base::Button + 'static) -> Button {
+        self.finish = Some(Box::new(build));
         self
     }
 

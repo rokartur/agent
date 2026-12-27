@@ -354,7 +354,6 @@ impl Render for Find {
             .border_1()
             .border_color(look.border)
             .bg(look.surface)
-            .shadow(crate::look::raised())
             .occlude()
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 match event.keystroke.key.as_str() {

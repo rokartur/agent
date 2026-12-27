@@ -931,8 +931,8 @@ mod tests {
     fn the_words_that_differ_are_marked_and_a_rewritten_line_is_not() {
         let hunk = &one("@@ -1,2 +1,2 @@\n-let total = count + 1;\n+let total = count + 20;\n-a b c\n+something else entirely").hunks[0];
         let partners = partners(&hunk.rows);
-        let marks = |row: usize| words(&hunk.rows, row, partners[&row]);
-        assert_eq!([marks(0), marks(1), marks(2), marks(3)], [vec![20..21], vec![20..22], vec![], vec![]]);
+        let marks = |row: usize| words(&hunk.rows, row, partners[&row]).iter().map(|range| (range.start, range.end)).collect::<Vec<_>>();
+        assert_eq!([marks(0), marks(1), marks(2), marks(3)], [vec![(20, 21)], vec![(20, 22)], vec![], vec![]]);
     }
 
     #[test]

@@ -893,7 +893,7 @@ impl Render for DiffReview {
                         }
                         this.stuck(cx)
                     });
-                    window.with_content_mask(Some(ContentMask { bounds, ..Default::default() }), |window| {
+                    window.with_content_mask(Some(ContentMask { bounds }), |window| {
                         heads
                             .into_iter()
                             .map(|(mut head, y)| {
@@ -904,7 +904,7 @@ impl Render for DiffReview {
                     })
                 },
                 |bounds, heads, window, cx| {
-                    window.with_content_mask(Some(ContentMask { bounds, ..Default::default() }), |window| {
+                    window.with_content_mask(Some(ContentMask { bounds }), |window| {
                         for mut head in heads {
                             head.paint(window, cx);
                         }

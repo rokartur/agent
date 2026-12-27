@@ -5,6 +5,7 @@ import type { Page } from "@playwright/test";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { invoke, workspaceViewport } from "./app";
+import { inkOf } from "./reading";
 import { capture, chat, checkPrivatePanel, dialog, input, openSource, submit } from "./serve-command-fixture";
 import { expect, test, transcriptOf, type Shared } from "./serve-fixture";
 
@@ -109,7 +110,7 @@ async function visibleStatus(page: Page) {
   ] as const) {
     const part = bar.locator('[data-tone="' + tone + '"]');
     await expect(part).toHaveText(percentage);
-    colours.add(await part.evaluate((element) => getComputedStyle(element).color));
+    colours.add(await inkOf(part));
   }
   expect(colours.size).toBe(3);
 }

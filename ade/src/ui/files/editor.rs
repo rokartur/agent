@@ -8,19 +8,26 @@ use std::time::Duration;
 
 use ade_core::store::EditorDraft;
 use ade_host::files::{file_blame, format_file, read_editor_draft, read_text_file, write_text_file};
+use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::component::input::{Editor, EditorState, GutterStyle, InputEvent, TabSize};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyWindowHandle, App, AsyncApp, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Role, SharedString, Subscription, Task, Window, canvas, div, fill, point, px};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::drafts::Draft;
-use super::{comments, editor_keys, review};
+use super::{columns, comments, editor_keys, review};
 use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, mono_family, text};
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::scroll_area::{Kind, Scrollbars};
 use crate::ui::nav::OpenFile;
 
+/// What the kit's editor keeps left of its numbers and over its lines.
+const PADDING: f32 = 6.;
+const TOP: f32 = 8.;
+/// What it keeps right of its lines more than the web's does.
+const RIGHT: f32 = 18.;
 const AUTOSAVE: Duration = Duration::from_millis(1000);
 /// How long the caret rests on a line before Git is asked whose it is.
 const RESTS: Duration = Duration::from_millis(200);
@@ -239,6 +246,10 @@ impl FileEditor {
                 .scroll_beyond_last_line(Some(0))
                 .active_line_only_when_focused(true);
             editor.set_highlighter_factory(crate::highlight::editor(), cx);
+            editor.set_scrollbar_renderer(Some(Rc::new(|context, _, _| {
+                let bars = Scrollbars::new("bars", &context, context.axis(), Kind::System);
+                div().relative().size_full().child(div().absolute().top_0().bottom_0().left_0().right(px(RIGHT)).child(bars)).into_any_element()
+            })));
             editor.set_value(plain, window, cx);
             editor
         });
@@ -308,9 +319,10 @@ impl FileEditor {
 
     /// Saves what is not saved. The task holds the editor, so that a closed tab still saves.
     pub fn save(this: &Entity<FileEditor>, cx: &mut App) -> Task<()> {
-        let Some(turn) = this.read(cx).open.as_ref().map(|open| open.turn.clone()) else { return Task::ready(()) };
         let this = this.clone();
         cx.spawn(async move |cx| {
+            // Read here: the editor itself may be what asks, in the middle of its own update.
+            let Some(turn) = this.read_with(cx, |view, _| view.open.as_ref().map(|open| open.turn.clone())) else { return };
             let _turn = turn.lock().await;
             FileEditor::write_all(&this, cx).await;
         })
@@ -781,8 +793,13 @@ impl Render for FileEditor {
                 .children((!ready).then(|| Button::new("retry").size_of(Size::Sm).variant(Variant::Secondary).label(tr("Retry", cx)).on_click(cx.listener(|this, _, _, cx| this.load(cx)))))
         });
         let look = look(cx);
-        let size = look.choice.code_size;
-        let gutter = GutterStyle::default().with_line_number_color(look.text_secondary).with_active_line_number_color(look.text_secondary).with_line_number_font_family(mono_family(cx)).with_line_number_font_size(px(size));
+        let (size, mono) = (look.choice.code_size, mono_family(cx));
+        // Where the web's editor has its numbers and its text: the kit keeps room for three digits, more on their left and
+        // a wide margin on the right of the lines.
+        let digits = self.open.as_ref().map_or(1, |open| open.editor.read(cx).text().lines_len().max(9).ilog10() + 1) as f32;
+        let digit = f32::from(columns::shaped("0", px(size), gpui_kit::font(mono.clone()), window));
+        let left = PADDING + digit * digits.max(3.) - ((digit * digits + 8.).max(27.) - 3.);
+        let gutter = GutterStyle::default().with_gap(px(-2.)).with_line_number_color(look.text_secondary).with_active_line_number_color(look.text_secondary).with_line_number_font_family(mono.clone()).with_line_number_font_size(px(size));
         let editor = self.open.as_ref().map(|open| {
             Editor::new(&open.editor)
                 .appearance(false)
@@ -790,12 +807,25 @@ impl Render for FileEditor {
                 .h_full()
                 .bg(look.background)
                 .text_color(look.foreground)
-                .font_family(mono_family(cx))
+                .font_family(mono)
                 .text_size(px(size))
                 .line_height(px(size + 7.))
                 .gutter_style(gutter)
                 .role(Role::MultilineTextInput)
-                .aria_label(self.file.path.clone())
+                .aria_label(self.file.path.clone());
+            // Its ground ends with its text: under it is the panel's.
+            let (state, ground) = (open.editor.clone(), look.surface);
+            let rest = canvas(
+                |_, _, _| (),
+                move |bounds, (), window, cx| {
+                    let end = bounds.top() + px(state.read(cx).content_height_f64() as f32 + 2. * TOP);
+                    if end < bounds.bottom() {
+                        window.paint_quad(fill(Bounds::from_corners(point(bounds.left(), end), bounds.bottom_right()), ground));
+                    }
+                },
+            );
+            let editor = div().h_full().ml(px(-left)).mr(px(-RIGHT)).child(editor);
+            div().relative().size_full().overflow_hidden().child(editor).child(rest.absolute().inset_0())
         });
         let attribution = self.attribution.clone().map(|own| {
             let line = tr_with("Line {line}: {attribution}", &[("line", &self.line), ("attribution", &own)], cx);
@@ -821,6 +851,7 @@ impl Render for FileEditor {
         div()
             .id("editor")
             .data("testid", "file")
+            .data("editor", cx.entity_id())
             .data("line", self.line)
             .data("wrap", self.wrap)
             .key_context("Editor")

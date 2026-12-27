@@ -3,16 +3,19 @@
 
 use std::collections::BTreeMap;
 use std::future::Future;
+use std::rc::Rc;
 
 use ade_host::desktop::menu::{Action as MenuAction, Item, Native};
 use ade_host::shell::{AppHandle, Edit, Event, Request, State, WindowAct, WindowState, task};
 use ade_host::{desktop, notice};
 use gpui_kit::component::input;
 use gpui_kit::{
-    Action, AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, Global, KeyBinding, Menu, MenuItem, OsAction, PathPromptOptions, SharedString, Subscription, SystemMenuType, SystemNotification,
-    Task, Window, actions,
+    Action, AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, Global, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem, OsAction, PathPromptOptions, SharedString,
+    Subscription, SystemMenuType, SystemNotification, Task, Unbind, Window, actions,
 };
 use serde::de::DeserializeOwned;
+
+use crate::ui::keys;
 
 /// Emits every event of the host.
 pub struct Shell {
@@ -20,6 +23,8 @@ pub struct Shell {
     windows: BTreeMap<String, AnyWindowHandle>,
     /// `None` until the host's launch has an answer to quitting.
     leaving: bool,
+    /// The keys the menu shows now, by the name of their action.
+    menu_keys: Vec<(String, &'static str)>,
 }
 
 impl EventEmitter<Event> for Shell {}
@@ -46,7 +51,7 @@ pub fn state<T: Send + Sync + 'static>(cx: &App) -> State<'static, T> {
 
 /// Takes `requests` from now on, for as long as the app runs.
 pub fn install(app: AppHandle, requests: async_channel::Receiver<Request>, cx: &mut App) {
-    let shell = cx.new(|_| Shell { app, windows: BTreeMap::new(), leaving: false });
+    let shell = cx.new(|_| Shell { app, windows: BTreeMap::new(), leaving: false, menu_keys: Vec::new() });
     cx.set_global(Shared(shell));
     cx.spawn(async move |cx| {
         while let Ok(request) = requests.recv().await {
@@ -63,6 +68,8 @@ pub fn install(app: AppHandle, requests: async_channel::Receiver<Request>, cx: &
     })
     .detach();
     bind_menu(cx);
+    #[cfg(all(target_os = "macos", not(test)))]
+    answer_termination(cx);
 }
 
 /// Calls `heard` with the payload of each event `name` of the host for this window. One that `T` cannot read is said
@@ -212,10 +219,8 @@ fn serve(request: Request, cx: &mut App) {
         Request::View(label, act) => crate::pages::act(&label, act, cx),
         Request::ForgetProfile(folder) => crate::pages::forget_profile(&folder),
         Request::Exit(code) => {
-            let shell = cx.global::<Shared>().0.clone();
-            shell.update(cx, |shell, _| shell.leaving = true);
             if code == 0 {
-                cx.quit();
+                end(cx);
             } else {
                 ade_host::stop(&app(cx));
                 std::process::exit(code);
@@ -274,7 +279,10 @@ fn perform(act: WindowAct, window: &mut Window, cx: &mut App) {
             crate::query::invalidate("", cx);
             window.refresh();
         }
-        WindowAct::Edit(edit) => window.dispatch_action(edit_action(edit), cx),
+        WindowAct::Edit(edit) => {
+            keys::release_undo(window, cx);
+            window.dispatch_action(edit_action(edit), cx);
+        }
         WindowAct::Menu(..) => window.dispatch_action(Box::new(crate::ui::OpenApplicationMenu), cx),
     }
 }
@@ -315,21 +323,27 @@ fn keystroke(accelerator: &str) -> String {
     parts.join("-")
 }
 
-fn menu_items(items: Vec<Item>, keys: &mut Vec<(String, MenuItemChosen)>) -> Vec<MenuItem> {
+fn menu_items(items: Vec<Item>, shown: &mut Vec<(String, Box<dyn Action>)>, cx: &App) -> Vec<MenuItem> {
     items
         .into_iter()
         .map(|item| match item {
             Item::Separator => MenuItem::Separator,
-            Item::Submenu { text, items } => MenuItem::submenu(Menu::new(text).items(menu_items(items, keys))),
-            Item::Label(text) => MenuItem::action(text, gpui_kit::NoAction).disabled(true),
+            Item::Submenu { text, items } => MenuItem::submenu(Menu::new(text).items(menu_items(items, shown, cx))),
             Item::Action { action, text, accelerator } => {
                 let chosen = MenuItemChosen(action.name().into());
-                if let Some(accelerator) = accelerator {
-                    keys.push((keystroke(accelerator), chosen.clone()));
-                }
+                let key = match keys::menu_command(action.name()) {
+                    Some(command) => keys::menu_key(command, cx),
+                    None => accelerator.map(keystroke),
+                };
+                shown.extend(key.map(|key| (key, chosen.boxed_clone())));
                 MenuItem::action(text, chosen)
             }
-            Item::Native { role, text } => native(role, text),
+            Item::Native { role, text } => {
+                if role == Native::Quit {
+                    shown.extend(keys::menu_key("ade::Quit", cx).map(|key| (key, Quit.boxed_clone())));
+                }
+                native(role, text)
+            }
         })
         .collect()
 }
@@ -357,17 +371,32 @@ fn native(role: Native, text: String) -> MenuItem {
     }
 }
 
-/// Builds the menu bar from the host's, in the window's language. Its keys are bound with it.
+/// Builds the menu bar from the host's, in the window's language and with the user's keys. It only shows the keys: a press
+/// is the keymap's (`ui::keys`), so they are bound where no view ever is.
 pub fn set_menu(cx: &mut App) {
-    let mut keys = Vec::new();
-    let menus: Vec<Menu> = desktop::application_menu(&app(cx)).into_iter().map(|top| Menu::new(SharedString::from(top.text)).items(menu_items(top.items, &mut keys))).collect();
-    let keys: Vec<KeyBinding> = keys.into_iter().filter_map(|(key, chosen)| KeyBinding::load(&key, Box::new(chosen), None, false, None, cx).ok()).collect();
-    cx.bind_keys(keys);
+    // A view's test runs over a host without a desktop.
+    if app(cx).try_state::<desktop::Desktop>().is_none() {
+        return;
+    }
+    let mut shown = Vec::new();
+    let menus: Vec<Menu> = desktop::application_menu(&app(cx)).into_iter().map(|top| Menu::new(SharedString::from(top.text)).items(menu_items(top.items, &mut shown, cx))).collect();
+    let nowhere: Rc<KeyBindingContextPredicate> = Rc::new(KeyBindingContextPredicate::Identifier("ApplicationMenu".into()));
+    let bind = |key: &str, action: Box<dyn Action>, cx: &App| KeyBinding::load(key, action, Some(nowhere.clone()), false, None, cx).ok();
+    let shell = cx.global::<Shared>().0.clone();
+    let now = shown.iter().map(|(key, action)| (key.clone(), action.name())).collect();
+    let before = shell.update(cx, |shell, _| std::mem::replace(&mut shell.menu_keys, now));
+    // The menu shows the first key of an action that is still bound.
+    let unbound = before.iter().filter_map(|(key, action)| bind(key, Box::new(Unbind((*action).into())), cx));
+    let bindings: Vec<KeyBinding> = unbound.chain(shown.into_iter().filter_map(|(key, action)| bind(&key, action, cx))).collect();
+    cx.bind_keys(bindings);
     cx.set_menus(menus);
 }
 
 fn bind_menu(cx: &mut App) {
     cx.on_action(|MenuItemChosen(name): &MenuItemChosen, cx| {
+        if keys::left_to_the_view() {
+            return;
+        }
         if let Some(action) = MenuAction::ALL.into_iter().find(|action| action.name() == name) {
             desktop::menu_event(&app(cx), action);
         }
@@ -375,13 +404,17 @@ fn bind_menu(cx: &mut App) {
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
-    cx.on_action(|_: &Quit, cx| quit(cx));
+    cx.on_action(|_: &Quit, cx| {
+        if !keys::left_to_the_view() {
+            quit(cx);
+        }
+    });
     cx.on_action(|_: &Minimize, cx| in_window(cx, |window, _| window.minimize_window()));
     cx.on_action(|_: &ZoomWindow, cx| in_window(cx, |window, _| window.zoom_window()));
     cx.on_action(|_: &BringAllToFront, cx| cx.activate(true));
     cx.on_action(|_: &About, _| about());
     #[cfg(target_os = "macos")]
-    cx.bind_keys([KeyBinding::new("cmd-h", Hide, None), KeyBinding::new("alt-cmd-h", HideOthers, None), KeyBinding::new("cmd-q", Quit, None), KeyBinding::new("cmd-m", Minimize, None)]);
+    cx.bind_keys([KeyBinding::new("cmd-h", Hide, None), KeyBinding::new("alt-cmd-h", HideOthers, None), KeyBinding::new("cmd-m", Minimize, None)]);
 }
 
 fn in_window(cx: &mut App, act: impl FnOnce(&mut Window, &mut App) + 'static) {
@@ -406,16 +439,70 @@ fn runs(cx: &App) -> bool {
     app(cx).try_state::<ade_host::Launch>().is_some()
 }
 
-/// Quits, unless a turn runs: then the main window asks first, with the overlay of `ui::quit`.
+/// The app ends now, whatever is open or not saved.
+pub fn end(cx: &mut App) {
+    let shell = cx.global::<Shared>().0.clone();
+    shell.update(cx, |shell, _| shell.leaving = true);
+    ade_host::window::exiting();
+    cx.quit();
+}
+
+/// Quits once what the user wrote is saved. While a turn runs the main window asks first, with the overlay of `ui::quit`.
 pub fn quit(cx: &mut App) {
-    if !runs(cx) {
-        return cx.quit();
+    if !runs(cx) || window("main", cx).is_none() {
+        return end(cx);
     }
-    match ade_host::quitting(&app(cx)) {
-        ade_host::Leave::Now | ade_host::Leave::Hide => cx.quit(),
-        ade_host::Leave::Ask => {
-            let _ = app(cx).emit_to("main", "quit", ());
+    let asks = ade_host::quitting(&app(cx)) == ade_host::Leave::Ask;
+    let _ = app(cx).emit_to("main", if asks { "quit" } else { "quit-menu" }, ());
+}
+
+/// The Dock, a logout or another app asks this one to end: whether it may at once. Else it asks its user or saves
+/// first, and ends by itself.
+#[cfg(target_os = "macos")]
+fn may_end(cx: &mut App) -> bool {
+    if cx.global::<Shared>().0.read(cx).leaving || !runs(cx) || window("main", cx).is_none() {
+        return true;
+    }
+    if !crate::ui::drafts::pending(cx) && !ade_host::window::working(app(cx).state()) && crate::ui::settings::memory::can_leave(cx) {
+        ade_host::window::exiting();
+        return true;
+    }
+    quit(cx);
+    false
+}
+
+/// gpui's delegate has no `applicationShouldTerminate:`, so AppKit would end the app without a question.
+#[cfg(all(target_os = "macos", not(test)))]
+fn answer_termination(cx: &App) {
+    use std::cell::OnceCell;
+
+    use objc2::ffi::class_addMethod;
+    use objc2::runtime::{AnyObject, Imp, Sel};
+    use objc2::{msg_send, sel};
+    thread_local!(static APP: OnceCell<gpui_kit::AsyncApp> = const { OnceCell::new() });
+    extern "C-unwind" fn should_terminate(_: &AnyObject, _: Sel, _: *mut AnyObject) -> usize {
+        // NSTerminateNow is 1, NSTerminateCancel 0.
+        APP.with(|app| app.get().is_none_or(|app| app.clone().update(may_end))) as usize
+    }
+    APP.with(|app| drop(app.set(cx.to_async())));
+    let application = objc2_app_kit::NSApplication::sharedApplication(objc2_foundation::MainThreadMarker::new().expect("gpui runs on the main thread"));
+    // SAFETY: the method has the signature AppKit calls it with (an NSUInteger for the sender), and is added to the class
+    // of gpui's delegate on the thread that calls it.
+    unsafe {
+        let delegate: *mut AnyObject = msg_send![&application, delegate];
+        if let Some(delegate) = delegate.as_ref() {
+            let class = std::ptr::from_ref(delegate.class()).cast_mut();
+            let method: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> usize = should_terminate;
+            class_addMethod(class, sel!(applicationShouldTerminate:), std::mem::transmute::<_, Imp>(method), c"Q@:@".as_ptr());
         }
+    }
+}
+
+/// What the window's close button does.
+#[cfg(feature = "driver")]
+pub fn press_close(label: &str, window: &mut Window, cx: &mut App) {
+    if may_close(label, window, cx) {
+        window.remove_window();
     }
 }
 
@@ -425,9 +512,10 @@ pub fn may_close(label: &str, window: &mut Window, cx: &mut App) -> bool {
         return true;
     }
     match ade_host::closing(&app(cx)) {
+        // The window goes with the app, once what it holds is saved.
         ade_host::Leave::Now => {
-            cx.quit();
-            true
+            quit(cx);
+            false
         }
         ade_host::Leave::Hide => {
             perform(WindowAct::Hide, window, cx);
@@ -480,6 +568,9 @@ pub mod tests {
     #[test]
     fn an_accelerator_reads_as_a_keystroke() {
         let first = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
-        assert_eq!([keystroke("CmdOrCtrl+Shift+V"), keystroke("CmdOrCtrl+-"), keystroke("Ctrl+Command+F"), keystroke("F11")], [format!("{first}-shift-v"), format!("{first}--"), "ctrl-cmd-f".into(), "f11".into()]);
+        assert_eq!(
+            [keystroke("CmdOrCtrl+Shift+V"), keystroke("CmdOrCtrl+-"), keystroke("Ctrl+Command+F"), keystroke("F11")],
+            [format!("{first}-shift-v"), format!("{first}--"), "ctrl-cmd-f".into(), "f11".into()]
+        );
     }
 }

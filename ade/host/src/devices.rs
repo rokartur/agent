@@ -9,7 +9,7 @@
 //! Each command takes typed values and runs fixed programs (`xcrun simctl`, `adb`, `emulator`, `axe`, `idb`, `ssh`)
 //! with checked ids, never a line of the page's text.
 //!
-//! Integration: `mod devices;`, `devices::mcp::run()` for `--device-mcp` before CEF starts,
+//! Integration: `mod devices;`, `devices::mcp::run()` for `--device-mcp` before the window opens,
 //! `.manage(devices::Devices::default())`, the commands below in `commands.rs` and `capabilities/default.json`,
 //! `devices::listen_agents(&handle)` in `setup`, `devices::forget_window(app, &label)` when a window is destroyed, and
 //! `devices::agent_mcp_server(&app, &store.root, &thread)` among a starting agent session's MCP servers. See
@@ -21,9 +21,9 @@ mod config;
 mod control;
 mod discover;
 mod exec;
-mod frame;
+pub mod frame;
 pub mod mcp;
-mod model;
+pub mod model;
 mod ssh;
 mod stream;
 

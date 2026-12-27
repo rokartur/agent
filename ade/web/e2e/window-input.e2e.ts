@@ -4,8 +4,8 @@ import { expect, invoke, newHome, seedIndex, test } from "./app";
 import { chat, composer, desktopHome, FAST, front, sent } from "./desktop-fixtures";
 import type { Page } from "@playwright/test";
 
-const width = (page: Page) =>
-  page.locator("main.workspace").evaluate((node) => node.style.getPropertyValue("--sidebar-width"));
+const width = async (page: Page) =>
+  `${(await page.getByRole("complementary", { name: "Sessions" }).boundingBox())!.width}px`;
 
 test("WIN-103: dragging outside the window, resetting, restarting and switching profiles leave independent widths", async ({
   launch,

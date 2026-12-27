@@ -12,6 +12,7 @@ use icu_normalizer::ComposingNormalizerBorrowed;
 use super::link::OutsideFile;
 use super::text::TextView;
 use super::view::Source;
+use crate::host;
 use crate::i18n::tr;
 use crate::look::{look, text};
 use crate::ui::kit::button::{Button, Variant};
@@ -45,10 +46,10 @@ fn choose(path: &Path, name: &str) -> Result<String, &'static str> {
 
 impl Outside {
     fn choose(&mut self, window: &mut Window, cx: &mut Context<Outside>) {
-        let chosen = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+        let chosen = host::choose(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None }, cx);
         let name = self.target.name.clone();
         self._choosing = cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = chosen.await else { return };
+            let Ok(paths) = chosen.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
             let _ = this.update(cx, |this, cx| {
                 (this.reading, this.error) = (true, None);

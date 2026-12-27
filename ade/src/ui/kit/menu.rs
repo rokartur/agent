@@ -456,7 +456,9 @@ impl Tree {
         let this = tree.read(cx);
         let depth = this.active;
         let Some(level) = this.levels.get(depth) else { return true };
-        let (current, count, context) = (level.row, level.rows.len(), this.dress == Dress::Context);
+        // A screen reader may have given a row the keyboard itself.
+        let current = level.focus.iter().position(|focus| focus.is_focused(window)).or(level.row);
+        let (count, context) = (level.rows.len(), this.dress == Dress::Context);
         let now = cx.background_executor().now();
         let step = |by: isize| {
             // A context menu passes over the rows that are off.
@@ -605,6 +607,7 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
     let mut surface = text(popup(cx), 400, 14., 20.)
         .id(("menu", depth))
         .role(Role::Menu)
+        .key_context("Menu")
         .flex()
         .flex_col()
         .min_w(width)
@@ -686,7 +689,7 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
         })
         .aria_label(item.name.clone())
         .when_some(item.checked, |row, checked| row.aria_toggled(if checked { Toggled::True } else { Toggled::False }))
-        .when(submenu.is_some(), |row| row.aria_expanded(open))
+        .when(submenu.is_some(), |row| row.aria_expanded(open).data("aria-haspopup", "menu"))
         .when_some(item.value, |row, value| row.data("value", value))
         .track_focus(&focus)
         .relative()

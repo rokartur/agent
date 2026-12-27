@@ -2,15 +2,15 @@
 //! supplies the parent-child relation, and the renderer never tells us a request id.
 use super::{Agent, Arc, Event, Live, Serialize, SessionMeta, SessionState, Sessions, Store, Value, event, json, transfer};
 
-#[derive(Serialize, specta::Type)]
+#[derive(Clone, Serialize, specta::Type)]
 pub struct ChildApproval {
-    child: String,
-    name: String,
-    token: String,
-    title: String,
-    command: Option<String>,
-    feedback: bool,
-    options: Vec<event::PermissionOption>,
+    pub child: String,
+    pub name: String,
+    pub token: String,
+    pub title: String,
+    pub command: Option<String>,
+    pub feedback: bool,
+    pub options: Vec<event::PermissionOption>,
 }
 
 fn visible(meta: &SessionMeta, hidden: &[String]) -> bool {

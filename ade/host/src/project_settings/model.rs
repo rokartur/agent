@@ -1,4 +1,4 @@
-//! The shapes the project settings commands exchange with the page. Arguments arrive camelCase from Tauri; the results
+//! The shapes the project settings commands exchange with the page. Arguments arrive camelCase from the interface; the results
 //! keep these field names (snake_case), like every other command. `contract.json` next to this file holds one sample of
 //! each result and is checked by a test here and by the page's own test, so the two sides cannot drift apart silently.
 

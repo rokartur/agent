@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, invoke, newHome, seedIndex, seedSession, test } from "./app";
+import { pageCalled } from "./reading";
 
 test.skip(process.platform === "win32", "The isolated app-server uses a POSIX launcher.");
 test("CHAT-39: a project grant is exact and revocation reaches the next Codex tool call", async ({ launch }) => {
@@ -81,8 +82,10 @@ send({id,result:{}});
     const frames = page.locator('iframe[title="Agent frame"]');
     // One for each call that was allowed. A frame out of sight holds no page, so a low window may show the last alone.
     await expect(page.locator("[data-visual-reply]:not([data-visual-reply=mini])")).toHaveCount(2);
-    await expect(frames.last()).toHaveAttribute("sandbox", "");
-    await expect(frames.last().contentFrame().locator("p")).toHaveText("Visual 2");
+    await expect(frames.last()).toBeVisible();
+    const drawn = pageCalled(page, "Agent frame");
+    await expect.poll(() => drawn.attribute("sandbox").catch(() => null)).toBe("");
+    expect((await drawn.source("p")).map(({ text }) => text)).toEqual(["Visual 2"]);
     await page.keyboard.press("ControlOrMeta+Comma");
     await page
       .getByRole("navigation", { name: "Settings pages" })
