@@ -209,6 +209,9 @@ enum Playing {
     Error,
 }
 
+/// Moves the thread by a turn of the wheel.
+type Roll = Box<dyn Fn(Pixels, &mut App)>;
+
 /// A video in its row: a chip until it is played, so that only what plays has a web view.
 enum Film {
     Tile,
@@ -225,14 +228,14 @@ struct Attachment {
     preview: Option<Held<Option<Arc<Image>>>>,
     player: Player,
     film: Film,
-    roll: Box<dyn Fn(Pixels, &mut App)>,
+    roll: Roll,
     notice: Option<(SharedString, Task<()>)>,
     track: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     slider: FocusHandle,
 }
 
 impl Attachment {
-    fn new(path: String, relative: Option<String>, roll: Box<dyn Fn(Pixels, &mut App)>, cx: &mut Context<Attachment>) -> Attachment {
+    fn new(path: String, relative: Option<String>, roll: Roll, cx: &mut Context<Attachment>) -> Attachment {
         let name: SharedString = base_name(&path).to_string().into();
         let preview = decodable(&name).then(|| {
             let asked = path.clone();
