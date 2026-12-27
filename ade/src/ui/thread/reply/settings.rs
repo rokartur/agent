@@ -15,7 +15,7 @@ use super::nature::Row;
 use super::parts::{Desk, GROUPS, NextGroup, PreviousGroup, Rows, bind_groups, copy, inner, mono, pane, scroll, status};
 use super::{Page, nature};
 use crate::look::{look, radius, text};
-use crate::ui::keys::composing;
+use crate::ui::keys::{self, composing};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::focus_ring;
 use crate::ui::kit::input::Input;
@@ -501,7 +501,7 @@ impl Settings {
     }
 
     fn take_action(&mut self, key: &str, window: &mut Window, cx: &mut Context<Settings>) {
-        if self.take_key(key, false, false, None, window, cx) {
+        if self.take_key(key, false, keys::held(cx), None, window, cx) {
             cx.stop_propagation();
         }
     }
