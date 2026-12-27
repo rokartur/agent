@@ -235,11 +235,6 @@ pub fn prepare_own(id: String, command: Vec<String>, cx: &mut App) {
     programs.prepared.insert(id, Launch { cwd: None, command, started: None });
 }
 
-#[cfg(test)]
-pub fn own(cx: &App) -> Vec<String> {
-    cx.try_global::<Programs>().map(|programs| programs.own.iter().cloned().collect()).unwrap_or_default()
-}
-
 /// `terminal` is a settle script's in `cwd`.
 pub fn prepare_settle(terminal: &str, cwd: String, cx: &mut App) {
     cx.default_global::<Programs>().settling.insert(terminal.into(), Settling { cwd, failure: None });
