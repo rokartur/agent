@@ -1,7 +1,7 @@
 // What a script of the tests can ask a page, answered from the native app's window: `page.evaluate` runs the script here,
 // over stand-ins for `document`, its elements and `localStorage`. What the app cannot tell throws `Unsupported`.
 import type { Page } from "./page";
-import { type Node, select, Unsupported } from "./tree";
+import { type Node, outline, select, Unsupported } from "./tree";
 
 type Doing = () => Promise<unknown>;
 
@@ -144,6 +144,11 @@ export class Element {
       getPropertyValue: (name: string) => variables[name] ?? "",
       fontSize: variables["font-size"],
     });
+  }
+
+  /** All it says, for a test that looks for what must not be there. */
+  get outerHTML() {
+    return outline(this.node);
   }
 
   getAttribute(name: string) {

@@ -153,7 +153,7 @@ export class Node {
   }
 
   get disabled(): boolean {
-    return this.fieldBox?.data?.["aria-disabled"] === "true" || upward(this, (node) => !!node.raw.disabled);
+    return (this.fieldBox ?? this.raw).data?.["aria-disabled"] === "true" || upward(this, (node) => !!node.raw.disabled);
   }
 
   /** Whether its text can only be read. */
@@ -539,7 +539,11 @@ export function select(scope: Node, selector: string): Node[] {
   return all.filter((node) => found.has(node));
 }
 
-export const containsText = (node: Node, wanted: Match) => matches(node.text, wanted) || matches(node.spaced, wanted);
+/** A terminal breaks a long line where its last column is, so its text is also looked at without the breaks. */
+export const containsText = (node: Node, wanted: Match) =>
+  matches(node.text, wanted) ||
+  matches(node.spaced, wanted) ||
+  ([...node.within()].some((inner) => inner.raw.role === "Terminal") && matches(node.text.replaceAll("\n", ""), wanted));
 
 /** The innermost element with that text, as `getByText` finds it. */
 function ownText(node: Node, wanted: Match, exact: boolean, elements = false): boolean {

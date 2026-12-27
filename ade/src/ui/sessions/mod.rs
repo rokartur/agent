@@ -612,7 +612,7 @@ impl Sessions {
             .h(px(ROW))
             .on_mouse_move(cx.listener(move |list, _, _, cx| list.activate(at, cx)))
             .on_key_down(cx.listener(move |list, event: &gpui_kit::KeyDownEvent, window, cx| {
-                if event.keystroke.key == "x" && !event.keystroke.modifiers.modified() && !event.is_held {
+                if event.keystroke.key == "x" && !crate::ui::keys::composing(&event.keystroke) && !event.keystroke.modifiers.modified() && !event.is_held {
                     list.activate(at, cx);
                     list.ask_to_stop(at, window, cx);
                 }

@@ -63,9 +63,11 @@ test("CHAT-90: changing effort display never changes the effort selected by the 
     await nav.getByRole("button", { name: "Appearance", exact: true }).click();
     await page.getByRole("combobox", { name: "Effort display" }).click();
     await page.getByRole("option", { name: value, exact: true }).click();
+    // The Appearance page has one of its own under the one of the settings.
     await page
       .getByRole("region", { name: "Settings", exact: true })
       .getByRole("button", { name: "Done", exact: true })
+      .first()
       .click();
     await expect(nav).toHaveCount(0);
     await expect(effort).toHaveAttribute("aria-label", before!);

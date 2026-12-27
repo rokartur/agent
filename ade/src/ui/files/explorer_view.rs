@@ -694,7 +694,10 @@ impl Render for Explorer {
                     over.set(event.bounds.contains(&event.event.position).then(SharedString::default));
                     let (over, settled) = (over.clone(), settled.clone());
                     cx.defer(move |cx| {
-                        let _ = settled.update(cx, |view, cx| view.hover(over.take(), cx));
+                        // Two moves may come before this runs, so the answer stays for the second.
+                        let folder = over.take();
+                        over.set(folder.clone());
+                        let _ = settled.update(cx, |view, cx| view.hover(folder, cx));
                     });
                 })
                 .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {

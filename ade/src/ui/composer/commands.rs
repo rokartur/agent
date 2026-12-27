@@ -129,7 +129,11 @@ pub(super) fn replies(id: &str, cx: &mut Context<Composer>) -> Entity<Replies> {
     let (runs, closes) = (cx.weak_entity(), cx.weak_entity());
     let run = Rc::new(move |command: String, window: &mut Window, cx: &mut App| {
         // The second click of a double one comes before the dialog shows that it waits.
-        let _ = runs.update(cx, |this, cx| if !this.handling { this.run(command, window, cx) });
+        let _ = runs.update(cx, |this, cx| {
+            if !this.handling {
+                this.run(command, window, cx)
+            }
+        });
     });
     let close = Rc::new(move |window: &mut Window, cx: &mut App| drop(closes.update(cx, |this, cx| this.close_panel(window, cx))));
     let id = id.to_string();

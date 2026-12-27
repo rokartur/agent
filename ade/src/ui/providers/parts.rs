@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Entity, FocusHandle, Keystroke, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, ElementId, Entity, FocusHandle, FontWeight, Keystroke, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, px};
 use serde::de::DeserializeOwned;
 
 use crate::look::{fade, look, mono_family, radius, text};
@@ -175,13 +175,13 @@ pub fn summary(id: &'static str, words: impl Into<SharedString>, window: &mut Wi
     let open = window.use_keyed_state(id, cx, |_, _| false);
     let shown = *open.read(cx);
     let button = press(ElementId::Name(format!("{id} summary").into()), words.clone(), radius::SM, 1., window, cx);
-    let button = button.min_w_0().data("tag", "summary").pl(px(FOLD)).aria_expanded(shown).child(triangle(shown)).child(div().min_w_0().child(words)).on_click(move |_, _, cx| {
+    let button = button.text_size(px(14.)).line_height(px(20.)).min_w_0().data("tag", "summary").pl(px(FOLD)).aria_expanded(shown).child(triangle(shown)).child(div().min_w_0().child(words)).on_click(move |_, _, cx| {
         open.update(cx, |open, cx| {
             *open = !*open;
             cx.notify();
         })
     });
-    (text(div(), 500, 14., 20.).flex().child(button), shown)
+    (div().font_weight(FontWeight::MEDIUM).flex().child(button), shown)
 }
 
 /// `value` as the view's own state, drawn again when it changes.
