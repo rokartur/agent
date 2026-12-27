@@ -1024,6 +1024,10 @@ impl ElementIdStack {
         self.ids.pop()
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.ids.len()
+    }
+
     pub(crate) fn clear(&mut self) {
         self.ids.clear();
         self.hashes.clear();

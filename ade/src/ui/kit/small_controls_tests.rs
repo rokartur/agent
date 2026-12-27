@@ -187,6 +187,8 @@ fn a_tooltip_stays_away_when_a_menu_gives_the_focus_back(cx: &mut TestAppContext
             .content(|items, _, _| items.item(menu::Item::new("Wrap lines")));
         div().flex().gap(px(60.)).p(px(100.)).child(menu).child(Button::new("next").label("Next").tooltip("Next change")).into_any_element()
     });
+    // An open menu hears its keys through this.
+    cx.update(super::install);
     let mut after = |key: &str| {
         cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
         let mut seen = (Vec::new(), None);

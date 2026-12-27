@@ -593,6 +593,8 @@ impl Focusable for Device {
 
 impl Render for Device {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Device>) -> impl IntoElement {
+        #[cfg(feature = "driver")]
+        crate::e2e::fails("device");
         let (state, failure) = (self.state.data(cx).cloned(), self.state.error(cx).cloned());
         let secondary = look(cx).text_secondary;
         let body = match (&state, failure) {
