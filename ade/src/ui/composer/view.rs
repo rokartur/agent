@@ -1613,7 +1613,7 @@ impl Composer {
         }
         let meta = row.then(|| div().flex().flex_1().min_w_0().items_center().children(workspace).children(permissions));
         let pickers = picks.then(|| div().flex().min_w_0().items_center().ml_auto().child(self.pickers.clone()).children(usage.map(|usage| parts::context_usage(usage, cost, cx))));
-        Some(parts::tray().data("class", "composer-meta").children(meta).children(pickers).into_any_element())
+        Some(parts::tray().data("class", "composer-meta composer-pickers").children(meta).children(pickers).into_any_element())
     }
 
     fn open_file(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {

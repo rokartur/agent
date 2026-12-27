@@ -882,6 +882,7 @@ impl Render for Providers {
         });
         div()
             .id("providers")
+            .data("owns", "providers")
             .role(Role::Region)
             .aria_label("Providers")
             .track_focus(&self.focus)

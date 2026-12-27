@@ -222,7 +222,7 @@ impl Render for DiagnosticsSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<DiagnosticsSettings>) -> impl IntoElement {
         let feedback = self.feedback(window, cx);
         let place = self.place.clone();
-        let view = Button::new("view-diagnostics").size_of(Size::Sm).variant(Variant::Secondary).label(tr("View diagnostics", cx)).on_click(move |_, window, cx| place.open("diagnostics-details", window, cx));
+        let view = Button::new("open diagnostics").size_of(Size::Sm).variant(Variant::Secondary).label(tr("View diagnostics", cx)).on_click(move |_, window, cx| place.open("diagnostics-details", window, cx));
         let details = Row::new(tr("Diagnostics", cx)).id("view-diagnostics").description(tr("Inspect processes, resource use, and logs on this machine.", cx)).control(view);
         let start = Button::new("start-triage").size_of(Size::Sm).variant(Variant::Primary).label(tr("Triage", cx)).loading(self.starting).on_click(cx.listener(|page, _, window, cx| page.triage(window, cx)));
         let words = tr("Starts a session that reads Agent's log and works out what went wrong. You describe the problem and pick the agent first: nothing is sent before you do.", cx);
