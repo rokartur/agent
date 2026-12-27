@@ -68,6 +68,7 @@ fn main() {
         storage::install((!bench).then_some(root.as_path()), cx);
         prefs::install(cx);
         query::install(cx);
+        ui::kit::install(cx);
         host::install(host.clone(), requests, cx);
         match store {
             Ok(store) => {
