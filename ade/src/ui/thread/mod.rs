@@ -3,9 +3,9 @@
 //! `session-*.tsx`, `media*.ts*`, `mcp-app*.ts*`, `read-aloud*.ts*`).
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Empty, Window};
+use gpui_kit::{AnyElement, App, Window};
 
-use super::unbuilt::unbuilt;
+pub use details::Details;
 pub use session::{Overview, Thread, none_active};
 pub use subagents::Subagents;
 
@@ -15,6 +15,7 @@ mod cards;
 pub mod children;
 mod controls;
 pub mod conversation;
+pub mod details;
 pub mod earlier;
 mod fences;
 mod frames;
@@ -42,11 +43,6 @@ mod subagents;
 pub mod times;
 mod tools;
 mod transcript;
-
-unbuilt!(
-    /// The card of thread details, beside the lane of the conversation or over it (`thread-details*.tsx`).
-    Details(session: String)
-);
 
 /// What the session's plugins say in the title bar, None when they say nothing (`ThreadPluginStatus`).
 pub fn plugin_status(_session: &str, _: &mut Window, _: &mut App) -> Option<AnyElement> {

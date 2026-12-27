@@ -91,17 +91,17 @@ pub struct SettingField {
 #[derive(Debug, Serialize)]
 pub struct MachineLoad {
     /// Percent of all cores together.
-    cpu: Option<f32>,
-    cores: usize,
-    memory: Option<Space>,
-    disk: Option<Space>,
+    pub cpu: Option<f32>,
+    pub cores: usize,
+    pub memory: Option<Space>,
+    pub disk: Option<Space>,
 }
 
 /// Bytes in use out of all there are.
-#[derive(Debug, Serialize)]
-struct Space {
-    used: u64,
-    total: u64,
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Space {
+    pub used: u64,
+    pub total: u64,
 }
 
 fn machine_load() -> MachineLoad {
