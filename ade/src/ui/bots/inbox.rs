@@ -410,32 +410,26 @@ impl Render for Resume {
                 cx.notify();
             })));
         };
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(px(8.))
-            .child(Textarea::new(text, "What should it do now?").labelled())
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .child(button("go-on", "Resume", Variant::Primary).disabled(busy).on_click(cx.listener(|form, _, _, cx| {
-                        let text = form.text.as_ref().map(|text| text.read(cx).value().to_string()).unwrap_or_default();
-                        let (change, this) = (BotChange::Resume { job: form.job.clone(), text }, cx.weak_entity());
-                        let closes = move |_, cx: &mut App| {
-                            let _ = this.update(cx, |form, cx| {
-                                form.text = None;
-                                cx.notify();
-                            });
-                        };
-                        form.acts.update(cx, |acts, cx| acts.change(change, "It goes on.", cx, closes));
-                    })))
-                    .child(button("cancel", "Cancel", Variant::Ghost).on_click(cx.listener(|form, _, _, cx| {
-                        form.text = None;
-                        cx.notify();
-                    }))),
-            )
+        div().flex().flex_col().w_full().gap(px(8.)).child(Textarea::new(text, "What should it do now?").labelled()).child(
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(button("go-on", "Resume", Variant::Primary).disabled(busy).on_click(cx.listener(|form, _, _, cx| {
+                    let text = form.text.as_ref().map(|text| text.read(cx).value().to_string()).unwrap_or_default();
+                    let (change, this) = (BotChange::Resume { job: form.job.clone(), text }, cx.weak_entity());
+                    let closes = move |_, cx: &mut App| {
+                        let _ = this.update(cx, |form, cx| {
+                            form.text = None;
+                            cx.notify();
+                        });
+                    };
+                    form.acts.update(cx, |acts, cx| acts.change(change, "It goes on.", cx, closes));
+                })))
+                .child(button("cancel", "Cancel", Variant::Ghost).on_click(cx.listener(|form, _, _, cx| {
+                    form.text = None;
+                    cx.notify();
+                }))),
+        )
     }
 }
 

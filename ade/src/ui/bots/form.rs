@@ -167,9 +167,10 @@ impl BotForm {
         let daily_tokens = typed(count(bot.daily_tokens), "No limit", ANY, |bot, text| bot.daily_tokens = limit(&text, MOST), window, cx);
         let daily_cost = typed(if bot.daily_cost > 0. { bot.daily_cost.to_string() } else { String::new() }, "No limit", ANY, |bot, text| bot.daily_cost = limit(&text, MOST) as f64, window, cx);
 
-        let (instructions, wish) = (area(bot.instructions.clone(), 8, window, cx), cx.new(|cx| {
-            TextareaState::new(window, cx).rows(2).placeholder("Every morning check the failing tests and open an issue for each new one.")
-        }));
+        let (instructions, wish) = (
+            area(bot.instructions.clone(), 8, window, cx),
+            cx.new(|cx| TextareaState::new(window, cx).rows(2).placeholder("Every morning check the failing tests and open an issue for each new one.")),
+        );
         _changes.push(cx.observe(&wish, |_, _, cx| cx.notify()));
         let options = ask((bot.command.clone(), bot.account.clone(), bot.model.clone()), cx);
         let mut form = BotForm {
@@ -430,18 +431,7 @@ impl BotForm {
                 })
                 .collect();
             let note = format!("Kept in {folder}. Whoever changes the repository writes these: read one before you make it.");
-            parts.push(
-                div()
-                    .id("bots-kept")
-                    .role(Role::Group)
-                    .aria_label(format!("Bots kept in {folder}"))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(quiet(note, cx))
-                    .child(grid(bots))
-                    .into_any_element(),
-            );
+            parts.push(div().id("bots-kept").role(Role::Group).aria_label(format!("Bots kept in {folder}")).flex().flex_col().gap(px(8.)).child(quiet(note, cx)).child(grid(bots)).into_any_element());
         }
         if let Some(error) = held.error(cx).cloned() {
             parts.push(quiet(error, cx).id("kept-failed").role(Role::Alert).into_any_element());
@@ -657,7 +647,11 @@ impl BotForm {
             "It offers what it finds in the Inbox and starts nothing without your yes."
         };
         fieldset("Work")
-            .child(Switch::new("worktree", self.bot.worktree).label("New work in a worktree of its own").on_change(cx.processor(|form: &mut BotForm, on: bool, _, cx| form.set(|bot| bot.worktree = on, cx))))
+            .child(
+                Switch::new("worktree", self.bot.worktree)
+                    .label("New work in a worktree of its own")
+                    .on_change(cx.processor(|form: &mut BotForm, on: bool, _, cx| form.set(|bot| bot.worktree = on, cx))),
+            )
             .child(quiet("In a project with a repository. What it does stays apart from your checkout and from other bots.", cx))
             .child(every)
             .when(looks, |work| {
@@ -814,11 +808,7 @@ impl Render for BotForm {
             .gap(px(20.))
             .pb(px(32.))
             .child(fieldset("Profile").child(figure).child(pair))
-            .child(
-                fieldset("Job")
-                    .children(starts)
-                    .child(Textarea::new(&self.instructions, "Instructions").labelled().description("Sent with the first prompt of every session, with its memory.")),
-            )
+            .child(fieldset("Job").children(starts).child(Textarea::new(&self.instructions, "Instructions").labelled().description("Sent with the first prompt of every session, with its memory.")))
             .child(place)
             .child(more)
             .child(
@@ -826,7 +816,9 @@ impl Render for BotForm {
                     .flex()
                     .justify_end()
                     .gap(px(8.))
-                    .child(Button::new("cancel").variant(Variant::Ghost).label("Cancel").on_click(move |_, window, cx| go(back.clone().map_or(BotPlace::Inbox, |id| BotPlace::Bot(id, None)), window, cx)))
+                    .child(
+                        Button::new("cancel").variant(Variant::Ghost).label("Cancel").on_click(move |_, window, cx| go(back.clone().map_or(BotPlace::Inbox, |id| BotPlace::Bot(id, None)), window, cx)),
+                    )
                     .child(
                         Button::new("save")
                             .variant(Variant::Primary)

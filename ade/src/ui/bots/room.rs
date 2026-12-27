@@ -236,10 +236,7 @@ impl RoomPage {
         let ready = !edit.name.read(cx).value().trim().is_empty() && !edit.members.is_empty();
         let none = bots.is_empty();
         let back = room.is_some();
-        let fields = fieldset("")
-            .child(Input::new(&edit.name, "Name").labelled())
-            .child(checks("room-bots", "Bots").children(bots))
-            .when(none, |fields| fields.child(quiet("Make a bot first.", cx)));
+        let fields = fieldset("").child(Input::new(&edit.name, "Name").labelled()).child(checks("room-bots", "Bots").children(bots)).when(none, |fields| fields.child(quiet("Make a bot first.", cx)));
         let foot = div()
             .flex()
             .justify_end()
@@ -358,22 +355,20 @@ impl RoomPage {
             .iter()
             .enumerate()
             .map(|(at, file)| {
-                link(("room-file", at), format!("{} ×", file.sized.name), window, cx).aria_label(SharedString::from(format!("Remove {}", file.sized.name))).on_click(cx.listener(move |page, _, _, cx| {
-                    page.files.remove(at);
-                    cx.notify();
-                }))
+                link(("room-file", at), format!("{} ×", file.sized.name), window, cx).aria_label(SharedString::from(format!("Remove {}", file.sized.name))).on_click(cx.listener(
+                    move |page, _, _, cx| {
+                        page.files.remove(at);
+                        cx.notify();
+                    },
+                ))
             })
             .collect();
-        let foot = line()
-            .child(button("attach", "Attach", Variant::Ghost).on_click(cx.listener(|page, _, window, cx| page.attach(window, cx))))
-            .children(files)
-            .child(spacer())
-            .child(
-                button("send", "Send", Variant::Primary)
-                    .disabled(words.trim().is_empty() || locked)
-                    .loading(self.ctx.acts.read(cx).busy == "post")
-                    .on_click(cx.listener(|page, _, window, cx| page.send(window, cx))),
-            );
+        let foot = line().child(button("attach", "Attach", Variant::Ghost).on_click(cx.listener(|page, _, window, cx| page.attach(window, cx)))).children(files).child(spacer()).child(
+            button("send", "Send", Variant::Primary)
+                .disabled(words.trim().is_empty() || locked)
+                .loading(self.ctx.acts.read(cx).busy == "post")
+                .on_click(cx.listener(|page, _, window, cx| page.send(window, cx))),
+        );
         div()
             .id("room-compose")
             .role(Role::Form)

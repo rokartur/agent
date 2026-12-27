@@ -15,10 +15,10 @@ use crate::query::{self, Held};
 use crate::ui::automations::model::relative_time;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::markdown::Markdown;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::{self, Select};
 use crate::ui::kit::textarea::TextareaState;
-use crate::ui::kit::markdown::Markdown;
 use crate::ui::kit::{focus_ring, focus_visible, part, tooltip};
 use crate::ui::nav::{self, BotPlace, Go, Page};
 
@@ -139,7 +139,22 @@ pub fn bot_options(view: &View, first: (&str, &str)) -> Vec<(String, String)> {
 
 /// `.bots-page`.
 pub fn page(id: &'static str, name: impl Into<SharedString>) -> Stateful<Div> {
-    div().id(id).role(Role::Region).aria_label(name.into()).data("class", "bots-page").flex().flex_col().w_full().max_w(px(960.)).min_h_0().min_w_0().h_full().gap(px(12.)).mx_auto().pt(px(18.)).px(px(24.))
+    div()
+        .id(id)
+        .role(Role::Region)
+        .aria_label(name.into())
+        .data("class", "bots-page")
+        .flex()
+        .flex_col()
+        .w_full()
+        .max_w(px(960.))
+        .min_h_0()
+        .min_w_0()
+        .h_full()
+        .gap(px(12.))
+        .mx_auto()
+        .pt(px(18.))
+        .px(px(24.))
 }
 
 /// `.bots-scroll`: what of a page scrolls.
@@ -155,13 +170,7 @@ pub fn column() -> Div {
 /// `.bots-head`, its title and a line under it; what else is in the head comes as children.
 pub fn page_head(title: impl Into<SharedString>, note: impl Into<SharedString>, cx: &App) -> Div {
     let note = note.into();
-    head().child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .child(text(div(), 600, 18., 26.).child(title.into()))
-            .when(!note.is_empty(), |words| words.child(quiet(note, cx))),
-    )
+    head().child(div().flex_1().min_w_0().child(text(div(), 600, 18., 26.).child(title.into())).when(!note.is_empty(), |words| words.child(quiet(note, cx))))
 }
 
 pub fn head() -> Div {
@@ -303,11 +312,7 @@ pub fn pressable(id: impl Into<ElementId>, name: impl Into<SharedString>, corner
 pub fn bot_name(id: impl Into<ElementId>, bot: Option<&Bot>, opens: bool, window: &mut Window, cx: &mut App) -> gpui_kit::AnyElement {
     let Some(bot) = bot else { return quiet("A removed bot", cx).into_any_element() };
     let of = bot.id.clone();
-    let named = if opens {
-        pressable(id, bot.name.clone(), radius::SM, window, cx).hover(|name| name.underline()).on_click(move |_, window, cx| open_bot(&of, window, cx))
-    } else {
-        div().id(id)
-    };
+    let named = if opens { pressable(id, bot.name.clone(), radius::SM, window, cx).hover(|name| name.underline()).on_click(move |_, window, cx| open_bot(&of, window, cx)) } else { div().id(id) };
     text(named, 500, 14., 20.)
         .flex()
         .min_w_0()
