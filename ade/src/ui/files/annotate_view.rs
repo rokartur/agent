@@ -336,7 +336,7 @@ impl Annotate {
         );
         let field = self.label.as_ref().map(|label| {
             let field = kit::Input::new(&label.field).appearance(false).bordered(false).p_0().aria_label(tr("Text label", cx));
-            text(div(), 600, LABEL, LABEL * 1.5)
+            text(div(), 400, LABEL, LABEL * 1.5)
                 .absolute()
                 .left(label.place.x)
                 .top(label.place.y)
@@ -376,6 +376,8 @@ impl Annotate {
             .child(
                 div()
                     .id("drawing")
+                    .data("width", width)
+                    .data("height", height)
                     .role(Role::Image)
                     .aria_label(tr_with("Drawing on {name}", &[("name", &self.name)], cx))
                     .absolute()

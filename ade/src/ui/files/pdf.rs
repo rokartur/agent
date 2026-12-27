@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use gpui_kit::RenderImage;
+use gpui_kit::{RenderImage, SharedString};
 
 use super::find::Pattern;
 use super::xml::Refusal;
@@ -22,6 +22,8 @@ pub const GAP: f32 = 16.;
 pub const MIN_ZOOM: f32 = 0.25;
 pub const MAX_ZOOM: f32 = 3.;
 pub const MAX_HEIGHT: f32 = 15_000.;
+/// The most lines of a page a screen reader gets.
+const MAX_LINES: usize = 1000;
 const UNREADABLE: Refused = Refused::Error("Could not read this PDF. Check the file or open it in another app.");
 
 /// How wide a page is drawn; no `zoom` fits it into the view.
@@ -81,6 +83,8 @@ pub enum Target {
 pub struct Drawn {
     pub image: Arc<RenderImage>,
     pub links: Vec<(Area, Target)>,
+    /// The lines of its text and where each stands.
+    pub lines: Vec<(Area, SharedString)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -132,7 +136,16 @@ impl Pdf {
         let pixels = system.draw(page, size)?;
         let image = image::RgbaImage::from_raw(size.0, size.1, pixels)?;
         let links = system.links(page, 512);
-        Some(Drawn { image: Arc::new(RenderImage::new(vec![image::Frame::new(image)])), links })
+        let mut at = 0;
+        let text = system.text(page);
+        let lines = text.split('\n').take(MAX_LINES).filter_map(|line| {
+            let (start, length) = (at, line.encode_utf16().count());
+            at += length + 1;
+            let area = system.areas(page, start, length).into_iter().next().filter(|_| !line.trim().is_empty())?;
+            Some((area, SharedString::from(line.trim().to_string())))
+        });
+        let lines = lines.collect();
+        Some(Drawn { image: Arc::new(RenderImage::new(vec![image::Frame::new(image)])), links, lines })
     }
 
     /// The text of every page, for finding; an error when it is too much.

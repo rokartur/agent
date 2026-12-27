@@ -339,6 +339,7 @@ impl Picker {
             .track_focus(&focus)
             .accessibility_label(row.label.clone())
             .disabled(row.disabled)
+            .aria_disabled(row.disabled || row.inert)
             .relative()
             .flex()
             .w_full()

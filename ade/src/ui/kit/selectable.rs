@@ -9,7 +9,8 @@ use std::rc::Rc;
 use gpui_kit::base::{TextSelection, TextSelectionCoverage, TextSelectionHandle, TextSelectionRegistration, TextSelectionRun};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, Pixels, Point, SharedString, Size, StyledText, Subscription, TextLayout, Window, fill, point,
+    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, Pixels, Point, SharedString, Size, StyledText,
+    Subscription, TextLayout, Window, fill, point,
 };
 
 /// What a copy takes for the selected part of a text.

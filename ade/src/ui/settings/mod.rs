@@ -228,6 +228,10 @@ impl SettingsPage {
                     None => drop(self.openers.remove(&section)),
                 }
             }
+            // What was pressed goes with its page, and the keys of the settings are heard from inside them only.
+            if self.body.contains_focused(window, cx) {
+                self.focus.focus(window, cx);
+            }
         }
         self.navigated = Some(Location { section, hash });
         cx.notify();

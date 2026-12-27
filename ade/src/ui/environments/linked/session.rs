@@ -16,7 +16,7 @@ use super::model::{Kind, Line, Lines, RemoteSession, read_updates};
 use crate::host;
 use crate::look::{look, text};
 use crate::query::{self, Held};
-use crate::ui::environments::parts::{kept_focus, note, problem, rows, sm, small, status, truncated, wide, xs};
+use crate::ui::environments::parts::{kept_focus, note, problem, rows, short_note, sm, small, status, truncated, wide, xs};
 use crate::ui::kit::badge::{Badge, Tone};
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
@@ -117,7 +117,7 @@ impl Render for Sessions {
                 .py(px(8.))
                 .hover(move |style| style.bg(muted))
                 .child(title)
-                .when(!session.folder.is_empty(), |row| row.child(note(session.folder.clone(), cx).w_full().truncate()))
+                .when(!session.folder.is_empty(), |row| row.child(short_note(session.folder.clone(), cx).w_full()))
                 .children(ring);
             div().id(("session", index)).flex_none().child(open)
         });
@@ -334,7 +334,7 @@ impl Render for Pane {
             .px(px(12.))
             .py(px(8.))
             .child(text(div(), 500, 14., 20.).child("Read-only"))
-            .child(status("place", note(place, cx).flex_1().min_w_0().truncate()))
+            .child(status("place", short_note(place, cx).flex_1().min_w_0()))
             .child(connect);
         let how = (!full).then(|| {
             note(format!("To work in this session yourself, pair this device with {label}: make a pairing link in its Client access settings. Only a link with full access connects in one step."), cx)

@@ -195,7 +195,7 @@ impl Workspace {
         let rows = data::sidebar(ade_core::sidebar::View::default(), cx);
         let (width, open) = navigation::sidebar(f32::from(window.viewport_size().width), cx);
         let quit = cx.new(|cx| Quit::new(window, cx));
-        let changes = vec![
+        let mut changes = vec![
             query::watch(&sessions, cx),
             query::watch(&activity, cx),
             query::watch(&details_setting, cx),
@@ -227,6 +227,9 @@ impl Workspace {
             }),
         ];
         browser::watch(window, cx);
+        let desktop = cx.new(|cx| desktop::Desktop::new(window, cx));
+        // The custom frontend covers the pages of the browser.
+        changes.push(cx.observe(&desktop, |_, _, cx| cx.notify()));
         Workspace {
             shown,
             sessions,
@@ -253,7 +256,7 @@ impl Workspace {
             was_sheet: false,
             keyboard: None,
             sidebar: cx.new(|cx| sidebar::Sidebar::new(window, cx)),
-            desktop: cx.new(|cx| desktop::Desktop::new(window, cx)),
+            desktop,
             quit,
             width,
             open,
@@ -629,7 +632,7 @@ impl Workspace {
             can_go_forward: self.visits.can_step(1, &self.list),
             front,
             inset: self.canvas.inset,
-            covered: self.page.is_some() || compact && sidebar || self.canvas.open && !self.canvas.inline,
+            covered: self.page.is_some() || self.desktop.read(cx).over(cx).is_some() || compact && sidebar || self.canvas.open && !self.canvas.inline,
             sidebar,
             compact,
             sidebar_width: self.width,

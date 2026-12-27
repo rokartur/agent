@@ -114,6 +114,8 @@ pub struct Explorer {
     /// The folder under the pointer, before every row has said whether it is theirs.
     over: Rc<Cell<Option<SharedString>>>,
     menu: Option<Bounds<Pixels>>,
+    /// Whether that menu is open: closed it stays, so that it can fade and give the keyboard back to the tree.
+    asks: bool,
     target: Option<Target>,
     failure: Option<SharedString>,
     copies: usize,
@@ -203,6 +205,7 @@ impl Explorer {
             dressing,
             over,
             menu: None,
+            asks: false,
             target: None,
             failure: None,
             copies: 0,
@@ -284,7 +287,7 @@ impl Explorer {
 
     fn open_menu(&mut self, row: &str, at: Bounds<Pixels>, cx: &mut Context<Explorer>) {
         self.inspect(Some(row), cx);
-        self.menu = Some(at);
+        (self.menu, self.asks) = (Some(at), true);
         cx.notify();
     }
 
@@ -385,6 +388,7 @@ impl Explorer {
             .appearance(false)
             .bordered(false)
             .focus_bordered(false)
+            .role(Role::SearchInput)
             .aria_label(tr_with("Search {project} files", &[("project", &project_name(&self.cwd))], cx))
             .h(px(26.))
             .py_0()
@@ -406,7 +410,6 @@ impl Explorer {
             .child(
                 div()
                     .id("search")
-                    .role(Role::Search)
                     .flex_1()
                     .min_w_0()
                     .when(typing, |field| field.rounded(radius::MD).bg(over))
@@ -452,14 +455,14 @@ impl Explorer {
         let (this, closed) = (cx.weak_entity(), cx.weak_entity());
         Menu::new("file-actions")
             .anchor(at)
-            .open(true)
+            .open(self.asks)
             .offset(0.)
             .padding(4.)
             .return_focus(&self.tree.focus_handle(cx))
             .on_change(move |open, _, cx| {
                 if !open {
                     let _ = closed.update(cx, |view, cx| {
-                        view.menu = None;
+                        view.asks = false;
                         cx.notify();
                     });
                 }
@@ -570,7 +573,7 @@ fn dressed(
     let letter = status.map(|status| {
         let color = status_color(&status, colors);
         let label = tr(status_label(&status), cx);
-        tip(div().id("status").aria_label(label.clone()).flex_none().ml_auto().pl(px(8.)).font_family(mono_family(cx)).text_size(px(10.)).text_color(color).child(status), label)
+        tip(div().id("status").role(Role::Label).aria_label(label.clone()).flex_none().ml_auto().pl(px(8.)).font_family(mono_family(cx)).text_size(px(10.)).text_color(color).child(status), label)
     });
     let folder: SharedString = folder_of(&node.id).to_string().into();
     let (id, places, pointed) = (node.id.clone(), dressing.clone(), over.clone());
@@ -740,6 +743,9 @@ impl Render for Column {
             .id("edge")
             .role(Role::Splitter)
             .aria_label(tr("Resize file explorer", cx))
+            .aria_numeric_value(f64::from(width))
+            .aria_min_numeric_value(f64::from(LEAST))
+            .aria_max_numeric_value(f64::from(most(self.room)))
             .track_focus(&self.focus)
             .absolute()
             .top_0()

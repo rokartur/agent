@@ -1,6 +1,8 @@
 //! The Code tab, the diff with line comments drafted on it, files marked viewed and the guide's stops one at a time;
 //! and the Guide tab, which lists the stops.
 
+use std::rc::Rc;
+
 use ade_core::forge::Stop;
 use ade_host::forge::{self, ForgeAction, ForgeItem};
 use gpui_kit::base::ScrollbarAxis;
@@ -15,7 +17,7 @@ use crate::i18n::tr;
 use crate::look::look;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Variant};
-use crate::ui::kit::diff_review::{Author, DiffComment, DiffReview, Event, Lines, Options, Side, Target, parse_patch};
+use crate::ui::kit::diff_review::{Author, DiffComment, DiffReview, Event, Lines, Options, Side, Slots, Target, parse_patch};
 use crate::ui::kit::scroll_area::ScrollArea;
 
 const GUIDE: &str = "guide-";
@@ -78,6 +80,8 @@ impl Detail {
             return diff.clone();
         }
         let diff = cx.new(|cx| DiffReview::new(Options { read_only: true, ..Options::default() }, cx));
+        let slots = Slots { microphone: Some(Rc::new(crate::ui::diff::voice::comment)), ..Slots::default() };
+        diff.update(cx, |diff, cx| diff.set_slots(slots, cx));
         let heard = cx.subscribe(&diff, |detail, _, event: &Event, cx| {
             if let Event::Comments(comments) = event {
                 let kept = comments.iter().filter(|comment| !comment.id.starts_with(GUIDE)).cloned().collect();
@@ -95,7 +99,7 @@ impl Detail {
         let mut comments = self.place(cx).draft(cx).comments;
         let stop = self.stops(&shown).get(self.stop).map(|stop| (guide_comment(self.stop, stop), SharedString::from(stop.path.clone())));
         comments.extend(stop.iter().map(|(comment, _)| comment.clone()));
-        let fresh = !self.patch.as_ref().is_some_and(|patch| std::rc::Rc::ptr_eq(patch, &shown));
+        let fresh = !self.patch.as_ref().is_some_and(|patch| Rc::ptr_eq(patch, &shown));
         let goes = stop.as_ref().map(|(comment, _)| comment.id.clone()) != self.at_stop;
         self.at_stop = stop.as_ref().map(|(comment, _)| comment.id.clone());
         self.patch = Some(shown.clone());

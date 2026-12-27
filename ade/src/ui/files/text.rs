@@ -32,6 +32,8 @@ const LONG: usize = 2000;
 const SAMPLE: usize = 19;
 const NARROW: f32 = 128.;
 const WIDE: f32 = 320.;
+/// Columns drawn on each side of those in view.
+const BESIDE: usize = 3;
 
 fn gutter(count: usize) -> f32 {
     (16. + 8. * count.to_string().len() as f32).max(56.)
@@ -285,7 +287,7 @@ impl TextView {
                     .size_full()
                     .whitespace_nowrap()
                     .when(lit == Some(row), |line| line.bg(chosen))
-                    .child(div().absolute().top(px(4.)).left(px(gutter + 12. + before)).child(words(shown, "").marked(marked)))
+                    .child(div().absolute().top(px(4.)).left(px(gutter + 12. + before)).child(words(shown, "").marked(marked).said()))
                     .child(number)
                     .into_any_element()
             });
@@ -385,9 +387,10 @@ impl TextView {
             Rc::new(move |view: &View, row: usize, values: &[String], name: bool| -> Vec<AnyElement> {
                 let (from, to) = (view.left, view.left + view.width);
                 let columns = starts.len().saturating_sub(1);
-                let first = starts.partition_point(|start| gutter + start <= from).saturating_sub(1);
-                (first..columns)
-                    .take_while(|column| gutter + starts[*column] < to)
+                // As many beside those in view as the web drew: a screen reader and the keys find the next ones.
+                let first = starts.partition_point(|start| gutter + start <= from).saturating_sub(1 + BESIDE);
+                let last = (starts.partition_point(|start| gutter + start < to) + BESIDE).min(columns);
+                (first..last)
                     .map(|column| {
                         let value = values.get(column).cloned().unwrap_or_default();
                         let value = if name && value.is_empty() { column_name(column) } else { value };

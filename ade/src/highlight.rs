@@ -285,6 +285,7 @@ fn names(engine: &mut Engine, text: &str) -> Names {
             let range = std::mem::replace(&mut start, offset + end)..offset + end;
             // The innermost scope that names something wins, so a string's quotes color as the string.
             let Some(name) = scopes.names().find_map(name_of) else { continue };
+            let name = if defines(name, scopes.names()) { DEFINITION } else { name };
             match found.last_mut() {
                 Some((last, last_name)) if last.end == range.start && *last_name == name => last.end = range.end,
                 _ => found.push((range, name)),
@@ -293,6 +294,19 @@ fn names(engine: &mut Engine, text: &str) -> Names {
         offset += line.len();
     }
     found
+}
+
+/// The theme's name for a variable or a function where it is made, which the web's editor gives a color of its own. The
+/// kit has no better one that nothing here uses.
+const DEFINITION: &str = "variant";
+
+fn defines<'a>(name: &str, mut scopes: impl Iterator<Item = &'a str>) -> bool {
+    match name {
+        "variable" | "constant" => scopes.any(|scope| scope.starts_with("meta.definition.variable")),
+        // A function's name in no call is where it is made.
+        "function" => scopes.all(|scope| !scope.contains("call") && !scope.starts_with("support.")),
+        _ => false,
+    }
 }
 
 /// TextMate scope prefixes and the theme's name for each; the first that matches wins, and `None` leaves the color to
@@ -379,6 +393,9 @@ mod tests {
         let ts = named("typescript", "const n: number = 1;\n");
         assert!(ts.contains(&("number", "1".into())), "{ts:?}");
         assert!(ts.contains(&("keyword", "const".into())), "{ts:?}");
+        assert!(ts.contains(&("variant", "n".into())), "{ts:?}");
+        let calls = named("typescript", "function made() {}\nmade();\n");
+        assert!(calls.contains(&("variant", "made".into())) && calls.contains(&("function", "made".into())), "{calls:?}");
     }
 
     type Runs = Vec<(String, String, String)>;
@@ -459,7 +476,10 @@ mod tests {
 
     #[test]
     fn names_people_write_find_a_grammar() {
-        for language in ["rust", "rs", "TS", "tsx", "js", "json", "toml", "yml", "md", "bash", "sh", "zsh", "py", "go", "c", "cpp", "swift", "java", "ruby", "sql", "diff", "make", "docker", "lua", "zig", "xml", "haskell"] {
+        for language in [
+            "rust", "rs", "TS", "tsx", "js", "json", "toml", "yml", "md", "bash", "sh", "zsh", "py", "go", "c", "cpp", "swift", "java", "ruby", "sql", "diff", "make", "docker", "lua", "zig", "xml",
+            "haskell",
+        ] {
             assert!(textmate::find(language).is_some(), "`{language}` has no grammar");
         }
         for language in ["text", "", "no-such-language"] {

@@ -5,7 +5,7 @@
 //! are the only network paths, and both go where `settings.json` or the environment says. A feedback report is a
 //! local file. Text that can hold a secret passes `ade_core::log::redact` before it is kept or shown.
 //!
-//! `Diagnostics` is the state Tauri manages. Its methods take what they read (the settings layers, the store), so
+//! `Diagnostics` is state the app holds. Its methods take what they read (the settings layers, the store), so
 //! the tests run them on a store, a process list and a receiver of their own.
 
 pub mod cli;
@@ -90,7 +90,7 @@ struct Inner {
     stop: Arc<AtomicBool>,
 }
 
-/// The app's diagnostics, managed by Tauri. Cheap to clone.
+/// The app's diagnostics. Cheap to clone.
 #[derive(Clone)]
 pub struct Diagnostics(Arc<Inner>);
 

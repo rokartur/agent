@@ -8,7 +8,7 @@
 mod cli_command;
 mod control;
 pub use control::{ControlCode, ControlReply, ControlRequest, auth_cli, link_cli, owner_tool, workflow_cli};
-mod frontend;
+pub mod frontend;
 mod hosts;
 mod http;
 mod links;
@@ -284,6 +284,11 @@ pub fn start(app: &AppHandle) {
         Ok(server) => *desktop.control.lock().unwrap() = Some(server),
         Err(error) => eprintln!("ade: {error}. `agent app` cannot reach this window until Agent starts again."),
     }
+    // A saved development server is asked who it is before it is used, which may take seconds.
+    let frontend = desktop.frontend.clone();
+    if let Err(error) = std::thread::Builder::new().name("ade-frontend-start".into()).spawn(move || frontend.start()) {
+        eprintln!("ade: the saved frontend was not opened: {error}. The bundled frontend is in use.");
+    }
 }
 
 /// The app exits: waiting `agent app` commands hear it, and the socket and the frontend's server go away.
@@ -532,7 +537,7 @@ pub async fn desktop_state(app: AppHandle, webview: Window) -> Result<DesktopSta
             zoom,
             development: false,
             primary_paste: desktop.primary_paste.enabled(),
-            menu: menu::outline(&application_menu(webview.app_handle())),
+            menu: menu::texts(&application_menu(webview.app_handle())),
             menu_popups: desktop.menu_popups.load(Ordering::Relaxed),
             text_pastes: desktop.text_pastes.load(Ordering::Relaxed),
             tab_text_pastes: desktop.tab_text_pastes.load(Ordering::Relaxed),

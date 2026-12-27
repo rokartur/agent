@@ -4,13 +4,14 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, SharedString, Window, div, px};
 use jiff::Zoned;
 
-use super::layout::{Row, described, glyph_button, native_select, number_field, text_button, text_field};
+use super::layout::{Row, described, ruled, glyph_button, native_select, number_field, text_button, text_field};
 use crate::look::{look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::dropdown_menu::dropdown_menu;
+use crate::ui::kit::markdown::prose;
 use crate::ui::kit::menu::{Item, Trigger};
 use crate::ui::kit::select::Choice;
 use crate::ui::kit::switch::Switch;
@@ -124,6 +125,15 @@ impl RenderOnce for Bordered {
     }
 }
 
+/// The rows of the sidebar's own settings one under the other: besides the group's hairline over each but the first they
+/// keep the faint line the sidebar's file draws under each but the last.
+pub(super) fn listed(rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
+    let rows: Vec<_> = rows.into_iter().collect();
+    let (last, faint) = (rows.len().saturating_sub(1), look(cx).border_subtle);
+    let row = |(at, row): (usize, AnyElement)| div().when(at < last, |line| line.border_b_1().border_color(faint)).child(row).into_any_element();
+    ruled(rows.into_iter().enumerate().map(row), cx)
+}
+
 /// Settings → General → Confirmations.
 pub(super) fn confirmations(cx: &mut App) -> Vec<AnyElement> {
     let prefs = prefs::prefs(cx);
@@ -229,10 +239,11 @@ fn presets(presets: &[Preset], window: &mut Window, cx: &mut App) -> AnyElement 
                     save(next, cx);
                 })
             };
-            let shown = text(div(), 400, 12., 16.).flex().min_w_0().flex_1().gap(px(8.)).text_color(muted);
+            let part = |words: String, color| prose(words, 12., 16., color);
+            let shown = div().flex().min_w_0().flex_1().gap(px(8.));
             let shown = match preview {
-                Ok(option) => shown.child(div().text_color(strong).child(option.label)).child(option.when),
-                Err(why) => shown.child(why),
+                Ok(option) => shown.child(part(option.label.to_string(), strong)).child(part(option.when.to_string(), muted)),
+                Err(why) => shown.child(part(why.to_string(), muted)),
             };
             let all = all.clone();
             let remove = glyph_button("remove", "x", 14., format!("Remove snooze option {}", index + 1), window, cx).on_click(move |_, _, cx| {
@@ -249,13 +260,13 @@ fn presets(presets: &[Preset], window: &mut Window, cx: &mut App) -> AnyElement 
                 .flex_wrap()
                 .items_center()
                 .gap(px(8.))
-                .child(fields)
+                .child(div().flex_grow(1.).child(fields))
                 .child(shown)
                 .child(remove)
         })
         .collect();
     let full = presets.len() >= snooze::MAX_PRESETS;
-    let add = text_button("add option", "plus", "Add option", full, window, cx).on_click(move |_, _, cx| {
+    let add = text_button("add option", "plus", "Add option", full, window, cx).h(px(24.)).px(px(6.)).on_click(move |_, _, cx| {
         let mut list = all.to_vec();
         list.push(next(&all));
         save(list, cx);
@@ -264,6 +275,7 @@ fn presets(presets: &[Preset], window: &mut Window, cx: &mut App) -> AnyElement 
         .flex()
         .flex_col()
         .gap(px(8.))
+        .pt(px(8.))
         .children(rows)
         .child(described(summary, cx))
         .child(div().flex().flex_wrap().items_center().gap(px(8.)).child(add).children(full.then(|| described(format!("Up to {} options", snooze::MAX_PRESETS), cx))))
@@ -292,8 +304,6 @@ fn fields(preset: &Preset, change: Rc<dyn Fn(Preset, &mut App)>, window: &mut Wi
             };
             choose(next, cx);
         },
-        window,
-        cx,
     );
     let row = div().flex().flex_wrap().items_center().gap(px(8.)).child(when);
     match preset {
@@ -315,9 +325,7 @@ fn fields(preset: &Preset, change: Rc<dyn Fn(Preset, &mut App)>, window: &mut Wi
                     };
                     change(Preset::After { minutes: (minutes / size * next).min(LONGEST) }, cx);
                 },
-                window,
-                cx,
-            );
+    );
             row.child(amount).child(units).into_any_element()
         }
         Preset::At { day, time } => {
@@ -326,7 +334,7 @@ fn fields(preset: &Preset, change: Rc<dyn Fn(Preset, &mut App)>, window: &mut Wi
                 "time",
                 "Time".into(),
                 time.clone().into(),
-                80.,
+                89.5,
                 move |typed, _, cx| match time_of(typed) {
                     Some(time) => {
                         change(Preset::At { day, time }, cx);
@@ -337,7 +345,9 @@ fn fields(preset: &Preset, change: Rc<dyn Fn(Preset, &mut App)>, window: &mut Wi
                 window,
                 cx,
             );
-            row.child(described("at", cx)).child(field).into_any_element()
+            // The clock a page's field for a time has at its end.
+            let clock = div().absolute().right(px(9.)).top(px(9.)).text_color(look(cx).foreground).child(icon("clock", 14.));
+            row.child(described("at", cx)).child(div().relative().child(field).child(clock)).into_any_element()
         }
     }
 }

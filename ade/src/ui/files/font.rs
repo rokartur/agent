@@ -240,14 +240,14 @@ impl Render for FontView {
             div()
                 .my(px(size))
                 .child(div().mb(px(8.)).font_family(mono.clone()).text_size(px(12.)).line_height(px(15.)).text_color(quiet).child(words(format!("{size} px"), "\n\n")))
-                .child(div().text_size(px(size)).line_height(px(size * 1.4)).child(line(SAMPLE)))
+                .child(div().id("sample").data("size", size).text_size(px(size)).line_height(px(size * 1.4)).child(line(SAMPLE)))
         });
         let alphabet = ["ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz", "0123456789 !?&@#%(){}[]"];
         let page = div()
             .p(px(32.))
             .font_family(family)
             .child(div().id("title").role(Role::Heading).aria_level(1).aria_label("Font preview").my(px(26.8)).text_size(px(40.)).child(line("Font preview")))
-            .child(div().my(px(24.)).text_size(px(24.)).line_height(px(33.6)).children(alphabet.map(line)))
+            .child(div().id("alphabet").data("size", 24).my(px(24.)).text_size(px(24.)).line_height(px(33.6)).children(alphabet.map(line)))
             .children(samples);
         ScrollArea::plain("font", ScrollbarAxis::Vertical)
             .name(self.file.path().to_string())

@@ -272,7 +272,7 @@ impl Files {
             )
         });
         let cards: Vec<_> = cards.collect();
-        let strip: Stateful<Div> = div().id("files").min_w_0().w_full().overflow_x_scroll();
+        let strip: Stateful<Div> = div().id("file-strip").min_w_0().w_full().overflow_x_scroll();
         Some(strip.child(div().flex().gap(px(12.)).p(px(4.)).children(cards)).into_any_element())
     }
 

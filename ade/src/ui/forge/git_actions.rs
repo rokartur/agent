@@ -469,12 +469,6 @@ impl Render for GitActions {
             .id("git-actions")
             .role(Role::Region)
             .aria_label(tr("Git actions", cx))
-            .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && this.state.read(cx).ask.is_some() {
-                    cx.stop_propagation();
-                    this.state.update(cx, |state, cx| state.cancel(cx));
-                }
-            }))
             .flex()
             .flex_col()
             .gap(px(8.))

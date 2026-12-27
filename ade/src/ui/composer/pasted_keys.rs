@@ -72,7 +72,7 @@ mod tests {
 
     // Built at run time, so no scanner takes the source for a leaked key.
     fn key(prefix: &str) -> String {
-        format!("{prefix}{}", "aB3dE6gH9jK2mN5pQ8sT")
+        format!("{prefix}{}", "aB3dE6GH9jK2mN5pQ8sT")
     }
 
     fn names(text: &str) -> Vec<String> {

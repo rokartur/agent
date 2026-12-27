@@ -25,7 +25,7 @@ use crate::look::{look, text};
 use crate::query::{self, Held};
 use crate::ui::environments::confirm::{Question, confirm};
 use crate::ui::environments::model::WEIGHTS;
-use crate::ui::environments::parts::{Section, note, panel_text, plain, problem, rows, sm, small, status, truncated, xs};
+use crate::ui::environments::parts::{Section, beside, note, panel_text, plain, problem, rows, short_note, sm, small, status, truncated, xs};
 use crate::ui::kit::alert::{self, Alert};
 use crate::ui::kit::badge::Tone;
 use crate::ui::kit::button::Variant;
@@ -376,7 +376,7 @@ impl LinkedHostsSettings {
             });
         });
         let shown = if self.shows_map { self.mapped(view, window, cx) } else { self.listed(view, cx).into_any_element() };
-        Section::new("linked-computers", "Computers", about).control(control).child(div().flex().child(shown_as)).child(shown)
+        Section::new("linked-computers", "Computers", about).control(control).child(shown_as).child(shown)
     }
 
     fn listed(&self, view: &LinkedHostsView, cx: &mut Context<LinkedHostsSettings>) -> Div {
@@ -439,13 +439,13 @@ impl LinkedHostsSettings {
                 })
                 .disabled(locked);
             let works = if *busy > 0 { format!("{busy} working") } else { "idle".into() };
-            let name = div().flex().items_baseline().child(truncated(label.to_string())).child(note(works, cx).ml(px(4.)).flex_none());
+            let name = div().flex().child(truncated(label.to_string())).child(beside(note(works, cx)).ml(px(4.)));
             sm().id(("computer", index))
                 .role(Role::ListItem)
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(div().flex_1().min_w_0().child(name).when(!why.is_empty(), |name| name.child(note(*why, cx).truncate())))
+                .child(div().flex_1().min_w_0().child(name).when(!why.is_empty(), |name| name.child(short_note(*why, cx))))
                 .child(plain(select, cx))
         });
         let weights: Vec<_> = weights.collect();

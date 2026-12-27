@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, App, Hsla, Pixels, SharedString, WeakEntity, Window, 
 use super::model::{Column, File, Ranges, Row, RowKind, Side, occurrences, pairs, partners, positions, without_whitespace, words};
 use super::{Decision, DiffReview};
 use crate::highlight;
-use crate::look::{fade, look, text};
+use crate::look::{duration, fade, look, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::code_lines::{Bar, Named, RowLook, Rows, Sign, SignAt};
 use crate::ui::kit::{focus_visible, tabular};
@@ -129,6 +129,10 @@ impl Block {
         let own = &self.rows[row];
         if self.file.texts.iter().all(Option::is_none) {
             let given = self.given.as_ref().map_or(row, |places| places[row]);
+            // A changed line whose blanks are hidden is a new, unchanged one, which the web finds in no colored text.
+            if self.file.hunks[self.hunk?].rows[given].kind != own.kind {
+                return None;
+            }
             return old.as_ref()?.read(cx).line(self.flat + given);
         }
         let (colors, line) = if own.kind == RowKind::Remove || own.kind == RowKind::Context && new.is_none() { (old, own.old) } else { (new, own.new) };
@@ -195,7 +199,13 @@ impl Rows for Block {
         let commentable = review.commentable(self);
         let selected = review.draft.as_ref().is_some_and(|draft| draft.block == self.id && draft.column == column && draft.range().contains(&at));
         let focused = commentable && review.line_at(self) == (column, at) && review.line_focus.get(&self.id).is_some_and(|handle| focus_visible(handle, window));
-        let quiet = if focused { look.foreground } else if selected { fade(look.foreground, 0.7) } else { fade(look.text_muted, 0.6) };
+        let quiet = if focused {
+            look.foreground
+        } else if selected {
+            fade(look.foreground, 0.7)
+        } else {
+            fade(look.text_muted, 0.6)
+        };
         let digits = review.digits.get();
         let digits = digits * self.file.digits() as f32;
         let first = start(commentable) + number(digits);
@@ -249,9 +259,11 @@ impl Rows for Block {
         let look = look(cx);
         let written = row.new.filter(|_| column != Column::Of(Side::Old)).is_some_and(|line| review.marks.written.get(&self.file.path).is_some_and(|lines| lines.contains(&line)));
         let dot = |size: f32| div().size(px(size)).rounded_full();
-        let mut whole = div().relative().size_full().when(written, |whole| {
-            whole.child(dot(6.).id("written").role(gpui_kit::Role::Image).aria_label("Written by the agent").absolute().left(px(4.)).top(px(10.)).bg(look.accent))
-        });
+        let mut whole = div()
+            .id(("addon", at * 2 + side))
+            .relative()
+            .size_full()
+            .when(written, |whole| whole.child(dot(6.).id("written").role(gpui_kit::Role::Image).aria_label("Written by the agent").absolute().left(px(4.)).top(px(10.)).bg(look.accent)));
         if review.commentable(self) {
             let notes = review.comments.iter().filter(|comment| comment.target.path == *self.file.path && self.holds(at, comment.target.side, comment.target.lines.end) == Some(column)).count();
             let unsent = review.texts.iter().any(|((block, of, _, last), text)| *block == self.id && *of == column && *last == at && !text.trim().is_empty());
@@ -262,7 +274,7 @@ impl Rows for Block {
                     whole.child(text(badge(), 500, 12., 12.).bg(look.surface_muted).text_color(look.text_muted).font_features(tabular()).child(count))
                 })
                 .when(notes == 0 && unsent, |whole| whole.child(badge().child(dot(6.).bg(look.text_muted))))
-                .child(badge().bg(look.foreground).text_color(look.background).opacity(if hovered { 1. } else { 0. }).child(icon("plus", 12.)));
+                .child(badge().id("add").bg(look.foreground).text_color(look.background).opacity(if hovered { 1. } else { 0. }).transition_colors(duration::FAST).child(icon("plus", 12.)));
         }
         Some(whole.into_any_element())
     }

@@ -67,9 +67,9 @@ fn draw(source: &str, colors: &Colors) -> Option<String> {
         }
     });
     let engine = merman::MermaidEngine::new().with_site_config(merman::SourcePresentationConfig::from_value(theme));
-    let mut request = merman::SvgRequest::default();
+    let mut request = merman::SvgRequest::default().with_prefer_shoal_layout(false);
     request.pipeline = Some(merman::svg::SvgPipeline::resvg_safe());
-    let drawn = merman::Renderer::new().with_presentation_engine(engine).render(merman::RenderRequest::svg(source, merman::OperationControl::new(), request)).ok()?;
+    let drawn = merman::Renderer::new().with_presentation_engine(engine).render(merman::RenderRequest::svg(source, merman::OperationControl::new(), request)).inspect_err(|error| eprintln!("a Mermaid diagram was not drawn: {error}")).ok()?;
     match drawn {
         merman::RenderOutput::Svg(Some(drawing)) => Some(drawing.svg().to_string()),
         _ => None,
@@ -214,7 +214,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_diagram_becomes_a_picture_and_a_broken_one_says_so(cx: &mut gpui_kit::TestAppContext) {
         let svg = cx.update(|cx| cx.svg_renderer());
-        for source in ["graph TD\n A[one] --> B[two]", "sequenceDiagram\n Alice->>Bob: hi", "pie\n \"a\" : 3\n \"b\" : 4"] {
+        for source in ["graph TD\n A[one] --> B[two]", "flowchart LR\nA[Inbox] --> B[Archive]", "flowchart LR\n  A[Read] --> B{Known?}\n  B -->|yes| C[Show]\n  B -->|no| D[Ask]\n", "sequenceDiagram\n Alice->>Bob: hi", "pie\n \"a\" : 3\n \"b\" : 4"] {
             assert!(picture(source, &colors(), svg.clone()).unwrap().size(0).width.0 > 40, "{source}");
         }
         assert_eq!(picture("not a diagram", &colors(), svg).err(), Some(FAILED));

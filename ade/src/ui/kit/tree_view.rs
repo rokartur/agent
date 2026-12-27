@@ -12,7 +12,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Role, ScrollStrategy, SharedString, Stateful, UniformListScrollHandle, Window, div, px, uniform_list};
+use gpui_kit::{
+    App, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Role, ScrollStrategy, SharedString, Stateful, UniformListScrollHandle, Window, div, px, uniform_list,
+};
 
 use super::file_glyph::file_glyph;
 use super::scroll_area::{Kind, Scrollbars};
@@ -331,6 +333,8 @@ impl TreeView {
             .aria_position_in_set(place.0)
             .aria_size_of_set(place.1)
             .aria_selected(picked)
+            // The tree has the keyboard for its rows: this is the one the keys are at.
+            .when(self.focus.is_focused(window) && self.row() == index, |row| row.data("current", ""))
             .when(folder, |row| row.aria_expanded(open))
             .relative()
             .flex()

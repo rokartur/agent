@@ -414,6 +414,8 @@ impl Items {
             return;
         }
         self.picked.clear();
+        // The row may give way to what it opens: the page's own keys go on working.
+        self.focus.focus(window, cx);
         self.show(Some(row.number), window, cx);
     }
 
@@ -557,7 +559,7 @@ impl Items {
             .when(hosts, |header| {
                 header
                     .children(self.filters(all, cx))
-                    .child(div().flex().flex_1().min_w(px(192.)).child(Input::new(&self.search, tr("Filter", cx)).flex_1()))
+                    .child(div().flex_1().min_w(px(192.)).child(Input::new(&self.search, tr("Filter", cx))))
                     .when(files, |header| header.child(Button::new("new-issue").variant(Variant::Ghost).label(tr("New issue", cx)).on_click(cx.listener(|page, _, window, cx| page.toggle_filing(window, cx)))))
                     .child(Button::new("refresh").variant(Variant::Ghost).label(tr("Refresh", cx)).on_click(cx.listener(|page, _, _, cx| page.list.update(cx, |list, cx| list.refetch(cx)))))
             })
@@ -613,7 +615,7 @@ impl Items {
             .items_center()
             .gap(px(8.))
             .children(choose)
-            .child(Input::new(&self.view_name, tr("View name", cx)))
+            .child(div().w(px(180.)).child(Input::new(&self.view_name, tr("View name", cx))))
             .child(
                 Button::new("save-view")
                     .variant(Variant::Ghost)
@@ -649,7 +651,6 @@ impl Items {
         let keys = &event.keystroke;
         if keys.key == "escape" {
             self.picked.clear();
-            self.bulk.update(cx, |bulk, cx| bulk.cancel(cx));
             cx.notify();
         } else if keys.key == "k" && keys.modifiers.secondary(cx) && keys.modifiers.shift && !keys.modifiers.alt {
             self.copy_number(cx);

@@ -141,6 +141,8 @@ pub struct Choice {
     pub html_preview_width: ChatWidth,
     /// Every conversation has one width of the right panel.
     pub shared_panel_width: bool,
+    /// The corners, in the order of `radius::VARIABLES`.
+    pub radii: [f32; 8],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -174,6 +176,7 @@ impl Default for Choice {
             chat_width: ChatWidth::Comfortable,
             html_preview_width: ChatWidth::Comfortable,
             shared_panel_width: false,
+            radii: radius::DEFAULT,
         }
     }
 }
@@ -342,6 +345,7 @@ fn variables<'a>(sheet: &'a str, over: &'a BTreeMap<String, String>, accent: &'a
 
 fn paint(choice: Choice, system_dark: bool, accent: String, cx: &mut App) {
     let dark = choice.dark.unwrap_or(system_dark);
+    radius::set(choice.radii);
     let (sheet, over) = if dark { (DARK, &choice.darks) } else { (LIGHT, &choice.light) };
     let mut tokens = Tokens::read(&variables(sheet, over, &accent));
     if choice.high_contrast {
@@ -403,6 +407,8 @@ fn code_colors(look: &Look) -> serde_json::Value {
         ("type", &kind),
         ("tag", &kind),
         ("variable", &variable),
+        // Where a variable or a function is made (`crate::highlight`).
+        ("variant", &of("variable", "#a94406", "#ffa657")),
         ("property", &variable),
         ("attribute", &variable),
         ("label", &variable),
@@ -501,18 +507,67 @@ pub fn floating() -> Vec<BoxShadow> {
     vec![shadow(0.1, 20., 25., -5.), shadow(0.1, 8., 10., -6.)]
 }
 
-/// The radii of @rokartur/ui 6.2.0 and Tailwind, at a rem of 16 px.
+/// The radii of @rokartur/ui 6.2.0 and Tailwind, at a rem of 16 px. A theme's CSS can set them, so each is asked for
+/// as it is drawn.
 pub mod radius {
-    use gpui_kit::{Pixels, px};
+    use std::cell::Cell;
+    use std::ops::Mul;
 
-    pub const SM: Pixels = px(4.);
-    pub const MD: Pixels = px(6.);
-    pub const LG: Pixels = px(8.);
-    pub const XL: Pixels = px(12.);
-    pub const XL2: Pixels = px(16.);
-    pub const CONTROL: Pixels = px(12.96);
-    pub const PANEL: Pixels = px(15.84);
-    pub const SURFACE: Pixels = px(18.72);
+    use gpui_kit::{AbsoluteLength, Pixels, px};
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Radius(usize);
+
+    pub const SM: Radius = Radius(0);
+    pub const MD: Radius = Radius(1);
+    pub const LG: Radius = Radius(2);
+    pub const XL: Radius = Radius(3);
+    pub const XL2: Radius = Radius(4);
+    pub const CONTROL: Radius = Radius(5);
+    pub const PANEL: Radius = Radius(6);
+    pub const SURFACE: Radius = Radius(7);
+
+    /// The variable of each, and how many times `--radius` it is where it follows that one.
+    pub const VARIABLES: [(&str, Option<f32>); 8] = [
+        ("--radius-sm", None),
+        ("--radius-md", None),
+        ("--radius-lg", None),
+        ("--radius-xl", None),
+        ("--radius-2xl", None),
+        ("--radius-control", Some(1.8)),
+        ("--radius-panel", Some(2.2)),
+        ("--radius-surface", Some(2.6)),
+    ];
+    pub const DEFAULT: [f32; 8] = [4., 6., 8., 12., 16., 12.96, 15.84, 18.72];
+
+    thread_local! {
+        /// Those of the look in use. Views are drawn on one thread.
+        static NOW: Cell<[f32; 8]> = const { Cell::new(DEFAULT) };
+    }
+
+    pub(super) fn set(radii: [f32; 8]) {
+        NOW.set(radii);
+    }
+
+    impl From<Radius> for Pixels {
+        fn from(radius: Radius) -> Pixels {
+            px(NOW.get()[radius.0])
+        }
+    }
+
+    impl From<Radius> for AbsoluteLength {
+        fn from(radius: Radius) -> AbsoluteLength {
+            Pixels::from(radius).into()
+        }
+    }
+
+    impl Mul<f32> for Radius {
+        type Output = Pixels;
+
+        fn mul(self, times: f32) -> Pixels {
+            Pixels::from(self) * times
+        }
+    }
 }
 
 /// The durations of @rokartur/ui.

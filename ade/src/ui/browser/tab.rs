@@ -726,7 +726,7 @@ impl Browser {
 
     // What goes to the message.
 
-    fn attach(&mut self, files: Vec<Attachment>, done: String, window: &mut Window, cx: &mut Context<Browser>) {
+    fn attach(&mut self, files: Vec<Attachment>, done: String, _: &mut Window, cx: &mut Context<Browser>) {
         let Some(session) = self.session(cx) else {
             let said = tr("Open the browser from a session to attach to its message.", cx);
             return self.fail(said, cx);

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, newHome, seedIndex, test, type Launch } from "./app";
 import { EDITOR } from "./editor";
 import { silentWave } from "./document-fixture";
-import { bait, drawn, inPreview, painted, previews } from "./native";
+import { bait, inPreview, painted, previews } from "./native";
 import { paintedTheme } from "./theme";
 
 async function open(launch: Launch, prepare: (cwd: string) => void) {
@@ -177,13 +177,17 @@ test("empty folders remain visible, and shift ranges drag all selected files in 
   await item("sample1.txt").click({ modifiers: ["ControlOrMeta"] });
   await item("sample10.txt").click({ modifiers: ["Shift"] });
   await expect(files.getByRole("treeitem", { selected: true })).toHaveCount(3);
-  await item("sample2.txt").focus();
+  // The tree has the keyboard, at the row last clicked: the one over it is the next in order.
+  const current = files.locator("[data-current]");
+  await expect(current).toHaveAccessibleName("sample10.txt");
+  await app.page.keyboard.press("ArrowUp");
+  await expect(current).toHaveAccessibleName("sample2.txt");
   await app.page.keyboard.press("ControlOrMeta+Space");
   await expect(files.getByRole("treeitem", { selected: true })).toHaveCount(2);
   await app.page.keyboard.press("ControlOrMeta+Space");
   await files.locator('[data-item-path="sample2.txt"]').dragTo(composer);
   await expect(composer).toHaveValue("@sample1.txt @sample2.txt @sample10.txt ");
-  await item("sample1.txt").focus();
+  await files.getByRole("tree").focus();
   await app.page.keyboard.press("Escape");
   await expect(files.getByRole("treeitem", { selected: true })).toHaveCount(0);
   expect(await app.quit()).toBe(0);
@@ -254,14 +258,20 @@ test("replacing a damaged font displays the five sample sizes", async ({ launch 
   );
   const heading = files.getByRole("heading", { name: "Font preview" });
   await expect(heading).toBeVisible();
-  // A line of the specimen is 1.4 times as high as its letters.
-  const size = (box: { height: number } | null) => Math.round(box!.height / 1.4);
-  expect(size(await files.getByText("ABCDEFGHIJKLMNOPQRSTUVWXYZ", { exact: true }).boundingBox())).toBe(24);
-  const sample = files.getByText("The quick brown fox jumps over the lazy dog.", { exact: true });
-  await expect(sample).toHaveCount(5);
+  // Each part says its size, and stands as high as so many of its lines, 1.4 times as high as the letters.
+  const alphabet = files.locator("[data-size]").filter({ hasText: "ABCDEFGHIJKLMNOPQRSTUVWXYZ" });
+  await expect(alphabet).toHaveAttribute("data-size", "24");
+  const samples = files.locator("[data-size]").filter({ hasText: "The quick brown fox jumps over the lazy dog." });
+  await expect(samples).toHaveCount(5);
   const sizes = [];
-  for (const line of await sample.all()) sizes.push(size(await line.boundingBox()));
-  expect(sizes).toEqual([12, 16, 24, 40, 64]);
+  for (const part of [alphabet, ...(await samples.all())]) {
+    const size = Number(await part.getAttribute("data-size"));
+    const lines = (await part.boundingBox())!.height / (size * 1.4);
+    expect(lines).toBeGreaterThan(0.9);
+    expect(lines).toBeCloseTo(Math.round(lines), 1);
+    sizes.push(size);
+  }
+  expect(sizes).toEqual([24, 12, 16, 24, 40, 64]);
   expect(await app.quit()).toBe(0);
 });
 
@@ -343,7 +353,7 @@ test("notebook preview renders Markdown and stored output, never rich active con
 // Optional synthetic test frame. No camera, microphone, system audio or personal media.
 if (process.env.ADE_TEST_FFMPEG) {
   test("a short local WebM exposes controls and never starts playing on its own", async ({ launch }) => {
-    const { app, files, item, back } = await open(launch, (cwd) => {
+    const { app, item, back } = await open(launch, (cwd) => {
       execFileSync(process.env.ADE_TEST_FFMPEG!, [
         "-nostdin",
         "-loglevel",
@@ -576,15 +586,21 @@ test("OTF and WOFF previews use the selected font", async ({ launch }) => {
     copyFileSync(join(katex, "src/fonts/lib/Extra.otf"), join(cwd, "sample.otf"));
     copyFileSync(join(katex, "dist/fonts/KaTeX_Main-Regular.woff"), join(cwd, "sample.woff"));
   });
-  const widths = [];
+  const inks = [];
   for (const name of ["sample.otf", "sample.woff"]) {
     await item(name).click();
-    await expect(files.getByRole("heading", { name: "Font preview" })).toBeVisible();
-    // Each file sets the same line in letters of its own.
-    widths.push((await drawn(app.page, "The quick brown fox jumps over the lazy dog.")).at(-1)!.width);
+    const heading = files.getByRole("heading", { name: "Font preview" });
+    await expect(heading).toBeVisible();
+    // Each file sets the same line in letters of its own, which leave ink of their own.
+    const [color, box] = [await painted(app.page), (await heading.boundingBox())!];
+    let ink = 0;
+    for (let y = box.y; y < box.y + box.height; y++)
+      for (let x = box.x; x < box.x + box.width; x++) ink += Math.abs(color(x, y)[0]! - color(box.x, box.y)[0]!);
+    inks.push(ink);
     await back();
-    await expect(files.getByRole("heading", { name: "Font preview" })).toHaveCount(0);
+    await expect(heading).toHaveCount(0);
   }
-  expect(widths[0]).not.toBe(widths[1]);
+  expect(Math.min(...inks)).toBeGreaterThan(1000);
+  expect(inks[0]).not.toBe(inks[1]);
   expect(await app.quit()).toBe(0);
 });

@@ -306,7 +306,7 @@ impl Editor {
                 .px(px(12.))
                 .py(px(8.))
                 .when(off, |line| line.opacity(0.6))
-                .child(label)
+                .child(div().min_w_0().child(label))
                 .child(switch)
         };
         let command = Textarea::new(&draft.command.state, "Command").labelled().error(error(Field::Command)).disabled(busy);

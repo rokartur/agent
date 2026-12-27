@@ -24,12 +24,14 @@ const INTENT: Duration = Duration::from_millis(100);
 /// A pointer that moves this far is not resting.
 const REST: f64 = 10.;
 
+type Content = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
+
 /// The style methods write over the card, 296 px wide with 12 px around its content.
 #[derive(IntoElement)]
 pub struct HoverCard {
     id: ElementId,
     child: AnyElement,
-    content: Option<Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>>,
+    content: Option<Content>,
     delay: Duration,
     side: Side,
     style: StyleRefinement,
@@ -37,14 +39,7 @@ pub struct HoverCard {
 
 impl HoverCard {
     pub fn new(id: impl Into<ElementId>, trigger: impl IntoElement) -> HoverCard {
-        HoverCard {
-            id: id.into(),
-            child: trigger.into_any_element(),
-            content: None,
-            delay: Duration::from_millis(360),
-            side: Side::Bottom,
-            style: StyleRefinement::default(),
-        }
+        HoverCard { id: id.into(), child: trigger.into_any_element(), content: None, delay: Duration::from_millis(360), side: Side::Bottom, style: StyleRefinement::default() }
     }
 
     /// What it shows, built only while it is open.
@@ -200,18 +195,7 @@ impl RenderOnce for HoverCard {
         let state = window.use_keyed_state(ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "hover".into()), cx, |_, cx| {
             let this = cx.weak_entity();
             cx.on_release(move |_, cx| Cards::gone(&this, cx)).detach();
-            State {
-                popup: kept,
-                delay: self.delay,
-                on_trigger: false,
-                on_card: false,
-                focus: None,
-                dismissed: false,
-                warm: false,
-                from: Point::default(),
-                opening: None,
-                closing: None,
-            }
+            State { popup: kept, delay: self.delay, on_trigger: false, on_card: false, focus: None, dismissed: false, warm: false, from: Point::default(), opening: None, closing: None }
         });
         let change = {
             let state = state.downgrade();

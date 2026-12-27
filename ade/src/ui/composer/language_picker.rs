@@ -216,9 +216,9 @@ mod tests {
         let (current, items) = choices("ts", "");
         assert_eq!(current, "typescript");
         assert_eq!(items.len(), CODE_LANGUAGES.len());
-        let (current, items) = choices("zig", "");
-        assert_eq!((current.as_str(), items[0].0.as_str()), ("zig", "zig"));
+        let (current, items) = choices("befunge", "");
+        assert_eq!((current.as_str(), items[0].0.as_str()), ("befunge", "befunge"));
         assert_eq!(items.len(), CODE_LANGUAGES.len() + 1);
-        assert!(choices("zig", "rust").1.iter().all(|(id, _)| id != "zig"));
+        assert!(choices("befunge", "rust").1.iter().all(|(id, _)| id != "befunge"));
     }
 }

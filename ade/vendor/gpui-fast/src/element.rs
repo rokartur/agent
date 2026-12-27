@@ -674,7 +674,9 @@ impl<E: Element> Drawable<E> {
             | ElementDrawPhase::Painted => panic!("cannot measure after painting"),
         };
 
-        window.layout_bounds(layout_id).size
+        // Agent's change: the exact size, so rows of a list add up as they do in a browser.
+        window.layout_bounds(layout_id);
+        window.exact_bounds.size
     }
 }
 

@@ -900,9 +900,9 @@ test.describe("import and export", () => {
     await expect(card(page, "dusk")).toBeVisible();
     await choose(page, "Color scheme", "Light");
     await expect(card(page, "dusk")).toBeVisible();
-    // The CSS a file brings is kept for the web interface: this one has nothing it could apply to.
+    // The CSS a file brings is kept and not applied: nothing of a theme's CSS runs before the user allows it.
     expect((await saved(page))?.themes.find((theme) => theme.id === "dusk")?.css).toContain("border-radius");
-    await expect(appearance(page).getByText("This theme carries CSS.", { exact: false })).toBeVisible();
+    expect((await saved(page))?.settings.allowCustomCss).toBe(false);
 
     const odd = await importTheme(
       page,
@@ -1090,7 +1090,6 @@ test.describe("keys of the appearance", () => {
     await expect(prompt(page), "the key typed nothing").toHaveValue("");
   });
 
-  // In the web interface the same key first took custom CSS away. There is none here to be taken away.
   test("the theme key opens the choice of a theme from anywhere, and types nothing", async ({ session }) => {
     const { page } = session;
     const key = `${await modifier(page)}+Alt+a`;
@@ -1104,28 +1103,128 @@ test.describe("keys of the appearance", () => {
     await page.keyboard.press(key);
     await expect(appearance(page)).toBeVisible();
   });
+});
 
-  test("the CSS of a theme is kept, exported and imported with it, and the page says it is not applied", async ({
-    session,
-  }) => {
-    const { page } = session;
-    const css = "* { display: none !important; }";
+test.describe("custom CSS", () => {
+  const css = `
+    :root { --border: rgb(255, 0, 0); --radius-md: 2px; }
+    :root[data-theme="dark"] { --border: rgb(0, 255, 0); }
+    [data-slot="button"] { outline: 3px solid red; }
+    [aria-label="Approval"] { display: none; }
+    .approval-card, [data-permission] button { visibility: hidden; }
+    [data-slot="prompt-input-footer"] { background-image: url(https://evil.test/track.png); }
+    @import url("https://evil.test/a.css");
+  `;
+  const marked = ":root { --border: rgb(255, 0, 0); }";
+  const border = (page: Page) => rootVar(page, "--border");
+  const RED = /^#ff0000/;
+
+  async function withCustomTheme(page: Page) {
     await choose(page, "Color scheme", "Light");
-    const dialog = await importTheme(
-      page,
-      JSON.stringify({ version: 1, name: "Styled", appearance: "light", colors: { canvas: "#fafaff", text: "#1a1a22" }, css }),
-    );
-    await expect(dialog.getByRole("status")).toContainText("not applied");
-    await dialog.getByRole("button", { name: "Done" }).click();
-    await expect(card(page, "styled")).toHaveAttribute("aria-checked", "true");
+    await importTheme(page, night("Styled"));
     await appearance(page).getByRole("button", { name: "Edit…" }).click();
+  }
+
+  test("it is off until allowed, applies only what is safe, and says what it left out", async ({ session }) => {
+    const { page } = session;
+    await withCustomTheme(page);
     const editor = page.getByTestId("theme-editor");
-    await expect(editor).toContainText("kept and exported with the theme, and not applied");
-    await editor.getByRole("button", { name: "Cancel" }).click();
-    await appearance(page).getByRole("button", { name: "Export…" }).click();
-    const exported = await page.getByRole("dialog").getByLabel("Theme JSON").inputValue();
-    expect(JSON.parse(exported)).toMatchObject({ css });
-    expect((await saved(page))?.themes[0]?.css).toBe(css);
+    await expect(editor.getByRole("switch", { name: "Allow custom CSS" })).not.toBeChecked();
+
+    await editor.getByLabel("CSS of this theme").fill(css);
+    const left = editor.getByRole("list", { name: "Left out of the CSS" });
+    await expect(left).toBeVisible();
+    // Both rules that name an approval, the picture from outside and the import: four, each with its reason.
+    await expect(left.getByRole("listitem")).toHaveCount(4);
+    await expect(editor.getByLabel("CSS of this theme")).toHaveAccessibleDescription("4 items will be left out.");
+    // What is safe and names a single element is kept, and does nothing here.
+    await expect(editor).toContainText("1 rule for a single element does not apply here");
+    await editor.getByRole("button", { name: "Save CSS" }).click();
+    expect(await border(page), "off by default").not.toMatch(RED);
+
+    await editor.getByRole("switch", { name: "Allow custom CSS" }).click();
+    await expect.poll(() => border(page)).toMatch(RED);
+    expect(await rootVar(page, "--radius-md")).toBe("2px");
+    expect((await saved(page))?.themes[0]?.css).not.toMatch(/evil\.test|@import|approval/i);
+    expect((await saved(page))?.themes[0]?.css).toContain("outline: 3px solid red");
+  });
+
+  test("an approval is seen and answered whatever a theme's CSS says", async ({ session }) => {
+    const { page, home } = session;
+    await withCustomTheme(page);
+    const editor = page.getByTestId("theme-editor");
+    await editor
+      .getByLabel("CSS of this theme")
+      .fill(
+        "* { display: none !important; opacity: 0; --foreground: var(--background) !important; --text-secondary: transparent; --accent: #ffeedd; --accent-foreground: #ffeedd; font-size: 1px; }",
+      );
+    await editor.getByRole("button", { name: "Save CSS" }).click();
+    await editor.getByRole("switch", { name: "Allow custom CSS" }).click();
+    await expect.poll(() => rootVar(page, "--accent")).toMatch(/^#ffeedd/);
+    // The text moved from the color of its ground until it can be read on it.
+    await expect(appearance(page)).toContainText("This theme has text that could not be read on its backgrounds.");
+    expect(await rootVar(page, "--foreground")).not.toMatch(/^#ffeedd|ffeedd$/);
+    expect(await rootVar(page, "--accent-foreground")).not.toMatch(/^#ffeedd/);
+    expect(await rootVar(page, "font-size")).toBe("12px");
+    await session.leave();
+    await prompt(page).fill("ask-permission");
+    await prompt(page).press("Enter");
+    await expect(approval(page)).toBeVisible();
+    await approval(page).getByRole("button", { name: "Allow", exact: true }).click();
+    await expect.poll(() => answers(home)).toHaveLength(1);
+  });
+
+  test("the rescue key turns custom CSS off, wherever the focus is", async ({ session }) => {
+    const { page } = session;
+    const mod = await modifier(page);
+    await withCustomTheme(page);
+    const editor = page.getByTestId("theme-editor");
+    const field = editor.getByLabel("CSS of this theme");
+    const allow = editor.getByRole("switch", { name: "Allow custom CSS" });
+    await field.fill(marked);
+    await editor.getByRole("button", { name: "Save CSS" }).click();
+    await allow.click();
+    await expect.poll(() => border(page)).toMatch(RED);
+
+    // From a text field of the settings, where a key would otherwise type.
+    await field.click();
+    const held = await field.inputValue();
+    expect(held).toContain("--border: rgb(255, 0, 0)");
+    await page.keyboard.press(`${mod}+Alt+a`);
+    await expect.poll(() => border(page)).not.toMatch(RED);
+    // The way back from CSS that makes the interface hard to use: the CSS off, and the theme the app ships in place of
+    // its own.
+    expect((await saved(page))?.settings).toMatchObject({ allowCustomCss: false, lightTheme: "agent" });
+    await expect(card(page, "agent")).toHaveAttribute("aria-checked", "true");
+    await expect(field, "the key typed nothing").toHaveValue(held);
+    // The theme is kept with its CSS: only what is in use changed.
+    expect((await saved(page))?.themes.map((theme) => [theme.id, theme.css])).toEqual([["styled", held]]);
+
+    /** The theme chosen and its CSS allowed again, as the key left neither. */
+    const again = async () => {
+      await session.leave();
+      await session.open();
+      await card(page, "styled").click();
+      await appearance(page).getByRole("button", { name: "Edit…" }).click();
+      await page.getByTestId("theme-editor").getByRole("switch", { name: "Allow custom CSS" }).click();
+      await expect.poll(() => border(page)).toMatch(RED);
+      await session.leave();
+    };
+
+    // From the prompt of the thread.
+    await again();
+    await prompt(page).click();
+    await page.keyboard.press(`${mod}+Alt+a`);
+    await expect.poll(() => border(page)).not.toMatch(RED);
+    expect((await saved(page))?.settings).toMatchObject({ allowCustomCss: false, lightTheme: "agent" });
+    await expect(prompt(page), "the key typed nothing").toHaveValue("");
+
+    // From a button of the sidebar.
+    await again();
+    await page.getByRole("button", { name: "New thread", exact: true }).first().focus();
+    await page.keyboard.press(`${mod}+Alt+a`);
+    await expect.poll(() => border(page)).not.toMatch(RED);
+    expect((await saved(page))?.settings).toMatchObject({ allowCustomCss: false, lightTheme: "agent" });
   });
 });
 
@@ -1560,11 +1659,11 @@ test.describe("CFG-18 themes published for this computer", () => {
     expect(await attr(page, "data-theme")).toBe("dark");
     expect(await background(page)).toBe(16 * 1024 * 1024);
 
-    // Its CSS, which alone can show the picture, is not applied and the editor says so.
+    // Its CSS, which alone can show the picture, names a single element: the editor says that it does not apply.
     await appearance(page).getByRole("button", { name: "Customize…" }).click();
     const editor = page.getByTestId("theme-editor");
     await expect(editor).toContainText("the published theme stays as it is");
-    await expect(editor).toContainText("not applied");
+    await expect(editor).toContainText("does not apply here");
     await editor.getByRole("button", { name: "Cancel" }).click();
     await expect(appearance(page).getByRole("button", { name: "Delete…" })).toHaveCount(0);
 

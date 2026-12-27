@@ -718,7 +718,7 @@ impl Render for Field {
                                 let inset = (at.size.height - px(17.)) / 2.;
                                 let at = Bounds::new(at.origin + point(px(0.), inset), size(at.size.width, px(17.)));
                                 window.paint_quad(match ground {
-                                    Ground::Code => fill(at, code).corner_radii(radius::SM),
+                                    Ground::Code => fill(at, code).corner_radii(gpui_kit::Pixels::from(radius::SM)),
                                     Ground::Mention => fill(at.dilate(px(1.)), mention).corner_radii(px(6.)),
                                 });
                             }
@@ -763,7 +763,8 @@ impl Render for Field {
             .appearance(false)
             .bordered(false)
             .disabled(self.around.disabled)
-            .aria_label(tr("Message", cx))
+            // In English in every language, as the web's field had it.
+            .aria_label("Message")
             .h_auto()
             .p(PAD)
             .on_paste(move |item, window, cx| field.update(cx, |field, cx| field.pasted(item, window, cx)).unwrap_or(false));

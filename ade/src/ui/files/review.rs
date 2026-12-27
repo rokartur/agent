@@ -53,7 +53,8 @@ impl Writing {
 }
 
 impl Render for Writing {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Writing>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Writing>) -> impl IntoElement {
+        let voice = crate::ui::diff::voice::comment(&self.field, window, cx);
         let stale = (self.stale)(cx);
         let blocked = stale || self.text(cx).is_empty();
         let back = look(cx).surface_muted;
@@ -74,6 +75,7 @@ impl Render for Writing {
                     .flex()
                     .justify_end()
                     .gap(px(8.))
+                    .children(voice)
                     .child(Button::new("cancel").variant(Variant::Secondary).label(tr("Cancel", cx)).on_click(cx.listener(|this, _, window, cx| this.close(window, cx))))
                     .child(Button::new("save").disabled(blocked).label(tr(self.done, cx)).on_click(cx.listener(|this, _, window, cx| this.save(window, cx)))),
             )

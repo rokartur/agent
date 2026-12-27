@@ -12,7 +12,9 @@ use ade_host::providers::maintenance::provider_maintenance;
 use ade_host::updates::cli::CliStatus;
 use ade_host::updates::{self as app_updates, CliUpdate, Status, UpdateState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyWindowHandle, App, AsyncApp, Context, Div, Entity, Global, HighlightStyle, Role, SharedString, StyledText, Subscription, Task, Window, div, px};
+use gpui_kit::{
+    AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Div, Entity, Global, HighlightStyle, Hsla, PathBuilder, Pixels, Role, SharedString, StyledText, Subscription, Task, Window, canvas, div, point, px,
+};
 use serde_json::{Value, json};
 
 use super::everything::{self, APP_ITEM, Findings, Item, Kind, Plan, Progress, Progresses, Said, effects, is_asked, is_out_of_reach, plan, tally};
@@ -26,6 +28,7 @@ use crate::ui::environments::{Answered, Follow, OfflineCommand, PromptForm, data
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::focus_visible;
+use crate::ui::kit::markdown::prose;
 use crate::ui::providers::{self, maintenance::Release};
 use crate::{host, query};
 
@@ -112,7 +115,9 @@ async fn follow<T: Clone + 'static>(
 ) -> Result<T, String> {
     let (tells, told) = async_channel::unbounded();
     let updates = cx.update(updates);
-    let _watch = cx.update(|cx| cx.observe(&updates, move |_, _| drop(tells.try_send(()))));
+    let _watch = cx.update(|cx| cx.observe(&updates, move |_, _| {
+        let _ = tells.try_send(());
+    }));
     let first = cx.update(begin).await?;
     let started = revision(&first).max(1);
     let mut state = first;
@@ -375,7 +380,7 @@ impl UpdateEverything {
         let does = if ready { effects(&self.plan, &|source| tr(source, cx)) } else { Vec::new() };
         let does = (!does.is_empty()).then(|| {
             let (muted, rows) = (look(cx).text_secondary, does.into_iter());
-            let rows = rows.map(|effect| div().relative().pl(px(20.)).child(div().absolute().left(px(8.)).top(px(6.)).size(px(4.)).rounded_full().bg(muted)).child(effect));
+            let rows = rows.map(|effect| div().relative().pl(px(20.)).child(div().absolute().left(px(8.)).top(px(6.)).size(px(4.)).rounded_full().bg(muted)).child(prose(effect, 12., 16., muted).pretty()));
             xs().id("does").role(Role::List).aria_label(tr("What this does", cx)).flex().flex_col().gap(px(4.)).text_color(muted).children(rows)
         });
         let scroll = div()
@@ -408,7 +413,10 @@ impl UpdateEverything {
             .tab_index(0)
             .cursor_pointer()
             .when_some(ring, |summary, ring| summary.border_1().border_color(ring).m(px(-1.)))
-            .child(format!("{} {label}", if self.skipped { "▾" } else { "▸" }))
+            .flex()
+            .gap(px(2.4))
+            .child(triangle(self.skipped, muted))
+            .child(label)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.skipped = !this.skipped;
                 cx.notify();
@@ -456,6 +464,24 @@ impl UpdateEverything {
     }
 }
 
+/// Words of 12 px on the baseline of the 14 px beside them.
+fn small() -> Div {
+    xs().flex_none().mt(px(3.))
+}
+
+/// Blink's disclosure triangle before a summary of 12 px.
+fn triangle(open: bool, color: Hsla) -> impl IntoElement {
+    let draw = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {
+        let mut path = PathBuilder::fill();
+        let corners = if open { [(0., 0.07), (1., 0.07), (0.5, 0.93)] } else { [(0., 0.), (0.87, 0.5), (0., 1.)] };
+        path.add_polygon(&corners.map(|(x, y)| bounds.origin + point(bounds.size.width * x, bounds.size.height * y)), true);
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    };
+    canvas(|_, _, _| (), draw).flex_none().mt(px(4.)).size(px(7.92))
+}
+
 fn item_row(item: &Item, progress: Option<&Progress>, cx: &App) -> AnyElement {
     let look = look(cx);
     let (muted, danger) = (look.text_secondary, look.danger);
@@ -468,13 +494,16 @@ fn item_row(item: &Item, progress: Option<&Progress>, cx: &App) -> AnyElement {
             Progress::Done(_) => ("Done", look.success),
             Progress::Failed(_) => ("Failed", danger),
         };
-        xs().flex_none().text_color(color).child(tr(word, cx))
+        small().text_color(color).child(tr(word, cx))
     });
     let (detail, failed) = match progress {
         Some(Progress::Running(detail) | Progress::Done(detail)) => (detail.clone(), false),
         Some(Progress::Failed(detail)) => (detail.clone(), true),
         _ => (SharedString::default(), false),
     };
+    // The web's Inter has no such arrow: on macOS it comes from this font.
+    let arrow = cfg!(target_os = "macos").then(|| (item.from.len() + 1..item.from.len() + 1 + '→'.len_utf8(), "Lucida Grande".into()));
+    let versions = StyledText::new(format!("{} → {to}{last}", item.from)).with_font_family_overrides(arrow);
     div()
         .id(SharedString::from(item.id.clone()))
         .role(Role::Group)
@@ -485,10 +514,9 @@ fn item_row(item: &Item, progress: Option<&Progress>, cx: &App) -> AnyElement {
         .child(
             div()
                 .flex()
-                .items_baseline()
                 .gap(px(8.))
                 .child(div().flex_1().min_w_0().truncate().child(item.name.clone()))
-                .child(xs().flex_none().text_color(muted).child(format!("{} → {to}{last}", item.from)))
+                .child(small().text_color(muted).child(versions))
                 .children(state),
         )
         .children((!detail.is_empty()).then(|| {

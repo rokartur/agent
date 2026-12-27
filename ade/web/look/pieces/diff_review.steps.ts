@@ -18,8 +18,7 @@ export default {
       web: async (page) => {
         await page.mouse.wheel(0, 9000);
       },
-      // The list knows the heights of the rows on the way only once it drew them.
-      gpui: ["scroll 700 500 0 -9000", "scroll 700 500 0 -9000"],
+      gpui: ["scroll 700 500 0 -9000"],
     },
   },
 } satisfies Steps;

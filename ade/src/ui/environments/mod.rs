@@ -13,6 +13,7 @@ pub mod linked;
 pub mod model;
 mod naming;
 mod page;
+mod paragraph;
 pub mod parts;
 mod picker;
 

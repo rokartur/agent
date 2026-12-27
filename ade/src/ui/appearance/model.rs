@@ -81,7 +81,7 @@ pub struct Settings {
     pub environment_identification: Identification,
     pub reduced_motion: Forced,
     pub high_contrast: Forced,
-    /// Whether the web interface may apply a theme's own CSS. This one cannot, and keeps what was saved.
+    /// Whether a theme's own CSS applies.
     pub allow_custom_css: bool,
     pub font_size_interface: u16,
     pub font_size_prompt: u16,

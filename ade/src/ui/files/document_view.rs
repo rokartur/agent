@@ -23,7 +23,7 @@ use super::rows::{View, rows, words};
 use super::view::{Load, Preview, Source, failure, limited, load, waiting};
 use super::zip::{Parts, Refused};
 use crate::i18n::tr;
-use crate::look::{fade, look, radius, shadow, text};
+use crate::look::{fade, look, radius, text};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::markdown::lazy;
 use crate::ui::kit::scroll_area::ScrollArea;
@@ -250,7 +250,7 @@ impl DocumentView {
         let middle = match titles {
             Some(titles) => {
                 let view = cx.weak_entity();
-                Select::new("page", tr(name, cx), index.to_string())
+                let select = Select::new("page", tr(name, cx), index.to_string())
                     .options(titles.into_iter().enumerate().map(|(index, title)| Choice::new(index.to_string(), title)))
                     .on_change(move |value, _, cx| {
                         if let Ok(to) = value.parse() {
@@ -259,12 +259,13 @@ impl DocumentView {
                     })
                     .h(px(28.))
                     .min_h(px(28.))
-                    .min_w_0()
-                    .flex_1()
+                    .w_full()
                     .rounded(radius::MD)
-                    .px(px(8.))
-                    .text_size(px(12.))
-                    .into_any_element()
+                    .border_color(look(cx).border)
+                    .bg(look(cx).surface)
+                    .px(px(12.))
+                    .text_size(px(12.));
+                div().flex_1().min_w_0().child(select).into_any_element()
             }
             None => div().font_features(tabular()).flex_1().text_center().child(format!("{} {} of {total}", tr(name, cx), index + 1)).into_any_element(),
         };
@@ -380,7 +381,6 @@ impl DocumentView {
             .rounded(radius::SM)
             .bg(ground)
             .p(px(size * 1.4))
-            .shadow(vec![shadow(0.1, 1., 3., 0.), shadow(0.1, 1., 2., -1.)])
             .text_size(px(size))
             .line_height(px(size * 1.625))
             .map(|sheet| if slides { sheet.h(px((room + size * 2.8) * 9. / 16.)) } else { sheet.min_h(px(view.max(0.))) })
@@ -432,11 +432,11 @@ impl DocumentView {
                     .relative()
                     .when(heading.is_some(), |line| line.role(Role::Heading).aria_level(heading.unwrap_or(1) as usize).aria_label(whole.clone()).font_weight(FontWeight(650.)).text_size(px(own)).line_height(px(own * 1.28)))
                     .when(spoken, |line| line.bg(lit).data("narrating", true).child(in_view(&pages.scroll)))
-                    .child(words(whole, "\n\n").styled(|text| text.with_highlights(marks)))
+                    .child(words(whole, "\n\n").styled(|text| text.with_highlights(marks)).map(|words| if heading.is_some() { words } else { words.said() }))
                     .into_any_element()
             }
             Block::Table(table) => {
-                let look = Cells { size: size * 0.9, line: size * 0.9 * 1.625, least: 17., most: f32::INFINITY, pad: (8., 4.), boxed: true, border: look(cx).border, head: None, stripe: None };
+                let look = Cells { size: size * 0.9, line: size * 0.9 * 1.625, least: 17., most: f32::INFINITY, pad: (8., 4.), head_pad: 4., boxed: true, border: look(cx).border, head: None, stripe: None };
                 let table = columns::table(Rc::new(table.clone()), None, look, room, window);
                 ScrollArea::plain(("table", index), ScrollbarAxis::Horizontal).child(table).into_any_element()
             }

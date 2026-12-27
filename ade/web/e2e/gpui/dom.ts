@@ -231,6 +231,16 @@ export class Element {
   blur() {
     this.look.do(() => this.look.page.request("blur"));
   }
+  /** As the keyboard chooses a text: from the start of the field, letter by letter. */
+  setSelectionRange(start: number, end: number) {
+    const press = (key: string, times = 1) => {
+      for (let time = 0; time < times; time++) this.look.do(() => this.look.page.input(`key ${key}`));
+    };
+    this.focus();
+    press(process.platform === "darwin" ? "cmd-up" : "ctrl-home");
+    press("right", start);
+    press("shift-right", end - start);
+  }
   click() {
     const box = this.node.visibleBox;
     if (!box) throw new Unsupported("a click on what does not show");

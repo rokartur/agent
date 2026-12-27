@@ -32,6 +32,11 @@ const PORT: &str = "ADE_E2E_LISTEN";
 /// What came of the device stream a test started.
 static FRAMES: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
+thread_local! {
+    /// What takes the focus for each node of the tree a window told last: the frames after it number theirs anew.
+    static FOCUSED: std::cell::RefCell<HashMap<String, Vec<Option<gpui_kit::WeakFocusHandle>>>> = Default::default();
+}
+
 type Answer = std::sync::mpsc::Sender<Value>;
 
 /// Whether a test holds a key that is no modifier: the system does not know of it.
@@ -108,6 +113,8 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         Some("tree") => reply(in_window(&label, cx, |window, cx| {
             window.inspect(true);
             window.render_frame(cx);
+            let handles = window.inspected().iter().map(|node| node.focus.clone()).collect();
+            FOCUSED.with_borrow_mut(|told| told.insert(label.clone(), handles));
             tree(window, cx)
         })),
         Some("input") => reply(line(&label, request["line"].as_str().unwrap_or_default(), cx)),
@@ -137,7 +144,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             let node = request["node"].as_u64().unwrap_or(u64::MAX) as usize;
             reply(
                 in_window(&label, cx, |window, cx| {
-                    let focus = window.inspected().get(node).and_then(|node| node.focus.as_ref()).and_then(|focus| focus.upgrade());
+                    let focus = FOCUSED.with_borrow(|told| told.get(&label)?.get(node)?.as_ref()?.upgrade());
                     focus.ok_or_else(|| String::from("it does not take the focus")).map(|focus| focus.focus(window, cx))
                 })
                 .and_then(|focused| focused)
@@ -475,7 +482,7 @@ fn answer<T: Serialize>(value: T) -> Result<Value, String> {
 /// What came through each channel a test opened, under the name the test gave it.
 static HEARD: std::sync::Mutex<std::collections::BTreeMap<String, Vec<Value>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-fn heard<T: Serialize + 'static>(args: &Value) -> Channel<T> {
+fn heard<T: Serialize + Send + 'static>(args: &Value) -> Channel<T> {
     let name = args["channel"].as_str().unwrap_or_default().to_string();
     Channel::new(move |event| {
         HEARD.lock().unwrap().entry(name.clone()).or_default().extend(serde_json::to_value(event));

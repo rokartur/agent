@@ -33,6 +33,8 @@ pub struct Confirmed {
     pub ask: Option<ForgeConfirm>,
     pending: Option<(Call, After)>,
     running: Option<Task<()>>,
+    /// Escape cancels while the question is asked, wherever the keyboard is.
+    escape: Option<Subscription>,
 }
 
 impl Confirmed {
@@ -52,7 +54,7 @@ impl Confirmed {
     }
 
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
-        (self.pending, self.ask) = (None, None);
+        (self.pending, self.ask, self.escape) = (None, None, None);
         cx.notify();
     }
 
@@ -73,7 +75,10 @@ impl Confirmed {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match answer {
-                    Ok(ForgeOutcome { confirm: Some(ask), .. }) => this.ask = Some(ask),
+                    Ok(ForgeOutcome { confirm: Some(ask), .. }) => {
+                        this.ask = Some(ask);
+                        this.escape = Some(on_escape(window, cx, |this, _, cx| if this.ask.is_some() { this.cancel(cx) }));
+                    }
                     Ok(outcome) => {
                         (this.pending, this.ask) = (None, None);
                         // What the host took only in part is still to be finished, so it reads as the failure it is.
@@ -90,6 +95,16 @@ impl Confirmed {
             });
         }));
     }
+}
+
+/// Hears an Escape in this window that nothing else took, wherever the keyboard is.
+pub fn on_escape<V: 'static>(window: &Window, cx: &mut Context<V>, act: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static) -> Subscription {
+    let own = window.window_handle();
+    cx.observe_keystrokes(move |view, event, window, cx| {
+        if event.keystroke.key == "escape" && event.action.is_none() && window.window_handle() == own {
+            act(view, window, cx);
+        }
+    })
 }
 
 pub fn sm<E: Styled>(element: E) -> E {
@@ -117,8 +132,7 @@ pub fn boxed(cx: &App) -> Div {
     div().rounded(radius::MD).border_1().border_color(look(cx).border).p(px(8.))
 }
 
-/// The question an action asks before it merges, closes, deletes or publishes, or what the last one said. The view
-/// around it cancels on Escape.
+/// The question an action asks before it merges, closes, deletes or publishes, or what the last one said.
 pub fn confirm_bar(id: &'static str, state: &Entity<Confirmed>, cx: &mut App) -> Vec<AnyElement> {
     let this = state.read(cx);
     let (error, message, ask, busy) = (this.error.clone(), this.message.clone(), this.ask.clone(), this.busy);
@@ -128,7 +142,7 @@ pub fn confirm_bar(id: &'static str, state: &Entity<Confirmed>, cx: &mut App) ->
         shown.push(alert(part(&id, "error"), error, cx));
     }
     if !message.is_empty() && ask.is_none() {
-        shown.push(status(part(&id, "message"), message, cx).into_any_element());
+        shown.push(status(part(&id, "message"), message, cx).aria_label("Result").into_any_element());
     }
     if let Some(ask) = ask {
         let secondary = look(cx).text_secondary;
@@ -279,7 +293,7 @@ pub fn plain(id: impl Into<ElementId>, name: impl Into<SharedString>, click: imp
 
 /// A button without a look, whose ring has this radius and stands this far off its edge; and its focus.
 pub fn pressable(
-    id: impl Into<ElementId>, name: impl Into<SharedString>, (round, off): (Pixels, f32), disabled: bool, click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App,
+    id: impl Into<ElementId>, name: impl Into<SharedString>, (round, off): (impl Into<Pixels>, f32), disabled: bool, click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App,
 ) -> (gpui_kit::Stateful<Div>, FocusHandle) {
     let id: ElementId = id.into();
     let focus = window.use_keyed_state(part(&id, "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();

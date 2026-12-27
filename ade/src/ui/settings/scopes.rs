@@ -67,6 +67,7 @@ pub(super) fn refresh_own(cx: &mut App) {
 
 /// The linked computers, under the key every view of them uses.
 pub(super) fn links(cx: &mut App) -> Held<ade_host::linked_hosts::LinkedHostsView> {
+    query::refresh_on(ade_host::linked_hosts::CHANGED, "linked-hosts", cx);
     query::query("linked-hosts", |app| async move { linked_hosts_view(app.state()).await }, cx)
 }
 
@@ -194,7 +195,7 @@ impl SettingsPage {
     }
 
     /// The menu of the scopes: the computers, the projects on them, and the checkouts of a project that has several.
-    pub(super) fn scope_menu(&self, scopes: &Scopes, project: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn scope_menu(&self, scopes: &Scopes, project: Option<&str>, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let heading = |words: &'static str, cx: &App| Choice::new(format!("heading {words}"), tr(words, cx)).disabled(true);
         let one = |target: &Target, group: &ProjectGroup, cx: &App| {
             let among: Vec<&Target> = group.checkouts.iter().collect();
@@ -218,7 +219,7 @@ impl SettingsPage {
         let change = move |value: &SharedString, _: &mut Window, cx: &mut App| {
             let _ = page.update(cx, |page, cx| page.select_scope(value, &held, of.as_deref(), cx));
         };
-        native_select("scope", tr("Scope", cx), scopes.value.clone(), choices, change, window, cx).max_w_full().into_any_element()
+        native_select("scope", tr("Scope", cx), scopes.value.clone(), choices, change).max_w_full().into_any_element()
     }
 
     /// The computers this scope could not read, which keep their values, and what became of the last change on each.

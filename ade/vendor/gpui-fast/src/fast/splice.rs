@@ -1117,9 +1117,14 @@ impl Window {
                 context.popup_band,
             );
             // What its element's prepaint does, inside the view around it.
-            let bounds = gap
-                .bounds
-                .unwrap_or_else(|| self.layout_bounds(gap.layout_id));
+            let bounds = match gap.bounds {
+                // Agent's change: the record has the exact ones, see `prepaint_view`.
+                Some(bounds) => {
+                    self.exact_bounds = bounds;
+                    bounds
+                }
+                None => self.layout_bounds(gap.layout_id),
+            };
             self.element_id_stack.push(gap.element_id());
             let node = match copied_node {
                 Some(node) => node,

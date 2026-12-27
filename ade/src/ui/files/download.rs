@@ -6,7 +6,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, Render, Role, SharedString, Win
 
 use crate::host;
 use crate::i18n::{tr, tr_with};
-use crate::look::{look, radius, raised, text};
+use crate::look::{look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::tooltip::tip;
@@ -57,7 +57,7 @@ impl Download {
             .flex_none()
             .items_center()
             .justify_center()
-            .size(px(28.))
+            .size(px(24.))
             .rounded(radius::CONTROL)
             .text_color(look(cx).text_secondary)
             .when(saving, |button| button.opacity(0.5))
@@ -100,7 +100,6 @@ impl Render for Download {
             .bg(look.surface)
             .px(px(8.))
             .py(px(4.))
-            .shadow(raised())
             .occlude()
             .child(div().flex_1().min_w_0().py(px(4.)).text_color(color).child(line))
             .child(dismiss);

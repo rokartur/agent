@@ -8,8 +8,8 @@ use std::rc::Rc;
 
 use ade_core::event::ConfigOption;
 use ade_host::shell::AppHandle;
-use gpui_kit::component::input::{self, InputEvent, InputState};
 use gpui_kit::base::ElementExt as _;
+use gpui_kit::component::input::{self, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, Role, ScrollHandle, SharedString, Subscription, Window, div, point, px, relative};
 use serde_json::Value;
@@ -637,14 +637,14 @@ fn usage(window: &mut Window, cx: &mut App) {
 /// The bars that stand for an effort level.
 fn bars(choices: &[Choice], value: &str) -> Option<AnyElement> {
     let level = models::effort_bars(choices, value)?;
-    let bar = |at: usize| div().w(px(2.)).h(px(2. + at as f32 * 2.)).rounded(px(1.)).bg(gpui_kit::black()).opacity(if at <= level { 1. } else { 0.22 });
+    let bar = |at: usize| div().id(at).data("tag", "span").w(px(2.)).h(px(2. + at as f32 * 2.)).rounded(px(1.)).bg(gpui_kit::black()).opacity(if at <= level { 1. } else { 0.22 });
     Some(div().id("bars").data("effort-bars", value).flex().flex_none().child(Bars { draw: (1..=5).map(bar).collect() }).into_any_element())
 }
 
 /// The bars take the color of the text around them, which is known only while they are drawn.
 #[derive(IntoElement)]
 struct Bars {
-    draw: Vec<gpui_kit::Div>,
+    draw: Vec<gpui_kit::Stateful<gpui_kit::Div>>,
 }
 
 impl RenderOnce for Bars {
@@ -750,7 +750,8 @@ impl Pickers {
                     let by = (view.top() - bounds.top()).max(px(0.)) - (bounds.bottom() - view.bottom()).max(px(0.));
                     if by != px(0.) {
                         scroll.set_offset(scroll.offset() + point(px(0.), by));
-                        window.refresh();
+                        let moved = followed.entity_id();
+                        window.on_next_frame(move |_, cx| cx.notify(moved));
                     }
                     followed.update(cx, |this, _| this.panel.iter_mut().for_each(|panel| panel.follows = false));
                 })

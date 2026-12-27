@@ -114,6 +114,8 @@ pub enum Event {
     Close,
 }
 
+type Under = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
 pub struct CommandPalette {
     rows: Rows,
     input: Entity<InputState>,
@@ -124,7 +126,7 @@ pub struct CommandPalette {
     nested: bool,
     ringed: bool,
     warning: Option<SharedString>,
-    under: Option<Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>>,
+    under: Option<Under>,
     scroll: ScrollHandle,
     /// Changes when the rows are to stand in their new places at once.
     jump: usize,
@@ -464,7 +466,8 @@ impl CommandPalette {
                     .on_click(cx.listener(move |this, _, window, cx| this.choose(index, window, cx)))
             });
         if self.rows == Rows::Lines {
-            let line = item.description.clone().unwrap_or_default();
+            // Blanks run together, as in a page: the indentation of a line of code does not move it.
+            let line = item.description.iter().flat_map(|line| line.split_whitespace()).collect::<Vec<_>>().join(" ");
             let marks = marked(&line, query).map(|range| (range, HighlightStyle { color: Some(rgb(0x000000).into()), background_color: Some(rgb(0xffff00).into()), ..HighlightStyle::default() }));
             return row
                 .child(text(div(), 400, 14., 20.).min_w_0().truncate().child(item.label.clone()))
@@ -481,6 +484,7 @@ impl CommandPalette {
                     .child(text(div(), 500, 14., 20.).flex_none().max_w_full().truncate().child(item.label.clone()))
                     .children(description.map(|line| text(div(), 400, 12., 16.).min_w_0().pt(px(BASELINE)).truncate().text_color(muted).child(line.clone()))),
             )
+            // TODO: the kit's `kbd` once it is ported.
             .children(shortcut.map(|keys| {
                 text(div(), 500, 11., 11.)
                     .flex()
@@ -585,9 +589,7 @@ fn marked(line: &str, query: &str) -> Option<Range<usize>> {
         let mut wanted = query.chars().peekable();
         for (at, letter) in line[from..].char_indices() {
             for lower in letter.to_lowercase() {
-                if wanted.next_if_eq(&lower).is_none() {
-                    return None;
-                }
+                wanted.next_if_eq(&lower)?;
             }
             if wanted.peek().is_none() {
                 return Some(from..from + at + letter.len_utf8());

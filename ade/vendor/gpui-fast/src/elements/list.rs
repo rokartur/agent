@@ -62,6 +62,8 @@ impl std::fmt::Debug for ListState {
 
 pub(crate) struct StateInner {
     pub(crate) last_layout_bounds: Option<Bounds<Pixels>>,
+    /// Agent's change: where layout put the list, between two pixels if it did; its items stand and are as wide by it.
+    exact_bounds: Bounds<Pixels>,
     pub(crate) last_padding: Option<Edges<Pixels>>,
     pub(crate) items: SumTree<ListItem>,
     pub(crate) scroll_anchor: Option<ScrollAnchor>,
@@ -317,6 +319,7 @@ impl ListState {
     pub fn new(item_count: usize, alignment: ListAlignment, overdraw: Pixels) -> Self {
         Self(Rc::new(RefCell::new(StateInner {
             last_layout_bounds: None,
+            exact_bounds: Bounds::default(),
             last_padding: None,
             items: Self::unmeasured_items(item_count, None),
             scroll_anchor: None,
@@ -505,6 +508,31 @@ impl ListState {
     /// by `count` new items that must be recalculated.
     pub fn splice(&self, old_range: Range<usize>, count: usize) {
         self.splice_focusable(old_range, (0..count).map(|_| None))
+    }
+
+    /// Agent's change: what each item from `start` on is as high as until it is measured, so the scrollbar and a jump
+    /// over rows that were never drawn are right from the start. An item that was measured keeps its own height.
+    pub fn set_item_heights(&self, start: usize, heights: impl IntoIterator<Item = Pixels>) {
+        let state = &mut *self.0.borrow_mut();
+        crate::fast::dependencies::StateVersion::bump(&state.version);
+        crate::fast::list_height_hint::set_each(state);
+        let mut cursor = state.items.cursor::<Count>(());
+        let mut items = cursor.slice(&Count(start), Bias::Right);
+        for height in heights {
+            let Some(item) = cursor.item() else { break };
+            let item = match item {
+                ListItem::Unmeasured { focus_handle, .. } => ListItem::Unmeasured {
+                    size_hint: Some(size(px(0.), height)),
+                    focus_handle: focus_handle.clone(),
+                },
+                measured => measured.clone(),
+            };
+            items.push(item, ());
+            cursor.next();
+        }
+        items.append(cursor.suffix(), ());
+        drop(cursor);
+        state.items = items;
     }
 
     /// Register with the list state that the items in `old_range` have been replaced
@@ -974,8 +1002,21 @@ impl StateInner {
             || self.scroll_top(scroll_top),
         );
 
+        // Agent's change: a jump to the end over rows with guessed heights is laid out back from the end.
+        let summary = self.items.summary();
+        let guessed = summary.fast_unrendered.0 > 0 && !summary.has_unknown_height;
+        let end = ListOffset {
+            item_ix: summary.count,
+            offset_in_item: px(0.),
+        };
         if self.alignment == ListAlignment::Bottom && new_scroll_top == scroll_max {
             self.set_scroll_anchor(None, crate::fast::layers::lists::Scroll::Continuous);
+        } else if fast_delta_y < px(0.)
+            && guessed
+            && new_scroll_top >= scroll_max
+            && new_scroll_top - self.scroll_top(scroll_top) > self.overdraw
+        {
+            self.set_scroll_anchor(Some(end), crate::fast::layers::lists::Scroll::Jump);
         } else {
             self.set_scroll_anchor(
                 Some(self.list_offset_at_y(new_scroll_top)),
@@ -1421,7 +1462,7 @@ impl StateInner {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<LayoutItemsResponse, ListOffset> {
-        let item_width = bounds.size.width - padding.along(Axis::Horizontal);
+        let item_width = self.exact_bounds.size.width - padding.along(Axis::Horizontal);
         window.transact(|window| {
             match self.measuring_behavior {
                 ListMeasuringBehavior::Measure(false) => {
@@ -1444,7 +1485,8 @@ impl StateInner {
 
             // Only paint the visible items, if there is actually any space for them (taking padding into account)
             if bounds.size.height > padding.top + padding.bottom {
-                let mut item_origin = bounds.origin + Point::new(padding.left, padding.top);
+                let mut item_origin =
+                    self.exact_bounds.origin + Point::new(padding.left, padding.top);
                 crate::fast::layers::lists::snap_item_origin(
                     window,
                     self,
@@ -1718,6 +1760,11 @@ impl Element for List {
     ) -> ListPrepaintState {
         let state = &mut *self.state.0.borrow_mut();
         state.reset = false;
+        state.exact_bounds = window.exact_bounds(bounds);
+        let by_width = Bounds::new(
+            bounds.origin,
+            size(state.exact_bounds.size.width, bounds.size.height),
+        );
 
         let mut style = Style::default();
         style.refine(&self.style);
@@ -1741,7 +1788,7 @@ impl Element for List {
         {
             let new_items = SumTree::from_iter(
                 state.items.iter().map(|item| ListItem::Unmeasured {
-                    size_hint: crate::fast::list_height_hint::size_hint(state),
+                    size_hint: crate::fast::list_height_hint::forgotten(state, item),
                     focus_handle: item.focus_handle(),
                 }),
                 (),
@@ -1755,7 +1802,7 @@ impl Element for List {
         let mut autoscroll = true;
         crate::fast::list_measure::begin_prepaint(
             state,
-            bounds,
+            by_width,
             padding,
             &mut self.render_item,
             window,
@@ -1785,7 +1832,7 @@ impl Element for List {
             cx,
             state,
             &mut self.render_item,
-            bounds,
+            by_width,
             padding,
         );
 

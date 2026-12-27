@@ -148,11 +148,18 @@ test("Open in runs only the chosen stand-in editor, reveals in the file manager 
   await expect(vscode).toHaveCount(0);
   await app.page.keyboard.press("Escape");
   await expect(openWith).toHaveCount(0);
-  const guide = files.getByRole("treeitem", { name: /guide\.md/ });
-  await guide.press("Shift+F10");
+  // The tree has the keyboard for its rows.
+  const [tree, current] = [files.getByRole("tree"), files.locator("[data-current]")];
+  await tree.focus();
+  await app.page.keyboard.press("Home");
+  await app.page.keyboard.press("ArrowDown");
+  await app.page.keyboard.press("ArrowDown");
+  await expect(current).toHaveAccessibleName("guide.md");
+  await app.page.keyboard.press("Shift+F10");
   await expect(openWith).toBeVisible();
   await app.page.keyboard.press("Escape");
-  await expect(guide).toBeFocused();
+  await expect(tree).toBeFocused();
+  await expect(current).toHaveAccessibleName("guide.md");
   const count = fake.launches().length;
   const refused = await app.page.evaluate(async () => {
     type Tauri = { __TAURI_INTERNALS__: { invoke: (command: string, args: unknown) => Promise<unknown> } };

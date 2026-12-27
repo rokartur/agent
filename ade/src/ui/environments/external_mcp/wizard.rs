@@ -385,7 +385,7 @@ impl Wizard {
             });
             let places: Vec<_> = places.collect();
             let name = "Reach this computer via";
-            stack(8.).child(heading(name)).child(base::RadioGroup::new("reaches").aria_label(name).flex().flex_col().gap(px(4.)).children(places))
+            stack(0.).child(heading(name)).child(base::RadioGroup::new("reaches").aria_label(name).flex().flex_col().gap(px(4.)).children(places))
         });
         let warned = (!wrong.is_empty()).then(|| {
             let title: SharedString = app.map_or("No address to give the app".into(), |app| format!("{} cannot reach this address", app.name).into());

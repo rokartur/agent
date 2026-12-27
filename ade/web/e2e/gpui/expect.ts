@@ -66,8 +66,8 @@ const ELEMENT: Record<string, Matcher> = {
   toBeDisabled: single((node) => ({ pass: node.disabled, got: node.disabled ? "disabled" : "enabled" })),
   toBeEnabled: single((node) => ({ pass: !node.disabled, got: node.disabled ? "disabled" : "enabled" })),
   toBeEditable: single((node) => ({
-    pass: !node.disabled && !node.raw.readonly,
-    got: node.raw.readonly ? "read only" : "editable",
+    pass: !node.disabled && !node.readonly,
+    got: node.readonly ? "read only" : "editable",
   })),
   toBeEmpty: single((node) => ({ pass: !(node.raw.value ?? node.text), got: node.raw.value ?? node.text })),
 };
@@ -135,12 +135,10 @@ function element(locator: Locator, settings: Settings, negated: boolean): unknow
           if (!look) throw new Error(`expect(${locator.what}).${name}: the app has nothing to look at for it`);
           const options = args.at(-1) as Options | undefined;
           const timeout =
-            (options &&
-              typeof options === "object" &&
-              !Array.isArray(options) &&
-              !(options instanceof RegExp) &&
-              options.timeout) ??
-            settings.timeout;
+            // `toHaveCount(0)` has no options, and its 0 is no time to wait.
+            (typeof options === "object" && !Array.isArray(options) && !(options instanceof RegExp)
+              ? options?.timeout
+              : undefined) ?? settings.timeout;
           const until = Date.now() + (typeof timeout === "number" ? timeout : 5_000);
           for (;;) {
             let seen: Check;

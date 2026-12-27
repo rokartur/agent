@@ -11,6 +11,7 @@ use super::super::attachments::{Sized, Source};
 use super::*;
 use crate::look::{self, Choice};
 use crate::ui::kit;
+use crate::ui::onboarding::view_tests::until;
 
 struct Form {
     home: tempfile::TempDir,
@@ -42,10 +43,15 @@ fn open<'a>(draft: &str, cx: &'a mut TestAppContext) -> (Form, &'a mut VisualTes
         app.manage(ade_host::worktrees::Worktrees::default());
         app.manage(ade_host::term::Terminals::default());
         app.manage(ade_host::devices::Devices::default());
+        app.manage(ade_host::client_access::ClientAccess::open(&root));
+        app.manage(ade_host::speech::Speech::new());
     });
     cx.executor().allow_parking();
     cx.update(kit::install);
     cx.update(crate::live::install);
+    // The thread makes its field once the conversation is read, which it holds.
+    let live = cx.update(|cx| crate::live::session("s", cx));
+    until(cx, |cx| live.read(cx).transcript.is_some());
     let mut made = None;
     let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
         look::install(Choice { reduced_motion: true, ..Choice::default() }, window, cx);
@@ -55,7 +61,7 @@ fn open<'a>(draft: &str, cx: &'a mut TestAppContext) -> (Form, &'a mut VisualTes
     });
     let cx = Box::leak(Box::new(VisualTestContext::from_window(window.into(), cx)));
     let form = Form { home, app, composer: made.unwrap() };
-    form.until(cx, "the draft", |form, cx| form.value(cx) == draft);
+    assert_eq!(form.value(cx), draft);
     form.composer.update_in(cx, |composer, window, cx| composer.focus_field(window, cx));
     cx.run_until_parked();
     (form, cx)

@@ -37,7 +37,7 @@ fn enters(pill: Stateful<Div>, id: &'static str, cx: &App) -> AnyElement {
 
 /// A sentence about the last action, as wide as its words (`.activity-note`).
 pub fn note(id: impl Into<ElementId>, words: impl Into<SharedString>, danger: bool, cx: &App) -> AnyElement {
-    let note = surface(id.into(), radius::XL2, cx).px(px(13.)).py(px(7.));
+    let note = surface(id.into(), radius::XL2.into(), cx).px(px(13.)).py(px(7.));
     let (role, danger_color) = (if danger { gpui_kit::Role::Alert } else { gpui_kit::Role::Status }, look(cx).danger);
     enters(note.role(role).when(danger, |note| note.text_color(danger_color)).child(words.into()), "note", cx)
 }
@@ -157,7 +157,7 @@ impl RenderOnce for Pill {
             None => summary.id("summary").data("status-line", "").into_any_element(),
         };
         let open = self.open && !self.panel.is_empty();
-        let pill = surface(self.id, if open { px(18.) } else { radius::XL2 }, cx).flex().flex_none().flex_col().overflow_hidden();
+        let pill = surface(self.id, if open { px(18.) } else { radius::XL2.into() }, cx).flex().flex_none().flex_col().overflow_hidden();
         let pill = pill.when(open, |pill| pill.w(relative(1.)).max_w(px(if self.wide { 576. } else { 416. })).child(div().min_w_0().mx(px(10.)).py(px(8.)).border_b_1().border_color(line).children(self.panel)));
         enters(pill.child(summary), "pill", cx)
     }

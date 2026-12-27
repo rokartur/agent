@@ -17,20 +17,53 @@ use std::sync::Arc;
 use base64::Engine as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, FontWeight, GlobalElementId, Hsla, Image, ImageFormat, ImageSource, InspectorElementId, LayoutId, Pixels, SharedString, Style, Window, canvas, div, img, px, relative, size,
+    AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, FontWeight, GlobalElementId, Hsla, Image, ImageFormat, ImageSource, InspectorElementId, LayoutId, Pixels, SharedString, Style,
+    Window, canvas, div, img, px, relative, size,
 };
 
-pub use flow::{OnLink, Target};
 use flow::{Chip, Content, Part, Side, Type, flow};
+pub use flow::{OnLink, Target};
 use math::Formula;
-use parse::{Align, AlertKind, Block, Kind, Notes};
+use parse::{AlertKind, Align, Block, Kind, Notes};
 use segment::{Segment, segments};
 
 use super::code_viewer::{CodeViewer, transcript_mono};
-use super::typeset::{Even, above_and_below, baseline, snapped};
 use super::selectable::{self, selectable};
+use super::typeset::{Even, above_and_below, baseline, snapped};
 use crate::look::{duration, fade, look, radius, resting, text};
 use crate::ui::icons::icon;
+
+/// Plain text of one face in the lines Blink breaks it into: the engine's own wrapping counts no kerning and has no
+/// `text-wrap`. Blanks run together, as in a paragraph of a page.
+#[derive(IntoElement)]
+pub struct Prose {
+    text: SharedString,
+    size: f32,
+    line: f32,
+    color: Hsla,
+    even: Even,
+}
+
+pub fn prose(text: impl Into<SharedString>, size: f32, line: f32, color: Hsla) -> Prose {
+    Prose { text: text.into(), size, line, color, even: Even::Auto }
+}
+
+impl Prose {
+    /// `text-wrap: pretty`.
+    pub fn pretty(mut self) -> Prose {
+        self.even = Even::Pretty;
+        self
+    }
+}
+
+impl RenderOnce for Prose {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = ElementId::Name(self.text.clone());
+        let content = window.use_keyed_state(id.clone(), cx, |_, _| Content::plain(&self.text)).read(cx).clone();
+        let look = Type { size: px(self.size), line: px(self.line), color: self.color, even: self.even, ..Type::plain(cx) };
+        div().id(id).min_w_0().child(flow("lines", content, look, ""))
+    }
+}
 
 /// A fence another area draws: a diagram, a `ui` block. None leaves it to the code block.
 pub type DrawFence = Rc<dyn Fn(&Fence, &mut Window, &mut App) -> Option<AnyElement>>;
@@ -103,7 +136,21 @@ pub struct Markdown {
 
 impl Markdown {
     pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Markdown {
-        Markdown { id: id.into(), text: text.into(), dress: Dress::Small, math: false, wrap: false, anchors: false, streaming: false, on_link: None, on_aux: None, fences: None, images: None, pictures: None, places: None }
+        Markdown {
+            id: id.into(),
+            text: text.into(),
+            dress: Dress::Small,
+            math: false,
+            wrap: false,
+            anchors: false,
+            streaming: false,
+            on_link: None,
+            on_aux: None,
+            fences: None,
+            images: None,
+            pictures: None,
+            places: None,
+        }
     }
 
     /// `size="base"`.
@@ -352,8 +399,6 @@ struct At {
     numbers: usize,
     first: bool,
     tight: bool,
-    /// Its exact distance from the text's left edge.
-    left: Pixels,
 }
 
 impl Draw {
@@ -372,7 +417,11 @@ impl Draw {
             Node::Heading { .. } if self.dress == Dress::Transcript && !at.first => 9.6,
             Node::Paragraph(_) if self.dress == Dress::Transcript && at.item && !at.tight => 10.4,
             Node::List(_) if at.item => {
-                if self.dress == Dress::Transcript { 10.4 } else { 6. }
+                if self.dress == Dress::Transcript {
+                    10.4
+                } else {
+                    6.
+                }
             }
             _ => 0.,
         }
@@ -397,7 +446,7 @@ impl Draw {
             Node::Paragraph(parts) => {
                 // A tight item's text is no paragraph on the web, and only a paragraph ends evenly.
                 let even = if self.dress == Dress::Transcript || at.tight { Even::Auto } else { Even::Pretty };
-                self.prose(parts, &Type { even, left: at.left, ..face.clone() }, before, Side::Start, window, cx).into_any_element()
+                self.prose(parts, &Type { even, ..face.clone() }, before, Side::Start, window, cx).into_any_element()
             }
             Node::Code { language, meta, code, open, own } => {
                 let fence = Fence { language: language.clone().into(), code: code.clone(), open: *open || self.grows };
@@ -486,7 +535,15 @@ impl Draw {
                             on_link(&target, event, window, cx);
                         }
                     });
-                div().id("anchor-place").flex_none().ml(px(8.)).mb(px((size * line - 16.) / 2.)).opacity(0.).group_hover("heading", |place| place.opacity(1.)).transition_colors(duration::STANDARD).child(anchor)
+                div()
+                    .id("anchor-place")
+                    .flex_none()
+                    .ml(px(8.))
+                    .mb(px((size * line - 16.) / 2.))
+                    .opacity(0.)
+                    .group_hover("heading", |place| place.opacity(1.))
+                    .transition_colors(duration::STANDARD)
+                    .child(anchor)
             }))
             .into_any_element()
     }
@@ -494,14 +551,25 @@ impl Draw {
     fn list(&mut self, list: &List, at: At, face: &Type, window: &mut Window, cx: &mut App) -> AnyElement {
         let answer = self.dress == Dress::Transcript;
         let tasks = !list.ordered && list.items.iter().any(|(checked, _)| checked.is_some());
-        let inside = At { item: true, bullets: at.bullets + usize::from(!list.ordered), numbers: at.numbers + usize::from(list.ordered), first: false, tight: list.tight, left: at.left };
+        let inside = At { item: true, bullets: at.bullets + usize::from(!list.ordered), numbers: at.numbers + usize::from(list.ordered), first: false, tight: list.tight };
         // The kit takes a task list's marks and indent away; the transcript's own rules bring them back.
-        let indent = if answer { px(20.) } else if tasks { px(0.) } else { face.size * 1.3 };
-        let inside = At { left: at.left + indent, ..inside };
+        let indent = if answer {
+            px(20.)
+        } else if tasks {
+            px(0.)
+        } else {
+            face.size * 1.3
+        };
         let color = if answer { face.color } else { look(cx).text_muted };
         let mut column = div().flex().flex_col().min_w_0().pl(indent);
         for (index, (checked, children)) in list.items.iter().enumerate() {
-            let over = if index == 0 { 0. } else if answer { 4. } else { 6. };
+            let over = if index == 0 {
+                0.
+            } else if answer {
+                4.
+            } else {
+                6.
+            };
             let first = children.first().map_or(0., |child| self.above(child, inside));
             let lead = if answer { first.max(over) } else { first + over };
             let mut item = div().relative().min_w_0().flex().flex_col().when(lead > 0., |item| item.pt(px(lead)));
@@ -635,6 +703,7 @@ impl Draw {
                 .cursor_pointer()
                 .tab_index(0)
                 .role(gpui_kit::Role::Link)
+                .data("href", target.href.clone())
                 .aria_label(format!("Back to reference {}", index + 1))
                 .text_size(face.size)
                 .line_height(face.line)
@@ -677,6 +746,7 @@ impl Draw {
             .cursor_pointer()
             .tab_index(0)
             .role(gpui_kit::Role::Link)
+            .data("href", src.clone())
             .aria_label(name)
             .on_click(move |event, window, cx| {
                 if let Some(on_link) = &on_link {
@@ -685,7 +755,13 @@ impl Draw {
             })
             .when_some(on_aux, |frame, on_aux| frame.on_aux_click(move |event, window, cx| on_aux(&other, event, window, cx)))
             .child(match source {
-                Some(source) => img(source).max_h(px(384.)).max_w_full().object_fit(gpui_kit::ObjectFit::Contain).with_fallback(failure).with_loading(|| div().h(px(128.)).w(px(192.)).into_any_element()).into_any_element(),
+                Some(source) => img(source)
+                    .max_h(px(384.))
+                    .max_w_full()
+                    .object_fit(gpui_kit::ObjectFit::Contain)
+                    .with_fallback(failure)
+                    .with_loading(|| div().h(px(128.)).w(px(192.)).into_any_element())
+                    .into_any_element(),
                 None => failure(),
             });
         let caption = caption.map(|caption| flow(self.id(), Content::plain(&caption), Type { size: px(12.), line: px(16.), color: muted, ..self.body.clone() }, "\n"));
@@ -750,8 +826,8 @@ fn marker(sign: Sign, face: &Type, color: Hsla) -> impl IntoElement {
     font.weight = FontWeight(face.weight);
     let (size_, line) = (face.size, face.line);
     canvas(
-        |_, _, _| (),
-        move |bounds, (), window, cx| {
+        |bounds, window, _| window.exact_bounds(bounds),
+        move |_, bounds, window, cx| {
             let left = bounds.left();
             let (above, below) = above_and_below(&font, size_, window);
             let top = snapped(bounds.top() + baseline((above, below), line, window), window) - above;
@@ -840,7 +916,17 @@ impl RenderOnce for Markdown {
                 line: px(22.75),
                 strong: 700.,
                 color: fade(look.foreground, 0.9),
-                chip: Chip { scale: 0.85, pad: 0.35, border: 1., radius: px(4.), back: fade(look.foreground, 0.1), color: Some(look.foreground), font: transcript_mono(), whole: true, ..plain.chip.clone() },
+                chip: Chip {
+                    scale: 0.85,
+                    pad: 0.35,
+                    border: 1.,
+                    radius: px(4.),
+                    back: fade(look.foreground, 0.1),
+                    color: Some(look.foreground),
+                    font: transcript_mono(),
+                    whole: true,
+                    ..plain.chip.clone()
+                },
                 anywhere: true,
                 ..plain
             },
@@ -913,7 +999,17 @@ impl Element for Lazy {
         (block.request_layout(window, cx), Some(block))
     }
 
-    fn prepaint(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, block: &mut Option<AnyElement>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        block: &mut Option<AnyElement>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        // The height that stands for the block must be its exact one, or the text under it moves when it comes into view.
+        let bounds = window.exact_bounds(bounds);
         if let Some((places, index)) = &self.place {
             places.borrow_mut().boxes[*index] = bounds;
         }
