@@ -9,14 +9,14 @@ use std::rc::Rc;
 
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, CursorStyle, Element, ElementId, Font, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectedPart, InspectorElementId, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ShapedLine, SharedString, Size, Style, StyledText, TextAlign, TextRun, TextStyleRefinement, WhiteSpace, Window, fill, outline, point,
-    px, size,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ShapedLine, SharedString, Size, Style, StyledText, TextAlign, TextRun, TextStyleRefinement, WhiteSpace, Window, fill, line_breaks, outline,
+    point, px, size,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::look::look;
 use crate::ui::kit::selectable::{self, Ends, Instead, Place, TAB, untabbed};
-use crate::ui::kit::typeset::{above_and_below, baseline, breaks, snapped};
+use crate::ui::kit::typeset::{above_and_below, baseline, snapped};
 
 /// How one side of a row looks.
 #[derive(Default)]
@@ -206,7 +206,7 @@ fn wrap(text: &str, room: Pixels, widths: &mut Widths, metrics: &Metrics, window
     let mut ends = Vec::new();
     let mut taken = px(0.);
     let mut start = 0;
-    for end in breaks(text) {
+    for end in line_breaks(text) {
         let word = &text[start..end];
         let width = widths.sum(word, metrics, window);
         // The blanks a line ends with hang past its edge.

@@ -24,6 +24,7 @@ use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::tooltip::tip;
+use crate::ui::terminal::paired::PairedTerminals;
 
 const VIEW: &str = "client-access";
 
@@ -88,6 +89,7 @@ pub struct ClientAccessSettings {
     hinted: Option<u16>,
     address: Entity<InputState>,
     renaming: Option<Renaming>,
+    terminals: Option<Entity<PairedTerminals>>,
     /// Its bounds are where the list of devices is, which outside apps' Manage scrolls the settings to.
     pub clients: ScrollHandle,
     _follow: Task<()>,
@@ -124,6 +126,7 @@ impl ClientAccessSettings {
             hinted: None,
             address,
             renaming: None,
+            terminals: None,
             clients: ScrollHandle::new(),
             _follow: Task::ready(()),
             _hears: hears,
@@ -613,6 +616,11 @@ impl Render for ClientAccessSettings {
             self.port.update(cx, |port, cx| port.set_placeholder(hint, window, cx));
         }
         let error = (!self.error.is_empty()).then(|| problem("problem", self.error.clone(), cx));
+        if !view.terminals {
+            self.terminals = None;
+        } else if self.terminals.is_none() {
+            self.terminals = Some(cx.new(|cx| PairedTerminals::new(window, cx)));
+        }
         div()
             .id("client-access")
             .role(Role::Region)
@@ -624,6 +632,7 @@ impl Render for ClientAccessSettings {
             .child(self.switch(&view, cx))
             .child(self.network(&view, cx))
             .child(self.terminals(&view, cx))
+            .children(self.terminals.clone())
             .child(self.port_field(&view, cx))
             .child(self.addresses(&view, window, cx))
             .child(self.devices(&view, cx))

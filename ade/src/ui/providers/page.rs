@@ -182,7 +182,7 @@ impl Providers {
             return held.clone();
         }
         let of = (id.to_string(), account.to_string());
-        let held = query::query(key.clone(), move |app| provider_status(app, of.0.clone(), of.1.clone(), false, false), cx);
+        let held = query::query(key.clone(), move |app| provider_status(app, of.0.clone(), of.1.clone(), false, false), cx).fresh_for(Duration::from_secs(300), cx);
         self.follows.push(query::watch(&held, cx));
         self.statuses.insert(key, held.clone());
         held

@@ -140,7 +140,7 @@ impl Setup {
             let key = status_key(&entry);
             if entry.enabled && entry.path.is_some() && !self.checks.contains_key(&key) {
                 let (id, account) = (entry.id, entry.default_account);
-                let check = query::query(&key, move |app| providers::provider_status(app, id.clone(), account.clone(), false, false), cx);
+                let check = query::query(&key, move |app| providers::provider_status(app, id.clone(), account.clone(), false, false), cx).fresh_for(Duration::from_secs(300), cx);
                 let hears = cx.observe_in(&*check, window, |setup: &mut Setup, _, window, cx| setup.moved(window, cx));
                 self.checks.insert(key, (check, hears));
             }

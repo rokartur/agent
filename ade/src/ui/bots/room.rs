@@ -124,9 +124,9 @@ impl RoomPage {
     }
 
     fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+        let picked = crate::host::choose(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None }, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let Ok(paths) = picked.await else { return };
             let found = cx
                 .background_spawn(async move {
                     let of = |path: PathBuf| {

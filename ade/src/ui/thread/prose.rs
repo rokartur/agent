@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, ClickEvent, Element, ElementId, GlobalElementId, HighlightStyle, InspectedPart, InspectorElementId, LayoutId, Pixels, Role, SharedString, Style,
-    StyledText, TextLayout, TextRun, TextStyle, UnderlineStyle, Window, div, fill, px, size,
+    StyledText, TextLayout, TextRun, TextStyle, UnderlineStyle, Window, div, fill, line_breaks, px, size,
 };
 
 use super::links::panel_links;
@@ -17,7 +17,7 @@ use crate::look::{fade, look};
 use crate::prefs;
 use crate::ui::kit::markdown::{Markdown, image_source};
 use crate::ui::kit::selectable::{self, Instead, Place, Selectable, Texts, selectable};
-use crate::ui::kit::typeset::{Even, breaks, even};
+use crate::ui::kit::typeset::{Even, even};
 use crate::ui::kit::{focus_ring, focus_visible};
 
 /// What a click on a link does with its address.
@@ -207,7 +207,7 @@ fn evened(text: &str, runs: &[(Range<usize>, HighlightStyle)], room: f32, of: &T
             continue;
         }
         wide = room;
-        let places = breaks(part);
+        let places = line_breaks(part);
         let (mut lines, mut from, mut last) = (Vec::new(), 0, 0);
         for &place in &places {
             if last > from && width(from..place, false) > room + 0.02 {

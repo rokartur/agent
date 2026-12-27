@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectedPart, InspectorElementId, LayoutId, LineLayout, Pixels, ShapedLine, SharedString, Style, TextAlign, TextStyle,
-    WhiteSpace, Window, point, px, size,
+    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectedPart, InspectorElementId, LayoutId, LineLayout, Pixels, ShapedLine, SharedString, Style, TextAlign, TextStyle, WhiteSpace, Window, line_breaks,
+    point, px, size,
 };
 
 pub struct Label {
@@ -90,23 +90,15 @@ pub fn width(text: impl Into<SharedString>, tracking: f32, style: &TextStyle, wi
     shape(text.into(), tracking, style, window).width
 }
 
-/// Where a line may end, and where the next then begins: around the spaces, and at either side of a CJK character.
+/// Where a line may end, and where the next then begins: after the spaces between them.
 fn breaks(text: &str, anywhere: bool) -> Vec<(usize, usize)> {
-    let wide = |char: char| matches!(char, '\u{2e80}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ff60}');
-    let closing = |char: char| "、。，．！？：；）」』】〉》".contains(char);
-    let mut breaks = Vec::new();
-    let mut chars = text.char_indices().peekable();
-    while let Some((at, char)) = chars.next() {
-        let next = at + char.len_utf8();
-        let Some(&(_, after)) = chars.peek() else { break };
-        if char == ' ' && after != ' ' {
-            breaks.push((text[..next].trim_end_matches(' ').len(), next));
-        } else if after != ' ' && !closing(after) && (anywhere || wide(char) || wide(after) || char == '-' && after.is_alphabetic()) {
-            breaks.push((next, next));
-        }
-    }
-    breaks.push((text.len(), text.len()));
-    breaks
+    let mut places = if anywhere {
+        text.char_indices().map(|(at, _)| at).skip(1).filter(|at| !text[*at..].starts_with(' ')).chain([text.len()]).collect()
+    } else {
+        line_breaks(text)
+    };
+    places.pop();
+    places.into_iter().map(|at| (text[..at].trim_end_matches(' ').len(), at)).chain([(text.len(), text.len())]).collect()
 }
 
 fn wrap(breaks: &[(usize, usize)], line: &LineLayout, room: Pixels) -> Vec<Range<usize>> {
@@ -283,7 +275,7 @@ mod tests {
     fn breaks_between_words() {
         assert_eq!(words("No activity  yet"), ["No", "activity", "yet"]);
         assert_eq!(breaks("a/b", true), [(1, 1), (2, 2), (3, 3)]);
-        assert_eq!(words("a well-known 1-2"), ["a", "well-", "known", "1-2"]);
+        assert_eq!(words("a well-known 1-2"), ["a", "well-", "known", "1-", "2"]);
         assert_eq!(words("没有活动。好"), ["没", "有", "活", "动。", "好"]);
     }
 }

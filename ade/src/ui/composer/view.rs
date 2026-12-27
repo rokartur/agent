@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::Instant;
+use std::time::Duration;
 
 use ade_core::event::{Command, ConfigOption};
 use ade_host::branches::Relations;
@@ -395,7 +396,7 @@ impl Composer {
                 })
             })
         };
-        let providers = query::blocking("providers", |app| Ok(ade_host::providers::providers_view(app.state())), cx);
+        let providers = query::blocking("providers", |app| Ok(ade_host::providers::providers_view(app.state())), cx).fresh_for(Duration::from_secs(30), cx);
         let sessions = (*data::sessions(cx)).clone();
         let inbox = inbox(cx);
         let stash = super::stash::stash(cx);
@@ -647,7 +648,7 @@ impl Composer {
     /// turned off stays hidden.
     pub(super) fn agents(&mut self, cx: &mut Context<Self>) -> Vec<Harness> {
         if self.providers.error(cx).is_some() {
-            let on_path = self.on_path.get_or_insert_with(|| query::query("agents", |app| async move { ade_host::ipc::agents_on_path(app.state()).await }, cx));
+            let on_path = self.on_path.get_or_insert_with(|| query::query("agents", |app| async move { ade_host::ipc::agents_on_path(app.state()).await }, cx).fresh_for(Duration::from_secs(30), cx));
             return on_path.data(cx).map(|agents| agents.iter().map(|agent| Harness { name: agent.name.clone(), command: agent.command.clone() }).collect()).unwrap_or_default();
         }
         let project = self.facts.project();
@@ -681,8 +682,8 @@ impl Composer {
                     async move { ade_host::thread::session_files(app.state(), of).await }
                 },
                 cx,
-            ));
-            self.lists.machines = Some(query::blocking("composer/machines", |app| ade_host::environments::environments_view(app.state(), app.state()), cx));
+            ).fresh_for(Duration::from_secs(60), cx));
+            self.lists.machines = Some(query::blocking("composer/machines", |app| ade_host::environments::environments_view(app.state(), app.state()), cx).fresh_for(Duration::from_secs(30), cx));
         }
         if (mentions || links) && self.lists.relations.is_none() {
             self.lists.relations = Some(query::blocking(format!("composer/{id}/relations"), move |app| ade_host::branches::branch_relations(app.state(), app.state(), id.clone()), cx));

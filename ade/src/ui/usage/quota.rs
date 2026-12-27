@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use ade_host::usage::quota::{self, QuotaAccount, QuotaSource};
 use ade_host::usage::{UsageAccessState, UsageAgent, UsageLimitWindow, credits};
@@ -71,7 +72,7 @@ struct HubReset {
 }
 
 fn sources(cx: &mut App) -> Held<Vec<QuotaSource>> {
-    query::blocking(SOURCES, |app| quota::quota_sources(app.state()), cx)
+    query::blocking(SOURCES, |app| quota::quota_sources(app.state()), cx).fresh_for(Duration::from_secs(60), cx)
 }
 
 fn read_source(id: &str, cx: &mut App) -> Held<Vec<QuotaAccount>> {
@@ -80,7 +81,7 @@ fn read_source(id: &str, cx: &mut App) -> Held<Vec<QuotaAccount>> {
         let of = of.clone();
         async move { quota::quota_read(app.state(), of).await }
     };
-    query::query(format!("{READ}{id}"), ask, cx)
+    query::query(format!("{READ}{id}"), ask, cx).fresh_for(Duration::from_secs(60), cx)
 }
 
 async fn ask_hub<T: serde::de::DeserializeOwned>(app: ade_host::shell::AppHandle, request: Value) -> Result<T, String> {
@@ -89,12 +90,12 @@ async fn ask_hub<T: serde::de::DeserializeOwned>(app: ade_host::shell::AppHandle
 }
 
 fn hubs(cx: &mut App) -> Held<Vec<Hub>> {
-    query::query(HUBS, |app| ask_hub(app, json!({"action": "list"})), cx)
+    query::query(HUBS, |app| ask_hub(app, json!({"action": "list"})), cx).fresh_for(Duration::from_secs(60), cx)
 }
 
 fn read_hub(url: &str, cx: &mut App) -> Held<HubLimits> {
     let request = json!({"action": "read", "url": url});
-    query::query(format!("{HUB}{url}"), move |app| ask_hub(app, request.clone()), cx)
+    query::query(format!("{HUB}{url}"), move |app| ask_hub(app, request.clone()), cx).fresh_for(Duration::from_secs(60), cx)
 }
 
 /// The browser's `<meter>`: a bar half as high as its line, always in its color for a good value.
