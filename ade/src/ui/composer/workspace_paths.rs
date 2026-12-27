@@ -162,7 +162,8 @@ impl Render for WorkspacePaths {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let error = self.found.as_ref().err().cloned();
         if self.rows().is_empty() && error.is_none() {
-            return div().into_any_element();
+            // It takes no place in the composer's column, and so no gap.
+            return div().absolute().into_any_element();
         }
         if self.entry.is_focused(window) {
             let field = self.field.clone();

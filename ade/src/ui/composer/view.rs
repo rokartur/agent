@@ -16,8 +16,8 @@ use ade_host::window::SessionInfo;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, KeyUpEvent, Keystroke, ModifiersChangedEvent, Pixels, Role, SharedString, Stateful, Subscription, Task,
-    WeakEntity, Window, WindowId, div, px,
+    AnyElement, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Global, KeyUpEvent, Keystroke, ModifiersChangedEvent, Pixels, Role, SharedString, Stateful, Subscription,
+    Task, WeakEntity, Window, WindowId, div, px,
 };
 use serde_json::Value;
 
@@ -604,7 +604,7 @@ impl Composer {
             commands: goals::menu(goals, &thread.commands),
             goals,
             working: conversation.working(),
-            asks: thread.open_request().is_some(),
+            asks: conversation.working() && thread.open_request().is_some(),
             agent,
             info,
             state,
@@ -896,7 +896,9 @@ impl Composer {
 
     /// The card of the agent's request, made once for each.
     fn follow_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let row = self.conversation.read(cx).shown.thread.open_request().cloned();
+        // Nobody waits for the answer to a question whose agent is gone.
+        let conversation = self.conversation.read(cx);
+        let row = conversation.working().then(|| conversation.shown.thread.open_request().cloned()).flatten();
         let request = row.as_ref().and_then(|row| match &row.body {
             Body::Permission(permission) => Some(&permission.request),
             Body::Question(question) => Some(&question.request),
@@ -1515,7 +1517,6 @@ impl Composer {
                 });
             });
             let chips = self.chips(value, window, cx);
-            let wide = wide || !chips.is_empty();
             let before = {
                 let (value, selection) = self.field.read(cx).text(cx);
                 value[..selection.start].to_string()
@@ -1525,7 +1526,7 @@ impl Composer {
                 // The field stays under the recording unseen: it keeps the focus, and Enter and Escape reach the
                 // recording through it.
                 Some(voice) => div().data("slot", "prompt-input-body").relative().w_full().child(div().absolute().inset_0().overflow_hidden().opacity(0.).child(field)).child(voice),
-                None => div().w_full().min_w_0().when(wide, |body| body.pt(px(4.)).pb(px(6.))).px(px(4.)).children(chips).child(field),
+                None => div().w_full().min_w_0().flex().flex_col().gap(px(4.)).when(wide, |body| body.pt(px(4.)).pb(px(6.))).px(px(4.)).children(chips).child(field),
             };
             let live = self.facts.working && self.facts.state.served;
             let mut actions = Vec::new();
