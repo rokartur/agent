@@ -18,7 +18,7 @@ use ade_core::layout::{Layout, Tab};
 use ade_host::window::SessionInfo;
 use ade_host::worktrees::ActionsView;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, AnyWindowHandle, Context, Entity, FocusHandle, Focusable as _, Pixels, SharedString, Size, Subscription, WeakFocusHandle, Window, div, px};
+use gpui_kit::{AnyView, AnyWindowHandle, Context, Entity, FocusHandle, Focusable as _, Pixels, SharedString, Size, Subscription, Task, WeakFocusHandle, Window, div, px};
 
 use super::dock::layout::{self as panes, Id, Origin, Panes, Region, lane, tab_key, terminal_owner};
 use super::dock::selection::{self, BrowserViews, Closed, Range};
@@ -27,7 +27,7 @@ use super::nav::{self, After, DiffRequest, Forge, Go, Insert, OpenFile, Page, Sh
 use super::navigation::{self, COMPACT, Details, SHEET, Visits, is_scratch};
 use super::quit::Quit;
 use super::tabs::{self, Ask, Status, TabContent, TabView};
-use super::{bots, browser, data, desktop, device, drafts, forge, keys, onboarding, projects, settings, sidebar, terminal, thread, usage};
+use super::{bots, browser, data, desktop, device, drafts, forge, keys, onboarding, projects, providers, settings, sidebar, terminal, thread, usage};
 use crate::query::{self, Held};
 use crate::{host, prefs};
 
@@ -95,7 +95,6 @@ pub struct Workspace {
     /// The tabs' own handles in the strips.
     chips: RefCell<HashMap<String, FocusHandle>>,
     pub boxes: Rc<RefCell<HashMap<Id, GroupBox>>>,
-    pub strips: HashMap<Id, gpui_kit::ScrollHandle>,
     pub selection: Option<Range>,
     closed: Vec<Closed>,
     browsers: BrowserViews,
@@ -147,6 +146,7 @@ pub struct Workspace {
     /// The folders whose first scripts were offered.
     offered: HashSet<String>,
     _clones: Entity<projects::toasts::Clones>,
+    _provider_updates: Task<()>,
     _changes: Vec<Subscription>,
 }
 
@@ -272,7 +272,6 @@ impl Workspace {
             tabs: HashMap::new(),
             chips: RefCell::default(),
             boxes: Rc::default(),
-            strips: HashMap::new(),
             selection: None,
             closed: Vec::new(),
             browsers: BrowserViews::new(),
@@ -311,6 +310,7 @@ impl Workspace {
             swipe: swipe::Swipe::default(),
             offered: HashSet::new(),
             _clones: cx.new(|cx| projects::toasts::Clones::new(window, cx)),
+            _provider_updates: providers::maintenance::automatic(cx),
             _changes: changes,
         }
     }
