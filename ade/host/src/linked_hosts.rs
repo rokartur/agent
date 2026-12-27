@@ -47,6 +47,7 @@ use crate::shell::{AppHandle, State};
 
 pub use access::Access;
 pub use batch::BatchReport;
+pub use health::Status;
 pub use hosts::{Hosts, InvitationTicket, LinkResult, LinkedHostsView, SessionEvent};
 pub use model::Pr;
 pub use peer::Forgotten;

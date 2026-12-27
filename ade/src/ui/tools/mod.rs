@@ -1,1 +1,3 @@
-//! MCP servers, skills and the other tools of an agent, in the settings (`tool-settings-*.ts*`, `open-vsx*.ts*`).
+//! The tools, skills, plugins and extensions of the agents (`tool-settings*`, `open-vsx*`, `skill-visibility*`).
+
+pub mod layout;

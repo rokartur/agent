@@ -7,6 +7,7 @@ use gpui_kit::{AnyElement, App, Empty, Entity, SharedString, Window, div, px};
 
 use super::Place;
 use super::layout::embedded;
+use crate::ui::diagnostics;
 use crate::ui::unbuilt::note;
 
 fn wait(name: &str, cx: &App) -> AnyElement {
@@ -15,8 +16,12 @@ fn wait(name: &str, cx: &App) -> AnyElement {
 
 /// A page another area draws whole: voice, providers, devices, scheduled-tasks, source-control, connections, access,
 /// tools, diagnostics, diagnostics-details, secrets and browser, by `place.section`.
-pub(super) fn page(place: &Place, _: &mut Window, cx: &mut App) -> AnyElement {
-    wait(&place.section, cx)
+pub(super) fn page(place: &Place, window: &mut Window, cx: &mut App) -> AnyElement {
+    match place.section.as_ref() {
+        "diagnostics" => diagnostics::settings_page(place, window, cx),
+        "diagnostics-details" => diagnostics::details_page(window, cx),
+        section => wait(section, cx),
+    }
 }
 
 /// The agents' own settings of a page (`agent-defaults.tsx`): "general", "chat" or "labs". It calls `behavior::sections`

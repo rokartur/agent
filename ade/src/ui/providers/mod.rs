@@ -1,5 +1,7 @@
 //! The agents and their models, accounts and limits (`provider*.ts*`, `agent-*.tsx`, `device-accounts.tsx`, `session-accounts.tsx`).
 
+pub mod maintenance;
+
 use gpui_kit::{App, Window};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

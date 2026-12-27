@@ -29,7 +29,7 @@ pub const PENDING: &str = "...";
 pub const ABSENT: &str = "-";
 
 /// `value` rounded as `Number.toFixed` rounds it: a tie goes up.
-fn to_fixed(value: f64, places: usize) -> f64 {
+pub fn to_fixed(value: f64, places: usize) -> f64 {
     let scaled = value * 10f64.powi(places as i32);
     // Only an eighth is a tie the binary number holds exactly, at two places or less.
     if (value * 8.).fract() == 0. && scaled.fract() == 0.5 {
