@@ -1,4 +1,4 @@
-//! State reconstructed from the adapter. The page can select an offered value but cannot supply the
+//! State reconstructed from the adapter. The window can select an offered value but cannot supply the
 //! choice list, raise the policy limit, approve an expired request, or authorize a different request.
 use std::collections::{HashMap, HashSet};
 

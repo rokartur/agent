@@ -5,7 +5,7 @@
 //! works in the same folder, beside the session it was opened from. Either starts a new agent session, so its first
 //! prompt carries the copied history (mechanic 16), and it reports back to none. The source is only read.
 //!
-//! The page names the source, the prompts to keep and the last of them as it saw it. What is copied, where it runs
+//! The window names the source, the prompts to keep and the last of them as it saw it. What is copied, where it runs
 //! and with which agent, account and permission limit is read from the store here. A private session has no
 //! transcript, and nothing here writes one.
 
@@ -28,7 +28,7 @@ use crate::shell::{AppHandle, State};
 use crate::ipc::Sessions;
 use copy::{ORIGIN, Origin};
 
-/// How a prompt names another session, as the page's thread view reads it.
+/// How a prompt names another session, as the window's thread view reads it.
 pub(crate) const MENTION: &str = "ade://session/";
 
 const CLOSED: &str = "The source session was closed. Reopen it and try again.";
@@ -87,7 +87,7 @@ pub struct BranchOptions {
     pub served: bool,
 }
 
-/// A fork as the page asks for it.
+/// A fork as the window asks for it.
 #[derive(Clone, Debug, Deserialize, specta::Type)]
 pub struct ForkArguments {
     pub source: String,
@@ -95,7 +95,7 @@ pub struct ForkArguments {
     pub id: String,
     /// The prompts to keep; more than there are keeps the whole conversation.
     pub turns: u32,
-    /// The last kept prompt as the page showed it, or none when there is no position to check.
+    /// The last kept prompt as the window showed it, or none when there is no position to check.
     pub expected: Option<String>,
     /// Start from the agent's summary of the kept part, not from the part itself.
     pub summary: bool,
@@ -241,7 +241,7 @@ fn options(store: &Store, meta: &SessionMeta, started: bool) -> BranchOptions {
     BranchOptions { kind: kind_of(meta), source: meta.forked_from.clone(), fork: fork.into(), side_chat: side_chat.into(), summary: summary.into(), served }
 }
 
-/// What session `id` can branch into. `started` is whether the page shows a prompt in it: a hint for the reasons
+/// What session `id` can branch into. `started` is whether the window shows a prompt in it: a hint for the reasons
 /// here, while each command reads the log again.
 pub fn branch_options(store: State<Mutex<Store>>, id: String, started: bool) -> Result<BranchOptions, String> {
     let store = store.lock().unwrap();

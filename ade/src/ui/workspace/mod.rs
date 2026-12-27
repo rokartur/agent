@@ -1038,6 +1038,11 @@ impl Workspace {
             }
             Go::Advance { lane, after, next } => self.advance(lane, after, next, window, cx),
             Go::Tab(tab) => {
+                if let Tab::PullRequest { session } = &tab
+                    && !self.panes.as_ref().is_some_and(|panes| panes.contains(&tab_key(&tab)))
+                {
+                    forge::starts_anew(session, cx);
+                }
                 if panes::tab_session(&tab).is_some() {
                     self.keyboard = Some(tab_key(&tab));
                 }

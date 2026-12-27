@@ -674,6 +674,8 @@ impl Render for Sidebar {
             .flex_col()
             .size_full()
             .min_h_0()
+            .border_r_1()
+            .border_color(border)
             .text_color(look(cx).foreground)
             // A folder dropped beside the rows becomes a project.
             .on_drop(cx.listener(|sidebar, dropped: &ExternalPaths, window, cx| sidebar.add_folders(dropped.paths().to_vec(), window, cx)))

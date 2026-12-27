@@ -91,7 +91,7 @@ pub async fn session_files(store: State<'_, Mutex<Store>>, id: String) -> Result
 /// An image attachment as a data URL, for its preview in a prompt's row; None for any other file.
 pub async fn attachment_preview(store: State<'_, Mutex<Store>>, path: String) -> Result<Option<String>, String> {
     let blobs = store.lock().unwrap().blobs();
-    // Only the store's own attachments: a stored prompt must not read any file the page names.
+    // Only the store's own attachments: a stored prompt must not read any file the window names.
     let path = ade_core::workspace::canonicalize(&path).map_err(|error| error.to_string())?;
     if !path.starts_with(ade_core::workspace::canonicalize(&blobs).map_err(|error| error.to_string())?) {
         return Ok(None);
@@ -376,7 +376,7 @@ fn rewind_local(store: &mut Store, sessions: &crate::ipc::Sessions, mut meta: st
 }
 
 /// Opens a link from session `id`'s thread: a web or mail link in the browser, a document in its app, any other file
-/// that exists only in its folder. `ade://session/` links the page opens itself.
+/// that exists only in its folder. `ade://session/` links the window opens itself.
 pub async fn open_link(store: State<'_, Mutex<Store>>, id: String, url: String) -> Result<(), String> {
     if ["https://", "http://", "mailto:"].iter().any(|scheme| url.starts_with(scheme)) {
         return crate::media::open_target(url.as_ref(), false);

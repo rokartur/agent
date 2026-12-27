@@ -15,6 +15,7 @@ use gpui_kit::{AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Enti
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::drafts::Draft;
+use super::search::Finder;
 use super::{columns, comments, editor_keys, review};
 use crate::host;
 use crate::i18n::{tr, tr_with};
@@ -62,6 +63,7 @@ pub enum Event {
 
 struct Open {
     editor: Entity<EditorState>,
+    finder: Entity<Finder>,
     /// The text last read or written, None when the file is gone.
     saved: Option<String>,
     crlf: bool,
@@ -72,7 +74,7 @@ struct Open {
     revision: Option<String>,
     /// Held during a save.
     turn: Arc<async_lock::Mutex<()>>,
-    _hears: [Subscription; 2],
+    _hears: [Subscription; 3],
 }
 
 pub struct FileEditor {
@@ -126,6 +128,18 @@ pub fn source_position(text: &str, row: u32, column: u32) -> usize {
     start + line.len()
 }
 
+/// Puts the caret at `at`, and its line in the middle of the view.
+pub(super) fn show_in_middle(editor: &mut EditorState, at: usize, cx: &mut Context<EditorState>) {
+    editor.set_selected_range(at..at, cx);
+    if let Some(line) = editor.line_height() {
+        let line = f64::from(f32::from(line));
+        let shown = editor.display_map().offset_to_display_row(at, false) as f64;
+        let height = f64::from(f32::from(editor.input_bounds().size.height));
+        let most = (editor.content_height_f64() - height).max(0.);
+        editor.set_scroll_y_f64(-((shown + 0.5) * line - height / 2.).clamp(0., most), cx);
+    }
+}
+
 /// The language of a file, by its extension or its whole name.
 fn language(path: &str) -> String {
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
@@ -145,12 +159,16 @@ impl FileEditor {
                 view.reread(cx);
             }
         });
-        // Heard before the window's own keys: Cmd+D and Cmd+/ belong to an editor that has the keyboard.
+        // Heard before the window's own keys: Cmd+D, Cmd+F and Cmd+/ belong to an editor that has the keyboard.
         let this = cx.weak_entity();
         let pressed = cx.intercept_keystrokes(move |event, window, cx| {
-            let Some(key) = editor_keys::key(&event.keystroke, cfg!(target_os = "macos"), cx) else { return };
             let _ = this.update(cx, |view, cx| {
-                let Some(open) = view.open.as_ref().filter(|open| open.editor.focus_handle(cx).is_focused(window)) else { return };
+                let Some(open) = &view.open else { return };
+                let typing = open.editor.focus_handle(cx).is_focused(window);
+                if open.finder.update(cx, |finder, cx| finder.press(&event.keystroke, typing, window, cx)) {
+                    return cx.stop_propagation();
+                }
+                let Some(key) = editor_keys::key(&event.keystroke, cfg!(target_os = "macos"), cx).filter(|_| typing) else { return };
                 let language = language(&view.file.path);
                 open.editor.update(cx, |editor, cx| editor_keys::press(key, &language, editor, window, cx));
                 cx.stop_propagation();
@@ -244,6 +262,7 @@ impl FileEditor {
                 .indent_guides(false)
                 .soft_wrap(wrap)
                 .scroll_beyond_last_line(Some(0))
+                .searchable(false)
                 .active_line_only_when_focused(true);
             editor.set_highlighter_factory(crate::highlight::editor(), cx);
             editor.set_scrollbar_renderer(Some(Rc::new(|context, _, _| {
@@ -265,11 +284,13 @@ impl FileEditor {
                 cx.notify();
             }
         });
+        let finder = cx.new(|cx| Finder::new(&editor, window, cx));
+        let finds = cx.observe(&finder, |_, _, cx| cx.notify());
         let revision = self.remote.as_ref().map(|remote| remote.revision.clone());
         if self.focus.is_focused(window) && self.file.line.is_some() {
             editor.update(cx, |editor, cx| editor.focus(window, cx));
         }
-        self.open = Some(Open { editor, saved: text, crlf, dirty: restore, blocked: restore, draft, revision, turn: Arc::default(), _hears: [typed, moved] });
+        self.open = Some(Open { editor, finder, saved: text, crlf, dirty: restore, blocked: restore, draft, revision, turn: Arc::default(), _hears: [typed, moved, finds] });
     }
 
     pub(super) fn contents(&self, cx: &App) -> String {
@@ -685,16 +706,9 @@ impl FileEditor {
         window.on_next_frame(move |window, cx| {
             editor.update(cx, |editor, cx| {
                 let at = source_position(&editor.value(), row, column);
-                editor.set_selected_range(at..at, cx);
+                show_in_middle(editor, at, cx);
                 if focus {
                     editor.focus(window, cx);
-                }
-                if let Some(line) = editor.line_height() {
-                    let line = f64::from(f32::from(line));
-                    let shown = editor.display_map().offset_to_display_row(at, false) as f64;
-                    let height = f64::from(f32::from(editor.input_bounds().size.height));
-                    let most = (editor.content_height_f64() - height).max(0.);
-                    editor.set_scroll_y_f64(-((shown + 0.5) * line - height / 2.).clamp(0., most), cx);
                 }
             });
         });
@@ -814,21 +828,37 @@ impl Render for FileEditor {
                 .role(Role::MultilineTextInput)
                 .aria_label(self.file.path.clone());
             // Its ground ends with its text: under it is the panel's.
-            let (state, ground) = (open.editor.clone(), look.surface);
+            let (state, ground, line) = (open.editor.clone(), look.surface, size + 7.);
             let rest = canvas(
                 |_, _, _| (),
                 move |bounds, (), window, cx| {
-                    // The kit counts an empty rest of the view as content, so the last line itself tells where the text ends.
                     let state = state.read(cx);
+                    let high = state.display_map().display_row_count() as f32 * line + 2. * TOP;
+                    window.inspects_scroll(state.scroll_offset(), point(px(0.), (px(high) - bounds.size.height).max(px(0.))));
+                    // The kit counts an empty rest of the view as content, so the last line itself tells where the text ends.
                     let last = state.row_bounds(state.text().lines_len().saturating_sub(1));
                     if let Some(end) = last.map(|last| last.bottom() + px(TOP)).filter(|end| *end < bounds.bottom()) {
                         window.paint_quad(fill(Bounds::from_corners(point(bounds.left(), end), bounds.bottom_right()), ground));
                     }
                 },
             );
-            let editor = div().h_full().ml(px(-left)).mr(px(-RIGHT)).child(editor);
-            div().relative().size_full().overflow_hidden().child(editor).child(rest.absolute().inset_0())
+            let editor = div().data("class", "cm-editor cm-content").h_full().ml(px(-left)).mr(px(-RIGHT)).child(editor);
+            let text = div().data("class", "overflow-auto").relative().size_full().overflow_hidden().child(editor).child(rest.absolute().inset_0());
+            if !open.finder.read(cx).is_open() {
+                return text;
+            }
+            // The panels stand right under the text, or at the end of the view when it is longer.
+            let rows = open.editor.read(cx).display_map().display_row_count();
+            let high = rows as f32 * (size + 7.) + 2. * TOP;
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .bg(look.surface)
+                .child(div().w_full().h(px(high)).min_h_0().flex_shrink().child(text))
+                .child(div().flex_none().w_full().child(open.finder.clone()))
         });
+        let (matches, matched) = self.open.as_ref().map(|open| open.finder.read(cx).found(cx)).unwrap_or_default();
         let attribution = self.attribution.clone().map(|own| {
             let line = tr_with("Line {line}: {attribution}", &[("line", &self.line), ("attribution", &own)], cx);
             text(div(), 400, 12., 16.).flex_none().truncate().px(px(12.)).text_color(look.text_secondary).child(line)
@@ -856,6 +886,8 @@ impl Render for FileEditor {
             .data("editor", cx.entity_id())
             .data("line", self.line)
             .data("wrap", self.wrap)
+            .data("matches", matches)
+            .data("match", matched.unwrap_or_default())
             .key_context("Editor")
             .track_focus(&self.focus)
             .flex()

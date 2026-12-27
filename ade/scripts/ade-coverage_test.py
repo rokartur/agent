@@ -4,7 +4,8 @@
 Verifies:
 1. Current repo + the main table plans/ade-t3-parity.md (the default) covers every registry in --strict mode.
 2. Every row of the frozen register plans/ade-t3-evidence/ade-actions.md is compatible with parity.py's
-   source-token rules, and rows can be merged into any combined table passed via --actions.
+   key rules, and rows can be merged into any combined table passed via --actions. The register names the
+   tree of its day, so its paths and keys are not looked up here.
 3. Adding ONE new unmapped entry to ANY of the 16 registries causes ade-coverage.py to fail (exit 1)
    and explicitly report that new entry as missing (no rubber-stamping).
 4. Prose spoofing, stale keys, nonexistent repo paths, malformed rows, duplicate/non-sequential IDs,
@@ -25,7 +26,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 COVERAGE_SCRIPT = ROOT / "ade/scripts/ade-coverage.py"
-PARITY_SCRIPT = ROOT / "ade/scripts/parity.py"
 ACTIONS_FILE = ROOT / "plans/ade-t3-evidence/ade-actions.md"
 MAIN_TABLE = ROOT / "plans/ade-t3-parity.md"
 
@@ -56,8 +56,8 @@ def copy_minimal_repo(dst: Path) -> None:
     """Copy only the files needed by ade-coverage.py into a temporary repo root."""
     copy_dirs = [
         "ade/core/src",
-        "ade/tauri/src",
-        "ade/web/src",
+        "ade/host/src",
+        "ade/src",
         "ade/web/e2e",
         "ade/tests/fixtures",
     ]
@@ -70,7 +70,8 @@ def copy_minimal_repo(dst: Path) -> None:
     for rel_dir in copy_dirs:
         src_dir = ROOT / rel_dir
         if src_dir.is_dir():
-            shutil.copytree(src_dir, dst / rel_dir, dirs_exist_ok=True)
+            shutil.copytree(src_dir, dst / rel_dir, dirs_exist_ok=True, ignore=shutil.ignore_patterns("old"))
+    copy_files += re.findall(r"\]\(\.\./([^)#]+)", (ROOT / "plans/ade-tauri-window-tests.md").read_text(encoding="utf-8"))
     # The main table is the default table: copy it with every repository path its non-T3 segments name.
     copy_files.append("plans/ade-t3-parity.md")
     for line in MAIN_TABLE.read_text(encoding="utf-8").splitlines():
@@ -155,7 +156,6 @@ class AdeCoverageTests(unittest.TestCase):
 
     def test_ade_actions_rows_are_compatible_with_parity_py_source_rules(self) -> None:
         """Ensure every backticked token in `Źródło` of ade-actions.md will not trip parity.py."""
-        parity_mod = _load_module("parity_check", PARITY_SCRIPT)
         rows, parse_errors = cov.parse_markdown_tables(ACTIONS_FILE)
         self.assertEqual(parse_errors, [])
         for row in rows:
@@ -165,41 +165,36 @@ class AdeCoverageTests(unittest.TestCase):
                     self.fail(
                         f"Row {row.row_id} has backticked token `{token}` that parity.py would reject as unknown key kind '{kind}'"
                     )
-                if parity_mod.REPO_PATH_RE.match(token):
-                    path = re.sub(r"(?::\d+(?:-\d+)?)$", "", token).split("#")[0]
-                    self.assertTrue(
-                        (ROOT / path).exists(),
-                        f"Row {row.row_id} references nonexistent repo path `{token}`",
-                    )
 
     def test_every_registry_catches_new_unmapped_entry(self) -> None:
         """Mutation test: adding 1 unmapped entry to EACH of the 16 registries MUST fail coverage."""
         mutations: list[tuple[str, str, callable, str]] = [
             (
-                "web_commands",
-                "ade/web/src/keys.ts",
+                "window_commands",
+                "ade/src/ui/keys/commands.rs",
                 lambda s: s.replace(
-                    "export const COMMANDS = [",
-                    'export const COMMANDS = [\n  { id: "ade::SyntheticWebAction", title: "Synthetic", key: null },',
+                    'spec("desktop::Reload"',
+                    'spec("ade::SyntheticAction", "Synthetic", "", ""),\n        spec("desktop::Reload"',
                     1,
                 ),
-                "ade/web/src/keys.ts#ade::SyntheticWebAction",
+                "ade/src/ui/keys/commands.rs#ade::SyntheticAction",
             ),
             (
-                "tauri_commands",
-                "ade/tauri/src/ipc.rs",
-                lambda s: s + "\n#[tauri::command]\npub fn synthetic_unmapped_cmd() {}\n",
-                "TauriCmd.synthetic_unmapped_cmd",
+                # A function of the host counts once the window calls it.
+                "host_functions",
+                "ade/src/ui/desktop/arrivals.rs",
+                lambda s: s + "\nfn _synthetic() { ade_host::os::synthetic_unmapped_fn() }\n",
+                "HostFn.synthetic_unmapped_fn",
             ),
             (
-                "tauri_events",
-                "ade/tauri/src/window.rs",
-                lambda s: s + '\nfn _synthetic(app: &tauri::AppHandle) { let _ = app.emit("synthetic-event", ()); }\n',
-                "TauriEvent.synthetic-event",
+                "host_events",
+                "ade/host/src/window.rs",
+                lambda s: s + '\nfn _synthetic(app: &AppHandle) { let _ = app.emit("synthetic-event", ()); }\n',
+                "HostEvent.synthetic-event",
             ),
             (
-                "tauri_ipc_actions",
-                "ade/tauri/src/ipc.rs",
+                "host_actions",
+                "ade/host/src/ipc.rs",
                 lambda s: s.replace("pub enum SessionAction {", "pub enum SessionAction {\n    SyntheticAction,", 1),
                 "SessionAction.SyntheticAction",
             ),
@@ -264,24 +259,16 @@ class AdeCoverageTests(unittest.TestCase):
                 "Policy.synthetic_rule",
             ),
             (
-                "ade_cli_flags",
-                "ade/tauri/src/main.rs",
-                lambda s: s.replace(
-                    'if arg("--fake-agent")',
-                    'if arg("--synthetic-flag") { return; }\n    if arg("--fake-agent")',
-                    1,
-                ),
-                "TauriFlag.--synthetic-flag",
+                "app_flags",
+                "ade/host/src/lib.rs",
+                lambda s: s.replace('arg == "--fake-agent"', 'arg == "--synthetic-flag" || arg == "--fake-agent"', 1),
+                "Flag.--synthetic-flag",
             ),
             (
-                "web_routes_and_e2e",
-                "ade/web/src/router.tsx",
-                lambda s: s.replace(
-                    'path: "/about"',
-                    'path: "/about", extra: { path: "/synthetic-route" }',
-                    1,
-                ),
-                "WebRoute./synthetic-route",
+                "window_places_and_e2e",
+                "ade/src/ui/nav.rs",
+                lambda s: s.replace("pub enum Page {", "pub enum Page {\n    SyntheticPage,", 1),
+                "Page.SyntheticPage",
             ),
             (
                 "window_tests",
@@ -296,6 +283,8 @@ class AdeCoverageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as base_tmp:
             base = Path(base_tmp) / "repo"
             copy_minimal_repo(base)
+            os_rs = base / "ade/host/src/os.rs"
+            os_rs.write_text(os_rs.read_text(encoding="utf-8") + "\npub fn synthetic_unmapped_fn() {}\n", encoding="utf-8")
 
             for reg_name, rel_file, mutate_fn, expected_missing in mutations:
                 with self.subTest(registry=reg_name, expected=expected_missing):
@@ -327,52 +316,51 @@ class AdeCoverageTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             data = json.loads(out)
             by_reg = {r["name"]: r for r in data["registries"]}
-            self.assertIn("ade/web/e2e/synthetic.e2e.ts", by_reg["web_routes_and_e2e"]["missing"])
+            self.assertIn("ade/web/e2e/synthetic.e2e.ts", by_reg["window_places_and_e2e"]["missing"])
 
     def test_prose_outside_source_column_cannot_spoof_coverage(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp) / "repo"
             copy_minimal_repo(base)
-            ipc_path = base / "ade/tauri/src/ipc.rs"
-            ipc_path.write_text(
-                ipc_path.read_text(encoding="utf-8") + "\n#[tauri::command]\npub fn spoofed_cmd() {}\n",
+            commands = base / "ade/src/ui/keys/commands.rs"
+            spoofed = "ade/src/ui/keys/commands.rs#ade::Spoofed"
+            commands.write_text(
+                commands.read_text(encoding="utf-8").replace('spec("desktop::Reload"', 'spec("ade::Spoofed", "", "", ""),\n        spec("desktop::Reload"', 1),
                 encoding="utf-8",
             )
-            actions = base / "plans/ade-t3-evidence/ade-actions.md"
-            # Mention `TauriCmd.spoofed_cmd` in intro prose and in the Action column, NOT in `Źródło`
+            actions = base / "plans/ade-t3-parity.md"
+            # Mention the command in intro prose and in the Action column, NOT in `Źródło`
             text = actions.read_text(encoding="utf-8")
-            text = text.replace(
-                "# Audyt",
-                "# Audyt (`TauriCmd.spoofed_cmd`)\n\nProse mentioning `TauriCmd.spoofed_cmd`.\n\n# Audyt",
-                1,
-            )
-            text = text.replace(
-                "Uruchomienie aplikacji",
-                "Uruchomienie aplikacji (`TauriCmd.spoofed_cmd`)",
-                1,
-            )
+            prose = text.replace("## Zasady tabeli", f"Prose mentioning `{spoofed}`.\n\n## Zasady tabeli", 1)
+            text = prose.replace("Natywne menu aplikacji", f"Natywne menu aplikacji (`{spoofed}`)", 1)
+            self.assertEqual(text.count(spoofed), 2)
             actions.write_text(text, encoding="utf-8")
             rc, out, _ = run_cli("--repo-root", str(base), "--actions", str(actions), "--json")
             self.assertEqual(rc, 1)
             data = json.loads(out)
             by_reg = {r["name"]: r for r in data["registries"]}
-            self.assertIn("TauriCmd.spoofed_cmd", by_reg["tauri_commands"]["missing"])
+            self.assertIn(spoofed, by_reg["window_commands"]["missing"])
 
     def test_validation_rejects_stale_key_and_verified_in_audit_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp) / "repo"
             copy_minimal_repo(base)
-            actions = base / "plans/ade-t3-evidence/ade-actions.md"
+            actions = base / "plans/ade-t3-parity.md"
             orig = actions.read_text(encoding="utf-8")
 
-            # 1. Stale registry key
-            actions.write_text(orig.replace("`TauriEvent.opened`", "`TauriEvent.opened`, `TauriCmd.ghost_cmd`", 1), encoding="utf-8")
-            rc, out, _ = run_cli("--repo-root", str(base), "--actions", str(actions), "--json")
-            self.assertEqual(rc, 1)
-            self.assertTrue(any("ghost_cmd" in e for e in json.loads(out)["validation_errors"]))
+            def edited(old: str, new: str) -> str:
+                self.assertIn(old, orig)
+                return orig.replace(old, new, 1)
+
+            # 1. Stale registry keys, of today's registries and of those before gpui
+            for ghost in ("HostFn.ghost_fn", "TauriCmd.quit", "WebRoute./about", "ade/web/src/keys.ts#ade::Quit"):
+                actions.write_text(edited("`HostFn.next_pop_out`", f"`HostFn.next_pop_out`, `{ghost}`"), encoding="utf-8")
+                rc, out, _ = run_cli("--repo-root", str(base), "--actions", str(actions), "--json")
+                self.assertEqual(rc, 1)
+                self.assertTrue(any(ghost in e for e in json.loads(out)["validation_errors"]), ghost)
 
             # 2. Forbidden `zweryfikowane` in --audit-only mode
-            actions.write_text(orig.replace("| do sprawdzenia | do uzupełnienia |", "| zweryfikowane | ade/web/e2e/app.e2e.ts |", 1), encoding="utf-8")
+            actions.write_text(orig, encoding="utf-8")
             rc, out, _ = run_cli("--repo-root", str(base), "--actions", str(actions), "--audit-only", "--json")
             self.assertEqual(rc, 1)
             self.assertTrue(any("zweryfikowane" in e for e in json.loads(out)["validation_errors"]))
@@ -383,24 +371,32 @@ class AdeCoverageTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertTrue(any("concrete evidence" in e for e in json.loads(out)["validation_errors"]))
 
+    def test_window_test_list_may_not_link_to_a_file_that_is_gone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "plans").mkdir()
+            (root / "plans/ade-tauri-window-tests.md").write_text("- [x] `moved` — [test](../ade/host/src/gone.rs#L3).\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "ade/host/src/gone.rs"):
+                cov.extract_window_tests(root)
+
     def test_cfg_test_items_do_not_pollute_registries(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp) / "repo"
             copy_minimal_repo(base)
-            ipc_path = base / "ade/tauri/src/ipc.rs"
-            ipc_path.write_text(
-                ipc_path.read_text(encoding="utf-8")
-                + "\n#[cfg(test)]\nmod synthetic_tests {\n    #[tauri::command]\n    fn test_only_cmd() {}\n}\n",
-                encoding="utf-8",
-            )
+            for rel, extra in (
+                ("ade/host/src/os.rs", "\n#[cfg(test)]\nmod synthetic_tests {\n    fn emits(app: &AppHandle) { let _ = app.emit(\"test-only\", ()); }\n}\n"),
+                ("ade/src/ui/keys/commands.rs", "\n#[cfg(test)]\nmod synthetic_tests {\n    fn made() -> Spec { spec(\"ade::TestOnly\", \"\", \"\", \"\") }\n}\n"),
+            ):
+                path = base / rel
+                path.write_text(path.read_text(encoding="utf-8") + extra, encoding="utf-8")
             rc, out, err = run_cli("--repo-root", str(base), "--strict", "--json")
             self.assertEqual(rc, 0, f"stderr={err}\nstdout={out}")
 
 
 class SegmentTests(unittest.TestCase):
     def test_t3_and_alias_segments_claim_nothing(self) -> None:
-        source = "T3 Code: `docs/user/nope.md`, `TauriCmd.ghost`; ADE: `TauriCmd.quit`; alias: `T3-001`, `ADE-002`"
-        self.assertEqual(re.findall(r"`([^`]+)`", cov.agent_segments(source)), ["TauriCmd.quit"])
+        source = "T3 Code: `docs/user/nope.md`, `HostFn.ghost`; ADE: `HostFn.version`; alias: `T3-001`, `ADE-002`"
+        self.assertEqual(re.findall(r"`([^`]+)`", cov.agent_segments(source)), ["HostFn.version"])
 
     def test_semicolon_inside_backticks_does_not_split(self) -> None:
         self.assertEqual(cov.agent_segments("ADE: `a;b`; T3 Code: `x`"), "ADE: `a;b`")

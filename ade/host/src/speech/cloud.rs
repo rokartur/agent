@@ -1,6 +1,6 @@
 //! The cloud speech providers and the one client that talks to them. A request is made by `curl`, with the key in the
 //! configuration it reads from standard input: never in an argument, a file or a log. An answer that is not text
-//! becomes one of a few sentences of this file, so nothing a provider writes about an account reaches the page.
+//! becomes one of a few sentences of this file, so nothing a provider writes about an account reaches the window.
 //!
 //! The requests follow T3 Code's apps/server/src/speech/CloudSpeech.ts at 3f4e5a218213c8885d9fe10f2c4478829385e5fc
 //! (Copyright 2026 T3 Tools Inc., MIT). Speech recognition is here; reading aloud (speech/reading.rs) sends through
@@ -395,7 +395,7 @@ fn xai_fields(hearing: &Hearing) -> Vec<(&'static str, String)> {
     if formatted {
         fields.push(("format", "true".into()));
     }
-    // Kept in: the page takes them out itself, and leaves the user's correction word.
+    // Kept in: the window takes them out itself, and leaves the user's correction word.
     fields.push(("filler_words", "true".into()));
     if !hearing.silence_filtering {
         fields.push(("vad_threshold", "0".into()));

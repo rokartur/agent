@@ -136,7 +136,7 @@ mod macos {
         let ready = updater.download().unwrap();
         assert_eq!((ready.status, ready.downloaded_version.as_deref()), (Status::Downloaded, Some("0.1.150")));
         assert_eq!(statuses(&fixture), [Status::Checking, Status::Available, Status::Downloading, Status::Verifying, Status::Downloaded]);
-        // Each change one revision on, so the page orders events and answers that cross on their way.
+        // Each change one revision on, so the window orders events and answers that cross on their way.
         let revisions: Vec<u64> = fixture.seen.lock().unwrap().iter().map(|state| state.revision).collect();
         assert!(revisions.windows(2).all(|pair| pair[1] == pair[0] + 1) && revisions.last() == Some(&ready.revision), "{revisions:?}");
         assert_eq!(ready.release_notes[0].body, "## 0.1.150\n- faster");

@@ -295,7 +295,7 @@ impl Annotate {
                         cx.notify();
                     }))
                     .children(ring);
-                tooltip::tip(dot, name)
+                tooltip::title(dot, name)
             })
             .collect();
         let undo = Square { id: "undo", name: tr("Undo", cx), tip: tr("Undo (⌘Z)", cx), glyph: "undo-2", pressed: None, disabled: !self.history.can_undo() };
@@ -426,7 +426,7 @@ impl Square {
             .on_click(click)
             .child(icon(self.glyph, 16.))
             .children(ring);
-        tooltip::tip(button, self.tip).into_any_element()
+        tooltip::title(button, self.tip).into_any_element()
     }
 }
 

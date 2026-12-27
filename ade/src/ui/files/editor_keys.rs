@@ -80,7 +80,7 @@ pub fn press(key: Key, language: &str, editor: &mut EditorState, window: &mut Wi
 }
 
 /// The line `at` is in, without its end.
-fn line(text: &str, at: usize) -> Range<usize> {
+pub(super) fn line(text: &str, at: usize) -> Range<usize> {
     text[..at].rfind('\n').map_or(0, |end| end + 1)..text[at..].find('\n').map_or(text.len(), |end| at + end)
 }
 

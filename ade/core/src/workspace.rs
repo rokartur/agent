@@ -399,7 +399,7 @@ fn spawn_in_group(command: &mut Command) -> Result<(Child, Group), String> {
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::process::CommandExt as _;
-        // process_group keeps posix_spawn available. Calling pre_exec in a CEF window
+        // process_group keeps posix_spawn available. Calling pre_exec in the window's process
         // risks blocking forever in libSystem's atfork handlers.
         crate::prepare_spawn();
         command.process_group(0);

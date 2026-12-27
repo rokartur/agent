@@ -20,8 +20,8 @@ pub fn hand_off(socket: &Path, launch: &Launch) -> bool {
 }
 
 /// Takes `socket` over and calls `launched` with each later launch, on a thread of its own.
-// shortcut: two first launches in the same instant both bind and the later one wins the socket; CEF's own profile lock
-// still stops the second window, add a lock file if that race shows up.
+// shortcut: two first launches in the same instant both bind and the later one wins the socket;
+// nothing else stops the second window, add a lock file if that race shows up.
 pub fn listen(socket: &Path, launched: impl Fn(Launch) + Send + 'static) -> std::io::Result<()> {
     // A socket file left by a crash refuses connections, so `hand_off` found nobody and it is safe to replace.
     let _ = std::fs::remove_file(socket);

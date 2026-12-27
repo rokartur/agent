@@ -133,7 +133,7 @@ mod tests {
         assert_eq!(cut(&log, u32::MAX, None), Ok(None));
         assert_eq!(cut(&log, 1, Some("second")), Err(copy::CHANGED.into()));
         assert_eq!(cut(&log, 0, None), Err(super::super::NOT_STARTED_FORK.into()));
-        // The conversation has not reached the window: the page cannot have chosen a reply in it.
+        // The conversation has not reached the window, so no reply in it can have been chosen there.
         assert_eq!(cut(&[], 1, Some("first")), Err(copy::CHANGED.into()));
         // A prompt a rewind retired is neither counted nor rewound to.
         let mut rewound = log.clone();

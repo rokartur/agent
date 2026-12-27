@@ -6,7 +6,7 @@ export const EDITOR = '[data-testid="file"] [aria-multiline="true"]';
 
 /** The caret stands in a line of the file on screen that reads `wanted`. */
 export async function onLine(scope: Page | Locator, wanted: string) {
-  const file = scope.locator('[data-testid="file"]:visible');
+  const file = scope.locator('[data-testid="file"][data-line]:visible');
   await expect
     .poll(async () => {
       const line = Number(await file.getAttribute("data-line"));

@@ -228,7 +228,7 @@ mod tests {
         let file = recording.finish().unwrap().to_path_buf();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "fake-video");
         assert!(file.file_name().unwrap().to_string_lossy().starts_with("recording-") && file.extension().unwrap() == "mov", "{}", file.display());
-        // Video of the one chosen window, silent, with the recorder's own limit a little past the page's.
+        // Video of the one chosen window, silent, with the recorder's own limit a little past the window's.
         assert_eq!(asked(dir.path()), vec![format!("-v -x -V 185 -l41 {}", file.display())]);
         assert!(recording.seconds() > 0.0 && recording.seconds() <= 180.0);
         // The file goes with the recording.

@@ -50,7 +50,7 @@ impl RenderOnce for SearchField {
         });
         let look = look(cx);
         let (strong, muted, back, foreground) = (look.border_strong, look.text_muted, look.surface_muted, look.foreground);
-        let mut inside = kit::Input::new(&self.state).appearance(false).bordered(false).focus_bordered(false).aria_label(self.label.clone());
+        let mut inside = kit::Input::new(&self.state).appearance(false).bordered(false).focus_bordered(false).role(gpui_kit::Role::SearchInput).aria_label(self.label.clone());
         inside.style().refine(&text(gpui_kit::StyleRefinement::default(), 400, 14., 20.).h_auto().p_0());
         let (state, escape) = (self.state.clone(), self.state.clone());
         let button = clearing.map(|(shown, focus)| {

@@ -774,6 +774,11 @@ impl Scrollback {
         bytes
     }
 
+    /// Whether an earlier run of the app kept output that cannot be read now.
+    pub fn unreadable(&self) -> bool {
+        [&self.old, &self.log].into_iter().any(|path| File::open(path).is_err_and(|error| error.kind() != std::io::ErrorKind::NotFound))
+    }
+
     /// What an earlier run of the app kept, ending in a line that says a new program follows. Empty for a new terminal.
     pub fn restore(&mut self) -> Vec<u8> {
         if self.read().is_empty() {
@@ -1223,6 +1228,10 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(fs::metadata(dir.join("shell-1.log")).unwrap().permissions().mode() & 0o777, 0o600);
+            assert!(!Scrollback::open(&dir, "shell-1").unreadable() && !Scrollback::open(&dir, "shell-3").unreadable());
+            fs::set_permissions(dir.join("shell-1.log"), fs::Permissions::from_mode(0o000)).unwrap();
+            assert!(Scrollback::open(&dir, "shell-1").unreadable());
+            fs::set_permissions(dir.join("shell-1.log"), fs::Permissions::from_mode(0o600)).unwrap();
         }
         forget_scrollback(&dir, &["shell-1".into()]).unwrap();
         let left: Vec<_> = fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();

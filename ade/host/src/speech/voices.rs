@@ -440,7 +440,7 @@ mod tests {
                 assert!(part.url.starts_with("https://") && part.sha256.len() == 64 && part.bytes > 0, "{}", part.url);
                 assert!(super::super::plain(&part.file, 128), "{}", part.file);
             }
-            // The page gets the size as a number of 32 bits.
+            // The window gets the size as a number of 32 bits.
             assert!(u32::try_from(model.parts().iter().map(|part| part.bytes).sum::<u64>() + 50_000_000).is_ok(), "{}", model.id);
         }
         let voices = model("pocket-tts-german").unwrap().parts();

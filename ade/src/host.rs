@@ -303,7 +303,7 @@ fn edit_action(edit: Edit) -> Box<dyn Action> {
     }
 }
 
-/// Tauri's accelerator, `CmdOrCtrl+Shift+V`, as gpui writes a keystroke.
+/// An accelerator of the host's menu, `CmdOrCtrl+Shift+V`, as gpui writes a keystroke.
 fn keystroke(accelerator: &str) -> String {
     let parts: Vec<String> = accelerator
         .split('+')
@@ -321,6 +321,7 @@ fn menu_items(items: Vec<Item>, shown: &mut Vec<(String, Box<dyn Action>)>, cx: 
         .into_iter()
         .map(|item| match item {
             Item::Separator => MenuItem::Separator,
+            Item::Label(text) => MenuItem::action(text, MenuItemChosen(String::new())).disabled(true),
             Item::Submenu { text, items } => MenuItem::submenu(Menu::new(text).items(menu_items(items, shown, cx))),
             Item::Action { action, text, accelerator } => {
                 let chosen = MenuItemChosen(action.name().into());

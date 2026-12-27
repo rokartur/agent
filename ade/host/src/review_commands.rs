@@ -20,7 +20,7 @@ pub enum ReviewCommitResponse {
 }
 
 /// Resolves the target checkout directory for a session, restricting any explicit `checkout` to the session's
-/// discovered repositories and worktrees so the webview cannot run git in arbitrary directories.
+/// discovered repositories and worktrees so the window cannot run git in arbitrary directories.
 pub(crate) fn resolve_allowed_checkout(session_cwd: &Path, checkout: Option<&str>) -> Result<PathBuf, String> {
     let Some(requested) = checkout.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(session_cwd.to_path_buf());

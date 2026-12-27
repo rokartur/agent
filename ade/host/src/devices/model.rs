@@ -1,4 +1,4 @@
-//! The device panel's types, as the page and the agents see them. The page's TypeScript follows them through
+//! The device panel's types, as the window and the agents see them. The phone page's TypeScript follows them through
 //! `ade/web/src/device-bindings.ts`; the agent tools of `agent.rs` keep T3 Code's own JSON shapes.
 
 use serde::{Deserialize, Serialize};
@@ -208,7 +208,7 @@ pub enum DeviceButton {
 }
 
 /// A gesture or key on a device's screen. Points are fractions of the screen, from the top left, so they hold at
-/// any size the page draws it.
+/// any size the window draws it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DeviceInput {
@@ -297,7 +297,7 @@ pub enum Decision {
     Reset,
 }
 
-/// What the Tools drawer changes on a device. Each runs one typed command, never a shell line from the page.
+/// What the Tools drawer changes on a device. Each runs one typed command, never a shell line from the window.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DeviceAction {
@@ -373,7 +373,7 @@ pub struct ForegroundApp {
     pub id: String,
 }
 
-/// What the device can take from here: the page hides what is missing.
+/// What the device can take from here: the window hides what is missing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
 pub struct InputSupport {
     pub touch: bool,
@@ -430,11 +430,11 @@ pub struct ToolVersion {
     pub path: Option<String>,
 }
 
-/// A screenshot taken for the page or an agent.
+/// A screenshot taken for the window or an agent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
 pub struct Screenshot {
     pub width: u32,
     pub height: u32,
-    /// Where it was saved, when the page asked to save it.
+    /// Where it was saved, when the window asked to save it.
     pub path: Option<String>,
 }
