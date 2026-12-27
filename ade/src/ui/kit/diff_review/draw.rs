@@ -723,7 +723,7 @@ impl DiffReview {
         let focus = state.focus_handle(cx);
         let (focused, empty) = (focus.is_focused(window), state.read(cx).value().trim().is_empty());
         let send = Self::click(cx, |this, window, cx| this.send(window, cx));
-        let this = cx.weak_entity();
+        let (this, microphone) = (cx.weak_entity(), self.slots.microphone.clone());
         let popover = Popover::new("composer")
             .anchor(anchor)
             .open(true)
@@ -737,7 +737,8 @@ impl DiffReview {
             .p(px(8.))
             .shadow(floating())
             .name(label.clone())
-            .content(move |_, _, cx| {
+            .content(move |_, window, cx| {
+                let microphone = microphone.as_ref().and_then(|draw| draw(&state, window, cx));
                 let field = Field { label: format!("{label} in {path}").into(), ..Field::default() };
                 // The engine keeps 10 px beside the text and 8 over it.
                 let edges = gpui_kit::Edges { left: px(2.), right: px(2.), top: px(2.), bottom: px(2.) };
@@ -760,7 +761,7 @@ impl DiffReview {
                             .border_color(if focused { look.foreground } else { look.border_strong })
                             .bg(look.surface_muted)
                             .child(div().flex_1().min_w_0().min_h(px(40.)).max_h(px(256.)).child(inside))
-                            .child(div().flex().flex_none().items_center().pr(px(6.)).child(button)),
+                            .child(div().flex().flex_none().items_center().pr(px(6.)).children(microphone).child(button)),
                     )
                     .child(small(cx).flex().items_center().gap(px(4.)).px(px(4.)).child(Kbd::new("mod+enter")).child("to send ·").child(Kbd::new("escape")).child("to close"))
             });

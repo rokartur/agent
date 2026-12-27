@@ -338,6 +338,7 @@ impl Diff {
             above: self.finding.then(|| slot(Diff::find_bar)),
             strip: Some(Rc::new(strip)),
             instead: Some((is_picture, Rc::new(picture))),
+            microphone: Some(Rc::new(super::voice::comment)),
         }
     }
 
