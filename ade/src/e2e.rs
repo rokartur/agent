@@ -268,6 +268,15 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             }
             reply(Ok(json!(crate::storage::get(key, cx))));
         }
+        // A page read again: the view starts anew from what is stored, and asks for everything again.
+        Some("reload") => reply(in_window(&label, cx, |window, cx| {
+            window.replace_root(cx, |window, cx| {
+                let workspace = cx.new(|cx| crate::ui::workspace::Workspace::new(window, cx));
+                gpui_kit::component::Root::new(workspace, window, cx)
+            });
+            cx.defer(|cx| crate::query::invalidate("", cx));
+            Value::Null
+        })),
         // As the close button of its title bar.
         Some("stored") => reply(Ok(json!(crate::storage::all(cx)))),
         Some("page") => {
