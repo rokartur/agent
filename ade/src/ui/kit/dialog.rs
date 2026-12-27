@@ -18,7 +18,8 @@ use gpui_kit::{
     AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Role, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window, canvas, div, px, transparent_black,
 };
 
-pub use super::overlay::Initial;
+pub use super::markdown::prose;
+use super::overlay::Initial;
 use super::overlay::{CONTEXT, Close, Kind, Layer, Motion, Reason, give_back, listen, returning};
 use super::{focus_ring, focus_visible};
 use crate::look::{duration, fade, floating, look, radius, text};
@@ -328,7 +329,7 @@ impl RenderOnce for Header {
                 div()
                     .min_w_0()
                     .children(self.title.map(title))
-                    .children(self.description.map(|line| text(div(), 400, 14., 20.).mt(px(4.)).text_color(look.text_muted).child(line)))
+                    .children(self.description.map(|line| div().mt(px(4.)).child(prose(line, 14., 20., look.text_muted).pretty())))
                     .children(self.children),
             )
             .child(Dismiss(self.dialog))

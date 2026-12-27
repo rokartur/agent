@@ -16,6 +16,7 @@ use crate::ui::environments::OfflineCommand;
 use crate::ui::environments::parts::{sm, words, xs};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
+use crate::ui::kit::markdown::prose;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::settings::policy::{linked, managed_by, policy};
 
@@ -175,7 +176,7 @@ impl Render for About {
         });
 
         let everything = Button::new("everything").variant(Variant::Secondary).size_of(Size::Sm).label(tr("Update everything…", cx)).on_click(|_, _, cx| open_update_everything(cx));
-        let every = tr("This app, the Agent CLI, provider CLIs and agent on your other computers.", cx);
+        let every = prose(tr("This app, the Agent CLI, provider CLIs and agent on your other computers.", cx), 14., 20., look(cx).text_secondary).pretty();
         let error = (!self.error.is_empty()).then(|| {
             sm().id("error").role(Role::Alert).aria_label(self.error.clone()).text_color(look(cx).danger).child(linked("error-words", self.error.clone(), cx))
         });
