@@ -2,13 +2,13 @@
 
 use std::rc::Rc;
 
-use gpui_kit::base::{self, ElementExt as _, spring, transition, Transition};
+use gpui_kit::base::{self, ElementExt as _, Transition, spring, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, Role, SharedString, StyleRefinement, Window, div, px};
 
-use super::line_icon::{self, line_icon};
 use super::{focus_ring, focus_visible, motion, part};
 use crate::look::{duration, look, radius, resting, text};
+use crate::ui::icons::icon;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tone {
@@ -37,17 +37,7 @@ pub struct Alert {
 
 impl Alert {
     pub fn new(id: impl Into<ElementId>, tone: Tone) -> Alert {
-        Alert {
-            id: id.into(),
-            tone,
-            role: None,
-            name: None,
-            title: None,
-            description: None,
-            actions: Vec::new(),
-            dismiss: None,
-            style: StyleRefinement::default(),
-        }
+        Alert { id: id.into(), tone, role: None, name: None, title: None, description: None, actions: Vec::new(), dismiss: None, style: StyleRefinement::default() }
     }
 
     pub fn title(mut self, title: impl Into<SharedString>) -> Alert {
@@ -137,16 +127,16 @@ impl RenderOnce for Alert {
                         cx.notify();
                     });
                 })
-                .child(line_icon(line_icon::CROSS, 16., 1.75))
+                .child(icon("close", 16.))
                 .children(ring)
         });
 
         let look = look(cx);
-        let (icon, color) = match self.tone {
-            Tone::Info => (line_icon::INFO_CIRCLE, look.accent),
-            Tone::Success => (line_icon::CHECK, look.success),
-            Tone::Warning => (line_icon::ALERT_TRIANGLE, look.warning),
-            Tone::Danger => (line_icon::CROSS_CIRCLE, look.danger),
+        let (sign, color) = match self.tone {
+            Tone::Info => ("info", look.accent),
+            Tone::Success => ("check", look.success),
+            Tone::Warning => ("triangle-alert", look.warning),
+            Tone::Danger => ("circle-x", look.danger),
         };
         let role = self.role.unwrap_or(if self.tone == Tone::Danger { Role::Alert } else { Role::Status });
         let mut alert = text(div(), 400, 16., 24.)
@@ -164,7 +154,7 @@ impl RenderOnce for Alert {
             .shadow(resting());
         alert.style().refine(&self.style);
         let alert = alert
-            .child(div().flex_none().mt(px(1.)).size(px(18.)).text_color(color).child(line_icon(icon, 18., 2.)))
+            .child(div().flex_none().mt(px(1.)).size(px(18.)).text_color(color).child(icon(sign, 18.)))
             .child(
                 div()
                     .flex_1()

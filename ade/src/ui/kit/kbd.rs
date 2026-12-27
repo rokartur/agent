@@ -21,10 +21,15 @@ impl Kbd {
     pub fn new(keys: &str) -> Kbd {
         let keys: Vec<_> = keys.split('+').filter(|key| !key.is_empty()).map(key).collect();
         let name = keys.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>().join(" ");
-        Kbd { caps: keys.into_iter().map(|(glyph, _)| glyph.into_any_element()).collect(), name: Some(name.into()), style: StyleRefinement::default() }
+        Kbd { caps: keys.into_iter().map(|(glyph, _)| words(glyph)).collect(), name: Some(name.into()), style: StyleRefinement::default() }
     }
 
-    /// One cap, which a screen reader passes over.
+    /// One cap with `text` as it is, which a screen reader passes over.
+    pub fn text(text: impl Into<SharedString>) -> Kbd {
+        Kbd::cap(words(text.into()))
+    }
+
+    /// One cap around an icon, which a screen reader passes over.
     pub fn cap(child: impl IntoElement) -> Kbd {
         Kbd { caps: vec![child.into_any_element()], name: None, style: StyleRefinement::default() }
     }
@@ -33,6 +38,23 @@ impl Kbd {
 impl Styled for Kbd {
     fn style(&mut self) -> &mut StyleRefinement {
         &mut self.style
+    }
+}
+
+/// The web's Inter has the up and down arrows and no other sign of a key: on macOS those come from this font.
+const SIGNS: &str = "Lucida Grande";
+
+#[derive(IntoElement)]
+struct Glyph(SharedString);
+
+fn words(text: SharedString) -> AnyElement {
+    Glyph(text).into_any_element()
+}
+
+impl RenderOnce for Glyph {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let sign = self.0.chars().any(|char| !char.is_ascii() && !"↑↓".contains(char));
+        div().when(sign && MAC, |sign| sign.font_family(SIGNS).font_weight(gpui_kit::FontWeight::BOLD)).child(self.0)
     }
 }
 

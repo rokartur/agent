@@ -33,10 +33,6 @@ pub fn page(window: &mut Window, cx: &mut App) -> AnyElement {
         )
         .child(Checkbox::new("copy", true).label("Copy the session's files"))
         .child(Checkbox::new("delete", false).label("Delete the worktree").description("Its branch stays, with what was committed."))
-        .child(
-            Checkbox::new("main", false)
-                .name("main only")
-                .label_with(div().flex().gap(px(4.)).child(div().font_family(mono_family(cx)).child("main")).child("only")),
-        )
+        .child(Checkbox::new("main", false).name("main only").label_with(div().flex().gap(px(4.)).child(div().font_family(mono_family(cx)).child("main")).child("only")))
         .into_any_element()
 }

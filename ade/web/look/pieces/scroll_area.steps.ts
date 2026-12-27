@@ -14,10 +14,11 @@ export default {
     focus: { web: (page) => page.mouse.move(1, 1).then(() => page.keyboard.press("Tab")), gpui: ["move 1 1", "key tab"] },
     plain: {
       web: async (page) => {
-        await page.mouse.move(300, 280);
+        await page.mouse.move(100, 280);
         await page.mouse.wheel(0, 60);
       },
-      gpui: ["move 300 280", "scroll 300 280 0 -60"],
+      gpui: ["move 100 280", "scroll 100 280 0 -60"],
     },
+    plain_track: { web: (page) => page.mouse.move(200, 260), gpui: ["move 200 260"] },
   },
 } satisfies Steps;

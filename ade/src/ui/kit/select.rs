@@ -108,7 +108,7 @@ impl Select {
         self
     }
 
-    /// What it shows with an empty value: "Select…".
+    /// What it shows with an empty value: "Select an option".
     pub fn placeholder(mut self, text: impl Into<SharedString>) -> Select {
         self.placeholder = Some(text.into());
         self
@@ -342,7 +342,7 @@ fn control(
     cx: &mut App,
 ) -> AnyElement {
     let turned = chevron(id, 16., open, window, cx);
-    let placeholder = placeholder.unwrap_or_else(|| crate::i18n::tr("Select…", cx));
+    let placeholder = placeholder.unwrap_or_else(|| crate::i18n::tr("Select an option", cx));
     let (from, direction) = state.read(cx).from.clone();
     // A new value rolls in from the side of the list it is on.
     let rolled = ElementId::NamedChild(Arc::new(id.clone()), format!("value-{from}").into());
@@ -504,15 +504,11 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
         let (state, scroll) = (state.downgrade(), scroll.clone());
         div()
             .id(if up { "up" } else { "down" })
-            .absolute()
-            .left_0()
-            .right_0()
+            .flex_none()
             .h(px(24.))
-            .map(|arrow| if up { arrow.top_0() } else { arrow.bottom_0() })
             .flex()
             .items_center()
             .justify_center()
-            .bg(back)
             .text_color(muted)
             .child(icon(if up { "chevron-up" } else { "chevron-down" }, 16.))
             .on_hover(move |inside, window, cx| {
@@ -542,6 +538,7 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
     let (offset, most) = (scroll.offset().y, scroll.max_offset().y);
     let measured = (state.downgrade(), scroll.clone());
     panel
+        .when(offset < px(0.), |panel| panel.child(arrow(true)))
         .child(
             div().id("rows").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().track_scroll(&scroll).children(rows).on_prepaint(move |_, _, cx| {
                 if measured.1.max_offset().y != most {
@@ -552,7 +549,6 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
                 }
             }),
         )
-        .when(offset < px(0.), |panel| panel.child(arrow(true)))
         .when(offset > -most, |panel| panel.child(arrow(false)))
         .into_any_element()
 }

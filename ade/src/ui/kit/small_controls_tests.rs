@@ -122,13 +122,7 @@ fn arrows_choose_a_segment_and_take_the_focus_along(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn tabs_pass_the_disabled_one_and_show_the_chosen(cx: &mut TestAppContext) {
     let (window, stage) = open(cx, |value, stage, _| {
-        Tabs::new("tabs", "Kind", value)
-            .tab("All", false)
-            .tab("Agents", true)
-            .tab("Commands", false)
-            .content(div().id(("shows", value)).child("content"))
-            .on_choose(set(stage))
-            .into_any_element()
+        Tabs::new("tabs", "Kind", value).tab("All", false).tab("Agents", true).tab("Commands", false).content(div().id(("shows", value)).child("content")).on_choose(set(stage)).into_any_element()
     });
     let went = press(window, &stage, "tabs", 3, &["tab", "right", "right", "left", "home", "end", "down"], cx);
     let expected = [0, 2, 0, 2, 0, 2, 2].map(|at| (at, Some(at)));
@@ -184,13 +178,8 @@ fn a_tooltip_waits_and_the_next_one_does_not(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn an_area_scrolls_by_the_wheel_and_by_keys(cx: &mut TestAppContext) {
-    let (window, _) = open(cx, |_, _, cx| {
-        ScrollArea::new("area", ScrollbarAxis::Vertical, look(cx).background)
-            .name("Rows")
-            .h(px(300.))
-            .child(div().id("rows").test_support().h(px(500.)))
-            .into_any_element()
-    });
+    let (window, _) =
+        open(cx, |_, _, cx| ScrollArea::new("area", ScrollbarAxis::Vertical, look(cx).background).name("Rows").h(px(300.)).child(div().id("rows").test_support().h(px(500.))).into_any_element());
     let top = |cx: &mut TestAppContext| {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);

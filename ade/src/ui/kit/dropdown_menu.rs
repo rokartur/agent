@@ -8,7 +8,7 @@
 
 use gpui_kit::base::motion::{Transition, transition};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, SharedString, StyleRefinement, Transformation, Window, div, percentage, px, transparent_black};
+use gpui_kit::{AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, SharedString, StyleRefinement, Transformation, Window, div, percentage, px, transparent_black};
 
 use super::menu::{Align, Dress, Menu, Trigger};
 use super::overlay::ease_spring;
@@ -101,10 +101,49 @@ impl RenderOnce for Button {
                 }
                 button
                     .children(self.icon.map(|icon| div().flex().flex_none().text_color(secondary).child(icon)))
-                    .child(div().min_w_0().truncate().child(self.label))
+                    .child(Whole { label: self.label, line: None })
                     .child(div().flex_none().text_color(muted).child(turned))
             })
             .children(ring)
+    }
+}
+
+/// A label as wide as whole pixels, as the web measures it to animate its width.
+struct Whole {
+    label: SharedString,
+    line: Option<AnyElement>,
+}
+
+impl Element for Whole {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+        let style = window.text_style();
+        let size = style.font_size.to_pixels(window.rem_size());
+        let wide = window.text_system().shape_line(self.label.clone(), size, &[style.to_run(self.label.len())], None).width();
+        let line = self.line.insert(div().w(wide.ceil()).min_w_0().truncate().child(self.label.clone()).into_any_element());
+        (line.request_layout(window, cx), ())
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) {
+        if let Some(line) = &mut self.line {
+            line.prepaint(window, cx);
+        }
+    }
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
+        if let Some(line) = &mut self.line {
+            line.paint(window, cx);
+        }
     }
 }
 

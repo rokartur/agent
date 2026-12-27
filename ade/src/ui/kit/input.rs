@@ -14,7 +14,7 @@ use gpui_kit::{App, Div, Edges, Entity, FocusHandle, Focusable as _, SharedStrin
 pub use kit::{InputContentType, InputState};
 
 use super::focus_ring;
-use crate::look::{duration, look, radius, text};
+use crate::look::{duration, fade, look, radius, text};
 
 /// What a text field shows besides its text, the same for one line and for many.
 #[derive(Default)]
@@ -111,16 +111,21 @@ impl RenderOnce for Input {
             .aria_label(self.field.label.clone())
             .when_some(self.content, |inside, content| inside.content_type(content));
         let edges = Edges { left: px(12.), right: px(12.), ..Edges::default() };
-        let style = inner_style(&self.field.style, edges);
+        let style = inner_style(&self.field, edges, cx);
         inside.style().refine(&style);
         frame(self.field, &focus, 32., inside, window, cx)
     }
 }
 
 /// The text's own part of the field's style: its padding, by default `edges`, and its font.
-pub(super) fn inner_style(style: &StyleRefinement, edges: Edges<gpui_kit::Pixels>) -> StyleRefinement {
-    let mut inner = text(StyleRefinement::default(), 400, 14., 20.).h_full().pt(edges.top).pr(edges.right).pb(edges.bottom).pl(edges.left);
+pub(super) fn inner_style(field: &Field, edges: Edges<gpui_kit::Pixels>, cx: &App) -> StyleRefinement {
+    let style = &field.style;
+    let mut inner = text(StyleRefinement::default(), 400, 14., 20.).h_auto().pt(edges.top).pr(edges.right).pb(edges.bottom).pl(edges.left);
     inner.refine(&StyleRefinement { padding: style.padding.clone(), text: style.text.clone(), ..StyleRefinement::default() });
+    if field.disabled {
+        // The web fades a field to 45 %, and the engine halves the text of one that is off.
+        inner = inner.text_color(fade(look(cx).foreground, 0.9));
+    }
     inner
 }
 
@@ -146,11 +151,10 @@ pub(super) fn frame(field: Field, focus: &FocusHandle, height: f32, inside: impl
         .rounded(radius::CONTROL)
         .border_1()
         .border_color(border)
-        .bg(look.control_surface)
+        .bg(if field.disabled { fade(look.control_surface, 0.45) } else { look.control_surface })
         .text_color(look.foreground)
         .transition_colors(duration::STANDARD)
-        .when(field.disabled, |outside| outside.opacity(0.45))
-        .when(!invalid && !focused && !field.disabled, |outside| outside.hover(move |style| style.border_color(strong)));
+        .when(!invalid && !field.disabled, |outside| outside.hover(move |style| style.border_color(strong)));
     outside.style().refine(&StyleRefinement { padding: Default::default(), text: Default::default(), ..field.style });
     let outside = outside.child(inside).when(focused, |outside| outside.child(focus_ring(corners, 1., 1., cx)));
     let label = field.label_shown.then(|| {
