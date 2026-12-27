@@ -45,6 +45,7 @@ mod recovery;
 mod remote;
 pub mod review;
 mod rows;
+mod search;
 mod tab;
 #[cfg(test)]
 mod tests;

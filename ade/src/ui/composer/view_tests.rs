@@ -44,7 +44,7 @@ fn open<'a>(draft: &str, cx: &'a mut TestAppContext) -> (Form, &'a mut VisualTes
         app.manage(ade_host::term::Terminals::default());
         app.manage(ade_host::devices::Devices::default());
         app.manage(ade_host::client_access::ClientAccess::open(&root));
-        app.manage(ade_host::speech::Speech::new());
+        app.manage(ade_host::speech::Speech::default());
     });
     cx.executor().allow_parking();
     cx.update(kit::install);

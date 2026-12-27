@@ -1229,7 +1229,7 @@ impl Composer {
         let menu = parts::add_menu(&pictures, mentions, audio, self.around.disabled, &self.field.focus_handle(cx), act, cx);
         let look = look(cx);
         let bubble = self.folder_note.as_ref().map(|(words, _)| {
-            let bubble = text(div(), 400, 12., 16.).id("folder-note").role(Role::Status).absolute().bottom(px(40.)).left_0().w(px(288.)).rounded(px(8.)).bg(look.surface_raised).p(px(8.)).text_color(look.text_secondary);
+            let bubble = text(div(), 400, 12., 16.).id("folder-note").data("in", "chat").role(Role::Status).absolute().bottom(px(40.)).left_0().w(px(288.)).rounded(px(8.)).bg(look.surface_raised).p(px(8.)).text_color(look.text_secondary);
             parts::above(bubble.shadow(vec![super::outline(look.composer_outline), crate::look::shadow(0.1, 4., 12., 0.)]).child(words.clone()))
         });
         div().relative().flex_none().child(menu).children(bubble).into_any_element()

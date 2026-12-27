@@ -241,6 +241,11 @@ impl Items {
         self.show(Some(number), window, cx);
     }
 
+    /// The item a tab brought back shows again: one of the session's own repository.
+    pub fn kept(&self) -> Option<(Forge, u64)> {
+        self.shown.filter(|_| self.source.is_none() && self.dir.is_empty()).map(|number| (self.kind, number))
+    }
+
     pub fn copy_number(&self, cx: &mut App) {
         if let Some(number) = self.shown {
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(format!("#{number}")));

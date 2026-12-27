@@ -535,6 +535,11 @@ export class Locator extends Queries {
     else await this.owner.keyboard.press("Backspace");
   }
 
+  async selectText(options: Timeout = {}) {
+    await this.focusIn(options);
+    await this.owner.keyboard.press("ControlOrMeta+a");
+  }
+
   async clear(options: Timeout = {}) {
     await this.fill("", options);
   }

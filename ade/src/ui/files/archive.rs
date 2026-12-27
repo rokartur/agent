@@ -455,7 +455,7 @@ impl ArchiveView {
                     .child(icon("chevron-left", 14.))
                     .children(ring),
             )
-            .child(tooltip::tip(div().id("current").flex_1().min_w_0().truncate().child(current.clone()), SharedString::from(current)))
+            .child(tooltip::title(div().id("current").flex_1().min_w_0().truncate().child(current.clone()), SharedString::from(current)))
             .child(
                 div()
                     .id("size")
@@ -522,7 +522,7 @@ pub fn bytes_button(click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App)
         .hover(move |style| style.bg(over))
         .on_click(click)
         .child("01");
-    tooltip::tip(button, tr("Show bytes", cx)).into_any_element()
+    tooltip::title(button, tr("Show bytes", cx)).into_any_element()
 }
 
 fn date(modified: Option<Modified>, cx: &App) -> String {
@@ -575,7 +575,7 @@ fn row(row: &Row, index: usize, button: &FocusHandle, view: gpui_kit::WeakEntity
         .border_b_1()
         .border_color(border)
         .hover(move |style| style.bg(over))
-        .child(tooltip::tip(name, SharedString::from(title)))
+        .child(tooltip::title(name, SharedString::from(title)))
         .child(div().font_features(tabular()).flex_none().w(px(80.)).px(px(12.)).text_right().whitespace_nowrap().text_color(secondary).child(preview_size(entry.size)))
         .child(div().flex_none().w(px(112.)).px(px(12.)).text_right().whitespace_nowrap().text_color(secondary).child(date(entry.modified, cx)))
         .into_any_element()
