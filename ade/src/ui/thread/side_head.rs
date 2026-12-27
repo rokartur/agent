@@ -165,7 +165,8 @@ impl Render for SideHead {
             _ => None,
         };
         let button = |id: &'static str, label: &'static str, glyph: &str, cx: &App| square(id, i18n::tr(label, cx), glyph, 24., 14., cx);
-        let add = bare_square("add", i18n::tr("Add to chat", cx), "plus", 24., 14., cx).when(reason.is_some(), |add| add.opacity(0.5).data("aria-disabled", "true").a11y_synthetic_children(|node| node.parent_node().set_disabled()));
+        let add = bare_square("add", i18n::tr("Add to chat", cx), "plus", 24., 14., cx)
+            .when(reason.is_some(), |add| add.opacity(0.5).data("aria-disabled", "true").a11y_synthetic_children(|node| node.parent_node().set_disabled()));
         let ready = reason.is_none();
         let add = add.on_click(cx.listener(move |this, _, window, cx| {
             if ready {
@@ -194,13 +195,6 @@ impl Render for SideHead {
             .items_start()
             .child(text(div(), 500, 14., 20.).max_w_full().truncate().child(shown))
             .children(context.map(|context| context_link(&context, self.panel, cx)));
-        head.role(Role::Banner)
-            .aria_label(SIDE_CHAT)
-            .child(div().flex_none().text_color(muted).child(icon("message-circle", 14.)))
-            .child(names)
-            .child(add)
-            .children(main)
-            .child(delete)
-            .children(close)
+        head.role(Role::Banner).aria_label(SIDE_CHAT).child(div().flex_none().text_color(muted).child(icon("message-circle", 14.))).child(names).child(add).children(main).child(delete).children(close)
     }
 }

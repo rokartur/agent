@@ -2,7 +2,7 @@
 
 State on 22 December 2026, for issues #689 to #707. The Agent side was run in the built app on macOS. The Grok Bot side was **not** run: the only installation at hand (Grok Bot 1.14.0 for macOS) is signed in to a private account, and running the steps would write to its owner's conversations and spend its usage. Rows marked "no access" rest on Grok's public pages, read that day, and on the form of the files the app keeps on disk. This is not a claim of full parity.
 
-How to read the evidence: `e2e` names a scenario in [`bots.e2e.ts`](../ade/web/e2e/bots.e2e.ts) or, marked `acceptance`, in [`bots-acceptance.e2e.ts`](../ade/web/e2e/bots-acceptance.e2e.ts). Both drive the built app with a scripted ACP agent and a recorded `gh`. A name in code is a Rust test in `ade/core/src/bots*` or `ade/tauri/src/bots*`. On 22 December two orders were also run by hand with a live model through `agent acp`: a bot read issue 689 of this repository from GitHub and gave its exact title, and a captain handed a count to another bot and reported its answer. Nothing was written to GitHub.
+How to read the evidence: `e2e` names a scenario in [`bots.e2e.ts`](../ade/web/e2e/bots.e2e.ts) or, marked `acceptance`, in [`bots-acceptance.e2e.ts`](../ade/web/e2e/bots-acceptance.e2e.ts). Both drive the built app with a scripted ACP agent and a recorded `gh`. A name in code is a Rust test in `ade/core/src/bots*` or `ade/host/src/bots*`. On 22 December two orders were also run by hand with a live model through `agent acp`: a bot read issue 689 of this repository from GitHub and gave its exact title, and a captain handed a count to another bot and reported its answer. Nothing was written to GitHub.
 
 ## Scenarios
 

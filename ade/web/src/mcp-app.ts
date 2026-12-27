@@ -1,5 +1,5 @@
 // MCP Apps (the io.modelcontextprotocol/ui extension): an MCP tool's interactive HTML, shown under its call. The
-// document and policy follow T3 Code's packages/shared/src/mcpApp.ts; ade/tauri/src/local_page serves the document
+// document and policy follow T3 Code's packages/shared/src/mcpApp.ts; ade/host/src/local_page serves the document
 // from 127.0.0.1, an origin without IPC, with the sandbox and policy again as headers.
 
 import type { Call } from "./thread";
@@ -63,7 +63,7 @@ const DOMAIN_PATTERN = /^(?:https?|wss?):\/\/(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)
 // user's machine, whatever it declares.
 const PRIVATE_SUFFIXES = [".localhost", ".local", ".internal", ".lan", ".home.arpa", ".ts.net", ".intranet"];
 
-// ade/tauri/src/local_page/app_document.rs filters the origins again with the same rules for the header.
+// ade/host/src/local_page/app_document.rs filters the origins again with the same rules for the header.
 function isPublicOrigin(domain: string) {
   if (domain.length > MAX_DOMAIN_LENGTH || !DOMAIN_PATTERN.test(domain)) return false;
   const host = domain

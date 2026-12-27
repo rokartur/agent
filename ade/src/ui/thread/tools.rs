@@ -157,11 +157,31 @@ pub fn diff_preview(id: impl Into<ElementId>, path: Option<&str>, lines: &[DiffL
     let foreground = look.foreground;
     let more = more.map(|(rest, more)| {
         let label = if rest == 1 { "+1 line".to_string() } else { format!("+{rest} lines") };
-        text(plain_button("more", label.clone()), 400, 12., 16.).self_start().px(px(8.)).py(px(2.)).font(look.sans.clone()).text_color(look.text_secondary).hover(move |button| button.text_color(foreground)).child(label).on_click(more)
+        text(plain_button("more", label.clone()), 400, 12., 16.)
+            .self_start()
+            .px(px(8.))
+            .py(px(2.))
+            .font(look.sans.clone())
+            .text_color(look.text_secondary)
+            .hover(move |button| button.text_color(foreground))
+            .child(label)
+            .on_click(more)
     });
     // The lines are as wide as the widest, so that a colour goes on past the edge as the view moves over.
     let body = Sideways(div().id("lines").flex().overflow_x_scroll().child(div().flex().flex_col().min_w_full().flex_none().children(rows)));
-    text(div(), 400, 12., 16.).id(id).flex().flex_col().min_w_0().overflow_hidden().rounded(radius::MD).bg(look.surface_muted).font_family(mono_family(cx)).child(head).child(body).children(more).into_any_element()
+    text(div(), 400, 12., 16.)
+        .id(id)
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .overflow_hidden()
+        .rounded(radius::MD)
+        .bg(look.surface_muted)
+        .font_family(mono_family(cx))
+        .child(head)
+        .child(body)
+        .children(more)
+        .into_any_element()
 }
 
 /// What Agent's own approval before a push names: the branch, the hook files and the hooks Git's configuration defines.
@@ -194,7 +214,9 @@ fn push_hooks_view(hooks: &PushHooks, cx: &App) -> AnyElement {
     rows.extend(hooks.commands.iter().map(|(name, command)| ("Configured hook", div().min_w_0().flex().flex_wrap().gap(px(8.)).child(plain(name.clone())).child(value(command).flex_1()))));
     // The names take the width of the widest, which is the same three words each time.
     let wide = if hooks.commands.is_empty() { if hooks.files.is_empty() { 40. } else { 51. } } else { 96. };
-    let rows = rows.into_iter().map(|(name, value)| div().flex().gap(px(12.)).child(div().flex_none().w(px(wide)).data("tag", "dt").text_color(look.text_secondary).child(name)).child(value.flex_1().data("tag", "dd")));
+    let rows = rows
+        .into_iter()
+        .map(|(name, value)| div().flex().gap(px(12.)).child(div().flex_none().w(px(wide)).data("tag", "dt").text_color(look.text_secondary).child(name)).child(value.flex_1().data("tag", "dd")));
     text(div(), 400, 12., 16.).data("approval-detail", "push-hooks").flex().flex_col().min_w_0().gap(px(2.)).children(rows).into_any_element()
 }
 
@@ -242,9 +264,17 @@ impl Transcript {
             } else {
                 secondary
             };
-            let line = disclosure("call", shown, Some(kind_icon(&call.kind)), call.title.clone(), call.is_running(), color, cx.listener(move |this, _, _, cx| this.toggle(id, Some(ix), cx))).pl(px(20.));
+            let line =
+                disclosure("call", shown, Some(kind_icon(&call.kind)), call.title.clone(), call.is_running(), color, cx.listener(move |this, _, _, cx| this.toggle(id, Some(ix), cx))).pl(px(20.));
             let line = if call.failed() { line.data("class", "text-danger") } else { line };
-            let mut part = div().id(("call", ix)).flex().flex_col().min_w_0().gap(px(4.)).when(call.script.is_some(), |part| part.ml(px(32.)).border_l_1().border_color(self::look(cx).border).pl(px(4.))).child(line);
+            let mut part = div()
+                .id(("call", ix))
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .gap(px(4.))
+                .when(call.script.is_some(), |part| part.ml(px(32.)).border_l_1().border_color(self::look(cx).border).pl(px(4.)))
+                .child(line);
             if let Some(script) = &call.script {
                 part = part.data("script", script);
             }
@@ -315,7 +345,9 @@ impl Transcript {
         let content = Value::Array(call.content.clone());
         if let Some(cut) = truncation(&call.input).or_else(|| truncation(&content)).or_else(|| truncation(&call.output)) {
             let words = format!("Truncated: {cut} of this record was cut to keep the session small");
-            parts.push(text(div(), 400, 12., 16.).flex().items_center().gap(px(4.)).text_color(look.warning).child(icon("circle-alert", 14.)).child(div().min_w_0().child(plain(words))).into_any_element());
+            parts.push(
+                text(div(), 400, 12., 16.).flex().items_center().gap(px(4.)).text_color(look.warning).child(icon("circle-alert", 14.)).child(div().min_w_0().child(plain(words))).into_any_element(),
+            );
         }
         div().flex().flex_col().min_w_0().gap(px(4.)).pl(px(32.)).children(parts).into_any_element()
     }
@@ -336,7 +368,14 @@ impl Transcript {
 }
 
 fn progress_line(call: &Call, now: u64, cx: &App) -> AnyElement {
-    text(div(), 400, 12., 16.).data("tool-progress", &call.id).truncate().pl(px(20.)).text_color(look(cx).text_secondary).font_features(crate::ui::kit::tabular()).child(progress(call, now)).into_any_element()
+    text(div(), 400, 12., 16.)
+        .data("tool-progress", &call.id)
+        .truncate()
+        .pl(px(20.))
+        .text_color(look(cx).text_secondary)
+        .font_features(crate::ui::kit::tabular())
+        .child(progress(call, now))
+        .into_any_element()
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
 // the person trusts it and until they restore the bundled frontend.
 //
 // T3 Code replaces the window's page with the custom frontend and gives it the full bridge. Agent keeps the bundled
-// page as the shell and draws the custom frontend in a sandboxed frame above it (ade/tauri/src/desktop/frontend.rs):
+// page as the shell and draws the custom frontend in a sandboxed frame above it (ade/host/src/desktop/frontend.rs):
 // the frame has no way to call the app. So the texts here say what is true for Agent, and the shell's bar with
 // "Use bundled frontend" stays on screen whatever the frame draws.
 import { useTranslation } from "./internationalization";

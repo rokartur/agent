@@ -709,7 +709,8 @@ impl QuestionForm {
     fn option_shows(&self, at: usize) -> bool {
         let view = self.scroll.bounds();
         self.scroll.bounds_for_item(self.option_child(at)).is_none_or(|row| {
-            let line = row.top() + row.size.height.min(px(32.)) / 2.;
+            // The handle tells where a row was laid out, before the box was scrolled.
+            let line = row.top() + self.scroll.offset().y + row.size.height.min(px(32.)) / 2.;
             view.size.height <= px(0.) || (line >= view.top() && line <= view.bottom())
         })
     }

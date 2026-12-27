@@ -391,14 +391,18 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
                 return reply(Err(error));
             }
             cx.defer(move |cx| {
-                reply(in_window(&label, cx, |window, cx| {
+                // The frames of the old view hold what it showed: the one on the screen, and the one before it.
+                for _ in 0..2 {
+                    let _ = in_window(&label, cx, |window, cx| window.render_frame(cx));
+                }
+                cx.defer(move |cx| reply(in_window(&label, cx, |window, cx| {
                     window.replace_root(cx, |window, cx| {
                         let workspace = cx.new(|cx| crate::ui::workspace::Workspace::new(window, cx));
                         gpui_kit::component::Root::new(workspace, window, cx)
                     });
                     cx.defer(|cx| crate::query::invalidate("", cx));
                     Value::Null
-                }));
+                })));
             });
         }
         // As the close button of its title bar.
@@ -550,9 +554,11 @@ fn window(label: &str, cx: &App) -> Result<AnyWindowHandle, String> {
 /// One line of the kit's driver, for the window of `label`.
 fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
     let handle = window(label, cx)?;
-    // As in Playwright, two clicks are never a double click: a driver counts those that come soon after one another.
+    // As in Playwright, two clicks or presses are never a double click: a driver counts those that come soon after one
+    // another. The button a press holds stays with the driver that pressed it.
     let alone = line.starts_with("click ");
-    let mut driver = if alone { Session::new() } else { cx.global_mut::<Drivers>().0.remove(label).unwrap_or_default() };
+    let known = cx.global_mut::<Drivers>().0.remove(label).filter(|_| !line.starts_with("down "));
+    let mut driver = if alone { Session::new() } else { known.unwrap_or_default() };
     driver.add_window(handle);
     let answer = driver.execute(&placed(line, grown(cx)), cx);
     if !alone {
@@ -569,7 +575,7 @@ fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
 /// pixels; the View menu's zoom gave the page fewer, as it does here.
 fn grown(cx: &App) -> f32 {
     // The window of a store that cannot be read has no look.
-    cx.try_global::<look::Look>().map_or(1., |_| look::scale(cx))
+    cx.try_global::<look::Look>().map_or(1., |look| look.choice.interface_size / 16.)
 }
 
 /// `line` with the numbers that stand in it as places, the two after its first word and after `to`, in the interface's

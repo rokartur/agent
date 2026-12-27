@@ -1,4 +1,4 @@
-// The providers page and the usage-limit banner: the types `ade/tauri/src/providers.rs` serializes, written by hand
+// The providers page and the usage-limit banner: the types `ade/host/src/providers.rs` serializes, written by hand
 // like the worktrees module's, and the logic both share. Nothing here calls the backend or renders, so it runs in
 // unit tests. Models are never listed here: they come from the agents through `provider_status`.
 import type { Limit_Serialize as Limit, Limits_Serialize as Limits, SessionReply } from "./bindings";

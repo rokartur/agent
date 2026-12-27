@@ -1,5 +1,5 @@
 // The messages an outside app, or this computer's own command line, left for a session to take when its turn ends
-// (`ade/tauri/src/client_access/queue.rs`). The app sends them whether or not this window is open; here the person
+// (`ade/host/src/client_access/queue.rs`). The app sends them whether or not this window is open; here the person
 // sees whose they are, sends one on, or takes it out. The composer's own queue is another one and goes first.
 import { Button } from "@rokartur/ui/prompt-input";
 import { useQuery, useQueryClient } from "@tanstack/react-query";

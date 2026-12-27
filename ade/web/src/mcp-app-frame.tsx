@@ -1,5 +1,5 @@
 // An MCP App in the thread, as T3 Code's McpAppFrame shows it. The app's HTML runs in a frame served from 127.0.0.1
-// (ade/tauri/src/local_page.rs): another origin than the app's own, sandboxed without same-origin, popups or any
+// (ade/host/src/local_page.rs): another origin than the app's own, sandboxed without same-origin, popups or any
 // permission, so it reaches neither the app's IPC nor the user's data. The bridge (mcp-app-host.ts) answers only the
 // document that proved it is the one served (mcp-app-link.ts). A link opens only from a click in the app, a message
 // reaches the thread only once the user accepts it, and full screen only follows a click. When the agent connects apps

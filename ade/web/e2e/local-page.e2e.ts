@@ -1,4 +1,4 @@
-// Files on this computer in the browser tab (LOC-01..03): ade/tauri/src/local_page.rs serves a file's folder from
+// Files on this computer in the browser tab (LOC-01..03): ade/host/src/local_page.rs serves a file's folder from
 // 127.0.0.1 under an unguessable id, so the page's relative links, styles and images work while nothing outside the
 // folder, nothing hidden and no other host name is served, and the address goes when the tab does.
 

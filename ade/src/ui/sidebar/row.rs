@@ -358,7 +358,7 @@ impl Sidebar {
         };
         let line = if target { Some(tones.target) } else { (current || picked).then_some(tones.edge) };
 
-        let (open, menu, pressed, hovered) = (id.clone(), id.clone(), (id.clone(), key.to_string()), key.to_string());
+        let (open, menu, asked, pressed, hovered) = (id.clone(), id.clone(), focus.clone(), (id.clone(), key.to_string()), key.to_string());
         let row = div()
             .id(ElementId::Name(key.to_string().into()))
             .role(Role::Button)
@@ -402,6 +402,8 @@ impl Sidebar {
                 MouseButton::Right,
                 cx.listener(move |sidebar, event: &gpui_kit::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
+                    // The row has the keyboard once the menu closes, as after any press on it.
+                    asked.focus(window, cx);
                     sidebar.open_row_menu(&menu, Place::At(event.position), window, cx);
                 }),
             )

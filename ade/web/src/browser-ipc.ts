@@ -1,4 +1,4 @@
-// The browser tab's side of ade/tauri/src/browser.rs and local_page.rs. Tauri turns Rust's snake_case parameters into
+// The browser tab's side of ade/host/src/browser.rs and local_page.rs. Tauri turns Rust's snake_case parameters into
 // camelCase arguments; every event names its tab, and the window's own webview hears only its tabs' events.
 
 import { invoke } from "@tauri-apps/api/core";
@@ -12,7 +12,7 @@ import type {
 import type { Address } from "./browser-address";
 import type { McpAppCsp, McpAppToolResult } from "./mcp-app";
 
-// The names are the Rust types', which ade/tauri/src/browser.rs exports for bindings.ts.
+// The names are the Rust types', which ade/host/src/browser.rs exports for bindings.ts.
 
 /** Where a tab's page sits in the window, in CSS pixels of the window's page. */
 export type BrowserBounds = { x: number; y: number; width: number; height: number };
@@ -184,7 +184,7 @@ export const serveMcpApp = (html: string, csp: McpAppCsp | undefined) =>
   invoke<McpAppDocument>("mcp_app_document", { html, csp: csp ?? null });
 /** Stops serving a document `serveMcpApp` gave this window. */
 export const releaseMcpApp = (url: string) => invoke<void>("mcp_app_release", { url });
-/** The page and the call's result a session's log names as `document` (ade/tauri/src/mcp_apps.rs). */
+/** The page and the call's result a session's log names as `document` (ade/host/src/mcp_apps.rs). */
 export const storedMcpApp = (document: string) =>
   invoke<{ html: string; result: McpAppToolResult }>("mcp_app_stored", { document });
 /** A tool of `server`, when an app in session `id` may call it. */

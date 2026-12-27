@@ -199,7 +199,10 @@ impl Render for Tasks {
         let pending = self.desk.pending(cx);
         let search = self.reply.tasks.as_ref().is_some_and(|tasks| tasks.len() > 5).then(|| SearchField::new(&self.query, "Filter tasks"));
         let draw = cx.processor(move |this: &mut Tasks, at: usize, window, cx| this.draw(at, pending, window, cx));
-        let list = self.rows.draw("tasks", "Tasks", 40., window.viewport_size().height * 0.54, inner(WIDTH, window), draw).when(self.shown.is_empty(), |list| list.child(status("no-tasks", "No matching tasks.")));
+        let list = self
+            .rows
+            .draw("tasks", "Tasks", 40., window.viewport_size().height * 0.54, inner(WIDTH, window), draw)
+            .when(self.shown.is_empty(), |list| list.child(status("no-tasks", "No matching tasks.")));
         let active = self.active();
         let content = if self.groups.len() > 1 {
             let groups = self.groups.clone();

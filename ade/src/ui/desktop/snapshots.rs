@@ -111,7 +111,8 @@ pub struct SourceOption {
 
 /// The sources as a flat list for a picker: windows first, then devices; `only` leaves one of the two.
 pub fn source_options(sources: &MediaSources, only: Option<Group>) -> Vec<SourceOption> {
-    let windows = sources.windows.iter().map(|window| SourceOption { key: format!("window:{}", window.id), group: Group::Windows, label: window.label.clone(), source: CaptureSource::Window { id: window.id } });
+    let windows =
+        sources.windows.iter().map(|window| SourceOption { key: format!("window:{}", window.id), group: Group::Windows, label: window.label.clone(), source: CaptureSource::Window { id: window.id } });
     let devices = sources.devices.iter().map(|device| {
         let id = device.id.clone();
         let (kind, source) = match device.kind {
@@ -168,7 +169,8 @@ pub mod tests {
     fn windows_and_devices_become_options_with_a_stable_key_and_a_readable_label() {
         let sources = sources();
         let all: Vec<_> = source_options(&sources, None).into_iter().map(|option| (option.key, option.label)).collect();
-        let expected = [("window:41", "Fixture Editor — notes.txt"), ("window:42", "Fixture Terminal"), ("simulator:0A1B2C3D", "iPhone 17 — iOS 27.0"), ("android:emulator-5554", "Pixel 9 — emulator-5554")];
+        let expected =
+            [("window:41", "Fixture Editor — notes.txt"), ("window:42", "Fixture Terminal"), ("simulator:0A1B2C3D", "iPhone 17 — iOS 27.0"), ("android:emulator-5554", "Pixel 9 — emulator-5554")];
         assert_eq!(all, expected.map(|(key, label)| (key.to_string(), label.to_string())));
         assert_eq!(source_options(&sources, Some(Group::Windows)).len(), 2);
         assert_eq!(source_options(&sources, Some(Group::Devices))[1].source, CaptureSource::Android { id: "emulator-5554".into() });

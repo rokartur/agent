@@ -1,6 +1,6 @@
 // The "CLI command" settings row, after T3 Code's `apps/web/src/components/settings/CliCommandSettingsRow.tsx` at
 // 3f4e5a2: installs the `agent` command that runs the CLI shipped with this app, adds its folder to PATH, and removes
-// it again. The app never overwrites a command it did not install (ade/tauri/src/desktop/cli_command.rs), so the row
+// it again. The app never overwrites a command it did not install (ade/host/src/desktop/cli_command.rs), so the row
 // also says when another `agent` is already there.
 import { Button } from "@rokartur/ui/button";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";

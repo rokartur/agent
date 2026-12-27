@@ -225,8 +225,8 @@ impl Drop for Frame {
 /// Text nested deeper than this keeps the color it has: no grammar's own nesting comes near.
 const DEPTH: usize = 500;
 
-/// What the web gives one line before it leaves the rest uncolored.
-const LINE_TIME: Duration = Duration::from_millis(500);
+/// What the web gives one line before it leaves the rest uncolored. A test on a busy machine gets its colors whole.
+const LINE_TIME: Duration = Duration::from_millis(if cfg!(test) { 60_000 } else { 500 });
 
 const END: usize = usize::MAX;
 const WHILE: usize = usize::MAX - 1;

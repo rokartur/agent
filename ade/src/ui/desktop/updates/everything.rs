@@ -418,10 +418,13 @@ mod tests {
         let ended: Rc<RefCell<usize>> = Rc::default();
         let start = |only: Option<&BTreeSet<String>>, cx: &mut TestAppContext| {
             let (running, ended) = (cx.update(|cx| run(&made, only, update.clone(), heard.clone(), cx)), ended.clone());
-            cx.update(|cx| cx.spawn(async move |_| {
-                running.await;
-                *ended.borrow_mut() += 1;
-            })).detach();
+            cx.update(|cx| {
+                cx.spawn(async move |_| {
+                    running.await;
+                    *ended.borrow_mut() += 1;
+                })
+            })
+            .detach();
         };
         start(None, cx);
         cx.run_until_parked();

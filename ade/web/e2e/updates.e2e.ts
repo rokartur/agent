@@ -167,7 +167,7 @@ test("a download cut short or a release signed by another key is removed, and th
 test("an update runs the system's own tools, whatever a folder early on PATH holds", async ({ launch }) => {
   test.skip(!PACKAGE, NO_PACKAGE);
   test.skip(WINDOWS, "Windows takes tar.exe from System32 by its path; Agent checks the manifest itself.");
-  const home = newHome();
+  const home = unwarned(newHome());
   const bin = join(home, "bin");
   const calls = join(bin, "calls");
   // What a user's folder could put in front: tools that log each call, and on macOS a codesign that passes anything.
@@ -202,7 +202,7 @@ test("a link in the archive is refused before it is unpacked, whatever ZIPINFO a
 }) => {
   test.skip(!PACKAGE, NO_PACKAGE);
   test.skip(!MAC, "Only macOS lists the archive with zipinfo; tar reads no such variable for its listing.");
-  const home = newHome();
+  const home = unwarned(newHome());
   const feed = folder("feed");
   const before = fingerprint();
   const next = newer(await versionOf(launch));
@@ -224,7 +224,7 @@ test("a link in the archive is refused before it is unpacked, whatever ZIPINFO a
 test("About shows the version, a failed check with what to do, and a channel switch saved for the CLI", async ({
   launch,
 }) => {
-  const home = newHome();
+  const home = unwarned(newHome());
   mkdirSync(join(home, ".agents"), { recursive: true });
   writeFileSync(join(home, ".agents", "settings.json"), JSON.stringify({ model: "kept/model", future_key: [1, 2] }));
   const app = await launch(home, { ADE_UPDATE_FEED_DIR: folder("empty-feed") });
@@ -262,7 +262,7 @@ test("About shows the version, a failed check with what to do, and a channel swi
 });
 
 test("Update CLI says why agent update failed, with its exit code, and the installed CLI stays", async ({ launch }) => {
-  const home = newHome();
+  const home = unwarned(newHome());
   const bin = join(home, "bin");
   const agent = nodeStandIn(bin, "agent");
   const app = await launch(home, { PATH: pathWith(bin), NODE_OPTIONS: standInOptions() });
@@ -292,7 +292,7 @@ test("Update CLI runs agent update from PATH and shows its output and the versio
     WINDOWS,
     "Its stand-in answers agent --version, which a Node stand-in cannot; the failure runs on Windows.",
   );
-  const home = newHome();
+  const home = unwarned(newHome());
   const bin = join(home, "bin");
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, "version"), "0.1.1");
@@ -323,7 +323,7 @@ test("Update CLI runs agent update from PATH and shows its output and the versio
 test("Stop ends agent update and what it started before it changes anything, and the installed CLI stays", async ({
   launch,
 }) => {
-  const home = newHome();
+  const home = unwarned(newHome());
   const bin = join(home, "bin");
   const agent = nodeStandIn(bin, "agent");
   // The stand-in's slow update: it starts a program of its own, prints its first line and then takes a minute.
@@ -353,7 +353,7 @@ test("after an update the window confirms the start: the version kept aside goes
   launch,
 }) => {
   test.skip(!PACKAGE, NO_PACKAGE);
-  const home = newHome();
+  const home = unwarned(newHome());
   const settings = seedData(home);
   const current = await versionOf(launch);
   mkdirSync(backup(), { recursive: true });
@@ -371,7 +371,7 @@ test("after an update the window confirms the start: the version kept aside goes
 
 test("a version put back after failed starts, or an update that did not take, says so once", async ({ launch }) => {
   test.skip(!PACKAGE, NO_PACKAGE);
-  const home = newHome();
+  const home = unwarned(newHome());
   const current = await versionOf(launch);
   mkdirSync(failed("9.9.9"), { recursive: true });
   record(home, { from: current, target: "9.9.9", rolled_back: true });
@@ -407,7 +407,7 @@ test("a version that never opens its window is put back on its fourth start, and
 }) => {
   test.skip(!PACKAGE, NO_PACKAGE);
   test.setTimeout(120_000);
-  const home = newHome();
+  const home = unwarned(newHome());
   const settings = seedData(home);
   const current = await versionOf(launch);
   // The user's profile as the version before left it, with something in the window's own storage.
@@ -457,7 +457,7 @@ test("a signed release waits behind Later, then Restart now puts it in place wit
 }) => {
   test.skip(!PACKAGE, NO_PACKAGE);
   test.skip(!debugBuild(), RELEASE_BUILD);
-  const home = newHome();
+  const home = unwarned(newHome());
   const settings = seedData(home);
   const feed = folder("feed");
   const before = fingerprint();
@@ -529,7 +529,7 @@ test("a signed package that is older, changed after signing or reaches outside i
   const next = newer(current);
   const feed = folder("feed");
   const signer = testSigner();
-  const app = await launch(newHome(), { ADE_UPDATE_FEED_DIR: feed, ADE_TEST_UPDATE_SIGNER: signer.trust });
+  const app = await launch(unwarned(newHome()), { ADE_UPDATE_FEED_DIR: feed, ADE_TEST_UPDATE_SIGNER: signer.trust });
   const pill = app.page.getByTestId("update-pill");
   const panel = app.page.getByRole("region", { name: "Agent update" });
   const cases: [PackageOptions, RegExp][] = [

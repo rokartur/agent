@@ -12,6 +12,7 @@ use gpui_kit::{App, Context, Entity, EventEmitter, Global, Render, Role, SharedS
 use serde_json::{Map, Value, json};
 
 use super::parts::action;
+use crate::host;
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::data;
@@ -22,7 +23,6 @@ use crate::ui::kit::popover::{Align, Popover};
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::thread::controls::plain_button;
-use crate::host;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Item {
@@ -260,7 +260,16 @@ pub struct Dragged(pub Item);
 impl Render for Dragged {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Dragged>) -> impl IntoElement {
         let look = look(cx);
-        text(div(), 500, 13., 18.).px(px(10.)).py(px(6.)).rounded(radius::LG).border_1().border_color(look.border).bg(look.surface_raised).text_color(look.foreground).opacity(0.9).child(self.0.label())
+        text(div(), 500, 13., 18.)
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(radius::LG)
+            .border_1()
+            .border_color(look.border)
+            .bg(look.surface_raised)
+            .text_color(look.foreground)
+            .opacity(0.9)
+            .child(self.0.label())
     }
 }
 
@@ -338,10 +347,22 @@ fn list(items: &Entity<Items>, window: &mut Window, cx: &mut App) -> impl IntoEl
         })
         .collect();
     let reset = items.clone();
-    let reset = plain_button("reset", "Reset to defaults").w_full().rounded(radius::SM).p(px(6.)).hover(move |button| button.bg(muted)).child("Reset to defaults").on_click(move |_, window, cx| reset.update(cx, |items, cx| items.reset(window, cx)));
+    let reset = plain_button("reset", "Reset to defaults")
+        .w_full()
+        .rounded(radius::SM)
+        .p(px(6.))
+        .hover(move |button| button.bg(muted))
+        .child("Reset to defaults")
+        .on_click(move |_, window, cx| reset.update(cx, |items, cx| items.reset(window, cx)));
     let highest = (window.viewport_size().height * 0.6).min(px(512.));
     let area = ScrollArea::plain("items", ScrollbarAxis::Vertical).name("Thread details items").max_h(highest).child(div().flex().flex_col().children(rows));
-    text(div(), 400, 14., 20.).flex().flex_col().gap(px(8.)).child(div().px(px(4.)).font_weight(gpui_kit::FontWeight::MEDIUM).child(SharedString::from("Customize thread details"))).child(area).child(reset)
+    text(div(), 400, 14., 20.)
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(div().px(px(4.)).font_weight(gpui_kit::FontWeight::MEDIUM).child(SharedString::from("Customize thread details")))
+        .child(area)
+        .child(reset)
 }
 
 #[cfg(test)]

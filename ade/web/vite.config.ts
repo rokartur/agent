@@ -7,7 +7,7 @@ import { bundleCheck, chunkGroups, galleryFlag } from "./bundling.ts";
 import { icons } from "./icons.ts";
 import { pdfAssets } from "./pdf-assets.ts";
 
-// Tauri loads the dev server at this fixed port (`devUrl` in ade/tauri/tauri.conf.json).
+// Tauri loads the dev server at this fixed port.
 export default defineConfig(({ command }) => {
   // NAV-20: the @rokartur/ui gallery is a test page. `ADE_GALLERY=1 bun run build` (or `bun run tauri build`) builds
   // it in; a production build leaves out its route's demos and styles.
