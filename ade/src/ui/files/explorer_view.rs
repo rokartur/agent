@@ -701,7 +701,8 @@ impl Render for Explorer {
                     });
                 })
                 .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                    let folder = this.dressing.borrow().drop.clone().unwrap_or_default();
+                    // What the last move said, which may not have been drawn yet when the files are let go at once.
+                    let folder = this.over.take().unwrap_or_default().to_string();
                     this.hover(None, cx);
                     this.import(folder, paths.paths().to_vec(), cx);
                 }))
