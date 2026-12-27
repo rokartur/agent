@@ -137,7 +137,14 @@ export class Keyboard {
     }
     const stroke = keystroke(key);
     const held = [...this.held].filter((modifier) => !stroke.split("-").slice(0, -1).includes(modifier));
-    await this.page.input(`key ${[...held, stroke].join("-")}`);
+    const whole = [...held, stroke].join("-");
+    // The kit's driver sends Enter without its character, which a view takes for a key of an input method.
+    if (/(^|-)enter$/.test(whole)) {
+      await this.page.request("key", { key: whole });
+      if (options.delay) await pause(options.delay);
+      return this.page.request("key", { key: whole, up: true });
+    }
+    await this.page.input(`key ${whole}`);
     if (options.delay) await pause(options.delay);
   }
 
