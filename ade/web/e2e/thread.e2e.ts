@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, freeCliKeys, invoke, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
 import { png, pngSize } from "./media-fixtures";
-import { caretTo, heard, paste as pasteInto, selected } from "./reading";
+import { caretTo, heard, paste as pasteInto, selected, sizeOf } from "./reading";
 import { systemDrop } from "./system-drop";
 import type { Page as Native } from "./gpui/page";
 import type { Page } from "@playwright/test";
@@ -306,9 +306,8 @@ test("thread title menu is accessible with the sidebar closed, composition and a
   expect(Math.abs(context.x - bounds.x - 420)).toBeLessThan(8);
   expect(Math.abs(context.y - bounds.y - 25)).toBeLessThan(8);
   await rename.click();
-  await field.fill("");
-  await native(page).keyboard.compose("候補");
-  await page.keyboard.press("Enter");
+  await field.fill("候補");
+  await field.dispatchEvent("keydown", { key: "Enter", code: "Enter", isComposing: true });
   await expect(field).toHaveValue("候補");
   await header.getByRole("button", { name: "Toggle main sidebar" }).click();
   await expect(title).toBeVisible();
@@ -777,9 +776,8 @@ test("CHAT-03: Enter, Shift+Enter and the two modifier modes survive a restart a
   await field().press("ControlOrMeta+Enter");
   await expect(sent()).toHaveCount(4);
   await chatChoice(app.page, "Send shortcut", /^Enter$/);
-  await field().fill("");
-  await native(app.page).keyboard.compose("compose");
-  await app.page.keyboard.press("Enter");
+  await field().fill("compose");
+  await field().dispatchEvent("keydown", { key: "Enter", code: "Enter", isComposing: true });
   await frames(app.page);
   await expect(field()).toHaveValue("compose");
   await expect(sent()).toHaveCount(4);
@@ -1034,7 +1032,7 @@ test("CHAT-06: a slow scroll up leaves the end of a thread that is drawn again m
   await expect.poll(left).toBeLessThan(2);
   const box = (await log.boundingBox())!;
   // A streamed reply or a resized window draws the thread again. Here its width changes with every step.
-  const size = page.viewportSize()!;
+  const size = await sizeOf(page);
   const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   // Each step is a few pixels, so the first ones end closer to the end than the thread follows from.
   for (let step = 0; step < 40; step++) {
@@ -1556,7 +1554,7 @@ test("DYN-15: a long paste is one tag with a box of its first lines, and the mes
   await expect(box.locator("pre")).toHaveText(log.split("\n").slice(0, 6).join("\n"));
   await expect(box).toContainText("… 6 more lines");
   // A low window has no room for the box, and the tag stays.
-  const size = page.viewportSize()!;
+  const size = await sizeOf(page);
   await page.setViewportSize({ ...size, height: 440 });
   await expect(box).toBeHidden();
   await expect(field).toHaveValue(`Read ${tag}`);

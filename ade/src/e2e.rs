@@ -217,6 +217,25 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             }
             reply(Ok(json!(cx.read_from_clipboard().and_then(|item| item.text()))));
         }
+        // What was read aloud, unheard; `hangs` has the output hang, or go on.
+        Some("sounds") => {
+            if let Some(hangs) = request["hangs"].as_bool() {
+                crate::ui::voice::sound::heard::hang(hangs);
+            }
+            reply(Ok(crate::ui::voice::sound::heard::all()));
+        }
+        // The size of a copied picture, as the head of a PNG has it.
+        Some("picture") => {
+            let entries = cx.read_from_clipboard().map(ClipboardItem::into_entries);
+            let bytes = entries.into_iter().flatten().find_map(|entry| match entry {
+                gpui_kit::ClipboardEntry::Image(image) => image.bytes.get(16..24).map(<[u8]>::to_vec),
+                _ => None,
+            });
+            let side = |bytes: &[u8]| bytes.iter().fold(0_u32, |side, byte| side << 8 | u32::from(*byte));
+            reply(Ok(json!(bytes.map(|bytes| [side(&bytes[..4]), side(&bytes[4..])]))));
+        }
+        // The text that is selected in the window.
+        Some("selected") => reply(in_window(&label, cx, |window, cx| json!(gpui_kit::base::TextSelection::selected_text(window, cx)))),
         // What the Dock shows on the app's icon.
         #[cfg(target_os = "macos")]
         Some("badge") => {

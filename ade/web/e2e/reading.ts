@@ -98,6 +98,30 @@ export async function still(place: Locator) {
     .toBe(true);
 }
 
+/** The text that is selected in the thread or a panel. */
+export const chosen = async (page: Page) => (await (page as unknown as Native).request<string>("selected")).trim();
+
+/** What the app put on its clipboard since the last look at it, `""` when nothing. */
+export async function copies(page: Page) {
+  const native = page as unknown as Native;
+  await native.clipboard("");
+  return async () => ((await native.clipboard()) ?? "").trim();
+}
+
+/** The width and height of the picture on the app's clipboard. */
+export const copiedPicture = (page: Page) => (page as unknown as Native).request<[number, number] | null>("picture");
+
+/** Turns the wheel over `place` by whole lines. */
+export const wheelLines = (place: Locator, lines: number) => place.dispatchEvent("wheel", { deltaY: lines, deltaMode: 1 });
+
+/** A line of the thread, as its wheel counts them. */
+export const LINE = 24;
+/** A line of the message field. */
+export const FIELD_LINE = 22.75;
+
+/** How large the window's inside is. */
+export const sizeOf = (page: Page) => page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+
 /** The number on the app's icon in the Dock. */
 export const badge = (page: Page) => (page as unknown as Native).request<number>("badge");
 

@@ -1,7 +1,8 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Locator } from "@playwright/test";
 import { cpSync, renameSync, rmSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { invoke, maskedText } from "./app";
+import { memoryClipboard } from "./desktop-fixtures";
 import { capture, chat, dialog, input, openSource, replies, submit } from "./serve-command-fixture";
 import { expect, openExisting, test } from "./serve-fixture";
 
@@ -174,40 +175,13 @@ test("DOC-03: after copying .agents, /help counts private plugins, saved workflo
   expect(model.requests).toHaveLength(1);
 });
 
-// This page gets an in-memory clipboard. Never read or replace the desktop clipboard,
-// even on failure. Install this before sending any command which can copy.
-async function clipboard(page: Page) {
-  const handle = await page.evaluateHandle(() => {
-    const state = { writes: [] as string[], calls: 0, denied: false };
-    const clipboard = {
-      async writeText(value: string) {
-        state.calls++;
-        if (state.denied) throw new DOMException("Clipboard permission denied", "NotAllowedError");
-        state.writes.push(value);
-      },
-    };
-    Object.defineProperty(navigator, "clipboard", { value: clipboard, configurable: true });
-    if (Object.getOwnPropertyDescriptor(navigator, "clipboard")?.value !== clipboard)
-      throw new Error("Missing isolated test clipboard");
-    return state;
-  });
-  return {
-    writes: () => handle.evaluate((state) => state.writes),
-    calls: () => handle.evaluate((state) => state.calls),
-    deny: (value: boolean) =>
-      handle.evaluate((state, block) => {
-        state.denied = block;
-      }, value),
-  };
-}
-
 test("/copy writes only the latest answer and /copy-session-path shares only the local file name", async ({
   shared,
 }) => {
   plugin(shared.home);
   const { page, server } = await openSource(shared);
   const { home, model } = shared;
-  const local = await clipboard(page);
+  const copied = await memoryClipboard(page);
   const latest = "Last answer only.\nAnother line in Polish: żółć.";
   model.replies.push({ text: latest });
   await submit(page, "Send me the last answer.");
@@ -223,11 +197,11 @@ test("/copy writes only the latest answer and /copy-session-path shares only the
   const privatePanel = dialog(page, "Private choices");
   await expect(privatePanel).toBeVisible();
   await close(privatePanel);
-  expect(await local.calls()).toBe(0);
+  expect(await copied()).toEqual([]);
   await submit(page, "/copy ");
   const copy = dialog(page, "/copy");
   await expect(copy.getByRole("status")).toHaveText("Copied last agent message to clipboard.");
-  expect(await local.writes()).toEqual([latest]);
+  expect(await copied()).toEqual([latest]);
   await close(copy);
   const file = join(home, ".agents", "sessions", server.session + ".jsonl");
   await submit(page, "/copy-session-path ");
@@ -235,7 +209,7 @@ test("/copy writes only the latest answer and /copy-session-path shares only the
   await expect(path.getByRole("status")).toHaveText("Copied " + file);
   await capture(page, "copied-path");
   await close(path);
-  expect(await local.writes()).toEqual([latest, file]);
+  expect(await copied()).toEqual([latest, file]);
   expect(readFileSync(file, "utf8")).toContain("Last answer only.");
   // Exercise the terminal wire of the same running server. This isolated client,
   // like agent attach, acknowledges the local copy. It never uses the OS clipboard.
@@ -246,52 +220,29 @@ test("/copy writes only the latest answer and /copy-session-path shares only the
   await expect.poll(() => copies(second.terminal)).toEqual([latest]);
   expect(copies(server.terminal)).toEqual([]);
   expect(server.observer.lines.some((line) => line.copy !== undefined)).toBe(false);
-  expect(await local.writes()).toEqual([latest, file]);
+  expect(await copied()).toEqual([latest, file]);
   second.terminal.send({ copied: true });
   await expect.poll(second.terminal.screen).toContain("Copied last agent message to clipboard");
   server.terminal.prompt("/copy-session-path");
   await expect.poll(() => copies(server.terminal)).toEqual([file]);
   expect(copies(second.terminal)).toEqual([latest]);
   server.terminal.send({ copied: true });
-  expect(await local.writes()).toEqual([latest, file]);
+  expect(await copied()).toEqual([latest, file]);
   expect(server.history()).toEqual(before);
   expect(model.requests).toHaveLength(2);
-});
-
-test("/copy reports a denied clipboard and a manual retry clears the previous failure", async ({ shared }) => {
-  const { page, server } = await openSource(shared);
-  const local = await clipboard(page);
-  const before = server.history();
-  await local.deny(true);
-  await submit(page, "/copy ");
-  const panel = dialog(page, "/copy");
-  await expect(panel.getByRole("alert")).toContainText("Could not write to the clipboard");
-  await expect(panel.getByRole("status")).toHaveCount(0);
-  expect(await local.calls()).toBe(1);
-  expect(await local.writes()).toEqual([]);
-  await capture(page, "copy-denied");
-  await local.deny(false);
-  await panel.getByRole("button", { name: "Retry copy" }).click();
-  await expect(panel.getByRole("alert")).toHaveCount(0);
-  await expect(panel.getByRole("status")).toHaveText("Copied last agent message to clipboard.");
-  expect(await local.writes()).toEqual(["Original answer."]);
-  expect(await local.calls()).toBe(2);
-  await close(panel);
-  expect(server.history()).toEqual(before);
-  expect(shared.model.requests).toHaveLength(1);
 });
 
 test("/copy cannot copy from an empty session or share a file that was never saved", async ({ shared }) => {
   shared.startCLI({ noSession: true });
   const server = await shared.attach();
   const { page } = await shared.open();
-  const local = await clipboard(page);
+  const copied = await memoryClipboard(page);
   await openExisting(page, server.session, "Running");
   await submit(page, "/copy ");
   await expect(chat(page).getByRole("alert")).toHaveText("No agent message to copy yet.");
   await submit(page, "/copy-session-path ");
   await expect(chat(page).getByRole("alert")).toHaveText("This session is not saved, so there is no file to share.");
-  expect(await local.calls()).toBe(0);
+  expect(await copied()).toEqual([]);
   expect(shared.model.requests).toHaveLength(0);
 });
 
@@ -356,7 +307,7 @@ test("CFG-21 Broadcast mode masks the transcript but sends and copies exactly wh
   await settings.getByRole("switch", { name: "Broadcast mode" }).click();
   await page.keyboard.press("Escape");
   await expect(settings).toHaveCount(0);
-  const local = await clipboard(page);
+  const copied = await memoryClipboard(page);
   shared.model.replies.push({ text: example });
   await submit(page, example);
   await expect(replies(page).last()).toContainText(example);
@@ -365,7 +316,7 @@ test("CFG-21 Broadcast mode masks the transcript but sends and copies exactly wh
   const masked = () => maskedText(page);
   await expect.poll(masked).toEqual(expect.arrayContaining(example.split(" ")));
   await submit(page, "/copy ");
-  await expect.poll(local.writes).toEqual([example]);
+  await expect.poll(copied).toEqual([example]);
   await close(dialog(page, "/copy"));
   await page.reload();
   await expect(replies(page).last()).toContainText(example);

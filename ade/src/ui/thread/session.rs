@@ -1090,8 +1090,8 @@ impl Thread {
                     toast_stack::show(Toast::warning("Select text in a response to cite it."), window, cx);
                 }
             }
-            "thread::ScrollUp" => transcript.update(cx, |transcript, cx| transcript.scroll_lines(-1., window, cx)),
-            "thread::ScrollDown" => transcript.update(cx, |transcript, cx| transcript.scroll_lines(1., window, cx)),
+            "thread::ScrollUp" => transcript.update(cx, |transcript, cx| transcript.scroll_lines(-1., cx)),
+            "thread::ScrollDown" => transcript.update(cx, |transcript, cx| transcript.scroll_lines(1., cx)),
             "thread::ScrollToTop" => transcript.update(cx, |transcript, cx| transcript.to_start(cx)),
             "thread::ScrollToBottom" => transcript.update(cx, |transcript, cx| transcript.to_end(cx)),
             _ if self.composer.is_some() => self.wish(Wish::Command(command.clone()), cx),

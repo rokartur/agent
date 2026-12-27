@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { invoke, seedIndex } from "./app";
 import { chat, submit } from "./serve-command-fixture";
 import { expect, test } from "./serve-fixture";
+import { paintedTheme } from "./theme";
 
 // Google's CLI as ADE's managed runtime, absent from PATH: it lists one model.
 const agy = `#!${process.execPath}
@@ -134,7 +135,7 @@ test("every thread runs on Agent: one model picker with Antigravity's models, an
     await expect(load.getByRole("meter")).toHaveText([/^CPU\d+%$/, /^Memory.+ \/ .+B$/, /^Disk.+ \/ .+B$/]);
     const context = card.getByRole("region", { name: "Context window" });
     await expect(context.getByRole("meter", { name: "Context" })).toContainText("34%");
-    await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+    await paintedTheme(page, "dark");
     const tile = usage.getByRole("button", { name: /^Weekly: 97% left\. Under pace · 50% of the window left/ });
     await expect(tile).toBeVisible();
     expect((await tile.boundingBox())!.height).toBe(32);

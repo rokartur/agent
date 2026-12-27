@@ -536,7 +536,7 @@ impl Render for Attachment {
 /// Opens a picture over the window: fitted at first, up to eight times larger with `+`, back with `-` and `0`.
 pub fn view(image: Arc<Image>, name: SharedString, window: &mut Window, cx: &mut App) {
     let area = window.viewport_size();
-    let viewer = cx.new(|cx| Lightbox { image, zoom: 1., scroll: ScrollHandle::new(), drag: None, moved: false, notice: None, area, focus: cx.focus_handle() });
+    let viewer = cx.new(|cx| Lightbox { image, name: name.clone(), zoom: 1., scroll: ScrollHandle::new(), drag: None, moved: false, notice: None, area, focus: cx.focus_handle() });
     let title = name.clone();
     Dialog::new(move |handle, _, _| {
         let (keys, body) = (viewer.clone(), viewer.clone());
@@ -557,6 +557,7 @@ pub fn view(image: Arc<Image>, name: SharedString, window: &mut Window, cx: &mut
 
 struct Lightbox {
     image: Arc<Image>,
+    name: SharedString,
     zoom: f32,
     scroll: ScrollHandle,
     /// Where the press and the view were when a drag began.
@@ -662,6 +663,7 @@ impl Render for Lightbox {
             let scale = (most.width / natural.width).min(most.height / natural.height).min(1.) * self.zoom;
             natural.map(|side| side * scale)
         });
+        let across = natural.map(|natural| f32::from(natural.width)).unwrap_or_default();
         let zoomed = self.zoom > 1. && shown.is_some();
         let secondary = look(cx).text_secondary;
         let cursor = match (zoomed, self.drag.is_some()) {
@@ -675,7 +677,7 @@ impl Render for Lightbox {
                 .track_focus(&self.focus)
                 .tab_index(0)
                 .role(Role::Region)
-                .aria_label("Zoomable image")
+                .aria_label(format!("{}, zoomable image", self.name))
                 .track_scroll(&self.scroll)
                 .overflow_scroll()
                 .w(shown.width.min(most.width))
@@ -726,7 +728,17 @@ impl Render for Lightbox {
                     let at = matches!(event, ClickEvent::Mouse(_)).then(|| event.position());
                     this.zoom_to(if this.zoom > 1. { 1. } else { 2. }, at, cx);
                 }))
-                .child(img(self.image.clone()).w(shown.width).h(shown.height).flex_none())
+                .child(
+                    div()
+                        .id("image")
+                        .role(Role::Image)
+                        .aria_label(self.name.clone())
+                        .data("natural-width", across)
+                        .flex_none()
+                        .w(shown.width)
+                        .h(shown.height)
+                        .child(img(self.image.clone()).size_full()),
+                )
         });
         let notice = self.notice.as_ref().map(|(words, _)| text(div(), 400, 12., 16.).id("notice").role(Role::Status).text_color(secondary).child(words.clone()));
         div().flex().flex_col().size_full().items_center().justify_center().gap(px(8.)).child(self.draw_bar(cx)).children(notice).children(frame)
