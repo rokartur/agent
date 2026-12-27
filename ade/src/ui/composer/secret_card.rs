@@ -145,7 +145,7 @@ impl SecretCard {
                 .hover(move |style| style.text_color(foreground))
                 .role(Role::Button)
                 .aria_label(tr_with("Show {label}", &[("label", &line.field.label)], cx))
-                .aria_toggled(if line.revealed { gpui_kit::accesskit::Toggled::True } else { gpui_kit::accesskit::Toggled::False })
+                .aria_toggled(if line.revealed { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False })
                 .track_focus(&line.eye.clone().tab_stop(!self.busy))
                 // The caret stays in the field.
                 .on_mouse_down(MouseButton::Left, |_, window, cx| {

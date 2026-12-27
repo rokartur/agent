@@ -300,7 +300,7 @@ impl TriggerMenu {
         });
         let machines = data(&self.machines, cx).map(|view| {
             let local = if view.local.name.is_empty() { tr("This computer", cx).to_string() } else { view.local.name.clone() };
-            let hosts = view.hosts.iter().map(|host| (Named { id: host.id.replace('@', "%40"), label: host.label.clone(), more: String::new() }, host.online || host.listener.is_up()));
+            let hosts = view.hosts.iter().map(|host| (Named { id: host.id.replace('@', "%40"), label: host.label.clone(), more: String::new() }, host.online || matches!(host.listener, ade_host::environments::Listener::Up { .. })));
             std::iter::once((Named { id: "local".into(), label: local, more: String::new() }, true)).chain(hosts).collect()
         });
         let side_chats: Vec<Named> = side_chats.unwrap_or_default();

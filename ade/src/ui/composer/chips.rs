@@ -158,7 +158,7 @@ impl RenderOnce for MentionChip {
         let face = face(vec![div().flex_none().child(icon(kind.icon(), 14.)).into_any_element(), div().min_w_0().truncate().child(label.clone()).into_any_element()], open, window, cx);
         let remove = self.remove.map(|remove| {
             let chip = chip.clone();
-            tool("remove", "close", named("Remove {kind} {label}", cx), None, true, Rc::new(move |window, cx| remove(&chip, window, cx)), window, cx)
+            tool(&self.id, "remove", "close", named("Remove {kind} {label}", cx), None, true, Rc::new(move |window, cx| remove(&chip, window, cx)), window, cx)
         });
         let title = if chip.unavailable { Some(tr("This session is not in this window", cx)) } else { chip.title.clone().map(SharedString::from) };
         let shell = shell(self.id, 224., cx).when(chip.unavailable, |shell| shell.opacity(0.6).border_dashed()).child(face).children(remove);
