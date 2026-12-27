@@ -248,6 +248,7 @@ pub fn row(id: impl Into<ElementId>, name: impl Into<SharedString>, chosen: bool
     text(base::Button::new(id), 400, 14., 20.)
         .track_focus(&focus)
         .disabled(disabled)
+        .selected(chosen)
         .accessibility_label(name)
         .relative()
         .flex()

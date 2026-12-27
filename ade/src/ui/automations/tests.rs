@@ -51,8 +51,11 @@ pub fn until(window: AnyWindowHandle, cx: &mut TestAppContext, what: impl Fn(&mu
         }
         std::thread::sleep(Duration::from_millis(4));
     }
-    let seen = cx.update_window(window, |_, window, _| gpui_kit::base::test_support::registered_paths(window)).unwrap();
-    panic!("it never came; the window shows {}", seen.replace("], [", "]\n["));
+    let seen = cx.update_window(window, |_, window, _| gpui_kit::base::test_support::snapshots(window)).unwrap();
+    let said = |found: &gpui_kit::test::ElementSnapshot| {
+        format!("{:?} {:?} value {:?}, focused {:?}, selected {:?}, disabled {:?}", found.path().last(), found.label(), found.value(), found.try_focused(), found.selected(), found.disabled())
+    };
+    panic!("it never came; the window shows\n{}", seen.iter().map(said).collect::<Vec<_>>().join("\n"));
 }
 
 pub fn act(window: AnyWindowHandle, cx: &mut TestAppContext, act: impl FnOnce(&mut Window, &mut App)) {
@@ -82,8 +85,9 @@ async fn a_task_is_written_in_its_form_and_paused_in_its_row(cx: &mut TestAppCon
         window.press("tab", cx);
         window.input("Check CI", cx);
         window.click(("day", 1_usize), cx);
-        window.click("save", cx);
     });
+    // What was typed reaches the form once the window is done with the keys.
+    act(window, cx, |window, cx| window.click("save", cx));
     until(window, cx, |window, cx| !any_open(window, cx) && window.try_find(("enabled", 0_usize)).is_some());
     let read = |app: &AppHandle| ade_host::shell::task::block_on(automations_view(app.clone())).unwrap().tasks;
     let tasks = read(&app);
@@ -169,7 +173,8 @@ async fn escape_and_the_arrows_walk_the_runs_of_a_session(cx: &mut TestAppContex
     act(window, cx, |window, cx| drop(session_workflows::open("s1".into(), reply, window, cx)));
     let focused = |window: &Window| {
         let is = |id: (&'static str, usize)| window.try_find(id).and_then(|found| found.focused()) == Some(true);
-        [("run", 0), ("phase", 0), ("step", 0)].into_iter().position(is)
+        // A place has the focus with everything in it, so the innermost one counts.
+        [("run", 0), ("phase", 0), ("step", 0)].into_iter().rposition(is)
     };
     act(window, cx, |window, cx| {
         assert_eq!(focused(window), Some(0));

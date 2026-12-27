@@ -165,6 +165,9 @@ async fn the_workspace_picker_plans_a_worktree_before_it_makes_one(cx: &mut Test
     }
     git(code.path(), &["commit", "-q", "--allow-empty", "-m", "first"]);
     git(code.path(), &["branch", "older"]);
+    let beside = folder();
+    let other = format!("{}/other", real(beside.path()));
+    git(code.path(), &["worktree", "add", "-q", "-b", "other", &other]);
     let store = Store::open(home.path()).unwrap();
     let session = SessionInfo {
         id: "s1".into(),
@@ -206,9 +209,11 @@ async fn the_workspace_picker_plans_a_worktree_before_it_makes_one(cx: &mut Test
     act(window, cx, |window, cx| window.input("old", cx));
     act(window, cx, |window, cx| window.press("enter", cx));
     until(window, cx, |window, _| window.find("base-branch").label() == Some("Base branch: older"));
-    // An existing worktree has to be picked, and there is none.
+    // An existing worktree has to be picked first.
     act(window, cx, |window, cx| window.click(("mode", 2_usize), cx));
     until(window, cx, |window, _| chosen(window) == Some(2) && window.find("create").disabled() == Some(true));
+    act(window, cx, |window, cx| window.click(("worktree", 0_usize), cx));
+    until(window, cx, |window, _| window.find(("worktree", 0_usize)).selected() == Some(true) && window.find("create").disabled() != Some(true));
     act(window, cx, |window, cx| window.click("cancel", cx));
-    assert!(!code.path().join(".git/worktrees").exists(), "looking makes nothing");
+    assert_eq!(std::fs::read_dir(code.path().join(".git/worktrees")).unwrap().count(), 1, "looking makes nothing");
 }
