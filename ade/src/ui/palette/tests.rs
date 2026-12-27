@@ -10,9 +10,14 @@ use crate::ui::navigation::tests::session;
 /// The palette at `kind`, over the sessions `one` to `three` with `one` in the chat.
 fn opened(cx: &mut TestAppContext, kind: Kind) -> (Stage, &mut VisualTestContext) {
     let sessions = [("one", "Fix the login"), ("two", "Write the docs"), ("three", "Ship it")].map(|(id, title)| SessionInfo { title: title.into(), ..session(id) });
-    let (stage, cx) = stage(cx, sessions.to_vec(), |app, _| {
-        app.manage(ade_host::ipc::Sessions::default());
-    }, |_, _| None);
+    let (stage, cx) = stage(
+        cx,
+        sessions.to_vec(),
+        |app, _| {
+            app.manage(ade_host::ipc::Sessions::default());
+        },
+        |_, _| None,
+    );
     cx.update(|window, cx| {
         std::mem::forget(data::projects(cx));
         std::mem::forget(data::sidebar(View::default(), cx));

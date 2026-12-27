@@ -18,11 +18,17 @@ pub enum Ask {
     Insert(Insert),
     /// Takes the keyboard into the composer once the conversation is there.
     Focus,
-    Browse { url: String, remember: bool },
+    Browse {
+        url: String,
+        remember: bool,
+    },
     Mute(bool),
     File(OpenFile),
     Diff(DiffRequest),
-    Subagent { call: String, automatic: bool },
+    Subagent {
+        call: String,
+        automatic: bool,
+    },
     Linked(Forge, u64),
     /// A command of the keymap that is the tab's own: finding, forking or stepping through a conversation, its effort.
     Command(Command),
