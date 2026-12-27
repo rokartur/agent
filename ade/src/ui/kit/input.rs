@@ -12,7 +12,7 @@ use std::ops::RangeInclusive;
 
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, Edges, Entity, EntityId, FocusHandle, Focusable as _, SharedString, Stateful, StyleRefinement, Window, div, px, transparent_black};
+use gpui_kit::{App, Div, Edges, Entity, EntityId, FocusHandle, Focusable as _, Hsla, SharedString, Stateful, StyleRefinement, Window, div, px, transparent_black};
 pub use kit::{InputContentType, InputState};
 
 use super::focus_ring;
@@ -25,6 +25,7 @@ pub(super) struct Field {
     pub label: SharedString,
     pub label_shown: bool,
     pub description: Option<SharedString>,
+    pub muted: Option<Hsla>,
     pub described_by: Option<SharedString>,
     pub error: Option<SharedString>,
     pub invalid: bool,
@@ -46,6 +47,12 @@ macro_rules! field_methods {
             /// A line under it that explains it.
             pub fn description(mut self, text: impl Into<gpui_kit::SharedString>) -> Self {
                 self.field.description = Some(text.into());
+                self
+            }
+
+            /// The color of that line, the muted one without it.
+            pub fn muted(mut self, color: gpui_kit::Hsla) -> Self {
+                self.field.muted = Some(color);
                 self
             }
 
@@ -195,7 +202,7 @@ pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32
         (false, false) => transparent_black(),
     };
     let strong = look.border_strong;
-    let (muted, danger) = (look.text_muted, look.danger);
+    let (muted, danger) = (field.muted.unwrap_or(look.text_muted), look.danger);
     let mut outside = div()
         .id("field")
         .relative()
