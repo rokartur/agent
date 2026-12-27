@@ -1,5 +1,5 @@
-//! What other areas draw of the settings. Each function stands until its area has the page, and then calls it: the
-//! settings keep the navigation, the search, the scopes and the way to a single row.
+//! What other areas draw of the settings: the settings keep the navigation, the search, the scopes and the way to a
+//! single row.
 
 use std::rc::Rc;
 
@@ -9,18 +9,17 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, Window, div, px};
 
 use super::Place;
+use super::generators::{self, Task};
 use super::layout::scroll_to_top;
+use crate::ui::automations::tasks::OpenSession;
 use crate::ui::environments::client_access::ClientAccessSettings;
 use crate::ui::environments::external_mcp::ExternalMcpSettings;
 use crate::ui::environments::linked::LinkedHostsSettings;
 use crate::ui::environments::EnvironmentsSettings;
+use crate::ui::forge::{Extras, SourceControl};
+use crate::ui::sidebar::LayoutEditor;
 use crate::ui::thread::details::items::{Items, customize};
-use crate::ui::unbuilt::note;
-use crate::ui::{diagnostics, providers, tools};
-
-fn wait(name: &str, cx: &App) -> AnyElement {
-    div().h(px(120.)).child(note(name, cx)).into_any_element()
-}
+use crate::ui::{automations, diagnostics, providers, tools};
 
 /// A page another area draws whole: voice, providers, devices, scheduled-tasks, source-control, connections, access,
 /// tools, diagnostics, diagnostics-details, secrets and browser, by `place.section`.
@@ -41,7 +40,26 @@ pub(super) fn page(place: &Place, window: &mut Window, cx: &mut App) -> AnyEleme
             let manage = move |window: &mut Window, cx: &mut App| scroll_to_top(list.bounds(), window, cx);
             both(clients, window.use_keyed_state("external mcp", cx, |window, cx| ExternalMcpSettings::new(manage, window, cx)))
         }
-        section => wait(section, cx),
+        "scheduled-tasks" => {
+            let session = place.session.as_ref();
+            let agent = session.map(|session| session.command.clone()).unwrap_or_default();
+            let session = session.map(|session| OpenSession { id: session.id.clone(), title: if session.title.is_empty() { session.id.clone() } else { session.title.clone() } });
+            automations::settings_page(place.project.clone(), agent, session, window, cx)
+        }
+        "source-control" => {
+            let project = place.project.clone();
+            let extras = Extras {
+                generator: Some(Rc::new(|window, cx| generators::choice(Task::Vcs, window, cx))),
+                secret: Some(Rc::new(|input, window, cx| providers::secrets::source(input, false, false, window, cx))),
+            };
+            let of = SharedString::from(format!("source control {}", project.as_deref().unwrap_or_default()));
+            window.use_keyed_state(of, cx, |window, cx| SourceControl::new(project, extras, window, cx)).into_any_element()
+        }
+        "providers" => providers::settings_page(place, window, cx),
+        "secrets" => providers::secrets::settings_page(window, cx),
+        "tools" => tools::settings_page(place, window, cx),
+        "diagnostics-details" => diagnostics::details_page(window, cx),
+        _ => diagnostics::settings_page(place, window, cx),
     }
 }
 
@@ -57,8 +75,8 @@ pub(super) fn agent_defaults(area: &'static str, locked: bool, _: &Place, window
 
 /// The editor of what a thread's row in the sidebar shows and where (`sidebar-layout-editor.tsx`), under the
 /// appearance page.
-pub(super) fn thread_row_layout(_: &mut Window, cx: &mut App) -> AnyElement {
-    wait("thread row layout", cx)
+pub(super) fn thread_row_layout(window: &mut Window, cx: &mut App) -> AnyElement {
+    window.use_keyed_state("thread row layout", cx, |_, cx| LayoutEditor::new(cx)).into_any_element()
 }
 
 /// The way to the welcome page that lists every project found (`ImportProjectsSetting`): `onboarding::settings`.
@@ -67,8 +85,8 @@ pub(super) fn import_projects(window: &mut Window, cx: &mut App) -> AnyElement {
 }
 
 /// The scripts and the settings of a project (`ProjectSettings`): `projects::settings_page`.
-pub(super) fn project_scripts(_project: &str, _: &mut Window, cx: &mut App) -> AnyElement {
-    wait("project scripts", cx)
+pub(super) fn project_scripts(project: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+    crate::ui::projects::settings_page(project.to_owned(), window, cx)
 }
 
 /// The popover that picks and orders the items of the thread details (`thread-details-items.tsx`).
@@ -93,8 +111,8 @@ pub(super) fn welcome_page(_: &Place, window: &mut Window, cx: &mut App) -> AnyE
 }
 
 /// The switch and the choices of workflows (`session-workflows.tsx`).
-pub(super) fn workflow_labs(_: &Place, _: &mut Window, cx: &mut App) -> AnyElement {
-    wait("workflows", cx)
+pub(super) fn workflow_labs(_: &Place, window: &mut Window, cx: &mut App) -> AnyElement {
+    automations::workflow_labs(window, cx)
 }
 
 /// The picker of a secret of 1Password or the keychain beside a key's field (`secret-provider.tsx`).
