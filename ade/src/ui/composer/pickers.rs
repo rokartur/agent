@@ -81,6 +81,8 @@ struct Panel {
     provider: String,
     /// The panel's own focus, which it has until a row or the search takes it.
     list: FocusHandle,
+    /// It opened by its shortcut, with the keyboard in the search.
+    searches: bool,
     /// The row the keyboard or the pointer is on, and the focus of each.
     at: Option<usize>,
     focus: Vec<FocusHandle>,
@@ -384,6 +386,7 @@ impl Pickers {
             search,
             provider,
             list: cx.focus_handle(),
+            searches: false,
             at: None,
             focus: Vec::new(),
             rail,
@@ -411,15 +414,9 @@ impl Pickers {
             return;
         }
         self.turn(true, window, cx);
-        let this = cx.entity().downgrade();
-        // The popover takes the focus into itself as it is first drawn.
-        window.on_next_frame(move |window, _| {
-            window.on_next_frame(move |window, cx| {
-                if let Some(search) = this.upgrade().and_then(|this| this.read(cx).panel.as_ref().map(|panel| panel.search.clone())) {
-                    search.focus_handle(cx).focus(window, cx);
-                }
-            });
-        });
+        if let Some(panel) = &mut self.panel {
+            panel.searches = true;
+        }
     }
 
     /// Opens or closes the effort levels. A folded composer has them in its one menu, which starts at the current one.
@@ -1230,7 +1227,10 @@ impl Pickers {
     /// The panel's button and the panel.
     fn panel_menu(&self, button: impl FnOnce(Trigger) -> AnyElement + 'static, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (this, turned) = (cx.entity(), cx.entity().downgrade());
-        let initial = self.panel.as_ref().map_or(Initial::Panel, |panel| Initial::This(panel.at.and_then(|at| panel.focus.get(at)).unwrap_or(&panel.list).clone()));
+        let initial = self.panel.as_ref().map_or(Initial::Panel, |panel| {
+            let row = panel.at.and_then(|at| panel.focus.get(at)).unwrap_or(&panel.list);
+            Initial::This(if panel.searches { panel.search.focus_handle(cx) } else { row.clone() })
+        });
         Popover::new("models")
             .open(self.panel.is_some())
             .on_change(move |open, window, cx| {
