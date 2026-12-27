@@ -16,7 +16,7 @@ use ade_host::shell::{Channel, task};
 use gpui_kit::driver::Session;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, PinchEvent, PlatformInput, TouchPhase, Window, point, px};
+use gpui_kit::{AnyWindowHandle, App, ClipboardItem, ExternalPaths, FileDropEvent, Global, Image, ImageFormat, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PinchEvent, PlatformInput, TouchPhase, Window, point, px};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -373,6 +373,48 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             };
             reply(in_window(&label, cx, |window, cx| crate::ui::nav::go(page, window, cx)).map(|()| Value::Null));
         }
+        // The pointer past the window's edge, where the kit's driver does not go: a held button drags on, or is let go.
+        Some("outside") => {
+            let (x, y): (f32, f32) = arg(&request, "at").unwrap_or_default();
+            let position = point(px(x / grown(cx)), px(y / grown(cx)));
+            let held = request["held"] == true;
+            reply(in_window(&label, cx, |window, cx| {
+                let event = if held {
+                    PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: Some(MouseButton::Left), ..Default::default() })
+                } else {
+                    PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, click_count: 1, ..Default::default() })
+                };
+                window.dispatch_event(event, cx);
+                window.render_frame(cx);
+                Value::Null
+            }));
+        }
+        // Keys the moment something of this name shows, sooner than a test could look for it.
+        Some("once") => {
+            let (name, keys) = (request["name"].as_str().unwrap_or_default().to_string(), arg::<Vec<String>>(&request, "keys").unwrap_or_default());
+            cx.spawn(async move |cx| {
+                for _ in 0..15_000 {
+                    let done = cx.update(|cx| {
+                        in_window(&label, cx, |window, cx| {
+                            if !window.inspected().iter().any(|inspected| inspected.node.as_ref().and_then(|node| node.label()) == Some(name.as_str())) {
+                                return false;
+                            }
+                            for key in &keys {
+                                let _ = input::key(&json!({ "key": key }), window, cx);
+                            }
+                            true
+                        })
+                    });
+                    match done {
+                        Ok(false) => cx.background_executor().timer(std::time::Duration::from_millis(2)).await,
+                        Ok(true) => return reply(Ok(Value::Null)),
+                        Err(error) => return reply(Err(error)),
+                    }
+                }
+                reply(Err(format!("{name} did not show")));
+            })
+            .detach();
+        }
         // Halves of key presses, gestures and thumb buttons.
         Some(op @ ("key" | "wheel" | "thumb")) => {
             let act = match op {
@@ -432,6 +474,8 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             cx.background_spawn(async move { reply(running.await.unwrap_or_else(|error| Err(format!("the stream ended early: {error}")))) }).detach();
         }
         Some("device_frames") => reply(Ok(json!(*FRAMES.lock().unwrap()))),
+        // The host's last events by name, each with the window it was for, for a test whose view shows nothing.
+        Some("events") => reply(Ok(json!(*EVENTS.lock().unwrap()))),
         // The browser tabs there are, those behind another too, which the window does not draw.
         Some("tabs") => reply(Ok(json!(crate::ui::browser::told(cx)))),
         Some("call") => {
@@ -470,7 +514,8 @@ fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
 /// How many of the pixels the tests count in one of the interface's is. A larger interface filled more of the page's
 /// pixels; the View menu's zoom gave the page fewer, as it does here.
 fn grown(cx: &App) -> f32 {
-    look::look(cx).choice.interface_size / 16.
+    // The window of a store that cannot be read has no look.
+    cx.try_global::<look::Look>().map_or(1., |look| look.choice.interface_size / 16.)
 }
 
 /// `line` with the numbers that stand in it as places, the two after its first word and after `to`, in the interface's
@@ -565,8 +610,9 @@ fn tree(window: &Window, cx: &App) -> Value {
         })
         .collect();
     let size = window.viewport_size();
-    let theme = if crate::look::look(cx).dark { "dark" } else { "light" };
-    let (marks, variables) = crate::ui::appearance::told(cx);
+    let look = cx.try_global::<look::Look>();
+    let theme = if look.is_some_and(|look| look.dark) { "dark" } else { "light" };
+    let (marks, variables) = look.map(|_| crate::ui::appearance::told(cx)).unwrap_or_default();
     json!({ "size": [side(size.width), side(size.height)], "title": window.window_title(), "active": window.is_window_active(), "scale": window.scale_factor() / grown, "theme": theme, "look": { "attributes": marks, "variables": variables }, "nodes": nodes })
 }
 
@@ -588,6 +634,17 @@ fn heard<T: Serialize + Send + 'static>(args: &Value) -> Channel<T> {
         HEARD.lock().unwrap().entry(name.clone()).or_default().extend(serde_json::to_value(event));
         true
     })
+}
+
+static EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Keeps the name of an event of the host, not what it carries.
+pub fn served(event: &ade_host::shell::Event) {
+    let mut events = EVENTS.lock().unwrap();
+    if events.len() == 400 {
+        events.remove(0);
+    }
+    events.push(format!("{} {}", event.name, event.window.as_deref().unwrap_or("*")));
 }
 
 /// Puts a file on the clipboard as Finder copies it: the engine only reads such an entry.

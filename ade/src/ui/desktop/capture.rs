@@ -430,7 +430,7 @@ mod tests {
         change(&view, cx, |view| view.doing = Doing::Saving { info, elapsed: 500 });
         assert!(says("3:00 / 3:00", cx));
         change(&view, cx, |view| view.doing = Doing::Choosing);
-        press("Close", cx);
+        press("Close dialog", cx);
         wait(cx, 500);
         assert!(!says("Record a window", cx));
     }

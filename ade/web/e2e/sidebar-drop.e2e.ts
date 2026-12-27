@@ -14,14 +14,11 @@ test("BAR-13 drop a directory on the sidebar", async ({ launch }) => {
   try {
     const sidebar = page.getByRole("complementary", { name: "Sessions" });
     await expect(sidebar).toBeVisible();
-    const position = await sidebar.evaluate((el) => {
-      const bounds = el.getBoundingClientRect();
-      const x = bounds.left + bounds.width / 2,
-        y = bounds.bottom - 80;
-      if (!el.contains(document.elementFromPoint(x, y)) || document.elementFromPoint(x, y)?.closest("[data-session]"))
-        throw new Error("Missing drop target");
-      return { x, y };
-    });
+    const bounds = (await sidebar.boundingBox())!;
+    const position = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height - 80 };
+    // It falls on the sidebar under the rows, not on one.
+    const row = (await sidebar.locator('[data-session="owner"]').boundingBox())!;
+    expect(row.y + row.height).toBeLessThan(position.y);
     await systemDrop(app, position, [folder, folder, file]);
     await expect
       .poll(() => invoke(page, "projects"))

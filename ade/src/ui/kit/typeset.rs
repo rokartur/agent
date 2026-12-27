@@ -185,6 +185,12 @@ pub fn baseline((above, below): (Pixels, Pixels), height: Pixels, window: &Windo
     px((f32::from(height - above - below) * scale / 2.).floor() / scale) + above
 }
 
+/// A length as Blink keeps it, cut to 1/64 of a device pixel, so that many lines are as high together as there.
+pub fn cut(length: Pixels, window: &Window) -> Pixels {
+    let scale = window.scale_factor() * 64.;
+    px((f32::from(length) * scale + 0.02).floor() / scale)
+}
+
 /// Where Blink puts a baseline: on a whole device pixel.
 pub fn snapped(y: Pixels, window: &Window) -> Pixels {
     let scale = window.scale_factor();

@@ -143,8 +143,9 @@ test("every thread runs on Agent: one model picker with Antigravity's models, an
     await page.waitForTimeout(400);
     await card.screenshot({ path: test.info().outputPath("card-open.png") });
     await changes.hover();
+    // Its table is drawn column by column.
     await expect(page.getByRole("tooltip")).toHaveText(
-      "Code+1,200-6Tests+30-0Mocks+12-0Generated+250-0Docs+5-0Total+1,497-6",
+      /^Code\s*Tests\s*Mocks\s*Generated\s*Docs\s*Total\s*\+1,200\s*\+30\s*\+12\s*\+250\s*\+5\s*\+1,497\s*-6\s*-0\s*-0\s*-0\s*-0\s*-6$/,
     );
     await page.waitForTimeout(300);
     await page.screenshot({ path: test.info().outputPath("changes-in-card.png") });

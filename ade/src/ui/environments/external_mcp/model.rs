@@ -485,7 +485,10 @@ pub mod tests {
     fn this_computers_own_address_comes_first_and_a_plain_one_beyond_it_cannot_be_used() {
         assert_eq!([mcp_url(LOCAL), mcp_url(&format!("{ROUTED}/"))], [format!("{LOCAL}/mcp"), format!("{ROUTED}/mcp")]);
         let list = reaches(&at(ROUTED, true));
-        assert_eq!(list.iter().map(|reach| (reach.url.as_str(), reach.local, reach.usable)).collect::<Vec<_>>(), [("http://127.0.0.1:41234/mcp", true, true), ("https://studio.example.ts.net/mcp", false, true)]);
+        assert_eq!(
+            list.iter().map(|reach| (reach.url.as_str(), reach.local, reach.usable)).collect::<Vec<_>>(),
+            [("http://127.0.0.1:41234/mcp", true, true), ("https://studio.example.ts.net/mcp", false, true)]
+        );
         let plain = &reaches(&at(PLAIN, false))[1];
         assert!(!plain.usable && plain.note.contains("Not encrypted"));
         assert!(reaches(&ClientAccessView { local: String::new(), ..access() }).is_empty());
@@ -566,11 +569,16 @@ pub mod tests {
 
     #[test]
     fn tools_are_listed_by_the_permission_that_gives_them() {
-        let names = |view: &ExternalMcpView, options: &[ScopeOption]| tool_groups(view, options).into_iter().map(|(title, tools)| (title, tools.iter().map(|tool| tool.name.clone()).collect::<Vec<_>>().join(" "))).collect::<Vec<_>>();
-        assert_eq!(names(&mcp(), &scopes()), [
-            ("View environment".to_string(), "agent_thread_list agent_thread_read agent_pending_request".to_string()),
-            ("Operate tasks".to_string(), "agent_thread_launch agent_thread_send agent_project_create".to_string()),
-        ]);
+        let names = |view: &ExternalMcpView, options: &[ScopeOption]| {
+            tool_groups(view, options).into_iter().map(|(title, tools)| (title, tools.iter().map(|tool| tool.name.clone()).collect::<Vec<_>>().join(" "))).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(&mcp(), &scopes()),
+            [
+                ("View environment".to_string(), "agent_thread_list agent_thread_read agent_pending_request".to_string()),
+                ("Operate tasks".to_string(), "agent_thread_launch agent_thread_send agent_project_create".to_string()),
+            ]
+        );
         let odd = ExternalMcpView { tools: vec![tool("agent_thread_list", "List threads", READ), tool("agent_files", "Files", "filesystem:read")], ..mcp() };
         assert_eq!(names(&odd, &[]), [(READ.to_string(), "agent_thread_list".to_string())]);
     }

@@ -2,10 +2,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui_kit::base::Root;
-use gpui_kit::{TestAppContext, VisualTestContext};
+use gpui_kit::{KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::ui::desktop::stage::says;
 use crate::ui::kit;
 
 struct Stage;
@@ -45,8 +46,12 @@ fn show(replies: &Entity<Replies>, command: &str, reply: Value, cx: &mut VisualT
     cx.run_until_parked();
 }
 
-fn press(keys: &str, cx: &mut VisualTestContext) {
-    cx.simulate_keystrokes(keys);
+/// Each key goes down and up: a button is pressed once Enter is let go.
+fn press(keys: &'static str, cx: &mut VisualTestContext) {
+    for key in keys.split(' ') {
+        cx.simulate_keystrokes(key);
+        cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() });
+    }
     cx.run_until_parked();
 }
 
@@ -88,6 +93,19 @@ fn the_arrows_walk_the_changes_and_come_back_to_the_file(cx: &mut TestAppContext
     assert_eq!(ran.take(), ["/changes b.rs"]);
     press("escape", cx);
     assert_eq!(ran.take(), ["closed"]);
+}
+
+#[gpui_kit::test]
+fn enter_opens_the_file_the_arrows_stand_on(cx: &mut TestAppContext) {
+    let (replies, _, cx) = stage(cx);
+    let git = json!({"text": "", "git": {"checkouts": [
+        {"path": "/a", "repo": "a", "branch": "main", "linked": false, "files": [{"path": "one", "status": " M", "added": 1, "removed": 2, "command": "/git diff [\"/a\",\"one\"]"}]}
+    ]}});
+    show(&replies, "/git", git, cx);
+    press("home down", cx);
+    assert!(says("Select a changed file to see its diff.", cx));
+    press("enter", cx);
+    assert!(says("Diff for one", cx));
 }
 
 #[gpui_kit::test]

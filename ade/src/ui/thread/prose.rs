@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, HighlightStyle, InspectedPart, InspectorElementId, LayoutId, Pixels, Role, SharedString, StyledText, TextLayout, UnderlineStyle, Window, div, fill,
+    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Element, ElementId, GlobalElementId, HighlightStyle, InspectedPart, InspectorElementId, LayoutId, Pixels, Role, SharedString, StyledText, TextLayout, UnderlineStyle, Window, div, fill,
     px,
 };
 
@@ -21,6 +21,8 @@ use crate::ui::kit::selectable::{self, Instead, Place, Selectable, Texts, select
 
 /// What a click on a link does with its address.
 pub type OnLink = Rc<dyn Fn(&str, bool, &mut Window, &mut App)>;
+/// What another button than the first does on a link or, as told, on a picture's.
+pub type OnAux = Rc<dyn Fn(&str, bool, &ClickEvent, &mut Window, &mut App)>;
 
 /// What finding marks in a row: the query in lower case, and which of its matches there is the one shown.
 #[derive(Clone, Debug, PartialEq)]
@@ -151,7 +153,7 @@ pub fn spoken_at(drawn: &str, spoken: &str, index: usize) -> Option<usize> {
 
 /// Text as it was written, its line ends and blanks kept, wrapped where its place ends.
 pub fn plain(text: impl Into<SharedString>) -> Words {
-    Words { text: text.into(), before: "\n", links: None, runs: Vec::new(), found: Vec::new(), taps: Vec::new(), drawn: None }
+    Words { text: text.into(), before: "\n", links: None, aux: None, runs: Vec::new(), found: Vec::new(), taps: Vec::new(), drawn: None }
 }
 
 /// Such a text with its web addresses as links, which `on_link` opens.
@@ -163,6 +165,7 @@ pub struct Words {
     text: SharedString,
     before: &'static str,
     links: Option<(ElementId, OnLink)>,
+    aux: Option<OnAux>,
     runs: Vec<(Range<usize>, HighlightStyle)>,
     /// Its web addresses, and what takes their clicks and the focus over the text.
     found: Vec<(Range<usize>, SharedString)>,
@@ -174,6 +177,12 @@ impl Words {
     /// What parts it from the text before it in a copy.
     pub fn after(mut self, before: &'static str) -> Words {
         self.before = before;
+        self
+    }
+
+    /// What the other buttons do on a link of it.
+    pub fn on_aux(mut self, on_aux: OnAux) -> Words {
+        self.aux = Some(on_aux);
         self
     }
 
@@ -192,6 +201,10 @@ impl Words {
             let focus = window.use_keyed_state(("link", ix), cx, |_, cx| cx.focus_handle().tab_stop(true)).read(cx).clone();
             let ring = focus_visible(&focus, window).then(|| focus_ring(px(2.), 0., 2., cx));
             tap = tap.track_focus(&focus).role(Role::Link).data("href", url.clone()).aria_label(url.clone()).children(ring);
+        }
+        if let Some(on_aux) = self.aux.clone() {
+            let url = url.clone();
+            tap = tap.on_aux_click(move |event, window, cx| on_aux(&url, false, event, window, cx));
         }
         let mut tap = tap.on_click(move |event, window, cx| on_link(&url, event.modifiers().secondary(cx), window, cx)).into_any_element();
         tap.prepaint_as_root(bounds.origin, bounds.size.map(AvailableSpace::Definite), window, cx);

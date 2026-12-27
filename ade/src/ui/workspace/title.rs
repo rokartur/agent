@@ -19,7 +19,7 @@ use crate::ui::dock::layout::Region;
 use crate::ui::dock::view::Drag;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
-use crate::ui::kit::{focus_ring, focus_visible, tooltip};
+use crate::ui::kit::{context_menu, focus_ring, focus_visible, tooltip};
 use crate::ui::nav::Page;
 use crate::ui::navigation::{self, SIDEBAR_WIDTH, is_scratch};
 use crate::ui::{bots, environments, thread};
@@ -293,8 +293,12 @@ impl Workspace {
             .cursor_pointer()
             .on_click(cx.listener(move |workspace, event: &ClickEvent, window, cx| {
                 if event.click_count() >= 2 {
-                    let plain = !window.modifiers().modified();
-                    return if plain { workspace.rename(&id, window, cx) };
+                    if !window.modifiers().modified() {
+                        // The first click opened the thread's menu, which would take the keyboard from the field.
+                        context_menu::close(window, cx);
+                        workspace.rename(&id, window, cx);
+                    }
+                    return;
                 }
                 let bounds = *at.read(cx);
                 workspace.thread_menu(&id, point(bounds.left(), bounds.bottom() + px(4.)), true, window, cx);
@@ -438,7 +442,7 @@ impl Workspace {
             .child(glyph("message-square-dashed").text_color(muted))
             .child(tr("Start without a project", cx))
             .on_click(cx.listener(|workspace, _, window, cx| workspace.start_in(String::new(), None, window, cx)));
-        let title = text(div().text_color(look_.window_heading), 600, 30., 36.).child(tr("What should we work on?", cx));
+        let title = text(div().text_color(look_.window_heading), 600, 30., 36.).id("home-title").role(gpui_kit::Role::Heading).child(tr("What should we work on?", cx));
         let line = text(div().mt(px(4.)).text_color(muted), 400, 14., 20.).child(tr("Add a project, or start without one.", cx));
         page.children(behind).child(div().id("home").data("testid", "chat").relative().role(gpui_kit::Role::Region).aria_label(tr("Home", cx)).flex().flex_col().items_center().child(title).child(line).child(div().flex().mt(px(24.)).gap(px(8.)).child(add).child(start))).into_any_element()
     }

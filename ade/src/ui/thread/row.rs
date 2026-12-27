@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, App, ClickEvent, ClipboardItem, Context, Div, FontWei
 use serde_json::Value;
 
 use super::controls::{FADE, action, card, card_head, disclosure, line, plain_button};
-use super::prose::{self, OnLink, document, plain};
+use super::prose::{self, OnAux, OnLink, document, plain};
 use super::rows::{Body, Call, Footer, Mention, Row, mentions, prompt_comments};
 use super::shown::{self, ForkRequest, is_bare_head, is_shell_result, visible_text};
 use super::transcript::{Act, LANE, Transcript};
@@ -20,6 +20,7 @@ use crate::prefs::Streaming;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::data;
+use crate::ui::diagnostics::feedback::RequestCard;
 use crate::ui::kit::markdown::Markdown;
 use crate::ui::kit::menu::{Item, Items, Menu};
 use crate::ui::kit::overlay::Align;
@@ -165,7 +166,7 @@ impl Transcript {
         let wide = matches!(row.body, Body::Html { app: None, .. });
         let body = self.draw_body(ix, at, &row, window, cx);
         let side = if window.viewport_size().width >= px(640.) { 48. } else { 12. };
-        let feedback = self.draw_feedback(ix, window, cx);
+        let feedback = self.draw_feedback(ix);
         div()
             .id(("row", row.id as u64))
             .data("index", ix)
@@ -266,9 +267,11 @@ impl Transcript {
         action(label, label, glyph, cx, cx.listener(move |this, _, _, cx| this.copy(id, label, text.clone(), cx)))
     }
 
-    /// The reports the agent filed in a turn stand under its last row. Their cards belong to the diagnostics area.
-    fn draw_feedback(&mut self, _ix: usize, _: &mut Window, _: &mut Context<Transcript>) -> Option<AnyElement> {
-        None
+    /// The reports the agent filed in a turn stand under its last row.
+    fn draw_feedback(&self, ix: usize) -> Option<impl IntoElement + use<>> {
+        let filed = self.filed.get(&ix)?;
+        let cards = filed.iter().map(|request| RequestCard { request: request.clone(), thread: self.session.clone() });
+        Some(div().id("feedback").data("thread-feedback", "").flex().flex_col().gap(px(8.)).mx_auto().w_full().min_w_0().max_w(LANE).pb(px(8.)).children(cards))
     }
 
     fn draw_body(&mut self, ix: usize, at: usize, row: &Rc<Row>, window: &mut Window, cx: &mut Context<Transcript>) -> AnyElement {
@@ -284,7 +287,7 @@ impl Transcript {
                 _ => SharedString::default(),
             };
             let head = disclosure("sender", open, Some("inbox"), sender, false, secondary, cx.listener(move |this, _, _, cx| this.toggle(id, None, cx)));
-            let body = open.then(|| document("text", words_at(div()).pl(px(20.)).text_color(secondary).child(prose::linked("words", whole, &on_link)), self.marks(ix), None, cx));
+            let body = open.then(|| document("text", words_at(div()).pl(px(20.)).text_color(secondary).child(prose::linked("words", whole, &on_link).on_aux(on_aux(cx))), self.marks(ix), None, cx));
             return div().child(head).children(body).into_any_element();
         }
         // A request waits over the composer, with all it asks.
@@ -294,7 +297,7 @@ impl Transcript {
             Body::Text(text) => {
                 let (live, coming) = (self.streaming.mode == Streaming::Live, self.streamed == Some(ix));
                 let whole = self.words(row, text);
-                let paced = streaming::smooth("pace", &whole, coming && live, window, cx).0;
+                let paced = streaming::smooth(("pace", id as u64), &whole, coming && live, window, cx).0;
                 let visible = if coming && live {
                     paced
                 } else if coming {
@@ -407,22 +410,13 @@ impl Transcript {
         }
     }
 
-    /// An answer's Markdown. While it comes, `live` shows a caret after it.
     /// Markdown whose links open, and show what else can be done with them on a right click.
     fn markdown(&self, words: SharedString, streaming: bool, cx: &mut Context<Transcript>) -> Markdown {
-        let me = cx.weak_entity();
-        prose::markdown("words", words, streaming, &self.on_link, cx).on_aux(move |target, event, window, cx| {
-            let href = target.href.clone();
-            if event.is_middle_click() {
-                let modified = event.modifiers().secondary(cx);
-                let _ = me.update(cx, |_, cx| cx.emit(Act::Link { url: href.to_string(), modified }));
-            } else if event.is_right_click() && links::link_kind(&href) == LinkKind::Web {
-                let (me, url, image) = (me.clone(), links::web_url(&href), target.image);
-                context_menu::open(event.position(), move |items, _, _| link_menu(items, &url, image, &me), window, cx);
-            }
-        })
+        let on_aux = on_aux(cx);
+        prose::markdown("words", words, streaming, &self.on_link, cx).on_aux(move |target, event, window, cx| on_aux(&target.href, target.image, event, window, cx))
     }
 
+    /// An answer's Markdown. While it comes, `live` shows a caret after it.
     fn draw_reply(&mut self, ix: usize, id: i64, words: SharedString, coming: bool, live: bool, cx: &mut Context<Transcript>) -> AnyElement {
         let body = self.markdown(words, coming && live, cx);
         cited(document("text", div().px(px(4.)).py(px(2.)).child(body), self.marks(ix), self.spoken(id, cx), cx))
@@ -669,6 +663,20 @@ fn link_menu(items: Items, url: &str, image: bool, transcript: &WeakEntity<Trans
         .item(Item::new("Open in integrated browser").on_select(act(Act::Browser)))
         .item(Item::new("Open in system browser").on_select(act(|url| Act::Link { url, modified: false })))
         .item(Item::new(if image { "Copy URL" } else { "Copy Link" }).on_select(move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))))
+}
+
+/// The middle button opens a link as a click does, the right one shows its menu.
+fn on_aux(cx: &Context<Transcript>) -> OnAux {
+    let me = cx.weak_entity();
+    Rc::new(move |href, image, event, window, cx| {
+        if event.is_middle_click() {
+            let modified = event.modifiers().secondary(cx);
+            let _ = me.update(cx, |_, cx| cx.emit(Act::Link { url: href.to_string(), modified }));
+        } else if event.is_right_click() && links::link_kind(href) == LinkKind::Web {
+            let (me, url) = (me.clone(), links::web_url(href));
+            context_menu::open(event.position(), move |items, _, _| link_menu(items, &url, image, &me), window, cx);
+        }
+    })
 }
 
 /// What a click on a link of the transcript asks the session view.

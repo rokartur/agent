@@ -738,6 +738,7 @@ impl Providers {
             .data("provider", entry.id.clone())
             .track_focus(&focus.clone().tab_stop(selected))
             .accessibility_label(entry.name.clone())
+            .data("provider", entry.id.clone())
             .relative()
             .flex()
             .min_w_0()

@@ -11,8 +11,8 @@ use gpui_kit::base::{POPUP_PRIORITY, TOP_PRIORITY, layer_priority};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, Context, DispatchPhase, Element, ElementId, Entity, FocusHandle, Global, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, KeyBinding,
-    KeyDownEvent, Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Size, Style, Subscription, Task, WeakEntity, Window,
-    WindowId, actions, canvas, div, point, px, size,
+    KeyDownEvent, Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NoAction, Pixels, Point, ScrollEvent, Size, Style, Subscription, Task, WeakEntity,
+    Window, WindowId, actions, canvas, div, point, px, size,
 };
 
 use crate::look::duration;
@@ -24,7 +24,8 @@ pub const CONTEXT: &str = "Overlay";
 
 pub fn install(cx: &mut App) {
     cx.set_global(Layers::default());
-    cx.bind_keys([KeyBinding::new("escape", Close, Some(CONTEXT))]);
+    // The base's dialog takes Enter as "confirm" before a list in it hears the key; its buttons press themselves.
+    cx.bind_keys([KeyBinding::new("escape", Close, Some(CONTEXT)), KeyBinding::new("enter", NoAction {}, Some(CONTEXT))]);
     // A menu has the whole keyboard, whatever the window binds; what opens without taking the focus still hears Escape.
     cx.intercept_keystrokes(|event, window, cx| {
         cx.default_global::<Layers>().answered = false;
@@ -341,6 +342,8 @@ impl Popup {
         if !open {
             let this = popup.update(cx, |this, cx| {
                 (this.open, this.hovered) = (false, false);
+                // Closed before its first frame, it takes no focus in the last one.
+                this.initial = None;
                 this.blur = None;
                 cx.notify();
                 (this.layer.take(), this.panel.clone())
