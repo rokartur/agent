@@ -408,6 +408,8 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             cx.background_spawn(async move { reply(running.await.unwrap_or_else(|error| Err(format!("the stream ended early: {error}")))) }).detach();
         }
         Some("device_frames") => reply(Ok(json!(*FRAMES.lock().unwrap()))),
+        // The host's last events by name, each with the window it was for, for a test whose view shows nothing.
+        Some("events") => reply(Ok(json!(*EVENTS.lock().unwrap()))),
         // The browser tabs there are, those behind another too, which the window does not draw.
         Some("tabs") => reply(Ok(json!(crate::ui::browser::told(cx)))),
         Some("call") => {
@@ -561,6 +563,17 @@ fn heard<T: Serialize + Send + 'static>(args: &Value) -> Channel<T> {
         HEARD.lock().unwrap().entry(name.clone()).or_default().extend(serde_json::to_value(event));
         true
     })
+}
+
+static EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Keeps the name of an event of the host, not what it carries.
+pub fn served(event: &ade_host::shell::Event) {
+    let mut events = EVENTS.lock().unwrap();
+    if events.len() == 400 {
+        events.remove(0);
+    }
+    events.push(format!("{} {}", event.name, event.window.as_deref().unwrap_or("*")));
 }
 
 /// Puts a file on the clipboard as Finder copies it: the engine only reads such an entry.
