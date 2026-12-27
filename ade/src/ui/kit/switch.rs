@@ -162,6 +162,6 @@ impl RenderOnce for Switch {
                     )
                     .children(ring),
             )
-            .children(self.label.map(|label| div().when(self.disabled, |label| label.opacity(OFF)).child(label)))
+            .children(self.label.map(|label| div().min_w_0().when(self.disabled, |label| label.opacity(OFF)).child(label)))
     }
 }
