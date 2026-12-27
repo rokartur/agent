@@ -253,7 +253,7 @@ fn every_kind_opens_in_its_view(cx: &mut TestAppContext) {
         write("a.bin", b"\0\x01\x02words");
         write("a.csv", b"name\npear\n");
     });
-    for (file, sign) in [("shop.db", "Example 1"), ("a.zip", "note.txt"), ("a.ipynb", "1 + 1"), ("a.bin", "words"), ("a.csv", "pear")] {
+    for (file, sign) in [("shop.db", "Example 1"), ("a.zip", "Open inside"), ("a.ipynb", "1 + 1"), ("a.bin", "words"), ("a.csv", "pear")] {
         stage.open(file, None, cx);
         wait_for(sign, cx);
     }

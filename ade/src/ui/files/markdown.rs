@@ -63,7 +63,7 @@ fn is_web(href: &str) -> bool {
 
 impl DocumentView {
     pub fn new(file: Source, window: &mut Window, cx: &mut Context<DocumentView>) -> DocumentView {
-        let find = cx.new(|cx| Find::new("Find in file", &file.focus, window, cx));
+        let find = cx.new(|cx| Find::new("Find in preview", &file.focus, window, cx));
         let found = cx.subscribe(&find, |this: &mut DocumentView, _, _: &Found, cx| {
             this.reveal.set(true);
             cx.notify();
