@@ -1,7 +1,7 @@
 // A window of the native app with the part of Playwright's Page and Locator the tests use.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { App, Shown } from "./app";
 import { run } from "./dom";
 import { Picture } from "./picture";
@@ -72,6 +72,11 @@ function keystroke(key: string) {
 }
 
 const line = (text: string) => JSON.stringify(text);
+
+type Upload = string | { name: string; mimeType?: string; buffer: Buffer };
+
+/** The rows of a list or menu that chooses a value. */
+const CHOICES = ["option", "menuitem", "menuitemcheckbox", "menuitemradio"];
 
 export class Keyboard {
   private readonly held = new Set<string>();
@@ -472,7 +477,7 @@ export class Locator extends Queries {
   }
 
   async inputValue(options: Timeout = {}) {
-    return (await this.ready(options, () => null)).raw.value ?? "";
+    return (await this.ready(options, () => null)).value;
   }
 
   async getAttribute(name: string, options: Timeout = {}) {
@@ -526,8 +531,34 @@ export class Locator extends Queries {
     throw new Unsupported(`${this.what}.dispatchEvent(${type}): the app has no DOM events`);
   }
 
-  setInputFiles(): Promise<never> {
-    return Promise.reject(new Unsupported(`${this.what}.setInputFiles: the app opens the system's chooser`));
+  /** Presses what opens the system's chooser, which answers with these files. */
+  async setInputFiles(files: Upload | Upload[]) {
+    const folder = mkdtempSync(join(tmpdir(), "ade-files-"));
+    const paths = [files].flat().map((file) => {
+      if (typeof file === "string") return resolve(file);
+      const path = join(folder, file.name);
+      writeFileSync(path, file.buffer);
+      return path;
+    });
+    await this.owner.request("files", { paths });
+    await this.click();
+  }
+
+  /** Opens it and presses the choice of that value, or of that name. */
+  async selectOption(choice: string | { value?: string; label?: string }) {
+    const { value, label } = typeof choice === "string" ? { value: choice, label: choice } : choice;
+    await this.click();
+    const open = new Locator(
+      this.owner,
+      (root) => {
+        const all = [...root.within()].filter((node) => CHOICES.includes(node.role) && node.visible);
+        const same = all.filter((node) => value !== undefined && node.raw.data?.value === value);
+        return same.length ? same : all.filter((node) => label !== undefined && node.name === label);
+      },
+      `the choice ${line(value ?? label ?? "")} of ${this.what}`,
+    );
+    await open.click();
+    return [value ?? label ?? ""];
   }
 }
 

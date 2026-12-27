@@ -49,6 +49,7 @@ pub struct Item {
     danger: bool,
     disabled: bool,
     checked: Option<bool>,
+    value: Option<SharedString>,
     stays: bool,
     select: Option<Select>,
     style: StyleRefinement,
@@ -65,6 +66,7 @@ impl Item {
             danger: false,
             disabled: false,
             checked: None,
+            value: None,
             stays: false,
             select: None,
             style: StyleRefinement::default(),
@@ -101,6 +103,12 @@ impl Item {
     /// A choice that is on or off, or one of a group.
     pub fn checked(mut self, checked: bool) -> Item {
         self.checked = Some(checked);
+        self
+    }
+
+    /// What it stands for where a menu chooses a value: the end to end tests find it by that.
+    pub fn value(mut self, value: impl Into<SharedString>) -> Item {
+        self.value = Some(value.into());
         self
     }
 
@@ -680,6 +688,7 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
         .aria_label(item.name.clone())
         .when_some(item.checked, |row, checked| row.aria_toggled(if checked { Toggled::True } else { Toggled::False }))
         .when(submenu.is_some(), |row| row.aria_expanded(open))
+        .when_some(item.value, |row, value| row.data("value", value))
         .track_focus(&focus)
         .relative()
         .flex()
