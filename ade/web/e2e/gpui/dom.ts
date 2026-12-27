@@ -329,7 +329,13 @@ export async function run(
       return found.length ? new Set(found.map((node) => new Highlight(look, node))) : undefined;
     },
   };
-  const internals = { invoke: (command: string, args?: Record<string, unknown>) => page.invoke(command, args) };
+  // A page got a command's error as the text itself.
+  const internals = {
+    invoke: (command: string, args?: Record<string, unknown>) =>
+      page.invoke(command, args).catch((error: unknown) => {
+        throw error instanceof Error ? error.message : error;
+      }),
+  };
   const globals: Record<string, unknown> = {
     localStorage,
     // The app keeps nothing for one session of a page.
