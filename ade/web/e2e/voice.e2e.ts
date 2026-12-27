@@ -1100,10 +1100,11 @@ test("VOX-08: prioritized microphones, local ten-second playback and separate tr
     await button("Test microphone").click();
     await expect(button("Stop test")).toBeEnabled();
     const start = Date.now();
-    const local = mic.locator("audio");
-    await expect(local).toHaveAttribute("src", /^blob:/, { timeout: 16000 });
+    const local = mic.getByRole("group", { name: "Test recording", exact: true });
+    await expect(local).toBeVisible({ timeout: 16000 });
     expect(Date.now() - start).toBeGreaterThan(9000);
-    await expect.poll(() => local.evaluate((el) => el instanceof HTMLAudioElement && el.readyState >= 1)).toBe(true);
+    // It can be played: its length is known.
+    await expect(local).toContainText(/0:(09|1\d)/);
     await expect(mic.getByText(WORDS)).toHaveCount(0);
     await button("Test transcription").click();
     await button("Stop test").click();

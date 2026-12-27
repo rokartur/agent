@@ -40,7 +40,8 @@ test("the mic records, shows the words heard so far, and puts them into the draf
   // The message field itself turns into the recording, and goes on from the draft before the cursor.
   const pill = page.getByRole("form", { name: "Composer" }).getByRole("group", { name: "Voice input" });
   await expect(pill).toContainText("First. hello from");
-  await expect(page.locator('[data-slot="prompt-input-body"]')).toHaveCSS("opacity", "0");
+  // The recording stands where the message was.
+  expect(await pill.boundingBox()).toEqual(await page.locator('[data-slot="prompt-input-body"]').boundingBox());
   // The words so far are shown, and the phase is what a screen reader hears.
   await expect(pill.locator("bdi")).toHaveText("hello from");
   await expect(pill.getByRole("status")).toHaveText("Listening…");
@@ -52,7 +53,6 @@ test("the mic records, shows the words heard so far, and puts them into the draf
   await stop.click();
   await expect(draft).toHaveValue(`First. ${WORDS} Last.`);
   await expect(pill).toHaveCount(0);
-  await expect(page.locator('[data-slot="prompt-input-body"]')).toHaveCSS("opacity", "1");
   await expect(voice).toHaveAttribute("data-voice", "idle");
   await expect(mic).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "Voice input added to the message." })).toHaveCount(1);

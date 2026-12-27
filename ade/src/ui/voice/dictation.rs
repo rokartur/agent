@@ -615,7 +615,7 @@ impl Dictation {
             div().id("phase").role(Role::Status).child(self.phase_words(cx))
         } else {
             // The end of what was heard shows, its beginning leaves on the left.
-            div().id("heard").flex().justify_end().max_w(px(224.)).overflow_hidden().whitespace_nowrap().text_color(look.foreground).child(div().flex_none().child(heard))
+            div().id("heard").data("tag", "bdi").flex().justify_end().max_w(px(224.)).overflow_hidden().whitespace_nowrap().text_color(look.foreground).child(div().flex_none().child(heard))
         };
         let tail = self.tail(cx);
         let look = crate::look::look(cx);

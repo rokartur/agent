@@ -223,7 +223,8 @@ fn a_folded_group_keeps_its_row_and_its_bots_for_the_miniatures() {
 fn the_panel_filters_by_role_group_project_and_status() {
     let team = team();
     let shown = |filter: PanelFilter| {
-        Panel { projects: false, filter, ..Panel::of(&team) }.items(|items| items.iter().filter_map(|item| if let PanelItem::Bot(bot) = item { Some(bot.id.clone()) } else { None }).collect::<Vec<_>>())
+        Panel { projects: false, filter, ..Panel::of(&team) }
+            .items(|items| items.iter().filter_map(|item| if let PanelItem::Bot(bot) = item { Some(bot.id.clone()) } else { None }).collect::<Vec<_>>())
     };
     let none = PanelFilter::default;
     assert_eq!(shown(PanelFilter { role: "performers".into(), ..none() }), ["lone", "api", "web", "deploy", "docs"]);
@@ -368,12 +369,8 @@ fn a_job_about_a_session_belongs_to_that_sessions_project() {
 
 #[test]
 fn a_session_that_waits_in_a_job_is_one_entry() {
-    let all = View {
-        bots: vec![bot("ada")],
-        jobs: vec![Job { session: "s".into(), ..job("1", "ada", JobState::Waiting) }],
-        sessions: vec![BotSession { asks: true, ..session("s", "ada") }],
-        ..view()
-    };
+    let all =
+        View { bots: vec![bot("ada")], jobs: vec![Job { session: "s".into(), ..job("1", "ada", JobState::Waiting) }], sessions: vec![BotSession { asks: true, ..session("s", "ada") }], ..view() };
     assert_eq!(active_work(&all, &WorkFilter::default(), NOW).len(), 1);
 }
 
@@ -460,7 +457,13 @@ fn a_message_that_starts_with_a_bots_name_goes_to_that_bot_the_longest_name_firs
 fn what_was_asked_about_a_session_shows_until_its_answer_is_put_away() {
     let about = |id: &str, state, of: &str, ahead: u64| Job { about: of.into(), created: NOW + ahead, ..job(id, "a", state) };
     let all = View {
-        jobs: vec![unread(about("3", JobState::Done, "s", 2)), about("1", JobState::Working, "s", 1), about("2", JobState::Done, "s", 0), about("4", JobState::Working, "other", 0), about("5", JobState::Working, "", 0)],
+        jobs: vec![
+            unread(about("3", JobState::Done, "s", 2)),
+            about("1", JobState::Working, "s", 1),
+            about("2", JobState::Done, "s", 0),
+            about("4", JobState::Working, "other", 0),
+            about("5", JobState::Working, "", 0),
+        ],
         ..view()
     };
     assert_eq!(asked_about(&all, "s").iter().map(|one| one.id.as_str()).collect::<Vec<_>>(), ["1", "3"]);

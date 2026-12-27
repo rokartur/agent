@@ -337,14 +337,10 @@ impl Render for Start {
         let asking = self.asking;
         let export = card("export", "Export", cx)
             .child(heading("1. Get an export"))
-            .child(
-                "Ask Grok Bot for its own export and save the ZIP. The copy its app keeps on this computer often holds only the last messages, so an import of it can say “incomplete”.",
-            )
+            .child("Ask Grok Bot for its own export and save the ZIP. The copy its app keeps on this computer often holds only the last messages, so an import of it can say “incomplete”.")
             .child(
                 line()
-                    .child(
-                        button("copy-prompt", "Copy the message for Grok Bot", Variant::Secondary).on_click(|_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(bots_import_prompt()))),
-                    )
+                    .child(button("copy-prompt", "Copy the message for Grok Bot", Variant::Secondary).on_click(|_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(bots_import_prompt()))))
                     .child(button("read-prompt", if asking { "Hide it" } else { "Read it" }, Variant::Ghost).on_click(cx.listener(|start, _, _, cx| {
                         start.asking = !start.asking;
                         cx.notify();
@@ -670,15 +666,12 @@ impl One {
             },
         );
         let last = card("import-now", "Import", cx)
-            .child(
-                Checkbox::new("enable", enable)
-                    .label("Switch its routines on at once")
-                    .description("Off by default, so a routine does not run twice while Grok Bot still has it.")
-                    .on_change(cx.processor(|one: &mut One, on: bool, _, cx| {
-                        one.enable = on;
-                        cx.notify();
-                    })),
-            )
+            .child(Checkbox::new("enable", enable).label("Switch its routines on at once").description("Off by default, so a routine does not run twice while Grok Bot still has it.").on_change(
+                cx.processor(|one: &mut One, on: bool, _, cx| {
+                    one.enable = on;
+                    cx.notify();
+                }),
+            ))
             .child(line().child(import).when(view.read_only, |line| line.child(quiet("Bots are read-only.", cx))));
         preview.when(of == 0, |preview| preview.child(empty("Everything is there already.", cx))).children(cards).child(last).into_any_element()
     }
@@ -889,13 +882,7 @@ impl Render for History {
                 .child(quiet(format!("{} to {} of {all}", first + 1, all.min(first + PAGE)), cx))
                 .child(button("later", "Later", Variant::Ghost).disabled(first + PAGE >= all).on_click(cx.listener(move |history, _, _, cx| history.turn(first + PAGE, cx))))
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(div().id("history").role(Role::List).aria_label("Messages").flex().flex_col().gap(px(10.)).children(rows))
-            .children(turns)
-            .into_any_element()
+        div().flex().flex_col().gap(px(8.)).child(div().id("history").role(Role::List).aria_label("Messages").flex().flex_col().gap(px(10.)).children(rows)).children(turns).into_any_element()
     }
 }
 

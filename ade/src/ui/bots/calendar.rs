@@ -10,8 +10,7 @@ use std::sync::LazyLock;
 use ade_core::bots::{Bot, BotState};
 use ade_host::automations::model::{Run, TaskStatus, TaskView, Upcoming, View as Tasks};
 use ade_host::automations::{
-    automation_runs, automation_task_delete, automation_task_enable, automation_task_postpone, automation_task_run, automation_task_save, automation_task_skip, automations_upcoming,
-    automations_view,
+    automation_runs, automation_task_delete, automation_task_enable, automation_task_postpone, automation_task_run, automation_task_save, automation_task_skip, automations_upcoming, automations_view,
 };
 use ade_host::bots::View;
 use ade_host::shell::AppHandle;
@@ -177,11 +176,7 @@ impl CalendarPage {
         let days = week(now, &zone, self.offset);
         self.follow(&days, cx);
         let tasks = self.tasks.data(cx).cloned();
-        let mine: Vec<&TaskView> = tasks
-            .iter()
-            .flat_map(|tasks| tasks.tasks.iter())
-            .filter(|view| !view.task.bot.is_empty() && self.only.as_ref().is_none_or(|only| view.task.bot == *only))
-            .collect();
+        let mine: Vec<&TaskView> = tasks.iter().flat_map(|tasks| tasks.tasks.iter()).filter(|view| !view.task.bot.is_empty() && self.only.as_ref().is_none_or(|only| view.task.bot == *only)).collect();
         let step = |by: i64| {
             cx.listener(move |page: &mut CalendarPage, _, _, cx| {
                 page.offset += by;
@@ -327,9 +322,7 @@ impl CalendarPage {
         let form = cx.new(|cx| Postpone::new(id, from, acts, window, cx));
         let shown = form.clone();
         let handle = Dialog::new(move |handle, _, cx| {
-            div()
-                .child(Header::new(handle).title(tr_with("Postpone {title}", &[("title", &title)], cx)).description(tr("Only the next run moves.", cx)))
-                .child(body().child(shown.clone()))
+            div().child(Header::new(handle).title(tr_with("Postpone {title}", &[("title", &title)], cx)).description(tr("Only the next run moves.", cx))).child(body().child(shown.clone()))
         })
         .w(px(416.))
         .open(window, cx);
@@ -373,30 +366,23 @@ fn delete(of: &TaskView, acts: Entity<Acts>, window: &mut Window, cx: &mut App) 
         let busy = acts.read(cx).is_busy();
         let cancels = handle.clone();
         let danger = look(cx).danger;
-        div()
-            .child(Header::new(handle).title(format!("Delete {title}?")).description("It stops running. The sessions it started stay."))
-            .child(
-                body()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .when(sent.get() && !failed.is_empty(), |body| body.child(div().id("delete-failed").role(Role::Alert).text_color(danger).child(failed.clone())))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap(px(8.))
-                            .child(Button::new("keep").variant(Variant::Ghost).label("Cancel").on_click(move |_, window, cx| cancels.close(window, cx)))
-                            .child(Button::new("delete-routine").variant(Variant::Danger).label("Delete routine").loading(busy).on_click(move |_, window, cx| {
-                                let (task, handle, window) = (id.clone(), handle_in.clone(), window.window_handle());
-                                sent.set(true);
-                                let closes = move |cx: &mut App| {
-                                    let _ = window.update(cx, |_, window, cx| handle.close(window, cx));
-                                };
-                                act(&acts, "Deleted.", move |app| automation_task_delete(app, task), closes, cx);
-                            })),
-                    ),
-            )
+        div().child(Header::new(handle).title(format!("Delete {title}?")).description("It stops running. The sessions it started stay.")).child(
+            body()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .when(sent.get() && !failed.is_empty(), |body| body.child(div().id("delete-failed").role(Role::Alert).text_color(danger).child(failed.clone())))
+                .child(div().flex().justify_end().gap(px(8.)).child(Button::new("keep").variant(Variant::Ghost).label("Cancel").on_click(move |_, window, cx| cancels.close(window, cx))).child(
+                    Button::new("delete-routine").variant(Variant::Danger).label("Delete routine").loading(busy).on_click(move |_, window, cx| {
+                        let (task, handle, window) = (id.clone(), handle_in.clone(), window.window_handle());
+                        sent.set(true);
+                        let closes = move |cx: &mut App| {
+                            let _ = window.update(cx, |_, window, cx| handle.close(window, cx));
+                        };
+                        act(&acts, "Deleted.", move |app| automation_task_delete(app, task), closes, cx);
+                    }),
+                )),
+        )
     })
     .alert()
     .w(px(416.))
@@ -550,11 +536,8 @@ impl Render for RoutineForm {
         let this = cx.weak_entity();
         let (busy, failed) = (self.acts.read(cx).is_busy(), self.acts.read(cx).error.clone());
         let problem = if self.problem.is_empty() { failed } else { self.problem.clone() };
-        let when = if self.form.kind == TriggerKind::Webhook {
-            vec![quiet("Runs when a request arrives. Its address is in Settings → Scheduled tasks.", cx).into_any_element()]
-        } else {
-            self.times(cx)
-        };
+        let when =
+            if self.form.kind == TriggerKind::Webhook { vec![quiet("Runs when a request arrives. Its address is in Settings → Scheduled tasks.", cx).into_any_element()] } else { self.times(cx) };
         let danger = look(cx).danger;
         let (saved, acts) = (self.task.clone(), self.acts.clone());
         div()
@@ -627,22 +610,17 @@ impl Render for Postpone {
         let known = parse_local(&self.at.read(cx).value()).is_some();
         let failed = Some(self.acts.read(cx).error.clone()).filter(|error| !error.is_empty());
         let error = if known { failed } else { Some(tr("Pick the day and time.", cx)) };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(Input::new(&self.at, tr_with("New time, on this computer ({zone})", &[("zone", &here())], cx)).labelled().error(error))
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(8.))
-                    .child(Button::new("postpone-cancel").variant(Variant::Ghost).label(tr("Cancel", cx)).on_click(cx.listener(|form, _, window, cx| {
-                        if let Some(dialog) = &form.dialog {
-                            dialog.close(window, cx);
-                        }
-                    })))
-                    .child(Button::new("postpone-save").variant(Variant::Primary).label(tr("Postpone", cx)).disabled(!known).on_click(cx.listener(|form, _, window, cx| form.save(window, cx)))),
-            )
+        div().flex().flex_col().gap(px(12.)).child(Input::new(&self.at, tr_with("New time, on this computer ({zone})", &[("zone", &here())], cx)).labelled().error(error)).child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(8.))
+                .child(Button::new("postpone-cancel").variant(Variant::Ghost).label(tr("Cancel", cx)).on_click(cx.listener(|form, _, window, cx| {
+                    if let Some(dialog) = &form.dialog {
+                        dialog.close(window, cx);
+                    }
+                })))
+                .child(Button::new("postpone-save").variant(Variant::Primary).label(tr("Postpone", cx)).disabled(!known).on_click(cx.listener(|form, _, window, cx| form.save(window, cx)))),
+        )
     }
 }
