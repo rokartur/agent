@@ -313,7 +313,7 @@ type Simple = (node: Node) => boolean;
 type Step = { combinator: " " | ">" | "+" | "~"; test: Simple };
 
 // No role is only theirs: the app names them, `.data("tag", "summary")`, as it can any other element.
-const NAMED = ["summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe"];
+const NAMED = ["mark", "summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe"];
 
 const TAGS: Record<string, string[]> = {
   a: ["link"],
