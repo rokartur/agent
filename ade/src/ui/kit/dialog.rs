@@ -1,1 +1,381 @@
-//! Not ported yet.
+//! `@rokartur/ui/dialog`: a window over the dimmed rest, opened from anywhere; one opened from another stacks over it.
+//!
+//! ```ignore
+//! Dialog::new(|dialog, _, _| {
+//!     div().child(Header::new(dialog).title("Rename session")).child(body().child(…))
+//! })
+//! .w(px(480.))
+//! .open(window, cx);
+//! ```
+//!
+//! The content is built in every frame; what it remembers lives in an entity it shows.
+
+use std::rc::Rc;
+
+use gpui_kit::base::{self, Root, RootPlugin};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Role, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window, canvas, div, px, transparent_black,
+};
+
+pub use super::overlay::Initial;
+use super::overlay::{CONTEXT, Close, Kind, Layer, Motion, Reason, give_back, listen, returning};
+use super::{focus_ring, focus_visible};
+use crate::look::{duration, fade, floating, look, radius, text};
+use crate::ui::icons::icon;
+use crate::ui::popup;
+
+type Content = Rc<dyn Fn(&Handle, &mut Window, &mut App) -> AnyElement>;
+type Closed = Rc<dyn Fn(&mut Window, &mut App)>;
+type Asked = Rc<dyn Fn(Reason, &mut Window, &mut App) -> bool>;
+
+/// A dialog to open. The style methods write over its panel: 440 px wide, as high as its content up to the window.
+pub struct Dialog {
+    content: Content,
+    alert: bool,
+    name: Option<SharedString>,
+    initial: Initial,
+    returns: Option<FocusHandle>,
+    asked: Option<Asked>,
+    closed: Option<Closed>,
+    style: StyleRefinement,
+}
+
+impl Dialog {
+    pub fn new<E: IntoElement>(content: impl Fn(&Handle, &mut Window, &mut App) -> E + 'static) -> Dialog {
+        Dialog {
+            content: Rc::new(move |dialog, window, cx| content(dialog, window, cx).into_any_element()),
+            alert: false,
+            name: None,
+            initial: Initial::default(),
+            returns: None,
+            asked: None,
+            closed: None,
+            style: StyleRefinement::default(),
+        }
+    }
+
+    /// A decision to make: a press beside it does not close it, `AlertDialog`.
+    pub fn alert(mut self) -> Dialog {
+        self.alert = true;
+        self
+    }
+
+    /// Its name for a screen reader; the title it shows, as a rule.
+    pub fn name(mut self, name: impl Into<SharedString>) -> Dialog {
+        self.name = Some(name.into());
+        self
+    }
+
+    pub fn initial_focus(mut self, initial: Initial) -> Dialog {
+        self.initial = initial;
+        self
+    }
+
+    /// Has the focus once it closes, instead of what had it before.
+    pub fn return_focus(mut self, focus: &FocusHandle) -> Dialog {
+        self.returns = Some(focus.clone());
+        self
+    }
+
+    /// Asked before Escape, a press beside it or its close button closes it; false keeps it open.
+    pub fn on_ask(mut self, asked: impl Fn(Reason, &mut Window, &mut App) -> bool + 'static) -> Dialog {
+        self.asked = Some(Rc::new(asked));
+        self
+    }
+
+    /// Called once it closed, however it did.
+    pub fn on_close(mut self, closed: impl Fn(&mut Window, &mut App) + 'static) -> Dialog {
+        self.closed = Some(Rc::new(closed));
+        self
+    }
+
+    pub fn open(self, window: &mut Window, cx: &mut App) -> Handle {
+        let host = Root::read(window, cx).plugin::<Dialogs>().expect("kit::install ran before the window opened");
+        let returns = self.returns.clone().or_else(|| returning(window, cx));
+        let (weak, focus) = (host.downgrade(), cx.focus_handle());
+        let id = host.update(cx, |host, _| {
+            host.last += 1;
+            host.last
+        });
+        let handle = Handle { id, host: weak };
+        let closes = handle.clone();
+        let close = Box::new(move |reason, window: &mut Window, cx: &mut App| closes.ask(reason, window, cx));
+        let layer = Layer::open(Kind::Dialog, &focus, returns, close, window, cx);
+        host.update(cx, |host, cx| {
+            let initial = Some(self.initial.clone());
+            host.stack.push(Shown { id, dialog: Rc::new(self), layer: Some(layer), focus, panel: cx.focus_handle(), scroll: ScrollHandle::new(), initial });
+            cx.notify();
+        });
+        handle
+    }
+}
+
+impl Styled for Dialog {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+/// An open dialog.
+#[derive(Clone)]
+pub struct Handle {
+    id: usize,
+    host: WeakEntity<Dialogs>,
+}
+
+impl Handle {
+    /// Closes it without asking.
+    pub fn close(&self, window: &mut Window, cx: &mut App) {
+        let Some(host) = self.host.upgrade() else { return };
+        let closing = host.update(cx, |host, cx| {
+            let shown = host.stack.iter_mut().find(|shown| shown.id == self.id)?;
+            let layer = shown.layer.take()?;
+            cx.notify();
+            Some((layer, shown.focus.clone(), shown.dialog.closed.clone()))
+        });
+        if let Some((layer, focus, closed)) = closing {
+            give_back(&focus, layer.returns.clone(), window, cx);
+            if let Some(closed) = closed {
+                closed(window, cx);
+            }
+        }
+    }
+
+    pub fn is_open(&self, cx: &App) -> bool {
+        self.host.upgrade().is_some_and(|host| host.read(cx).stack.iter().any(|shown| shown.id == self.id && shown.layer.is_some()))
+    }
+
+    fn ask(&self, reason: Reason, window: &mut Window, cx: &mut App) {
+        let dialog = self.host.upgrade().and_then(|host| host.read(cx).stack.iter().find(|shown| shown.id == self.id).map(|shown| shown.dialog.clone()));
+        let Some(dialog) = dialog.filter(|dialog| !(dialog.alert && reason == Reason::Outside)) else { return };
+        if dialog.asked.clone().is_none_or(|asked| asked(reason, window, cx)) {
+            self.close(window, cx);
+        }
+    }
+}
+
+struct Shown {
+    id: usize,
+    dialog: Rc<Dialog>,
+    /// Gone once it closes; it stays in the stack until it has faded.
+    layer: Option<Rc<Layer>>,
+    focus: FocusHandle,
+    panel: FocusHandle,
+    scroll: ScrollHandle,
+    initial: Option<Initial>,
+}
+
+/// The dialogs of a window, from the first opened to the topmost.
+pub struct Dialogs {
+    stack: Vec<Shown>,
+    last: usize,
+}
+
+pub fn install(cx: &mut App) {
+    Root::register_plugin(cx, |_, _: &mut Context<Dialogs>| Dialogs { stack: Vec::new(), last: 0 });
+}
+
+/// Whether a dialog covers the window, whose own shortcuts rest then.
+pub fn any_open(window: &Window, cx: &App) -> bool {
+    Root::read(window, cx).plugin::<Dialogs>().is_some_and(|host| host.read(cx).stack.iter().any(|shown| shown.layer.is_some()))
+}
+
+impl RootPlugin for Dialogs {
+    fn has_open_layers(&self, _: &App) -> bool {
+        !self.stack.is_empty()
+    }
+}
+
+const PANEL: Motion = Motion { enter: duration::FAST, exit: duration::FAST, slide: duration::CONSIDERED, from: 8., to: 4. };
+const BACKDROP: Motion = Motion { enter: duration::STANDARD, exit: duration::FAST, slide: std::time::Duration::ZERO, from: 0., to: 0. };
+
+impl Render for Dialogs {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Dialogs>) -> impl IntoElement {
+        let top = self.stack.iter().rposition(|shown| shown.layer.is_some());
+        let mut gone = Vec::new();
+        let host = cx.entity();
+        let mut drawn = Vec::new();
+        for (index, shown) in self.stack.iter().enumerate() {
+            let open = shown.layer.is_some();
+            let panel = PANEL.sample(&ElementId::from(("dialog", shown.id)), open, window, cx);
+            let backdrop = BACKDROP.sample(&ElementId::from(("backdrop", shown.id)), open, window, cx);
+            let Some((opacity, off)) = panel else {
+                gone.push(shown.id);
+                continue;
+            };
+            drawn.push(draw(shown, index, top == Some(index), (opacity, off), backdrop.map_or(0., |(opacity, _)| opacity), &host, window, cx));
+        }
+        if !gone.is_empty() {
+            cx.defer(move |cx| host.update(cx, |host, _| host.stack.retain(|shown| !gone.contains(&shown.id))));
+        }
+        div().children(drawn)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim: f32, host: &Entity<Dialogs>, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
+    let handle = Handle { id: shown.id, host: host.downgrade() };
+    let look = look(cx);
+    let viewport = window.viewport_size();
+    let (escape, beside) = (handle.clone(), handle.clone());
+    let mut panel = text(popup(cx), 400, 14., 20.)
+        .id("dialog")
+        .when(shown.dialog.alert, |panel| panel.role(Role::AlertDialog))
+        .key_context(CONTEXT)
+        .track_focus(&shown.panel)
+        .on_action(move |_: &Close, window, cx| escape.ask(Reason::Escape, window, cx))
+        .occlude()
+        .relative()
+        .top(px(off))
+        .w(px(440.))
+        .max_w(viewport.width - px(32.))
+        .max_h(viewport.height - px(32.))
+        .overflow_y_scroll()
+        .track_scroll(&shown.scroll)
+        .rounded(radius::SURFACE)
+        .border_1()
+        .border_color(look.border)
+        .bg(look.surface_raised)
+        .shadow(floating())
+        .opacity(opacity);
+    let ground = fade(look.background, 0.46);
+    panel.style().refine(&shown.dialog.style);
+    // The first frame that shows it knows where it stands and what in it can have the focus.
+    let (host, id, scroll) = (host.clone(), shown.id, shown.scroll.clone());
+    let marks = canvas(
+        |_, _, _| {},
+        move |_, (), window, cx| {
+            let initial = host.update(cx, |host, _| {
+                let shown = host.stack.iter_mut().find(|shown| shown.id == id)?;
+                *shown.layer.as_ref()?.bounds.borrow_mut() = vec![scroll.bounds()];
+                Some((shown.initial.take(), shown.panel.clone()))
+            });
+            let Some((initial, panel)) = initial else { return };
+            listen(window);
+            if let Some(initial) = initial {
+                window.defer(cx, move |window, cx| initial.take(&panel, window, cx));
+            }
+        },
+    );
+    let mut layer = base::Dialog::new(cx).stacked_layer(shown.id, index, top).focus_handle(shown.focus.clone()).close_on_escape(false).close_on_backdrop_press(false);
+    if let Some(name) = shown.dialog.name.clone() {
+        layer = layer.accessibility_label(name);
+    }
+    layer
+        .backdrop(div().id("backdrop").absolute().inset_0().occlude().bg(ground).opacity(dim).on_click(move |_, window, cx| beside.ask(Reason::Outside, window, cx)))
+        .popup(panel.child(Inside { content: shown.dialog.content.clone(), handle }))
+        .child(marks.absolute().size_0())
+}
+
+/// Builds the content outside the host's own update, so the content may ask its handle.
+#[derive(IntoElement)]
+struct Inside {
+    content: Content,
+    handle: Handle,
+}
+
+impl RenderOnce for Inside {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        (self.content)(&self.handle, window, cx)
+    }
+}
+
+/// `DialogHeader`: the title, a description and the close button. Children stand in place of the first two.
+#[derive(IntoElement)]
+pub struct Header {
+    dialog: Handle,
+    title: Option<SharedString>,
+    description: Option<SharedString>,
+    children: Vec<AnyElement>,
+}
+
+impl Header {
+    pub fn new(dialog: &Handle) -> Header {
+        Header { dialog: dialog.clone(), title: None, description: None, children: Vec::new() }
+    }
+
+    pub fn title(mut self, title: impl Into<SharedString>) -> Header {
+        self.title = Some(title.into());
+        self
+    }
+
+    pub fn description(mut self, description: impl Into<SharedString>) -> Header {
+        self.description = Some(description.into()).filter(|text: &SharedString| !text.is_empty());
+        self
+    }
+}
+
+impl ParentElement for Header {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for Header {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let look = look(cx);
+        div()
+            .flex()
+            .flex_none()
+            .items_start()
+            .justify_between()
+            .gap(px(14.))
+            .border_b_1()
+            .border_color(look.border)
+            .p(px(16.))
+            .child(
+                div()
+                    .min_w_0()
+                    .children(self.title.map(title))
+                    .children(self.description.map(|line| text(div(), 400, 14., 20.).mt(px(4.)).text_color(look.text_muted).child(line)))
+                    .children(self.children),
+            )
+            .child(Dismiss(self.dialog))
+    }
+}
+
+/// `DialogTitle`.
+pub fn title(title: impl Into<SharedString>) -> Div {
+    text(div(), 500, 16., 24.).child(title.into())
+}
+
+/// `DialogBody`.
+pub fn body() -> Div {
+    text(div(), 400, 14., 20.).p(px(16.))
+}
+
+/// `DialogDismiss`: the round close button.
+#[derive(IntoElement)]
+pub struct Dismiss(pub Handle);
+
+impl RenderOnce for Dismiss {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = window.use_keyed_state("dismiss-focus", cx, |_, cx| cx.focus_handle()).read(cx).clone();
+        let ring = focus_visible(&focus, window).then(|| focus_ring(radius::CONTROL, 1., 1., cx));
+        let look = look(cx);
+        let (hover, foreground) = (look.surface_pressed, look.foreground);
+        // The margin stands it in the middle of the title's first line.
+        base::Button::new("dismiss")
+            .track_focus(&focus)
+            .accessibility_label(crate::i18n::tr("Close", cx))
+            .relative()
+            .flex()
+            .flex_none()
+            .size(px(28.))
+            .my(px(-2.))
+            .items_center()
+            .justify_center()
+            .rounded(radius::CONTROL)
+            .border_1()
+            .border_color(transparent_black())
+            .bg(look.surface_muted)
+            .text_color(look.text_secondary)
+            .cursor_pointer()
+            .transition_colors(duration::FAST)
+            .hover(move |style| style.bg(hover).text_color(foreground))
+            .on_click(move |_, window, cx| self.0.ask(Reason::Asked, window, cx))
+            .child(icon("x", 16.))
+            .children(ring)
+    }
+}

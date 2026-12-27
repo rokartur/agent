@@ -1,0 +1,223 @@
+//! Text the engine's own elements cannot set: with letter spacing, `tracking` in the web's classes, and with lines of an
+//! even length, `text-wrap: balance`. Its font, size, color and alignment are its parent's.
+
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::{
+    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, LineLayout, Pixels, ShapedLine, SharedString, Style, TextStyle, WhiteSpace, Window, point,
+    px, size,
+};
+
+pub struct Label {
+    text: SharedString,
+    /// In em.
+    tracking: f32,
+    balance: bool,
+    anywhere: bool,
+    lines: Rc<RefCell<Vec<Range<usize>>>>,
+}
+
+impl Label {
+    pub fn new(text: impl Into<SharedString>) -> Label {
+        Label { text: text.into(), tracking: 0., balance: false, anywhere: false, lines: Rc::default() }
+    }
+
+    pub fn tracking(mut self, em: f32) -> Label {
+        self.tracking = em;
+        self
+    }
+
+    /// A line may end between any two characters, `break-all`.
+    pub fn anywhere(mut self, anywhere: bool) -> Label {
+        self.anywhere = anywhere;
+        self
+    }
+
+    pub fn balance(mut self) -> Label {
+        self.balance = true;
+        self
+    }
+}
+
+/// One line of `text` in `style`, its glyphs `tracking` em further apart, the last one too, as in CSS.
+pub fn shape(text: SharedString, tracking: f32, style: &TextStyle, window: &Window) -> ShapedLine {
+    let size = style.font_size.to_pixels(window.rem_size());
+    let run = style.to_run(text.len());
+    let mut line = window.text_system().shape_line(text, size, &[run], None);
+    if tracking != 0. {
+        let step = size * tracking;
+        let mut runs = line.runs.clone();
+        let mut count = 0.;
+        for run in &mut runs {
+            let mut glyphs = std::mem::take(&mut run.glyphs).into_vec();
+            for glyph in &mut glyphs {
+                glyph.position.x += step * count;
+                count += 1.;
+            }
+            run.glyphs = glyphs.into_iter().collect();
+        }
+        *line = Arc::new(LineLayout { font_size: line.font_size, width: line.width + step * count, ascent: line.ascent, descent: line.descent, runs, len: line.len });
+    }
+    line
+}
+
+/// The height of a line, in Blink's 1/64 px: the engine's own is in whole px.
+fn line_height(style: &TextStyle, window: &Window) -> Pixels {
+    px((f32::from(style.line_height.to_pixels(style.font_size, window.rem_size())) * 64.).floor() / 64.)
+}
+
+/// How wide `text` is in one line.
+pub fn width(text: impl Into<SharedString>, tracking: f32, style: &TextStyle, window: &Window) -> Pixels {
+    shape(text.into(), tracking, style, window).width
+}
+
+/// Where a line may end, and where the next then begins: around the spaces, and at either side of a CJK character.
+fn breaks(text: &str, anywhere: bool) -> Vec<(usize, usize)> {
+    let wide = |char: char| matches!(char, '\u{2e80}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ff60}');
+    let closing = |char: char| "、。，．！？：；）」』】〉》".contains(char);
+    let mut breaks = Vec::new();
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, char)) = chars.next() {
+        let next = at + char.len_utf8();
+        let Some(&(_, after)) = chars.peek() else { break };
+        if char == ' ' && after != ' ' {
+            breaks.push((text[..next].trim_end_matches(' ').len(), next));
+        } else if after != ' ' && !closing(after) && (anywhere || wide(char) || wide(after) || char == '-' && after.is_alphabetic()) {
+            breaks.push((next, next));
+        }
+    }
+    breaks.push((text.len(), text.len()));
+    breaks
+}
+
+fn wrap(breaks: &[(usize, usize)], line: &LineLayout, room: Pixels) -> Vec<Range<usize>> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut fits: Option<(usize, usize)> = None;
+    for &(end, next) in breaks {
+        if line.x_for_index(end) - line.x_for_index(start) > room
+            && let Some((end, next)) = fits
+        {
+            lines.push(start..end);
+            start = next;
+        }
+        fits = Some((end, next));
+    }
+    lines.push(start..breaks.last().map_or(0, |last| last.0));
+    lines
+}
+
+/// The lines in `room`; with `balance` in the narrowest room that takes no more of them, for up to six, as in Chromium.
+fn lines(text: &str, line: &LineLayout, room: Pixels, balance: bool, anywhere: bool) -> Vec<Range<usize>> {
+    let breaks = breaks(text, anywhere);
+    // Widths add up in floats: the text's own width must fit it.
+    let slack = px(0.02);
+    let lines = wrap(&breaks, line, room + slack);
+    if !balance || !(2..=6).contains(&lines.len()) {
+        return lines;
+    }
+    let (mut low, mut high) = (px(0.), room);
+    while high - low > px(1.) {
+        let middle = (low + high) / 2.;
+        let tried = wrap(&breaks, line, middle + slack);
+        let whole = tried.iter().all(|range| line.x_for_index(range.end) - line.x_for_index(range.start) <= middle + slack);
+        if whole && tried.len() <= lines.len() { high = middle } else { low = middle }
+    }
+    wrap(&breaks, line, high + slack)
+}
+
+impl Element for Label {
+    type RequestLayoutState = TextStyle;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, _: &mut App) -> (LayoutId, TextStyle) {
+        let style = window.text_style();
+        let (text, tracking, balance, state, of) = (self.text.clone(), self.tracking, self.balance, self.lines.clone(), style.clone());
+        let anywhere = self.anywhere;
+        let layout = window.request_measured_layout(Style::default(), move |known, available, window, _| {
+            let whole = shape(text.clone(), tracking, &of, window);
+            let room = match (of.white_space, known.width, available.width) {
+                (WhiteSpace::Nowrap, ..) | (_, None, AvailableSpace::MaxContent) => px(f32::MAX),
+                (_, Some(width), _) | (_, None, AvailableSpace::Definite(width)) => width,
+                (_, None, AvailableSpace::MinContent) => px(0.),
+            };
+            let lines = lines(&text, &whole, room, balance, anywhere);
+            let width = lines.iter().map(|range| whole.x_for_index(range.end) - whole.x_for_index(range.start)).max().unwrap_or_default();
+            let height = line_height(&of, window) * lines.len() as f32;
+            *state.borrow_mut() = lines;
+            // Blink lays out in 1/64 px.
+            size(known.width.unwrap_or(px((f32::from(width) * 64.).ceil() / 64.)), known.height.unwrap_or(height))
+        });
+        (layout, style)
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut TextStyle, _: &mut Window, _: &mut App) {}
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, style: &mut TextStyle, _: &mut (), window: &mut Window, cx: &mut App) {
+        // The color may have moved since the layout, with a hover or on its way to a new one.
+        style.color = window.text_style().color;
+        let height = line_height(style, window);
+        for (index, range) in self.lines.borrow().iter().enumerate() {
+            let line = shape(SharedString::from(self.text[range.clone()].to_owned()), self.tracking, style, window);
+            let origin = bounds.origin + point(px(0.), height * index as f32);
+            let _ = line.paint(origin, height, style.text_align, Some(bounds.size.width), window, cx);
+        }
+    }
+}
+
+/// `text` in the style of `element`'s parent, for a width that must be known before the layout.
+pub fn styled(window: &Window, font: gpui_kit::Font, weight: u16, size: f32, color: Hsla) -> TextStyle {
+    TextStyle {
+        font_family: font.family,
+        font_features: font.features,
+        font_fallbacks: font.fallbacks,
+        font_weight: gpui_kit::FontWeight(weight.into()),
+        font_size: px(size).into(),
+        color,
+        ..window.text_style()
+    }
+}
+
+/// How far under the top of its line the baseline of a text in `style` is, for texts of two sizes that share one.
+pub fn baseline(style: &TextStyle, line: f32, window: &Window) -> f32 {
+    let system = window.text_system();
+    let (font, size) = (system.resolve_font(&style.font()), style.font_size.to_pixels(window.rem_size()));
+    let (ascent, descent) = (f32::from(system.ascent(font, size)), f32::from(system.descent(font, size)).abs());
+    (line - ascent - descent) / 2. + ascent
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(text: &str) -> Vec<&str> {
+        let mut start = 0;
+        breaks(text, false)
+            .into_iter()
+            .map(|(end, next)| {
+                let word = &text[start..end];
+                start = next;
+                word
+            })
+            .collect()
+    }
+
+    #[test]
+    fn breaks_between_words() {
+        assert_eq!(words("No activity  yet"), ["No", "activity", "yet"]);
+        assert_eq!(breaks("a/b", true), [(1, 1), (2, 2), (3, 3)]);
+        assert_eq!(words("a well-known 1-2"), ["a", "well-", "known", "1-2"]);
+        assert_eq!(words("没有活动。好"), ["没", "有", "活", "动。", "好"]);
+    }
+}

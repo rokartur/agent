@@ -6,13 +6,13 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use ade_core::layout::{Layout, Tab};
+use ade_core::layout::Layout;
 use ade_core::store::Store;
 use serde::Serialize;
 use crate::shell::{AppHandle, State};
 
 /// What a tab shows of a session: its title in the tab, its folder and branch in the pane's subtitle.
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 pub struct SessionInfo {
     pub id: String,
     pub title: String,

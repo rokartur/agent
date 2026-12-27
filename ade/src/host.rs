@@ -115,7 +115,6 @@ pub fn opened(label: &str, window: &mut Window, cx: &mut App) {
         shell.app.clone()
     });
     app.opened(label, state_of(window));
-    let (name, told) = (label.to_string(), app.clone());
     // Kept by the callback below, which lives as long as the window.
     let watcher = cx.new(|cx| Watcher {
         _changes: {

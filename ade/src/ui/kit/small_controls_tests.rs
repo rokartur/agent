@@ -1,0 +1,197 @@
+//! What the small controls do in a window: clicks, keys, the focus and what a screen reader is told.
+
+use std::time::Duration;
+
+use gpui_kit::base::{Root, ScrollbarAxis, TestSupportExt as _};
+use gpui_kit::prelude::*;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyElement, AnyWindowHandle, App, Context, ElementId, Entity, ScrollDelta, SharedString, TestAppContext, Window, div, point, px, size};
+
+use super::checkbox::Checkbox;
+use super::radio_cards::{Card, RadioCards};
+use super::scroll_area::ScrollArea;
+use super::segmented_control::SegmentedControl;
+use super::switch::Switch;
+use super::tabs::Tabs;
+use super::tooltip::tip;
+use crate::look::{self, Choice, look};
+
+/// A view of one control, with the value it has.
+struct Stage {
+    value: usize,
+    draw: fn(usize, Entity<Stage>, &App) -> AnyElement,
+}
+
+impl Render for Stage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        (self.draw)(self.value, cx.entity(), cx)
+    }
+}
+
+fn set(stage: Entity<Stage>) -> impl Fn(usize, &mut Window, &mut App) {
+    move |value, _, cx| {
+        stage.update(cx, |stage, cx| {
+            stage.value = value;
+            cx.notify();
+        })
+    }
+}
+
+fn open(cx: &mut TestAppContext, draw: fn(usize, Entity<Stage>, &App) -> AnyElement) -> (AnyWindowHandle, Entity<Stage>) {
+    cx.update(gpui_kit::init);
+    let mut stage = None;
+    let window = cx.open_window(size(px(400.), px(400.)), |window, cx| {
+        look::install(Choice { reduced_motion: true, ..Choice::default() }, window, cx);
+        let view = cx.new(|_| Stage { value: 0, draw });
+        stage = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    (window.into(), stage.expect("the window drew its view"))
+}
+
+/// The option at `index` of the control named `id`.
+fn option(id: &'static str, index: usize) -> ElementId {
+    (ElementId::from(id), index.to_string()).into()
+}
+
+/// Presses each key, and says after each the value and which of `count` options has the focus.
+fn press(window: AnyWindowHandle, stage: &Entity<Stage>, id: &'static str, count: usize, keys: &[&str], cx: &mut TestAppContext) -> Vec<(usize, Option<usize>)> {
+    keys.iter()
+        .map(|key| {
+            cx.update_window(window, |_, window, cx| {
+                window.press(key, cx);
+                (stage.read(cx).value, (0..count).find(|index| window.find(option(id, *index)).focused() == Some(true)))
+            })
+            .unwrap()
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn a_switch_turns_by_a_click_and_by_space(cx: &mut TestAppContext) {
+    let (window, stage) = open(cx, |value, stage, _| {
+        let set = set(stage);
+        div()
+            .child(Switch::new("on", value == 1).label("Sounds").on_change(move |on, window, cx| set(on.into(), window, cx)))
+            .child(Switch::new("off", false).name("Never").disabled(true).on_change(|_, _, _| panic!("it is disabled")))
+            .into_any_element()
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.click("on", cx);
+        assert_eq!(stage.read(cx).value, 1);
+        window.render_frame(cx);
+        assert_eq!(window.find("on").checked(), Some(true));
+        assert_eq!(window.find("on").label(), Some("Sounds"));
+        window.press("space", cx);
+        assert_eq!(stage.read(cx).value, 0);
+        assert_eq!(window.find("off").disabled(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_checkbox_turns_by_a_click_and_by_space(cx: &mut TestAppContext) {
+    let (window, stage) = open(cx, |value, stage, _| {
+        let set = set(stage);
+        div().child(Checkbox::new("box", value == 1).label("Cookies").on_change(move |on, window, cx| set(on.into(), window, cx))).into_any_element()
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.click("box", cx);
+        assert_eq!(stage.read(cx).value, 1);
+        window.press("space", cx);
+        assert_eq!(stage.read(cx).value, 0);
+        assert_eq!(window.find("box").checked(), Some(false));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn arrows_choose_a_segment_and_take_the_focus_along(cx: &mut TestAppContext) {
+    let (window, stage) = open(cx, |value, stage, _| div().child(SegmentedControl::new("theme", "Theme", ["System", "Light", "Dark"], value).on_choose(set(stage))).into_any_element());
+    let went = press(window, &stage, "theme", 3, &["tab", "right", "down", "right", "left", "home", "end", "a"], cx);
+    let expected = [0, 1, 2, 0, 2, 0, 2, 2].map(|at| (at, Some(at)));
+    assert_eq!(went, expected);
+    cx.update_window(window, |_, window, cx| {
+        window.click(option("theme", 1), cx);
+        assert_eq!(stage.read(cx).value, 1);
+        assert_eq!(window.find(option("theme", 1)).label(), Some("Light"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn tabs_pass_the_disabled_one_and_show_the_chosen(cx: &mut TestAppContext) {
+    let (window, stage) = open(cx, |value, stage, _| {
+        Tabs::new("tabs", "Kind", value).tab("All", false).tab("Agents", true).tab("Commands", false).content(div().id(("shows", value)).child("content")).on_choose(set(stage)).into_any_element()
+    });
+    let went = press(window, &stage, "tabs", 3, &["tab", "right", "right", "left", "home", "end", "down"], cx);
+    let expected = [0, 2, 0, 2, 0, 2, 2].map(|at| (at, Some(at)));
+    assert_eq!(went, expected);
+    cx.update_window(window, |_, window, _| {
+        assert_eq!(window.find(option("tabs", 2)).selected(), Some(true));
+        assert_eq!(window.find(option("tabs", 1)).disabled(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn cards_choose_by_arrows_and_say_why_one_is_off(cx: &mut TestAppContext) {
+    let (window, stage) = open(cx, |value, stage, _| {
+        let cards = vec![Card::new("Personal"), Card::new("Guest").description("Empty").disabled(Some("In use".into())), Card::new("Work")];
+        RadioCards::new("into", "Into", cards, Some(value)).on_choose(set(stage)).into_any_element()
+    });
+    let went = press(window, &stage, "into", 3, &["tab", "down", "right", "up", "home", "end"], cx);
+    let expected = [0, 2, 0, 2, 0, 2].map(|at| (at, Some(at)));
+    assert_eq!(went, expected);
+    cx.update_window(window, |_, window, cx| {
+        window.click(option("into", 1), cx);
+        assert_eq!(stage.read(cx).value, 2, "a disabled card is not chosen");
+        assert_eq!(window.find(option("into", 1)).description(), Some("In use"));
+        window.click(option("into", 0), cx);
+        assert_eq!(stage.read(cx).value, 0);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_tooltip_waits_and_the_next_one_does_not(cx: &mut TestAppContext) {
+    let (window, _) = open(cx, |_, _, _| {
+        let on = |id: &'static str, text: &'static str| tip(div().id(id).size(px(40.)), SharedString::from(text)).test_support();
+        div().flex().gap(px(60.)).p(px(100.)).child(on("a", "First")).child(on("b", "Second")).into_any_element()
+    });
+    let seen = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find_all("tooltip popup").iter().filter_map(|popup| popup.label().map(str::to_owned)).collect::<Vec<_>>()
+        })
+        .unwrap()
+    };
+    let hover = |id: &'static str, cx: &mut TestAppContext| cx.update_window(window, |_, window, cx| window.hover(id, cx)).unwrap();
+    hover("a", cx);
+    assert_eq!(seen(cx), Vec::<String>::new());
+    cx.executor().advance_clock(Duration::from_millis(350));
+    assert_eq!(seen(cx), ["First"]);
+    hover("b", cx);
+    assert_eq!(seen(cx), ["Second"]);
+}
+
+#[gpui_kit::test]
+fn an_area_scrolls_by_the_wheel_and_by_keys(cx: &mut TestAppContext) {
+    let (window, _) =
+        open(cx, |_, _, cx| ScrollArea::new("area", ScrollbarAxis::Vertical, look(cx).background).name("Rows").h(px(300.)).child(div().id("rows").test_support().h(px(500.))).into_any_element());
+    let top = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            f32::from(window.find("rows").bounds().origin.y)
+        })
+        .unwrap()
+    };
+    assert_eq!(top(cx), 0.);
+    cx.update_window(window, |_, window, cx| window.scroll("rows", ScrollDelta::Pixels(point(px(0.), px(-30.))), cx)).unwrap();
+    assert_eq!(top(cx), -30.);
+    for (key, to) in [("tab", -30.), ("down", -70.), ("end", -200.), ("home", 0.)] {
+        cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+        assert_eq!(top(cx), to, "after {key}");
+    }
+}

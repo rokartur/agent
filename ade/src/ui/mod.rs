@@ -1,13 +1,44 @@
 //! The interface. Each area of it is a module that ports the web interface's modules of the same area, view by view and
 //! pixel by pixel: colors come from `look`, icons from `icons`, texts from `i18n`, data from `query` and `live`.
 
+pub mod activity;
+pub mod appearance;
+pub mod automations;
+pub mod bots;
+pub mod browser;
+pub mod composer;
+pub mod data;
+pub mod desktop;
+pub mod device;
+pub mod diagnostics;
+pub mod diff;
+pub mod dock;
+pub mod drafts;
+pub mod environments;
+pub mod files;
+pub mod forge;
 pub mod icons;
+pub mod keys;
 pub mod kit;
 pub mod nav;
+pub mod navigation;
+pub mod onboarding;
+pub mod palette;
 #[cfg(feature = "driver")]
 pub mod pieces;
+pub mod projects;
+pub mod providers;
 pub mod quit;
+pub mod sessions;
+pub mod settings;
+pub mod sidebar;
 pub mod tabs;
+pub mod terminal;
+pub mod thread;
+pub mod tools;
+mod unbuilt;
+pub mod usage;
+pub mod voice;
 pub mod workspace;
 
 use gpui_kit::prelude::*;
