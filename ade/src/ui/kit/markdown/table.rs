@@ -14,6 +14,7 @@ use super::{Draw, Part, Table};
 use crate::look::{duration, fade, look, radius};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::menu::{self, Menu};
 
 const PAD: (Pixels, Pixels) = (px(14.), px(9.));
 /// Room for the copy button over the last head.
@@ -61,27 +62,38 @@ pub fn table(draw: &mut Draw, table: &Rc<Table>, face: &Type, window: &mut Windo
         .into_any_element()
 }
 
-/// The button over the table's corner; it copies Markdown, and with Shift or Option CSV.
+/// The button over the table's corner, with its menu.
 fn copy(table: Rc<Table>, group: &'static str, window: &mut Window, cx: &mut App) -> impl IntoElement {
     let copied = window.use_keyed_state("copied", cx, |_, _| None::<gpui_kit::Task<()>>);
     let done = copied.read(cx).is_some();
     let glyph = icon(if done { "check" } else { "copy" }, 16.).when(done, |icon| icon.text_color(look(cx).success));
-    let button = Button::new("copy").variant(Variant::Ghost).size_of(Size::Sm).size(px(28.)).p_0().name(if done { "Table copied" } else { "Copy table" }).child(glyph).on_click(move |event, _, cx| {
-        let rows = read(&table);
-        let csv = event.modifiers().alt || event.modifiers().shift;
-        cx.write_to_clipboard(ClipboardItem::new_string(if csv { to_csv(&rows) } else { to_markdown(&rows) }));
-        copied.update(cx, |copied, cx| {
-            *copied = Some(cx.spawn(async move |copied, cx| {
-                cx.background_executor().timer(Duration::from_millis(1600)).await;
-                let _ = copied.update(cx, |copied, cx| {
-                    *copied = None;
-                    cx.notify();
-                });
-            }));
-            cx.notify();
-        });
-    });
-    div().id("copy-place").absolute().top(px(6.)).right(px(6.)).opacity(if done { 1. } else { 0. }).group_hover(group, |place| place.opacity(1.)).transition_colors(duration::STANDARD).child(button)
+    let write = move |text: fn(&[Vec<String>]) -> String| {
+        let (table, copied) = (table.clone(), copied.clone());
+        move |_: &mut Window, cx: &mut App| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text(&read(&table))));
+            copied.update(cx, |copied, cx| {
+                *copied = Some(cx.spawn(async move |copied, cx| {
+                    cx.background_executor().timer(Duration::from_millis(1600)).await;
+                    let _ = copied.update(cx, |copied, cx| {
+                        *copied = None;
+                        cx.notify();
+                    });
+                }));
+                cx.notify();
+            });
+        }
+    };
+    let focus = window.use_keyed_state("copy-focus", cx, |_, cx| cx.focus_handle()).read(cx).clone();
+    let focused = focus.contains_focused(window, cx);
+    let menu = Menu::new("copy-menu")
+        .align(menu::Align::End)
+        .trigger(move |trigger| {
+            let button = Button::new("copy").variant(Variant::Ghost).size_of(Size::Sm).size(px(28.)).p_0().name(if done { "Table copied" } else { "Copy table" }).track_focus(&trigger.focus).child(glyph);
+            let shown = if focused || trigger.open { 1. } else { 0. };
+            div().id("copy-place").opacity(shown).group_hover(group, |place| place.opacity(1.)).transition_colors(duration::STANDARD).child(button)
+        })
+        .content(move |items, _, _| items.item(menu::Item::new("Copy as Markdown").on_select(write(to_markdown))).item(menu::Item::new("Copy as CSV").on_select(write(to_csv))));
+    div().track_focus(&focus).absolute().top(px(6.)).right(px(6.)).child(menu)
 }
 
 fn read(table: &Table) -> Vec<Vec<String>> {
