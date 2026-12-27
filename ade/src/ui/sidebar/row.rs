@@ -614,7 +614,7 @@ impl Sidebar {
                 if at == 0 && hides_time {
                     shown = shown.children(controls.take().filter(|controls| !controls.is_empty()).map(|controls| self.slot(None, controls, label)));
                 }
-                surface = surface.child(shown);
+                surface = surface.child(shown.data("row-line", ["top", "middle", "bottom"][at]));
             }
             surface = surface.children(own_review);
         }

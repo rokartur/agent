@@ -103,7 +103,7 @@ impl ReadAloud {
         let play = button("preview", tr(if playing { "Stop preview" } else { "Play preview" }, cx)).on_click(cx.listener(move |this, _, _, cx| {
             this.played = true;
             let words = tr("This is the voice that reads replies to you.", cx);
-            this.reader.update(cx, |reader, cx| if playing { reader.stop(Some(PREVIEW), cx) } else { drop(reader.read_text(PREVIEW, words, 0, cx)) });
+            this.reader.update(cx, |reader, cx| if playing { reader.stop(Some(PREVIEW), cx) } else { _ = reader.read_text(PREVIEW, words, 0, cx) });
         }));
         div().flex().flex_col().items_start().gap(px(8.)).child(play).children(error).into_any_element()
     }

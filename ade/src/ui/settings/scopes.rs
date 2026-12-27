@@ -195,7 +195,7 @@ impl SettingsPage {
     }
 
     /// The menu of the scopes: the computers, the projects on them, and the checkouts of a project that has several.
-    pub(super) fn scope_menu(&self, scopes: &Scopes, project: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn scope_menu(&self, scopes: &Scopes, project: Option<&str>, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let heading = |words: &'static str, cx: &App| Choice::new(format!("heading {words}"), tr(words, cx)).disabled(true);
         let one = |target: &Target, group: &ProjectGroup, cx: &App| {
             let among: Vec<&Target> = group.checkouts.iter().collect();

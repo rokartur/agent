@@ -48,6 +48,7 @@ impl Open {
                 Item::Hunk(file, hunk) => format!("change {file}.{hunk}"),
                 Item::Lines(_, range) => format!("lines {range:?}"),
                 Item::Thread(_, row) => format!("thread {row}"),
+                Item::Turn(turn) => format!("{} moving", turn.items.len()),
                 Item::End => "end".into(),
             };
             review.items.iter().map(name).collect()
@@ -56,10 +57,14 @@ impl Open {
 }
 
 fn open(options: Options, files: Vec<DiffFile>, width: f32, cx: &mut TestAppContext) -> Open {
+    open_with(true, options, files, width, cx)
+}
+
+fn open_with(reduced_motion: bool, options: Options, files: Vec<DiffFile>, width: f32, cx: &mut TestAppContext) -> Open {
     cx.update(gpui_kit::init);
     let mut made = None;
     let window = cx.open_window(size(px(width), px(600.)), |window, cx| {
-        look::install(Choice { reduced_motion: true, ..Choice::default() }, window, cx);
+        look::install(Choice { reduced_motion, ..Choice::default() }, window, cx);
         super::super::install(cx);
         let review = cx.new(|cx| {
             let mut review = DiffReview::new(options, cx);
@@ -241,4 +246,60 @@ fn a_found_line_is_brought_into_view(cx: &mut TestAppContext) {
         review.list.bounds_for_item(lines).unwrap().top() + px(4.) + draw::LINE * 249. - view.top() - view.size.height / 2.
     });
     assert!(top.abs() <= draw::LINE, "{top:?} from the middle");
+}
+
+#[gpui_kit::test]
+fn what_folds_is_one_entry_until_it_is_folded(cx: &mut TestAppContext) {
+    let open = open_with(false, Options::default(), parse_patch(PATCH), 700., cx);
+    let second = Duration::from_secs(1);
+    // The files come in, each by itself.
+    assert_eq!(open.items(cx), ["8 moving", "4 moving", "end"]);
+    cx.executor().advance_clock(second);
+    open.settle(cx);
+    let whole = open.items(cx);
+    assert_eq!(whole.len(), 12);
+    open.update(cx, |review, _, cx| review.set_open(&"a.rs".into(), false, cx));
+    assert_eq!(open.items(cx)[..3], ["file 0", "7 moving", "file 1"]);
+    // It turns back on its way.
+    open.update(cx, |review, _, cx| review.set_open(&"a.rs".into(), true, cx));
+    assert_eq!(open.items(cx)[..3], ["file 0", "7 moving", "file 1"]);
+    cx.executor().advance_clock(second);
+    open.settle(cx);
+    assert_eq!(open.items(cx), whole);
+    open.update(cx, |review, _, cx| review.decide_hunk(&review.files[0].hunks[0].id.clone(), Some(Decision::Accepted), cx));
+    assert_eq!(open.items(cx)[..4], ["file 0", "change 0.0", "1 moving", "gap 0.1"]);
+    cx.executor().advance_clock(second);
+    open.settle(cx);
+    assert_eq!(open.items(cx)[..3], ["file 0", "change 0.0", "gap 0.1"]);
+}
+
+#[gpui_kit::test]
+fn the_way_to_a_file_takes_a_while_and_ends_there(cx: &mut TestAppContext) {
+    let long = |name: &str| DiffFile { path: name.to_owned().into(), patch: Some(format!("@@ -0,0 +1,100 @@\n{}", "+line\n".repeat(100))), ..DiffFile::default() };
+    let open = open_with(false, read_only(), vec![long("a.rs"), long("b.rs"), long("c.rs")], 700., cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    open.settle(cx);
+    let top = |cx: &mut TestAppContext| open.update(cx, |review, _, _| -review.list.scroll_px_offset_for_scrollbar().y);
+    open.update(cx, |review, _, cx| review.select_file(&"b.rs".into(), cx));
+    assert!(top(cx) < px(100.), "{:?}", top(cx));
+    cx.executor().advance_clock(Duration::from_millis(120));
+    open.settle(cx);
+    let middle = top(cx);
+    assert!(middle > px(100.) && middle < px(2400.), "{middle:?}");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    open.settle(cx);
+    // Each file is a header, a change's header and a hundred lines between 4 px, with a gap's bar under it.
+    let item = open.update(cx, |review, _, _| review.list.logical_scroll_top().item_ix);
+    assert_eq!(open.items(cx)[item], "file 1");
+}
+
+#[gpui_kit::test]
+fn the_long_list_is_cut_into_parts_of_eighty_lines(cx: &mut TestAppContext) {
+    let rows: String = (1..=200).map(|line| format!("+line {line}\n")).collect();
+    let file = DiffFile { path: "long.rs".into(), patch: Some(format!("@@ -0,0 +1,200 @@\n{rows}")), ..DiffFile::default() };
+    let open = open(Options { bare: true, ..read_only() }, vec![file], 700., cx);
+    assert_eq!(open.items(cx), ["change 0.0", "lines 0..80", "lines 80..160", "lines 160..200", "end"]);
+    // The bar knows the whole height before the end was drawn.
+    let end = open.update(cx, |review, _, _| review.list.max_offset_for_scrollbar().y + review.list.viewport_bounds().size.height);
+    assert_eq!(end, px(36. + 200. * 24. + 3. * 8. + 64.));
 }

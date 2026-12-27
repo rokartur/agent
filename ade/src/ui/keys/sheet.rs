@@ -16,15 +16,11 @@ use crate::ui::kit::{focus_ring, focus_visible};
 
 pub fn open(window: &mut Window, cx: &mut App) -> Handle {
     let sheet = cx.new(|_| Sheet { recording: None, error: SharedString::default(), scroll: ScrollHandle::new() });
-    Dialog::new(move |dialog, _, _| {
-        div()
-            .child(Header::new(dialog).title("Keyboard shortcuts").description("Saved to ~/.agents/app/keybindings.json."))
-            .child(body().child(sheet.clone()))
-    })
-    .name("Keyboard shortcuts")
-    .w(px(640.))
-    .max_w(relative(0.9))
-    .open(window, cx)
+    Dialog::new(move |dialog, _, _| div().child(Header::new(dialog).title("Keyboard shortcuts").description("Saved to ~/.agents/app/keybindings.json.")).child(body().child(sheet.clone())))
+        .name("Keyboard shortcuts")
+        .w(px(640.))
+        .max_w(relative(0.9))
+        .open(window, cx)
 }
 
 struct Sheet {

@@ -637,14 +637,14 @@ fn usage(window: &mut Window, cx: &mut App) {
 /// The bars that stand for an effort level.
 fn bars(choices: &[Choice], value: &str) -> Option<AnyElement> {
     let level = models::effort_bars(choices, value)?;
-    let bar = |at: usize| div().w(px(2.)).h(px(2. + at as f32 * 2.)).rounded(px(1.)).bg(gpui_kit::black()).opacity(if at <= level { 1. } else { 0.22 });
+    let bar = |at: usize| div().id(at).data("tag", "span").w(px(2.)).h(px(2. + at as f32 * 2.)).rounded(px(1.)).bg(gpui_kit::black()).opacity(if at <= level { 1. } else { 0.22 });
     Some(div().id("bars").data("effort-bars", value).flex().flex_none().child(Bars { draw: (1..=5).map(bar).collect() }).into_any_element())
 }
 
 /// The bars take the color of the text around them, which is known only while they are drawn.
 #[derive(IntoElement)]
 struct Bars {
-    draw: Vec<gpui_kit::Div>,
+    draw: Vec<gpui_kit::Stateful<gpui_kit::Div>>,
 }
 
 impl RenderOnce for Bars {

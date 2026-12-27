@@ -48,7 +48,7 @@ pub mod textarea;
 pub mod toast_stack;
 pub mod tooltip;
 pub mod tree_view;
-mod typeset;
+pub mod typeset;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, ElementId, FocusHandle, FontFeatureTag, FontFeatures, Hsla, Pixels, Window, div, px};

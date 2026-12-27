@@ -42,17 +42,7 @@ pub struct Combobox {
 
 impl Combobox {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, value: impl Into<SharedString>) -> Combobox {
-        Combobox {
-            id: id.into(),
-            label: label.into(),
-            value: value.into(),
-            options: Vec::new(),
-            placeholder: None,
-            disabled: false,
-            ready: false,
-            change: None,
-            style: StyleRefinement::default(),
-        }
+        Combobox { id: id.into(), label: label.into(), value: value.into(), options: Vec::new(), placeholder: None, disabled: false, ready: false, change: None, style: StyleRefinement::default() }
     }
 
     pub fn options(mut self, options: impl IntoIterator<Item = Choice>) -> Combobox {
@@ -107,7 +97,7 @@ struct State {
 
 impl State {
     fn new(popup: Entity<Popup>, id: ElementId, value: SharedString, window: &mut Window, cx: &mut App) -> Entity<State> {
-        let input = window.use_keyed_state(id.clone(), cx, |window, cx| InputState::new(window, cx)).clone();
+        let input = window.use_keyed_state(id.clone(), cx, InputState::new).clone();
         cx.new(|cx| {
             let this: WeakEntity<State> = cx.weak_entity();
             let keys = cx.intercept_keystrokes({
@@ -131,19 +121,7 @@ impl State {
                     Popup::ask(&popup, true, window, cx);
                 }
             });
-            State {
-                input: input.clone(),
-                popup,
-                focused: false,
-                rows: Vec::new(),
-                row: None,
-                value,
-                turn: 0,
-                change: None,
-                disabled: false,
-                scroll: ScrollHandle::new(),
-                _heard: [keys, text],
-            }
+            State { input: input.clone(), popup, focused: false, rows: Vec::new(), row: None, value, turn: 0, change: None, disabled: false, scroll: ScrollHandle::new(), _heard: [keys, text] }
         })
     }
 
@@ -243,11 +221,8 @@ impl RenderOnce for Combobox {
         let input = state.read(cx).input.clone();
         let query = if open { input.read(cx).value() } else { SharedString::default() };
         let wanted = query.trim().to_lowercase();
-        let options: Vec<Choice> = self
-            .options
-            .into_iter()
-            .filter(|choice| wanted.is_empty() || std::iter::once(&choice.label).chain(&choice.keywords).any(|word| word.to_lowercase().contains(&wanted)))
-            .collect();
+        let options: Vec<Choice> =
+            self.options.into_iter().filter(|choice| wanted.is_empty() || std::iter::once(&choice.label).chain(&choice.keywords).any(|word| word.to_lowercase().contains(&wanted))).collect();
         state.update(cx, |state, _| {
             state.rows = options.iter().map(|choice| (choice.value.clone(), choice.disabled)).collect();
             state.turn += usize::from(state.value != self.value);
@@ -274,9 +249,7 @@ impl RenderOnce for Combobox {
         let was = state.update(cx, |state, _| std::mem::replace(&mut state.focused, focused));
         if was != focused {
             let state = state.clone();
-            window.defer(cx, move |window, cx| {
-                if focused { self::open(&state, window, cx) } else { Popup::close(&state.read(cx).popup.clone(), window, cx) }
-            });
+            window.defer(cx, move |window, cx| if focused { self::open(&state, window, cx) } else { Popup::close(&state.read(cx).popup.clone(), window, cx) });
         }
         let at = popup.read(cx).at.clone();
         let look = look(cx);
@@ -405,19 +378,10 @@ fn list(state: &Entity<State>, options: Vec<Choice>, value: SharedString, label:
         .shadow(raised())
         .opacity(opacity)
         .child(
-            div().h(px(height)).overflow_hidden().child(
-                div()
-                    .id("rows")
-                    .role(Role::ListBox)
-                    .aria_label(label)
-                    .flex()
-                    .flex_col()
-                    .max_h(px(most))
-                    .overflow_y_scroll()
-                    .track_scroll(&scroll)
-                    .children(rows)
-                    .children(empty),
-            ),
+            div()
+                .h(px(height))
+                .overflow_hidden()
+                .child(div().id("rows").role(Role::ListBox).aria_label(label).flex().flex_col().max_h(px(most)).overflow_y_scroll().track_scroll(&scroll).children(rows).children(empty)),
         )
         .into_any_element()
 }

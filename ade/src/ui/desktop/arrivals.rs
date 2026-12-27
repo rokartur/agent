@@ -143,7 +143,9 @@ pub fn open_question(question: &Question, answered: impl Fn(Option<Answer>) + Cl
 async fn ask(question: Question, cx: &mut AsyncWindowContext) -> Option<Answer> {
     // The first word counts: closing after an answer says None too.
     let (says, answer) = async_channel::bounded(1);
-    cx.update(|window, cx| open_question(&question, move |answer| drop(says.try_send(answer)), window, cx)).ok()?;
+    cx.update(|window, cx| open_question(&question, move |answer| {
+        let _ = says.try_send(answer);
+    }, window, cx)).ok()?;
     answer.recv().await.ok().flatten()
 }
 

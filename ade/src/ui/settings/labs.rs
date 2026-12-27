@@ -170,7 +170,8 @@ fn fast_checkout(window: &mut Window, cx: &mut App) -> AnyElement {
     let title = tr("Fast worktree checkout", cx);
     let words = "On macOS with Git 2.42 or later, reuse an APFS copy of committed files. Sparse checkouts, filters and other volumes use regular Git. Turning this off clears cached files.";
     let now = state.read(cx);
-    let words = if now.error.is_empty() { tr(words, cx) } else { format!("{} {}", tr(words, cx), now.error).into() };
+    // On the web the error stands in the same line, right behind the words.
+    let words = format!("{}{}", tr(words, cx), now.error);
     let (on, fixed, managed) = (now.flag("enabled"), now.fixed(), now.flag("locked"));
     let switch = Switch::new("switch", on).name(title.clone()).disabled(fixed).on_change(move |on, _, cx| ask(&state, Some(on.into()), checkout, cx));
     Row::new(title).id("fast-worktree-checkout").managed(managed).description(words).control(switch).into_any_element()

@@ -94,7 +94,7 @@ fn baseline(row: Option<&KeyRow>) -> Draft {
 /// A key as T3 Code's KeybindingPill draws it: a cap for each part, in the words of the window's hints.
 fn caps(key: &str) -> Option<Div> {
     let stroke = rules::parse_key(key, MAC).ok()?;
-    Some(div().flex().flex_none().items_center().gap(px(2.)).children(rules::label_parts(&stroke, MAC).into_iter().map(Kbd::cap)))
+    Some(div().flex().flex_none().items_center().gap(px(2.)).children(rules::label_parts(&stroke, MAC).into_iter().map(Kbd::text)))
 }
 
 /// Opens keybindings.json, and says so in a toast when it cannot.
@@ -511,9 +511,11 @@ impl KeysPage {
         let choices = choices.into_iter().map(|spec| {
             let keys = self.rows.iter().filter(|row| row.command == spec.id && row.rule.is_some() && !row.unassigned).filter_map(|row| caps(&row.key));
             let row = div().flex().w_full().items_center().justify_between().gap(px(8.)).child(div().min_w_0().truncate().child(spec.title.clone()));
+            // The web's keys stand in a line of text, which sets them a pixel lower than the middle.
+            let keys = div().relative().top(px(1.)).flex().flex_none().items_center().gap(px(4.)).children(keys);
             // Found by its title, its id and T3 Code's name for it.
             let words = commands::T3_ALIASES.iter().filter(|(_, id)| spec.id == *id).map(|(name, _)| *name).chain([spec.id.as_ref()]);
-            Choice::new(spec.id.clone(), spec.title.clone()).keywords(words.map(|word| word.to_string())).row(row.child(div().flex().flex_none().items_center().gap(px(4.)).children(keys)))
+            Choice::new(spec.id.clone(), spec.title.clone()).keywords(words.map(|word| word.to_string())).row(row.child(keys))
         });
         let this = cx.weak_entity();
         let picker =

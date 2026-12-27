@@ -674,7 +674,7 @@ impl Agents {
         });
         body.push(div().mt(px(8.)).flex().flex_wrap().items_center().gap_x(px(12.)).gap_y(px(8.)).children(retry).children(show).into_any_element());
         if shown {
-            let line = code("install-command", command, cx).mt(px(8.)).rounded(radius::MD).bg(look.surface_muted).p(px(8.));
+            let line = code("install-command", command, cx).id("command").role(Role::Code).aria_label(format!("{name} install command")).mt(px(8.)).rounded(radius::MD).bg(look.surface_muted).p(px(8.));
             body.push(line.into_any_element());
         }
         body

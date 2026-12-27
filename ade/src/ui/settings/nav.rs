@@ -320,7 +320,7 @@ impl SettingsPage {
         let button = entry(format!("/settings/{id}").into(), title.clone(), false, !whole, Some(&focus), window, cx);
         let (back, strong) = (fade(look(cx).foreground, 0.07), look(cx).foreground);
         let button = button
-            .when(current, |button| button.bg(back).text_color(strong).hover(move |style| style.bg(back)).aria_selected(true))
+            .when(current, |button| button.bg(back).text_color(strong).hover(move |style| style.bg(back)).aria_selected(true).data("aria-current", "page"))
             .data("settings-section", format!("/settings/{id}"))
             .on_click(cx.listener(move |page, _, window, cx| page.choose(id.clone(), SharedString::default(), window, cx)))
             .child(div().id("icon").data("settings-icon", "").flex().flex_none().child(icon(section.icon, 16.)));

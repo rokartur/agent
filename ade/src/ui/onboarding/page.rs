@@ -220,6 +220,7 @@ impl Render for Welcome {
             .id("welcome")
             .role(Role::Main)
             .aria_label("Welcome")
+            .font(look(cx).popup.clone())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|welcome, event: &KeyDownEvent, window, cx| {
                 // Dialogs and the sign-in terminal handle Escape themselves and go first.
@@ -243,5 +244,5 @@ pub fn unread(error: SharedString, retry: impl Fn(&ClickEvent, &mut Window, &mut
     let buttons = div().flex().gap(px(8.)).child(small("retry", Variant::Secondary, "Retry").on_click(retry)).child(small("open", Variant::Ghost, "Open the app").on_click(open));
     let title = text(div(), 500, 18., 28.).id("title").role(Role::Heading).aria_level(1).child("Could not read the welcome state");
     let inside = div().mx_auto().flex().flex_1().flex_col().max_w(px(384.)).items_center().justify_center().gap(px(12.)).px(px(24.)).child(title).child(said).child(buttons);
-    div().id("welcome").role(Role::Main).aria_label("Welcome").size_full().flex().flex_col().child(super::strip()).child(inside)
+    div().id("welcome").role(Role::Main).aria_label("Welcome").font(look(cx).popup.clone()).size_full().flex().flex_col().child(super::strip()).child(inside)
 }
