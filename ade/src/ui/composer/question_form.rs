@@ -873,7 +873,7 @@ impl QuestionForm {
     }
 
     /// The field for typed text: the answer box, or a line for a value with a format.
-    fn answer_field(&self, question: &Question, cx: &App) -> Option<AnyElement> {
+    fn answer_field(&self, question: &Question) -> Option<AnyElement> {
         let (index, field, _) = self.field.as_ref()?;
         let error = self.errors.get(index).cloned();
         let label: SharedString = if question.typed.as_ref() == Some(&question.id) { question.header.clone().into() } else { "Your own answer".into() };
@@ -1050,7 +1050,7 @@ impl Render for QuestionForm {
             answer.extend(self.files(cx));
         }
         if let Some(question) = typed {
-            answer.extend(self.answer_field(question, cx));
+            answer.extend(self.answer_field(question));
         }
         if let Some(question) = question.as_ref().filter(|question| !self.draft(question, cx).aside.is_empty()) {
             let (restored, busy, tokens) = (question.clone(), self.busy(), look(cx));

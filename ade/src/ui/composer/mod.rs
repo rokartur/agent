@@ -9,6 +9,7 @@ use crate::look::{fade, look, radius};
 pub mod actions;
 pub mod answers;
 pub mod attachments;
+pub mod background;
 pub mod citations;
 pub mod chips;
 pub mod field;
@@ -25,6 +26,7 @@ pub mod mentions;
 pub mod menu_items;
 pub mod models;
 pub mod parallel;
+pub mod parts;
 pub mod pasted_keys;
 mod pasted_key_dialog;
 pub mod pastes;
@@ -39,12 +41,14 @@ pub mod queue_list;
 pub mod secret_card;
 pub mod send;
 mod shell_review;
+pub mod slots;
 pub mod stash;
 pub mod stash_drawer;
 pub mod tokens;
 mod trigger_menu;
 pub mod triggers;
 pub mod vim;
+pub mod workspace_paths;
 
 unbuilt!(
     /// The composer of a session; `lane` is one beside the chat.
@@ -71,4 +75,10 @@ fn drawer<E: Styled>(element: E, cx: &App) -> E {
 /// `0 0 0 1px`: a line around a box that takes no room.
 fn outline(color: Hsla) -> BoxShadow {
     BoxShadow { color, ..crate::look::shadow(0., 0., 0., 1.) }
+}
+
+/// Gives files and folders that were dropped on a conversation to its composer.
+pub fn attach(id: &str, paths: Vec<std::path::PathBuf>, _: &mut gpui_kit::Window, cx: &mut App) {
+    let (_, files) = files::sort_dropped(paths);
+    attachments::attach_to_composer(id, files, cx);
 }

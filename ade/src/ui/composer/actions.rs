@@ -200,7 +200,7 @@ pub fn mid_turn(waiting: bool, queue: impl Fn(&mut Window, &mut App) + 'static, 
     ]
 }
 
-/// The composer's round gauge of how full the agent's context is (`ContextUsage` of the prompt kit), 18 px.
+/// The composer's round gauge of how full the agent's context is (`ContextUsage` of the prompt kit).
 pub fn gauge(share: f64, cx: &App) -> AnyElement {
     let look = look(cx);
     let color = if share >= 0.95 {
@@ -208,13 +208,14 @@ pub fn gauge(share: f64, cx: &App) -> AnyElement {
     } else if share >= 0.8 {
         look.warning
     } else {
-        look.text_secondary
+        fade(look.foreground, 0.7)
     };
-    let track = fade(look.text_muted, 0.25);
+    let track = fade(look.foreground, 0.15);
     gpui_kit::canvas(|_, _, _| (), move |bounds, (), window, _| {
-        let (center, radius) = (bounds.center(), px(7.));
+        // Drawn in a box of 18 and shown at 16.
+        let (center, radius) = (bounds.center(), px(7. * 16. / 18.));
         let mut arc = |share: f64, color: Hsla| {
-            let mut path = gpui_kit::PathBuilder::stroke(px(2.));
+            let mut path = gpui_kit::PathBuilder::stroke(px(2. * 16. / 18.));
             // Short straight pieces: at this size they are under a third of a pixel.
             let steps = (64. * share).ceil().max(1.) as usize;
             for step in 0..=steps {
@@ -227,9 +228,11 @@ pub fn gauge(share: f64, cx: &App) -> AnyElement {
             }
         };
         arc(1., track);
-        arc(share.clamp(0., 1.), color);
+        if share >= 0.01 {
+            arc(share.min(1.), color);
+        }
     })
-    .size(px(18.))
+    .size(px(16.))
     .flex_none()
     .into_any_element()
 }

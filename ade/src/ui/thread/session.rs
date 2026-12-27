@@ -1180,7 +1180,7 @@ impl Thread {
             .mx_auto()
             .mb(px(18.))
             .w(width)
-            .child(text(div(), 400, 30., 36.).id("welcome").role(Role::Heading).w_full().text_center().letter_spacing(px(-0.75)).child("What should we work on?"))
+            .child(text(div(), 400, 30., 36.).id("welcome").role(Role::Heading).w_full().text_center().child("What should we work on?"))
             .child(project)
             .into_any_element()
     }
