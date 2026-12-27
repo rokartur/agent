@@ -2,7 +2,7 @@
 // `packages/shared/src/devProxy.ts` at 3f4e5a2. Runs in Vite's process, not in the page: `vite.config.ts` adds
 // `desktopFrontend()` to its plugins.
 //
-// The app asks the server who it is before it loads anything from it (ade/tauri/src/desktop/frontend.rs): each request
+// The app asks the server who it is before it loads anything from it (ade/host/src/desktop/frontend.rs): each request
 // carries a fresh challenge, and the server signs the challenge together with exactly what it answered. So nothing on
 // the network between the two can change what the app's frame runs, and a different checkout at the same address is a
 // different identity. T3 Code signs with ML-DSA-44; the app verifies with `ring`, so this is Ed25519.

@@ -1,4 +1,4 @@
-// What the client access tests draw and count: a view as `ade/tauri/src/client_access.rs` sends it, with made-up
+// What the client access tests draw and count: a view as `ade/host/src/client_access.rs` sends it, with made-up
 // devices and addresses. No real device, address or code is in here.
 import type {
   ClientAccessView,
@@ -13,7 +13,7 @@ export const MINUTE = 60 * 1000;
 export const DAY = 24 * 60 * MINUTE;
 export const NOW = 1_800_000_000_000;
 
-/** The scopes as `ade/tauri/src/client_access/scope.rs` offers them. */
+/** The scopes as `ade/host/src/client_access/scope.rs` offers them. */
 export const SCOPES: ScopeOption[] = [
   {
     scope: "orchestration:read",

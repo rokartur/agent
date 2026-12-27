@@ -1,5 +1,5 @@
 // The commands behind Settings → Tools. Every one reads or writes the Agent CLI's own files in Rust
-// (`ade/tauri/src/tool_settings.rs`): no secret value comes back to the page, and only `toolSettingsPluginRun` runs a
+// (`ade/host/src/tool_settings.rs`): no secret value comes back to the page, and only `toolSettingsPluginRun` runs a
 // program, the real `agent plugin` command. Contract: plans/ade-t3-evidence/tool-settings.md.
 import { invoke } from "@tauri-apps/api/core";
 import type {

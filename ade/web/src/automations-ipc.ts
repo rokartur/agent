@@ -1,4 +1,4 @@
-// The commands of `ade/tauri/src/automations.rs`: scheduled tasks, webhook tasks and workflow runs. Rust keeps and
+// The commands of `ade/host/src/automations.rs`: scheduled tasks, webhook tasks and workflow runs. Rust keeps and
 // decides everything; the pages read `automationsView` and the runs again whenever Rust says they changed. A webhook
 // task's address is asked for only when the user wants to see it, and its signing secret is never sent back.
 import { invoke } from "@tauri-apps/api/core";

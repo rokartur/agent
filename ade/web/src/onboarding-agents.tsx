@@ -1,7 +1,7 @@
 // The welcome page's agents (WIN-31..35), after T3 Code's AgentsSection and WelcomeAgentSetup: Agent and Antigravity.
 // With `providers.showAll` the other agents on this computer and Add more agents follow. Set up prepares the agents in
 // order; the page opens the first queued agent that still needs work and walks it through numbered steps. Installs and
-// sign-ins run in Rust (`ade/tauri/src/onboarding`); the page asks after them while they run.
+// sign-ins run in Rust (`ade/host/src/onboarding`); the page asks after them while they run.
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";

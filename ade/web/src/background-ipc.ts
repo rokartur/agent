@@ -1,4 +1,4 @@
-// The background activity commands (ade/tauri/src/background.rs). Every command returns the state, and the
+// The background activity commands (ade/host/src/background.rs). Every command returns the state, and the
 // `background-state` event carries each change to every window, so the settings page and the sidebar's footer agree.
 // The schedule is asked for apart: it is the one command that reads the lock and the battery.
 import { invoke } from "@tauri-apps/api/core";

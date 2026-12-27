@@ -1,4 +1,4 @@
-// The window's side of the desktop shell (ade/tauri/src/desktop.rs), after T3 Code's `apps/desktop` and its page-side
+// The window's side of the desktop shell (ade/host/src/desktop.rs), after T3 Code's `apps/desktop` and its page-side
 // coordinators at 3f4e5a2: what the application menu asks of the page, `agent://` links, folders from `agent app` and
 // from later launches, "Paste as Text", the Alt-tap menu, and the custom frontend.
 //

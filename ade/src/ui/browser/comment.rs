@@ -247,7 +247,10 @@ mod tests {
     #[gpui_kit::test]
     fn a_drag_over_the_picture_selects_the_part(cx: &mut TestAppContext) {
         crate::host::tests::host(cx, |_| {});
-        cx.update(crate::ui::kit::install);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::ui::kit::install(cx);
+        });
         let window = cx.open_window(size(px(900.), px(700.)), |window, cx| {
             look::install(Choice { reduced_motion: true, ..Choice::default() }, window, cx);
             let view = cx.new(|_| Empty);
