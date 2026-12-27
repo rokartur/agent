@@ -95,6 +95,7 @@ impl Render for HexView {
             .child(selectable("words", rows("rows", count as usize, ROW, build).wide(620.)));
         div()
             .id("hex")
+            .data("file-preview", "hex")
             .key_context("Preview")
             .flex()
             .flex_col()

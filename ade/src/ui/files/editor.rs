@@ -818,7 +818,10 @@ impl Render for FileEditor {
             review::bar(&self.session, &self.file.path, "Comment on selected lines", Some(state.into_any_element()), selection, cx)
         });
         div()
-            .id("file-editor")
+            .id("editor")
+            .data("testid", "file")
+            .data("line", self.line)
+            .data("wrap", self.wrap)
             .key_context("Editor")
             .track_focus(&self.focus)
             .flex()
