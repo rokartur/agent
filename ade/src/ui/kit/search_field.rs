@@ -92,7 +92,10 @@ impl RenderOnce for SearchField {
                 .when(!focused, |field| field.hover(move |style| style.border_color(strong)))
                 // The browser's own: Escape empties a search field, and what the field is in hears it too.
                 .on_action(move |_: &kit::Escape, window, cx| {
-                    escape.update(cx, |state, cx| state.clean(window, cx));
+                    // An empty one has not changed: a list under it keeps its chosen row.
+                    if !escape.read(cx).value().is_empty() {
+                        escape.update(cx, |state, cx| state.clean(window, cx));
+                    }
                     cx.propagate();
                 })
                 .child(div().flex_none().text_color(if focused || filled { foreground } else { muted }).transition_colors(duration::FAST).child(icon("search", 16.)))

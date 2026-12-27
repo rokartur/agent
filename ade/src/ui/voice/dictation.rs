@@ -28,7 +28,7 @@ use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::spinner;
 use crate::ui::kit::tooltip::tip;
-use crate::ui::kit::{focus_ring, focus_visible, tabular};
+use crate::ui::kit::{focus_ring, focus_visible, tabular, unseen};
 
 const MAC: bool = cfg!(target_os = "macos");
 pub const AVAILABLE: &str = "dictation-available";
@@ -585,6 +585,13 @@ impl Dictation {
         tr(words, cx)
     }
 
+    /// The phase for a screen reader, while the words stand where it was written: they change several times a second and
+    /// are not read out one by one.
+    fn unseen_phase(&self, cx: &App) -> impl IntoElement + use<> {
+        let words = self.phase_words(cx);
+        div().id("phase").role(Role::Status).aria_label(words.clone()).absolute().size_0().child(unseen(words))
+    }
+
     /// What a running recording shows beside the words: the time, a way past the cleanup, the key that ends it and the
     /// button that drops it.
     fn tail(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -634,6 +641,7 @@ impl Dictation {
         let heard = if recording { voice.partial.clone() } else { String::new() };
         let meter = recording.then(|| level_meter(&voice.levels, cx));
         let look = look(cx);
+        let phase = (!heard.is_empty()).then(|| self.unseen_phase(cx));
         let words = if heard.is_empty() {
             div().id("phase").role(Role::Status).child(self.phase_words(cx))
         } else {
@@ -654,7 +662,9 @@ impl Dictation {
                 .pr(px(4.))
                 .pl(px(12.))
                 .text_color(look.text_secondary)
+                .relative()
                 .children(meter)
+                .children(phase)
                 .child(words)
                 .children(tail)
                 .into_any_element(),
@@ -673,6 +683,7 @@ impl Dictation {
         let words: Vec<SharedString> = if recording { voice.partial.split_whitespace().map(|word| word.to_string().into()).collect() } else { Vec::new() };
         let (still, foreground, secondary) = (look(cx).reduced_motion, look(cx).foreground, look(cx).text_secondary);
         let kind = if prefs::get(cx).look == VoiceLook::Characters { VoiceLook::Characters } else { VoiceLook::Dots };
+        let phase = (!before.is_empty() || !words.is_empty()).then(|| self.unseen_phase(cx));
         let shown = if before.is_empty() && words.is_empty() {
             text(div(), 400, 14., 24.).id("phase").role(Role::Status).flex_1().min_w_0().child(self.phase_words(cx)).into_any_element()
         } else {
@@ -722,6 +733,7 @@ impl Dictation {
             .pl(px(8.))
             .text_color(secondary)
             .child(mound)
+            .children(phase)
             .child(shown)
             .children(whole.map(said_whole))
             .children(tail);

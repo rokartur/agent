@@ -138,10 +138,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             let (app, command, args) = (host::app(cx), request["command"].as_str().unwrap_or_default().to_string(), request["args"].clone());
             if command == "quit" {
                 reply(Ok(Value::Null));
-                // As the page's own command did, it asks nothing, also while a turn runs.
-                if !ade_host::window::working(app.state()) {
-                    return cx.defer(host::quit);
-                }
+                // As the page's own command did, it asks nothing, also while a turn runs or a document is being edited.
                 let saved = crate::ui::drafts::flush(cx);
                 return cx
                     .spawn(async move |_| {
