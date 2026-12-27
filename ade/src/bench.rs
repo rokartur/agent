@@ -187,7 +187,8 @@ async fn streams(board: &Entity<Board>, cx: &mut AsyncWindowContext) -> Result<V
     let (frames, turns) = cx
         .update(|window, cx| {
             board.update(cx, |board, cx| {
-                board.threads = ids.iter().map(|id| thread::conversation(id, cx)).map(|conversation| cx.new(|cx| Transcript::new(conversation, window, cx))).collect();
+                let conversations: Vec<_> = ids.iter().map(|id| thread::conversation(id, cx)).collect();
+                board.threads = conversations.into_iter().map(|conversation| cx.new(|cx| Transcript::new(conversation, window, cx))).collect();
                 cx.notify();
             });
             mark("stream_start");
@@ -222,7 +223,8 @@ fn open(board: &Entity<Board>, name: &str, script: &str, shown: bool, cx: &mut A
             });
         } else {
             // What is not drawn has no size of its own, and starts with one.
-            terminal.read(cx).program().update(cx, |program, cx| program.resize(COLS, ROWS, (8, 16), cx));
+            let program = terminal.read(cx).program().clone();
+            program.update(cx, |program, cx| program.resize(COLS, ROWS, (8, 16), cx));
         }
         terminal
     });
@@ -261,7 +263,7 @@ async fn terminals(board: &Entity<Board>, cx: &mut AsyncWindowContext) -> Result
     for at in 0..200u64 {
         heard.set(false);
         let typed = Instant::now();
-        cx.update(|_, cx| program.read(cx).write(if at % 2 == 0 { "a" } else { "b" }, cx)).map_err(|_| GONE)?;
+        cx.update(|_, cx| program.update(cx, |program, cx| program.write(if at % 2 == 0 { "a" } else { "b" }, cx))).map_err(|_| GONE)?;
         while !(heard.get() && drawn.get() > typed) {
             if typed.elapsed() > Duration::from_secs(5) {
                 return Err("the terminal did not draw the echo within 5 seconds".into());
