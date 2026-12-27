@@ -85,7 +85,10 @@ fn cpu_time_never_reads_60_seconds_or_60_minutes(cx: &mut TestAppContext) {
         assert_eq!(paces, ["Sampling on demand", "Sampling every 500 ms", "Sampling every 1 second", "Sampling every 1.5 seconds", "Sampling every 2 seconds"]);
         assert_eq!([processes(1, cx), processes(7, cx)], ["1 process", "7 processes"]);
         let german = Format { tag: "de".into() };
-        assert_eq!([german.bytes(1536.), german.cpu(12.34), german.duration(12_340.), german.duration_micros(1500.), german.cpu_time(150., cx).into()], ["1,50 KB", "12,3%", "12,3 s", "1,50 ms", "2,50m"]);
+        assert_eq!(
+            [german.bytes(1536.), german.cpu(12.34), german.duration(12_340.), german.duration_micros(1500.), german.cpu_time(150., cx).into()],
+            ["1,50 KB", "12,3%", "12,3 s", "1,50 ms", "2,50m"]
+        );
     });
     assert_eq!(english().count(12_345u32), "12,345");
 }
@@ -192,11 +195,12 @@ fn an_address_row_says_what_the_receiver_answered(cx: &mut TestAppContext) {
         assert_eq!([status(url, unreachable(true)).0, status(url, unreachable(false)).0], ["Timed out", "Unreachable"]);
 
         let off = OtlpSignalState { signal: OtlpSignal::Traces, saved: String::new(), running: None, source: OtlpSource::Off, variable: None, restart_needed: false };
-        let running = Some("http://otel:4318/v1/traces".to_string());
+        let url = "http://otel:4318/v1/traces".to_string();
+        let running = Some(url.clone());
         assert_eq!(running_override(&off, cx), None);
         assert_eq!(running_override(&OtlpSignalState { source: OtlpSource::Settings, running: running.clone(), ..off.clone() }, cx), None);
-        let set = running_override(&OtlpSignalState { source: OtlpSource::Environment, running: running.clone(), variable: Some("AGENT_OTLP_TRACES_URL".into()), ..off.clone() }, cx);
-        assert_eq!(set, Some(Override { url: running.unwrap(), label: "Set by environment".into(), variable: Some("AGENT_OTLP_TRACES_URL".into()) }));
+        let set = running_override(&OtlpSignalState { source: OtlpSource::Environment, running, variable: Some("AGENT_OTLP_TRACES_URL".into()), ..off.clone() }, cx);
+        assert_eq!(set, Some(Override { url, label: "Set by environment".into(), variable: Some("AGENT_OTLP_TRACES_URL".into()) }));
         assert_eq!(running_override(&OtlpSignalState { source: OtlpSource::Policy, ..off }, cx), Some(Override { url: String::new(), label: "Set by policy".into(), variable: None }));
     });
 }
@@ -264,7 +268,14 @@ fn a_report_reads_as_its_fields_and_the_outline_of_its_turns(cx: &mut TestAppCon
         assert_eq!(labels(&FeedbackPreview { workaround: "Used curl.".into(), ..preview.clone() })[4], "Did instead");
 
         let lines: Vec<String> = feedback_trace_lines(&outline(), cx).into_iter().map(|(line, _)| line.into()).collect();
-        let expected = ["Turn 1 · You · 1 character", "Turn 1 · agent_preview · error · 2.3 s", "Turn 1 · Agent · 120 characters", "Turn 2 · You · 48 characters", "Turn 2 · agent_preview · unfinished", "Turn 2 · tool · 13 s"];
+        let expected = [
+            "Turn 1 · You · 1 character",
+            "Turn 1 · agent_preview · error · 2.3 s",
+            "Turn 1 · Agent · 120 characters",
+            "Turn 2 · You · 48 characters",
+            "Turn 2 · agent_preview · unfinished",
+            "Turn 2 · tool · 13 s",
+        ];
         assert_eq!(lines, expected);
 
         assert_eq!(feedback_trace_summary(&outline(), cx), "Outline of 2 recent turns, no message text");
@@ -276,7 +287,17 @@ fn a_report_reads_as_its_fields_and_the_outline_of_its_turns(cx: &mut TestAppCon
 
         let copied = feedback_report_text(&FeedbackPreview { trace: Some(conversation()), ..preview.clone() }, cx);
         let copied: Vec<&str> = copied.split('\n').collect();
-        assert_eq!(copied[..6], ["Kind: Bug", "About: agent_preview", "Expected: The preview opens the page.", "Happened: The tool answered with a timeout.", "", "Outline of 2 recent turns, message text of the last turn, shortened to fit"]);
+        assert_eq!(
+            copied[..6],
+            [
+                "Kind: Bug",
+                "About: agent_preview",
+                "Expected: The preview opens the page.",
+                "Happened: The tool answered with a timeout.",
+                "",
+                "Outline of 2 recent turns, message text of the last turn, shortened to fit"
+            ]
+        );
         assert_eq!(copied[9..12], ["Turn 2 · You · 48 characters", "    The preview stays blank.", "    Again."]);
         assert_eq!(feedback_report_text(&FeedbackPreview { trace: None, ..preview }, cx).lines().count(), 4);
     });

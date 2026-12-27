@@ -83,9 +83,12 @@ fn keyed(key: &str, at: f32) -> Option<f32> {
     Some(next.clamp(1., 100.))
 }
 
+/// Keeps the percentage an account switches at.
+type Save = Rc<dyn Fn(f32, &mut App)>;
+
 /// What is used of the account `name`, with one line across its bars at the percent it is left at.
 #[allow(clippy::too_many_arguments)]
-pub fn bars(name: &str, usage: &Usage, (percent, own): (f32, bool), now: i64, locked: bool, save: Rc<dyn Fn(f32, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn bars(name: &str, usage: &Usage, (percent, own): (f32, bool), now: i64, locked: bool, save: Save, window: &mut Window, cx: &mut App) -> AnyElement {
     let line = window.use_keyed_state("line", cx, |_, _| Line::default());
     let at = line.read(cx).at.unwrap_or(percent);
     let rows = usage.windows.iter().enumerate().map(|(index, window)| {
@@ -119,14 +122,8 @@ pub fn bars(name: &str, usage: &Usage, (percent, own): (f32, bool), now: i64, lo
             .bg(look.surface_muted)
             .child(div().h_full().rounded_full().w(relative(used.min(100.) / 100.)).bg(color));
         let reset = window.resets_at.map(|at| format!(" · {}", resets_in(at as i64, now)));
-        let words = div()
-            .flex_none()
-            .w(px(WORDS))
-            .flex()
-            .justify_end()
-            .font_features(tabular())
-            .child(text(div(), 500, 12., 16.).text_color(look.foreground).child(format!("{used}%")))
-            .children(reset);
+        let words =
+            div().flex_none().w(px(WORDS)).flex().justify_end().font_features(tabular()).child(text(div(), 500, 12., 16.).text_color(look.foreground).child(format!("{used}%"))).children(reset);
         div().flex().items_center().child(div().flex_none().w(px(NAMES)).child(title)).child(bar).child(words)
     });
     let rows = rows.collect::<Vec<_>>();
@@ -135,7 +132,7 @@ pub fn bars(name: &str, usage: &Usage, (percent, own): (f32, bool), now: i64, lo
 }
 
 #[allow(clippy::too_many_arguments)]
-fn threshold(name: &str, at: f32, percent: f32, own: bool, locked: bool, line: gpui_kit::Entity<Line>, save: Rc<dyn Fn(f32, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn threshold(name: &str, at: f32, percent: f32, own: bool, locked: bool, line: gpui_kit::Entity<Line>, save: Save, window: &mut Window, cx: &mut App) -> AnyElement {
     let focus = window.use_keyed_state("line focus", cx, |_, cx| cx.focus_handle()).read(cx).clone();
     let commit: Rc<dyn Fn(&mut App)> = {
         let line = line.clone();
@@ -232,17 +229,7 @@ fn threshold(name: &str, at: f32, percent: f32, own: bool, locked: bool, line: g
         )
     };
     let label = div().absolute().top_0().left(relative(at / 100.)).w(px(0.)).flex().justify_center().child(div().flex_none().whitespace_nowrap().font_features(tabular()).child(format!("{at}%")));
-    div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .left(px(NAMES))
-        .right(px(WORDS))
-        .when(!own, |line| line.opacity(0.6))
-        .child(follow.absolute().size_full())
-        .child(label)
-        .child(grip)
-        .into_any_element()
+    div().absolute().top_0().bottom_0().left(px(NAMES)).right(px(WORDS)).when(!own, |line| line.opacity(0.6)).child(follow.absolute().size_full()).child(label).child(grip).into_any_element()
 }
 
 /// What an account without bars says instead, and what went wrong with the last read.

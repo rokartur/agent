@@ -76,7 +76,12 @@ pub fn show_page(closed: impl Fn(&mut Window, &mut App) + 'static, window: &mut 
     let page = cx.new(|cx| Providers::new(None, None, f32::from(wide) - 48., cx));
     Dialog::new(move |dialog, _, _| {
         let page = div().id("providers").min_h_0().flex_1().overflow_y_scroll().child(page.clone());
-        div().flex().flex_col().h(high).child(Header::new(dialog).title("Providers").description("The same page as Settings → Providers.")).child(body().flex().flex_col().min_h_0().flex_1().child(page))
+        div()
+            .flex()
+            .flex_col()
+            .h(high)
+            .child(Header::new(dialog).title("Providers").description("The same page as Settings → Providers."))
+            .child(body().flex().flex_col().min_h_0().flex_1().child(page))
     })
     .name("Providers")
     .w(wide)

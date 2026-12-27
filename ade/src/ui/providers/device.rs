@@ -17,7 +17,7 @@ use crate::look::{look, text};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Header, body};
 use crate::ui::kit::input::Input;
-use crate::ui::settings::forms::Draft;
+use crate::ui::settings::forms::{Draft, Submit};
 use crate::ui::terminal::sign_in;
 
 #[derive(Clone, Default)]
@@ -284,7 +284,7 @@ type Send = Rc<dyn Fn(&mut App)>;
 fn on_enter(drafts: &[&Entity<Draft>], send: Option<&Send>, cx: &mut App) {
     for draft in drafts {
         let send = send.cloned();
-        Draft::on_submit(draft, send.map(|send| Rc::new(move |_: String, _: &mut Window, cx: &mut App| send(cx)) as Rc<dyn Fn(String, &mut Window, &mut App)>), cx);
+        Draft::on_submit(draft, send.map(|send| Rc::new(move |_: String, _: &mut Window, cx: &mut App| send(cx)) as Submit), cx);
     }
 }
 

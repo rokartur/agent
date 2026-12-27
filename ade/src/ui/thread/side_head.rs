@@ -128,8 +128,16 @@ impl SideHead {
         self.conversation.read(cx).id.clone()
     }
 
+    /// The lane goes once the store has answered: a side chat nobody wrote in is deleted with it.
     fn close(&self, window: &mut Window, cx: &mut Context<SideHead>) {
-        nav::go(Go::CloseSide { session: self.id(cx), parent: self.parent.clone() }, window, cx);
+        let (session, parent) = (self.id(cx), self.parent.clone());
+        let closed = side::close(session.clone(), cx);
+        window
+            .spawn(cx, async move |cx| {
+                closed.await;
+                let _ = cx.update(|window, cx| nav::go(Go::CloseSide { session, parent }, window, cx));
+            })
+            .detach();
     }
 
     /// Asked again at the click: the answer shown may be from before the side chat's last message.
