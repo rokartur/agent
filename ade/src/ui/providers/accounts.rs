@@ -499,7 +499,9 @@ fn key_form(view: &Accounts, busy: bool, save: &Save, adding: &Entity<bool>, win
     }
     let (border, ground) = (crate::look::fade(look(cx).border, 0.6), look(cx).surface);
     let options = view.keys.iter().map(|id| Choice::new(id.clone(), key_provider(id).to_string())).collect::<Vec<_>>();
-    let choose = Select::new("key provider", "Provider", of).labelled().options(options).w(px(208.)).gap(px(4.)).px(px(8.)).on_change(move |value, _, cx| put(&provider, value.to_string(), cx));
+    let choose = Select::new("key provider", "API key provider", of).options(options).w(px(208.)).gap(px(4.)).px(px(8.)).on_change(move |value, _, cx| put(&provider, value.to_string(), cx));
+    // A screen reader hears more than the word over it.
+    let choose = div().flex().flex_col().gap(px(6.)).child(text(div(), 500, 14., 20.).child("Provider")).child(choose);
     div()
         .id("key form")
         .role(Role::Form)
