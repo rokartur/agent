@@ -29,6 +29,12 @@ pub fn tip<E: StatefulInteractiveElement + ParentElement + Styled>(element: E, t
     Tooltip::text(text).on(element)
 }
 
+/// The `title` of an element on the web: the pointer goes through its text to what is under it, and only the pointer brings
+/// it, never the focus.
+pub fn title<E: StatefulInteractiveElement + ParentElement + Styled>(element: E, text: SharedString) -> E {
+    Tooltip::text(text).through().on(element)
+}
+
 type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 #[derive(Clone)]
@@ -45,6 +51,7 @@ pub struct Tooltip {
     side: Placement,
     anywhere: bool,
     focus: Option<FocusHandle>,
+    through: bool,
     style: StyleRefinement,
     /// The border of what it is on, which its child is inside of.
     border: Pixels,
@@ -61,7 +68,7 @@ impl Tooltip {
     }
 
     fn with(content: Content) -> Tooltip {
-        Tooltip { content, side: Placement::Top, anywhere: false, focus: None, style: StyleRefinement::default(), border: px(0.) }
+        Tooltip { content, side: Placement::Top, anywhere: false, focus: None, through: false, style: StyleRefinement::default(), border: px(0.) }
     }
 
     /// A line of its text may end between any two characters, for a path.
@@ -78,6 +85,12 @@ impl Tooltip {
     /// The focus of what it is on: it shows when the keyboard gets there.
     pub fn focus(mut self, focus: &FocusHandle) -> Tooltip {
         self.focus = Some(focus.clone());
+        self
+    }
+
+    /// The pointer goes through it: what lies under it stays in reach.
+    pub fn through(mut self) -> Tooltip {
+        self.through = true;
         self
     }
 
@@ -242,7 +255,7 @@ impl RenderOnce for Tooltip {
             window.request_animation_frame();
         }
         let (bounds, off) = (state.read(cx).bounds, state.read(cx).off);
-        let (side, anywhere) = (self.side, self.anywhere);
+        let (side, anywhere, through) = (self.side, self.anywhere, self.through);
         let popup = (opacity > 0.).then(|| {
             let words = if let Content::Text(words) = &self.content { Some(words.clone()) } else { None };
             let content = match self.content {
@@ -282,7 +295,14 @@ impl RenderOnce for Tooltip {
             let place = placed.clone();
             let down = if side == Placement::Bottom { -away } else { away };
             let popup = popup
-                .occlude()
+                .when(!through, |popup| {
+                    popup.occlude().on_hover(move |is, _, cx| {
+                        over.update(cx, |state, cx| {
+                            state.over_popup = *is;
+                            state.moved(cx);
+                        })
+                    })
+                })
                 .opacity(opacity)
                 .relative()
                 // The kit rounds a place to whole px, and the web to those of the screen.
@@ -299,12 +319,6 @@ impl RenderOnce for Tooltip {
                             window.request_animation_frame();
                         }
                     });
-                })
-                .on_hover(move |is, _, cx| {
-                    over.update(cx, |state, cx| {
-                        state.over_popup = *is;
-                        state.moved(cx);
-                    })
                 })
                 .when_some(words, |popup, words| popup.aria_label(words))
                 .child(content)
